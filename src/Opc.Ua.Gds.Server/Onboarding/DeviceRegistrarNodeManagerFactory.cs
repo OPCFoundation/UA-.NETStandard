@@ -104,7 +104,11 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 ICertificateManager certificateManager,
                 HostedDeviceRegistrarAuditReporter? hostedAudit,
                 FileSystemDeviceRegistrarLifecycle? hostedLifecycle)
-                : base(server, configuration, server.Telemetry.CreateLogger<RegistrarNodeManager>())
+                : base(
+                    server,
+                    configuration,
+                    server.Telemetry.CreateLogger<RegistrarNodeManager>(),
+                    Opc.Ua.Onboarding.Namespaces.OpcUaOnboarding)
             {
                 m_runtime = runtime;
                 m_ticketStore = ticketStore;
@@ -112,17 +116,19 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 m_certificateManager = certificateManager;
                 m_hostedAudit = hostedAudit;
                 m_hostedLifecycle = hostedLifecycle;
-                NamespaceUris = [Opc.Ua.Onboarding.Namespaces.OpcUaOnboarding];
                 server.Factory.Builder.AddOpcUaGds().AddOpcUaOnboarding().Commit();
                 server.MessageContext.Factory.Builder.AddOpcUaGds().AddOpcUaOnboarding().Commit();
             }
 
             /// <inheritdoc/>
-            protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-                ISystemContext context,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                base.DefineAddressSpace(definition);
+                definition.AddNodes(CreatePredefinedNodes);
+            }
+
+            private NodeStateCollection CreatePredefinedNodes(ISystemContext context)
+            {
                 m_hostedLifecycle?.BindNamespaceTable(context.NamespaceUris);
                 NodeStateCollection nodes = new NodeStateCollection().AddOpcUaOnboarding(context);
                 DeviceRegistrarState registrar = nodes.OfType<DeviceRegistrarState>().Single();
@@ -137,7 +143,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                     administration, context, m_certificateManager, Server, Server.Telemetry);
                 m_hostedAudit?.Attach(audit);
                 m_audit = audit;
-                return new ValueTask<NodeStateCollection>(nodes);
+                return nodes;
             }
 
             /// <inheritdoc/>

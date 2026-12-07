@@ -111,29 +111,14 @@ namespace FlatTagServer
         }
 
         /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override async ValueTask ConfigureAsync(
+            INodeManagerBuilder builder,
+            CancellationToken cancellationToken)
         {
-            if (externalReferences is null)
-            {
-                throw new ArgumentNullException(nameof(externalReferences));
-            }
-
-            NodeManagerBuilder builder = CreateFluentBuilder(NamespaceIndexes[0]);
             await AddPumpAsync(builder, "Pump1", m_options.Values, cancellationToken)
                 .ConfigureAwait(false);
             await AddPumpAsync(builder, "Pump2", m_options.Pump2Values, cancellationToken)
                 .ConfigureAwait(false);
-
-            // Registering the staged pumps and then re-running the reverse
-            // reference pass is what puts each pump's inverse Organizes
-            // reference into externalReferences[ObjectsFolder]; the manager used
-            // to maintain that entry by hand.
-            await RegisterAuthoredNodesAsync(builder, cancellationToken).ConfigureAwait(false);
-            await CompleteConfigureAsync(externalReferences, cancellationToken)
-                .ConfigureAwait(false);
-            await SealConfigurationAsync(builder, cancellationToken).ConfigureAwait(false);
         }
 
         private async ValueTask AddPumpAsync(

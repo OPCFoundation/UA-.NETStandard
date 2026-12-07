@@ -328,6 +328,13 @@ namespace Opc.Ua.AMB.Server.Assets
         public IAsyncNodeManager Owner { get; }
 
         /// <summary>
+        /// Gets the address space editor of <see cref="Owner"/>.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The owner has no editor.</exception>
+        public IAddressSpaceEditor AddressSpace => (Owner as IAddressSpaceEditorProvider)?.AddressSpace ??
+            throw new InvalidOperationException($"{Owner.GetType().Name} does not expose an address space editor.");
+
+        /// <summary>
         /// Gets the context of <see cref="Owner"/>.
         /// </summary>
         public ISystemContext Context { get; }

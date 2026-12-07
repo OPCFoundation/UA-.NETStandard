@@ -97,16 +97,14 @@ namespace Opc.Ua.AutoID.Server
         public ArrayOf<AutoIdReader> Readers => Runtime.Readers;
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
             // The stand-alone owner is a Device Integration owner that loads DI and then the same
             // AutoID model provider a composed owner uses.
             var nodes = new NodeStateCollection();
             nodes.AddOpcUaDi(context);
             new AutoIdModelProvider(Runtime.Options).AddPredefinedNodes(nodes, context);
-            return new ValueTask<NodeStateCollection>(nodes);
+            return nodes;
         }
 
         /// <inheritdoc/>

@@ -90,15 +90,19 @@ namespace Quickstarts.ReferenceServer
         public override bool AllowNodeManagement => true;
 
         /// <summary>
-        /// Loads and indexes the predefined model and initializes its simulation values.
+        /// Adds the step that initializes the simulation values of the predefined model.
         /// Runtime historian registration follows in the published generation's readiness callback.
         /// </summary>
-        protected override async ValueTask LoadPredefinedNodesAsync(
-            ISystemContext context,
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        /// <param name="definition">The definition builder.</param>
+        partial void Define(AddressSpaceDefinitionBuilder definition)
         {
-            await base.LoadPredefinedNodesAsync(context, externalReferences, cancellationToken).ConfigureAwait(false);
+            definition.Configure(InitializeSimulationAsync);
+        }
+
+        private async ValueTask InitializeSimulationAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
+        {
 
             await m_semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
@@ -766,7 +770,7 @@ namespace Quickstarts.ReferenceServer
                                 (AccessLevels.HistoryRead |
                                     AccessLevels.HistoryWrite));
                         }
-                        await AddPredefinedNodeAsync(annotations,
+                        await AddressSpace.AddNodeAsync(annotations,
                             cancellationToken).ConfigureAwait(false);
                     }
 
@@ -783,7 +787,7 @@ namespace Quickstarts.ReferenceServer
                             variable,
                             m_historian,
                             cancellationToken).ConfigureAwait(false);
-                    await AddPredefinedNodeAsync(config,
+                    await AddressSpace.AddNodeAsync(config,
                         cancellationToken).ConfigureAwait(false);
                 }
             }
@@ -843,7 +847,7 @@ namespace Quickstarts.ReferenceServer
                 throw new ServiceResultException(
                     StatusCodes.BadConfigurationError,
                     "The historical event configuration was not installed.");
-            await AddPredefinedNodeAsync(configuration,
+            await AddressSpace.AddNodeAsync(configuration,
                 cancellationToken).ConfigureAwait(false);
 
             DateTimeUtc eventTime = DateTime.UtcNow.AddMinutes(-15);
@@ -935,7 +939,7 @@ namespace Quickstarts.ReferenceServer
                     StartOfArchive = startOfArchive,
                     StartOfOnlineArchive = startOfArchive
                 });
-            await AddPredefinedNodeAsync(variable,
+            await AddressSpace.AddNodeAsync(variable,
                 cancellationToken).ConfigureAwait(false);
             HistoricalDataConfigurationState configuration =
                 await HistoricalDataConfigurationInstaller
@@ -945,7 +949,7 @@ namespace Quickstarts.ReferenceServer
                         m_historian,
                         cancellationToken)
                     .ConfigureAwait(false);
-            await AddPredefinedNodeAsync(configuration,
+            await AddressSpace.AddNodeAsync(configuration,
                 cancellationToken).ConfigureAwait(false);
 
             DateTimeUtc captureTime = DateTime.UtcNow.AddMinutes(-10);

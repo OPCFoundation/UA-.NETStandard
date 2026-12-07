@@ -124,9 +124,9 @@ namespace Opc.Ua.Extrusion.Server
         /// <summary>
         /// Publishes a generated child under the existing owner.
         /// </summary>
-        internal ValueTask RegisterAsync(NodeState node, CancellationToken cancellationToken)
+        internal async ValueTask RegisterAsync(NodeState node, CancellationToken cancellationToken)
         {
-            return Manager.AddPredefinedNodeAsync(node, cancellationToken);
+            await Manager.AddressSpace.AddNodeAsync(node, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -136,7 +136,7 @@ namespace Opc.Ua.Extrusion.Server
         {
             if (ReferenceEquals(Manager.FindPredefinedNode(node.NodeId), node))
             {
-                await Manager.DeleteNodeAsync(SystemContext, node.NodeId, CancellationToken.None).ConfigureAwait(false);
+                await Manager.AddressSpace.RemoveNodeAsync(node.NodeId, CancellationToken.None).ConfigureAwait(false);
             }
             else
             {
@@ -146,7 +146,7 @@ namespace Opc.Ua.Extrusion.Server
                 {
                     if (ReferenceEquals(Manager.FindPredefinedNode(child.NodeId), child))
                     {
-                        await Manager.DeleteNodeAsync(SystemContext, child.NodeId, CancellationToken.None)
+                        await Manager.AddressSpace.RemoveNodeAsync(child.NodeId, CancellationToken.None)
                             .ConfigureAwait(false);
                     }
                 }
@@ -212,7 +212,7 @@ namespace Opc.Ua.Extrusion.Server
                         await binding.InitializeAsync(pending.Token).ConfigureAwait(false);
                         parent.AddChild(node);
                         node.EventNotifier = EventNotifiers.SubscribeToEvents;
-                        await Manager.AddPredefinedNodeAsync(node, pending.Token).ConfigureAwait(false);
+                        await Manager.AddressSpace.AddNodeAsync(node, pending.Token).ConfigureAwait(false);
                         await Manager.RegisterRootNotifierAsync(node, pending.Token).ConfigureAwait(false);
                         if (RegisteredForTest != null)
                         {

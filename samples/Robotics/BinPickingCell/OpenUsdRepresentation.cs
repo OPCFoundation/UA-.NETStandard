@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.OpenUsd;
 using Opc.Ua.OpenUsd.Server;
+using Opc.Ua.Server;
 using ReferenceTypeIds = Opc.Ua.ReferenceTypeIds;
 
 namespace Vision.BinPickingCell
@@ -58,10 +59,9 @@ namespace Vision.BinPickingCell
                 root.AddReference(ReferenceTypeIds.HasComponent, true, Opc.Ua.ObjectIds.Server);
                 UsdAssetDelivery.AttachStageAssets(SystemContext, m_cellStage, ns, servedAssets, "bin-picking");
                 SystemContext.AssignInstanceChildNodeIds(root);
-                _ = await Manager.AddNodeAsync(
-                    SystemContext,
-                    NodeId.Null,
+                _ = await Manager.AddressSpace.AddNodeAsync(
                     root,
+                    new AddNodeOptions { NodeIds = NodeIdAssignment.Assign },
                     cancellationToken).ConfigureAwait(false);
 
                 m_openUsdRoot = root;
@@ -158,10 +158,9 @@ namespace Vision.BinPickingCell
             {
                 return;
             }
-            _ = await Manager.AddNodeAsync(
-                SystemContext,
-                NodeId.Null,
+            _ = await Manager.AddressSpace.AddNodeAsync(
                 m_partStateFolder,
+                new AddNodeOptions { NodeIds = NodeIdAssignment.Assign },
                 cancellationToken).ConfigureAwait(false);
 
             // The Server object belongs to the core node manager, so the forward reference is
@@ -258,10 +257,9 @@ namespace Vision.BinPickingCell
                     // registering it here as well would add its parent a second time.
                     continue;
                 }
-                _ = await Manager.AddNodeAsync(
-                    SystemContext,
-                    representation.Parent!.NodeId,
+                _ = await Manager.AddressSpace.AddNodeAsync(
                     representation,
+                    new AddNodeOptions { ParentId = representation.Parent!.NodeId, NodeIds = NodeIdAssignment.Assign },
                     cancellationToken).ConfigureAwait(false);
             }
             await AddPartStateAsync(cancellationToken).ConfigureAwait(false);

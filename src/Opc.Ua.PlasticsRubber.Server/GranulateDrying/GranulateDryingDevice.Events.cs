@@ -31,8 +31,7 @@ namespace Opc.Ua.GranulateDrying.Server
                 {
                     if (m_registered)
                     {
-                        await m_runtime.Manager.DeleteNodeAsync(
-                            m_runtime.Manager.SystemContext, alarm.NodeId, cancellationToken).ConfigureAwait(false);
+                        await m_runtime.Manager.AddressSpace.RemoveNodeAsync(alarm.NodeId, cancellationToken).ConfigureAwait(false);
                     }
                     if (alarm.Parent is BaseObjectState source)
                     {
@@ -78,7 +77,7 @@ namespace Opc.Ua.GranulateDrying.Server
                 m_errors.Add(error.Id, alarm);
                 if (m_registered)
                 {
-                    await m_runtime.Manager.AddPredefinedNodeAsync(alarm, cancellationToken).ConfigureAwait(false);
+                    await m_runtime.Manager.AddressSpace.AddNodeAsync(alarm, cancellationToken).ConfigureAwait(false);
                 }
             }
             for (int ii = 1; ii <= Options.Maintenance.Count; ii++)
@@ -111,7 +110,7 @@ namespace Opc.Ua.GranulateDrying.Server
                 m_maintenanceErrors.Add(ii, alarm);
                 if (m_registered)
                 {
-                    await m_runtime.Manager.AddPredefinedNodeAsync(alarm, cancellationToken).ConfigureAwait(false);
+                    await m_runtime.Manager.AddressSpace.AddNodeAsync(alarm, cancellationToken).ConfigureAwait(false);
                 }
             }
         }

@@ -121,22 +121,14 @@ namespace Alarms
         /// Does any initialization required before the address space can be used.
         /// </summary>
         /// <remarks>
-        /// The externalReferences is an out parameter that allows the node manager to link to nodes
-        /// in other node managers. For example, the 'Objects' node is managed by the server node manager (ServerNodeManager) and
-        /// should have a reference to the root folder node(s) exposed by this node manager.
+        /// The alarms folder carries an inverse Organizes reference to the Objects
+        /// folder; the activation publishes the forward reference on its owner.
         /// </remarks>
         /// <exception cref="InvalidOperationException">The Alarms.AlarmController type could not be found.</exception>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override async ValueTask ConfigureAsync(
+            INodeManagerBuilder builder,
+            CancellationToken cancellationToken)
         {
-            if (!externalReferences.TryGetValue(
-                ObjectIds.ObjectsFolder,
-                out IList<IReference>? references))
-            {
-                externalReferences[ObjectIds.ObjectsFolder] = references = [];
-            }
-
             FolderState? alarmsFolder = null;
             MethodState? startMethod = null;
             MethodState? startBranchMethod = null;
@@ -159,11 +151,6 @@ namespace Alarms
                     ReferenceTypeIds.Organizes,
                     true,
                     ObjectIds.ObjectsFolder);
-                references.Add(
-                    new NodeStateReference(
-                        ReferenceTypeIds.Organizes,
-                        false,
-                        alarmsFolder.NodeId));
                 alarmsFolder.EventNotifier = EventNotifiers.SubscribeToEvents;
                 await AddRootNotifierAsync(alarmsFolder, cancellationToken).ConfigureAwait(false);
 
@@ -467,7 +454,7 @@ namespace Alarms
                         b,
                     [.. GetAlarmStates()]);
 
-                await AddPredefinedNodeAsync(alarmsFolder, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(alarmsFolder, cancellationToken).ConfigureAwait(false);
 
                 // ownership transferred to predefined nodes
                 alarmsFolder = null;
@@ -488,19 +475,16 @@ namespace Alarms
             // activated none of its behaviors.
             //
             // The simulation timer is a resource with a lifetime, so it is attached as a
-            // manager-scoped behavior instead of being started by hand. Sealing activates
+            // manager-scoped behavior instead of being started by hand. The activation's seal activates
             // it, and the lease returned here is what stops it again — released in
             // reverse order with every other behavior when the address space is deleted,
             // rather than depending on Dispose remembering to.
-            NodeManagerBuilder builder = CreateFluentBuilder(NamespaceIndex);
             builder.Attach((_, _) =>
             {
                 StartTimer();
                 m_allowEntry = true;
                 return new ValueTask<IAsyncDisposable?>(new SimulationLease(this));
             });
-
-            await builder.SealAsync(cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>

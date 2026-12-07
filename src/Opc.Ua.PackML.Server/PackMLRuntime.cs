@@ -191,12 +191,12 @@ namespace Opc.Ua.PackML.Server
                     m_pendingUnits.Add(unit);
                 }
 
-                await m_manager.AddPredefinedNodeAsync(unit.ModeDataType, cancellationToken).ConfigureAwait(false);
-                await m_manager.AddExternalReferenceAsync(
-                    unit.ModeDataType,
+                await m_manager.AddressSpace.AddNodeAsync(unit.ModeDataType, cancellationToken).ConfigureAwait(false);
+                await m_manager.AddressSpace.AddReferenceAsync(
                     Ua.DataTypeIds.Enumeration,
                     Ua.ReferenceTypeIds.HasSubtype,
                     false,
+                    unit.ModeDataType.NodeId,
                     cancellationToken).ConfigureAwait(false);
                 unit.Node.ReferenceTypeId = parent is null
                     ? Ua.ReferenceTypeIds.Organizes
@@ -211,14 +211,14 @@ namespace Opc.Ua.PackML.Server
                     parent.AddNotifier(m_manager.SystemContext, Ua.ReferenceTypeIds.HasEventSource, false, unit.Node);
                     unit.Node.AddNotifier(m_manager.SystemContext, Ua.ReferenceTypeIds.HasEventSource, true, parent);
                 }
-                await m_manager.AddPredefinedNodeAsync(unit.Node, cancellationToken).ConfigureAwait(false);
+                await m_manager.AddressSpace.AddNodeAsync(unit.Node, cancellationToken).ConfigureAwait(false);
                 if (parent is null)
                 {
-                    await m_manager.AddExternalReferenceAsync(
-                        unit.Node,
+                    await m_manager.AddressSpace.AddReferenceAsync(
                         Ua.ObjectIds.ObjectsFolder,
                         Ua.ReferenceTypeIds.Organizes,
                         false,
+                        unit.Node.NodeId,
                         cancellationToken).ConfigureAwait(false);
                 }
                 NodeId folderId = ExpandedNodeId.ToNodeId(
@@ -228,11 +228,11 @@ namespace Opc.Ua.PackML.Server
                     throw new ServiceResultException(
                         StatusCodes.BadNodeIdUnknown, "The PackMLObjects folder is unavailable.");
                 }
-                await m_manager.AddReferenceFromNodeAsync(
-                    unit.Node,
+                await m_manager.AddressSpace.AddReferenceAsync(
                     folderId,
                     Ua.ReferenceTypeIds.Organizes,
                     false,
+                    unit.Node.NodeId,
                     cancellationToken).ConfigureAwait(false);
                 // Parentless units have no notifier to propagate through, so they
                 // become Server roots. The standalone owner keeps registering every unit.
@@ -286,8 +286,7 @@ namespace Opc.Ua.PackML.Server
                         // Never delete a node that another owner indexed under the same NodeId.
                         if (ReferenceEquals(m_manager.Find(registeredNode.NodeId), registeredNode))
                         {
-                            await m_manager.DeleteNodeAsync(
-                                m_manager.SystemContext, registeredNode.NodeId, CancellationToken.None)
+                            await m_manager.AddressSpace.RemoveNodeAsync(registeredNode.NodeId, CancellationToken.None)
                                 .ConfigureAwait(false);
                         }
                     }

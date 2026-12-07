@@ -65,6 +65,19 @@ namespace MemoryBuffer
                 new MemoryBufferConfiguration();
         }
 
+        /// <inheritdoc/>
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            base.DefineAddressSpace(definition);
+            definition.AddNodes(CreatePredefinedNodes);
+            definition.Configure(ConfigureAddressSpaceAsync);
+        }
+
+        private NodeStateCollection CreatePredefinedNodes(ISystemContext context)
+        {
+            return new NodeStateCollection().AddMemoryBuffer(context);
+        }
+
         /// <summary>
         /// Does any initialization required before the address space can be used.
         /// </summary>
@@ -73,12 +86,10 @@ namespace MemoryBuffer
         /// in other node managers. For example, the 'Objects' node is managed by the server node manager (ServerNodeManager) and
         /// should have a reference to the root folder node(s) exposed by this node manager.
         /// </remarks>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        private async ValueTask ConfigureAddressSpaceAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
         {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-
             ushort namespaceIndex = Server.NamespaceUris
                 .GetIndexOrAppend(Namespaces.MemoryBuffer);
 
@@ -125,24 +136,13 @@ namespace MemoryBuffer
                 // buffer is handed them; without this they resolve to
                 // nothing. The virtual tags below are still ephemeral
                 // and are not registered.
-                await AddPredefinedNodeAsync(bufferNode, cancellationToken)
+                await AddressSpace.AddNodeAsync(bufferNode, cancellationToken)
                     .ConfigureAwait(false);
 
                 // save the buffers for easy look up later. The dictionary
                 // is only written while the address space is created.
                 m_buffers[bufferNode.SymbolicName] = bufferNode;
             }
-        }
-
-        /// <summary>
-        /// Loads a node set from a file or resource and adds them to the set of predefined nodes.
-        /// </summary>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
-        {
-            return new ValueTask<NodeStateCollection>(
-                new NodeStateCollection().AddMemoryBuffer(context));
         }
 
         /// <summary>

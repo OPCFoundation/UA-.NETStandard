@@ -56,6 +56,25 @@ namespace Boiler
                 .WithDefaultNamespaceIndex(m_namespaceIndex);
         }
 
+        /// <inheritdoc/>
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            base.DefineAddressSpace(definition);
+            definition.AddNodes(CreatePredefinedNodes);
+            // Upgrades each passive boiler and autostarts its simulation state machine.
+            definition.OnInstanceOf<BoilerState>(
+                new ExpandedNodeId(ObjectTypes.BoilerType, Namespaces.Boiler),
+                (hook, boiler) => StartSimulationAsync(hook.SystemContext, boiler, hook.CancellationToken),
+                static parent => new BoilerState(parent),
+                includeSubtypes: false);
+            definition.Configure(ConfigureAddressSpaceAsync);
+        }
+
+        private NodeStateCollection CreatePredefinedNodes(ISystemContext context)
+        {
+            return new NodeStateCollection().AddBoiler(context);
+        }
+
         /// <summary>
         /// Does any initialization required before the address space can be used.
         /// </summary>
@@ -64,11 +83,10 @@ namespace Boiler
         /// in other node managers. For example, the 'Objects' node is managed by the server node manager (ServerNodeManager) and
         /// should have a reference to the root folder node(s) exposed by this node manager.
         /// </remarks>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        private async ValueTask ConfigureAddressSpaceAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
         {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
             await CreateBoilerAsync(SystemContext, 2, cancellationToken).ConfigureAwait(false);
         }
 
@@ -113,10 +131,8 @@ namespace Boiler
             UpdateDisplayName(boiler.FlowController!, unitLabel);
             UpdateDisplayName(boiler.CustomController!, unitLabel);
 
-            await AddPredefinedNodeAsync(context, boiler, PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
-
-            // Autostart boiler simulation state machine
-            await StartSimulationAsync(context, boiler, cancellationToken).ConfigureAwait(false);
+            // The BoilerType instance hook autostarts the simulation state machine.
+            await AddressSpace.AddNodeAsync(boiler, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -163,53 +179,6 @@ namespace Boiler
             }
 
             instance.DisplayName = displayName;
-        }
-
-        /// <summary>
-        /// Loads a node set from a file or resource and adds them to the set of predefined nodes.
-        /// </summary>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
-        {
-            return new ValueTask<NodeStateCollection>(new NodeStateCollection().AddBoiler(context));
-        }
-
-        /// <summary>
-        /// Replaces the generic node with a node specific to the model.
-        /// </summary>
-        protected override async ValueTask<NodeState> AddBehaviourToPredefinedNodeAsync(
-            ISystemContext context,
-            NodeState predefinedNode,
-            CancellationToken cancellationToken = default)
-        {
-            if (predefinedNode is not BaseObjectState passiveNode)
-            {
-                return predefinedNode;
-            }
-
-            NodeId typeId = passiveNode.TypeDefinitionId;
-
-            if (!IsNodeIdInNamespace(typeId) ||
-                !typeId.TryGetValue(out uint typeIdNumeric) ||
-                typeIdNumeric != ObjectTypes.BoilerType)
-            {
-                return predefinedNode;
-            }
-
-            if (passiveNode is not BoilerState activeNode)
-            {
-                activeNode = new BoilerState(passiveNode.Parent);
-                activeNode.Create(context, passiveNode);
-
-                // replace the node in the parent.
-                passiveNode.Parent?.ReplaceChild(context, activeNode);
-            }
-
-            // Autostart boiler simulation state machine
-            await StartSimulationAsync(context, activeNode, cancellationToken).ConfigureAwait(false);
-
-            return activeNode;
         }
 
         private readonly ushort m_namespaceIndex;

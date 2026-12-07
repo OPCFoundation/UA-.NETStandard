@@ -179,7 +179,7 @@ namespace Opc.Ua.PADIM.Server
                 {
                     configure?.Invoke(signal);
                     parent.AddChild(signal);
-                    await Manager.AddPredefinedNodeAsync(State, ct).ConfigureAwait(false);
+                    await Manager.AddressSpace.AddNodeAsync(State, ct).ConfigureAwait(false);
                 }
                 catch (Exception failure)
                 {
@@ -190,7 +190,7 @@ namespace Opc.Ua.PADIM.Server
                     parent.RemoveChild(signal);
                     try
                     {
-                        await Manager.DeleteNodeAsync(Context, signal.NodeId, CancellationToken.None)
+                        await Manager.AddressSpace.RemoveNodeAsync(signal.NodeId, CancellationToken.None)
                             .ConfigureAwait(false);
                     }
                     catch (Exception cleanupFailure)
@@ -210,7 +210,7 @@ namespace Opc.Ua.PADIM.Server
         public ValueTask RegisterAsync(CancellationToken cancellationToken = default)
         {
             return RunAsync(
-                async ct => await Manager.AddPredefinedNodeAsync(State, ct).ConfigureAwait(false),
+                async ct => await Manager.AddressSpace.AddNodeAsync(State, ct).ConfigureAwait(false),
                 cancellationToken);
         }
 

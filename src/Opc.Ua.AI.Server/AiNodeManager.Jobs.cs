@@ -138,7 +138,7 @@ namespace Opc.Ua.AI.Server
 
                 ProtectOwnedTree(job, owner);
                 Child<FolderState>(m_root!, BrowseNames.Jobs).AddChild(job);
-                AddPredefinedNodeSynchronously(job);
+                AddressSpace.AddNode(job);
                 m_jobs.Add(job.NodeId);
             }
 
@@ -146,7 +146,7 @@ namespace Opc.Ua.AI.Server
             {
                 // Outside the lock: only DeleteNodeAsync exists, and holding a lock
                 // across it is what the transfer path had to be fixed for.
-                await DeleteNodeAsync(SystemContext, stale.Value, ct).ConfigureAwait(false);
+                await AddressSpace.RemoveNodeAsync(stale.Value, ct).ConfigureAwait(false);
             }
 
             // Fire and forget by design: the caller has its NodeId and the result

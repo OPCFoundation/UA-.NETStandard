@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Server;
 using Opc.Ua.Server.NodeManager;
 using Opc.Ua.Server.StateMachines;
 
@@ -41,7 +42,8 @@ namespace Opc.Ua.MachineTool.Server
                     IsPartOfTypeHierarchy = true
                 };
                 m_eventTypes.Add(baseId, concrete);
-                await m_context.Manager.AddPredefinedNodeAsync(concrete, cancellationToken).ConfigureAwait(false);
+                await m_context.Manager.AddressSpace.AddNodeAsync(
+                    concrete, new AddNodeOptions { EmitModelChange = false }, cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -417,8 +419,7 @@ namespace Opc.Ua.MachineTool.Server
                 {
                     try
                     {
-                        await m_context.Manager.DeleteNodeAsync(
-                            m_context.Manager.SystemContext, type.NodeId, CancellationToken.None).ConfigureAwait(false);
+                        await m_context.Manager.AddressSpace.RemoveNodeAsync(type.NodeId, CancellationToken.None).ConfigureAwait(false);
                     }
                     catch (Exception exception)
                     {

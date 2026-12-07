@@ -56,25 +56,26 @@ namespace Opc.Ua.Positioning.Server
         }
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            base.DefineAddressSpace(definition);
+            definition
+                .AddNodes(CreatePredefinedNodes)
+                .Configure(ConfigurePositioningAsync);
+        }
+
+        private static NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
             var nodes = new NodeStateCollection();
             nodes.AddOpcUaRsl(context);
             nodes.AddOpcUaGpos(context);
-            return new ValueTask<NodeStateCollection>(nodes);
+            return nodes;
         }
 
-        /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        private async ValueTask ConfigurePositioningAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
         {
-            await LoadPredefinedNodesAsync(
-                SystemContext,
-                externalReferences,
-                cancellationToken).ConfigureAwait(false);
             await PositioningNamespaceMetadata.EnsureAsync(
                 this,
                 cancellationToken).ConfigureAwait(false);

@@ -49,16 +49,23 @@ namespace Opc.Ua.WotCon.Server.Materialization
             m_preparedSources = sources;
         }
 
+        /// <inheritdoc/>
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            base.DefineAddressSpace(definition);
+            definition.Configure(CreateCanonicalAddressSpaceAsync);
+        }
+
         /// <summary>
         /// Creates the canonical address space from the captured view state.
         /// </summary>
-        /// <param name="externalReferences">The external references.</param>
+        /// <param name="activation">The activation.</param>
         /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        private async ValueTask CreateCanonicalAddressSpaceAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
         {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+            IDictionary<NodeId, IList<IReference>> externalReferences = activation.ExternalReferences;
             if (m_canonicalState is null)
             {
                 return;
@@ -200,7 +207,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
             foreach (ViewState view in views.Values)
             {
-                await AddPredefinedNodeAsync(view, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(view, cancellationToken).ConfigureAwait(false);
             }
         }
 

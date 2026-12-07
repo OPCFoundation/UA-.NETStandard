@@ -285,7 +285,7 @@ namespace Opc.Ua.Di.Server
                 Value = Variant.From(duration.TotalMilliseconds),
                 StatusCode = StatusCodes.Good
             };
-            await AddPredefinedNodeAsync(timeout, cancellationToken).ConfigureAwait(false);
+            await AddressSpace.AddNodeAsync(timeout, cancellationToken).ConfigureAwait(false);
             capabilities.AddChild(timeout);
         }
 

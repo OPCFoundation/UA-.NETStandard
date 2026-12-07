@@ -133,7 +133,7 @@ namespace Opc.Ua.AI.Server
                 ProtectOwnedTree(node, owner);
                 m_transfers[node.NodeId] = entry;
                 Child<FolderState>(m_root!, BrowseNames.Jobs).AddChild(node);
-                AddPredefinedNodeSynchronously(node);
+                AddressSpace.AddNode(node);
             }
 
             return new BeginTransferMethodStateResult
@@ -380,7 +380,7 @@ namespace Opc.Ua.AI.Server
                 m_files.Detach(entry.Node);
             }
 
-            await DeleteNodeAsync(SystemContext, transferId, ct).ConfigureAwait(false);
+            await AddressSpace.RemoveNodeAsync(transferId, ct).ConfigureAwait(false);
             entry.Dispose();
             return ServiceResult.Good;
         }
@@ -422,7 +422,7 @@ namespace Opc.Ua.AI.Server
 
             foreach (TransferEntry entry in expired)
             {
-                await DeleteNodeAsync(SystemContext, entry.Node.NodeId, ct)
+                await AddressSpace.RemoveNodeAsync(entry.Node.NodeId, ct)
                     .ConfigureAwait(false);
                 entry.Dispose();
             }

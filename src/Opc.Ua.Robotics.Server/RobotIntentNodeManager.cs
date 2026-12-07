@@ -207,34 +207,45 @@ namespace Opc.Ua.Robotics.Server
         }
 
         /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            await LoadPredefinedNodesAsync(SystemContext, externalReferences, cancellationToken)
-                .ConfigureAwait(false);
+            base.DefineAddressSpace(definition);
+            definition
+                .AddNodes(CreatePredefinedNodes)
+                .Configure(ConfigureRobotIntentAsync)
+                .OnActivated(StartRobotIntentAsync);
+        }
+
+        private async ValueTask ConfigureRobotIntentAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
+        {
             RegisterEncodeables(SystemContext);
-            m_root = await GetOrCreateRootAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+            m_root = await GetOrCreateRootAsync(cancellationToken).ConfigureAwait(false);
             if (m_runner != null)
             {
                 await m_runner.RunAsync(this, m_root, m_options, cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        private ValueTask StartRobotIntentAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
+        {
             StartIntentControllerHosts();
             PublishServerProfiles();
             m_logger.NodeManagerReady();
+            return default;
         }
 
-        /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        private NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
             var nodes = new NodeStateCollection();
             for (int ii = 0; ii < m_providers.Count; ii++)
             {
                 m_providers[ii].AddPredefinedNodes(nodes, context);
             }
-            return new ValueTask<NodeStateCollection>(nodes);
+            return nodes;
         }
 
         /// <inheritdoc/>
@@ -355,7 +366,6 @@ namespace Opc.Ua.Robotics.Server
         }
 
         private async ValueTask<RobotIntentRootState> GetOrCreateRootAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
             CancellationToken cancellationToken)
         {
             var robotIntentRootId = ExpandedNodeId.ToNodeId(
@@ -368,15 +378,13 @@ namespace Opc.Ua.Robotics.Server
             }
 
             root = CreateRoot();
-            await AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
-            if (!externalReferences.TryGetValue(global::Opc.Ua.ObjectIds.Server, out IList<IReference>? references))
-            {
-                externalReferences[global::Opc.Ua.ObjectIds.Server] = references = [];
-            }
-            references.Add(new NodeStateReference(
+            await AddressSpace.AddNodeAsync(root, cancellationToken).ConfigureAwait(false);
+            await AddressSpace.AddReferenceAsync(
+                global::Opc.Ua.ObjectIds.Server,
                 global::Opc.Ua.ReferenceTypeIds.HasComponent,
                 false,
-                root.NodeId));
+                root.NodeId,
+                cancellationToken).ConfigureAwait(false);
             return root;
         }
 
@@ -389,11 +397,11 @@ namespace Opc.Ua.Robotics.Server
             root.SpecificationVersion!.Value = m_options.SpecificationVersion;
             if (FindPredefinedNode<NodeState>(root.Controllers!.NodeId) == null)
             {
-                await AddPredefinedNodeAsync(root.Controllers, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(root.Controllers, cancellationToken).ConfigureAwait(false);
             }
             if (FindPredefinedNode<NodeState>(root.SpecificationVersion.NodeId) == null)
             {
-                await AddPredefinedNodeAsync(root.SpecificationVersion, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(root.SpecificationVersion, cancellationToken).ConfigureAwait(false);
             }
         }
 

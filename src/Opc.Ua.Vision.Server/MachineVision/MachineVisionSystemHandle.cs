@@ -143,7 +143,7 @@ namespace Opc.Ua.Vision.Server
                 runtime.BindSteps();
                 runtime.BindSafety();
                 MachineVisionNodes.AttachRoot(context, state);
-                await context.Manager.AddPredefinedNodeAsync(state, cancellationToken).ConfigureAwait(false);
+                await context.Manager.AddressSpace.AddNodeAsync(state, cancellationToken).ConfigureAwait(false);
                 context.Manager.AddRootNotifier(state);
                 runtime.ControlState.SetState(context.Context, Control.StateIds.Preoperational);
                 runtime.AutomaticState.SetState(context.Context, 0);
@@ -161,8 +161,7 @@ namespace Opc.Ua.Vision.Server
                 {
                     context.Root.RemoveChild(state);
                     await runtime.DisposeAsync().ConfigureAwait(false);
-                    await context.Manager.DeleteNodeAsync(
-                        context.Manager.SystemContext, state.NodeId, CancellationToken.None).ConfigureAwait(false);
+                    await context.Manager.AddressSpace.RemoveNodeAsync(state.NodeId, CancellationToken.None).ConfigureAwait(false);
                 }
             }
         }
@@ -210,7 +209,7 @@ namespace Opc.Ua.Vision.Server
                 BaseVariableState value = MachineVisionNodes.Require<BaseVariableState>(
                     m_context.Manager, State, "SystemState");
                 MachineVisionNodes.Set(m_context.Context, value, Variant.FromStructure(state, copy: true), Now);
-                await m_context.Manager.AddPredefinedNodeAsync(value, cancellationToken).ConfigureAwait(false);
+                await m_context.Manager.AddressSpace.AddNodeAsync(value, cancellationToken).ConfigureAwait(false);
                 await value.ClearChangeMasksAsync(m_context.Context, false, CancellationToken.None)
                     .ConfigureAwait(false);
             }
