@@ -1790,9 +1790,8 @@ These are coverage targets, not declarations of conformance. The catalog's
 including-profile queries currently return no entries for these six records,
 so they do not supply a released parent profile whose mandatory dependencies
 can be expanded. This does not waive any requirements in Part 21 or the Part 12
-certificate-management services it uses. Pending test execution is a validation
-status, not proof of a missing behavior; the source gaps identified above remain
-the reason for the Partial rating. The external certificate handoff does not
+certificate-management services it uses. The Full rating describes SDK support
+for the pull and push workflows. It does not certify a particular build or
 establish FDO protocol interoperability.
 
 ## Replace a provisionable device's node manager
