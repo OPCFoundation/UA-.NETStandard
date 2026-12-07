@@ -16,8 +16,9 @@ namespace Opc.Ua.Server
     /// <para>
     /// The kind of an item is fixed when it is created: a <see cref="DataChangeMonitoredItem"/>
     /// reports data changes and an <see cref="EventMonitoredItem"/> reports events. Use
-    /// <see cref="Create"/> or <see cref="Restore(IServerInternal, IAsyncNodeManager, object, IStoredMonitoredItem, TimeProvider?)"/> to create the item of the kind its filter
-    /// or stored state asks for.
+    /// <see cref="Create"/> or
+    /// <see cref="Restore(IServerInternal, IAsyncNodeManager, NodeHandle, IStoredMonitoredItem, TimeProvider?)"/>
+    /// to create the item of the kind its filter or stored state asks for.
     /// </para>
     /// <para>
     /// The class cannot be derived from outside of the server library and both
@@ -55,7 +56,7 @@ namespace Opc.Ua.Server
         public static MonitoredItem Create(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             uint subscriptionId,
             uint id,
             ReadValueId itemToMonitor,
@@ -101,7 +102,7 @@ namespace Opc.Ua.Server
         public static MonitoredItem Restore(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             IStoredMonitoredItem storedMonitoredItem,
             TimeProvider? timeProvider = null)
         {
@@ -143,7 +144,7 @@ namespace Opc.Ua.Server
         internal static MonitoredItem Restore(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             IStoredMonitoredItem storedMonitoredItem,
             TimeProvider? timeProvider,
             NodeManagerGeneration sourceGeneration)
@@ -175,7 +176,7 @@ namespace Opc.Ua.Server
         private protected MonitoredItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             uint subscriptionId,
             uint id,
             ReadValueId itemToMonitor,
@@ -241,7 +242,7 @@ namespace Opc.Ua.Server
             IStoredMonitoredItem storedMonitoredItem,
             TimeProvider? timeProvider,
             IAsyncNodeManager? nodeManager,
-            object? managerHandle,
+            NodeHandle? managerHandle,
             NodeManagerGeneration? sourceGeneration)
         {
             if (storedMonitoredItem == null)
@@ -433,7 +434,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The handle assigned by the bound node manager, or null while the item is unresolved.
         /// </summary>
-        public object? ManagerHandle { get; private set; }
+        public NodeHandle? ManagerHandle { get; private set; }
 
         /// <summary>
         /// The identifier for the subscription that owns the monitored item.
@@ -963,7 +964,7 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 return new MonitoredItemSourceSnapshot(
-                    Generation, ManagerHandle as NodeHandle, m_sourceRevision, m_releasedGeneration);
+                    Generation, ManagerHandle, m_sourceRevision, m_releasedGeneration);
             }
         }
 
@@ -971,7 +972,7 @@ namespace Opc.Ua.Server
         bool IMonitoredItemGenerationBinding.TryBindSource(
             long sourceRevision,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             out long boundRevision,
             MonitoredItemAdoption? adoption)
         {
@@ -984,7 +985,7 @@ namespace Opc.Ua.Server
         internal bool TryBindSource(
             long sourceRevision,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             NodeManagerGeneration sourceGeneration,
             out long boundRevision)
         {
@@ -996,7 +997,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private protected bool BindSource(
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             long sourceRevision,
             out long boundRevision,
             NodeManagerGeneration? sourceGeneration = null,
@@ -1627,9 +1628,11 @@ namespace Opc.Ua.Server
         /// <param name="server">The server providing the type tree and system context.</param>
         /// <param name="managerHandle">The node manager handle of the monitored source node.</param>
         /// <returns>The metadata snapshot, or null when the handle does not carry a node.</returns>
-        private protected static SourceMetadataSnapshot? CaptureSourceMetadata(IServerInternal server, object managerHandle)
+        private protected static SourceMetadataSnapshot? CaptureSourceMetadata(
+            IServerInternal server,
+            NodeHandle managerHandle)
         {
-            if (managerHandle is not NodeHandle { Node: { } source })
+            if (managerHandle is not { Node: { } source })
             {
                 return null;
             }
@@ -2129,7 +2132,7 @@ namespace Opc.Ua.Server
         bool IMonitoredItemGenerationBinding.TryBindSource(
             long sourceRevision,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             NodeManagerGeneration sourceGeneration,
             out long boundRevision)
         {

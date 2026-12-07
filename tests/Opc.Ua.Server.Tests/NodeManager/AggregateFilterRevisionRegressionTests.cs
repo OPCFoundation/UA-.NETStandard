@@ -121,7 +121,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
         /// <summary>
         /// Verifies that the revised processing interval is at least twice the revised sampling interval
-        /// (Part 4 §7.22.4 AggregateFilterResult, M5-4) in both node-manager implementations.
+        /// (Part 4 §7.22.4 AggregateFilterResult, M5-4) in the asynchronous node-manager implementation.
         /// </summary>
         [TestCase(1500.0, 2000.0, 4000.0)]
         [TestCase(5000.0, 2000.0, 5000.0)]

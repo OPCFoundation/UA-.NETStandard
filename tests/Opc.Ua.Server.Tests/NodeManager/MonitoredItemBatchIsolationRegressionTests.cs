@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -91,8 +92,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Verifies that request cancellation stops batch dispatch rather than being converted to an item-level
-        /// failure.
+        /// Verifies that request cancellation fails the request rather than being converted to an item-level
+        /// failure. The owners of a request run concurrently, so every owner was dispatched.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
@@ -102,7 +103,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var harness = new BatchHarness(partial: false, cancellation);
             await Assert.CatchAsync<OperationCanceledException>(async () =>
                 await harness.DispatchAsync(setMode, cancellation.Token).ConfigureAwait(false));
-            Assert.That(harness.Calls, Is.EqualTo(s_cancelledOwners));
+            Assert.That(harness.Calls, Is.EquivalentTo(s_allOwners));
             Assert.That(harness.Errors[0].StatusCode, Is.EqualTo(StatusCodes.Good));
         }
 
@@ -152,28 +153,29 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     NodeId = new NodeId("Source", ns),
                     EventNotifier = EventNotifiers.SubscribeToEvents
                 };
+                var sourceHandle = new NodeHandle(source.NodeId, source);
                 var owner = new Mock<IAsyncNodeManager>();
                 owner.As<IAllEventsSubscriptionAsyncNodeManager>();
                 owner.SetupGet(value => value.NamespaceUris).Returns([uri]);
                 owner.Setup(value => value.GetManagerHandleAsync(
                         source.NodeId, It.IsAny<CancellationToken>()))
-                    .Returns(new ValueTask<object?>(source));
+                    .Returns(new ValueTask<NodeHandle?>(sourceHandle));
                 owner.Setup(value => value.GetNodeMetadataAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<object>(),
+                        It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(),
                         It.IsAny<BrowseResultMask>(), It.IsAny<CancellationToken>()))
-                    .Returns(new ValueTask<NodeMetadata?>(new NodeMetadata(source, source.NodeId)
+                    .Returns(new ValueTask<NodeMetadata?>(new NodeMetadata(sourceHandle, source.NodeId)
                     {
                         NodeClass = NodeClass.Object,
                         EventNotifier = EventNotifiers.SubscribeToEvents
                     }));
                 owner.Setup(value => value.SubscribeToEventsAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<object>(), 1,
+                        It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(), 1,
                         It.IsAny<IEventMonitoredItem>(), false, It.IsAny<CancellationToken>()))
                     .Returns(() => throws
                         ? throw new ServiceResultException(StatusCodes.BadServerNotConnected)
                         : new ValueTask<ServiceResult>(StatusCodes.BadServerNotConnected));
                 owner.Setup(value => value.SubscribeToEventsAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<object>(), 1,
+                        It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(), 1,
                         It.IsAny<IEventMonitoredItem>(), true, It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
                 var factory = new Mock<IMainNodeManagerFactory>();
@@ -221,7 +223,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(items[0], Is.Null);
                 Assert.That(events.GetMonitoredItems(), Is.Empty);
                 owner.Verify(value => value.SubscribeToEventsAsync(
-                    context, source, 1, It.IsAny<IEventMonitoredItem>(), true, CancellationToken.None), Times.Once);
+                    context, sourceHandle, 1, It.IsAny<IEventMonitoredItem>(), true, CancellationToken.None), Times.Once);
             }
         }
 
@@ -249,21 +251,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     var owner = new Mock<IAsyncNodeManager>();
                     owner.As<IAllEventsSubscriptionAsyncNodeManager>();
                     owner.SetupGet(value => value.NamespaceUris).Returns(["urn:batch-owner:" + ownerIndex]);
-                    owner.Setup(value => value.DeleteMonitoredItemsAsync(
-                            It.IsAny<OperationContext>(), It.IsAny<IList<IMonitoredItem>>(),
-                            It.IsAny<IList<bool>>(), It.IsAny<IList<ServiceResult>>(),
-                            It.IsAny<CancellationToken>()))
-                        .Returns((OperationContext _, IList<IMonitoredItem> _, IList<bool> processed,
+                    owner.SetupDeleteMonitoredItems((OperationContext _, IList<IMonitoredItem> _, IList<bool> processed,
                             IList<ServiceResult> errors, CancellationToken ct) =>
                         {
                             Process(ownerNumber, processed, errors, partial, cancellation!, ct);
                             return default;
                         });
-                    owner.Setup(value => value.SetMonitoringModeAsync(
-                            It.IsAny<OperationContext>(), It.IsAny<MonitoringMode>(),
-                            It.IsAny<IList<IMonitoredItem>>(), It.IsAny<IList<bool>>(),
-                            It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                        .Returns((OperationContext _, MonitoringMode _, IList<IMonitoredItem> _, IList<bool> processed,
+                    owner.SetupSetMonitoringMode((OperationContext _, MonitoringMode _, IList<IMonitoredItem> _, IList<bool> processed,
                             IList<ServiceResult> errors, CancellationToken ct) =>
                         {
                             Process(ownerNumber, processed, errors, partial, cancellation!, ct);
@@ -312,7 +306,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             true, It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()))
                         .Returns(() => Unsubscribe(ownerIndex, all: true));
                     owner.Setup(value => value.SubscribeToEventsAsync(
-                            It.IsAny<OperationContext>(), It.IsAny<object>(), 1, It.IsAny<IEventMonitoredItem>(),
+                            It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(), 1, It.IsAny<IEventMonitoredItem>(),
                             true, It.IsAny<CancellationToken>()))
                         .Returns(() => Unsubscribe(ownerIndex, all: false));
                 }
@@ -388,17 +382,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public async ValueTask<ServiceResult> ModifyFirstItemAsync(CancellationToken ct)
             {
-                Mock.Get(m_owners[0]).Setup(value => value.ModifyMonitoredItemsAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<TimestampsToReturn>(),
-                        It.IsAny<IList<IMonitoredItem>>(), It.IsAny<ArrayOf<MonitoredItemModifyRequest>>(),
-                        It.IsAny<IList<ServiceResult>>(), It.IsAny<IList<MonitoringFilterResult>>(),
-                        It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext _, TimestampsToReturn _, IList<IMonitoredItem> _,
-                        ArrayOf<MonitoredItemModifyRequest> requests, IList<ServiceResult> errors,
+                Mock.Get(m_owners[0]).SetupModifyMonitoredItems(
+                    (OperationContext _, TimestampsToReturn _, IList<IMonitoredItem> _,
+                        ArrayOf<MonitoredItemModifyRequest> _, IList<ServiceResult> errors,
                         IList<MonitoringFilterResult> _, CancellationToken _) =>
                     {
                         Calls.Add(0);
-                        requests[0].Processed = true;
                         errors[0] = ServiceResult.Good;
                         return default;
                     });
@@ -438,11 +427,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 binding.SetupGet(value => value.IsSourceUnavailable).Returns(() => detached);
                 item.SetupGet(value => value.NodeManager).Returns(m_owners[0]);
                 m_items[0] = item.Object;
-                Mock.Get(m_owners[0]).Setup(value => value.DeleteMonitoredItemsAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<IList<IMonitoredItem>>(),
-                        It.IsAny<IList<bool>>(), It.IsAny<IList<ServiceResult>>(),
-                        It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext _, IList<IMonitoredItem> _, IList<bool> processed,
+                Mock.Get(m_owners[0]).SetupDeleteMonitoredItems((OperationContext _, IList<IMonitoredItem> _, IList<bool> processed,
                         IList<ServiceResult> errors, CancellationToken _) =>
                     {
                         detached = sourceReleased;
@@ -558,11 +543,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// Defines the owner sequence expected when only the first owner holds the item.
         /// </summary>
         private static readonly int[] s_firstOwner = [0];
-
-        /// <summary>
-        /// Defines the owner sequence expected when cancellation stops dispatch at the middle owner.
-        /// </summary>
-        private static readonly int[] s_cancelledOwners = [0, 1];
 
         /// <summary>
         /// Defines all-events unsubscribe attempts followed by the independent single-source unsubscribe.

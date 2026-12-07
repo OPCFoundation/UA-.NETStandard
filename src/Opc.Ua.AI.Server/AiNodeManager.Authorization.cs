@@ -176,7 +176,7 @@ namespace Opc.Ua.AI.Server
 
             foreach (NodeState target in new NodeState[] { deployment, invocationMethod })
             {
-                object? handle = await GetManagerHandleAsync(target.NodeId, ct).ConfigureAwait(false);
+                NodeHandle? handle = await GetManagerHandleAsync(target.NodeId, ct).ConfigureAwait(false);
                 if (handle is null)
                 {
                     return StatusCodes.BadNodeIdUnknown;

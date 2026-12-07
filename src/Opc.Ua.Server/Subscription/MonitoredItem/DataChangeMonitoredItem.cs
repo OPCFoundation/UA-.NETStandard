@@ -40,7 +40,7 @@ namespace Opc.Ua.Server
         public DataChangeMonitoredItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             uint subscriptionId,
             uint id,
             ReadValueId itemToMonitor,
@@ -87,7 +87,7 @@ namespace Opc.Ua.Server
         internal DataChangeMonitoredItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             uint subscriptionId,
             uint id,
             ReadValueId itemToMonitor,
@@ -160,7 +160,7 @@ namespace Opc.Ua.Server
         public DataChangeMonitoredItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             IStoredMonitoredItem storedMonitoredItem,
             TimeProvider? timeProvider = null)
             : this(
@@ -175,7 +175,7 @@ namespace Opc.Ua.Server
         internal DataChangeMonitoredItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             IStoredMonitoredItem storedMonitoredItem,
             TimeProvider? timeProvider,
             NodeManagerGeneration sourceGeneration)
@@ -205,7 +205,7 @@ namespace Opc.Ua.Server
             IStoredMonitoredItem storedMonitoredItem,
             TimeProvider? timeProvider,
             IAsyncNodeManager? nodeManager,
-            object? managerHandle,
+            NodeHandle? managerHandle,
             NodeManagerGeneration? sourceGeneration)
             : base(
                 server, RequireDataChangeItem(storedMonitoredItem), timeProvider,

@@ -185,7 +185,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
 
         /// <inheritdoc/>
         // TODO: Remove when CA2000 recognizes lifecycle ownership through ValueTask<IAsyncNodeManager>.
-#pragma warning disable CA2000 // Canonical lifecycle preparation takes ownership of the manager and adapter.
+#pragma warning disable CA2000 // Canonical lifecycle preparation takes ownership of the manager.
         ValueTask<IAsyncNodeManager> IAsyncNodeManagerFactory.CreateAsync(
             IServerInternal server,
             ApplicationConfiguration configuration,

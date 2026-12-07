@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -13,7 +14,7 @@ namespace Opc.Ua.Server.Tests
     {
         /// <summary>
         /// A single-node read through the dispatcher returns the value a multi-node read
-        /// returns.
+        /// returns, without a handle for a node manager with the default handle lookup.
         /// </summary>
         [Test]
         public async Task SingleNodeReadMatchesAMultiNodeReadAsync()
@@ -67,7 +68,7 @@ namespace Opc.Ua.Server.Tests
             value = await ReadAsync(dispatcher, session, readValueId).ConfigureAwait(false);
             Assert.That((int)value.WrappedValue, Is.EqualTo(2));
 
-            // a read without a session validates no permissions and routes nothing.
+            // a read without a session validates no permissions but resolves the node again.
             Assert.That(manager.PredefinedNodes.TryRemove(second, manager.PredefinedNodes[second]), Is.True);
             value = await ReadAsync(dispatcher, null, readValueId).ConfigureAwait(false);
             Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));

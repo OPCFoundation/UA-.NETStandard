@@ -703,22 +703,33 @@ namespace Opc.Ua.Server
 #pragma warning disable CA2000
             OperationContext context = MonitoredReadAuthorization.GetSubscriberContext(items[0], m_diagnosticsMask);
 #pragma warning restore CA2000
-            var itemsToRead = new ReadValueId[items.Count];
-            var states = new NodeOperationState[items.Count];
-            var values = new DataValue[items.Count];
-            var errors = new ServiceResult[items.Count];
+            int count = items.Count;
+            var itemsToRead = new ReadValueId[count];
+            var handles = new NodeHandle?[count];
+            var indexRanges = new NumericRange[count];
+            var values = new DataValue[count];
+            var errors = new ServiceResult[count];
 
-            for (int ii = 0; ii < items.Count; ii++)
+            // each item is read through the handle its node manager returned for it.
+            for (int ii = 0; ii < count; ii++)
             {
-                ISampledDataChangeMonitoredItem item = items[ii];
-                itemsToRead[ii] = item.GetReadValueId();
-                states[ii].Handle = item.ManagerHandle;
-                states[ii].ParsedIndexRange = item.IndexRange;
+                itemsToRead[ii] = items[ii].GetReadValueId();
+                handles[ii] = items[ii].ManagerHandle;
+                indexRanges[ii] = items[ii].IndexRange;
+            }
+
+            var batch = new OperationBatch<ReadValueId, DataValue>(itemsToRead, handles, null, values, errors)
+            {
+                IndexRanges = indexRanges
+            };
+            var operations = new ReadOperation[count];
+            for (int ii = 0; ii < count; ii++)
+            {
+                operations[ii] = new ReadOperation(batch, ii);
             }
 
             // read values.
-            await m_nodeManager.ReadAsync(context, 0, itemsToRead, states, values, errors, cancellationToken)
-                .ConfigureAwait(false);
+            await m_nodeManager.ReadAsync(context, 0, operations, cancellationToken).ConfigureAwait(false);
 
             ServerSystemContext systemContext = GetSampleSystemContext(context);
             // update monitored items, unless the group stopped while reading: its items
@@ -766,12 +777,9 @@ namespace Opc.Ua.Server
         /// </summary>
         private NodeState? ResolveSampledNode(ISampledDataChangeMonitoredItem item)
         {
-            return item.ManagerHandle switch
-            {
-                NodeHandle handle => handle.Node,
-                NodeState state => state,
-                _ => (m_nodeManager as AsyncCustomNodeManager)?.Find(item.NodeId)
-            };
+            return item.ManagerHandle is { } handle
+                ? handle.Node
+                : (m_nodeManager as AsyncCustomNodeManager)?.Find(item.NodeId);
         }
 
         /// <summary>
@@ -1101,17 +1109,15 @@ namespace Opc.Ua.Server
             private void Split(ISampledDataChangeMonitoredItem[] items, SamplingPartition[]? previous, int count)
             {
                 ReadValueId[]? readValueIds = null;
-                NodeOperationState[]? states = null;
                 PermissionVerdict[]? verdicts = null;
                 if (previous != null)
                 {
                     readValueIds = new ReadValueId[items.Length];
-                    states = new NodeOperationState[items.Length];
                     verdicts = new PermissionVerdict[items.Length];
                     int offset = 0;
                     foreach (SamplingPartition partition in previous)
                     {
-                        offset = partition.CopyStateTo(readValueIds, states, verdicts, offset);
+                        offset = partition.CopyStateTo(readValueIds, verdicts, offset);
                     }
                 }
 
@@ -1127,7 +1133,6 @@ namespace Opc.Ua.Server
                         start,
                         count == 1 ? items : items.AsSpan(start, end - start).ToArray(),
                         readValueIds?.AsSpan(start, end - start).ToArray(),
-                        states?.AsSpan(start, end - start).ToArray(),
                         verdicts?.AsSpan(start, end - start).ToArray());
                 }
 
@@ -1305,7 +1310,6 @@ namespace Opc.Ua.Server
                 int offset,
                 ISampledDataChangeMonitoredItem[] items,
                 ReadValueId[]? readValueIds = null,
-                NodeOperationState[]? states = null,
                 PermissionVerdict[]? verdicts = null)
             {
                 m_group = group;
@@ -1315,21 +1319,29 @@ namespace Opc.Ua.Server
                 // or merge does not move an item to a later slot.
                 m_slotOffset = offset % revalidationStride;
                 m_items = items;
-                if (readValueIds == null || states == null)
+                if (readValueIds == null)
                 {
                     readValueIds = new ReadValueId[items.Length];
-                    states = new NodeOperationState[items.Length];
                     for (int ii = 0; ii < items.Length; ii++)
                     {
                         readValueIds[ii] = items[ii].GetReadValueId();
-                        states[ii].ParsedIndexRange = items[ii].IndexRange;
                     }
                 }
 
                 m_readValueIds = readValueIds;
-                m_states = states;
                 m_values = new DataValue[items.Length];
                 m_errors = new ServiceResult[items.Length];
+                m_handles = new NodeHandle?[items.Length];
+                var indexRanges = new NumericRange[items.Length];
+                for (int ii = 0; ii < items.Length; ii++)
+                {
+                    indexRanges[ii] = items[ii].IndexRange;
+                }
+                m_batch = new OperationBatch<ReadValueId, DataValue>(m_readValueIds, m_handles, null, m_values, m_errors)
+                {
+                    IndexRanges = indexRanges
+                };
+                m_operations = new ReadOperation[items.Length];
                 m_enabled = new bool[items.Length];
                 m_verdicts = verdicts ?? new PermissionVerdict[items.Length];
                 m_run = RunAsync;
@@ -1341,18 +1353,13 @@ namespace Opc.Ua.Server
             public long Elapsed { get; private set; }
 
             /// <summary>
-            /// Copies the read requests, their processing state and the permission verdicts of
-            /// the items to the given position of a whole-group copy.
+            /// Copies the read requests and permission verdicts of the items to the given
+            /// position of a whole-group copy.
             /// </summary>
             /// <returns>The position after the items of this partition.</returns>
-            public int CopyStateTo(
-                ReadValueId[] readValueIds,
-                NodeOperationState[] states,
-                PermissionVerdict[] verdicts,
-                int offset)
+            public int CopyStateTo(ReadValueId[] readValueIds, PermissionVerdict[] verdicts, int offset)
             {
                 Array.Copy(m_readValueIds, 0, readValueIds, offset, m_readValueIds.Length);
-                Array.Copy(m_states, 0, states, offset, m_states.Length);
                 Array.Copy(m_verdicts, 0, verdicts, offset, m_verdicts.Length);
                 return offset + m_readValueIds.Length;
             }
@@ -1405,17 +1412,17 @@ namespace Opc.Ua.Server
             {
                 ISampledDataChangeMonitoredItem[] items = m_items;
 
-                // prepare the reads; disabled items are marked processed so no node manager reads them.
+                // prepare the reads; disabled items are not passed to the node manager.
                 ISampledDataChangeMonitoredItem? first = null;
                 object? owner = null;
                 bool singleOwner = true;
+                int operationCount = 0;
                 for (int ii = 0; ii < items.Length; ii++)
                 {
                     ISampledDataChangeMonitoredItem item = items[ii];
                     m_values[ii] = default;
                     m_errors[ii] = null!;
                     m_enabled[ii] = item.MonitoringMode != MonitoringMode.Disabled;
-                    m_states[ii].Processed = !m_enabled[ii];
                     if (!m_enabled[ii])
                     {
                         continue;
@@ -1424,10 +1431,10 @@ namespace Opc.Ua.Server
                     if (item.ManagerHandle is not { } handle)
                     {
                         m_enabled[ii] = false;
-                        m_states[ii].Processed = true;
                         continue;
                     }
-                    m_states[ii].Handle = handle;
+                    m_handles[ii] = handle;
+                    m_operations[operationCount++] = new ReadOperation(m_batch, ii);
                     object? itemOwner = (object?)item.Session ?? item.EffectiveIdentity;
                     if (first == null)
                     {
@@ -1489,7 +1496,7 @@ namespace Opc.Ua.Server
 #pragma warning restore CA2000
 
                 await m_group.m_nodeManager.ReadAsync(
-                    context, 0, m_readValueIds, m_states, m_values, m_errors, cancellationToken).ConfigureAwait(false);
+                    context, 0, new ReadOnlyMemory<ReadOperation>(m_operations, 0, operationCount), cancellationToken).ConfigureAwait(false);
 
                 long epoch = m_group.PermissionEpoch;
                 // local index ii is due when (offset + ii) % stride == cycle % stride.
@@ -1516,8 +1523,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    NodeId nodeId = m_readValueIds[ii].NodeId;
-                    object? itemHandle = m_states[ii].Handle;
+                    ReadValueId readValueId = m_readValueIds[ii];
                     PermissionVerdict verdict = m_verdicts[ii];
                     NodeState? node = m_group.ResolveSampledNode(items[ii]);
                     long nodeVersion = node?.PermissionVersion ?? 0;
@@ -1530,12 +1536,12 @@ namespace Opc.Ua.Server
                         !ReferenceEquals(verdict.Context, context) ||
                         !ReferenceEquals(verdict.Session, context.Session) ||
                         !ReferenceEquals(verdict.Identity, context.UserIdentity) ||
-                        !ReferenceEquals(verdict.Handle, itemHandle))
+                        !ReferenceEquals(verdict.Handle, m_handles[ii]))
                     {
                         permissionResult = await m_group.m_nodeManager
                             .ValidateRolePermissionsAsync(
                                 context,
-                                nodeId,
+                                readValueId.NodeId,
                                 PermissionType.Read,
                                 cancellationToken)
                             .ConfigureAwait(false);
@@ -1556,7 +1562,7 @@ namespace Opc.Ua.Server
                         }
 
                         verdict = new PermissionVerdict(
-                            permissionResult, epoch, context.Session, context.UserIdentity, itemHandle,
+                            permissionResult, epoch, context.Session, context.UserIdentity, m_handles[ii],
                             identityGeneration, context, nodeVersion);
                         m_verdicts[ii] = verdict;
                     }
@@ -1621,7 +1627,7 @@ namespace Opc.Ua.Server
                     !ReferenceEquals(verdict.Context, context) ||
                     !ReferenceEquals(verdict.Session, context.Session) ||
                     !ReferenceEquals(verdict.Identity, context.UserIdentity) ||
-                    !ReferenceEquals(verdict.Handle, m_states[index].Handle) ||
+                    !ReferenceEquals(verdict.Handle, m_handles[index]) ||
                     !ServiceResult.IsGood(permissionResult) ||
                     context.Session?.IsIdentityStale == true)
                 {
@@ -1652,9 +1658,11 @@ namespace Opc.Ua.Server
             private readonly Func<Task> m_run;
             private readonly ISampledDataChangeMonitoredItem[] m_items;
             private readonly ReadValueId[] m_readValueIds;
-            private readonly NodeOperationState[] m_states;
             private readonly DataValue[] m_values;
             private readonly ServiceResult[] m_errors;
+            private readonly NodeHandle?[] m_handles;
+            private readonly OperationBatch<ReadValueId, DataValue> m_batch;
+            private readonly ReadOperation[] m_operations;
             private readonly bool[] m_enabled;
             private readonly PermissionVerdict[] m_verdicts;
             private long m_pendingCycle;
@@ -1679,7 +1687,7 @@ namespace Opc.Ua.Server
             long Epoch,
             ISession? Session,
             IUserIdentity? Identity,
-            object? Handle,
+            NodeHandle? Handle,
             long IdentityGeneration,
             OperationContext Context,
             long NodeVersion,

@@ -94,7 +94,7 @@ namespace Opc.Ua.Server
                             continue;
                         }
                         items.Add((dataItem, session));
-                        if (item.ManagerHandle is NodeHandle { MonitoredNode: not null } handle)
+                        if (item.ManagerHandle is { MonitoredNode: not null } handle)
                         {
                             monitoredNodes.Add(handle.MonitoredNode);
                         }
@@ -155,10 +155,20 @@ namespace Opc.Ua.Server
                     IndexRange = item.IndexRange.ToString(),
                     DataEncoding = item.DataEncoding
                 };
-                NodeOperationState[] states = [new NodeOperationState { ParsedIndexRange = item.IndexRange }];
-                var values = new List<DataValue> { default };
-                var errors = new List<ServiceResult> { ServiceResult.Good };
-                await ReadAsync(context, 0, [read], states, values, errors, ct).ConfigureAwait(false);
+                DataValue[] values = [default];
+                // Unanswered (no handle, or an override that leaves the operation untouched)
+                // stays BadNodeIdUnknown like every routed operation, so only an answered
+                // read reaches publication.
+                ServiceResult[] errors = [new ServiceResult(StatusCodes.BadNodeIdUnknown)];
+                NodeHandle? handle = await GetManagerHandleAsync(item.NodeId, ct).ConfigureAwait(false);
+                if (handle != null)
+                {
+                    var batch = new OperationBatch<ReadValueId, DataValue>([read], [handle], null, values, errors)
+                    {
+                        IndexRanges = [item.IndexRange]
+                    };
+                    await ReadAsync(context, 0, new[] { new ReadOperation(batch, 0) }, ct).ConfigureAwait(false);
+                }
                 ct.ThrowIfCancellationRequested();
                 if (ServiceResult.IsBad(errors[0]))
                 {

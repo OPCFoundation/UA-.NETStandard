@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -233,27 +234,27 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// two more, then the read permission of every node is revoked.
             /// </summary>
             /// <returns>How long the read takes.</returns>
-            public TimeSpan OnRead(ArrayOf<ReadValueId> nodesToRead)
+            public TimeSpan OnRead(ReadOnlySpan<ReadOperation> nodesToRead)
             {
                 int cycle;
                 lock (m_lock)
                 {
-                    cycle = m_reads[m_indexes[nodesToRead[0].NodeId]];
-                    for (int ii = 0; ii < nodesToRead.Count; ii++)
+                    cycle = m_reads[m_indexes[nodesToRead[0].Request.NodeId]];
+                    for (int ii = 0; ii < nodesToRead.Length; ii++)
                     {
-                        m_reads[m_indexes[nodesToRead[ii].NodeId]]++;
+                        m_reads[m_indexes[nodesToRead[ii].Request.NodeId]]++;
                     }
 
                     if (SplitCycle < 0)
                     {
-                        if (nodesToRead.Count < kItems)
+                        if (nodesToRead.Length < kItems)
                         {
                             SplitCycle = cycle;
                         }
                     }
                     else if (MergeCycle < 0)
                     {
-                        if (nodesToRead.Count == kItems)
+                        if (nodesToRead.Length == kItems)
                         {
                             MergeCycle = cycle;
                         }
@@ -289,7 +290,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 // a read of all items takes 150 % of the interval until the group was split
                 // for two revalidation periods.
                 bool slow = SplitCycle < 0 || cycle < SplitCycle + 2 * kStride;
-                return slow ? TimeSpan.FromMilliseconds(1.5 * kInterval * nodesToRead.Count / kItems) : TimeSpan.Zero;
+                return slow ? TimeSpan.FromMilliseconds(1.5 * kInterval * nodesToRead.Length / kItems) : TimeSpan.Zero;
             }
 
             /// <summary>
@@ -356,18 +357,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public override async ValueTask ReadAsync(
                 OperationContext context,
                 double maxAge,
-                ArrayOf<ReadValueId> nodesToRead,
-                NodeOperationState[] states,
-                IList<DataValue> values,
-                IList<ServiceResult> errors,
+                ReadOnlyMemory<ReadOperation> operations,
                 CancellationToken cancellationToken = default)
             {
-                TimeSpan delay = m_harness.OnRead(nodesToRead);
+                TimeSpan delay = m_harness.OnRead(operations.Span);
                 if (delay > TimeSpan.Zero)
                 {
                     await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
                 }
-                await base.ReadAsync(context, maxAge, nodesToRead, states, values, errors, cancellationToken)
+                await base.ReadAsync(context, maxAge, operations, cancellationToken)
                     .ConfigureAwait(false);
             }
 

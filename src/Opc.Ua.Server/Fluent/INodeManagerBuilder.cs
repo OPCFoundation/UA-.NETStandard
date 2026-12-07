@@ -11,7 +11,7 @@ namespace Opc.Ua.Server.Fluent
     /// per node manager activation by the source-generated
     /// <c>NodeManagerBase.Configure</c> hook (or supplied directly to
     /// hand-written managers via
-    /// <c>CustomNodeManager2.Configure(Action&lt;INodeManagerBuilder&gt;)</c>).
+    /// <c>AsyncCustomNodeManager.Configure(Action&lt;INodeManagerBuilder&gt;)</c>).
     /// </summary>
     /// <remarks>
     /// <para>

@@ -243,6 +243,7 @@ namespace Opc.Ua.Server
                 using OperationContext context = MonitoredReadAuthorization.CreateContext(
                     item,
                     DiagnosticsMasks.OperationAll);
+                ReadValueId readValueId = item.GetReadValueId();
                 DataValue sampledValue = default;
                 ServiceResult? readError = null;
                 ServiceResult permission = await m_nodeManager.ValidateRolePermissionsAsync(
@@ -263,9 +264,9 @@ namespace Opc.Ua.Server
                 {
                     (readError, sampledValue) = await source.ReadAttributeAsync(
                         new ServerSystemContext(m_server, context),
-                        item.AttributeId,
+                        readValueId.AttributeId,
                         item.IndexRange,
-                        item.DataEncoding,
+                        readValueId.DataEncoding,
                         new DataValue(default, StatusCodes.Good, DateTime.MinValue,
                             m_timeProvider.GetUtcNow().UtcDateTime),
                         cancellationToken).ConfigureAwait(false);
@@ -346,12 +347,7 @@ namespace Opc.Ua.Server
 
         private static bool IsExactSource(NodeState source, ISampledDataChangeMonitoredItem item)
         {
-            return item.ManagerHandle switch
-            {
-                NodeHandle handle => ReferenceEquals(handle.Node, source),
-                NodeState node => ReferenceEquals(node, source),
-                _ => false
-            };
+            return item.ManagerHandle is { } handle && ReferenceEquals(handle.Node, source);
         }
 
         /// <summary>
@@ -363,7 +359,7 @@ namespace Opc.Ua.Server
             double publishingInterval,
             TimestampsToReturn timestampsToReturn,
             uint monitoredItemId,
-            object managerHandle,
+            NodeHandle managerHandle,
             MonitoredItemCreateRequest itemToCreate,
             MonitoringFilter filterToUse,
             Range range,
@@ -427,7 +423,7 @@ namespace Opc.Ua.Server
         /// Restores a monitored item after a server restart and calls StartMonitoring().
         /// </summary>
         public virtual ISampledDataChangeMonitoredItem RestoreMonitoredItem(
-            object managerHandle,
+            NodeHandle managerHandle,
             IStoredMonitoredItem storedMonitoredItem,
             IUserIdentity savedOwnerIdentity)
         {

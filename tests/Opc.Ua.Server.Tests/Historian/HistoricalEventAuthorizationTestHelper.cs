@@ -25,12 +25,13 @@ namespace Opc.Ua.Server.Tests.Historian
             var owner = new Mock<IAsyncNodeManager>();
             foreach (NodeId nodeId in nodeIds)
             {
+                var handle = new NodeHandle { NodeId = nodeId };
                 master.Setup(manager => manager.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()))
-                    .Returns(new ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>((nodeId, owner.Object)));
+                    .Returns(new ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>((handle, owner.Object)));
                 owner.Setup(manager => manager.GetNodeMetadataAsync(
-                        It.IsAny<OperationContext>(), nodeId, It.IsAny<BrowseResultMask>(),
+                        It.IsAny<OperationContext>(), handle, It.IsAny<BrowseResultMask>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns(new ValueTask<NodeMetadata?>(new NodeMetadata(nodeId, nodeId)));
+                    .Returns(new ValueTask<NodeMetadata?>(new NodeMetadata(handle, nodeId)));
             }
         }
     }

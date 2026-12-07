@@ -18,6 +18,8 @@ a server yet, start with [Getting started](GettingStarted.md).
   - [Single-file `Program.cs` — what it looks like](#single-file-programcs--what-it-looks-like)
 - [Built-in node managers](#built-in-node-managers)
   - [Master node manager](#master-node-manager)
+    - [Service dispatch: route once](#service-dispatch-route-once)
+    - [Implementer contract](#implementer-contract)
   - [Server node manager](#server-node-manager)
   - [Services hosted by the server node manager](#services-hosted-by-the-server-node-manager)
   - [Managers supplied by server features](#managers-supplied-by-server-features)
@@ -221,7 +223,7 @@ shorter values are valid, while exceeding any dimension returns
 `BadNodeAttributesInvalid` without registering the node. Zero denotes an
 unknown maximum; null and empty arrays remain valid for compatible array types.
 
-The master node manager builds a routing table keyed by namespace index. During construction it registers the server node manager first, routes namespace 0 to it, and then registers application managers. For a service request, `GetManagerHandleAsync` uses the `NodeId.NamespaceIndex` to find the candidate manager list and asks each candidate for a handle until one claims the node. No built-in manager serves a namespace without an explicit route; such NodeIds normally fail with `BadNodeIdUnknown`. This means a namespace route is a candidate list, not a single-owner map.
+The master node manager builds a routing table keyed by namespace index. During construction it registers the server node manager first, routes namespace 0 to it, and then registers application managers. For a service request, the dispatcher uses the `NodeId.NamespaceIndex` to find the candidate manager list and resolves each operation to exactly one owner (see [Service dispatch: route once](#service-dispatch-route-once)). No built-in manager serves a namespace without an explicit route; such NodeIds normally fail with `BadNodeIdUnknown`. A namespace route is a candidate list, not a single-owner map.
 
 Multiple managers can serve the same namespace. `RegisterNamespaceManager(string namespaceUri, IAsyncNodeManager nodeManager)` appends a manager to the namespace route instead of replacing the existing route; the routing table also preserves manager order during lifecycle replacement. This is important for namespace 0 and for generated or runtime models that add nodes in namespaces already used by another manager.
 
@@ -269,7 +271,75 @@ only in a newer routing view cannot replace the request's pinned owner. Owners o
 managed routing tables are trusted as external proxy owners: the override must manage their lifetime and must
 not return stale instances already retired through the lifecycle API.
 
-Read and Write call `ReadAsync`/`WriteAsync` only on the managers that appear in the route of a requested namespace, in dispatch order, so a request does not pay for managers that cannot own any of its nodes. If any valid node is in a namespace without a route, every manager is called as before. A manager that processes nodes outside the namespaces it registers must register them with `RegisterNamespaceManager` to keep receiving those Reads and Writes.
+A manager receives only the operations routed to it. A manager that serves nodes outside the namespaces it registers must register them with `RegisterNamespaceManager` to receive those operations.
+
+#### Service dispatch: route once
+
+Read, Write, Call, HistoryRead, HistoryUpdate and CreateMonitoredItems (data items) are dispatched in four steps:
+
+1. **Validate and route.** Each request item is validated, then its node is resolved once: the lookup override, then the namespace's managers in order (skipping managers that are not ready). The result is the owning manager and the handle it returned from `GetManagerHandleAsync`. For an `AsyncCustomNodeManager` whose node is in memory the routing resolves the `NodeState` itself without allocating a `NodeHandle`: the operation then has `Node` set and `Handle` `null`. Call routes by `ObjectId`, HistoryUpdate by the details' `NodeId`, CreateMonitoredItems by `ItemToMonitor.NodeId`. An item no manager resolves is answered `Bad_NodeIdUnknown` and never reaches a manager.
+2. **Check permissions.** For client requests (a session, user identity or secure channel is present) the dispatcher checks RolePermissions, AccessRestrictions and the service's access level on the resolved owner and handle, fail-closed: no handle or no metadata is `Bad_NodeIdUnknown`. Denied items get their error (and audit event, for Write) and are never passed to a manager. Internal calls without a session, identity or channel are not checked.
+3. **Partition and run.** The routed items are grouped by owner into one pooled array, request order kept within an owner. Each owner receives one `ReadOnlyMemory<…Operation>` slice. A single owner is awaited directly; several owners run concurrently and the dispatcher waits for all of them. If a manager throws, the others still finish before the service faults; CreateMonitoredItems instead maps a manager's failure to an error on that manager's items.
+4. **Collate.** Managers write results straight into the response arrays by request index, so the response is already in request order. The dispatcher then applies timestamps, diagnostics and audit as before. For Read it charges the response budget once for all returned values and fails with `Bad_ResponseTooLarge` when the limit is exceeded.
+
+ModifyMonitoredItems, SetMonitoringMode, DeleteMonitoredItems and transfer are grouped by the manager each monitored item is bound to and passed as `MonitoredItemModifyOperation` / `MonitoredItemOperation` slices in the same way. Event monitored items stay with the master node manager.
+
+A Call is routed by its `ObjectId`, and the owner of the object resolves the method once with `FindMethodStateAsync(context, request, objectHandle, objectNode)`, which receives the object the routing already resolved. The rules of OPC 10000-4 §5.12.2 apply there: an `ObjectId` that is not an Object or ObjectType is `Bad_NodeIdInvalid` (Table 61); on an ObjectType only a Method without a ModellingRule can be called, so an instance declaration is `Bad_MethodInvalid` (Table 59); a `MethodId` that names the declaration on the type definition of an Object resolves to the Method of the Object with the same BrowseName. For a client request the dispatcher then checks the Call permission on the object and on that Method, and passes the call to the owner with `CallOperation.Method` set. `AsyncCustomNodeManager.CallAsync` executes `operation.Method` on `operation.Node` without another lookup or permission check, and answers an operation without a method with `Bad_MethodInvalid`. A manager that resolves its methods differently overrides `FindMethodState(ServerSystemContext, NodeState, CallMethodRequest)`. AddComment, Acknowledge and Confirm called on the ConditionType node itself are `Bad_NodeIdInvalid` before routing (OPC 10000-9).
+
+Browse, TranslateBrowsePaths, ConditionRefresh, event subscriptions, `RestoreMonitoredItemsAsync` and the node-management services keep their shapes: they already address one manager per node or are broadcasts by design.
+
+#### Implementer contract
+
+The service methods on `IAsyncNodeManager` take the operations of one request that belong to the manager:
+
+```csharp
+ValueTask ReadAsync(OperationContext context, double maxAge,
+    ReadOnlyMemory<ReadOperation> operations, CancellationToken cancellationToken = default);
+ValueTask WriteAsync(OperationContext context,
+    ReadOnlyMemory<WriteOperation> operations, CancellationToken cancellationToken = default);
+ValueTask CallAsync(OperationContext context,
+    ReadOnlyMemory<CallOperation> operations, CancellationToken cancellationToken = default);
+ValueTask HistoryReadAsync(OperationContext context, HistoryReadDetails details,
+    TimestampsToReturn timestampsToReturn, bool releaseContinuationPoints,
+    ReadOnlyMemory<HistoryReadOperation> operations, CancellationToken cancellationToken = default);
+ValueTask HistoryUpdateAsync(OperationContext context, Type detailsType,
+    ReadOnlyMemory<HistoryUpdateOperation> operations, CancellationToken cancellationToken = default);
+// CreateMonitoredItemsAsync, ModifyMonitoredItemsAsync, DeleteMonitoredItemsAsync,
+// SetMonitoringModeAsync and TransferMonitoredItemsAsync follow the same pattern.
+```
+
+An operation is a small struct view of one request index. It exposes `Index`, `Request` (the `ReadValueId`, `WriteValue`, … of that index), `Handle` (the `NodeHandle` the owner returned from `GetManagerHandleAsync`, or `null` when the routing resolved the in-memory node directly), `Node` (that in-memory node, or the node of an already validated handle), for Call the resolved `Method`, and the current outcome, and has `SetResult` / `SetError` to write the outcome. At least one of `Handle` and `Node` is set.
+
+- Every operation passed is the manager's own. There is nothing to skip and nothing to claim.
+- For client requests, permissions were already checked by the dispatcher.
+- Set a result or an error on each operation. An operation left alone is answered `Bad_NodeIdUnknown` (`Bad_MonitoredItemIdInvalid` for monitored-item operations).
+- A manager may run concurrently with other managers for the same request, never concurrently with itself for one request. Each operation writes only its own index, so no locking is needed for the results.
+- `Span` cannot be held across `await`. In async code read `operations.Span[i]` into a local before awaiting; the operation struct itself can be kept across awaits.
+- Read: do not charge the response budget. A manager may stop early once its own estimate exceeds `context.ResponseBytesRemaining`.
+
+```csharp
+public override async ValueTask ReadAsync(
+    OperationContext context, double maxAge,
+    ReadOnlyMemory<ReadOperation> operations, CancellationToken cancellationToken = default)
+{
+    for (int i = 0; i < operations.Length; i++)
+    {
+        ReadOperation operation = operations.Span[i];
+        if (operation.Handle is not MyNodeHandle node)
+        {
+            continue; // stays Bad_NodeIdUnknown
+        }
+
+        DataValue value = await node.ReadAsync(operation.Request.AttributeId, cancellationToken)
+            .ConfigureAwait(false);
+        operation.SetResult(value);
+    }
+}
+```
+
+`AsyncCustomNodeManager` implements these methods. It takes the node from `operation.Node`, validates a handle that is not yet validated with `ValidateNodeAsync` (the extension point for dynamic nodes, together with `GetManagerHandleAsync` and `FindNodeInCacheAsync`), and calls the per-node hooks. Its history hooks (`HistoryReadRawModifiedAsync`, `HistoryUpdateDataAsync`, …) receive `IReadOnlyList<(HistoryReadOperation Operation, NodeHandle Handle)>` lists of the manager's own operations.
+
+Handles are typed. `GetManagerHandleAsync` returns a `NodeHandle`, and every place that passes a handle back to a manager (`GetNodeMetadataAsync`, `TranslateBrowsePathAsync`, `DeleteReferenceAsync`, `IsNodeInViewAsync`, `GetPermissionMetadataAsync`, `SubscribeToEventsAsync`, `ContinuationPoint.NodeToBrowse`, `IMonitoredItem.ManagerHandle`) takes one. A manager that needs its own per-node state derives a class from `NodeHandle` or keeps it in `NodeHandle.ParsedNodeId`. A handle can come from another manager (a browse continuation point, metadata or event subscription call): check ownership with `IsHandleInNamespace` before casting to a derived handle type.
 
 The master node manager also merges references across managers. Each manager receives the shared `externalReferences` table while `CreateAddressSpaceAsync` runs. After all managers have created their nodes and historical-access advertisement has been reconciled, the master calls `AddReferencesAsync(externalReferences, ...)` on every manager. `MasterNodeManager.CreateExternalReference` is the helper most custom managers use to put a cross-manager reference in that table. The target manager then materialises the reference on the node it owns, so a node owned by one manager can be browseable from a parent, folder, metadata object, or notifier owned by another manager. Attaching a child only in the source manager is not enough when the source and target owners differ.
 
@@ -390,7 +460,8 @@ home for application business logic.
 
 #### Reading & Writing
 
-The async manager validates ownership and delegates attribute access to
+The async manager takes the node from each routed operation (see the
+[implementer contract](#implementer-contract)) and delegates attribute access to
 `NodeState.ReadAttributeAsync` / `WriteAttributeAsync`. The server node manager inherits that path.
 Type/rank checks, access checks, audit reporting, and
 semantic-change notifications remain part of the manager service path; directly
@@ -1679,8 +1750,6 @@ a newer incarnation. Failed provider cleanup remains on the source generation fo
 the original callback failure is preserved, with cleanup failures aggregated after it.
 An idempotent adoption that leaves its native registration unchanged does not repeat
 the provider callback or acquire compensation rights over the existing source.
-Legacy synchronous managers also invoke event-provider adoption and compensation outside
-their native mutation gate; source ownership is revalidated after the provider returns.
 Event providers reconcile against the monitored node's current membership, not paired callback
 counts. Unsubscribe must be idempotent: when release overlaps a pending subscribe callback,
 cleanup may unsubscribe again after that old callback finishes. Cleanup retries follow the
@@ -2006,7 +2075,7 @@ The following interfaces carry its publication and ownership guarantees:
 | `ILifecycleCapture` and `ILifecycleWriter` | Preserve captured revisions across sequential prepared units. | Capture before reading application inputs or checking an exact slot generation. A stale writer rejects preparation before factory effects. |
 | `IPreparedChanges` | Owns unpublished candidates until commit or disposal. | Commit once or dispose; terminal completion releases the preparation payload. |
 | `LifecycleResult` | Reports the committed revision, the changed slots, reconciliation issues and independent retirement. | Handle `CleanupFailure` without replaying the durable decision. Join `Retired` only outside callbacks whose admissions must drain. |
-| `INodeManagerReadinessNotification` | Completes readiness for native and adapted classic managers through one awaited callback. | Classic managers can perform synchronous initialization and return a completed `ValueTask`; see [Awaited readiness](#awaited-readiness). |
+| `INodeManagerReadinessNotification` | Completes readiness for node managers through one awaited callback. | Managers can perform synchronous initialization and return a completed `ValueTask`; see [Awaited readiness](#awaited-readiness). |
 
 Use `LifecycleChange` with `RuntimeNodeSetNodeManagerFactory` to publish runtime
 NodeSets; see

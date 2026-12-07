@@ -11,6 +11,7 @@ using NUnit.Framework;
 using Opc.Ua.AI.Inference;
 using Opc.Ua.AI.Server;
 using Opc.Ua.Server;
+using Opc.Ua.Server.TestFramework;
 using CoreObjectIds = Opc.Ua.ObjectIds;
 
 namespace Opc.Ua.AI.Tests
@@ -545,12 +546,12 @@ namespace Opc.Ua.AI.Tests
             }
         }
 
-        private static async ValueTask<(object? Handle, IAsyncNodeManager? Manager)> ResolveHandleAsync(
+        private static async ValueTask<(NodeHandle? Handle, IAsyncNodeManager? Manager)> ResolveHandleAsync(
             AINodeManager nm,
             NodeId nodeId,
             CancellationToken ct)
         {
-            object? handle = await nm.GetManagerHandleAsync(nodeId, ct).ConfigureAwait(false);
+            NodeHandle? handle = await nm.GetManagerHandleAsync(nodeId, ct).ConfigureAwait(false);
             return (handle, handle is null ? null : nm);
         }
 
@@ -679,13 +680,11 @@ namespace Opc.Ua.AI.Tests
 
         private static async Task<DataValue> ReadAsync(AINodeManager nm, Caller caller, BaseVariableState node)
         {
-            var values = new List<DataValue> { new() };
-            var errors = new List<ServiceResult> { ServiceResult.Good };
-            ArrayOf<ReadValueId> nodesToRead = [new ReadValueId { NodeId = node.NodeId, AttributeId = Attributes.Value }];
-            await nm.ReadAsync(
-                caller.Operation, 0, nodesToRead, NodeOperationState.Create(nodesToRead),
-                values, errors).ConfigureAwait(false);
-            return values[0];
+            (DataValue[] values, ServiceResult[] errors) = await NodeManagerOperations.ReadAsync(
+                nm, caller.Operation, 0, [new ReadValueId { NodeId = node.NodeId, AttributeId = Attributes.Value }])
+                .ConfigureAwait(false);
+            // the dispatcher copies a bad error into the status of the value.
+            return ServiceResult.IsBad(errors[0]) ? values[0].WithStatus(errors[0].StatusCode) : values[0];
         }
 
         private static async Task<ServiceResult> WriteAsync(
@@ -694,14 +693,11 @@ namespace Opc.Ua.AI.Tests
             BaseVariableState node,
             Variant value)
         {
-            var errors = new List<ServiceResult> { ServiceResult.Good };
-            ArrayOf<WriteValue> nodesToWrite =
-                [new WriteValue { NodeId = node.NodeId, AttributeId = Attributes.Value, Value = new DataValue(value) }];
-            await nm.WriteAsync(
+            ServiceResult[] errors = await NodeManagerOperations.WriteAsync(
+                nm,
                 caller.Operation,
-                nodesToWrite,
-                NodeOperationState.Create(nodesToWrite),
-                errors).ConfigureAwait(false);
+                [new WriteValue { NodeId = node.NodeId, AttributeId = Attributes.Value, Value = new DataValue(value) }])
+                .ConfigureAwait(false);
             return errors[0];
         }
 
@@ -711,13 +707,11 @@ namespace Opc.Ua.AI.Tests
             NodeId objectId,
             NodeId methodId)
         {
-            var results = new List<CallMethodResult> { new() };
-            var errors = new List<ServiceResult> { ServiceResult.Good };
-            await nm.CallAsync(
+            (_, ServiceResult[] errors) = await NodeManagerOperations.CallAsync(
+                nm,
                 caller.Operation,
-                [new CallMethodRequest { ObjectId = objectId, MethodId = methodId, InputArguments = [] }],
-                results,
-                errors).ConfigureAwait(false);
+                [new CallMethodRequest { ObjectId = objectId, MethodId = methodId, InputArguments = [] }])
+                .ConfigureAwait(false);
             return errors[0];
         }
 

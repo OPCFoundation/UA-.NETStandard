@@ -98,7 +98,7 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> IRequestRouting.GetManagerHandleAsync(
+        ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> IRequestRouting.GetManagerHandleAsync(
             OperationContext context,
             NodeId nodeId,
             CancellationToken cancellationToken)
@@ -125,7 +125,7 @@ namespace Opc.Ua.Server
         /// <param name="nodeId">The node to resolve.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>The handle and owning manager, if found.</returns>
-        ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> IMasterNodeManager.GetManagerHandleAsync(
+        ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> IMasterNodeManager.GetManagerHandleAsync(
             NodeId nodeId,
             CancellationToken cancellationToken)
         {
@@ -145,7 +145,7 @@ namespace Opc.Ua.Server
         /// <param name="nodeId">The node to resolve.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>The handle and owning manager, if found.</returns>
-        public virtual ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+        public virtual ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
             OperationContext? context,
             NodeId nodeId,
             CancellationToken cancellationToken = default)
@@ -159,7 +159,7 @@ namespace Opc.Ua.Server
         /// <param name="nodeId">The node to resolve.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>The handle and owning manager, if found.</returns>
-        private ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> LookupManagerHandleAsync(
+        private ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> LookupManagerHandleAsync(
             NodeId nodeId,
             CancellationToken cancellationToken)
         {
@@ -185,7 +185,7 @@ namespace Opc.Ua.Server
             NodeId nodeId,
             CancellationToken cancellationToken = default)
         {
-            (object? handle, IAsyncNodeManager? _) = await LookupManagerHandleAsync(nodeId, cancellationToken)
+            (NodeHandle? handle, IAsyncNodeManager? _) = await LookupManagerHandleAsync(nodeId, cancellationToken)
                 .ConfigureAwait(false);
             return handle is not null;
         }
@@ -835,7 +835,7 @@ namespace Opc.Ua.Server
         protected ValueTask<ServiceResult> ValidatePermissionsAsync(
             OperationContext context,
             IAsyncNodeManager? nodeManager,
-            object? nodeHandle,
+            NodeHandle? nodeHandle,
             PermissionType requestedPermision,
             Dictionary<NodeId, Variant[]>? uniqueNodesServiceAttributes = null,
             bool permissionsOnly = false,

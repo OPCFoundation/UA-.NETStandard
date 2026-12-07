@@ -12,6 +12,7 @@ using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Tests.NodeManager;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -204,7 +205,6 @@ namespace Opc.Ua.Server.Tests
                 Assert.Multiple(() =>
                 {
                     Assert.That(errors[0]?.StatusCode ?? StatusCodes.Good, Is.EqualTo(expected));
-                    Assert.That(request.Processed, Is.True);
                     Assert.That(item.NodeManager, Is.Null);
                     Assert.That(item.ManagerHandle, Is.Null);
                     Assert.That(item.ClientHandle, StatusCode.IsGood(expected) ? Is.EqualTo(43U) : Is.Not.EqualTo(43U));
@@ -328,7 +328,7 @@ namespace Opc.Ua.Server.Tests
                 await owner.AddNodeAsync(node).ConfigureAwait(false);
 
                 Mock<IAsyncNodeManager> originalNodeManager = new();
-                object originalHandle = new();
+                NodeHandle originalHandle = new();
                 using DataChangeMonitoredItem item = CreateMonitoredItem(
                     server.Object,
                     originalNodeManager.Object,
@@ -342,7 +342,7 @@ namespace Opc.Ua.Server.Tests
                     .AdoptSourceAsync(item)
                     .ConfigureAwait(false);
                 IReadOnlyList<IMonitoredItem> attached = owner.CaptureMonitoredItems();
-                object? attachedHandle = item.ManagerHandle;
+                NodeHandle? attachedHandle = item.ManagerHandle;
                 bool ownedAfterAttach = owner.Owns(item.NodeManager);
 
                 ServiceResult detachResult = await owner.Lifecycle
@@ -351,7 +351,7 @@ namespace Opc.Ua.Server.Tests
                 IReadOnlyList<IMonitoredItem> detached = owner.CaptureMonitoredItems();
                 bool wasDetached = itemLifecycle.IsSourceUnavailable;
                 IAsyncNodeManager? detachedOwner = item.NodeManager;
-                object? detachedHandle = item.ManagerHandle;
+                NodeHandle? detachedHandle = item.ManagerHandle;
 
                 Assert.DoesNotThrow(() =>
                     item.AsData().QueueValue(
@@ -362,7 +362,7 @@ namespace Opc.Ua.Server.Tests
                     .AdoptSourceAsync(item)
                     .ConfigureAwait(false);
                 IReadOnlyList<IMonitoredItem> restored = owner.CaptureMonitoredItems();
-                object? restoredHandle = item.ManagerHandle;
+                NodeHandle? restoredHandle = item.ManagerHandle;
                 bool wasAttachedAfterRestore = !itemLifecycle.IsSourceUnavailable;
                 bool ownedAfterRestore = owner.Owns(item.NodeManager);
                 await owner.Lifecycle.ReleaseSourceAsync(item).ConfigureAwait(false);
@@ -420,7 +420,7 @@ namespace Opc.Ua.Server.Tests
                 await owner.AddNodeAsync(node).ConfigureAwait(false);
 
                 using EventMonitoredItem item = CreateEventMonitoredItem(
-                    server.Object, Mock.Of<IAsyncNodeManager>(), new object(), node.NodeId);
+                    server.Object, Mock.Of<IAsyncNodeManager>(), new NodeHandle(), node.NodeId);
                 ((IMonitoredItemGenerationBinding)item).ReleaseSource();
 
                 ServiceResult adoptResult = await owner.Lifecycle
@@ -488,7 +488,7 @@ namespace Opc.Ua.Server.Tests
                 using DataChangeMonitoredItem item = CreateMonitoredItem(
                     server.Object,
                     nodeManager.Object,
-                    new object(),
+                    new NodeHandle(),
                     node.NodeId);
                 MonitoredItem itemLifecycle = item;
                 itemLifecycle.ReleaseSource();
@@ -586,7 +586,7 @@ namespace Opc.Ua.Server.Tests
                 using DataChangeMonitoredItem item = CreateMonitoredItem(
                     server.Object,
                     nodeManager.Object,
-                    new object(),
+                    new NodeHandle(),
                     node.NodeId);
                 using var monitoredNode = new MonitoredNode2(
                     nodeManager.Object,
@@ -635,12 +635,12 @@ namespace Opc.Ua.Server.Tests
                     Value = 1
                 };
                 using DataChangeMonitoredItem earlierItem = CreateMonitoredItem(
-                    server.Object, earlierManager.Object, new object(), node.NodeId, id: 2, sourceGeneration: earlier);
+                    server.Object, earlierManager.Object, new NodeHandle(), node.NodeId, id: 2, sourceGeneration: earlier);
                 Assert.That(earlierItem.Generation, Is.SameAs(earlier.Reference));
                 earlier.Gate.Abort();
                 current.Gate.Activate();
                 using DataChangeMonitoredItem currentItem = CreateMonitoredItem(
-                    server.Object, manager.Object, new object(), node.NodeId, id: 3, sourceGeneration: current);
+                    server.Object, manager.Object, new NodeHandle(), node.NodeId, id: 3, sourceGeneration: current);
                 await using var monitoredNode = new MonitoredNode2(manager.Object, server.Object, node);
                 monitoredNode.Add((ISampledDataChangeMonitoredItem)earlierItem);
                 monitoredNode.Add((ISampledDataChangeMonitoredItem)currentItem);
@@ -704,12 +704,12 @@ namespace Opc.Ua.Server.Tests
                     Value = 1
                 };
                 using DataChangeMonitoredItem earlierItem = CreateMonitoredItem(
-                    server.Object, earlierManager.Object, new object(), node.NodeId, id: 2, sourceGeneration: earlier);
+                    server.Object, earlierManager.Object, new NodeHandle(), node.NodeId, id: 2, sourceGeneration: earlier);
                 Assert.That(earlierItem.Generation, Is.SameAs(earlier.Reference));
                 earlier.Gate.Abort();
                 current.Gate.Activate();
                 using DataChangeMonitoredItem currentItem = CreateMonitoredItem(
-                    server.Object, manager.Object, new object(), node.NodeId, id: 3, sourceGeneration: current);
+                    server.Object, manager.Object, new NodeHandle(), node.NodeId, id: 3, sourceGeneration: current);
                 await using var monitoredNode = new MonitoredNode2(manager.Object, server.Object, node);
                 monitoredNode.Add((ISampledDataChangeMonitoredItem)earlierItem);
                 monitoredNode.Add((ISampledDataChangeMonitoredItem)currentItem);
@@ -776,8 +776,8 @@ namespace Opc.Ua.Server.Tests
                     ? new BaseObjectState(null) { NodeId = nodeId, EventNotifier = EventNotifiers.SubscribeToEvents }
                     : new BaseDataVariableState(null) { NodeId = nodeId, DataType = DataTypeIds.Int32, Value = 2 };
                 using MonitoredItem item = eventItem
-                    ? CreateEventMonitoredItem(server.Object, manager, new object(), nodeId)
-                    : CreateMonitoredItem(server.Object, manager, new object(), nodeId);
+                    ? CreateEventMonitoredItem(server.Object, manager, new NodeHandle(), nodeId)
+                    : CreateMonitoredItem(server.Object, manager, new NodeHandle(), nodeId);
                 await using var monitoredNode = new MonitoredNode2(manager, server.Object, original);
                 if (eventItem)
                 {
@@ -850,8 +850,8 @@ namespace Opc.Ua.Server.Tests
                     ? new BaseObjectState(null) { NodeId = nodeId, EventNotifier = EventNotifiers.SubscribeToEvents }
                     : new BaseDataVariableState(null) { NodeId = nodeId, DataType = DataTypeIds.Int32, Value = 2 };
                 using MonitoredItem item = eventItem
-                    ? CreateEventMonitoredItem(server.Object, manager, new object(), nodeId)
-                    : CreateMonitoredItem(server.Object, manager, new object(), nodeId);
+                    ? CreateEventMonitoredItem(server.Object, manager, new NodeHandle(), nodeId)
+                    : CreateMonitoredItem(server.Object, manager, new NodeHandle(), nodeId);
                 NodeManagerGeneration generation =
                     NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager);
                 await using var monitoredNode = new MonitoredNode2(manager, server.Object, original);
@@ -940,7 +940,7 @@ namespace Opc.Ua.Server.Tests
                     DataType = DataTypeIds.Int32,
                     Value = 2
                 };
-                using DataChangeMonitoredItem item = CreateMonitoredItem(server.Object, manager, new object(), nodeId);
+                using DataChangeMonitoredItem item = CreateMonitoredItem(server.Object, manager, new NodeHandle(), nodeId);
                 NodeManagerGeneration generation =
                     NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager);
                 var itemBinding = (IMonitoredItemGenerationBinding)item;
@@ -1020,7 +1020,7 @@ namespace Opc.Ua.Server.Tests
                     Value = 1
                 };
                 using DataChangeMonitoredItem item = CreateMonitoredItem(
-                    server.Object, manager, new object(), node.NodeId);
+                    server.Object, manager, new NodeHandle(), node.NodeId);
                 NodeManagerGeneration generation =
                     NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager);
                 var binding = (IMonitoredItemGenerationBinding)item;
@@ -1037,7 +1037,7 @@ namespace Opc.Ua.Server.Tests
                     if (rebind)
                     {
                         Assert.That(
-                            binding.TryBindSource(revision, manager, new object(), out long replacement),
+                            binding.TryBindSource(revision, manager, new NodeHandle(), out long replacement),
                             Is.True);
                         Assert.That(replacement, Is.Not.EqualTo(revision));
                     }
@@ -1090,7 +1090,7 @@ namespace Opc.Ua.Server.Tests
                     Value = 1
                 };
                 using DataChangeMonitoredItem item = CreateMonitoredItem(
-                    server.Object, manager, new object(), node.NodeId);
+                    server.Object, manager, new NodeHandle(), node.NodeId);
                 NodeManagerGeneration generation =
                     NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager);
                 var binding = (IMonitoredItemGenerationBinding)item;
@@ -1146,7 +1146,7 @@ namespace Opc.Ua.Server.Tests
                 using DataChangeMonitoredItem item = CreateMonitoredItem(
                     server.Object,
                     new Mock<IAsyncNodeManager>().Object,
-                    new object(),
+                    new NodeHandle(),
                     node.NodeId);
                 MonitoredItem lifecycle = item;
                 lifecycle.ReleaseSource();
@@ -1252,7 +1252,7 @@ namespace Opc.Ua.Server.Tests
                 using EventMonitoredItem item = CreateEventMonitoredItem(
                     server.Object,
                     new Mock<IAsyncNodeManager>().Object,
-                    new object(),
+                    new NodeHandle(),
                     node.NodeId);
                 MonitoredItem lifecycle = item;
                 lifecycle.ReleaseSource();
@@ -1309,7 +1309,7 @@ namespace Opc.Ua.Server.Tests
                 using EventMonitoredItem item = CreateEventMonitoredItem(
                     server.Object,
                     new Mock<IAsyncNodeManager>().Object,
-                    new object(),
+                    new NodeHandle(),
                     node.NodeId);
                 MonitoredItem lifecycle = item;
                 lifecycle.ReleaseSource();
@@ -1376,7 +1376,7 @@ namespace Opc.Ua.Server.Tests
                 using EventMonitoredItem item = CreateEventMonitoredItem(
                     server.Object,
                     new Mock<IAsyncNodeManager>().Object,
-                    new object(),
+                    new NodeHandle(),
                     node.NodeId);
                 ((IMonitoredItemGenerationBinding)item).ReleaseSource();
                 Assert.That(
@@ -1469,7 +1469,7 @@ namespace Opc.Ua.Server.Tests
                 node.CreateAsPredefinedNode(owner.SystemContext);
                 await owner.AddNodeAsync(node).ConfigureAwait(false);
                 using EventMonitoredItem item = CreateEventMonitoredItem(
-                    server.Object, Mock.Of<IAsyncNodeManager>(), new object(), node.NodeId);
+                    server.Object, Mock.Of<IAsyncNodeManager>(), new NodeHandle(), node.NodeId);
                 ((IMonitoredItemGenerationBinding)item).ReleaseSource();
                 var adoptionFailure = new InvalidOperationException("Injected target-provider failure.");
                 var cleanupFailure = new InvalidOperationException("Injected target-provider cleanup failure.");
@@ -1568,7 +1568,7 @@ namespace Opc.Ua.Server.Tests
                 using DataChangeMonitoredItem item = CreateMonitoredItem(
                     server.Object,
                     new Mock<IAsyncNodeManager>().Object,
-                    new object(),
+                    new NodeHandle(),
                     node.NodeId);
                 MonitoredItem lifecycle = item;
                 lifecycle.ReleaseSource();
@@ -2713,7 +2713,7 @@ namespace Opc.Ua.Server.Tests
             using (DataChangeMonitoredItem item = CreateMonitoredItem(
                 server.Object,
                 new Mock<IAsyncNodeManager>().Object,
-                new object(),
+                new NodeHandle(),
                 new NodeId("PostCommitFailure", 1)))
             {
                 var current = new TestNodeManagerLifecycle();
@@ -2906,7 +2906,7 @@ namespace Opc.Ua.Server.Tests
                             (uint)(index + 2));
                     }
                     MonitoredItem failed = items[failedIndex];
-                    object originalHandle = failed.ManagerHandle!;
+                    NodeHandle originalHandle = failed.ManagerHandle!;
                     var binding = (IMonitoredItemGenerationBinding)failed;
                     long originalRevision = binding.SourceRevision;
                     var transition = new NodeManagerLifecycle.MonitoredItemTransition(
@@ -3024,11 +3024,11 @@ namespace Opc.Ua.Server.Tests
             {
                 var owner = new Mock<IAsyncNodeManager>();
                 using DataChangeMonitoredItem first = CreateMonitoredItem(
-                    server.Object, owner.Object, new object(), new NodeId("Released", 1), 2);
+                    server.Object, owner.Object, new NodeHandle(), new NodeId("Released", 1), 2);
                 using DataChangeMonitoredItem second = CreateMonitoredItem(
-                    server.Object, owner.Object, new object(), new NodeId("StillOwned", 1), 3);
+                    server.Object, owner.Object, new NodeHandle(), new NodeId("StillOwned", 1), 3);
                 using DataChangeMonitoredItem third = CreateMonitoredItem(
-                    server.Object, owner.Object, new object(), new NodeId("ReleasedAfterFailure", 1), 4);
+                    server.Object, owner.Object, new NodeHandle(), new NodeId("ReleasedAfterFailure", 1), 4);
                 var releaseFailure = new InvalidOperationException("Source invalidation release failed.");
                 var current = new TestNodeManagerLifecycle
                 {
@@ -3638,10 +3638,10 @@ namespace Opc.Ua.Server.Tests
                 out MonitoredItemQueueFactory queueFactory);
             using (queueFactory)
             using (DataChangeMonitoredItem item = CreateMonitoredItem(
-                server.Object, new Mock<IAsyncNodeManager>().Object, new object(), new NodeId("ReleaseFailure", 1)))
+                server.Object, new Mock<IAsyncNodeManager>().Object, new NodeHandle(), new NodeId("ReleaseFailure", 1)))
             {
                 IAsyncNodeManager originalOwner = item.NodeManager!;
-                object originalHandle = item.ManagerHandle!;
+                NodeHandle originalHandle = item.ManagerHandle!;
                 var current = new TestNodeManagerLifecycle
                 {
                     DetachCallback = _ => throws
@@ -3682,7 +3682,7 @@ namespace Opc.Ua.Server.Tests
             using (DataChangeMonitoredItem item = CreateMonitoredItem(
                 server.Object,
                 new Mock<IAsyncNodeManager>().Object,
-                new object(),
+                new NodeHandle(),
                 new NodeId("AttachClassification", 1)))
             {
                 var current = new TestNodeManagerLifecycle();
@@ -3779,9 +3779,9 @@ namespace Opc.Ua.Server.Tests
                     EventNotifier = EventNotifiers.SubscribeToEvents
                 } : source;
                 using EventMonitoredItem owner = CreateEventMonitoredItem(
-                    server.Object, nodeManager.Object, new object(), source.NodeId);
+                    server.Object, nodeManager.Object, new NodeHandle(), source.NodeId);
                 using EventMonitoredItem conflicting = CreateEventMonitoredItem(
-                    server.Object, nodeManager.Object, new object(), target.NodeId);
+                    server.Object, nodeManager.Object, new NodeHandle(), target.NodeId);
                 using var operation = new OperationContext(owner);
                 ServerSystemContext context = server.Object.DefaultSystemContext.Copy(operation);
                 (MonitoredNode2? registered, ServiceResult first) = manager.SubscribeToEvents(
@@ -3848,9 +3848,9 @@ namespace Opc.Ua.Server.Tests
                     EventNotifier = EventNotifiers.SubscribeToEvents
                 };
                 using EventMonitoredItem item = CreateEventMonitoredItem(
-                    server.Object, nodeManager.Object, new object(), ObjectIds.Server);
+                    server.Object, nodeManager.Object, new NodeHandle(), ObjectIds.Server);
                 using EventMonitoredItem conflicting = CreateEventMonitoredItem(
-                    server.Object, nodeManager.Object, new object(), ObjectIds.Server);
+                    server.Object, nodeManager.Object, new NodeHandle(), ObjectIds.Server);
                 using var operation = new OperationContext(item);
                 ServerSystemContext context = server.Object.DefaultSystemContext.Copy(operation);
                 try
@@ -3920,7 +3920,7 @@ namespace Opc.Ua.Server.Tests
                     EventNotifier = EventNotifiers.SubscribeToEvents
                 };
                 using EventMonitoredItem item = CreateEventMonitoredItem(
-                    server.Object, owner, new object(), ObjectIds.Server);
+                    server.Object, owner, new NodeHandle(), ObjectIds.Server);
                 ServerSystemContext context = server.Object.DefaultSystemContext.Copy(new OperationContext(item));
                 Assert.That(manager.SubscribeToEvents(context, first, item, false).Item2.StatusCode,
                     Is.EqualTo(StatusCodes.Good));
@@ -4123,12 +4123,12 @@ namespace Opc.Ua.Server.Tests
                 using DataChangeMonitoredItem item = CreateMonitoredItem(
                     server.Object,
                     nodeManager.Object,
-                    new object(),
+                    new NodeHandle(),
                     node.NodeId);
                 using DataChangeMonitoredItem conflictingItem = CreateMonitoredItem(
                     server.Object,
                     nodeManager.Object,
-                    new object(),
+                    new NodeHandle(),
                     node.NodeId);
                 var itemLifecycle = (IMonitoredItemGenerationBinding)item;
                 itemLifecycle.ReleaseSource();
@@ -4313,7 +4313,7 @@ namespace Opc.Ua.Server.Tests
                 using DataChangeMonitoredItem existingItem = CreateMonitoredItem(
                     server.Object,
                     nodeManager.Object,
-                    new object(),
+                    new NodeHandle(),
                     cachedNode.NodeId,
                     id: 2);
                 ((IMonitoredItemGenerationBinding)existingItem).ReleaseSource();
@@ -4336,7 +4336,7 @@ namespace Opc.Ua.Server.Tests
                 using DataChangeMonitoredItem conflictingItem = CreateMonitoredItem(
                     server.Object,
                     nodeManager.Object,
-                    new object(),
+                    new NodeHandle(),
                     freshNode.NodeId,
                     id: 3);
                 ((IMonitoredItemGenerationBinding)conflictingItem).ReleaseSource();
@@ -4401,7 +4401,7 @@ namespace Opc.Ua.Server.Tests
                 using DataChangeMonitoredItem item = CreateMonitoredItem(
                     server.Object,
                     nodeManager.Object,
-                    new object(),
+                    new NodeHandle(),
                     node.NodeId);
                 MonitoredItem itemLifecycle = item;
                 itemLifecycle.ReleaseSource();
@@ -4490,10 +4490,9 @@ namespace Opc.Ua.Server.Tests
                         Value = 1
                     };
                 using MonitoredItem item = eventItem
-                    ? CreateEventMonitoredItem(server.Object, nodeManager.Object, new object(), node.NodeId)
-                    : CreateMonitoredItem(server.Object, nodeManager.Object, new object(), node.NodeId);
-                MonitoredItem state = item;
-                state.ReleaseSource();
+                    ? CreateEventMonitoredItem(server.Object, nodeManager.Object, new NodeHandle(), node.NodeId)
+                    : CreateMonitoredItem(server.Object, nodeManager.Object, new NodeHandle(), node.NodeId);
+                ((IMonitoredItemGenerationBinding)item).ReleaseSource();
                 var lifecycle = (IMonitoredItemSourceManager)manager;
                 var handle = new NodeHandle(node.NodeId, node);
                 var failure = new InvalidOperationException("Injected release flush failure.");
@@ -4544,7 +4543,7 @@ namespace Opc.Ua.Server.Tests
                     using (Assert.EnterMultipleScope())
                     {
                         Assert.That(manager.MonitoredItems[item.Id], Is.SameAs(item));
-                        Assert.That(state.IsSourceUnavailable, Is.False);
+                        Assert.That(item.IsSourceUnavailable, Is.False);
                         Assert.That(item.ManagerHandle, Is.SameAs(handle));
                         Assert.That(generation!.MonitoredItems.ContainsKey(item), Is.True);
                         Assert.That(samplingGroups.StartCount, Is.EqualTo(2));
@@ -4559,7 +4558,7 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(changed, Is.True);
                     Assert.That(manager.MonitoredItems, Is.Empty);
                     Assert.That(manager.MonitoredNodes, Is.Empty);
-                    Assert.That(state.IsSourceUnavailable, Is.True);
+                    Assert.That(item.IsSourceUnavailable, Is.True);
                     Assert.That(samplingGroups.ApplyCount, Is.EqualTo(applyCount + (eventItem ? 0 : 3)));
                     Assert.That(samplingGroups.ApplyFailures, Has.Count.EqualTo(eventItem ? 1 : 0));
                 }
@@ -4580,12 +4579,7 @@ namespace Opc.Ua.Server.Tests
             {
                 var releaseRead = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var nodeManager = new Mock<IAsyncNodeManager>();
-                nodeManager.Setup(value => value.ReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<double>(), It.IsAny<ArrayOf<ReadValueId>>(),
-                    It.IsAny<NodeOperationState[]>(), It.IsAny<IList<DataValue>>(),
-                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, NodeOperationState[], IList<DataValue>,
-                        IList<ServiceResult>, CancellationToken>((_, _, reads, _, values, errors, ct) =>
+                nodeManager.SetupRead((_, _, reads, values, errors, ct) =>
                             new ValueTask(ReadAsync(reads, values, errors, ct)));
                 nodeManager.Setup(value => value.ValidateRolePermissionsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<NodeId>(), It.IsAny<PermissionType>(),
@@ -4602,7 +4596,7 @@ namespace Opc.Ua.Server.Tests
                     Value = 1
                 };
                 using DataChangeMonitoredItem item = CreateMonitoredItem(
-                    server.Object, nodeManager.Object, new object(), node.NodeId);
+                    server.Object, nodeManager.Object, new NodeHandle(), node.NodeId);
                 ISession session = item.Session;
                 IUserIdentity identity = item.EffectiveIdentity;
                 var queued = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -4699,7 +4693,7 @@ namespace Opc.Ua.Server.Tests
                 using DataChangeMonitoredItem source = CreateMonitoredItem(
                     server.Object,
                     nodeManager.Object,
-                    new object(),
+                    new NodeHandle(),
                     new NodeId("Restored", 1));
                 var binding = (IMonitoredItemGenerationBinding)source;
                 binding.Invalidate(terminal: false);
@@ -4778,7 +4772,7 @@ namespace Opc.Ua.Server.Tests
                 IAsyncNodeManager owner = new Mock<IAsyncNodeManager>().Object;
                 NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(owner);
                 using DataChangeMonitoredItem source = CreateMonitoredItem(
-                    server.Object, owner, new object(), new NodeId("FailedSamplingRestore", 1));
+                    server.Object, owner, new NodeHandle(), new NodeId("FailedSamplingRestore", 1));
                 IStoredMonitoredItem stored = source.ToStorableMonitoredItem();
                 var node = new BaseDataVariableState(null)
                 {
@@ -4865,7 +4859,7 @@ namespace Opc.Ua.Server.Tests
             {
                 IAsyncNodeManager owner = new Mock<IAsyncNodeManager>().Object;
                 using DataChangeMonitoredItem existing = CreateMonitoredItem(
-                    server.Object, owner, new object(), new NodeId("DuplicateSamplingRestore", 1));
+                    server.Object, owner, new NodeHandle(), new NodeId("DuplicateSamplingRestore", 1));
                 IStoredMonitoredItem stored = existing.ToStorableMonitoredItem();
                 var node = new BaseDataVariableState(null)
                 {
@@ -4935,7 +4929,7 @@ namespace Opc.Ua.Server.Tests
                     Value = 1
                 };
                 using DataChangeMonitoredItem source = CreateMonitoredItem(
-                    server.Object, resource.Object, new object(), node.NodeId);
+                    server.Object, resource.Object, new NodeHandle(), node.NodeId);
                 IStoredMonitoredItem stored = source.ToStorableMonitoredItem();
                 using var operation = new OperationContext(
                     new RequestHeader(), null, RequestType.CreateMonitoredItems, RequestLifetime.None);
@@ -5119,7 +5113,7 @@ namespace Opc.Ua.Server.Tests
                         Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
                     }
 
-                    object? originalHandle = item.ManagerHandle;
+                    NodeHandle? originalHandle = item.ManagerHandle;
                     Task<ServiceResult> original = failAttachment
                         ? owner.Lifecycle.AdoptSourceAsync(item).AsTask()
                         : owner.Lifecycle.ReleaseSourceAsync(item).AsTask();
@@ -5167,7 +5161,7 @@ namespace Opc.Ua.Server.Tests
                     transitions.Add(replacement);
                     ServiceResult attached = await replacement.WaitAsync(TimeSpan.FromSeconds(10))
                         .ConfigureAwait(false);
-                    object? replacementHandle = item.ManagerHandle;
+                    NodeHandle? replacementHandle = item.ManagerHandle;
                     using (Assert.EnterMultipleScope())
                     {
                         Assert.That(attached.StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -5534,7 +5528,7 @@ namespace Opc.Ua.Server.Tests
                 DataChangeMonitoredItem item = CreateMonitoredItem(
                     server.Object,
                     originalNodeManager.Object,
-                    new object(),
+                    new NodeHandle(),
                     new NodeId("Disposed", 1));
                 var current = new TestNodeManagerLifecycle();
                 var replacement = new TestNodeManagerLifecycle();
@@ -5576,7 +5570,7 @@ namespace Opc.Ua.Server.Tests
                 DataChangeMonitoredItem item = CreateMonitoredItem(
                     server.Object,
                     originalNodeManager.Object,
-                    new object(),
+                    new NodeHandle(),
                     new NodeId("Racing", 1));
                 var current = new TestNodeManagerLifecycle();
                 var replacement = new TestNodeManagerLifecycle
@@ -5629,7 +5623,7 @@ namespace Opc.Ua.Server.Tests
         private static DataChangeMonitoredItem CreateMonitoredItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             NodeId nodeId,
             uint id = 2,
             bool durable = false,
@@ -5677,7 +5671,7 @@ namespace Opc.Ua.Server.Tests
         private static EventMonitoredItem CreateEventMonitoredItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             NodeId nodeId,
             uint id = 2)
         {
@@ -5908,7 +5902,7 @@ namespace Opc.Ua.Server.Tests
             }
 
             public override ISampledDataChangeMonitoredItem RestoreMonitoredItem(
-                object managerHandle,
+                NodeHandle managerHandle,
                 IStoredMonitoredItem storedMonitoredItem,
                 IUserIdentity savedOwnerIdentity)
             {

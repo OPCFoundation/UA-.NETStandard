@@ -536,7 +536,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 unsupportedManager
                     .Setup(manager => manager.GetManagerHandleAsync(
                         unsupportedSourceId, It.IsAny<CancellationToken>()))
-                    .Returns(new ValueTask<object?>(new object()));
+                    .Returns(new ValueTask<NodeHandle?>(new NodeHandle()));
 
                 var candidate = CreateLifecycleNodeManager(candidateUri);
                 candidate.Setup(manager => manager.CreateAddressSpaceAsync(
@@ -715,7 +715,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 unsupportedManager
                     .Setup(manager => manager.GetManagerHandleAsync(
                         unsupportedSourceId, It.IsAny<CancellationToken>()))
-                    .Returns(new ValueTask<object?>(new object()));
+                    .Returns(new ValueTask<NodeHandle?>(new NodeHandle()));
 
                 var candidate = CreateLifecycleNodeManager(candidateUri);
                 candidate.Setup(manager => manager.CreateAddressSpaceAsync(
@@ -867,7 +867,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var source = new NodeId(9900, (ushort)server.NamespaceUris.GetIndex(ownerUri));
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            object handle = new();
+            NodeHandle handle = new();
             owner.Setup(value => value.GetManagerHandleAsync(source, It.IsAny<CancellationToken>()))
                 .Returns(async () =>
                 {
@@ -951,7 +951,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ownerFactory.Object), timeout.Token).ConfigureAwait(false)).Registrations[0]);
             IServerInternal server = m_server.CurrentInstance;
             var source = new NodeId(9902, (ushort)server.NamespaceUris.GetIndex(ownerUri));
-            object handle = new();
+            NodeHandle handle = new();
             owner.Setup(value => value.GetManagerHandleAsync(source, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(handle);
             owner.Setup(value => value.GetNodeMetadataAsync(
@@ -5628,14 +5628,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ushort ownerNamespaceIndex = (ushort)server.NamespaceUris.GetIndex(
                 OwnerNamespaceUri);
             var ownerSourceId = new NodeId(2101, ownerNamespaceIndex);
-            object ownerHandle = new();
+            NodeHandle ownerHandle = new();
             int deleteReferenceCalls = 0;
             bool failRollbackDelete = true;
             ownerManager
                 .Setup(manager => manager.GetManagerHandleAsync(
                     ownerSourceId,
                     It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<object?>(ownerHandle));
+                .Returns(new ValueTask<NodeHandle?>(ownerHandle));
             ownerManager
                 .Setup(manager => manager.DeleteReferenceAsync(
                     ownerHandle,
@@ -5923,13 +5923,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ushort ownerNamespaceIndex = (ushort)server.NamespaceUris.GetIndex(
                 OwnerNamespaceUri);
             var ownerSourceId = new NodeId(2001, ownerNamespaceIndex);
-            object ownerHandle = new();
+            NodeHandle ownerHandle = new();
             int deleteReferenceCalls = 0;
             ownerManager
                 .Setup(manager => manager.GetManagerHandleAsync(
                     ownerSourceId,
                     It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<object?>(ownerHandle));
+                .Returns(new ValueTask<NodeHandle?>(ownerHandle));
             ownerManager.Setup(manager => manager.GetNodeMetadataAsync(
                 It.IsAny<OperationContext>(), ownerHandle, It.IsAny<BrowseResultMask>(),
                 It.IsAny<CancellationToken>()))
@@ -5966,7 +5966,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var lateOwnerSourceId = new NodeId(2002, ownerNamespaceIndex);
             ownerManager.Setup(manager => manager.GetManagerHandleAsync(
                 lateOwnerSourceId, It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<object?>(ownerHandle));
+                .Returns(new ValueTask<NodeHandle?>(ownerHandle));
             NodeState root = RequireLifecycleValue(removedManager.Find(
                 new NodeId(kRootNodeId, removedManager.NamespaceIndexes[0])));
             root.AddReference(ReferenceTypeIds.HasComponent, true, lateOwnerSourceId);
@@ -6675,13 +6675,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ushort ownerNamespaceIndex = (ushort)server.NamespaceUris.GetIndex(
                 OwnerNamespaceUri);
             var ownerSourceId = new NodeId(1001, ownerNamespaceIndex);
-            object ownerHandle = new();
+            NodeHandle ownerHandle = new();
             bool failDeleteReference = true;
             ownerManager
                 .Setup(manager => manager.GetManagerHandleAsync(
                     ownerSourceId,
                     It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<object?>(ownerHandle));
+                .Returns(new ValueTask<NodeHandle?>(ownerHandle));
             ownerManager
                 .Setup(manager => manager.DeleteReferenceAsync(
                     ownerHandle,
@@ -6810,16 +6810,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ushort ownerNamespaceIndex = (ushort)server.NamespaceUris.GetIndex(
                 OwnerNamespaceUri);
             var ownerSourceId = new NodeId(2001, ownerNamespaceIndex);
-            object ownerHandle = new();
+            NodeHandle ownerHandle = new();
             bool failRollbackDelete = true;
             ownerManager
                 .Setup(manager => manager.GetManagerHandleAsync(
                     ownerSourceId,
                     It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<object?>(ownerHandle));
+                .Returns(new ValueTask<NodeHandle?>(ownerHandle));
             ownerManager
                 .Setup(manager => manager.DeleteReferenceAsync(
-                    It.IsAny<object>(),
+                    It.IsAny<NodeHandle>(),
                     It.IsAny<NodeId>(),
                     It.IsAny<bool>(),
                     It.IsAny<ExpandedNodeId>(),
@@ -9421,27 +9421,33 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public override async ValueTask ReadAsync(
                 OperationContext context,
                 double maxAge,
-                ArrayOf<ReadValueId> nodesToRead,
-                NodeOperationState[] states,
-                IList<DataValue> values,
-                IList<ServiceResult> errors,
+                ReadOnlyMemory<ReadOperation> operations,
                 CancellationToken cancellationToken = default)
             {
                 Interlocked.Increment(ref m_readCount);
                 if (ReadCallback is not null &&
-                    (ReadCallbackNodeId.IsNull || nodesToRead.Contains(node => node.NodeId == ReadCallbackNodeId)))
+                    (ReadCallbackNodeId.IsNull || ContainsNode(operations.Span, ReadCallbackNodeId)))
                 {
                     await ReadCallback(context, cancellationToken).ConfigureAwait(false);
                 }
                 await base.ReadAsync(
                         context,
                         maxAge,
-                        nodesToRead,
-                        states,
-                        values,
-                        errors,
+                        operations,
                         cancellationToken)
                     .ConfigureAwait(false);
+            }
+
+            private static bool ContainsNode(ReadOnlySpan<ReadOperation> operations, NodeId nodeId)
+            {
+                foreach (ReadOperation operation in operations)
+                {
+                    if (operation.Request.NodeId == nodeId)
+                    {
+                        return true;
+                    }
+                }
+                return false;
             }
 
             /// <summary>

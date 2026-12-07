@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -11,22 +10,20 @@ namespace Opc.Ua.Server
 {
     /// <summary>
     /// The pooled per-request storage of a Read: the result values that become the
-    /// <see cref="ReadResponse.Results"/>, the operation results and the permission
-    /// attribute cache of the validation.
+    /// <see cref="ReadResponse.Results"/>, the operation results, the routed handles and
+    /// the permission attribute cache of the validation.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The node managers fill the results through <see cref="ValueList"/> and
-    /// <see cref="ErrorList"/>, lists of exactly the request's length over the pooled
-    /// arrays, so a node manager that sizes its work by <c>values.Count</c> sees the
-    /// same count as with an exact array.
+    /// The node managers fill the results through the <see cref="ReadOperation"/> views
+    /// of one request over the pooled arrays.
     /// </para>
     /// <para>
     /// The values are owned by the response that carries them (see
     /// <see cref="PooledReadResponse"/>) and are returned when the transport has
-    /// encoded or dropped the response. The operation results and the attribute cache
-    /// are only used while the request is dispatched; the dispatcher clears them when
-    /// it is done with them (see <see cref="ReleaseDispatchState"/>).
+    /// encoded or dropped the response. The operation results, the handles and the
+    /// attribute cache are only used while the request is dispatched; the dispatcher
+    /// clears them when it is done with them (see <see cref="ReleaseDispatchState"/>).
     /// </para>
     /// </remarks>
     internal sealed class ReadResultBuffer : PooledNotificationBuffer<ReadResultBuffer>
@@ -36,8 +33,8 @@ namespace Opc.Ua.Server
         {
             Values = new DataValue[capacity];
             Errors = new ServiceResult[capacity];
-            ValueList = new FixedCountList<DataValue>(this, Values);
-            ErrorList = new FixedCountList<ServiceResult>(this, Errors);
+            Handles = new NodeHandle?[capacity];
+            Nodes = new NodeState?[capacity];
             AttributeCache = new Dictionary<NodeId, Variant[]>(1);
         }
 
@@ -52,14 +49,14 @@ namespace Opc.Ua.Server
         public ServiceResult[] Errors { get; }
 
         /// <summary>
-        /// <see cref="Values"/> as a list of <c>Count</c> entries.
+        /// The handles the routing resolved in <c>[0, Count)</c>.
         /// </summary>
-        public IList<DataValue> ValueList { get; }
+        public NodeHandle?[] Handles { get; }
 
         /// <summary>
-        /// <see cref="Errors"/> as a list of <c>Count</c> entries.
+        /// The in-memory nodes the routing resolved without a handle in <c>[0, Count)</c>.
         /// </summary>
-        public IList<ServiceResult> ErrorList { get; }
+        public NodeState?[] Nodes { get; }
 
         /// <summary>
         /// The permission attribute cache of the validation, empty when rented.
@@ -84,7 +81,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The array bytes of one entry.
         /// </summary>
-        internal static int EntryBytes => Unsafe.SizeOf<DataValue>() + IntPtr.Size;
+        internal static int EntryBytes => Unsafe.SizeOf<DataValue>() + (3 * IntPtr.Size);
 
         /// <summary>
         /// Rents a buffer for <paramref name="count"/> operations.
@@ -108,12 +105,14 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Clears the state only the dispatch uses, the operation results and the
-        /// attribute cache, so it does not stay reachable while the response is sent.
+        /// Clears the state only the dispatch uses, the operation results, the handles and
+        /// the attribute cache, so it does not stay reachable while the response is sent.
         /// </summary>
         public void ReleaseDispatchState()
         {
             Array.Clear(Errors, 0, Count);
+            Array.Clear(Handles, 0, Count);
+            Array.Clear(Nodes, 0, Count);
             AttributeCache.Clear();
         }
 
@@ -123,6 +122,8 @@ namespace Opc.Ua.Server
             // releases the values of the response.
             Array.Clear(Values, 0, count);
             Array.Clear(Errors, 0, count);
+            Array.Clear(Handles, 0, count);
+            Array.Clear(Nodes, 0, count);
             AttributeCache.Clear();
         }
 
@@ -131,102 +132,6 @@ namespace Opc.Ua.Server
             MaxBuffersPerBucket,
             MaxRetainedBytesPerBucket,
             static (capacity, bucket) => new ReadResultBuffer(capacity, bucket));
-
-        /// <summary>
-        /// A fixed-size list over the first <c>Count</c> entries of a pooled array. Like an
-        /// array, it can be written by index but not resized.
-        /// </summary>
-        /// <typeparam name="T">The entry type.</typeparam>
-        private sealed class FixedCountList<T> : IList<T>, IReadOnlyList<T>
-        {
-            public FixedCountList(ReadResultBuffer owner, T[] items)
-            {
-                m_owner = owner;
-                m_items = items;
-            }
-
-            public T this[int index]
-            {
-                get
-                {
-                    if ((uint)index >= (uint)m_owner.Count)
-                    {
-                        throw new ArgumentOutOfRangeException(nameof(index));
-                    }
-                    return m_items[index];
-                }
-                set
-                {
-                    if ((uint)index >= (uint)m_owner.Count)
-                    {
-                        throw new ArgumentOutOfRangeException(nameof(index));
-                    }
-                    m_items[index] = value;
-                }
-            }
-
-            public int Count => m_owner.Count;
-
-            // an array is a fixed-size list and reports itself read-only in the same way.
-            public bool IsReadOnly => true;
-
-            public void Add(T item)
-            {
-                throw new NotSupportedException("The collection has a fixed size.");
-            }
-
-            public void Clear()
-            {
-                throw new NotSupportedException("The collection has a fixed size.");
-            }
-
-            public bool Contains(T item)
-            {
-                return IndexOf(item) >= 0;
-            }
-
-            public void CopyTo(T[] array, int arrayIndex)
-            {
-                Array.Copy(m_items, 0, array, arrayIndex, m_owner.Count);
-            }
-
-            public IEnumerator<T> GetEnumerator()
-            {
-                int count = m_owner.Count;
-                for (int ii = 0; ii < count; ii++)
-                {
-                    yield return m_items[ii];
-                }
-            }
-
-            IEnumerator IEnumerable.GetEnumerator()
-            {
-                return GetEnumerator();
-            }
-
-            public int IndexOf(T item)
-            {
-                return Array.IndexOf(m_items, item, 0, m_owner.Count);
-            }
-
-            public void Insert(int index, T item)
-            {
-                throw new NotSupportedException("The collection has a fixed size.");
-            }
-
-            public bool Remove(T item)
-            {
-                throw new NotSupportedException("The collection has a fixed size.");
-            }
-
-            public void RemoveAt(int index)
-            {
-                throw new NotSupportedException("The collection has a fixed size.");
-            }
-
-            private readonly ReadResultBuffer m_owner;
-            private readonly T[] m_items;
-        }
     }
 
     /// <summary>

@@ -173,9 +173,8 @@ namespace Opc.Ua.Server
             // Register both sync and async handlers per MethodState. The async path is
             // preferred (and is what the in-tree containers — ServerConfigurationService
             // and ApplicationsNodeManager — dispatch through). The sync OnCall handlers
-            // are compat shims for legacy CustomNodeManager2 subclasses that host this
-            // TrustList but do not implement ICallAsyncNodeManager; those subclasses
-            // dispatch through MethodState.Call (sync) which would otherwise return
+            // are compat shims for hosts that dispatch through MethodState.Call (sync),
+            // which would otherwise return
             // BadNotImplemented because OnCallAsync is not consulted on the sync path.
             node.Open!.OnCall = new OpenMethodStateMethodCallHandler(Open);
             node.Open.OnCallAsync = new OpenMethodStateMethodAsyncCallHandler(OpenAsync);

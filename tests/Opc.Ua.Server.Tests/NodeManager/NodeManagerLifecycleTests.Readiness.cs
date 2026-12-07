@@ -2146,14 +2146,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public override ValueTask HistoryUpdateAsync(
                 OperationContext context,
                 Type detailsType,
-                ArrayOf<HistoryUpdateDetails> nodesToUpdate,
-                IList<HistoryUpdateResult> results,
-                IList<ServiceResult> errors,
+                ReadOnlyMemory<HistoryUpdateOperation> operations,
                 CancellationToken cancellationToken = default)
             {
                 Interlocked.Increment(ref m_historyUpdateCount);
-                return base.HistoryUpdateAsync(
-                    context, detailsType, nodesToUpdate, results, errors, cancellationToken);
+                return base.HistoryUpdateAsync(context, detailsType, operations, cancellationToken);
             }
 
             public virtual async ValueTask OnServerReadyAsync(

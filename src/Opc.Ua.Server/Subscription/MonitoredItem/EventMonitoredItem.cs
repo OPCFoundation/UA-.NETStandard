@@ -37,7 +37,7 @@ namespace Opc.Ua.Server
         public EventMonitoredItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             uint subscriptionId,
             uint id,
             ReadValueId itemToMonitor,
@@ -80,7 +80,7 @@ namespace Opc.Ua.Server
         internal EventMonitoredItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             uint subscriptionId,
             uint id,
             ReadValueId itemToMonitor,
@@ -132,7 +132,7 @@ namespace Opc.Ua.Server
         public EventMonitoredItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             IStoredMonitoredItem storedMonitoredItem,
             TimeProvider? timeProvider = null)
             : this(
@@ -147,7 +147,7 @@ namespace Opc.Ua.Server
         internal EventMonitoredItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             IStoredMonitoredItem storedMonitoredItem,
             TimeProvider? timeProvider,
             NodeManagerGeneration sourceGeneration)
@@ -177,7 +177,7 @@ namespace Opc.Ua.Server
             IStoredMonitoredItem storedMonitoredItem,
             TimeProvider? timeProvider,
             IAsyncNodeManager? nodeManager,
-            object? managerHandle,
+            NodeHandle? managerHandle,
             NodeManagerGeneration? sourceGeneration)
             : base(
                 server, RequireEventItem(storedMonitoredItem), timeProvider,

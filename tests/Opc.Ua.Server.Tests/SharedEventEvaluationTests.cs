@@ -104,11 +104,11 @@ namespace Opc.Ua.Server.Tests
             ];
 
             MonitoredNode2 monitoredNode = CreateMonitoredNode(serverNode, splitEvents);
-            var shared = new List<MonitoredItem>();
-            var alone = new List<MonitoredItem>();
+            var shared = new List<EventMonitoredItem>();
+            var alone = new List<EventMonitoredItem>();
             for (int ii = 0; ii < specs.Length; ii++)
             {
-                MonitoredItem item = CreateItem((uint)(ii + 1), specs[ii].Filter(), specs[ii].Locales);
+                EventMonitoredItem item = CreateItem((uint)(ii + 1), specs[ii].Filter(), specs[ii].Locales);
                 monitoredNode.Add((IEventMonitoredItem)item);
                 shared.Add(item);
                 alone.Add(CreateItem((uint)(ii + 1), specs[ii].Filter(), specs[ii].Locales));
@@ -121,7 +121,7 @@ namespace Opc.Ua.Server.Tests
                     .ConfigureAwait(false);
                 foreach (EventMonitoredItem item in alone)
                 {
-                    item.AsEvent().QueueEvent(snapshot);
+                    item.QueueEvent(snapshot);
                 }
             }
             await monitoredNode.DisposeAsync().ConfigureAwait(false);
@@ -168,6 +168,106 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(oneItem, Is.GreaterThan(SelectA().Length));
             Assert.That(manyItems, Is.EqualTo(oneItem));
+        }
+
+        /// <summary>
+        /// Interface-only event providers receive each event and evaluate their own fields.
+        /// </summary>
+        [Test]
+        public async Task InterfaceEventProvidersSeeEveryEventAsync()
+        {
+            MonitoredNode2 monitoredNode = CreateMonitoredNode(true);
+            var providers = new List<Mock<IEventMonitoredItem>>();
+            var providerItems = new List<EventMonitoredItem>();
+            for (uint ii = 1; ii <= 3; ii++)
+            {
+                EventMonitoredItem item = CreateItem(ii, CreateFilter(SelectA(), 500), null);
+                var provider = new Mock<IEventMonitoredItem>();
+                provider.SetupGet(value => value.Id).Returns(ii);
+                provider.Setup(value => value.QueueEvent(It.IsAny<IFilterTarget>()))
+                    .Callback<IFilterTarget>(item.QueueEvent);
+                monitoredNode.Add(provider.Object);
+                providers.Add(provider);
+                providerItems.Add(item);
+            }
+            EventMonitoredItem plain = CreateItem(4, CreateFilter(SelectA(), 500), null);
+            monitoredNode.Add((IEventMonitoredItem)plain);
+            EventMonitoredItem alone = CreateItem(5, CreateFilter(SelectA(), 500), null);
+
+            for (int ii = 0; ii < 2; ii++)
+            {
+                InstanceStateSnapshot snapshot = CreateEvent(EventSeverity.High);
+                await monitoredNode.OnReportEventAsync(m_systemContext, monitoredNode.Node, snapshot)
+                    .ConfigureAwait(false);
+                alone.QueueEvent(snapshot);
+            }
+            await monitoredNode.DisposeAsync().ConfigureAwait(false);
+
+            List<QueuedEvent> expected = Publish(alone);
+            Assert.That(expected, Has.Count.EqualTo(2));
+            foreach (EventMonitoredItem item in providerItems.Append(plain))
+            {
+                List<QueuedEvent> actual = Publish(item);
+                Assert.That(actual, Has.Count.EqualTo(2));
+                for (int jj = 0; jj < expected.Count; jj++)
+                {
+                    Assert.That(
+                        actual[jj].EventFields.ToArray(),
+                        Is.EqualTo(expected[jj].EventFields.ToArray()));
+                }
+            }
+            foreach (Mock<IEventMonitoredItem> provider in providers)
+            {
+                provider.Verify(value => value.QueueEvent(It.IsAny<IFilterTarget>()), Times.Exactly(2));
+            }
+        }
+
+        /// <summary>
+        /// Event consumers carry admission through authorization without installing an ambient source.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public async Task EventDeliveryKeepsItsAdmissionWithoutAmbientSourceAsync(bool serverNode, bool rebind)
+        {
+            MonitoredNode2 monitored = CreateMonitoredNode(serverNode);
+            EventMonitoredItem item = CreateCountedItem(
+                1, CreateFilter(SelectA(), null), monitored.NodeManager, monitored.Node.NodeId);
+            m_disposables.Add(item);
+            using MasterNodeManager master = CreateMaster([monitored.NodeManager]);
+            bool ambientDuringAuthorization = false;
+            int authorizationCalls = 0;
+            Mock.Get(monitored.NodeManager).Setup(manager => manager.ValidateEventRolePermissionsAsync(
+                    It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
+                .Returns((IEventMonitoredItem _, IFilterTarget _, CancellationToken _) =>
+                {
+                    authorizationCalls++;
+                    ambientDuringAuthorization = NodeManager.DeterministicServerMock.HasImplicitEventSource(
+                        m_server, monitored.NodeManager);
+                    NodeManagerGeneration generation = master.Generations.GetOrCreate(monitored.NodeManager);
+                    generation.Gate.Retire();
+                    if (rebind)
+                    {
+                        NodeManagerGeneration replacement = master.Generations.CreateReplacement(
+                            generation, new Mock<IAsyncNodeManager>().Object);
+                        ((IMonitoredItemGenerationBinding)item).BindSource(
+                            replacement.NodeManager, new NodeHandle());
+                    }
+                    return new ValueTask<ServiceResult>(ServiceResult.Good);
+                });
+            monitored.Add((IEventMonitoredItem)item);
+
+            await monitored.OnReportEventAsync(m_systemContext, monitored.Node, CreateEvent(EventSeverity.High))
+                .ConfigureAwait(false);
+            await monitored.DisposeAsync().ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ambientDuringAuthorization, Is.False);
+                Assert.That(authorizationCalls, Is.EqualTo(1));
+                Assert.That(Publish(item), Has.Count.EqualTo(rebind ? 0 : 1));
+                Assert.That(master.Generations.GetOrCreate(monitored.NodeManager).Gate.ActiveCount, Is.Zero);
+            });
         }
 
         /// <summary>

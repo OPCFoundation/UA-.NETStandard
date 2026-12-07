@@ -364,7 +364,7 @@ namespace Opc.Ua.Server.RuntimeNodeSet
         }
 
         public override async ValueTask<ServiceResult> DeleteReferenceAsync(
-            object sourceHandle,
+            NodeHandle sourceHandle,
             NodeId referenceTypeId,
             bool isInverse,
             ExpandedNodeId targetId,
@@ -382,7 +382,7 @@ namespace Opc.Ua.Server.RuntimeNodeSet
                     deleteBidirectional,
                     cancellationToken).ConfigureAwait(false);
                 if (ServiceResult.IsGood(result) &&
-                    sourceHandle is NodeHandle handle)
+                    sourceHandle is { } handle)
                 {
                     ForgetAddedReference(handle.NodeId, referenceTypeId, isInverse, targetId);
                 }

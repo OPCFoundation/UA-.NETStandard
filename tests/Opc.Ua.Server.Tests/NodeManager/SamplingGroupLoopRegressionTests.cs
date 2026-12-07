@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 // CA2000: the group under test is disposed explicitly to stop it mid-sample.
 #pragma warning disable CA2000
@@ -39,14 +40,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 bool ambientDuringRead = false;
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
                     server, [manager.Object]);
-                manager.Setup(value => value.ReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<double>(), It.IsAny<ArrayOf<ReadValueId>>(),
-                    It.IsAny<NodeOperationState[]>(),
-                    It.IsAny<IList<DataValue>>(), It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, NodeOperationState[],
-                        IList<DataValue>,
-                        IList<ServiceResult>, CancellationToken>(
-                        (_, _, _, _, values, _, _) => new ValueTask(ReadAsync(values)));
+                manager.SetupRead(
+                        (_, _, _, values, _, _) => new ValueTask(ReadAsync(values)));
                 manager.Setup(value => value.ValidateRolePermissionsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<NodeId>(), It.IsAny<PermissionType>(),
                     It.IsAny<CancellationToken>()))
@@ -147,18 +142,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var nodeManager = new Mock<IAsyncNodeManager>();
                 nodeManager
-                    .Setup(m => m.ReadAsync(
-                        It.IsAny<OperationContext>(),
-                        It.IsAny<double>(),
-                        It.IsAny<ArrayOf<ReadValueId>>(),
-                        It.IsAny<NodeOperationState[]>(),
-                        It.IsAny<IList<DataValue>>(),
-                        It.IsAny<IList<ServiceResult>>(),
-                        It.IsAny<CancellationToken>()))
-                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, NodeOperationState[],
-                        IList<DataValue>,
-                        IList<ServiceResult>, CancellationToken>(
-                        (_, _, _, _, values, _, ct) => new ValueTask(
+                    .SetupRead(
+                        (_, _, _, values, _, ct) => new ValueTask(
                             ReadAsync(values, ct, Interlocked.Increment(ref reads) > 1)));
                 nodeManager
                     .Setup(m => m.ValidateRolePermissionsAsync(
@@ -227,18 +212,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var readStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var nodeManager = new Mock<IAsyncNodeManager>();
                 nodeManager
-                    .Setup(m => m.ReadAsync(
-                        It.IsAny<OperationContext>(),
-                        It.IsAny<double>(),
-                        It.IsAny<ArrayOf<ReadValueId>>(),
-                        It.IsAny<NodeOperationState[]>(),
-                        It.IsAny<IList<DataValue>>(),
-                        It.IsAny<IList<ServiceResult>>(),
-                        It.IsAny<CancellationToken>()))
-                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, NodeOperationState[],
-                        IList<DataValue>,
-                        IList<ServiceResult>, CancellationToken>(
-                        (_, _, _, _, _, _, ct) => new ValueTask(ReadAsync(ct)));
+                    .SetupRead(
+                        (_, _, _, _, _, ct) => new ValueTask(ReadAsync(ct)));
 
                 using OperationContext context = CreateContext();
                 var group = new SamplingGroup(
@@ -301,10 +276,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Setup(m => m.ReadAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<double>(),
-                        It.IsAny<ArrayOf<ReadValueId>>(),
-                        It.IsAny<NodeOperationState[]>(),
-                        It.IsAny<IList<DataValue>>(),
-                        It.IsAny<IList<ServiceResult>>(),
+                        It.IsAny<ReadOnlyMemory<ReadOperation>>(),
                         It.IsAny<CancellationToken>()))
                     .Callback(() => read.TrySetResult(true))
                     .Returns(default(ValueTask));
@@ -401,10 +373,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Setup(m => m.ReadAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<double>(),
-                        It.IsAny<ArrayOf<ReadValueId>>(),
-                        It.IsAny<NodeOperationState[]>(),
-                        It.IsAny<IList<DataValue>>(),
-                        It.IsAny<IList<ServiceResult>>(),
+                        It.IsAny<ReadOnlyMemory<ReadOperation>>(),
                         It.IsAny<CancellationToken>()))
                     .Callback(() => read.TrySetResult(true))
                     .Returns(default(ValueTask));

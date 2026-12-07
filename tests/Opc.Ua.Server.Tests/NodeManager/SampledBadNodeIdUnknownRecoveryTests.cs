@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -131,7 +132,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             return new DataChangeMonitoredItem(
                 server,
                 nodeManager,
-                new object(),
+                new NodeHandle(),
                 subscriptionId: 1,
                 id: 2,
                 itemToMonitor: new ReadValueId

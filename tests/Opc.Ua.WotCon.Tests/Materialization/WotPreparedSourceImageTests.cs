@@ -28,18 +28,18 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Mock<IServerInternal> host = CreateHost();
             using var live = new EqualSourceNodeManager(host.Object);
             using var distinct = new EqualSourceNodeManager(host.Object);
-            var handle = new object();
+            var handle = new NodeHandle();
             var nodeId = new NodeId(42);
             var master = new Mock<IMasterNodeManager>();
             master.Setup(value => value.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<(object?, IAsyncNodeManager?)>((handle, live)));
+                .Returns(new ValueTask<(NodeHandle?, IAsyncNodeManager?)>((handle, live)));
             var server = new Mock<IServerInternal>();
             server.SetupGet(value => value.NodeManager).Returns(master.Object);
             var image = new WotPreparedSourceImage();
             image.Exclude(excludeLiveOwner ? live : distinct);
             Assert.That(live, Is.EqualTo(distinct));
 
-            (object? found, IAsyncNodeManager? owner) =
+            (NodeHandle? found, IAsyncNodeManager? owner) =
                 await image.FindAsync(server.Object, nodeId, CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(found, excludeLiveOwner ? Is.Null : Is.SameAs(handle));

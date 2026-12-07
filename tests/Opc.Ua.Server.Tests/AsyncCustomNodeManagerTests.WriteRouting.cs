@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -113,12 +114,11 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A node manager that overrides the handle lookup gets handles: the request
-        /// validation routes the handle it resolved to a Read, and a Write looks the node up
-        /// again.
+        /// A node manager that overrides the handle lookup gets the handle the routing
+        /// resolved, for a Read and for a Write: the node is looked up once per operation.
         /// </summary>
         [Test]
-        public async Task OverriddenHandleLookupRoutesTheReadHandleAsync()
+        public async Task OverriddenHandleLookupRoutesTheResolvedHandleAsync()
         {
             var manager = new HandleLookupTestNodeManager(
                 m_mockServer.Object,
@@ -149,10 +149,8 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(manager.FindNodeWithDefaultLookup(nodeId), Is.Null);
                 Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
                 Assert.That(ReadInt32(manager, nodeId), Is.EqualTo(7));
-                Assert.That(writeLookups, Is.EqualTo(2));
+                Assert.That(writeLookups, Is.EqualTo(1));
                 Assert.That((int)value.WrappedValue, Is.EqualTo(7));
-                Assert.That(manager.LastReadHandle, Is.InstanceOf<NodeHandle>());
-                Assert.That(((NodeHandle)manager.LastReadHandle!).RoutedBy, Is.SameAs(manager));
                 Assert.That(readLookups, Is.EqualTo(1));
             });
         }
@@ -274,29 +272,6 @@ namespace Opc.Ua.Server.Tests
         /// The number of handles resolved for nodes of the node manager.
         /// </summary>
         public int HandleLookups => Volatile.Read(ref m_handleLookups);
-
-        /// <summary>
-        /// The handle the dispatcher routed to the last node of the last read.
-        /// </summary>
-        public object? LastReadHandle { get; private set; }
-
-        /// <inheritdoc/>
-        public override ValueTask ReadAsync(
-            OperationContext context,
-            double maxAge,
-            ArrayOf<ReadValueId> nodesToRead,
-            NodeOperationState[] states,
-            IList<DataValue> values,
-            IList<ServiceResult> errors,
-            CancellationToken cancellationToken = default)
-        {
-            // the dispatcher rents the states: the array can be longer than the request.
-            if (nodesToRead.Count > 0)
-            {
-                LastReadHandle = states[nodesToRead.Count - 1].Handle;
-            }
-            return base.ReadAsync(context, maxAge, nodesToRead, states, values, errors, cancellationToken);
-        }
 
         /// <inheritdoc/>
         protected override async ValueTask<NodeHandle> GetManagerHandleAsync(

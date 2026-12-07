@@ -305,10 +305,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 {
                     if (manager.PredefinedNodes.TryGetValue(id, out NodeState? node))
                     {
-                        return new ValueTask<(object? Handle, IAsyncNodeManager? Manager)>(
+                        return new ValueTask<(NodeHandle? Handle, IAsyncNodeManager? Manager)>(
                             (new NodeHandle(id, node), manager));
                     }
-                    return new ValueTask<(object? Handle, IAsyncNodeManager? Manager)>((null, null));
+                    return new ValueTask<(NodeHandle? Handle, IAsyncNodeManager? Manager)>((null, null));
                 });
             Mock<IEventMonitoredItem> admin = CreateReceiver(1, Opc.Ua.ObjectIds.WellKnownRole_SecurityAdmin);
             Mock<IEventMonitoredItem> authenticated = CreateReceiver(

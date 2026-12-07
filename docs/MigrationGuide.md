@@ -81,7 +81,7 @@ ready for them:
 2.1 also makes most NodeManager lifecycle types internal; see
 [NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21).
 `ReadValueId` and `WriteValue` become value types, and node managers take
-their processing state in a separate array; see
+the parsed index range from the operation; see
 [Value-type ReadValueId and WriteValue in 2.1](#value-type-readvalueid-and-writevalue-in-21).
 The other breaking changes on `master` so far are the removal of the obsolete
 API and the replacement of the built-in system node managers, below.
@@ -162,6 +162,18 @@ uses the replacements:
 - **Malformed values.** A `Variant` whose payload does not match its
   `TypeInfo`, and an `ExtensionObject` with a body but no type id, can no
   longer be built through the public API.
+
+### Node manager service contract
+
+Service dispatch routes each operation once to the node manager that owns it.
+The service methods of `IAsyncNodeManager` and `AsyncCustomNodeManager`
+(`ReadAsync`, `WriteAsync`, `CallAsync`, `HistoryReadAsync`,
+`HistoryUpdateAsync` and the monitored-item methods) receive only that
+manager's operations as `ReadOnlyMemory<…Operation>`, and the `Processed`
+claim flag and `ReadValueId.Handle` are removed from the request types.
+Node manager handles are typed as `NodeHandle` instead of `object`.
+Managers that only override per-node hooks usually need no change. See
+[Node managers in 2.1](migrate/2.1/node-managers.md).
 
 ### Kept for now
 
@@ -489,40 +501,25 @@ Change code that relied on reference semantics:
 - A captured `ReadValueId?` needs `.Value` to reach the members. On a
   `WriteValue?` that is `captured.Value.Value` for the `DataValue`.
 
-**Server code**: the hand-written `Handle`, `Processed` and
-`ParsedIndexRange` members are gone from both types. The server keeps
-that state in a parallel `NodeOperationState[]` (one element per
-operation, same index) and passes it to the node managers:
+**Server code**: the hand-written `ParsedIndexRange` member (and the
+`Handle` of `WriteValue`) is gone from both types; route-once dispatch
+already removed `Processed` and `ReadValueId.Handle`. A node manager takes
+the parsed range from the operation it is passed:
 
 | Before | After |
 | --- | --- |
-| `ReadAsync(context, maxAge, nodesToRead, values, errors, ct)` | `ReadAsync(context, maxAge, nodesToRead, states, values, errors, ct)` |
-| `WriteAsync(context, nodesToWrite, errors, ct)` | `WriteAsync(context, nodesToWrite, states, errors, ct)` |
-| `if (nodeToRead.Processed) continue;` | `if (states[ii].Processed) continue;` |
-| `nodeToRead.Processed = true;` | `states[ii].Processed = true;` |
-| `nodeToRead.Handle` | `states[ii].Handle` |
-| `nodeToWrite.ParsedIndexRange` | `states[ii].ParsedIndexRange` |
+| `operation.Request.ParsedIndexRange` | `operation.IndexRange` (`ReadOperation` and `WriteOperation`) |
 | `ReadValueId.Validate(valueId)` setting `ParsedIndexRange` | `ReadValueId.Validate(valueId, out NumericRange range)` (same for `WriteValue`) |
+| `readValueId.ParsedIndexRange` of a monitored item | `IDataChangeMonitoredItem.IndexRange` |
 
-The same parameter is added to `AsyncCustomNodeManager`, including the
-protected overloads that validate the nodes, where the state of a node is
-`states[handle.Index]`. Update the element through the array (`states[ii].Processed = true`); a
-copy of the element does not update it.
-
-Code that calls a node manager directly, outside a request, can use the
-`NodeOperationStateExtensions.ReadAsync` and `WriteAsync` overloads
-without the state array: they create it with
-`NodeOperationState.Create(nodes)`, which parses the index ranges, and
-return it. Monitored items take the parsed range from
-`IDataChangeMonitoredItem2.IndexRange` and the handle from
-`IMonitoredItem.ManagerHandle`; `GetReadValueId()` returns only the wire
-fields.
+`GetReadValueId()` of a monitored item returns only the wire fields; the
+handle is `IMonitoredItem.ManagerHandle`.
 
 ## Per-version migration index
 
 | From | To | Where to read |
 | --- | --- | --- |
-| `2.0.x` | `2.1` | [§ above](#migrating-from-20-to-21) — includes [§ NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21): 36 lifecycle types are internal; `NodeManagerSlot` is the only registration handle. |
+| `2.0.x` | `2.1` | [§ above](#migrating-from-20-to-21) and [`migrate/2.1/`](migrate/2.1/README.md) — includes [§ NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21): 36 lifecycle types are internal; `NodeManagerSlot` is the only registration handle. The synchronous node manager API is removed, and node managers receive only their own routed operations (`ReadOnlyMemory<ReadOperation>` etc.) with typed `NodeHandle` handles; `Processed` is gone from the request types. |
 | `2.0.2` | `2.0.3` | [`migrate/2.0.3/`](migrate/2.0.3/README.md) — deprecations: `[Obsolete]` warnings (`UA0031`) point at the replacement APIs. The PubSub, WoT connectivity and Boiler sample factories are now asynchronous only, so direct `Create(...)` calls must move to `CreateAsync(...)`. |
 | `1.5.378` | `2.0.x` | [`migrate/2.0.x/`](migrate/2.0.x/README.md) — landing page and symptom-based thematic sub-doc index. The migration analyzer and the `opcua-v20-migration` skill use these documents. |
 | `1.05.377` | `1.05.378` | [2.0 guide on `release/2.0`](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/MigrationGuide.md#migrating-from-105377-to-105378). |

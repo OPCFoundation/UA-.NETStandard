@@ -1831,7 +1831,7 @@ namespace Opc.Ua.Server
                         ISampledDataChangeMonitoredItem monitoredItem = kvp.Value;
 
                         // get the handle.
-                        if (monitoredItem.ManagerHandle is not NodeHandle handle)
+                        if (monitoredItem.ManagerHandle is not { } handle)
                         {
                             continue;
                         }

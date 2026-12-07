@@ -1159,13 +1159,7 @@ namespace Opc.Ua.Server
                         return false;
                     }
                 }
-                IAsyncNodeManager key = GetGenerationIdentity(nodeManager);
-                IAsyncNodeManager sourceResource = GetIdentity(nodeManager);
-                if (!ReferenceEquals(key, GetGenerationIdentity(sourceResource)))
-                {
-                    return false;
-                }
-                return resources.TryGetValue(sourceResource, out generation) && generation is not null;
+                return resources.TryGetValue(nodeManager, out generation) && generation is not null;
             }
 
             /// <summary>

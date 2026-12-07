@@ -16,6 +16,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Historian;
 using Opc.Ua.Server.StateMachines;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -1304,12 +1305,13 @@ namespace Opc.Ua.Server.Tests
             node.AddReference(ReferenceTypeIds.HasCause, false, foreignTarget.NodeId);
             foreignTarget.AddReference(ReferenceTypeIds.HasCause, true, id);
             var foreignManager = new Mock<IAsyncNodeManager>();
+            var foreignTargetHandle = new NodeHandle(foreignTarget.NodeId, foreignTarget);
             foreignManager.Setup(value => value.NamespaceUris).Returns([ForeignNamespaceUri]);
             foreignManager.Setup(value => value.GetManagerHandleAsync(
                     foreignTarget.NodeId, It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<object?>(foreignTarget));
+                .Returns(new ValueTask<NodeHandle?>(foreignTargetHandle));
             foreignManager.Setup(value => value.DeleteReferenceAsync(
-                    foreignTarget, ReferenceTypeIds.HasCause, true, id, false, It.IsAny<CancellationToken>()))
+                    foreignTargetHandle, ReferenceTypeIds.HasCause, true, id, false, It.IsAny<CancellationToken>()))
                 .Returns(() =>
                 {
                     if (StatusCode.IsGood(cleanupStatus))
@@ -1352,7 +1354,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(foreignTarget.ReferenceExists(ReferenceTypeIds.HasCause, true, id),
                 Is.EqualTo(!cleanupSucceeded));
             foreignManager.Verify(value => value.DeleteReferenceAsync(
-                foreignTarget, ReferenceTypeIds.HasCause, true, id, false, It.IsAny<CancellationToken>()),
+                foreignTargetHandle, ReferenceTypeIds.HasCause, true, id, false, It.IsAny<CancellationToken>()),
                 Times.Once());
             ArrayOf<ModelChangeStructureDataType> changes = GetReportedDeletionChanges();
             Assert.That(changes.Count, Is.EqualTo(cleanupSucceeded ? 2 : 1));
@@ -2144,16 +2146,16 @@ namespace Opc.Ua.Server.Tests
             NodeId nodeID = await manager.AddNodeAsync(context, default, baseObject).ConfigureAwait(false);
 
             // Act
-            object handle = (await manager.GetManagerHandleAsync(baseObject.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(baseObject.NodeId).ConfigureAwait(false))!;
 
             // Assert
             Assert.That(nodeID, Is.Not.EqualTo(NodeId.Null));
             Assert.That(handle, Is.InstanceOf<NodeHandle>());
-            var nodeHandle = handle as NodeHandle;
+            NodeHandle? nodeHandle = handle;
             Assert.That(nodeHandle!.NodeId, Is.EqualTo(baseObject.NodeId));
             Assert.That(nodeHandle.Node, Is.SameAs(baseObject));
             Assert.That(nodeHandle.Validated, Is.True);
-            object? invalidHandle = await manager.GetManagerHandleAsync(ObjectIds.Server).ConfigureAwait(false);
+            NodeHandle? invalidHandle = await manager.GetManagerHandleAsync(ObjectIds.Server).ConfigureAwait(false);
             Assert.That(invalidHandle, Is.Null);
         }
 
@@ -2181,7 +2183,7 @@ namespace Opc.Ua.Server.Tests
 
             await manager.AddNodeAsync(context, default, variable).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(variable.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(variable.NodeId).ConfigureAwait(false))!;
 
             NodeMetadata metadata = (await manager.GetNodeMetadataAsync(
                 new OperationContext(new RequestHeader(), null, RequestType.Read, RequestLifetime.None),
@@ -2231,7 +2233,7 @@ namespace Opc.Ua.Server.Tests
             var errors = new List<ServiceResult> { null! };
 
             // Act
-            NodeOperationState[] states = await manager.ReadAsync(
+            await manager.ReadAsync(
                 new OperationContext(new RequestHeader(), null, RequestType.Read, RequestLifetime.None),
                 0,
                 nodesToRead,
@@ -2239,9 +2241,6 @@ namespace Opc.Ua.Server.Tests
                 errors).ConfigureAwait(false);
 
             // Assert
-            Assert.That(states[0].Processed, Is.True);
-            //Node from other Namespace shall not be processed by this manager
-            Assert.That(states[1].Processed, Is.False);
             Assert.That(errors[0], Is.Not.Null);
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             Assert.That((int)values[0].WrappedValue, Is.EqualTo(42));
@@ -2377,7 +2376,7 @@ namespace Opc.Ua.Server.Tests
             child.BrowseName = new QualifiedName("TranslateChild", nsIdx);
             await manager.AddNodeAsync(context, parent.NodeId, child).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
             var targetIds = new List<ExpandedNodeId>();
             var unresolved = new List<NodeId>();
 
@@ -2421,7 +2420,7 @@ namespace Opc.Ua.Server.Tests
             child.BrowseName = new QualifiedName("Child", nsIdx);
             await manager.AddNodeAsync(context, parent.NodeId, child).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
             var continuationPoint = new ContinuationPoint
             {
                 NodeToBrowse = handle,
@@ -2467,7 +2466,7 @@ namespace Opc.Ua.Server.Tests
             parent.BrowseName = new QualifiedName("ViewParamParent", nsIdx);
             await manager.AddNodeAsync(context, default, parent).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
             var continuationPoint = new ContinuationPoint
             {
                 NodeToBrowse = handle,
@@ -2522,7 +2521,7 @@ namespace Opc.Ua.Server.Tests
                 children,
                 created => browser = created).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
             var continuationPoint = new ContinuationPoint
             {
                 NodeToBrowse = handle,
@@ -2588,7 +2587,7 @@ namespace Opc.Ua.Server.Tests
                 children,
                 created => browser = created).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
             var targetIds = new List<ExpandedNodeId>();
             var unresolved = new List<NodeId>();
             var relativePath = new RelativePathElement
@@ -2842,7 +2841,7 @@ namespace Opc.Ua.Server.Tests
                 new QualifiedName("RuntimeChild", ns),
                 child).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
             var continuationPoint = new ContinuationPoint
             {
                 NodeToBrowse = handle,
@@ -2903,15 +2902,12 @@ namespace Opc.Ua.Server.Tests
             var errors = new List<ServiceResult> { null! };
 
             // Act
-            NodeOperationState[] states = await manager.WriteAsync(
+            await manager.WriteAsync(
                 new OperationContext(new RequestHeader(), null, RequestType.Write, RequestLifetime.None),
                 nodesToWrite,
                 errors).ConfigureAwait(false);
 
             // Assert
-            Assert.That(states[0].Processed, Is.True);
-            //Node from other Namespace shall not be processed by this manager
-            Assert.That(states[1].Processed, Is.False);
             Assert.That(errors[0], Is.Not.Null);
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             Assert.That(variable.Value, Is.EqualTo(99));
@@ -3005,12 +3001,11 @@ namespace Opc.Ua.Server.Tests
             var nodesToWrite = new List<WriteValue> { writeValue };
             var errors = new List<ServiceResult> { null! };
 
-            NodeOperationState[] states = await manager.WriteAsync(
+            await manager.WriteAsync(
                 new OperationContext(new RequestHeader(), null, RequestType.Write, RequestLifetime.None),
                 nodesToWrite,
                 errors).ConfigureAwait(false);
 
-            Assert.That(states[0].Processed, Is.True);
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadOutOfRange));
             Assert.That(variable.Value, Is.EqualTo(50.0));
         }
@@ -3051,12 +3046,11 @@ namespace Opc.Ua.Server.Tests
             var nodesToWrite = new List<WriteValue> { writeValue };
             var errors = new List<ServiceResult> { null! };
 
-            NodeOperationState[] states = await manager.WriteAsync(
+            await manager.WriteAsync(
                 new OperationContext(new RequestHeader(), null, RequestType.Write, RequestLifetime.None),
                 nodesToWrite,
                 errors).ConfigureAwait(false);
 
-            Assert.That(states[0].Processed, Is.True);
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadOutOfRange));
             Assert.That(variable.Value.GetDoubleArray(), Is.EqualTo(s_expected));
         }
@@ -4011,7 +4005,7 @@ namespace Opc.Ua.Server.Tests
             source.AddReference(ReferenceTypeIds.Organizes, false, target.NodeId);
             target.AddReference(ReferenceTypeIds.Organizes, true, source.NodeId);
 
-            object handle = (await manager.GetManagerHandleAsync(source.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(source.NodeId).ConfigureAwait(false))!;
 
             ServiceResult result = await manager.DeleteReferenceAsync(
                 handle,
@@ -5857,8 +5851,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             Assert.That(results[0].OutputArguments.Count, Is.EqualTo(1));
             Assert.That(results[0].OutputArguments[0].GetInt32(), Is.EqualTo(42));
-
-            // Also verify the sync path works
         }
 
         /// <summary>
@@ -6090,39 +6082,288 @@ namespace Opc.Ua.Server.Tests
             return (objectType, typeMethod);
         }
 
-        private static async Task AssertCallWithRoleAsync(
+        private async Task AssertCallWithRoleAsync(
             ITestNodeManager manager,
             NodeId objectId,
             NodeId methodId,
             NodeId roleId,
             bool expectGood)
         {
+            using OperationContext operationContext = CreateRoleContext(roleId);
+
+            // the dispatcher checks the permissions of a client request before the node manager.
+            CallMethodResult result = await CallThroughMasterAsync(
+                manager,
+                operationContext,
+                new CallMethodRequest { ObjectId = objectId, MethodId = methodId, InputArguments = [] })
+                .ConfigureAwait(false);
+
+            if (expectGood)
+            {
+                Assert.That(StatusCode.IsGood(result.StatusCode), Is.True, result.StatusCode.ToString());
+            }
+            else
+            {
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            }
+        }
+
+        private static OperationContext CreateRoleContext(NodeId roleId)
+        {
             var identity = new Mock<IUserIdentity>();
             identity.Setup(i => i.GrantedRoleIds).Returns([roleId]);
-            var operationContext = new OperationContext(
+            return new OperationContext(
                 new RequestHeader(),
                 null,
                 RequestType.Call,
                 RequestLifetime.None,
                 identity.Object);
+        }
 
-            var requests = new List<CallMethodRequest>
+        /// <summary>
+        /// Calls a method through a master node manager that routes to the manager, as the
+        /// Call service does.
+        /// </summary>
+        private async Task<CallMethodResult> CallThroughMasterAsync(
+            IAsyncNodeManager manager,
+            OperationContext context,
+            CallMethodRequest request)
+        {
+            var serverNodeManager = new Mock<IServerNodeManager>();
+            serverNodeManager.Setup(value => value.NamespaceMetadata)
+                .Returns(CreateUnrestrictedNamespaceMetadata().Object);
+            var factory = new Mock<IMainNodeManagerFactory>();
+            factory.Setup(value => value.CreateServerNodeManager())
+                .Returns(serverNodeManager.Object);
+            m_mockServer.Setup(value => value.MainNodeManagerFactory).Returns(factory.Object);
+            using var master = new MasterNodeManager(m_mockServer.Object, m_configuration, manager);
+            m_mockServer.Setup(value => value.NodeManager).Returns(master);
+            (ArrayOf<CallMethodResult> results, _) = await master.CallAsync(context, [request])
+                .ConfigureAwait(false);
+            return results[0];
+        }
+
+        /// <summary>
+        /// OPC 10000-4 Table 61: an ObjectId that is not an Object or ObjectType is
+        /// Bad_NodeIdInvalid, also when the node has a method with the MethodId.
+        /// </summary>
+        [Test]
+        public async Task CallServiceOnVariableObjectIdIsBadNodeIdInvalidAsync()
+        {
+            using ITestNodeManager manager = CreateManager();
+            ServerSystemContext context = manager.SystemContext;
+            ushort nsIdx = manager.NamespaceIndexes[0];
+
+            var variable = new BaseDataVariableState(null);
+            variable.CreateAsPredefinedNode(context);
+            variable.NodeId = new NodeId("CallVariable", nsIdx);
+            variable.BrowseName = new QualifiedName("CallVariable", nsIdx);
+            variable.DataType = DataTypeIds.Int32;
+            variable.ValueRank = ValueRanks.Scalar;
+            int calls = 0;
+            MethodState method = CreateMethod(variable, "CallVariableMethod", nsIdx, () => calls++);
+            variable.AddChild(method);
+            await manager.AddNodeAsync(context, default, variable).ConfigureAwait(false);
+
+            using var operationContext = new OperationContext(
+                new RequestHeader(), null, RequestType.Call, RequestLifetime.None);
+            CallMethodResult result = await CallThroughMasterAsync(
+                manager,
+                operationContext,
+                new CallMethodRequest { ObjectId = variable.NodeId, MethodId = method.NodeId, InputArguments = [] })
+                .ConfigureAwait(false);
+
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
+            Assert.That(calls, Is.Zero);
+        }
+
+        /// <summary>
+        /// OPC 10000-4 Table 59: with an ObjectType as ObjectId, only a Method without a
+        /// ModellingRule can be called; an instance declaration is Bad_MethodInvalid and its
+        /// handler does not run.
+        /// </summary>
+        [Test]
+        public async Task CallServiceOfModellingRuleDeclarationOnObjectTypeIsBadMethodInvalidAsync()
+        {
+            using ITestNodeManager manager = CreateManager();
+            ServerSystemContext context = manager.SystemContext;
+            ushort nsIdx = manager.NamespaceIndexes[0];
+
+            (BaseObjectTypeState objectType, MethodState typeMethod) = CreateTypeWithMethod(context, nsIdx);
+            typeMethod.ModellingRuleId = ObjectIds.ModellingRule_Mandatory;
+            int calls = 0;
+            typeMethod.OnCallMethod = (_, _, _, _) =>
             {
-                new() { ObjectId = objectId, MethodId = methodId, InputArguments = [] }
+                calls++;
+                return ServiceResult.Good;
             };
-            var results = new List<CallMethodResult> { null! };
-            var errors = new List<ServiceResult> { null! };
+            await manager.AddPredefinedNodeAsync(context, objectType).ConfigureAwait(false);
+            m_mockServer.Object.TypeTree.AddSubtype(objectType.NodeId, NodeId.Null);
 
-            await manager.CallAsync(operationContext, requests, results, errors).ConfigureAwait(false);
+            using var operationContext = new OperationContext(
+                new RequestHeader(), null, RequestType.Call, RequestLifetime.None);
+            CallMethodResult result = await CallThroughMasterAsync(
+                manager,
+                operationContext,
+                new CallMethodRequest { ObjectId = objectType.NodeId, MethodId = typeMethod.NodeId, InputArguments = [] })
+                .ConfigureAwait(false);
 
-            if (expectGood)
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadMethodInvalid));
+            Assert.That(calls, Is.Zero);
+        }
+
+        /// <summary>
+        /// OPC 10000-4 Table 59: a Method of an ObjectType without a ModellingRule (a static
+        /// method of the type, such as ConditionRefresh) is called with the ObjectType as ObjectId.
+        /// </summary>
+        [Test]
+        public async Task CallServiceOfStaticObjectTypeMethodRunsItAsync()
+        {
+            using ITestNodeManager manager = CreateManager();
+            ServerSystemContext context = manager.SystemContext;
+            ushort nsIdx = manager.NamespaceIndexes[0];
+
+            (BaseObjectTypeState objectType, MethodState typeMethod) = CreateTypeWithMethod(context, nsIdx);
+            int calls = 0;
+            typeMethod.OnCallMethod = (_, _, _, _) =>
             {
-                Assert.That(ServiceResult.IsGood(errors[0]), Is.True, errors[0]?.ToString());
-            }
-            else
+                calls++;
+                return ServiceResult.Good;
+            };
+            await manager.AddPredefinedNodeAsync(context, objectType).ConfigureAwait(false);
+            m_mockServer.Object.TypeTree.AddSubtype(objectType.NodeId, NodeId.Null);
+
+            using var operationContext = new OperationContext(
+                new RequestHeader(), null, RequestType.Call, RequestLifetime.None);
+            CallMethodResult result = await CallThroughMasterAsync(
+                manager,
+                operationContext,
+                new CallMethodRequest { ObjectId = objectType.NodeId, MethodId = typeMethod.NodeId, InputArguments = [] })
+                .ConfigureAwait(false);
+
+            Assert.That(StatusCode.IsGood(result.StatusCode), Is.True, result.StatusCode.ToString());
+            Assert.That(calls, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// The Call service resolves the object and the method of a call once: the node
+        /// manager executes the method it is handed without looking either up again.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task CallServiceLooksUpObjectAndMethodOnceAsync(bool clientRequest)
+        {
+            using var manager = new LookupCountingNodeManager(
+                m_mockServer.Object, m_configuration, m_useSamplingGroups, m_mockLogger.Object, m_testNamespaceUri);
+            SetupMasterNodeManager(manager);
+            ServerSystemContext context = manager.SystemContext;
+            ushort nsIdx = manager.NamespaceIndexes[0];
+
+            var parent = new BaseObjectState(null);
+            parent.CreateAsPredefinedNode(context);
+            parent.NodeId = new NodeId("LookupParent", nsIdx);
+            parent.BrowseName = new QualifiedName("LookupParent", nsIdx);
+            parent.RolePermissions =
+            [
+                new RolePermissionType
+                {
+                    RoleId = ObjectIds.WellKnownRole_AuthenticatedUser,
+                    Permissions = (uint)(PermissionType.Browse | PermissionType.Call)
+                }
+            ];
+            int calls = 0;
+            MethodState method = CreateMethod(parent, "LookupMethod", nsIdx, () => calls++);
+            parent.AddChild(method);
+            await manager.AddNodeAsync(context, default, parent).ConfigureAwait(false);
+            manager.ResetCounters();
+
+            using OperationContext operationContext = clientRequest
+                ? CreateRoleContext(ObjectIds.WellKnownRole_AuthenticatedUser)
+                : new OperationContext(new RequestHeader(), null, RequestType.Call, RequestLifetime.None);
+            CallMethodResult result = await CallThroughMasterAsync(
+                manager,
+                operationContext,
+                new CallMethodRequest { ObjectId = parent.NodeId, MethodId = method.NodeId, InputArguments = [] })
+                .ConfigureAwait(false);
+
+            Assert.That(StatusCode.IsGood(result.StatusCode), Is.True, result.StatusCode.ToString());
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(manager.HandleLookups(parent.NodeId), Is.EqualTo(1), "object lookups");
+            Assert.That(manager.MethodLookups, Is.EqualTo(1), "method lookups");
+            Assert.That(manager.HandleLookups(method.NodeId), Is.LessThanOrEqualTo(1),
+                "the method node is resolved at most once, for its permissions");
+        }
+
+        /// <summary>
+        /// A Call denied by the RolePermissions of the object never reaches the node manager.
+        /// </summary>
+        [Test]
+        public async Task DeniedCallNeverReachesTheNodeManagerAsync()
+        {
+            using var manager = new LookupCountingNodeManager(
+                m_mockServer.Object, m_configuration, m_useSamplingGroups, m_mockLogger.Object, m_testNamespaceUri);
+            SetupMasterNodeManager(manager);
+            ServerSystemContext context = manager.SystemContext;
+            ushort nsIdx = manager.NamespaceIndexes[0];
+
+            var parent = new BaseObjectState(null);
+            parent.CreateAsPredefinedNode(context);
+            parent.NodeId = new NodeId("DeniedParent", nsIdx);
+            parent.BrowseName = new QualifiedName("DeniedParent", nsIdx);
+            parent.RolePermissions =
+            [
+                new RolePermissionType
+                {
+                    RoleId = ObjectIds.WellKnownRole_AuthenticatedUser,
+                    Permissions = (uint)PermissionType.Browse
+                }
+            ];
+            int calls = 0;
+            MethodState method = CreateMethod(parent, "DeniedMethod", nsIdx, () => calls++);
+            parent.AddChild(method);
+            await manager.AddNodeAsync(context, default, parent).ConfigureAwait(false);
+
+            using OperationContext operationContext = CreateRoleContext(ObjectIds.WellKnownRole_AuthenticatedUser);
+            CallMethodResult result = await CallThroughMasterAsync(
+                manager,
+                operationContext,
+                new CallMethodRequest { ObjectId = parent.NodeId, MethodId = method.NodeId, InputArguments = [] })
+                .ConfigureAwait(false);
+
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(manager.CallOperations, Is.Zero);
+            Assert.That(calls, Is.Zero);
+        }
+
+        private static MethodState CreateMethod(NodeState parent, string name, ushort nsIdx, Action onCall)
+        {
+            var method = new MethodState(parent)
             {
-                Assert.That(errors[0]?.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
-            }
+                NodeId = new NodeId(name, nsIdx),
+                BrowseName = new QualifiedName(name, nsIdx),
+                RolePermissions =
+                [
+                    new RolePermissionType
+                    {
+                        RoleId = ObjectIds.WellKnownRole_AuthenticatedUser,
+                        Permissions = (uint)(PermissionType.Browse | PermissionType.Call)
+                    }
+                ]
+            };
+            method.InputArguments = new PropertyState<ArrayOf<Argument>>.Implementation<StructureBuilder<Argument>>(method)
+            {
+                Value = []
+            };
+            method.OutputArguments = new PropertyState<ArrayOf<Argument>>.Implementation<StructureBuilder<Argument>>(method)
+            {
+                Value = []
+            };
+            method.OnCallMethod = (_, _, _, _) =>
+            {
+                onCall();
+                return ServiceResult.Good;
+            };
+            return method;
         }
 
         /// <summary>
@@ -6182,9 +6423,11 @@ namespace Opc.Ua.Server.Tests
                 };
                 var operationContext = new OperationContext(new RequestHeader(), null, RequestType.Call, RequestLifetime.None);
 
-                MethodState method = await manager.FindMethodStateAsync(operationContext, request).ConfigureAwait(false);
+                MethodState? method = await manager.FindMethodStateAsync(operationContext, request, null, instance)
+                    .ConfigureAwait(false);
                 Assert.That(method, Is.Not.Null);
-                Assert.That(method.NodeId, Is.EqualTo(baseMethod.NodeId));
+                Assert.That(method!.NodeId, Is.EqualTo(baseMethod.NodeId));
+
             }
             finally
             {
@@ -6284,8 +6527,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             Assert.That(results[0].OutputArguments.Count, Is.EqualTo(1));
             Assert.That(results[0].OutputArguments[0].GetInt32(), Is.EqualTo(99));
-
-            // Verify the sync path too
         }
 
         /// <summary>
@@ -6390,7 +6631,7 @@ namespace Opc.Ua.Server.Tests
             var monitoredItem = new TestEventMonitoredItem { NodeId = ObjectIds.Server };
             var context = new OperationContext(new RequestHeader(), null, RequestType.CreateSubscription, RequestLifetime.None);
 
-            ServiceResult result = await manager.SubscribeToEventsAsync(context, new object(), 1, monitoredItem, false).ConfigureAwait(false);
+            ServiceResult result = await manager.SubscribeToEventsAsync(context, new NodeHandle(), 1, monitoredItem, false).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
         }
@@ -6517,7 +6758,7 @@ namespace Opc.Ua.Server.Tests
             using ITestNodeManager manager = CreateManager();
             var context = new OperationContext(new RequestHeader(), null, RequestType.Browse, RequestLifetime.None);
 
-            bool result = await manager.IsNodeInViewAsync(context, ObjectIds.Server, new object()).ConfigureAwait(false);
+            bool result = await manager.IsNodeInViewAsync(context, ObjectIds.Server, new NodeHandle()).ConfigureAwait(false);
             Assert.That(result, Is.False);
         }
 
@@ -6566,7 +6807,20 @@ namespace Opc.Ua.Server.Tests
                 .ConfigureAwait(false);
             Assert.That(placeholderResult, Is.False);
 
-            // The sync entry point answers from the same logic.
+
+            // Sub-classes customize view membership by overriding the protected virtual.
+            NodeState? nodeSeenByOverride = null;
+            manager.IsNodeInViewOverride = (overrideContext, overrideViewId, overrideNode) =>
+            {
+                Assert.That(overrideContext, Is.Not.Null);
+                Assert.That(overrideViewId, Is.EqualTo(view.NodeId));
+                nodeSeenByOverride = overrideNode;
+                return false;
+            };
+
+            bool overridden = await manager.IsNodeInViewAsync(context, view.NodeId, handle).ConfigureAwait(false);
+            Assert.That(overridden, Is.False);
+            Assert.That(nodeSeenByOverride, Is.SameAs(node));
         }
 
         /// <summary>
@@ -6602,7 +6856,7 @@ namespace Opc.Ua.Server.Tests
 
             await manager.AddNodeAsync(context, default, node).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(node.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(node.NodeId).ConfigureAwait(false))!;
             var cache = new Dictionary<NodeId, Variant[]>
             {
                 [node.NodeId] = []
@@ -6991,7 +7245,7 @@ namespace Opc.Ua.Server.Tests
             eventSource.EventNotifier = EventNotifiers.SubscribeToEvents;
             await manager.AddNodeAsync(context, default, eventSource).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(eventSource.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(eventSource.NodeId).ConfigureAwait(false))!;
             var monitoredItem = new TestEventMonitoredItem
             {
                 NodeId = eventSource.NodeId,
@@ -7032,7 +7286,7 @@ namespace Opc.Ua.Server.Tests
             eventSource.EventNotifier = EventNotifiers.SubscribeToEvents;
             await manager.AddNodeAsync(context, default, eventSource).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(eventSource.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(eventSource.NodeId).ConfigureAwait(false))!;
             var monitoredItem = new TestEventMonitoredItem
             {
                 NodeId = eventSource.NodeId,
@@ -7072,7 +7326,7 @@ namespace Opc.Ua.Server.Tests
             nonEventSource.EventNotifier = EventNotifiers.None; // no subscribe flag
             await manager.AddNodeAsync(context, default, nonEventSource).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(nonEventSource.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(nonEventSource.NodeId).ConfigureAwait(false))!;
             var monitoredItem = new TestEventMonitoredItem { NodeId = nonEventSource.NodeId, Id = 77 };
 
             ServiceResult result = await manager.SubscribeToEventsAsync(
@@ -7103,7 +7357,7 @@ namespace Opc.Ua.Server.Tests
             await manager.AddNodeAsync(context, default, notifier).ConfigureAwait(false);
             await manager.AddRootNotifierPublicAsync(notifier).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(notifier.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(notifier.NodeId).ConfigureAwait(false))!;
             var monitoredItem = new TestEventMonitoredItem
             {
                 NodeId = notifier.NodeId,
@@ -7140,7 +7394,7 @@ namespace Opc.Ua.Server.Tests
             eventSource.EventNotifier = EventNotifiers.SubscribeToEvents;
             await manager.AddNodeAsync(context, default, eventSource).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(eventSource.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(eventSource.NodeId).ConfigureAwait(false))!;
             var monitoredItem = new TestEventMonitoredItem
             {
                 NodeId = eventSource.NodeId,
@@ -7812,14 +8066,14 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Verifies that handle validation returns null for an object that is not a node handle.
+        /// Verifies that handle validation returns null for a missing handle.
         /// </summary>
         [Test]
-        public void IsHandleInNamespaceReturnsNullForNonHandleObject()
+        public void IsHandleInNamespaceReturnsNullForNullHandle()
         {
             using ITestNodeManager manager = CreateManager();
 
-            Assert.That(manager.IsHandleInNamespacePublic("not-a-handle"), Is.Null);
+            Assert.That(manager.IsHandleInNamespacePublic(null), Is.Null);
         }
 
         /// <summary>
@@ -10246,7 +10500,7 @@ namespace Opc.Ua.Server.Tests
                                 break;
                             }
                             case 2: // Browse folder for children
-                                object browseHandle = (await manager.GetManagerHandleAsync(folder.NodeId).ConfigureAwait(false))!;
+                                NodeHandle browseHandle = (await manager.GetManagerHandleAsync(folder.NodeId).ConfigureAwait(false))!;
                                 if (browseHandle != null)
                                 {
                                     var cp = new ContinuationPoint
@@ -10827,11 +11081,11 @@ namespace Opc.Ua.Server.Tests
                     NodeState? nodeState = manager.Find(nodeId);
                     if (nodeState == null)
                     {
-                        return new ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>((null, null));
+                        return new ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>((null, null));
                     }
 
                     var handle = new NodeHandle(nodeId, nodeState);
-                    return new ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>((handle, manager));
+                    return new ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>((handle, manager));
                 });
         }
 
@@ -11256,7 +11510,7 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Returns the supplied node handle when it belongs to a managed namespace.
         /// </summary>
-        public NodeHandle IsHandleInNamespacePublic(object? managerHandle)
+        public NodeHandle IsHandleInNamespacePublic(NodeHandle? managerHandle)
         {
             return IsHandleInNamespace(managerHandle!)!;
         }
@@ -11467,6 +11721,88 @@ namespace Opc.Ua.Server.Tests
     }
 
     /// <summary>
+    /// Counts the handle lookups, the method lookups and the call operations of a node manager.
+    /// </summary>
+    internal sealed class LookupCountingNodeManager : TestableAsyncCustomNodeManager
+    {
+        /// <summary>
+        /// Creates the counting node manager.
+        /// </summary>
+        public LookupCountingNodeManager(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            bool useSamplingGroups,
+            ILogger logger,
+            params string[] namespaceUris)
+            : base(server, configuration, useSamplingGroups, logger, namespaceUris)
+        {
+        }
+
+        /// <summary>
+        /// The number of method lookups.
+        /// </summary>
+        public int MethodLookups => Volatile.Read(ref m_methodLookups);
+
+        /// <summary>
+        /// The number of call operations passed to the node manager.
+        /// </summary>
+        public int CallOperations => Volatile.Read(ref m_callOperations);
+
+        /// <summary>
+        /// The number of handle lookups of a node.
+        /// </summary>
+        public int HandleLookups(NodeId nodeId)
+        {
+            return m_handleLookups.TryGetValue(nodeId, out int count) ? count : 0;
+        }
+
+        /// <summary>
+        /// Resets the counters.
+        /// </summary>
+        public void ResetCounters()
+        {
+            m_handleLookups.Clear();
+            Volatile.Write(ref m_methodLookups, 0);
+            Volatile.Write(ref m_callOperations, 0);
+        }
+
+        /// <inheritdoc/>
+        public override ValueTask CallAsync(
+            OperationContext context,
+            ReadOnlyMemory<CallOperation> operations,
+            CancellationToken cancellationToken = default)
+        {
+            Interlocked.Add(ref m_callOperations, operations.Length);
+            return base.CallAsync(context, operations, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        protected override ValueTask<NodeHandle> GetManagerHandleAsync(
+            ServerSystemContext context,
+            NodeId nodeId,
+            IDictionary<NodeId, NodeState> cache,
+            CancellationToken cancellationToken = default)
+        {
+            m_handleLookups.AddOrUpdate(nodeId, 1, (_, count) => count + 1);
+            return base.GetManagerHandleAsync(context, nodeId, cache, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        protected override MethodState? FindMethodState(
+            ServerSystemContext context,
+            NodeState source,
+            CallMethodRequest methodToCall)
+        {
+            Interlocked.Increment(ref m_methodLookups);
+            return base.FindMethodState(context, source, methodToCall);
+        }
+
+        private readonly ConcurrentDictionary<NodeId, int> m_handleLookups = new();
+        private int m_methodLookups;
+        private int m_callOperations;
+    }
+
+    /// <summary>
     /// Provides a configurable event monitored-item stub that records queued events and resend requests.
     /// </summary>
     internal sealed class TestEventMonitoredItem : IEventMonitoredItem
@@ -11514,7 +11850,7 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Gets or sets the node-manager handle assigned to the event monitored item.
         /// </summary>
-        public object ManagerHandle { get; set; } = null!;
+        public NodeHandle ManagerHandle { get; set; } = null!;
 
         /// <summary>
         /// Gets or sets the monitored-item type flags used by the scenario.
@@ -11876,8 +12212,7 @@ namespace Opc.Ua.Server.Tests
     }
 
     /// <summary>
-    /// Unified interface for both <see cref="TestableAsyncCustomNodeManager"/> and
-    /// <see cref="TestableCustomNodeManager2Adapter"/> so that tests can run against either.
+    /// Test surface of <see cref="TestableAsyncCustomNodeManager"/> shared by the fixture.
     /// </summary>
     internal interface ITestNodeManager : IAsyncNodeManager, IAllEventsSubscriptionAsyncNodeManager, IDisposable
     {
@@ -12017,7 +12352,7 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         /// <param name="managerHandle">The handle to inspect.</param>
         /// <returns>The owned node handle, or null when it is not recognized.</returns>
-        NodeHandle? IsHandleInNamespacePublic(object? managerHandle);
+        NodeHandle? IsHandleInNamespacePublic(NodeHandle? managerHandle);
 
         /// <summary>
         /// Adds a node to the component cache.

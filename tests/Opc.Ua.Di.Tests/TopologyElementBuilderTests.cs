@@ -123,7 +123,7 @@ namespace Opc.Ua.Di.Tests
                 measurement,
                 Opc.Ua.BrowseNames.EURange).NodeId;
 
-            object? handle = await m_manager.GetManagerHandleAsync(measurementId)
+            NodeHandle? handle = await m_manager.GetManagerHandleAsync(measurementId)
                 .ConfigureAwait(false);
             Assert.That(handle, Is.Not.Null);
 
@@ -296,27 +296,20 @@ namespace Opc.Ua.Di.Tests
                 new ReadValueId { NodeId = nodeId, AttributeId = Attributes.ValueRank },
                 new ReadValueId { NodeId = nodeId, AttributeId = Attributes.Value }
             ];
-            var values = new List<DataValue> { default, default, default, default };
-            var errors = new List<ServiceResult> { null!, null!, null!, null! };
             using var context = new OperationContext(
                 new RequestHeader(),
                 null,
                 RequestType.Read,
                 RequestLifetime.None);
 
-            NodeOperationState[] states = await m_manager.ReadAsync(
+            (DataValue[] values, ServiceResult[] errors) = await NodeManagerOperations.ReadAsync(
+                m_manager,
                 context,
                 0,
-                nodesToRead,
-                values,
-                errors).ConfigureAwait(false);
+                nodesToRead).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
-                for (int ii = 0; ii < nodesToRead.Count; ii++)
-                {
-                    Assert.That(states[ii].Processed, Is.True);
-                }
                 Assert.That(errors, Has.All.Matches<ServiceResult>(ServiceResult.IsGood));
                 Assert.That(values, Has.All.Matches<DataValue>(
                     value => StatusCode.IsGood(value.StatusCode)));

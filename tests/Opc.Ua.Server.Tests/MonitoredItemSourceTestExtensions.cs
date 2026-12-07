@@ -82,7 +82,7 @@ namespace Opc.Ua.Server.Tests
         internal static void BindSource(
             this IMonitoredItemGenerationBinding binding,
             IAsyncNodeManager nodeManager,
-            object managerHandle)
+            NodeHandle managerHandle)
         {
             Assert.That(binding.TryBindSource(binding.SourceRevision, nodeManager, managerHandle, out _), Is.True);
         }

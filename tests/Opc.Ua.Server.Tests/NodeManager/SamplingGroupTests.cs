@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 // CA2000: test code; the sampling group is short-lived and disposed per test.
 #pragma warning disable CA2000
@@ -350,14 +351,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .Setup(m => m.ReadAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<double>(),
-                    It.IsAny<ArrayOf<ReadValueId>>(),
-                    It.IsAny<NodeOperationState[]>(),
-                    It.IsAny<IList<DataValue>>(),
-                    It.IsAny<IList<ServiceResult>>(),
+                    It.IsAny<ReadOnlyMemory<ReadOperation>>(),
                     It.IsAny<CancellationToken>()))
-                .Callback<OperationContext, double, ArrayOf<ReadValueId>, NodeOperationState[],
-                    IList<DataValue>, IList<ServiceResult>, CancellationToken>(
-                    (context, _, _, _, _, _, _) => readIdentity.TrySetResult(context.UserIdentity))
+                .Callback<OperationContext, double, ReadOnlyMemory<ReadOperation>, CancellationToken>(
+                    (context, _, _, _) => readIdentity.TrySetResult(context.UserIdentity))
                 .Returns(default(ValueTask));
             nodeManager
                 .Setup(m => m.ValidateRolePermissionsAsync(

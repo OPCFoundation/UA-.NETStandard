@@ -38,10 +38,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     EventNotifier = EventNotifiers.SubscribeToEvents
                 };
                 server.SetupGet(value => value.ServerObject).Returns(serverObject);
+                var serverHandle = new NodeHandle(ObjectIds.Server, serverObject);
                 Mock<IServerNodeManager> serverNodeManager = Mock.Get(server.Object.ServerNodeManager!);
                 serverNodeManager.Setup(value => value.GetManagerHandleAsync(
                         ObjectIds.Server, It.IsAny<CancellationToken>()))
-                    .Returns(new ValueTask<object?>(serverObject));
+                    .Returns(new ValueTask<NodeHandle?>(serverHandle));
                 serverNodeManager.Setup(value => value.AddReferencesAsync(
                         It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
                     .Callback<IDictionary<NodeId, IList<IReference>>, CancellationToken>((references, _) =>
@@ -64,7 +65,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using var context = new OperationContext(
                     new RequestHeader(), null, RequestType.CreateMonitoredItems, RequestLifetime.None);
                 IEventMonitoredItem item = events.CreateMonitoredItem(
-                    context, serverNodeManager.Object, serverObject, 1, new MonitoredItemIdFactory(), TimestampsToReturn.Both, 1000,
+                    context, serverNodeManager.Object, serverHandle, 1, new MonitoredItemIdFactory(),
+                    TimestampsToReturn.Both, 1000,
                     new MonitoredItemCreateRequest
                     {
                         ItemToMonitor = new ReadValueId

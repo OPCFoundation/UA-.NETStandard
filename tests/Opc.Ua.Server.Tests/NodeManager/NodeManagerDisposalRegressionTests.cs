@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -281,14 +282,20 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var context = new OperationContext(
                 new RequestHeader(), null, RequestType.Write, RequestLifetime.None);
-            return manager.WriteAsync(context, [
-                new WriteValue
-                {
-                    NodeId = new NodeId(1u, 1),
-                    AttributeId = Attributes.Value,
-                    Value = new DataValue(new Variant(1))
-                }
-            ], new NodeOperationState[1], new List<ServiceResult> { ServiceResult.Good }, ct).AsTask();
+
+            // an unresolved handle is validated by the node manager while the write is admitted.
+            WriteOperation[] operations = NodeManagerOperations.CreateWrite(
+                [
+                    new WriteValue
+                    {
+                        NodeId = new NodeId(1u, 1),
+                        AttributeId = Attributes.Value,
+                        Value = new DataValue(new Variant(1))
+                    }
+                ],
+                [new NodeHandle { NodeId = new NodeId(1u, 1) }],
+                out _);
+            return manager.WriteAsync(context, operations, ct).AsTask();
         }
 
         /// <summary>
@@ -335,13 +342,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public int RetainedNodes => PredefinedNodes.Count;
 
             /// <summary>
-            /// Gets the signal raised when a write enters the blocking handle lookup.
+            /// Gets the signal raised when a write enters the blocking node validation.
             /// </summary>
             public TaskCompletionSource<bool> Entered { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
             /// <summary>
-            /// Gets the gate allowing the admitted handle lookup to finish.
+            /// Gets the gate allowing the admitted node validation to finish.
             /// </summary>
             public TaskCompletionSource<bool> Release { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -398,11 +405,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <summary>
-            /// Pauses handle resolution until released or cancelled, keeping the write admitted for the lifetime test.
+            /// Pauses node validation until released or cancelled, keeping the write admitted for the lifetime test.
             /// </summary>
-            protected override async ValueTask<NodeHandle> GetManagerHandleAsync(
+            protected override async ValueTask<NodeState> ValidateNodeAsync(
                 ServerSystemContext context,
-                NodeId nodeId,
+                NodeHandle handle,
                 IDictionary<NodeId, NodeState> cache,
                 CancellationToken cancellationToken = default)
             {

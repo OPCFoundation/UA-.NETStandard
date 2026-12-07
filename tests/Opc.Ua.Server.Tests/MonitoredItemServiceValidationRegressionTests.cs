@@ -486,7 +486,7 @@ namespace Opc.Ua.Server.Tests
         public async Task ModifyEventItemRejectedByOwnerKeepsPreviousFilterAsync()
         {
             var notifierId = new NodeId("CTT", m_namespaceIndex);
-            (object? handle, IAsyncNodeManager? _) = await m_server.CurrentInstance.NodeManager
+            (NodeHandle? handle, IAsyncNodeManager? _) = await m_server.CurrentInstance.NodeManager
                 .GetManagerHandleAsync(notifierId).ConfigureAwait(false);
             Assert.That(handle, Is.InstanceOf<NodeHandle>(), "CTT notifier not found.");
             var notifier = (BaseObjectState)((NodeHandle)handle).Node;

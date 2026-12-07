@@ -57,7 +57,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The handle assigned by the bound NodeManager, or null while the item is unresolved.
         /// </summary>
-        object? ManagerHandle { get; }
+        NodeHandle? ManagerHandle { get; }
 
         /// <summary>
         /// A bit mask that indicates what the monitored item is.

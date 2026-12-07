@@ -42,7 +42,7 @@ namespace Opc.Ua.Server
             if (source == null ||
                 item == null ||
                 item.DataChangeItem is not { } dataChangeItem ||
-                item.ManagerHandle is not NodeHandle handle ||
+                item.ManagerHandle is not { } handle ||
                 !ReferenceEquals(handle.Node, source) ||
                 !MonitoredNodes.TryGetValue(source.NodeId, out MonitoredNode2? monitoredNode))
             {
@@ -516,7 +516,7 @@ namespace Opc.Ua.Server
             return RemoveRegistration(
                 context,
                 monitoredItem,
-                monitoredItem.ManagerHandle as NodeHandle,
+                monitoredItem.ManagerHandle,
                 removeNodeFromComponentCache,
                 sourceRelease: true,
                 sourceRevision);

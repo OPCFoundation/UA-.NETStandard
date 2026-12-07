@@ -821,9 +821,9 @@ namespace Opc.Ua.Server
         private static NodeState? GetPreparedReferenceNode(
             IAsyncNodeManager owner,
             NodeId sourceId,
-            object handle)
+            NodeHandle handle)
         {
-            if (handle is not NodeHandle { Validated: true, Node: { } node })
+            if (handle is not { Validated: true, Node: { } node })
             {
                 return null;
             }
@@ -920,7 +920,7 @@ namespace Opc.Ua.Server
                     NodeState? node;
                     try
                     {
-                        object? handle = await owner.GetManagerHandleAsync(sourceId, cancellationToken)
+                        NodeHandle? handle = await owner.GetManagerHandleAsync(sourceId, cancellationToken)
                             .ConfigureAwait(false);
                         if (handle is null)
                         {
