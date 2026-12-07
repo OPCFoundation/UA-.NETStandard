@@ -120,7 +120,9 @@ namespace Opc.Ua.PADIM.Tests
             });
             await using ServiceProvider container = services.BuildServiceProvider();
             IHostedService host = container.GetServices<IHostedService>().Single();
-            await host.StartAsync(startup.Token);
+            // BackgroundService links the StartAsync token to the server lifetime, so the startup
+            // budget only bounds the wait for configuration below; the finally block stops the host.
+            await host.StartAsync(CancellationToken.None);
             try
             {
                 while (!configured.Task.IsCompleted)
@@ -496,7 +498,9 @@ namespace Opc.Ua.PADIM.Tests
             });
             await using ServiceProvider container = services.BuildServiceProvider();
             IHostedService host = container.GetServices<IHostedService>().Single();
-            await host.StartAsync(startup.Token);
+            // BackgroundService links the StartAsync token to the server lifetime, so the startup
+            // budget only bounds the wait for configuration below; the finally block stops the host.
+            await host.StartAsync(CancellationToken.None);
             try
             {
                 using (startup.Token.Register(() => configured.TrySetCanceled()))
@@ -792,7 +796,9 @@ namespace Opc.Ua.PADIM.Tests
             });
             await using ServiceProvider container = services.BuildServiceProvider();
             IHostedService host = container.GetServices<IHostedService>().Single();
-            await host.StartAsync(startup.Token);
+            // BackgroundService links the StartAsync token to the server lifetime, so the startup
+            // budget only bounds the wait for configuration below; the finally block stops the host.
+            await host.StartAsync(CancellationToken.None);
             try
             {
                 PadimDevice device;
