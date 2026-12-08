@@ -1477,7 +1477,7 @@ namespace Opc.Ua.Server
                 if (!defaults.HasDefaultAccessRestrictions &&
                     !defaults.HasDefaultRolePermissions &&
                     !defaults.HasDefaultUserRolePermissions &&
-                    MasterNodeManager.GetNamespaceDefaultRolePermissions(Server).IsEmpty)
+                    NodeManagerRequestValidation.GetNamespaceDefaultRolePermissions(Server).IsEmpty)
                 {
                     return StatusCodes.Good;
                 }

@@ -31,7 +31,7 @@ namespace Opc.Ua.Server.Tests
                 ObjectIds.WellKnownRole_SecurityAdmin,
                 PermissionType.Browse | PermissionType.Read | PermissionType.Call);
 
-            ServiceResult result = MasterNodeManager.ValidateRolePermissions(
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(
                 context,
                 metadata,
                 requested);
@@ -55,7 +55,7 @@ namespace Opc.Ua.Server.Tests
                 ObjectIds.WellKnownRole_Anonymous,
                 PermissionType.Browse | PermissionType.Read);
 
-            ServiceResult result = MasterNodeManager.ValidateRolePermissions(
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(
                 context,
                 metadata,
                 requested);
@@ -71,7 +71,7 @@ namespace Opc.Ua.Server.Tests
                 ObjectIds.WellKnownRole_SecurityAdmin,
                 PermissionType.Browse | PermissionType.ReceiveEvents);
 
-            ServiceResult result = MasterNodeManager.ValidateRolePermissions(
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(
                 context,
                 metadata,
                 PermissionType.ReceiveEvents);
@@ -88,7 +88,7 @@ namespace Opc.Ua.Server.Tests
                 IsPartOfTypeHierarchy = true
             };
 
-            ServiceResult result = MasterNodeManager.ValidateRolePermissions(
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(
                 context,
                 metadata,
                 PermissionType.ReceiveEvents);
@@ -109,22 +109,22 @@ namespace Opc.Ua.Server.Tests
             };
 
             Assert.That(
-                MasterNodeManager.ValidateAccessRestrictions(context, metadata, PermissionType.Browse)
+                NodeManagerRequestValidation.ValidateAccessRestrictions(context, metadata, PermissionType.Browse)
                     .StatusCode,
                 Is.EqualTo(StatusCodes.Good));
             Assert.That(
-                MasterNodeManager.ValidateAccessRestrictions(context, metadata, PermissionType.Read)
+                NodeManagerRequestValidation.ValidateAccessRestrictions(context, metadata, PermissionType.Read)
                     .StatusCode,
                 Is.EqualTo(StatusCodes.Good));
             Assert.That(
-                MasterNodeManager.ValidateAccessRestrictions(context, metadata).StatusCode,
+                NodeManagerRequestValidation.ValidateAccessRestrictions(context, metadata).StatusCode,
                 Is.EqualTo(StatusCodes.Good));
             Assert.That(
-                MasterNodeManager.ValidateAccessRestrictions(context, metadata, PermissionType.Call)
+                NodeManagerRequestValidation.ValidateAccessRestrictions(context, metadata, PermissionType.Call)
                     .StatusCode,
                 Is.EqualTo(StatusCodes.BadSecurityModeInsufficient));
             Assert.That(
-                MasterNodeManager.ValidateAccessRestrictions(context, metadata, PermissionType.Write)
+                NodeManagerRequestValidation.ValidateAccessRestrictions(context, metadata, PermissionType.Write)
                     .StatusCode,
                 Is.EqualTo(StatusCodes.BadSecurityModeInsufficient));
         }

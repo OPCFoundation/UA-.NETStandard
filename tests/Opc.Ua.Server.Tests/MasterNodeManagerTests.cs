@@ -27,7 +27,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void ValidateRolePermissions_NullNodeMetadata_ReturnsGood()
         {
-            ServiceResult result = MasterNodeManager.ValidateRolePermissions(null!, null!, PermissionType.Read);
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(null!, null!, PermissionType.Read);
             Assert.That(result.Code, Is.EqualTo(StatusCodes.Good));
         }
 
@@ -35,7 +35,7 @@ namespace Opc.Ua.Server.Tests
         public void ValidateRolePermissions_PermissionNone_ReturnsGood()
         {
             var nodeMetadata = new NodeMetadata(null!, new NodeId(1));
-            ServiceResult result = MasterNodeManager.ValidateRolePermissions(null!, nodeMetadata, PermissionType.None);
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(null!, nodeMetadata, PermissionType.None);
             Assert.That(result.Code, Is.EqualTo(StatusCodes.Good));
         }
 
@@ -43,7 +43,7 @@ namespace Opc.Ua.Server.Tests
         public void ValidateRolePermissions_NoRestrictions_ReturnsGood()
         {
             var nodeMetadata = new NodeMetadata(null!, new NodeId(1));
-            ServiceResult result = MasterNodeManager.ValidateRolePermissions(null!, nodeMetadata, PermissionType.Read);
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(null!, nodeMetadata, PermissionType.Read);
             Assert.That(result.Code, Is.EqualTo(StatusCodes.Good));
         }
 
@@ -63,7 +63,7 @@ namespace Opc.Ua.Server.Tests
 
             var loggerMock = new Mock<ILogger>();
             loggerMock.Setup(x => x.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
-            ServiceResult result = MasterNodeManager.ValidateRolePermissions(context, nodeMetadata, PermissionType.Read, loggerMock.Object);
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(context, nodeMetadata, PermissionType.Read, loggerMock.Object);
 
             Assert.That(result.Code, Is.EqualTo(StatusCodes.BadUserAccessDenied));
 #pragma warning disable CA1873 // Expression tree in Moq Verify is not an executed logging call
@@ -94,7 +94,7 @@ namespace Opc.Ua.Server.Tests
 
             var loggerMock = new Mock<ILogger>();
             loggerMock.Setup(x => x.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
-            ServiceResult result = MasterNodeManager.ValidateRolePermissions(context, nodeMetadata, PermissionType.Read, loggerMock.Object);
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(context, nodeMetadata, PermissionType.Read, loggerMock.Object);
 
             Assert.That(result.Code, Is.EqualTo(StatusCodes.BadUserAccessDenied));
 #pragma warning disable CA1873 // Expression tree in Moq Verify is not an executed logging call
@@ -124,7 +124,7 @@ namespace Opc.Ua.Server.Tests
             };
 
             var loggerMock = new Mock<ILogger>();
-            ServiceResult result = MasterNodeManager.ValidateRolePermissions(context, nodeMetadata, PermissionType.Read, loggerMock.Object);
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(context, nodeMetadata, PermissionType.Read, loggerMock.Object);
 
             Assert.That(result.Code, Is.EqualTo(StatusCodes.Good));
         }
@@ -144,7 +144,7 @@ namespace Opc.Ua.Server.Tests
             };
 
             var loggerMock = new Mock<ILogger>();
-            ServiceResult result = MasterNodeManager.ValidateRolePermissions(context, nodeMetadata, PermissionType.Read, loggerMock.Object);
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(context, nodeMetadata, PermissionType.Read, loggerMock.Object);
 
             Assert.That(result.Code, Is.EqualTo(StatusCodes.Good));
         }
@@ -164,7 +164,7 @@ namespace Opc.Ua.Server.Tests
             };
 
             var loggerMock = new Mock<ILogger>();
-            ServiceResult result = MasterNodeManager.ValidateRolePermissions(context, nodeMetadata, PermissionType.Read, loggerMock.Object);
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(context, nodeMetadata, PermissionType.Read, loggerMock.Object);
 
             Assert.That(result.Code, Is.EqualTo(StatusCodes.Good));
         }
@@ -187,7 +187,7 @@ namespace Opc.Ua.Server.Tests
             };
 
             var loggerMock = new Mock<ILogger>();
-            ServiceResult result = MasterNodeManager.ValidateRolePermissions(context, nodeMetadata, PermissionType.Read, loggerMock.Object);
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(context, nodeMetadata, PermissionType.Read, loggerMock.Object);
 
             Assert.That(result.Code, Is.EqualTo(StatusCodes.Good));
         }

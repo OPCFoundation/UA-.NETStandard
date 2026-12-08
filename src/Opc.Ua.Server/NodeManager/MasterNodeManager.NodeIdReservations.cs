@@ -24,7 +24,7 @@ namespace Opc.Ua.Server
                 Generations.TryGet(facade, out NodeManagerGeneration? staged) &&
                 staged is { Gate.State: NodeManagerGenerationState.Prepared }
                     ? staged
-                    : GetSourceGeneration(owner.Server, owner);
+                    : NodeManagerEventSources.GetSourceGeneration(owner.Server, owner);
             NodeManagerGeneration? predecessor = generation.Gate.State == NodeManagerGenerationState.Prepared
                 ? generation.Slot.Current
                 : null;

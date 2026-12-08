@@ -1049,7 +1049,7 @@ namespace Opc.Ua.Server
 
             ServerSystemContext context = SystemContext.Copy(new OperationContext(monitoredItem));
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
-            await MasterNodeManager.GetItemSourceGeneration(Server, this, binding)
+            await NodeManagerEventSources.GetItemSourceGeneration(Server, this, binding)
                 .CompleteSourceReleasesAsync(monitoredItem, cancellationToken).ConfigureAwait(false);
             return await ReleaseMonitoredItemSourceAsync(
                 context,
@@ -1082,7 +1082,7 @@ namespace Opc.Ua.Server
             {
                 return StatusCodes.BadNotSupported;
             }
-            await MasterNodeManager.GetItemSourceGeneration(Server, this, binding)
+            await NodeManagerEventSources.GetItemSourceGeneration(Server, this, binding)
                 .CompleteSourceReleasesAsync(monitoredItem, cancellationToken).ConfigureAwait(false);
             (ServiceResult result, bool changed) = await AdoptMonitoredItemSourceAsync(
                 monitoredItem,
@@ -1229,7 +1229,7 @@ namespace Opc.Ua.Server
             bool restoredNative = false;
             long sourceRevision = 0;
             IMonitoredItemGenerationBinding binding = MonitoredItemBinding.Get(monitoredItem);
-            NodeManagerGeneration generation = MasterNodeManager.GetItemSourceGeneration(Server, this, binding);
+            NodeManagerGeneration generation = NodeManagerEventSources.GetItemSourceGeneration(Server, this, binding);
             bool isEvent =
                 (monitoredItem.MonitoredItemType & MonitoredItemTypeMask.Events) != 0;
             ServiceResult result;
@@ -8145,7 +8145,7 @@ namespace Opc.Ua.Server
                             systemContext,
                             variable,
                             AccessLevels.HistoryWrite,
-                            MasterNodeManager.DetermineHistoryAccessPermission(nodeToUpdate),
+                            NodeManagerRequestValidation.DetermineHistoryAccessPermission(nodeToUpdate),
                             cancellationToken).ConfigureAwait(false);
                         if (ServiceResult.IsBad(access))
                         {
@@ -8180,7 +8180,7 @@ namespace Opc.Ua.Server
                 deferred,
                 nodesToProcess,
                 AccessLevels.HistoryWrite,
-                static operation => MasterNodeManager.DetermineHistoryAccessPermission(operation.Request),
+                static operation => NodeManagerRequestValidation.DetermineHistoryAccessPermission(operation.Request),
                 static (operation, error) => operation.SetError(error),
                 operationCache,
                 cancellationToken).ConfigureAwait(false);
@@ -9184,12 +9184,12 @@ namespace Opc.Ua.Server
             IFilterTarget e,
             CancellationToken cancellationToken = default)
         {
-            bool admitted = MasterNodeManager.TryCaptureSourceEmission(Server, this, out var emission, context: context);
+            bool admitted = NodeManagerEventSources.TryCaptureSourceEmission(Server, this, out var emission, context: context);
             if (!admitted)
             {
                 return;
             }
-            using MasterNodeManager.SourceEmissionOrigin? origin = emission?.TransferToOrigin();
+            using NodeManagerEventSources.SourceEmissionOrigin? origin = emission?.TransferToOrigin();
             await Server.ReportEventAsync(origin?.CreateContext(context) ?? context, e, cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -9875,7 +9875,7 @@ namespace Opc.Ua.Server
             {
                 if (decision.Kind == MonitoredItemCreateDecisionKind.Custom)
                 {
-                    bool admitted = MasterNodeManager.TryBeginCustomSourceCreation(Server, this, out var admission);
+                    bool admitted = NodeManagerEventSources.TryBeginCustomSourceCreation(Server, this, out var admission);
                     using var creationAdmission = admission;
                     if (!admitted)
                     {
@@ -10385,7 +10385,7 @@ namespace Opc.Ua.Server
                 BrowseResultMask.All,
                 cancellationToken).ConfigureAwait(false);
             return metadata != null && ServiceResult.IsGood(
-                MasterNodeManager.ValidateRolePermissions(
+                NodeManagerRequestValidation.ValidateRolePermissions(
                     Server,
                     context.OperationContext!,
                     metadata,
@@ -10523,7 +10523,7 @@ namespace Opc.Ua.Server
                 BrowseResultMask.All,
                 cancellationToken).ConfigureAwait(false);
 
-            return MasterNodeManager.ValidateRolePermissions(
+            return NodeManagerRequestValidation.ValidateRolePermissions(
                 Server,
                 operationContext,
                 nodeMetadata,
@@ -12341,10 +12341,10 @@ namespace Opc.Ua.Server
                 defaults.DefaultUserRolePermissions);
 
             ServiceResult result = validateRolePermissions
-                ? MasterNodeManager.ValidateRolePermissions(Server, context, permissions, requestedPermission, logger)
+                ? NodeManagerRequestValidation.ValidateRolePermissions(Server, context, permissions, requestedPermission, logger)
                 : ServiceResult.Good;
             return validateAccessRestrictions && ServiceResult.IsGood(result)
-                ? MasterNodeManager.ValidateAccessRestrictions(context, permissions, requestedPermission)
+                ? NodeManagerRequestValidation.ValidateAccessRestrictions(context, permissions, requestedPermission)
                 : result;
         }
 

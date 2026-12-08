@@ -82,7 +82,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets or sets the revocable source of an explicitly propagated root event.
         /// </summary>
-        internal MasterNodeManager.SourceEmissionOrigin? SourceEmissionOrigin { get; set; }
+        internal NodeManagerEventSources.SourceEmissionOrigin? SourceEmissionOrigin { get; set; }
 
         /// <summary>
         /// The operation context associated with system context.

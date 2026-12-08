@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Release process
 
 This is the authoritative procedure for every release operation on this
@@ -40,8 +43,10 @@ without any other context.
   shares the same root version except the **preview-only families**.
 - **Preview-only families** - the XRegistry, WoT Connectivity,
   Robotics, CranesHoists, Redundancy, Positioning, OpenUSD, and AI package
-  families, the Vision.OpenUsd renderer, the Robotics, CranesHoists, Positioning, WotCon and XRegistry MCP extensions, the GDS FDO adapter (`Gds.Fdo`, which depends on the prerelease `Fdo` package), and the OpenUSD connector
-  tools. `version.targets` keeps these on a `-preview.N` suffix even when the
+  families, the Vision.OpenUsd renderer, the Robotics, CranesHoists,
+  Positioning, WotCon and XRegistry MCP extensions, the opt-in GDS FDO adapter
+  (`Opc.Ua.Gds.Fdo`, which depends on the prerelease `Fdo` package), and the
+  OpenUSD connector tools. `version.targets` keeps these on a `-preview.N` suffix even when the
   root version is an exact stable release. The full, single source of truth
   for which package IDs this covers is `_IsPreviewPackage` in
   `version.targets` (build-time) and `Test-PreviewPackageId` in

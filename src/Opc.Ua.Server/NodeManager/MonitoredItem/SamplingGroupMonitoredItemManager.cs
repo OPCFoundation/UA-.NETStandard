@@ -417,7 +417,7 @@ namespace Opc.Ua.Server
                 return false;
             }
 
-            NodeManagerGeneration sourceGeneration = MasterNodeManager.GetSourceGeneration(
+            NodeManagerGeneration sourceGeneration = NodeManagerEventSources.GetSourceGeneration(
                 server, m_nodeManager, context.OperationContext);
             ISampledDataChangeMonitoredItem restoredItem = m_samplingGroupManager.RestoreMonitoredItem(
                 handle,

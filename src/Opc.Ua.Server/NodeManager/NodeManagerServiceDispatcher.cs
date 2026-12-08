@@ -9,7 +9,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
-using NotificationDispatchLease = Opc.Ua.Server.MasterNodeManager.NotificationDispatchLease;
+using NotificationDispatchLease = Opc.Ua.Server.NodeManagerEventSources.NotificationDispatchLease;
 
 namespace Opc.Ua.Server
 {
@@ -19,14 +19,12 @@ namespace Opc.Ua.Server
     /// the requested Nodes, together with the per request validation that dispatch needs.
     /// <para>
     /// Boundary contract: this class depends on the read-only routing snapshot
-    /// (<see cref="NodeManagerRoutingTable"/> reads), the server context, and the
-    /// notification-dispatch lease accessors that <see cref="MasterNodeManager"/>
-    /// exposes for retired generations. It must not acquire lifecycle semaphores,
-    /// mutate routing state, or use <see cref="IDynamicNodeManagerHost"/> - lifecycle
-    /// coordination stays with <see cref="MasterNodeManager"/>, whose private mutation
-    /// state is inaccessible from here by construction. Calls back into
-    /// <see cref="MasterNodeManager"/> public virtual methods (handle resolution) keep
-    /// subclass overrides effective for internal dispatch.
+    /// (<see cref="NodeManagerRoutingTable"/> reads), the server context, and the narrow
+    /// <see cref="IEventGenerationSource"/> for notification-dispatch leases and retiring
+    /// event generations. It holds no reference to the master node manager, so it cannot
+    /// acquire lifecycle semaphores, mutate routing state, or use
+    /// <see cref="IDynamicNodeManagerHost"/>. A custom handle lookup reaches it only through
+    /// the explicit <see cref="INodeManagerHandleLookup"/> hook.
     /// </para>
     /// </summary>
     internal sealed partial class NodeManagerServiceDispatcher
@@ -65,33 +63,49 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Initializes the dispatcher over the owning master node manager's routing table.
+        /// Initializes the dispatcher over a routing table.
         /// </summary>
+        /// <param name="eventSources">The event-generation state dispatch may use.</param>
+        /// <param name="nodeManagers">The routing table to dispatch through.</param>
+        /// <param name="server">The hosting server.</param>
+        /// <param name="configuration">The server configuration.</param>
+        /// <param name="maxContinuationPointsPerBrowse">The maximum number of continuation points per Browse
+        /// request; 0 means no limit.</param>
+        /// <param name="logger">The logger.</param>
         public NodeManagerServiceDispatcher(
-            MasterNodeManager owner,
+            IEventGenerationSource eventSources,
             NodeManagerRoutingTable nodeManagers,
             IServerInternal server,
             ServerConfiguration configuration,
+            uint maxContinuationPointsPerBrowse,
             ILogger logger)
         {
-            m_owner = owner ?? throw new ArgumentNullException(nameof(owner));
+            m_eventSources = eventSources ?? throw new ArgumentNullException(nameof(eventSources));
             m_nodeManagers = nodeManagers ?? throw new ArgumentNullException(nameof(nodeManagers));
             Server = server ?? throw new ArgumentNullException(nameof(server));
             m_configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
+            m_maxContinuationPointsPerBrowse = maxContinuationPointsPerBrowse;
             m_logger = logger ?? throw new ArgumentNullException(nameof(logger));
-            // Delegates bind to the most derived override, so the declaring type identifies an override point
-            // that a derived master actually replaced.
-            Func<OperationContext?, NodeId, CancellationToken,
-                ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>> contextLookup =
-                owner.GetManagerHandleAsync;
-            if (contextLookup.Method.DeclaringType != typeof(MasterNodeManager))
-            {
-                m_handleLookupOverride = contextLookup;
-            }
         }
 
         /// <summary>
-        /// The server the owning master node manager belongs to.
+        /// Gets the custom handle lookup installed with <see cref="SetHandleLookup"/>, or <c>null</c>
+        /// when handles resolve through the routing table only.
+        /// </summary>
+        internal INodeManagerHandleLookup? HandleLookup => Volatile.Read(ref m_handleLookup);
+
+        /// <summary>
+        /// Installs or removes the custom handle lookup that service dispatch consults before the
+        /// routing table.
+        /// </summary>
+        /// <param name="lookup">The lookup, or <c>null</c> to resolve through the routing table only.</param>
+        internal void SetHandleLookup(INodeManagerHandleLookup? lookup)
+        {
+            Volatile.Write(ref m_handleLookup, lookup);
+        }
+
+        /// <summary>
+        /// The server the dispatched node managers belong to.
         /// </summary>
         private IServerInternal Server { get; }
 
@@ -144,26 +158,43 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             NodeManagerRoutingTable.RoutingSnapshot snapshot = GetRouting(context);
-            return m_handleLookupOverride is null || snapshot.NodeOverrides.ContainsKey(nodeId)
+            INodeManagerHandleLookup? lookup = HandleLookup;
+            return lookup is null || snapshot.NodeOverrides.ContainsKey(nodeId)
                 ? ResolveManagerHandleAsync(nodeId, snapshot, context.Readiness, cancellationToken)
-                : GetOverriddenManagerHandleAsync(context, nodeId, snapshot, context.Readiness, cancellationToken);
+                : GetCustomManagerHandleAsync(lookup, context, nodeId, snapshot, context.Readiness, cancellationToken);
         }
 
         /// <summary>
-        /// Honors a derived master's lookup override without crossing managed routing revisions.
+        /// Resolves a handle on live routing, through the custom lookup when one is installed.
+        /// </summary>
+        /// <param name="nodeId">The node to resolve.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The handle and owning manager, if found.</returns>
+        internal ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> GetLiveManagerHandleAsync(
+            NodeId nodeId,
+            CancellationToken cancellationToken)
+        {
+            return HandleLookup is { } lookup
+                ? lookup.GetManagerHandleAsync(null, nodeId, cancellationToken)
+                : ResolveManagerHandleAsync(nodeId, null, null, cancellationToken);
+        }
+
+        /// <summary>
+        /// Honors a custom handle lookup without crossing managed routing revisions.
         /// </summary>
         /// <remarks>
-        /// The context overload receives the operation context, so an override that delegates to the base
-        /// lookup resolves through the operation's routing image and readiness. An override of the obsolete
-        /// context-free overload receives no context; its base delegation resolves on live routing.
+        /// The lookup receives the operation context, so a lookup that falls back to the default resolution
+        /// resolves through the operation's routing image and readiness.
         /// </remarks>
+        /// <param name="lookup">The custom handle lookup.</param>
         /// <param name="context">The operation selecting routes.</param>
         /// <param name="nodeId">The node to resolve.</param>
         /// <param name="snapshot">The view selecting eligible owners.</param>
         /// <param name="readiness">The operation's initializer, if any.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>The handle and owning manager, if found.</returns>
-        private async ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> GetOverriddenManagerHandleAsync(
+        private async ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> GetCustomManagerHandleAsync(
+            INodeManagerHandleLookup lookup,
             OperationContext context,
             NodeId nodeId,
             NodeManagerRoutingTable.RoutingSnapshot snapshot,
@@ -171,7 +202,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             (NodeHandle? handle, IAsyncNodeManager? nodeManager) result =
-                await m_handleLookupOverride!(context, nodeId, cancellationToken).ConfigureAwait(false);
+                await lookup.GetManagerHandleAsync(context, nodeId, cancellationToken).ConfigureAwait(false);
             if (result.nodeManager is null)
             {
                 return result;
@@ -929,8 +960,8 @@ namespace Opc.Ua.Server
                         context,
                         view,
                         LimitReferencesPerNode(maxReferencesPerNode, context.ResponseBytesRemaining),
-                        m_owner.MaxContinuationPointsPerBrowse == 0 ||
-                        continuationPointsAssigned < m_owner.MaxContinuationPointsPerBrowse,
+                        m_maxContinuationPointsPerBrowse == 0 ||
+                        continuationPointsAssigned < m_maxContinuationPointsPerBrowse,
                         nodeToBrowse,
                         result,
                         cancellationToken).ConfigureAwait(false);
@@ -1159,8 +1190,8 @@ namespace Opc.Ua.Server
                             {
                                 var page = await FetchReferencesAsync(
                                     context,
-                                    m_owner.MaxContinuationPointsPerBrowse == 0 ||
-                                    continuationPointsAssigned < m_owner.MaxContinuationPointsPerBrowse,
+                                    m_maxContinuationPointsPerBrowse == 0 ||
+                                    continuationPointsAssigned < m_maxContinuationPointsPerBrowse,
                                     fetching,
                                     result.References,
                                     cancellationToken).ConfigureAwait(false);
@@ -2550,7 +2581,7 @@ namespace Opc.Ua.Server
                         (error, owners[ii], handles[ii], nodes[ii]) = await RouteAsync(
                                 context,
                                 nodesToUpdate[ii].NodeId,
-                                MasterNodeManager.DetermineHistoryAccessPermission(nodesToUpdate[ii]),
+                                NodeManagerRequestValidation.DetermineHistoryAccessPermission(nodesToUpdate[ii]),
                                 null,
                                 true,
                                 cancellationToken)
@@ -2888,7 +2919,7 @@ namespace Opc.Ua.Server
             using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
             IAsyncNodeManager[] activeNodeManagers = [.. GetRouting(context).VisibleNodeManagers];
             NotificationDispatchLease[] dispatches =
-                m_owner.GetConditionRefreshDispatches(
+                m_eventSources.GetConditionRefreshDispatches(
                     activeNodeManagers,
                     monitoredItems);
             try
@@ -2916,7 +2947,7 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                MasterNodeManager.DisposeNotificationDispatches(dispatches);
+                NodeManagerEventSources.DisposeNotificationDispatches(dispatches);
             }
         }
 
@@ -3247,7 +3278,7 @@ namespace Opc.Ua.Server
             // check for null structure.
             MonitoringParameters attributes = item.RequestedParameters;
 
-            error = MasterNodeManager.ValidateMonitoringAttributes(attributes);
+            error = NodeManagerRequestValidation.ValidateMonitoringAttributes(attributes);
 
             if (ServiceResult.IsBad(error))
             {
@@ -3265,7 +3296,7 @@ namespace Opc.Ua.Server
             }
             else
             {
-                error = MasterNodeManager.ValidateMonitoringFilter(attributes.Filter);
+                error = NodeManagerRequestValidation.ValidateMonitoringFilter(attributes.Filter);
 
                 if (ServiceResult.IsBad(error))
                 {
@@ -3393,7 +3424,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    errors[ii] = MasterNodeManager.ValidateRolePermissions(
+                    errors[ii] = NodeManagerRequestValidation.ValidateRolePermissions(
                         Server,
                         context,
                         nodeMetadata,
@@ -3594,7 +3625,7 @@ namespace Opc.Ua.Server
                 return nodeManager.SubscribeToEventsAsync(
                     context, handle, subscriptionId, monitoredItem, unsubscribe, cancellationToken);
             }
-            if (!m_owner.TryGetCurrentGeneration(nodeManager, out NodeManagerGeneration? generation))
+            if (!m_nodeManagers.Revision.TryGetGeneration(nodeManager, out NodeManagerGeneration? generation))
             {
                 if (!unsubscribe || !m_nodeManagers.Generations.TryGet(nodeManager, out generation))
                 {
@@ -3610,7 +3641,7 @@ namespace Opc.Ua.Server
             }
             if (unsubscribe)
             {
-                return m_owner.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
+                return m_eventSources.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
                     generation!,
                     monitoredItem,
                     (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
@@ -3646,7 +3677,7 @@ namespace Opc.Ua.Server
         {
             try
             {
-                return await m_owner.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
+                return await m_eventSources.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
                     generation,
                     monitoredItem,
                     (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
@@ -3807,7 +3838,7 @@ namespace Opc.Ua.Server
                     item.IsRestored = true;
 
                     // check if a valid node.
-                    (NodeHandle? handle, IAsyncNodeManager? nodeManager) = await m_owner.GetManagerHandleAsync(null, item.NodeId, cancellationToken)
+                    (NodeHandle? handle, IAsyncNodeManager? nodeManager) = await GetLiveManagerHandleAsync(item.NodeId, cancellationToken)
                         .ConfigureAwait(false);
 
                     if (handle == null)
@@ -3916,7 +3947,7 @@ namespace Opc.Ua.Server
                 }
 
                 // validate request parameters.
-                errors[ii] = MasterNodeManager.ValidateMonitoredItemModifyRequest(itemsToModify[ii])!;
+                errors[ii] = NodeManagerRequestValidation.ValidateMonitoredItemModifyRequest(itemsToModify[ii])!;
 
                 if (ServiceResult.IsBad(errors[ii]))
                 {
@@ -4091,7 +4122,7 @@ namespace Opc.Ua.Server
                 {
                     IAsyncNodeManager[] activeNodeManagers = [.. GetRouting(context).VisibleNodeManagers];
                     NotificationDispatchLease[] dispatches =
-                        m_owner.GetAllEventNotificationDispatches(
+                        m_eventSources.GetAllEventNotificationDispatches(
                             activeNodeManagers);
                     try
                     {
@@ -4119,7 +4150,7 @@ namespace Opc.Ua.Server
                     }
                     finally
                     {
-                        MasterNodeManager.DisposeNotificationDispatches(dispatches);
+                        NodeManagerEventSources.DisposeNotificationDispatches(dispatches);
                     }
                 }
                 // only subscribe to the node manager that owns the node.
@@ -4504,7 +4535,7 @@ namespace Opc.Ua.Server
                     // unsubscribe to all node managers.
                     if ((monitoredItem.MonitoredItemType & MonitoredItemTypeMask.AllEvents) != 0)
                     {
-                        dispatches = m_owner.GetAllEventUnsubscribeDispatches();
+                        dispatches = m_eventSources.GetAllEventUnsubscribeDispatches();
                         foreach (NotificationDispatchLease dispatch in dispatches)
                         {
                             ServiceResult unsubscribe = await DispatchEventSubscriptionAsync(
@@ -4527,7 +4558,7 @@ namespace Opc.Ua.Server
                                 result = unsubscribe;
                             }
                         }
-                        foreach (NodeManagerGeneration retiring in m_owner.RetiringEventGenerations)
+                        foreach (NodeManagerGeneration retiring in m_eventSources.RetiringEventGenerations)
                         {
                             if (!retiring.EventBindings.ContainsKey(monitoredItem))
                             {
@@ -4566,14 +4597,14 @@ namespace Opc.Ua.Server
                 {
                     if (dispatches is not null)
                     {
-                        MasterNodeManager.DisposeNotificationDispatches(dispatches);
+                        NodeManagerEventSources.DisposeNotificationDispatches(dispatches);
                     }
                 }
             }
 
             if (retiredGenerationDrained)
             {
-                m_owner.NotifyRetiredGenerationDrainObserver();
+                m_eventSources.NotifyRetiredGenerationDrainObserver();
             }
             cancellationToken.ThrowIfCancellationRequested();
         }
@@ -4830,7 +4861,7 @@ namespace Opc.Ua.Server
             {
                 if (!m_nodeManagers.Contains(owner))
                 {
-                    m_owner.NotifyRetiredGenerationDrainObserver();
+                    m_eventSources.NotifyRetiredGenerationDrainObserver();
                     return;
                 }
             }
@@ -4955,7 +4986,7 @@ namespace Opc.Ua.Server
             // check for null structure.
             MonitoringParameters attributes = item.RequestedParameters;
 
-            error = MasterNodeManager.ValidateMonitoringAttributes(attributes);
+            error = NodeManagerRequestValidation.ValidateMonitoringAttributes(attributes);
 
             if (ServiceResult.IsBad(error))
             {
@@ -4973,7 +5004,7 @@ namespace Opc.Ua.Server
             }
             else
             {
-                error = MasterNodeManager.ValidateMonitoringFilter(attributes.Filter);
+                error = NodeManagerRequestValidation.ValidateMonitoringFilter(attributes.Filter);
 
                 if (ServiceResult.IsBad(error))
                 {
@@ -5388,7 +5419,7 @@ namespace Opc.Ua.Server
             if (ServiceResult.IsGood(serviceResult))
             {
                 // check access rights and permissions
-                PermissionType requiredPermission = MasterNodeManager.DetermineHistoryAccessPermission(
+                PermissionType requiredPermission = NodeManagerRequestValidation.DetermineHistoryAccessPermission(
                     historyUpdateDetails);
                 serviceResult = await ValidatePermissionsAsync(
                     operationContext,
@@ -5446,7 +5477,8 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             NodeManagerRoutingTable.RoutingSnapshot snapshot = GetRouting(context);
-            if (m_handleLookupOverride is null)
+            INodeManagerHandleLookup? lookup = HandleLookup;
+            if (lookup is null)
             {
                 return await ResolveNodeOrHandleAsync(nodeId, snapshot, context.Readiness, findNode: true,
                         cancellationToken)
@@ -5454,7 +5486,7 @@ namespace Opc.Ua.Server
             }
 
             (NodeHandle? handle, IAsyncNodeManager? nodeManager) =
-                await GetOverriddenManagerHandleAsync(context, nodeId, snapshot, context.Readiness, cancellationToken)
+                await GetCustomManagerHandleAsync(lookup, context, nodeId, snapshot, context.Readiness, cancellationToken)
                     .ConfigureAwait(false);
             return (handle, nodeManager, null);
         }
@@ -5644,14 +5676,14 @@ namespace Opc.Ua.Server
             NodeMetadata nodeMetadata,
             PermissionType requestedPermission)
         {
-            ServiceResult result = MasterNodeManager.ValidateRolePermissions(
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(
                 Server,
                 context,
                 nodeMetadata,
                 requestedPermission,
                 m_logger);
             return ServiceResult.IsGood(result)
-                ? MasterNodeManager.ValidateAccessRestrictions(
+                ? NodeManagerRequestValidation.ValidateAccessRestrictions(
                     context,
                     nodeMetadata,
                     requestedPermission)
@@ -5716,9 +5748,9 @@ namespace Opc.Ua.Server
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 ServiceResult result;
-                if (allEvents && m_owner.TryGetCurrentGeneration(owner, out NodeManagerGeneration? generation))
+                if (allEvents && m_nodeManagers.Revision.TryGetGeneration(owner, out NodeManagerGeneration? generation))
                 {
-                    result = await m_owner.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
+                    result = await m_eventSources.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
                         generation!,
                         monitoredItem,
                         operation,
@@ -5765,7 +5797,7 @@ namespace Opc.Ua.Server
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                ServiceResult result = await m_owner.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
+                ServiceResult result = await m_eventSources.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
                     generation,
                     monitoredItem,
                     (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
@@ -5817,7 +5849,6 @@ namespace Opc.Ua.Server
         private static readonly ServiceResult s_monitoredItemIdInvalid = new(StatusCodes.BadMonitoredItemIdInvalid);
 
         private readonly MonitoredItemIdFactory m_monitoredItemIdFactory = new();
-        private readonly MasterNodeManager m_owner;
         private readonly NodeManagerRoutingTable m_nodeManagers;
         private readonly ILogger m_logger;
 
@@ -5837,10 +5868,19 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The derived master's lookup override, bound once rather than inspected on a hot path.
+        /// The custom handle lookup installed through the master's explicit opt-in, or <c>null</c>.
         /// </summary>
-        private readonly Func<OperationContext?, NodeId, CancellationToken,
-            ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>>? m_handleLookupOverride;
+        private INodeManagerHandleLookup? m_handleLookup;
+
+        /// <summary>
+        /// The event-generation state dispatch may use; never the master node manager itself.
+        /// </summary>
+        private readonly IEventGenerationSource m_eventSources;
+
+        /// <summary>
+        /// The maximum number of continuation points per Browse request; 0 means no limit.
+        /// </summary>
+        private readonly uint m_maxContinuationPointsPerBrowse;
     }
 
     /// <summary>

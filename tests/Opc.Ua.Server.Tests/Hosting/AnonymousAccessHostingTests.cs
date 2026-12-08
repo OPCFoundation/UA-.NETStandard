@@ -494,7 +494,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             NodeMetadata metadata,
             PermissionType permission)
         {
-            return MasterNodeManager.ValidateRolePermissions(server, context, metadata, permission).StatusCode;
+            return NodeManagerRequestValidation.ValidateRolePermissions(server, context, metadata, permission).StatusCode;
         }
 
         private static OpcUaServerOptions Bind(IDictionary<string, string?> values)

@@ -2358,7 +2358,7 @@ namespace Opc.Ua.Server
         /// <para>
         /// Creating is only correct for registration (<see cref="NodeManagerRoutingTable.AddInitial"/>) and for
         /// owners that no registration covers: sources that emit through a registered facade or a legacy
-        /// adapter (<see cref="MasterNodeManager.GetSourceGeneration"/>), monitored items of a foreign
+        /// adapter (<see cref="NodeManagerEventSources.GetSourceGeneration"/>), monitored items of a foreign
         /// <see cref="IMonitoredItem"/> implementation, a <see cref="ContinuationPoint.Manager"/> assigned by
         /// application code, a legacy lookup override returning a proxy owner, and the managers of a custom
         /// master node manager or of a server without one. Everything else resolves with

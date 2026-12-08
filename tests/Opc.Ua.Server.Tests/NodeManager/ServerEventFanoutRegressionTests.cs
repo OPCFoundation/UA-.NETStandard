@@ -90,10 +90,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(notifications.Dequeue().EventFields[0].TryGetValue(out LocalizedText message), Is.True);
                 Assert.That(message.Text, Is.EqualTo("forwarded-before"));
 
-                Assert.That(MasterNodeManager.TryCaptureSourceEmission(
+                Assert.That(NodeManagerEventSources.TryCaptureSourceEmission(
                     server.Object, manager, out var admission, monitored.Generation), Is.True);
                 Task drain;
-                using (MasterNodeManager.SourceEmissionOrigin? origin = admission?.TransferToOrigin())
+                using (NodeManagerEventSources.SourceEmissionOrigin? origin = admission?.TransferToOrigin())
                 {
                     Assert.That(admission?.Generation, Is.SameAs(published));
                     Assert.That(origin, Is.Not.Null);
@@ -101,7 +101,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     drain = published.Gate.WaitForDrainAsync();
                     Assert.That(drain.IsCompleted, Is.False);
                     ISystemContext provenance = origin!.CreateContext(manager.SystemContext);
-                    Assert.That(MasterNodeManager.TryCaptureSourceEmission(
+                    Assert.That(NodeManagerEventSources.TryCaptureSourceEmission(
                         server.Object, manager, out var child, monitored.Generation,
                         context: provenance), Is.True);
                     using (child)
@@ -109,7 +109,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Assert.That(child?.Generation, Is.SameAs(published));
                     }
                     var unrelated = new Mock<IAsyncNodeManager>();
-                    bool unrelatedAccepted = MasterNodeManager.TryCaptureSourceEmission(
+                    bool unrelatedAccepted = NodeManagerEventSources.TryCaptureSourceEmission(
                         server.Object, unrelated.Object, out var other, monitored.Generation, context: provenance);
                     other?.Dispose();
                     Mock<IServerInternal> foreign = DeterministicServerMock.Create(
@@ -118,7 +118,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     using (MasterNodeManager foreignMaster = DeterministicServerMock.CreateMasterNodeManager(
                         foreign, []))
                     {
-                        bool foreignAccepted = MasterNodeManager.TryCaptureSourceEmission(
+                        bool foreignAccepted = NodeManagerEventSources.TryCaptureSourceEmission(
                             foreign.Object, foreignMaster.ServerNodeManager, out var foreignAdmission,
                             isGlobalServerEventSink: true, context: provenance);
                         foreignAdmission?.Dispose();
@@ -181,7 +181,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ISystemContext? escaped = null;
                 bool ambient = false;
                 bool admitted = false;
-                MasterNodeManager.SourceEmissionAdmission? child = null;
+                NodeManagerEventSources.SourceEmissionAdmission? child = null;
                 server.Setup(value => value.ReportEventAsync(
                         It.IsAny<ISystemContext>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
                     .Returns((ISystemContext context, IFilterTarget _, CancellationToken _) =>
@@ -192,7 +192,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         {
                             generation.Gate.Retire();
                         }
-                        admitted = MasterNodeManager.TryCaptureSourceEmission(
+                        admitted = NodeManagerEventSources.TryCaptureSourceEmission(
                             server.Object, master.ServerNodeManager!, out child,
                             isGlobalServerEventSink: true, context: escaped);
                         return fail
@@ -211,7 +211,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     {
                         await root.ReportEventAsync(original, new BaseEventState(null)).ConfigureAwait(false);
                     }
-                    bool escapedAdmitted = MasterNodeManager.TryCaptureSourceEmission(
+                    bool escapedAdmitted = NodeManagerEventSources.TryCaptureSourceEmission(
                         server.Object, master.ServerNodeManager!, out var escapedAdmission,
                         isGlobalServerEventSink: true, context: escaped);
                     escapedAdmission?.Dispose();
@@ -285,9 +285,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<ISystemContext>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
                     .Returns((ISystemContext context, IFilterTarget target, CancellationToken cancellationToken) =>
                     {
-                        bool admitted = MasterNodeManager.TryCaptureSourceEmission(
+                        bool admitted = NodeManagerEventSources.TryCaptureSourceEmission(
                             server.Object, master.ServerNodeManager,
-                            out MasterNodeManager.SourceEmissionAdmission? child,
+                            out NodeManagerEventSources.SourceEmissionAdmission? child,
                             isGlobalServerEventSink: true, context: context);
                         propagatedGeneration = child?.Generation;
                         child?.Dispose();
@@ -393,19 +393,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(notifications.Dequeue().EventFields[0].TryGetValue(out LocalizedText message), Is.True);
                 Assert.That(message.Text, Is.EqualTo("forwarded-before"));
 
-                Assert.That(MasterNodeManager.TryCaptureSourceEmission(
-                    server.Object, manager, out MasterNodeManager.SourceEmissionAdmission? admitted,
+                Assert.That(NodeManagerEventSources.TryCaptureSourceEmission(
+                    server.Object, manager, out NodeManagerEventSources.SourceEmissionAdmission? admitted,
                     monitored.Generation), Is.True);
                 Task drain;
-                using (MasterNodeManager.SourceEmissionOrigin? origin = admitted?.TransferToOrigin())
+                using (NodeManagerEventSources.SourceEmissionOrigin? origin = admitted?.TransferToOrigin())
                 {
                     Assert.That(admitted?.Generation, Is.SameAs(generation));
                     Assert.That(origin, Is.Not.Null);
                     generation.Gate.Retire();
                     drain = generation.Gate.WaitForDrainAsync();
                     Assert.That(drain.IsCompleted, Is.False);
-                    Assert.That(MasterNodeManager.TryCaptureSourceEmission(
-                        server.Object, manager, out MasterNodeManager.SourceEmissionAdmission? child,
+                    Assert.That(NodeManagerEventSources.TryCaptureSourceEmission(
+                        server.Object, manager, out NodeManagerEventSources.SourceEmissionAdmission? child,
                         monitored.Generation,
                         context: origin!.CreateContext(manager.SystemContext)), Is.True);
                     using (child)
@@ -438,12 +438,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var external = new Mock<IAsyncNodeManager>();
                 NodeManagerGeneration generation = master.Generations.GetOrCreate(external.Object);
 
-                bool eventAccepted = MasterNodeManager.TryCaptureSourceEmission(
-                    server.Object, external.Object, out MasterNodeManager.SourceEmissionAdmission? eventAdmission,
+                bool eventAccepted = NodeManagerEventSources.TryCaptureSourceEmission(
+                    server.Object, external.Object, out NodeManagerEventSources.SourceEmissionAdmission? eventAdmission,
                     generation.Reference);
-                bool valueAccepted = MasterNodeManager.TryCaptureItemEmission(
+                bool valueAccepted = NodeManagerEventSources.TryCaptureItemEmission(
                     server.Object, external.Object, generation.Reference,
-                    out MasterNodeManager.SourceEmissionAdmission? valueAdmission);
+                    out NodeManagerEventSources.SourceEmissionAdmission? valueAdmission);
                 eventAdmission?.Dispose();
                 valueAdmission?.Dispose();
 
@@ -472,8 +472,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     external.Object, server.Object, new BaseObjectState(null) { NodeId = new NodeId("legacy", 1) });
 
                 Assert.That(monitored.Generation, Is.SameAs(generation.Reference));
-                Assert.That(MasterNodeManager.TryCaptureSourceEmission(
-                    server.Object, external.Object, out MasterNodeManager.SourceEmissionAdmission? admission,
+                Assert.That(NodeManagerEventSources.TryCaptureSourceEmission(
+                    server.Object, external.Object, out NodeManagerEventSources.SourceEmissionAdmission? admission,
                     monitored.Generation), Is.True);
                 admission?.Dispose();
             }
@@ -662,19 +662,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     DeterministicServerMock.CreateMasterNodeManager(first, [source.Object, other.Object]);
                 using MasterNodeManager secondMaster =
                     DeterministicServerMock.CreateMasterNodeManager(second, [foreign.Object]);
-                Assert.That(MasterNodeManager.TryCaptureItemEmission(
+                Assert.That(NodeManagerEventSources.TryCaptureItemEmission(
                     first.Object, source.Object, null, out var admission), Is.True);
-                using MasterNodeManager.SourceEmissionOrigin? origin = admission?.TransferToOrigin();
+                using NodeManagerEventSources.SourceEmissionOrigin? origin = admission?.TransferToOrigin();
                 ISystemContext context = origin!.CreateContext(first.Object.DefaultSystemContext);
 
-                bool own = MasterNodeManager.TryCaptureSourceEmission(
+                bool own = NodeManagerEventSources.TryCaptureSourceEmission(
                     first.Object, source.Object, out var ownAdmission, context: context);
-                bool unrelated = MasterNodeManager.TryCaptureSourceEmission(
+                bool unrelated = NodeManagerEventSources.TryCaptureSourceEmission(
                     first.Object, other.Object, out var unrelatedAdmission, context: context);
-                bool rebound = MasterNodeManager.TryCaptureSourceEmission(
+                bool rebound = NodeManagerEventSources.TryCaptureSourceEmission(
                     first.Object, source.Object, out var reboundAdmission,
                     firstMaster.Generations.GetOrCreate(other.Object).Reference, context: context);
-                bool crossServer = MasterNodeManager.TryCaptureSourceEmission(
+                bool crossServer = NodeManagerEventSources.TryCaptureSourceEmission(
                     second.Object, secondMaster.ServerNodeManager!, out var foreignAdmission,
                     isGlobalServerEventSink: true, context: context);
                 ownAdmission?.Dispose();

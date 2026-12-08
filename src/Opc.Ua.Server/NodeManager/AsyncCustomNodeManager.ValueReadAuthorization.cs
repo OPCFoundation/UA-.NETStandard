@@ -342,7 +342,7 @@ namespace Opc.Ua.Server
                 DefaultAccessRestrictions = notifier.AccessRestrictions.HasValue
                     ? AccessRestrictionType.None : defaults.DefaultAccessRestrictions
             };
-            return MasterNodeManager.ValidateAccessRestrictions(context, metadata, PermissionType.ReceiveEvents);
+            return NodeManagerRequestValidation.ValidateAccessRestrictions(context, metadata, PermissionType.ReceiveEvents);
         }
 
         /// <summary>
@@ -630,7 +630,7 @@ namespace Opc.Ua.Server
                     context.OperationContext!, handle, BrowseResultMask.All, cancellationToken).ConfigureAwait(false)
                     ?? metadata;
             }
-            return MasterNodeManager.ValidateAccessRestrictions(
+            return NodeManagerRequestValidation.ValidateAccessRestrictions(
                 context.OperationContext!, metadata, PermissionFor(attributeId));
         }
     }

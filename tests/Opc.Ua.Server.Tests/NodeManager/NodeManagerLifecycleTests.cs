@@ -203,7 +203,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerLifecycle lifecycle = (NodeManagerLifecycle)m_server.NodeManagerLifecycle;
             var master = (MasterNodeManager)m_server.CurrentInstance.NodeManager;
             Assert.That(lifecycle.RetiredNodeManagerCount, Is.Zero);
-            master.NotifyRetiredGenerationDrainObserver();
+            master.EventSources.NotifyRetiredGenerationDrainObserver();
 
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             await lifecycle.BeginShutdownAsync(m_server.CurrentInstance, timeout.Token)
@@ -3373,7 +3373,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         original.Slot, CreateNodeManagementFactory(
                         kGeneration2Value, includeEuRange: false)), CancellationToken.None));
                 await WaitForConditionAsync(
-                        () => master.RetiringEventGenerations.Contains(original.Identity))
+                        () => master.EventSources.RetiringEventGenerations.Contains(original.Identity))
                     .ConfigureAwait(false);
                 retiredManager!.AllEventsUnsubscribeResult = new ServiceResult(unsubscribeStatus);
 
@@ -3427,7 +3427,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await retiredManager.DisposalCompleted.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
 
             Assert.That(retiredManager.Find(valueNodeId), Is.Null);
-            Assert.That(master.RetiringEventGenerations, Has.None.SameAs(original.Identity));
+            Assert.That(master.EventSources.RetiringEventGenerations, Has.None.SameAs(original.Identity));
             Assert.That(retiredManager.AllEventsUnsubscribeCount, Is.EqualTo(unsubscribeFails ? 2 : 1),
                 "Cleanup retries only the release that failed during deletion.");
             Assert.That(eventBinding.IsDisposed, Is.True);
@@ -3846,7 +3846,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         original.Slot, CreateNodeManagementFactory(
                         kGeneration2Value, includeEuRange: false)), CancellationToken.None));
                 await WaitForConditionAsync(
-                        () => master.RetiringEventGenerations.Contains(original.Identity))
+                        () => master.EventSources.RetiringEventGenerations.Contains(original.Identity))
                     .ConfigureAwait(false);
 
                 (postSubscriptionId, uint postMonitoredItemId) =
@@ -3889,7 +3889,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 retiredManager.AllEventsUnsubscribeCount,
                 Is.EqualTo(1),
                 "Cleanup must not replay a release that deletion already performed.");
-            Assert.That(master.RetiringEventGenerations, Has.None.SameAs(original.Identity));
+            Assert.That(master.EventSources.RetiringEventGenerations, Has.None.SameAs(original.Identity));
 
             await CommitChangeAsync(
                 Capture(
@@ -4048,7 +4048,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 retiredManager.AllEventsUnsubscribeCount,
                 Is.EqualTo(1),
                 "Cleanup must release the retired generation's recorded binding exactly once.");
-            Assert.That(master.RetiringEventGenerations, Has.None.SameAs(original.Identity));
+            Assert.That(master.EventSources.RetiringEventGenerations, Has.None.SameAs(original.Identity));
 
             (uint postSubscriptionId, uint postMonitoredItemId) =
                 await CreateSubscriptionAndEventMonitoredItemAsync(
