@@ -57,6 +57,8 @@
     <Compile Include="..\..\samples\Gds\FdoOnboarding\FdoSampleReceiptStore.cs"
              Link="Onboarding\FdoSampleReceiptStore.cs" />
     <Compile Include="..\..\samples\Gds\FdoOnboarding\FdoBootstrap.cs" Link="Onboarding\FdoBootstrap.cs" />
+    <Compile Include="..\..\samples\Gds\OnboardingClient\Fdo11SampleProvisioning.cs"
+             Link="Onboarding\Fdo11SampleProvisioning.cs" />
     <Compile Include="..\..\samples\Gds\FdoOnboarding\LoopbackFdoHost.cs" Link="Onboarding\LoopbackFdoHost.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Include="..\..\samples\Gds\OnboardingRegistrar\PushEnrollmentCheckpointStore.cs"

@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Transport;
@@ -20,7 +21,7 @@ using Opc.Ua.Gds.Fdo;
 namespace FdoOnboarding
 {
     /// <summary>
-    /// Runs one FDO role at a time on an HTTP listener bound only to IPv4 loopback.
+    /// Runs one FDO role at a time on an HTTP(S) listener bound only to IPv4 loopback.
     /// </summary>
     internal sealed class LoopbackFdoHost : IAsyncDisposable
     {
@@ -40,13 +41,21 @@ namespace FdoOnboarding
         /// <summary>
         /// Starts the listener without HTTP logging of session authorization headers.
         /// </summary>
-        public static async Task<LoopbackFdoHost> StartAsync(int maxBytes, CancellationToken ct)
+        public static async Task<LoopbackFdoHost> StartAsync(
+            int maxBytes, CancellationToken ct, Func<string?, X509Certificate2>? selectCertificate = null)
         {
             WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
             builder.Logging.ClearProviders();
             builder.WebHost.ConfigureKestrel(options =>
             {
-                options.Listen(IPAddress.Loopback, 0);
+                options.Listen(IPAddress.Loopback, 0, listener =>
+                {
+                    if (selectCertificate != null)
+                    {
+                        listener.UseHttps(https =>
+                            https.ServerCertificateSelector = (_, name) => selectCertificate(name));
+                    }
+                });
                 options.Limits.MaxRequestBodySize = maxBytes;
                 options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(5);
             });
