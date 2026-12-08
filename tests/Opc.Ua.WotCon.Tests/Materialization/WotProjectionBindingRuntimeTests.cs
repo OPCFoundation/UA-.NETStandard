@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.Fluent;
 using Opc.Ua.WotCon.Bindings;
 using Opc.Ua.WotCon.Server.Materialization;
 
@@ -24,7 +25,64 @@ namespace Opc.Ua.WotCon.Tests.Materialization
     public sealed class WotProjectionBindingRuntimeTests
     {
         /// <summary>
-        /// Verifies that direct read returns channel value preserving status and timestamp.
+        /// Verifies that activation awaits the custom resolver and forwards cancellation.
+        /// </summary>
+        /// <param name="cancel">Whether to cancel the in-flight resolution.</param>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ActivationAwaitsCustomTargetResolution(bool cancel)
+        {
+            var h = new WotProjectionBindingRuntimeTestHarness();
+            var mapping = new WotTargetMappingDescriptor(targetNodeId: h.ScalarNodeIdText);
+            WotCompiledForm readForm = WotProjectionBindingRuntimeTestHarness.Form(
+                WoTBindingCapabilityEnum.ReadProperty, mapping);
+            h.ChannelFactory.SetChannel(readForm, new FakeWotBindingChannel(readForm)
+            {
+                OnRead = _ => new ValueTask<WotReadResult>(
+                    new WotReadResult(StatusCodes.Good, new DataValue(new Variant(42))))
+            });
+
+            using var cancellation = new CancellationTokenSource();
+            var resolution = new TaskCompletionSource<BaseVariableState>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+#if NET
+            var resolver = new Mock<IWotTargetVariableResolver>(MockBehavior.Strict);
+#else
+            var resolver = new Mock<IAsyncWotTargetVariableResolver>(MockBehavior.Strict);
+#endif
+            resolver.Setup(r => r.ResolveAsync(h.Builder, mapping, cancellation.Token))
+                .Returns(async (INodeManagerBuilder _, WotTargetMappingDescriptor _, CancellationToken token) =>
+                {
+                    using CancellationTokenRegistration registration =
+                        token.Register(() => resolution.TrySetCanceled());
+                    return await resolution.Task.ConfigureAwait(false);
+                });
+
+            var factory = new WotProjectionBindingRuntimeFactory(h.ChannelFactory, resolver.Object);
+            Task<IAsyncDisposable?> activation = factory.CreateAsync(
+                h.Builder, [WotProjectionBindingRuntimeTestHarness.Plan(readForm)], cancellation.Token)
+                .AsTask();
+            Assert.That(activation.IsCompleted, Is.False);
+
+            if (cancel)
+            {
+                cancellation.Cancel();
+                await Assert.ThatAsync(async () => await activation.ConfigureAwait(false),
+                    Throws.InstanceOf<OperationCanceledException>()).ConfigureAwait(false);
+                return;
+            }
+
+            resolution.SetResult(h.ScalarVar);
+            await using IAsyncDisposable? runtime = await activation.ConfigureAwait(false);
+            (ServiceResult result, DataValue value) = await h.ScalarVar.ReadAttributeAsync(
+                h.Builder.Context, Attributes.Value, default, QualifiedName.Null, new DataValue())
+                .ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(result), Is.True);
+            Assert.That(value.WrappedValue.TryGetValue(out int read) && read == 42, Is.True);
+        }
+
+        /// <summary>
+        /// Verifies that direct read preserves status and timestamp with the default synchronous resolver.
         /// </summary>
         /// <param name="uncertainResult">The uncertain-result flag for this test case.</param>
         [TestCase(false)]
