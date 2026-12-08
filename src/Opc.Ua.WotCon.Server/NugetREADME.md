@@ -27,9 +27,8 @@ monitored items sample the async read handlers, and shadow reload keeps
 existing monitored items on the retired generation until they drain.
 
 Custom `IWotTargetVariableResolver` implementations can await address-space
-lookups in `ResolveAsync` during projection activation. On .NET Framework
-4.8, implement `IAsyncWotTargetVariableResolver` and register it as
-`IWotTargetVariableResolver`. Resolvers that implement only `Resolve` still work.
+lookups in `ResolveAsync` during projection activation. Register the
+implementation as `IWotTargetVariableResolver` on all supported frameworks.
 
 File-backed registries also expose optional prepared metadata commits using
 validated generation and immutable-content lease evidence. Projection updates

@@ -29,6 +29,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// is resolved against.
         /// </param>
         /// <param name="mapping">The target-mapping descriptor to resolve.</param>
+        /// <param name="cancellationToken">The token that cancels resolution.</param>
         /// <returns>The resolved target variable.</returns>
         /// <exception cref="ServiceResultException">
         /// The mapping is missing, malformed, ambiguous, resolves to a node
@@ -36,82 +37,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// that declares both terms) resolves to a variable whose
         /// <c>DataType</c> does not equal the declared target type.
         /// </exception>
-        BaseVariableState Resolve(INodeManagerBuilder builder, WotTargetMappingDescriptor mapping);
-
-#if NET
-        /// <summary>
-        /// Resolves the target variable, allowing custom resolvers to await address-space lookups.
-        /// </summary>
-        /// <param name="builder">The builder for the node manager generation.</param>
-        /// <param name="mapping">The target-mapping descriptor to resolve.</param>
-        /// <param name="cancellationToken">The token that cancels resolution.</param>
-        /// <returns>The resolved target variable.</returns>
-        /// <exception cref="ServiceResultException">See <see cref="Resolve"/>.</exception>
-        public ValueTask<BaseVariableState> ResolveAsync(
-            INodeManagerBuilder builder,
-            WotTargetMappingDescriptor mapping,
-            CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return new ValueTask<BaseVariableState>(Resolve(builder, mapping));
-        }
-#endif
-    }
-
-#if !NET
-    /// <summary>
-    /// Opts a target resolver into asynchronous resolution on platforms without default interface methods.
-    /// </summary>
-    public interface IAsyncWotTargetVariableResolver : IWotTargetVariableResolver
-    {
-        /// <summary>
-        /// Resolves the target variable, allowing custom resolvers to await address-space lookups.
-        /// </summary>
-        /// <param name="builder">The builder for the node manager generation.</param>
-        /// <param name="mapping">The target-mapping descriptor to resolve.</param>
-        /// <param name="cancellationToken">The token that cancels resolution.</param>
-        /// <returns>The resolved target variable.</returns>
-        /// <exception cref="ServiceResultException">
-        /// See <see cref="IWotTargetVariableResolver.Resolve"/>.
-        /// </exception>
         public ValueTask<BaseVariableState> ResolveAsync(
             INodeManagerBuilder builder,
             WotTargetMappingDescriptor mapping,
             CancellationToken cancellationToken = default);
     }
-
-    /// <summary>
-    /// Provides asynchronous dispatch on platforms without default interface methods.
-    /// </summary>
-    public static class WotTargetVariableResolverExtensions
-    {
-        /// <summary>
-        /// Uses the asynchronous resolver when available, or resolves the target synchronously.
-        /// </summary>
-        /// <param name="resolver">The target-variable resolver.</param>
-        /// <param name="builder">The builder for the node manager generation.</param>
-        /// <param name="mapping">The target-mapping descriptor to resolve.</param>
-        /// <param name="cancellationToken">The token that cancels resolution.</param>
-        /// <returns>The resolved target variable.</returns>
-        public static ValueTask<BaseVariableState> ResolveAsync(
-            this IWotTargetVariableResolver resolver,
-            INodeManagerBuilder builder,
-            WotTargetMappingDescriptor mapping,
-            CancellationToken cancellationToken = default)
-        {
-            if (resolver is null)
-            {
-                throw new ArgumentNullException(nameof(resolver));
-            }
-            if (resolver is IAsyncWotTargetVariableResolver asyncResolver)
-            {
-                return asyncResolver.ResolveAsync(builder, mapping, cancellationToken);
-            }
-            cancellationToken.ThrowIfCancellationRequested();
-            return new ValueTask<BaseVariableState>(resolver.Resolve(builder, mapping));
-        }
-    }
-#endif
 
     /// <summary>
     /// The default <see cref="IWotTargetVariableResolver"/>. It implements the
@@ -138,8 +68,12 @@ namespace Opc.Ua.WotCon.Server.Materialization
     public sealed class WotTargetVariableResolver : IWotTargetVariableResolver
     {
         /// <inheritdoc/>
-        public BaseVariableState Resolve(INodeManagerBuilder builder, WotTargetMappingDescriptor mapping)
+        public ValueTask<BaseVariableState> ResolveAsync(
+            INodeManagerBuilder builder,
+            WotTargetMappingDescriptor mapping,
+            CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (builder is null)
             {
                 throw new ArgumentNullException(nameof(builder));
@@ -178,11 +112,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
                             targetTypeId);
                     }
                 }
-                return variable;
+                return new ValueTask<BaseVariableState>(variable);
             }
 
             NodeId dataTypeId = ParsePortableNodeId(builder, mapping.TargetTypeNodeId!, "uav:mapToType");
-            return builder.VariableFromDataTypeId<Variant>(dataTypeId).Node;
+            return new ValueTask<BaseVariableState>(builder.VariableFromDataTypeId<Variant>(dataTypeId).Node);
         }
 
         /// <summary>

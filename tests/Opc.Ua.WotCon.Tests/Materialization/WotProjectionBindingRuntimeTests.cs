@@ -45,11 +45,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             using var cancellation = new CancellationTokenSource();
             var resolution = new TaskCompletionSource<BaseVariableState>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
-#if NET
             var resolver = new Mock<IWotTargetVariableResolver>(MockBehavior.Strict);
-#else
-            var resolver = new Mock<IAsyncWotTargetVariableResolver>(MockBehavior.Strict);
-#endif
             resolver.Setup(r => r.ResolveAsync(h.Builder, mapping, cancellation.Token))
                 .Returns(async (INodeManagerBuilder _, WotTargetMappingDescriptor _, CancellationToken token) =>
                 {
@@ -82,7 +78,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         }
 
         /// <summary>
-        /// Verifies that direct read preserves status and timestamp with the default synchronous resolver.
+        /// Verifies that direct read preserves status and timestamp with the default resolver.
         /// </summary>
         /// <param name="uncertainResult">The uncertain-result flag for this test case.</param>
         [TestCase(false)]
