@@ -67,8 +67,8 @@ namespace Opc.Ua.PADIM.Tests
 
             async Task<ServiceResult> InvokeAsync(CancellationToken ct)
             {
-                return await method.OnCallMethod2Async!(
-                    device.Context, method, device.State.NodeId, [Variant.From(1)], [], ct);
+                return await method.InvokeOnCallAsync(
+                    device.Context, device.State.NodeId, [Variant.From(1)], [], ct);
             }
         }
 
@@ -92,12 +92,12 @@ namespace Opc.Ua.PADIM.Tests
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
             InvalidOperationException? error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-                await method.OnCallMethod2Async!(
-                    device.Context, method, device.State.NodeId, [Variant.From(1)], [], timeout.Token));
+                await method.InvokeOnCallAsync(
+                    device.Context, device.State.NodeId, [Variant.From(1)], [], timeout.Token));
 
             Assert.That(error!.Message, Is.EqualTo("The device rejected its current operation state."));
-            ServiceResult result = await method.OnCallMethod2Async!(
-                device.Context, method, device.State.NodeId, [Variant.From(1)], [], timeout.Token);
+            ServiceResult result = await method.InvokeOnCallAsync(
+                device.Context, device.State.NodeId, [Variant.From(1)], [], timeout.Token);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
             provider.Verify(p => p.FactoryResetAsync(
                 ResetModeEnum.Application, It.IsAny<CancellationToken>()), Times.Exactly(2));
@@ -154,8 +154,8 @@ namespace Opc.Ua.PADIM.Tests
                 _ => [Variant.From(1), Variant.From(2)]
             };
 
-            ServiceResult result = await method.OnCallMethod2Async!(
-                device.Context, method, owner, inputs, [], CancellationToken.None);
+            ServiceResult result = await method.InvokeOnCallAsync(
+                device.Context, owner, inputs, [], CancellationToken.None);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
             provider.VerifyNoOtherCalls();

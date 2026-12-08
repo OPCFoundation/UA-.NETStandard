@@ -276,11 +276,11 @@ namespace Opc.Ua.AutoID.Tests
                     trigger.ValueRank = ValueRanks.Scalar;
                     trigger.AccessLevel = trigger.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
                     trigger.Value = Variant.From(false);
-                    trigger.OnWriteValueAsync = (_, _, _, _, _) =>
+                    trigger.ValueSource = new CallbackValueSource(null, (_, _, _) =>
                     {
                         writes++;
                         return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-                    };
+                    });
                     group.AddChild(trigger);
                 }).BuildAsync().ConfigureAwait(false);
             Assert.That(reader.Device.IOData, Is.Not.Null);

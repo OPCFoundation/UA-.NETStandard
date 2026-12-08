@@ -177,19 +177,16 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
 
             Assert.That(colorNode, Is.Not.Null);
 
-            // Verify that the OnSimpleReadValue delegate was wired by the Configure callback.
+            // Verify that the OnRead delegate was wired by the Configure callback.
             // The browse path "ComplexTypesTestData/ColorValue" resolved without throwing,
             // so the parent-child link from linkParentChild:true is proven working.
             var variableState = colorNode as BaseVariableState;
             Assert.That(variableState, Is.Not.Null, "ColorValue should be a BaseVariableState.");
-            Assert.That(variableState.OnSimpleReadValue, Is.Not.Null,
-                "OnSimpleReadValue should be wired by the Configure callback.");
+            Assert.That(variableState!.ValueSource, Is.InstanceOf<CallbackValueSource>(),
+                "The Configure callback should install a callback value source.");
 
-            Variant value = default;
-            ServiceResult result = variableState.OnSimpleReadValue(
-                server.DefaultSystemContext,
-                variableState,
-                ref value);
+            (ServiceResult result, _) = await variableState.InvokeValueReadAsync(
+                server.DefaultSystemContext).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(RuntimeNodeSetTestServer.ColorValueReadCallbackCount, Is.EqualTo(1));

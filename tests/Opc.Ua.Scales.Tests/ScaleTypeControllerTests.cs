@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Scales.Server.Builders;
 using Opc.Ua.Scales.Server.Runtime;
+using static Opc.Ua.Scales.Tests.NodeCallbackTestExtensions;
 
 namespace Opc.Ua.Scales.Tests
 {
@@ -50,10 +51,10 @@ namespace Opc.Ua.Scales.Tests
                 });
         }
 
-        private ServiceResult Call(MethodState? method, NodeId objectId, params Variant[] inputs)
+        private async Task<ServiceResult> CallAsync(MethodState? method, NodeId objectId, params Variant[] inputs)
         {
-            Assert.That(method?.OnCallMethod2, Is.Not.Null, "the method is materialised and bound");
-            return method!.OnCallMethod2!(Ctx, method, objectId, inputs.ToArrayOf(), []);
+            Assert.That(method?.OnCall, Is.Not.Null, "the method is materialised and bound");
+            return await method!.InvokeOnCallAsync(Ctx, objectId, inputs.ToArrayOf()).ConfigureAwait(false);
         }
 
         private static void AssertGood(ServiceResult result)
@@ -73,16 +74,16 @@ namespace Opc.Ua.Scales.Tests
             LossInWeightController liw = scale.LossInWeight!;
             LossInWeightScaleState node = liw.Scale;
 
-            AssertGood(Call(node.DischargeStart, node.NodeId));
+            AssertGood(await CallAsync(node.DischargeStart, node.NodeId));
             Assert.That(liw.Discharging, Is.True);
-            AssertStatus(Call(node.DischargeStart, node.NodeId), StatusCodes.BadInvalidState);
-            AssertGood(Call(node.DischargeStop, node.NodeId));
-            AssertStatus(Call(node.DischargeStop, node.NodeId), StatusCodes.BadInvalidState);
-            AssertGood(Call(node.RefillStart, node.NodeId));
+            AssertStatus(await CallAsync(node.DischargeStart, node.NodeId), StatusCodes.BadInvalidState);
+            AssertGood(await CallAsync(node.DischargeStop, node.NodeId));
+            AssertStatus(await CallAsync(node.DischargeStop, node.NodeId), StatusCodes.BadInvalidState);
+            AssertGood(await CallAsync(node.RefillStart, node.NodeId));
             Assert.That(liw.Refilling, Is.True);
-            AssertStatus(Call(node.RefillStart, node.NodeId), StatusCodes.BadInvalidState);
+            AssertStatus(await CallAsync(node.RefillStart, node.NodeId), StatusCodes.BadInvalidState);
             liw.SetActivity(discharging: null, refilling: false);
-            AssertStatus(Call(node.RefillStop, node.NodeId), StatusCodes.BadInvalidState);
+            AssertStatus(await CallAsync(node.RefillStop, node.NodeId), StatusCodes.BadInvalidState);
 
             liw.PublishHopper(12.5, 40, binWeight: 100);
             Assert.That(node.HopperWeight!.WrappedValue.TryGetValue(out double hopper), Is.True);
@@ -183,7 +184,7 @@ namespace Opc.Ua.Scales.Tests
             TotalizerState master = continuous.Scale.MasterTotalizer!;
             Assert.That(continuous.TotalOf(master), Is.EqualTo(12.5));
 
-            AssertGood(Call(master.ResetTotalizer, master.NodeId));
+            AssertGood(await CallAsync(master.ResetTotalizer, master.NodeId));
             Assert.That(continuous.TotalOf(master), Is.Zero);
             TotalizerState shift = continuous.Totalizers.ToArray()!.First(t => t != master);
             Assert.That(continuous.TotalOf(shift), Is.EqualTo(12.5), "the shift totalizer keeps its total");
@@ -206,25 +207,35 @@ namespace Opc.Ua.Scales.Tests
             var product = (PieceCountingProductState)scale.ProductionPreset!.ActiveProduct!;
 
             SetReferencePieceWeightMethodState setWeight = node.SetReferencePieceWeight!;
-            AssertGood(setWeight.OnCall!(Ctx, setWeight, node.NodeId, 5, ScaleUnits.Gram));
+            AssertGood((await setWeight.OnCall!(new NodeCallbackContext(Ctx), setWeight, node.NodeId, 5, ScaleUnits.Gram)).ServiceResult);
             Assert.That(counting.ReferencePieceWeight, Is.EqualTo(0.005).Within(1e-12));
-            AssertStatus(setWeight.OnCall(Ctx, setWeight, node.NodeId, 0, ScaleUnits.Gram), StatusCodes.BadOutOfRange);
-            AssertStatus(setWeight.OnCall(Ctx, setWeight, node.NodeId, 5, ScaleUnits.Pound), StatusCodes.BadInvalidArgument);
+            AssertStatus((await setWeight.OnCall!(
+                new NodeCallbackContext(Ctx),
+                setWeight,
+                node.NodeId,
+                0,
+                ScaleUnits.Gram)).ServiceResult, StatusCodes.BadOutOfRange);
+            AssertStatus((await setWeight.OnCall!(
+                new NodeCallbackContext(Ctx),
+                setWeight,
+                node.NodeId,
+                5,
+                ScaleUnits.Pound)).ServiceResult, StatusCodes.BadInvalidArgument);
 
             scale.PublishLoad(0.5);
             Assert.That(counting.CurrentPieceCount, Is.EqualTo(100UL));
 
             SetNumberOfReferencePiecesMethodState setCount = node.SetNumberOfReferencePieces!;
-            AssertGood(setCount.OnCall!(Ctx, setCount, node.NodeId, 10));
-            AssertStatus(setCount.OnCall(Ctx, setCount, node.NodeId, 0), StatusCodes.BadOutOfRange);
+            AssertGood((await setCount.OnCall!(new NodeCallbackContext(Ctx), setCount, node.NodeId, 10)).ServiceResult);
+            AssertStatus((await setCount.OnCall!(new NodeCallbackContext(Ctx), setCount, node.NodeId, 0)).ServiceResult, StatusCodes.BadOutOfRange);
 
             StartReferenceMethodState start = node.StartReference!;
             scale.PublishLoad(0.08);
-            AssertGood(start.OnCall!(Ctx, start, node.NodeId, 20));
+            AssertGood((await start.OnCall!(new NodeCallbackContext(Ctx), start, node.NodeId, 20)).ServiceResult);
             Assert.That(counting.ReferencePieceWeight, Is.EqualTo(0.004).Within(1e-12));
-            AssertStatus(start.OnCall(Ctx, start, node.NodeId, 0), StatusCodes.BadOutOfRange);
+            AssertStatus((await start.OnCall!(new NodeCallbackContext(Ctx), start, node.NodeId, 0)).ServiceResult, StatusCodes.BadOutOfRange);
             scale.PublishLoad(0);
-            AssertStatus(start.OnCall(Ctx, start, node.NodeId, 5), StatusCodes.BadInvalidState);
+            AssertStatus((await start.OnCall!(new NodeCallbackContext(Ctx), start, node.NodeId, 5)).ServiceResult, StatusCodes.BadInvalidState);
 
             product.AddSetTargetItemCount(Ctx);
             product.AddSetTargetPieceCount(Ctx);
@@ -425,10 +436,20 @@ namespace Opc.Ua.Scales.Tests
                         pieces.AddSetTargetPieceCount(ctx);
                     })));
             var product = (PieceCountingProductState)scale.ProductionPreset!.Find("Nuts")!;
-            AssertGood(product.SetTargetItemCount!.OnCall!(Ctx, product.SetTargetItemCount, product.NodeId, 12));
+            AssertGood((await product.SetTargetItemCount!.OnCall!(
+                new NodeCallbackContext(Ctx),
+                product.SetTargetItemCount,
+                product.NodeId,
+                12)).ServiceResult);
             Assert.That(product.TargetItemCount!.WrappedValue.TryGetValue(out uint items), Is.True);
             Assert.That(items, Is.EqualTo(12u));
-            AssertGood(product.SetTargetPieceCount!.OnCall!(Ctx, product.SetTargetPieceCount, product.NodeId, 50, 2, 1));
+            AssertGood((await product.SetTargetPieceCount!.OnCall!(
+                new NodeCallbackContext(Ctx),
+                product.SetTargetPieceCount,
+                product.NodeId,
+                50,
+                2,
+                1)).ServiceResult);
             Assert.That(product.TargetPieceCount!.PlusTolerance, Is.Not.Null);
         }
 
@@ -441,31 +462,35 @@ namespace Opc.Ua.Scales.Tests
 
             CloseDraftShieldsMethodState close = node.CloseDraftShields!;
             OpenDraftShieldsMethodState open = node.OpenDraftShields!;
-            AssertGood(close.OnCall!(Ctx, close, node.NodeId, DraftShieldType.All_3));
+            AssertGood((await close.OnCall!(new NodeCallbackContext(Ctx), close, node.NodeId, DraftShieldType.All_3)).ServiceResult);
             Assert.That(node.DraftShieldLeftClosed!.Value, Is.True);
             Assert.That(node.DraftShieldRightClosed!.Value, Is.True);
             Assert.That(node.DraftShieldTopClosed!.Value, Is.True);
-            AssertGood(open.OnCall!(Ctx, open, node.NodeId, DraftShieldType.Top_2));
+            AssertGood((await open.OnCall!(new NodeCallbackContext(Ctx), open, node.NodeId, DraftShieldType.Top_2)).ServiceResult);
             Assert.That(node.DraftShieldTopClosed.Value, Is.False);
-            AssertGood(open.OnCall(Ctx, open, node.NodeId, DraftShieldType.Left_1));
-            AssertGood(open.OnCall(Ctx, open, node.NodeId, DraftShieldType.Right_0));
-            AssertStatus(open.OnCall(Ctx, open, node.NodeId, (DraftShieldType)9), StatusCodes.BadInvalidArgument);
+            AssertGood((await open.OnCall!(new NodeCallbackContext(Ctx), open, node.NodeId, DraftShieldType.Left_1)).ServiceResult);
+            AssertGood((await open.OnCall!(new NodeCallbackContext(Ctx), open, node.NodeId, DraftShieldType.Right_0)).ServiceResult);
+            AssertStatus((await open.OnCall!(
+                new NodeCallbackContext(Ctx),
+                open,
+                node.NodeId,
+                (DraftShieldType)9)).ServiceResult, StatusCodes.BadInvalidArgument);
 
-            AssertGood(Call(node.StartLeveling, node.NodeId));
+            AssertGood(await CallAsync(node.StartLeveling, node.NodeId));
             Assert.That(node.LevelingRunning!.Value, Is.True);
-            AssertStatus(Call(node.StartLeveling, node.NodeId), StatusCodes.BadInvalidState);
+            AssertStatus(await CallAsync(node.StartLeveling, node.NodeId), StatusCodes.BadInvalidState);
             lab.CompleteLeveling();
             Assert.That(node.LevelingRunning.Value, Is.False);
 
             lab.SetCalibrationNeeded(true);
             lab.CompleteImmediately = true;
-            AssertGood(Call(node.StartCalibration, node.NodeId));
+            AssertGood(await CallAsync(node.StartCalibration, node.NodeId));
             Assert.That(node.CalibrationRunning!.Value, Is.False);
             Assert.That(node.CalibrationNeeded!.Value, Is.False);
 
-            AssertGood(Call(node.StartIonisator, node.NodeId));
+            AssertGood(await CallAsync(node.StartIonisator, node.NodeId));
             Assert.That(node.IonisatorRunning!.Value, Is.True);
-            AssertGood(Call(node.StopIonisator, node.NodeId));
+            AssertGood(await CallAsync(node.StopIonisator, node.NodeId));
             Assert.That(node.IonisatorRunning.Value, Is.False);
         }
 
@@ -481,7 +506,7 @@ namespace Opc.Ua.Scales.Tests
                     .With<LaboratoryScaleState>((ctx, lab) => lab.AddOpenDraftShields(ctx)));
             LaboratoryScaleState node = scale.Laboratory!.Scale;
             AssertStatus(
-                node.OpenDraftShields!.OnCall!(Ctx, node.OpenDraftShields, node.NodeId, DraftShieldType.Top_2),
+                (await node.OpenDraftShields!.OnCall!(new NodeCallbackContext(Ctx), node.OpenDraftShields, node.NodeId, DraftShieldType.Top_2)).ServiceResult,
                 StatusCodes.BadNotSupported);
             Assert.That(
                 () => m_fixture.Manager.CreateScaleAsync(
@@ -585,25 +610,37 @@ namespace Opc.Ua.Scales.Tests
             VehicleScaleState node = scale.Vehicle!.Scale;
 
             scale.PublishLoad(40000);
-            AssertGood(node.InboundWeighing!.OnCall!(Ctx, node.InboundWeighing, node.NodeId, "TRUCK-1"));
+            AssertGood((await node.InboundWeighing!.OnCall!(new NodeCallbackContext(Ctx), node.InboundWeighing, node.NodeId, "TRUCK-1")).ServiceResult);
             scale.PublishLoad(15000);
-            AssertGood(node.OutboundWeighing!.OnCall!(Ctx, node.OutboundWeighing, node.NodeId, "TRUCK-1"));
+            AssertGood((await node.OutboundWeighing!.OnCall!(new NodeCallbackContext(Ctx), node.OutboundWeighing, node.NodeId, "TRUCK-1")).ServiceResult);
             var truck1 = (VehicleProductState)scale.ProductionPreset!.Find("TRUCK-1")!;
             Assert.That(truck1.DeltaWeight!.Value.Gross, Is.EqualTo(25000).Within(1e-6));
             Assert.That(truck1.InboundScale!.Value, Is.EqualTo(scale.NodeId));
 
             scale.PublishLoad(30000);
-            AssertGood(node.OnePassWeighing!.OnCall!(Ctx, node.OnePassWeighing, node.NodeId, "TRUCK-2"));
+            AssertGood((await node.OnePassWeighing!.OnCall!(new NodeCallbackContext(Ctx), node.OnePassWeighing, node.NodeId, "TRUCK-2")).ServiceResult);
             var truck2 = (VehicleProductState)scale.ProductionPreset.Find("TRUCK-2")!;
             Assert.That(truck2.DeltaWeight!.Value.Gross, Is.EqualTo(18000).Within(1e-6));
 
-            AssertStatus(node.OnePassWeighing.OnCall(Ctx, node.OnePassWeighing, node.NodeId, "TRUCK-1"), StatusCodes.BadInvalidState);
-            AssertStatus(node.InboundWeighing.OnCall(Ctx, node.InboundWeighing, node.NodeId, "nope"), StatusCodes.BadNotFound);
+            AssertStatus((await node.OnePassWeighing.OnCall!(
+                new NodeCallbackContext(Ctx),
+                node.OnePassWeighing,
+                node.NodeId,
+                "TRUCK-1")).ServiceResult, StatusCodes.BadInvalidState);
+            AssertStatus((await node.InboundWeighing.OnCall!(
+                new NodeCallbackContext(Ctx),
+                node.InboundWeighing,
+                node.NodeId,
+                "nope")).ServiceResult, StatusCodes.BadNotFound);
             scale.PublishLoad(30000, stable: false);
-            AssertStatus(node.OutboundWeighing.OnCall(Ctx, node.OutboundWeighing, node.NodeId, "TRUCK-2"), StatusCodes.BadInvalidState);
+            AssertStatus((await node.OutboundWeighing.OnCall!(
+                new NodeCallbackContext(Ctx),
+                node.OutboundWeighing,
+                node.NodeId,
+                "TRUCK-2")).ServiceResult, StatusCodes.BadInvalidState);
 
             GetVehicleInformationMethodState info = truck2.GetVehicleInformation!;
-            AssertStatus(info.OnCall!(Ctx, info, truck2.NodeId, "TRUCK-2"), StatusCodes.BadNotSupported);
+            AssertStatus((await info.OnCall!(new NodeCallbackContext(Ctx), info, truck2.NodeId, "TRUCK-2")).ServiceResult, StatusCodes.BadNotSupported);
             scale.ProductionPreset.VehicleInformationProvider = id => id == "TRUCK-2"
                 ? new VehicleInformation
                 {
@@ -618,10 +655,10 @@ namespace Opc.Ua.Scales.Tests
                     Destination = new LocalizedText("Depot")
                 }
                 : null;
-            AssertGood(info.OnCall(Ctx, info, truck2.NodeId, "TRUCK-2"));
+            AssertGood((await info.OnCall!(new NodeCallbackContext(Ctx), info, truck2.NodeId, "TRUCK-2")).ServiceResult);
             Assert.That(truck2.DriverId!.Value, Is.EqualTo("D1"));
             Assert.That(truck2.Destination!.Value.Text, Is.EqualTo("Depot"));
-            AssertStatus(info.OnCall(Ctx, info, truck2.NodeId, "TRUCK-9"), StatusCodes.BadNotFound);
+            AssertStatus((await info.OnCall!(new NodeCallbackContext(Ctx), info, truck2.NodeId, "TRUCK-9")).ServiceResult, StatusCodes.BadNotFound);
         }
 
         [Test]
@@ -646,9 +683,19 @@ namespace Opc.Ua.Scales.Tests
             Assert.That(idType, Is.EqualTo(Opc.Ua.Machinery.ObjectTypes.MachineryComponentIdentificationType));
 
             SetFeederSpeedMethodState setSpeed = feeder.Feeder.SetFeederSpeed!;
-            AssertGood(setSpeed.OnCall!(Ctx, setSpeed, feeder.NodeId, 1.5f, ScalesTestUnits.MetrePerSecond));
-            AssertStatus(setSpeed.OnCall(Ctx, setSpeed, feeder.NodeId, 3f, ScalesTestUnits.MetrePerSecond), StatusCodes.BadOutOfRange);
-            AssertStatus(setSpeed.OnCall(Ctx, setSpeed, feeder.NodeId, 1f, ScaleUnits.Kilogram), StatusCodes.BadInvalidArgument);
+            AssertGood((await setSpeed.OnCall!(new NodeCallbackContext(Ctx), setSpeed, feeder.NodeId, 1.5f, ScalesTestUnits.MetrePerSecond)).ServiceResult);
+            AssertStatus((await setSpeed.OnCall!(
+                new NodeCallbackContext(Ctx),
+                setSpeed,
+                feeder.NodeId,
+                3f,
+                ScalesTestUnits.MetrePerSecond)).ServiceResult, StatusCodes.BadOutOfRange);
+            AssertStatus((await setSpeed.OnCall!(
+                new NodeCallbackContext(Ctx),
+                setSpeed,
+                feeder.NodeId,
+                1f,
+                ScaleUnits.Kilogram)).ServiceResult, StatusCodes.BadInvalidArgument);
             AssertStatus(printer.SetFeederSpeed(1f, ScalesTestUnits.MetrePerSecond), StatusCodes.BadNotSupported);
 
             feeder.PublishFeeder(false, load: 3, expectedRunning: true);
@@ -664,7 +711,12 @@ namespace Opc.Ua.Scales.Tests
             Assert.That(stock, Is.EqualTo(42));
 
             scale.CommandInterceptor = command => ServiceResult.Create(StatusCodes.BadDeviceFailure, "no");
-            AssertStatus(setSpeed.OnCall(Ctx, setSpeed, feeder.NodeId, 1.5f, ScalesTestUnits.MetrePerSecond), StatusCodes.BadDeviceFailure);
+            AssertStatus((await setSpeed.OnCall!(
+                new NodeCallbackContext(Ctx),
+                setSpeed,
+                feeder.NodeId,
+                1.5f,
+                ScalesTestUnits.MetrePerSecond)).ServiceResult, StatusCodes.BadDeviceFailure);
             Assert.That(scale.Scale.SubDevices!.SupportedTypes, Is.Not.Null);
         }
 
@@ -806,7 +858,7 @@ namespace Opc.Ua.Scales.Tests
             };
             recipes.RecipeCompleted += (_, recipe) => completed = recipe;
 
-            AssertGood(Call(recipes.Scale.StartRecipe, scale.NodeId, bread.NodeId));
+            AssertGood(await CallAsync(recipes.Scale.StartRecipe, scale.NodeId, bread.NodeId));
 
             Assert.That(completed, Is.SameAs(bread));
             Assert.That(recipes.State, Is.EqualTo(RecipeRunState.Idle));
@@ -837,11 +889,26 @@ namespace Opc.Ua.Scales.Tests
 
             NodeId recipeId = NodeId.Null;
             AddRecipeMethodState addRecipe = management.AddRecipe!;
-            AssertGood(addRecipe.OnCall!(Ctx, addRecipe, management.NodeId, "R1", new LocalizedText("Bread"), ref recipeId));
+            AssertGood(Assign(await addRecipe.OnCall!(
+                new NodeCallbackContext(Ctx),
+                addRecipe,
+                management.NodeId,
+                "R1",
+                new LocalizedText("Bread")), r => (r.ServiceResult, r.RecipeNodeId), ref recipeId));
             NodeId dup = NodeId.Null;
-            AssertStatus(addRecipe.OnCall(Ctx, addRecipe, management.NodeId, "R1", new LocalizedText("again"), ref dup), StatusCodes.BadNodeIdExists);
+            AssertStatus(Assign(await addRecipe.OnCall!(
+                new NodeCallbackContext(Ctx),
+                addRecipe,
+                management.NodeId,
+                "R1",
+                new LocalizedText("again")), r => (r.ServiceResult, r.RecipeNodeId), ref dup), StatusCodes.BadNodeIdExists);
             AssertStatus(
-                addRecipe.OnCall(Ctx, addRecipe, management.NodeId, string.Empty, new LocalizedText("x"), ref dup),
+                Assign(await addRecipe.OnCall!(
+                    new NodeCallbackContext(Ctx),
+                    addRecipe,
+                    management.NodeId,
+                    string.Empty,
+                    new LocalizedText("x")), r => (r.ServiceResult, r.RecipeNodeId), ref dup),
                 StatusCodes.BadInvalidArgument);
             RecipeState recipe = recipes.Recipes["R1"];
             Assert.That(recipe.NodeId, Is.EqualTo(recipeId));
@@ -853,47 +920,86 @@ namespace Opc.Ua.Scales.Tests
             NodeId flour = NodeId.Null;
             NodeId water = NodeId.Null;
             NodeId mix = NodeId.Null;
-            AssertGood(addElement.OnCall!(Ctx, addElement, recipe.NodeId, weighing, "Flour", new[] { recipe.NodeId }.ToArrayOf(), ref flour));
-            AssertGood(addElement.OnCall(Ctx, addElement, recipe.NodeId, weighing, "Water", new[] { recipe.NodeId }.ToArrayOf(), ref water));
-            AssertGood(addElement.OnCall(Ctx, addElement, recipe.NodeId, timer, "Mix", new[] { flour, water }.ToArrayOf(), ref mix));
+            AssertGood(Assign(await addElement.OnCall!(
+                new NodeCallbackContext(Ctx),
+                addElement,
+                recipe.NodeId,
+                weighing,
+                "Flour",
+                new[] { recipe.NodeId }.ToArrayOf()), r => (r.ServiceResult, r.ElementNodeId), ref flour));
+            AssertGood(Assign(await addElement.OnCall!(
+                new NodeCallbackContext(Ctx),
+                addElement,
+                recipe.NodeId,
+                weighing,
+                "Water",
+                new[] { recipe.NodeId }.ToArrayOf()), r => (r.ServiceResult, r.ElementNodeId), ref water));
+            AssertGood(Assign(await addElement.OnCall!(
+                new NodeCallbackContext(Ctx),
+                addElement,
+                recipe.NodeId,
+                timer,
+                "Mix",
+                new[] { flour, water }.ToArrayOf()), r => (r.ServiceResult, r.ElementNodeId), ref mix));
             NodeId bad = NodeId.Null;
             AssertStatus(
-                addElement.OnCall(Ctx, addElement, recipe.NodeId, timer, "Mix", new[] { flour }.ToArrayOf(), ref bad),
+                Assign(await addElement.OnCall!(
+                    new NodeCallbackContext(Ctx),
+                    addElement,
+                    recipe.NodeId,
+                    timer,
+                    "Mix",
+                    new[] { flour }.ToArrayOf()), r => (r.ServiceResult, r.ElementNodeId), ref bad),
                 StatusCodes.BadBrowseNameDuplicated);
-            AssertStatus(addElement.OnCall(Ctx, addElement, recipe.NodeId, timer, "X", default, ref bad), StatusCodes.BadInvalidArgument);
+            AssertStatus(Assign(await addElement.OnCall!(
+                new NodeCallbackContext(Ctx),
+                addElement,
+                recipe.NodeId,
+                timer,
+                "X",
+                default), r => (r.ServiceResult, r.ElementNodeId), ref bad), StatusCodes.BadInvalidArgument);
             AssertStatus(
-                addElement.OnCall(Ctx, addElement, recipe.NodeId, timer, "X", new[] { new NodeId(999u, ns) }.ToArrayOf(), ref bad),
+                Assign(await addElement.OnCall!(
+                    new NodeCallbackContext(Ctx),
+                    addElement,
+                    recipe.NodeId,
+                    timer,
+                    "X",
+                    new[] { new NodeId(999u, ns) }.ToArrayOf()), r => (r.ServiceResult, r.ElementNodeId), ref bad),
                 StatusCodes.BadNodeIdUnknown);
             AssertStatus(
-                addElement.OnCall(
-                    Ctx,
+                Assign(await addElement.OnCall!(
+                    new NodeCallbackContext(Ctx),
                     addElement,
                     recipe.NodeId,
                     new NodeId(ObjectTypes.RecipeElementType, ns),
                     "X",
-                    new[] { recipe.NodeId }.ToArrayOf(),
-                    ref bad),
+                    new[] { recipe.NodeId }.ToArrayOf()), r => (r.ServiceResult, r.ElementNodeId), ref bad),
                 StatusCodes.BadTypeMismatch);
             AssertStatus(
-                addElement.OnCall(Ctx, addElement, recipe.NodeId, timer, string.Empty, new[] { recipe.NodeId }.ToArrayOf(), ref bad),
+                Assign(await addElement.OnCall!(
+                    new NodeCallbackContext(Ctx),
+                    addElement,
+                    recipe.NodeId,
+                    timer,
+                    string.Empty,
+                    new[] { recipe.NodeId }.ToArrayOf()), r => (r.ServiceResult, r.ElementNodeId), ref bad),
                 StatusCodes.BadInvalidArgument);
             RecipeElementState extra = recipes.AddRecipeElement(recipe, new NodeId(ObjectTypes.UserInstructionType, ns), "Note", recipe.NodeId);
             RecipeElementState activation = recipes.AddRecipeElement(recipe, new NodeId(ObjectTypes.ActivationType, ns), "Heat", extra.NodeId);
             recipes.AddRecipeElement(recipe, new NodeId(ObjectTypes.AnalogConditionSleepType, ns), "Wait", activation.NodeId);
             recipes.AddRecipeElement(recipe, new NodeId(ObjectTypes.EdgeTriggeredSleepType, ns), "Edge", activation.NodeId);
-            RemoveRecipeElementMethodStateResult removedExtra = await recipe.RemoveRecipeElement!.OnCallAsync!(
-                Ctx,
+            RemoveRecipeElementMethodStateResult removedExtra = await recipe.RemoveRecipeElement!.OnCall!(
+                new NodeCallbackContext(Ctx),
                 recipe.RemoveRecipeElement,
                 recipe.NodeId,
-                extra.NodeId,
-                default);
+                extra.NodeId);
             AssertGood(removedExtra.ServiceResult);
-            RemoveRecipeElementMethodStateResult unknownElement = await recipe.RemoveRecipeElement.OnCallAsync(
-                Ctx,
+            RemoveRecipeElementMethodStateResult unknownElement = await recipe.RemoveRecipeElement.OnCall(
+                new NodeCallbackContext(Ctx),
                 recipe.RemoveRecipeElement,
                 recipe.NodeId,
-                new NodeId(777u, ns),
-                default);
+                new NodeId(777u, ns));
             AssertStatus(unknownElement.ServiceResult, StatusCodes.BadNodeIdUnknown);
 
             var started = new List<string>();
@@ -901,17 +1007,17 @@ namespace Opc.Ua.Scales.Tests
             recipes.ElementStarted += (_, e) => started.Add(e.Element.BrowseName.Name!);
             recipes.RecipeCompleted += (_, r) => completed = r;
 
-            AssertGood(Call(recipes.Scale.StartRecipe, scale.NodeId, recipeId));
+            AssertGood(await CallAsync(recipes.Scale.StartRecipe, scale.NodeId, recipeId));
             Assert.That(recipes.State, Is.EqualTo(RecipeRunState.Running));
             string[] allElements = ["Flour", "Water", "Heat"];
             string[] firstElements = ["Flour", "Water"];
             Assert.That(started, Is.EquivalentTo(allElements).Or.EquivalentTo(firstElements));
-            AssertStatus(Call(recipes.Scale.StartRecipe, scale.NodeId, recipeId), StatusCodes.BadInvalidState);
-            AssertStatus(Call(recipes.Scale.ContinueRecipe, scale.NodeId, recipeId), StatusCodes.BadInvalidState);
-            AssertGood(Call(recipes.Scale.StopRecipe, scale.NodeId, recipeId));
+            AssertStatus(await CallAsync(recipes.Scale.StartRecipe, scale.NodeId, recipeId), StatusCodes.BadInvalidState);
+            AssertStatus(await CallAsync(recipes.Scale.ContinueRecipe, scale.NodeId, recipeId), StatusCodes.BadInvalidState);
+            AssertGood(await CallAsync(recipes.Scale.StopRecipe, scale.NodeId, recipeId));
             Assert.That(recipes.State, Is.EqualTo(RecipeRunState.Paused));
-            AssertStatus(Call(recipes.Scale.SkipCurrentRecipeElement, scale.NodeId, recipeId), StatusCodes.BadInvalidState);
-            AssertGood(Call(recipes.Scale.ContinueRecipe, scale.NodeId, recipeId));
+            AssertStatus(await CallAsync(recipes.Scale.SkipCurrentRecipeElement, scale.NodeId, recipeId), StatusCodes.BadInvalidState);
+            AssertGood(await CallAsync(recipes.Scale.ContinueRecipe, scale.NodeId, recipeId));
 
             RecipeElementState flourElement = recipes.CurrentElements.ToArray()!
                 .First(e => e.BrowseName.Name == "Flour");
@@ -920,20 +1026,19 @@ namespace Opc.Ua.Scales.Tests
             Assert.That(recipes.CompleteElement(flourElement).StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
             while (recipes.State == RecipeRunState.Running)
             {
-                AssertGood(Call(recipes.Scale.SkipCurrentRecipeElement, scale.NodeId, recipeId));
+                AssertGood(await CallAsync(recipes.Scale.SkipCurrentRecipeElement, scale.NodeId, recipeId));
             }
             Assert.That(started, Does.Contain("Mix"));
             Assert.That(completed, Is.SameAs(recipe));
             var product = (RecipeProductState)scale.ProductionPreset!.ActiveProduct!;
             Assert.That(product.Report!.Value.Count, Is.GreaterThan(3));
 
-            AssertGood(Call(recipes.Scale.StartRecipe, scale.NodeId, recipeId));
-            RemoveRecipeMethodStateResult busy = await management.RemoveRecipe!.OnCallAsync!(
-                Ctx,
+            AssertGood(await CallAsync(recipes.Scale.StartRecipe, scale.NodeId, recipeId));
+            RemoveRecipeMethodStateResult busy = await management.RemoveRecipe!.OnCall!(
+                new NodeCallbackContext(Ctx),
                 management.RemoveRecipe,
                 management.NodeId,
-                "R1",
-                default);
+                "R1");
             AssertStatus(busy.ServiceResult, StatusCodes.BadInvalidState);
             Assert.That(
                 () => recipes.AddRecipeElement(recipe, timer, "Late", recipe.NodeId),
@@ -974,19 +1079,17 @@ namespace Opc.Ua.Scales.Tests
             Assert.That(
                 () => recipes.AddRecipeElement(recipe, new NodeId(ObjectTypes.TimerType, ns), "T3", recipe.NodeId),
                 Throws.InstanceOf<ServiceResultException>());
-            RemoveRecipeMethodStateResult missing = await recipes.Scale.Recipes!.RemoveRecipe!.OnCallAsync!(
-                Ctx,
+            RemoveRecipeMethodStateResult missing = await recipes.Scale.Recipes!.RemoveRecipe!.OnCall!(
+                new NodeCallbackContext(Ctx),
                 recipes.Scale.Recipes.RemoveRecipe,
                 recipes.Scale.Recipes.NodeId,
-                "missing",
-                default);
+                "missing");
             AssertStatus(missing.ServiceResult, StatusCodes.BadNotFound);
-            RemoveRecipeMethodStateResult removed = await recipes.Scale.Recipes.RemoveRecipe.OnCallAsync(
-                Ctx,
+            RemoveRecipeMethodStateResult removed = await recipes.Scale.Recipes.RemoveRecipe.OnCall(
+                new NodeCallbackContext(Ctx),
                 recipes.Scale.Recipes.RemoveRecipe,
                 recipes.Scale.Recipes.NodeId,
-                "Empty",
-                default);
+                "Empty");
             AssertGood(removed.ServiceResult);
             Assert.That(recipes.Recipes.ContainsKey("Empty"), Is.False);
         }
@@ -1007,17 +1110,30 @@ namespace Opc.Ua.Scales.Tests
             FileState file = recipe.RecipeFile!;
             Assert.That(file.Writable!.Value, Is.True);
 
-            uint Open(byte mode)
+            async Task<uint> OpenAsync(byte mode)
             {
                 uint handle = 0;
-                AssertGood(file.Open!.OnCall!(Ctx, file.Open, file.NodeId, mode, ref handle));
+                AssertGood(Assign(await file.Open!.OnCall!(
+                    new NodeCallbackContext(Ctx),
+                    file.Open,
+                    file.NodeId,
+                    mode), r => (r.ServiceResult, r.FileHandle), ref handle));
                 return handle;
             }
 
             byte[] payload = [1, 2, 3, 4, 5];
-            uint writeHandle = Open(6);
-            AssertGood(file.Write!.OnCall!(Ctx, file.Write, file.NodeId, writeHandle, ByteString.From(payload)));
-            AssertStatus(file.Close!.OnCall!(Ctx, file.Close, file.NodeId, writeHandle), StatusCodes.BadNotSupported);
+            uint writeHandle = await OpenAsync(6);
+            AssertGood((await file.Write!.OnCall!(
+                new NodeCallbackContext(Ctx),
+                file.Write,
+                file.NodeId,
+                writeHandle,
+                ByteString.From(payload))).ServiceResult);
+            AssertStatus((await file.Close!.OnCall!(
+                new NodeCallbackContext(Ctx),
+                file.Close,
+                file.NodeId,
+                writeHandle)).ServiceResult, StatusCodes.BadNotSupported);
             Assert.That(recipes.ReadRecipeFile(recipe), Has.Length.Zero, "a rejected upload keeps the old content");
 
             ByteString parsed = default;
@@ -1027,21 +1143,42 @@ namespace Opc.Ua.Scales.Tests
                 parsed = bytes;
                 // A handle opened while the upload is being applied would be
                 // dropped by the replacement, so the binder refuses it.
-                uint during = 0;
-                openDuringUpload = file.Open!.OnCall!(Ctx, file.Open, file.NodeId, 1, ref during).StatusCode;
+                // The Open handler completes synchronously.
+                ValueTask<OpenMethodStateResult> during = file.Open!.OnCall!(
+                    new NodeCallbackContext(Ctx), file.Open, file.NodeId, 1);
+                Assert.That(during.IsCompleted, Is.True);
+                openDuringUpload = during.Result.ServiceResult.StatusCode;
                 return ServiceResult.Good;
             };
-            writeHandle = Open(6);
+            writeHandle = await OpenAsync(6);
             uint second = 0;
-            AssertStatus(file.Open!.OnCall!(Ctx, file.Open, file.NodeId, 6, ref second), StatusCodes.BadInvalidState);
-            AssertGood(file.Write.OnCall(Ctx, file.Write, file.NodeId, writeHandle, ByteString.From(payload)));
-            AssertGood(file.Write.OnCall(Ctx, file.Write, file.NodeId, writeHandle, ByteString.Empty));
+            AssertStatus(Assign(await file.Open!.OnCall!(
+                new NodeCallbackContext(Ctx),
+                file.Open,
+                file.NodeId,
+                6), r => (r.ServiceResult, r.FileHandle), ref second), StatusCodes.BadInvalidState);
+            AssertGood((await file.Write.OnCall!(
+                new NodeCallbackContext(Ctx),
+                file.Write,
+                file.NodeId,
+                writeHandle,
+                ByteString.From(payload))).ServiceResult);
+            AssertGood((await file.Write.OnCall!(new NodeCallbackContext(Ctx), file.Write, file.NodeId, writeHandle, ByteString.Empty)).ServiceResult);
             ulong position = 0;
-            AssertGood(file.GetPosition!.OnCall!(Ctx, file.GetPosition, file.NodeId, writeHandle, ref position));
+            AssertGood(Assign(await file.GetPosition!.OnCall!(
+                new NodeCallbackContext(Ctx),
+                file.GetPosition,
+                file.NodeId,
+                writeHandle), r => (r.ServiceResult, r.Position), ref position));
             Assert.That(position, Is.EqualTo(5UL));
             ByteString ignored = ByteString.Empty;
-            AssertStatus(file.Read!.OnCall!(Ctx, file.Read, file.NodeId, writeHandle, 10, ref ignored), StatusCodes.BadInvalidState);
-            AssertGood(file.Close.OnCall(Ctx, file.Close, file.NodeId, writeHandle));
+            AssertStatus(Assign(await file.Read!.OnCall!(
+                new NodeCallbackContext(Ctx),
+                file.Read,
+                file.NodeId,
+                writeHandle,
+                10), r => (r.ServiceResult, r.Data), ref ignored), StatusCodes.BadInvalidState);
+            AssertGood((await file.Close.OnCall!(new NodeCallbackContext(Ctx), file.Close, file.NodeId, writeHandle)).ServiceResult);
             Assert.That(parsed.ToArray(), Is.EqualTo(payload));
             Assert.That(openDuringUpload, Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
             Assert.That(recipes.ReadRecipeFile(recipe).ToArray(), Is.EqualTo(payload));
@@ -1055,19 +1192,47 @@ namespace Opc.Ua.Scales.Tests
                 Throws.InstanceOf<ServiceResultException>(),
                 "a recipe uploaded as a file is not edited element by element");
 
-            uint readHandle = Open(1);
-            AssertGood(file.SetPosition!.OnCall!(Ctx, file.SetPosition, file.NodeId, readHandle, 2));
-            AssertStatus(file.SetPosition.OnCall(Ctx, file.SetPosition, file.NodeId, readHandle, 99), StatusCodes.BadInvalidArgument);
+            uint readHandle = await OpenAsync(1);
+            AssertGood((await file.SetPosition!.OnCall!(new NodeCallbackContext(Ctx), file.SetPosition, file.NodeId, readHandle, 2)).ServiceResult);
+            AssertStatus((await file.SetPosition.OnCall!(
+                new NodeCallbackContext(Ctx),
+                file.SetPosition,
+                file.NodeId,
+                readHandle,
+                99)).ServiceResult, StatusCodes.BadInvalidArgument);
             ByteString data = ByteString.Empty;
-            AssertGood(file.Read.OnCall(Ctx, file.Read, file.NodeId, readHandle, 10, ref data));
+            AssertGood(Assign(await file.Read.OnCall!(
+                new NodeCallbackContext(Ctx),
+                file.Read,
+                file.NodeId,
+                readHandle,
+                10), r => (r.ServiceResult, r.Data), ref data));
             Assert.That(data.Span.ToArray(), Is.EqualTo(new byte[] { 3, 4, 5 }));
-            AssertGood(file.Read.OnCall(Ctx, file.Read, file.NodeId, readHandle, 10, ref data));
+            AssertGood(Assign(await file.Read.OnCall!(
+                new NodeCallbackContext(Ctx),
+                file.Read,
+                file.NodeId,
+                readHandle,
+                10), r => (r.ServiceResult, r.Data), ref data));
             Assert.That(data.Span.Length, Is.Zero);
-            AssertStatus(file.Write.OnCall(Ctx, file.Write, file.NodeId, readHandle, ByteString.From(payload)), StatusCodes.BadInvalidState);
-            AssertGood(file.Close.OnCall(Ctx, file.Close, file.NodeId, readHandle));
-            AssertStatus(file.Close.OnCall(Ctx, file.Close, file.NodeId, readHandle), StatusCodes.BadInvalidArgument);
+            AssertStatus((await file.Write.OnCall!(
+                new NodeCallbackContext(Ctx),
+                file.Write,
+                file.NodeId,
+                readHandle,
+                ByteString.From(payload))).ServiceResult, StatusCodes.BadInvalidState);
+            AssertGood((await file.Close.OnCall!(new NodeCallbackContext(Ctx), file.Close, file.NodeId, readHandle)).ServiceResult);
+            AssertStatus((await file.Close.OnCall!(
+                new NodeCallbackContext(Ctx),
+                file.Close,
+                file.NodeId,
+                readHandle)).ServiceResult, StatusCodes.BadInvalidArgument);
             uint bad = 0;
-            AssertStatus(file.Open!.OnCall!(Ctx, file.Open, file.NodeId, 2, ref bad), StatusCodes.BadNotSupported);
+            AssertStatus(Assign(await file.Open!.OnCall!(
+                new NodeCallbackContext(Ctx),
+                file.Open,
+                file.NodeId,
+                2), r => (r.ServiceResult, r.FileHandle), ref bad), StatusCodes.BadNotSupported);
 
             // The recipe report is served as the product's read-only ReportFile.
             RecipeState runnable = recipes.AddRecipe("R2", new LocalizedText("Rolls"));
@@ -1077,10 +1242,23 @@ namespace Opc.Ua.Scales.Tests
             FileState report = product.ReportFile!;
             Assert.That(report.Writable!.Value, Is.False);
             uint reportHandle = 0;
-            AssertStatus(report.Open!.OnCall!(Ctx, report.Open, report.NodeId, 6, ref reportHandle), StatusCodes.BadNotWritable);
-            AssertGood(report.Open.OnCall(Ctx, report.Open, report.NodeId, 1, ref reportHandle));
+            AssertStatus(Assign(await report.Open!.OnCall!(
+                new NodeCallbackContext(Ctx),
+                report.Open,
+                report.NodeId,
+                6), r => (r.ServiceResult, r.FileHandle), ref reportHandle), StatusCodes.BadNotWritable);
+            AssertGood(Assign(await report.Open.OnCall!(
+                new NodeCallbackContext(Ctx),
+                report.Open,
+                report.NodeId,
+                1), r => (r.ServiceResult, r.FileHandle), ref reportHandle));
             ByteString text = ByteString.Empty;
-            AssertGood(report.Read!.OnCall!(Ctx, report.Read, report.NodeId, reportHandle, 4096, ref text));
+            AssertGood(Assign(await report.Read!.OnCall!(
+                new NodeCallbackContext(Ctx),
+                report.Read,
+                report.NodeId,
+                reportHandle,
+                4096), r => (r.ServiceResult, r.Data), ref text));
             Assert.That(System.Text.Encoding.UTF8.GetString(text.Span.ToArray()), Does.Contain("Rolls").Or.Contain("started"));
 
             Assert.That(
@@ -1112,13 +1290,13 @@ namespace Opc.Ua.Scales.Tests
 
             system.ProductionOutput!.Record(1);
             system.Scales[0].ProductionOutput!.Record(2);
-            AssertGood(Call(system.System.ResetGlobalStatistics, system.NodeId));
+            AssertGood(await CallAsync(system.System.ResetGlobalStatistics, system.NodeId));
             Assert.That(system.System.ProductionOutput!.TotalPackages!.ItemCount!.WrappedValue.TryGetValue(out ulong count), Is.True);
             Assert.That(count, Is.Zero);
             Assert.That(system.System.ProductionOutput.ResetCondition!.Value, Is.EqualTo("ResetGlobalStatistics"));
 
             system.CommandInterceptor = _ => ServiceResult.Create(StatusCodes.BadUserAccessDenied, "no");
-            AssertStatus(Call(system.System.ResetGlobalStatistics, system.NodeId), StatusCodes.BadUserAccessDenied);
+            AssertStatus(await CallAsync(system.System.ResetGlobalStatistics, system.NodeId), StatusCodes.BadUserAccessDenied);
             system.SetProcessState("Stop", new LocalizedText("Stopped"));
             Assert.That(system.System.ProcessStateId!.Value, Is.EqualTo("Stop"));
             system.Notifications.RaiseEvent(ScaleNotificationId.GeneralSystemFault, new LocalizedText("x"));

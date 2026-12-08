@@ -22,7 +22,7 @@ namespace Opc.Ua.Server.NodeManager
         /// <see cref="EnableModelChangeTracking"/> does not re-enter and
         /// double-fire a model-change event for framework-driven bumps.
         /// </summary>
-        // Ambient (keep): re-entrancy guard across the public NodeState.OnWriteValue callback.
+        // Ambient (keep): re-entrancy guard across the NodeVersion write callback.
         private static readonly AsyncLocal<NodeManagerAmbientScope<bool>?> s_isFrameworkBump = new();
 
         /// <summary>
@@ -171,28 +171,23 @@ namespace Opc.Ua.Server.NodeManager
             if (raiseBaseModelChangeEvent != null)
             {
                 NodeState owner = node;
-                nodeVersion.OnWriteValue = (
-                    ctx,
-                    target,
-                    indexRange,
-                    dataEncoding,
-                    ref value,
-                    ref statusCode,
-                    ref timestamp) =>
-                {
-                    if (target is PropertyState<string> property &&
-                        value.TryGetValue(out string? newValue))
+                nodeVersion.ValueSource = VariableValueSource.Callback(
+                    null,
+                    (NodeCallbackContext ctx, BaseVariableState target, ref Variant value) =>
                     {
-                        property.Value = newValue;
-                    }
+                        if (target is PropertyState<string> property &&
+                            value.TryGetValue(out string? newValue))
+                        {
+                            property.Value = newValue;
+                        }
 
-                    if (!IsInsideFrameworkNodeVersionBump)
-                    {
-                        raiseBaseModelChangeEvent(ctx, owner);
-                    }
+                        if (!IsInsideFrameworkNodeVersionBump)
+                        {
+                            raiseBaseModelChangeEvent(ctx.SystemContext, owner);
+                        }
 
-                    return ServiceResult.Good;
-                };
+                        return ServiceResult.Good;
+                    });
             }
 
             return nodeVersion;

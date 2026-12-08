@@ -1340,7 +1340,7 @@ namespace Opc.Ua.PackML
             if (m_execute.Start is StartMethodState start)
             {
                 start.OnCall = (context, method, objectId, parameters) =>
-                    ExecuteGuarded(PackMLCommand.Start, method, parameters);
+                    new ValueTask<StartMethodStateResult>(ExecuteGuarded(PackMLCommand.Start, method, parameters));
             }
         }
 
@@ -1350,8 +1350,8 @@ namespace Opc.Ua.PackML
             {
                 return;
             }
-            method.OnCallMethod2 = (context, calledMethod, objectId, inputs, outputs) =>
-                ExecuteGuarded(command, calledMethod, default);
+            method.OnCall = MethodCall.FromSync((context, call) =>
+                ExecuteGuarded(command, call.Method, default));
         }
 
         /// <summary>
@@ -1368,8 +1368,9 @@ namespace Opc.Ua.PackML
             {
                 return;
             }
-            method.OnCallMethod2 = (context, calledMethod, objectId, inputs, outputs) =>
+            method.OnCall = MethodCall.FromSync((context, call) =>
             {
+                MethodState calledMethod = call.Method;
                 // The guard runs outside the lock, as in ExecuteGuarded.
                 lock (m_lock)
                 {
@@ -1408,7 +1409,7 @@ namespace Opc.Ua.PackML
                 }
                 RaisePendingChanges();
                 return ServiceResult.Good;
-            };
+            });
         }
 
         private ServiceResult ResetNotAllowed()

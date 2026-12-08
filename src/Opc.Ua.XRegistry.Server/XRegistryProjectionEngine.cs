@@ -851,11 +851,12 @@ namespace Opc.Ua.XRegistry.Server
             node.EventNotifier = EventNotifiers.SubscribeToEvents;
 
             string groupId = group.GroupId;
-            node.CreateResource?.OnCallMethod2Async =
-                (c, m, o, i, ot, t) => OnCreateResourceAsync(groupId, c, i, ot, t);
-            node.GetOrCreateResource?.OnCallMethod2Async =
-                (c, m, o, i, ot, t) => OnGetOrCreateResourceAsync(groupId, c, i, ot, t);
-            node.Delete?.OnCallMethod2Async = (c, m, o, i, ot, t) => OnDeleteGroupAsync(groupId, c, i, t);
+            ((MethodState?)node.CreateResource)?.OnCall = ToMethodCallHandler(
+                (c, m, o, i, ot, t) => OnCreateResourceAsync(groupId, c, i, ot, t));
+            ((MethodState?)node.GetOrCreateResource)?.OnCall = ToMethodCallHandler(
+                (c, m, o, i, ot, t) => OnGetOrCreateResourceAsync(groupId, c, i, ot, t));
+            ((MethodState?)node.Delete)?.OnCall = (c, call) =>
+                OnDeleteGroupAsync(groupId, c.SystemContext, call.InputArguments, c.CancellationToken);
             WireLabelsContainer(
                 node.Labels,
                 (c, i, t) => OnAddGroupLabelAsync(groupId, c, i, t),
@@ -952,15 +953,15 @@ namespace Opc.Ua.XRegistry.Server
             string groupId = resource.GroupId;
             string resourceId = resource.ResourceId;
             string versionId = resource.VersionId;
-            node.Delete?.OnCallMethod2Async =
-                (c, m, o, i, ot, t) => OnDeleteResourceAsync(
+            ((MethodState?)node.Delete)?.OnCall =
+                (c, call) => OnDeleteResourceAsync(
                     node,
                     groupId,
                     resourceId,
                     versionId,
-                    c,
-                    i,
-                    t);
+                    c.SystemContext,
+                    call.InputArguments,
+                    c.CancellationToken);
             WireLabelsContainer(
                 node.Labels,
                 (c, i, t) => OnAddResourceLabelAsync(
@@ -1156,13 +1157,13 @@ namespace Opc.Ua.XRegistry.Server
             node.EventNotifier = EventNotifiers.SubscribeToEvents;
 
             // Delete on the logical Resource always uses Resource-delete semantics.
-            node.Delete?.OnCallMethod2Async =
-                (c, m, o, i, ot, t) => OnDeleteLogicalResourceAsync(
+            ((MethodState?)node.Delete)?.OnCall =
+                (c, call) => OnDeleteLogicalResourceAsync(
                     groupId,
                     resourceId,
-                    c,
-                    i,
-                    t);
+                    c.SystemContext,
+                    call.InputArguments,
+                    c.CancellationToken);
 
             WireLabelsContainer(
                 node.MetaLabels,
@@ -1246,69 +1247,18 @@ namespace Opc.Ua.XRegistry.Server
         {
             ResourceState node = logical.LogicalNode;
 
-            node.Open?.OnCall = new OpenMethodStateMethodCallHandler(
-                (
-                    context,
-                    method,
-                    objectId,
-                    mode,
-                    ref fileHandle) =>
-                {
-                    ResourceState? openedVersion = null;
-                    ServiceResult result;
-                    lock (m_fileHandlesGate)
-                    {
-                        if (IsSessionClosing(context))
-                        {
-                            return StatusCodes.BadSessionClosed;
-                        }
-                        string? defaultVersionId = node.VersionId?.Value;
-                        if (string.IsNullOrEmpty(defaultVersionId) ||
-                            !logical.Versions.TryGetValue(defaultVersionId, out ResourceEntry? vEntry) ||
-                            vEntry.File is not IXRegistryProjectedResourceFileHandleForwarder forwarder)
-                        {
-                            return StatusCodes.BadNotSupported;
-                        }
-                        uint underlyingHandle = 0;
-                        result = forwarder.ForwardOpen(
-                            context,
-                            method,
-                            objectId,
-                            mode,
-                            ref underlyingHandle);
-                        if (ServiceResult.IsGood(result))
-                        {
-                            // Publish the pin in the same critical section as Open, so Session
-                            // cleanup cannot pass between the underlying reservation and its pin.
-                            uint syntheticHandle = logical.AllocatePinnedHandle();
-                            logical.PinnedHandles[syntheticHandle] = new PinnedFileHandle(
-                                forwarder,
-                                vEntry.Node,
-                                underlyingHandle,
-                                SessionIdOf(context));
-                            fileHandle = syntheticHandle;
-                            openedVersion = vEntry.Node;
-                        }
-                    }
-                    if (openedVersion is not null && !IsSessionClosing(context))
-                    {
-                        MirrorFileTypeProperties(node, openedVersion);
-                        node.ClearChangeMasks(m_context.SystemContext, includeChildren: true);
-                    }
-                    return result;
-                });
+            node.Open?.OnCall = (context, method, objectId, mode) =>
+                OpenLogicalResourceAsync(logical, context.SystemContext, method, objectId, mode, context.CancellationToken);
 
-            node.Open?.OnCallAsync = (context, method, objectId, mode, ct) =>
-                OpenLogicalResourceAsync(logical, context, method, objectId, mode, ct);
-
-            node.Close?.OnCallAsync = new CloseMethodStateMethodAsyncCallHandler(
+            node.Close?.OnCall = new CloseMethodStateMethodCallHandler(
                 async (
-                    context,
+                    callContext,
                     method,
                     objectId,
-                    fileHandle,
-                    ct) =>
+                    fileHandle) =>
                 {
+                    ISystemContext context = callContext.SystemContext;
+                    CancellationToken ct = callContext.CancellationToken;
                     // Peek only: do not remove the pin until we know either (a) this
                     // is not the owning session, in which case the pin must survive
                     // for the rightful owner's later Close, or (b) the underlying
@@ -1380,15 +1330,16 @@ namespace Opc.Ua.XRegistry.Server
                     return new CloseMethodStateResult { ServiceResult = result };
                 });
 
-            node.Read?.OnCallAsync = new ReadMethodStateMethodAsyncCallHandler(
+            node.Read?.OnCall = new ReadMethodStateMethodCallHandler(
                 async (
-                    context,
+                    callContext,
                     method,
                     objectId,
                     fileHandle,
-                    length,
-                    ct) =>
+                    length) =>
                 {
+                    ISystemContext context = callContext.SystemContext;
+                    CancellationToken ct = callContext.CancellationToken;
                     if (!logical.PinnedHandles.TryGetValue(fileHandle, out PinnedFileHandle pinned))
                     {
                         return new ReadMethodStateResult
@@ -1419,16 +1370,16 @@ namespace Opc.Ua.XRegistry.Server
                 {
                     if (!logical.PinnedHandles.TryGetValue(fileHandle, out PinnedFileHandle pinned))
                     {
-                        return ServiceResult.Create(
+                        return new ValueTask<WriteMethodStateResult>(ServiceResult.Create(
                             StatusCodes.BadInvalidArgument,
-                            "Unknown file handle.");
+                            "Unknown file handle."));
                     }
-                    return pinned.Forwarder.ForwardWrite(
-                        context,
+                    return new ValueTask<WriteMethodStateResult>(pinned.Forwarder.ForwardWrite(
+                        context.SystemContext,
                         method,
                         objectId,
                         pinned.UnderlyingHandle,
-                        data);
+                        data));
                 });
 
             node.GetPosition?.OnCall = new GetPositionMethodStateMethodCallHandler(
@@ -1436,21 +1387,23 @@ namespace Opc.Ua.XRegistry.Server
                     context,
                     method,
                     objectId,
-                    fileHandle,
-                    ref position) =>
+                    fileHandle) =>
                 {
                     if (!logical.PinnedHandles.TryGetValue(fileHandle, out PinnedFileHandle pinned))
                     {
-                        return ServiceResult.Create(
+                        return new ValueTask<GetPositionMethodStateResult>(ServiceResult.Create(
                             StatusCodes.BadInvalidArgument,
-                            "Unknown file handle.");
+                            "Unknown file handle."));
                     }
-                    return pinned.Forwarder.ForwardGetPosition(
-                        context,
+                    ulong position = 0;
+                    ServiceResult result = pinned.Forwarder.ForwardGetPosition(
+                        context.SystemContext,
                         method,
                         objectId,
                         pinned.UnderlyingHandle,
                         ref position);
+                    return new ValueTask<GetPositionMethodStateResult>(
+                        new GetPositionMethodStateResult { ServiceResult = result, Position = position });
                 });
 
             node.SetPosition?.OnCall = new SetPositionMethodStateMethodCallHandler(
@@ -1463,17 +1416,73 @@ namespace Opc.Ua.XRegistry.Server
                 {
                     if (!logical.PinnedHandles.TryGetValue(fileHandle, out PinnedFileHandle pinned))
                     {
-                        return ServiceResult.Create(
+                        return new ValueTask<SetPositionMethodStateResult>(ServiceResult.Create(
                             StatusCodes.BadInvalidArgument,
-                            "Unknown file handle.");
+                            "Unknown file handle."));
                     }
-                    return pinned.Forwarder.ForwardSetPosition(
-                        context,
+                    return new ValueTask<SetPositionMethodStateResult>(pinned.Forwarder.ForwardSetPosition(
+                        context.SystemContext,
                         method,
                         objectId,
                         pinned.UnderlyingHandle,
-                        position);
+                        position));
                 });
+        }
+
+        /// <summary>
+        /// Opens the default Version through a synchronous forwarder and pins the handle.
+        /// </summary>
+        private ServiceResult OpenLogicalResource(
+            LogicalResourceEntry logical,
+            ISystemContext context,
+            MethodState method,
+            NodeId objectId,
+            byte mode,
+            ref uint fileHandle)
+        {
+            ResourceState node = logical.LogicalNode;
+            ResourceState? openedVersion = null;
+            ServiceResult result;
+            lock (m_fileHandlesGate)
+            {
+                if (IsSessionClosing(context))
+                {
+                    return StatusCodes.BadSessionClosed;
+                }
+                string? defaultVersionId = node.VersionId?.Value;
+                if (string.IsNullOrEmpty(defaultVersionId) ||
+                    !logical.Versions.TryGetValue(defaultVersionId, out ResourceEntry? vEntry) ||
+                    vEntry.File is not IXRegistryProjectedResourceFileHandleForwarder forwarder)
+                {
+                    return StatusCodes.BadNotSupported;
+                }
+                uint underlyingHandle = 0;
+                result = forwarder.ForwardOpen(
+                    context,
+                    method,
+                    objectId,
+                    mode,
+                    ref underlyingHandle);
+                if (ServiceResult.IsGood(result))
+                {
+                    // Publish the pin in the same critical section as Open, so Session
+                    // cleanup cannot pass between the underlying reservation and its pin.
+                    uint syntheticHandle = logical.AllocatePinnedHandle();
+                    logical.PinnedHandles[syntheticHandle] = new PinnedFileHandle(
+                        forwarder,
+                        vEntry.Node,
+                        underlyingHandle,
+                        SessionIdOf(context));
+                    fileHandle = syntheticHandle;
+                    openedVersion = vEntry.Node;
+                }
+            }
+            if (openedVersion is not null && !IsSessionClosing(context))
+            {
+                MirrorFileTypeProperties(node, openedVersion);
+                node.ClearChangeMasks(m_context.SystemContext, includeChildren: true);
+            }
+            return result;
         }
 
         private async ValueTask<OpenMethodStateResult> OpenLogicalResourceAsync(
@@ -1517,7 +1526,8 @@ namespace Opc.Ua.XRegistry.Server
             if (forwarder is null)
             {
                 uint legacyHandle = 0;
-                ServiceResult legacy = logical.LogicalNode.Open!.OnCall!(
+                ServiceResult legacy = OpenLogicalResource(
+                    logical,
                     context,
                     method,
                     objectId,
@@ -1707,14 +1717,14 @@ namespace Opc.Ua.XRegistry.Server
             node.EventNotifier = EventNotifiers.SubscribeToEvents;
 
             // Delete on a Version always uses Version-delete semantics.
-            node.Delete?.OnCallMethod2Async =
-                (c, m, o, i, ot, t) => OnDeleteVersionAsync(
+            ((MethodState?)node.Delete)?.OnCall =
+                (c, call) => OnDeleteVersionAsync(
                     groupId,
                     resourceId,
                     versionId,
-                    c,
-                    i,
-                    t);
+                    c.SystemContext,
+                    call.InputArguments,
+                    c.CancellationToken);
 
             WireLabelsContainer(
                 node.Labels,
@@ -2367,8 +2377,10 @@ namespace Opc.Ua.XRegistry.Server
             }
             labels.AddAddAttribute(m_context.SystemContext)
                 .AddRemoveAttribute(m_context.SystemContext);
-            labels.AddAttribute?.OnCallMethod2Async = (c, m, o, i, ot, t) => onAdd(c, i, t);
-            labels.RemoveAttribute?.OnCallMethod2Async = (c, m, o, i, ot, t) => onRemove(c, i, t);
+            ((MethodState?)labels.AddAttribute)?.OnCall = (c, call) =>
+                onAdd(c.SystemContext, call.InputArguments, c.CancellationToken);
+            ((MethodState?)labels.RemoveAttribute)?.OnCall = (c, call) =>
+                onRemove(c.SystemContext, call.InputArguments, c.CancellationToken);
         }
 
         private async ValueTask SyncLabelPropertiesAsync(
@@ -2722,7 +2734,7 @@ namespace Opc.Ua.XRegistry.Server
         private void WireMethod(
             BaseObjectState parent,
             string browseName,
-            GenericMethodCalledEventHandler2Async handler)
+            ListOutputMethodHandler handler)
         {
             ushort xRegistryNs = (ushort)m_context.NamespaceUris.GetIndex(XRegistryWellKnown.XRegistryNamespaceUri);
             MethodState? method =
@@ -2730,8 +2742,43 @@ namespace Opc.Ua.XRegistry.Server
                 ?? parent.FindChild(
                     m_context.SystemContext,
                     new QualifiedName(browseName, m_context.ModelNamespaceIndex)) as MethodState;
-            method?.OnCallMethod2Async = handler;
+            method?.OnCall = ToMethodCallHandler(handler);
         }
+
+        /// <summary>
+        /// Adapts a handler that fills an output list (pre-filled with the declared output
+        /// defaults) to <see cref="MethodState.OnCall"/>.
+        /// </summary>
+        private static MethodCallHandler ToMethodCallHandler(ListOutputMethodHandler handler)
+        {
+            return async (context, call) =>
+            {
+                var output = new List<Variant>(call.OutputArguments);
+                ServiceResult result = await handler(
+                    context.SystemContext,
+                    call.Method,
+                    call.ObjectId,
+                    call.InputArguments,
+                    output,
+                    context.CancellationToken).ConfigureAwait(false);
+                for (int ii = 0; ii < output.Count && ii < call.OutputArguments.Length; ii++)
+                {
+                    call.OutputArguments[ii] = output[ii];
+                }
+                return result;
+            };
+        }
+
+        /// <summary>
+        /// A method handler that writes its outputs to a list.
+        /// </summary>
+        private delegate ValueTask<ServiceResult> ListOutputMethodHandler(
+            ISystemContext context,
+            MethodState method,
+            NodeId objectId,
+            ArrayOf<Variant> inputArguments,
+            List<Variant> outputArguments,
+            CancellationToken cancellationToken);
 
         private static string? GetString(ArrayOf<Variant> input, int index)
         {

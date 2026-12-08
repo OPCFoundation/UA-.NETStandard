@@ -207,12 +207,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             AccessRestrictionType served = AccessRestrictionType.None;
             void AttachCallback()
             {
-                metadata.DefaultAccessRestrictions!.OnSimpleReadValue =
-                    (ISystemContext _, NodeState _, ref Variant value) =>
+                metadata.DefaultAccessRestrictions!.ValueSource =
+                    VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
                     {
                         value = new Variant((ushort)served);
                         return ServiceResult.Good;
-                    };
+                    });
             }
             if (!attachLater)
             {
@@ -426,11 +426,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ];
             harness.Node.Value = 99;
             int reads = 0;
-            harness.Node.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant _) =>
+            harness.Node.ValueSource = VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
             {
                 reads++;
                 return ServiceResult.Good;
-            };
+            });
 
             await harness.QueueImmediateAsync().ConfigureAwait(false);
 
@@ -536,8 +536,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var diagnostics = new Mock<IServerDiagnostics>();
             diagnostics.Setup(value => value.CreateSessionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(), It.IsAny<SessionDiagnosticsDataType>(),
-                    It.IsAny<NodeValueSimpleEventHandler>(), It.IsAny<SessionSecurityDiagnosticsDataType>(),
-                    It.IsAny<NodeValueSimpleEventHandler>(), It.IsAny<CancellationToken>()))
+                    It.IsAny<DiagnosticsUpdateHandler>(), It.IsAny<SessionSecurityDiagnosticsDataType>(),
+                    It.IsAny<DiagnosticsUpdateHandler>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<NodeId>(new NodeId("https-session", 1)));
             var serverNodeManager = new Mock<IServerNodeManager>();
             serverNodeManager.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);

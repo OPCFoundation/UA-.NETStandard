@@ -591,13 +591,11 @@ namespace Opc.Ua.Server.Tests
         {
             var outputArguments = new List<Variant>();
             MethodState applyChanges = m_configNode.ApplyChanges!;
-            return await applyChanges.OnCallMethod2Async!(
+            return await applyChanges.InvokeOnCallAsync(
                 CreateAdminContextForSession(sessionId),
-                applyChanges,
                 m_configNode.NodeId,
                 ArrayOf<Variant>.Empty,
-                outputArguments,
-                CancellationToken.None).ConfigureAwait(false);
+                outputArguments).ConfigureAwait(false);
         }
 
         private static IPushConfigurationTransactionCoordinator GetCoordinator(ServerConfigurationService manager)

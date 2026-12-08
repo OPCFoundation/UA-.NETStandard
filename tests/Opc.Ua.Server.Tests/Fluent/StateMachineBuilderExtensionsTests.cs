@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Fluent;
@@ -354,7 +355,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
-        public void WithCauseWiresMethodToDoCause()
+        public async Task WithCauseWiresMethodToDoCauseAsync()
         {
             (NodeManagerBuilder b, ProgramStateMachineState m, MethodState start) = CreateBuilder();
 
@@ -364,14 +365,12 @@ namespace Opc.Ua.Server.Tests.Fluent
                     start.NodeId,
                     Methods.ProgramStateMachineType_Start);
 
-            Assert.That(start.OnCallMethod2, Is.Not.Null);
+            Assert.That(start.OnCall, Is.Not.Null);
 
-            ServiceResult result = start.OnCallMethod2!(
+            ServiceResult result = await start.InvokeOnCallAsync(
                 CreateContext(),
-                start,
-                objectId: m.NodeId,
-                inputArguments: default,
-                outputArguments: []);
+                m.NodeId,
+                default).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result),
                 $"DoCause via wired method must succeed: {result}");
@@ -452,7 +451,15 @@ namespace Opc.Ua.Server.Tests.Fluent
         public void WithCauseRejectsAlreadyWiredMethod()
         {
             (NodeManagerBuilder b, _, MethodState start) = CreateBuilder();
-            start.OnCallMethod2 = (ctx, m, oid, inputs, outputs) => ServiceResult.Good;
+            start.OnCall = MethodCall.FromSync((callbackContext, call) =>
+                {
+                    ISystemContext ctx = callbackContext.SystemContext;
+                    MethodState m = call.Method;
+                    NodeId oid = call.ObjectId;
+                    ArrayOf<Variant> inputs = call.InputArguments;
+                    Variant[] outputs = call.OutputArguments;
+                    return ServiceResult.Good;
+                });
 
             IStateMachineBuilder<ProgramStateMachineState> sb = ResolveMachine(b)
                 .WithInitialState(Objects.ProgramStateMachineType_Ready);

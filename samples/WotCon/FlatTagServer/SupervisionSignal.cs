@@ -131,20 +131,20 @@ namespace FlatTagServer
             // Writing the tag is what trips the signal, so the write has to drive
             // the condition rather than only store a value; otherwise the two
             // views of one signal would disagree.
-            Tag.OnSimpleWriteValueAsync = (writeContext, _, value, _) =>
+            Tag.OnWrite((writeContext, _, request) =>
             {
-                if (!value.TryGetValue(out bool requested))
+                if (!request.Value.TryGetValue(out bool requested))
                 {
                     return new ValueTask<AttributeWriteResult>(
                         new AttributeWriteResult(StatusCodes.BadTypeMismatch));
                 }
                 if (requested != m_active)
                 {
-                    SetActive(writeContext, requested);
+                    SetActive(writeContext.SystemContext, requested);
                 }
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(ServiceResult.Good));
-            };
+            });
         }
 
         /// <summary>

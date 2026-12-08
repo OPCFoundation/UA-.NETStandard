@@ -68,8 +68,8 @@ namespace Opc.Ua.Di.Tests
             (NodeState _, PackageLoadingState loading, _) =
                 await CreateDeviceAsync("FtGenerate").ConfigureAwait(false);
 
-            (NodeId fileNodeId, uint fileHandle) = InvokeGenerateFileForWrite(
-                loading.FileTransfer!, Variant.Null);
+            (NodeId fileNodeId, uint fileHandle) = await InvokeGenerateFileForWriteAsync(
+                loading.FileTransfer!, Variant.Null).ConfigureAwait(false);
 
             Assert.That(fileNodeId.IsNull, Is.False);
             Assert.That(fileHandle, Is.GreaterThan(0u));
@@ -84,19 +84,19 @@ namespace Opc.Ua.Di.Tests
             (NodeState _, PackageLoadingState loading, _) =
                 await CreateDeviceAsync("FtEndToEnd").ConfigureAwait(false);
 
-            (NodeId fileNodeId, uint commitHandle) = InvokeGenerateFileForWrite(
-                loading.FileTransfer!, new Variant(packageId));
+            (NodeId fileNodeId, uint commitHandle) = await InvokeGenerateFileForWriteAsync(
+                loading.FileTransfer!, new Variant(packageId)).ConfigureAwait(false);
 
             NodeState fileObject = ResolveNode(fileNodeId);
-            uint openHandle = InvokeOpen(fileObject, mode: 6);
+            uint openHandle = await InvokeOpenAsync(fileObject, mode: 6).ConfigureAwait(false);
 
             // Write in two equal chunks to exercise the append path.
-            InvokeWrite(fileObject, openHandle, payload.AsSpan(0, 2048).ToArray());
-            InvokeWrite(fileObject, openHandle, payload.AsSpan(2048).ToArray());
+            await InvokeWriteAsync(fileObject, openHandle, payload.AsSpan(0, 2048).ToArray()).ConfigureAwait(false);
+            await InvokeWriteAsync(fileObject, openHandle, payload.AsSpan(2048).ToArray()).ConfigureAwait(false);
 
-            InvokeClose(fileObject, openHandle);
-            NodeId completion = InvokeCloseAndCommit(
-                loading.FileTransfer!, commitHandle);
+            await InvokeCloseAsync(fileObject, openHandle).ConfigureAwait(false);
+            NodeId completion = await InvokeCloseAndCommitAsync(
+                loading.FileTransfer!, commitHandle).ConfigureAwait(false);
 
             Assert.That(completion, Is.EqualTo(NodeId.Null),
                 "CompletionStateMachine is not implemented in v1.");
@@ -118,13 +118,13 @@ namespace Opc.Ua.Di.Tests
             (NodeState _, PackageLoadingState loading, _) =
                 await CreateDeviceAsync("FtCleanup").ConfigureAwait(false);
 
-            (NodeId fileNodeId, uint commitHandle) = InvokeGenerateFileForWrite(
-                loading.FileTransfer!, Variant.Null);
+            (NodeId fileNodeId, uint commitHandle) = await InvokeGenerateFileForWriteAsync(
+                loading.FileTransfer!, Variant.Null).ConfigureAwait(false);
 
             NodeState fileObject = ResolveNode(fileNodeId);
-            uint openHandle = InvokeOpen(fileObject, mode: 6);
-            InvokeClose(fileObject, openHandle);
-            InvokeCloseAndCommit(loading.FileTransfer!, commitHandle);
+            uint openHandle = await InvokeOpenAsync(fileObject, mode: 6).ConfigureAwait(false);
+            await InvokeCloseAsync(fileObject, openHandle).ConfigureAwait(false);
+            await InvokeCloseAndCommitAsync(loading.FileTransfer!, commitHandle).ConfigureAwait(false);
 
             // After commit, the transient FileState must be gone from
             // the manager's predefined-node table.
@@ -141,12 +141,12 @@ namespace Opc.Ua.Di.Tests
             // Cap is 8; allocate 8 and assert the 9th fails.
             for (int i = 0; i < 8; i++)
             {
-                InvokeGenerateFileForWrite(
-                    loading.FileTransfer!, Variant.Null);
+                await InvokeGenerateFileForWriteAsync(
+                    loading.FileTransfer!, Variant.Null).ConfigureAwait(false);
             }
 
-            ServiceResult result = TryInvokeGenerateFileForWrite(
-                loading.FileTransfer!, Variant.Null);
+            ServiceResult result = await TryInvokeGenerateFileForWriteAsync(
+                loading.FileTransfer!, Variant.Null).ConfigureAwait(false);
             Assert.That(result.StatusCode,
                 Is.EqualTo(StatusCodes.BadTooManyOperations));
         }
@@ -157,11 +157,11 @@ namespace Opc.Ua.Di.Tests
             (NodeState _, PackageLoadingState loading, _) =
                 await CreateDeviceAsync("FtBadMode").ConfigureAwait(false);
 
-            (NodeId fileNodeId, _) = InvokeGenerateFileForWrite(
-                loading.FileTransfer!, Variant.Null);
+            (NodeId fileNodeId, _) = await InvokeGenerateFileForWriteAsync(
+                loading.FileTransfer!, Variant.Null).ConfigureAwait(false);
             NodeState fileObject = ResolveNode(fileNodeId);
 
-            ServiceResult result = TryInvokeOpen(fileObject, mode: 1); // Read
+            ServiceResult result = await TryInvokeOpenAsync(fileObject, mode: 1).ConfigureAwait(false); // Read
             Assert.That(result.StatusCode,
                 Is.EqualTo(StatusCodes.BadNotSupported));
         }
@@ -172,8 +172,8 @@ namespace Opc.Ua.Di.Tests
             (NodeState _, PackageLoadingState loading, _) =
                 await CreateDeviceAsync("FtBadHandle").ConfigureAwait(false);
 
-            ServiceResult result = TryInvokeCloseAndCommit(
-                loading.FileTransfer!, fileHandle: 99u);
+            ServiceResult result = await TryInvokeCloseAndCommitAsync(
+                loading.FileTransfer!, fileHandle: 99u).ConfigureAwait(false);
             Assert.That(result.StatusCode,
                 Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
@@ -184,12 +184,12 @@ namespace Opc.Ua.Di.Tests
             (NodeState _, PackageLoadingState loading, _) =
                 await CreateDeviceAsync("FtReadOnly").ConfigureAwait(false);
 
-            (NodeId fileNodeId, _) = InvokeGenerateFileForWrite(
-                loading.FileTransfer!, Variant.Null);
+            (NodeId fileNodeId, _) = await InvokeGenerateFileForWriteAsync(
+                loading.FileTransfer!, Variant.Null).ConfigureAwait(false);
             NodeState fileObject = ResolveNode(fileNodeId);
-            uint openHandle = InvokeOpen(fileObject, mode: 6);
+            uint openHandle = await InvokeOpenAsync(fileObject, mode: 6).ConfigureAwait(false);
 
-            ServiceResult result = TryInvokeRead(fileObject, openHandle, length: 16);
+            ServiceResult result = await TryInvokeReadAsync(fileObject, openHandle, length: 16).ConfigureAwait(false);
             Assert.That(result.StatusCode,
                 Is.EqualTo(StatusCodes.BadNotSupported));
         }
@@ -221,128 +221,116 @@ namespace Opc.Ua.Di.Tests
         // method invocation helpers
         // ------------------------------------------------------------------
 
-        private (NodeId FileNodeId, uint Handle) InvokeGenerateFileForWrite(
+        private NodeCallbackContext CallContext => new(m_fixture.Manager.SystemContext);
+
+        private async Task<(NodeId FileNodeId, uint Handle)> InvokeGenerateFileForWriteAsync(
             TemporaryFileTransferState fileTransfer, Variant generateOptions)
         {
-            NodeId fileNodeId = NodeId.Null;
-            uint handle = 0;
-            ServiceResult result = fileTransfer.GenerateFileForWrite!.OnCall!(
-                m_fixture.Manager.SystemContext,
+            GenerateFileForWriteMethodStateResult result = await fileTransfer.GenerateFileForWrite!.OnCall!(
+                CallContext,
                 fileTransfer.GenerateFileForWrite,
                 fileTransfer.NodeId,
-                generateOptions,
-                ref fileNodeId,
-                ref handle);
-            Assert.That(result, Is.EqualTo(ServiceResult.Good),
-                $"GenerateFileForWrite returned {result}.");
-            return (fileNodeId, handle);
+                generateOptions).ConfigureAwait(false);
+            Assert.That(result.ServiceResult, Is.EqualTo(ServiceResult.Good),
+                $"GenerateFileForWrite returned {result.ServiceResult}.");
+            return (result.FileNodeId, result.FileHandle);
         }
 
-        private ServiceResult TryInvokeGenerateFileForWrite(
+        private async Task<ServiceResult> TryInvokeGenerateFileForWriteAsync(
             TemporaryFileTransferState fileTransfer, Variant generateOptions)
         {
-            NodeId fileNodeId = NodeId.Null;
-            uint handle = 0;
-            return fileTransfer.GenerateFileForWrite!.OnCall!(
-                m_fixture.Manager.SystemContext,
+            GenerateFileForWriteMethodStateResult result = await fileTransfer.GenerateFileForWrite!.OnCall!(
+                CallContext,
                 fileTransfer.GenerateFileForWrite,
                 fileTransfer.NodeId,
-                generateOptions,
-                ref fileNodeId,
-                ref handle);
+                generateOptions).ConfigureAwait(false);
+            return result.ServiceResult;
         }
 
-        private NodeId InvokeCloseAndCommit(
+        private async Task<NodeId> InvokeCloseAndCommitAsync(
             TemporaryFileTransferState fileTransfer, uint commitHandle)
         {
-            NodeId completion = NodeId.Null;
-            ServiceResult result = fileTransfer.CloseAndCommit!.OnCall!(
-                m_fixture.Manager.SystemContext,
+            CloseAndCommitMethodStateResult result = await fileTransfer.CloseAndCommit!.OnCall!(
+                CallContext,
                 fileTransfer.CloseAndCommit,
                 fileTransfer.NodeId,
-                commitHandle,
-                ref completion);
-            Assert.That(result, Is.EqualTo(ServiceResult.Good),
-                $"CloseAndCommit returned {result}.");
-            return completion;
+                commitHandle).ConfigureAwait(false);
+            Assert.That(result.ServiceResult, Is.EqualTo(ServiceResult.Good),
+                $"CloseAndCommit returned {result.ServiceResult}.");
+            return result.CompletionStateMachine;
         }
 
-        private ServiceResult TryInvokeCloseAndCommit(
+        private async Task<ServiceResult> TryInvokeCloseAndCommitAsync(
             TemporaryFileTransferState fileTransfer, uint fileHandle)
         {
-            NodeId completion = NodeId.Null;
-            return fileTransfer.CloseAndCommit!.OnCall!(
-                m_fixture.Manager.SystemContext,
+            CloseAndCommitMethodStateResult result = await fileTransfer.CloseAndCommit!.OnCall!(
+                CallContext,
                 fileTransfer.CloseAndCommit,
                 fileTransfer.NodeId,
-                fileHandle,
-                ref completion);
+                fileHandle).ConfigureAwait(false);
+            return result.ServiceResult;
         }
 
-        private uint InvokeOpen(NodeState fileObject, byte mode)
+        private async Task<uint> InvokeOpenAsync(NodeState fileObject, byte mode)
         {
             var file = (FileState)fileObject;
-            uint handle = 0;
-            ServiceResult result = file.Open!.OnCall!(
-                m_fixture.Manager.SystemContext,
+            OpenMethodStateResult result = await file.Open!.OnCall!(
+                CallContext,
                 file.Open,
                 file.NodeId,
-                mode,
-                ref handle);
-            Assert.That(result, Is.EqualTo(ServiceResult.Good),
-                $"Open returned {result}.");
-            return handle;
+                mode).ConfigureAwait(false);
+            Assert.That(result.ServiceResult, Is.EqualTo(ServiceResult.Good),
+                $"Open returned {result.ServiceResult}.");
+            return result.FileHandle;
         }
 
-        private ServiceResult TryInvokeOpen(NodeState fileObject, byte mode)
+        private async Task<ServiceResult> TryInvokeOpenAsync(NodeState fileObject, byte mode)
         {
             var file = (FileState)fileObject;
-            uint handle = 0;
-            return file.Open!.OnCall!(
-                m_fixture.Manager.SystemContext,
+            OpenMethodStateResult result = await file.Open!.OnCall!(
+                CallContext,
                 file.Open,
                 file.NodeId,
-                mode,
-                ref handle);
+                mode).ConfigureAwait(false);
+            return result.ServiceResult;
         }
 
-        private void InvokeWrite(NodeState fileObject, uint fileHandle, byte[] data)
+        private async Task InvokeWriteAsync(NodeState fileObject, uint fileHandle, byte[] data)
         {
             var file = (FileState)fileObject;
-            ServiceResult result = file.Write!.OnCall!(
-                m_fixture.Manager.SystemContext,
+            WriteMethodStateResult result = await file.Write!.OnCall!(
+                CallContext,
                 file.Write,
                 file.NodeId,
                 fileHandle,
-                ByteString.From(data));
-            Assert.That(result, Is.EqualTo(ServiceResult.Good),
-                $"Write returned {result}.");
+                ByteString.From(data)).ConfigureAwait(false);
+            Assert.That(result.ServiceResult, Is.EqualTo(ServiceResult.Good),
+                $"Write returned {result.ServiceResult}.");
         }
 
-        private ServiceResult TryInvokeRead(
+        private async Task<ServiceResult> TryInvokeReadAsync(
             NodeState fileObject, uint fileHandle, int length)
         {
             var file = (FileState)fileObject;
-            ByteString data = default;
-            return file.Read!.OnCall!(
-                m_fixture.Manager.SystemContext,
+            ReadMethodStateResult result = await file.Read!.OnCall!(
+                CallContext,
                 file.Read,
                 file.NodeId,
                 fileHandle,
-                length,
-                ref data);
+                length).ConfigureAwait(false);
+            return result.ServiceResult;
         }
 
-        private void InvokeClose(NodeState fileObject, uint fileHandle)
+        private async Task InvokeCloseAsync(NodeState fileObject, uint fileHandle)
         {
             var file = (FileState)fileObject;
-            ServiceResult result = file.Close!.OnCall!(
-                m_fixture.Manager.SystemContext,
+            CloseMethodStateResult result = await file.Close!.OnCall!(
+                CallContext,
                 file.Close,
                 file.NodeId,
-                fileHandle);
-            Assert.That(result, Is.EqualTo(ServiceResult.Good),
-                $"Close returned {result}.");
+                fileHandle).ConfigureAwait(false);
+            Assert.That(result.ServiceResult, Is.EqualTo(ServiceResult.Good),
+                $"Close returned {result.ServiceResult}.");
         }
 
         // ------------------------------------------------------------------

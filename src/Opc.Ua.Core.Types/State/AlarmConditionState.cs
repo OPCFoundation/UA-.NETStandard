@@ -49,19 +49,24 @@ namespace Opc.Ua
             {
                 if (shelvingState.UnshelveTime is { } unshelveTime)
                 {
-                    unshelveTime.OnSimpleReadValue = OnReadUnshelveTime;
+                    unshelveTime.ValueSource = VariableValueSource.Callback(
+                        (ValueReadHandler)((NodeCallbackContext c, BaseVariableState n, ref Variant v) =>
+                            OnReadUnshelveTime(c.SystemContext, n, ref v)),
+                        null);
                     unshelveTime.MinimumSamplingInterval = 1000;
                 }
 
-                shelvingState.OneShotShelve!.OnCallMethod = OnOneShotShelve; // OneShotShelve is created with ShelvingState
+                BindDefault(shelvingState.OneShotShelve, method => method.OnCall = BindMethod(OnOneShotShelve)); // OneShotShelve is created with ShelvingState
                 shelvingState.OneShotShelve!.OnReadExecutable = IsOneShotShelveExecutable;
                 shelvingState.OneShotShelve!.OnReadUserExecutable = IsOneShotShelveExecutable;
 
-                shelvingState.TimedShelve!.OnCall = OnTimedShelve; // TimedShelve is created with ShelvingState
+                BindDefault(shelvingState.TimedShelve, method => method.OnCall = (c, m, objectId, shelvingTime) =>
+                    new ValueTask<TimedShelveMethodStateResult>(
+                        OnTimedShelve(c.SystemContext, m, objectId, shelvingTime))); // TimedShelve is created with ShelvingState
                 shelvingState.TimedShelve!.OnReadExecutable = IsTimedShelveExecutable;
                 shelvingState.TimedShelve!.OnReadUserExecutable = IsTimedShelveExecutable;
 
-                shelvingState.Unshelve!.OnCallMethod = OnUnshelve; // Unshelve is created with ShelvingState
+                BindDefault(shelvingState.Unshelve, method => method.OnCall = BindMethod(OnUnshelve)); // Unshelve is created with ShelvingState
                 shelvingState.Unshelve!.OnReadExecutable = IsUnshelveExecutable;
                 shelvingState.Unshelve!.OnReadUserExecutable = IsUnshelveExecutable;
             }
@@ -748,9 +753,7 @@ namespace Opc.Ua
         /// </summary>
         protected virtual ServiceResult OnOneShotShelve(
             ISystemContext context,
-            MethodState method,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+            MethodState method)
         {
             ServiceResult? error = null;
 
@@ -945,9 +948,7 @@ namespace Opc.Ua
         /// </summary>
         protected virtual ServiceResult OnUnshelve(
             ISystemContext context,
-            MethodState method,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+            MethodState method)
         {
             ServiceResult? error = null;
 

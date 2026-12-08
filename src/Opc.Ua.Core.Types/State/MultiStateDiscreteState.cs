@@ -13,12 +13,10 @@ namespace Opc.Ua
     public partial class MultiStateDiscreteState
     {
         /// <inheritdoc/>
-        protected override ServiceResult WriteValueAttribute(
+        protected override AttributeWriteResult ValidateValueWrite(
             ISystemContext context,
             NumericRange indexRange,
-            Variant value,
-            StatusCode statusCode,
-            DateTimeUtc sourceTimestamp)
+            Variant value)
         {
             // Only scalar numeric writes are validated here. Everything else (type
             // mismatches, array writes, index ranges) is left to the base class.
@@ -31,7 +29,7 @@ namespace Opc.Ua
                 return StatusCodes.BadOutOfRange;
             }
 
-            return base.WriteValueAttribute(context, indexRange, value, statusCode, sourceTimestamp);
+            return base.ValidateValueWrite(context, indexRange, value);
         }
 
         /// <summary>

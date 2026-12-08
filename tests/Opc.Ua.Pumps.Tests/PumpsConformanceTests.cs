@@ -286,10 +286,10 @@ namespace Opc.Ua.Pumps.Tests
             Assert.That(Advertises(conformance.ServerProfiles, PumpBaseServerProfile), Is.False);
             location.AccessLevel = originalAccessLevel;
 
-            var originalWriteHandler = location.OnSimpleWriteValueAsync;
-            location.OnSimpleWriteValueAsync = null;
+            VariableValueSource originalSource = location.ValueSource;
+            location.ValueSource = VariableValueSource.Stored;
             Assert.That(Advertises(conformance.ServerProfiles, PumpBaseServerProfile), Is.False);
-            location.OnSimpleWriteValueAsync = originalWriteHandler;
+            location.ValueSource = originalSource;
 
             ArrayOf<RolePermissionType> originalRolePermissions = location.RolePermissions;
             location.RolePermissions = ReadOnlyIdentityPermissions;

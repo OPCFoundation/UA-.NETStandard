@@ -415,8 +415,8 @@ namespace Opc.Ua.Robotics.Server.Builders
             {
                 throw new ArgumentNullException(nameof(read));
             }
-            if (variable.OnReadValueAsync != null ||
-                variable.OnSimpleReadValueAsync != null)
+            var current = variable.ValueSource as CallbackValueSource;
+            if (current?.Read != null)
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadInvalidState,
@@ -426,38 +426,34 @@ namespace Opc.Ua.Robotics.Server.Builders
 
             variable.AccessLevel |= AccessLevels.CurrentRead;
             variable.UserAccessLevel |= AccessLevels.CurrentRead;
-            variable.OnReadValueAsync = async (
-                context,
-                _,
-                indexRange,
-                dataEncoding,
-                cancellationToken) =>
+            // A write bound before stays: the variable has one source for both.
+            variable.ValueSource = new CallbackValueSource(ReadAsync, current?.Write)
             {
-                DataValue dataValue = await read(cancellationToken).ConfigureAwait(false);
+                SupportsIndexRangeWrites = current?.SupportsIndexRangeWrites ?? false
+            };
+
+            async ValueTask<ValueReadResult> ReadAsync(
+                NodeCallbackContext context,
+                BaseVariableState _,
+                ValueReadRequest request)
+            {
+                DataValue dataValue = await read(context.CancellationToken).ConfigureAwait(false);
                 if (dataValue.IsNull)
                 {
-                    return new AttributeReadResult(
-                        StatusCodes.BadNoDataAvailable,
-                        Variant.Null,
-                        StatusCodes.BadNoDataAvailable,
-                        DateTimeUtc.MinValue);
+                    return ValueReadResult.FromError(StatusCodes.BadNoDataAvailable);
                 }
 
                 Variant value = dataValue.WrappedValue;
                 if (!StatusCode.IsBad(dataValue.StatusCode))
                 {
                     ServiceResult result = BaseVariableState.ApplyIndexRangeAndDataEncoding(
-                        context,
-                        indexRange,
-                        dataEncoding,
+                        context.SystemContext,
+                        request.IndexRange,
+                        request.DataEncoding,
                         ref value);
                     if (ServiceResult.IsBad(result))
                     {
-                        return new AttributeReadResult(
-                            result,
-                            Variant.Null,
-                            result.StatusCode,
-                            dataValue.SourceTimestamp);
+                        return ValueReadResult.FromError(result);
                     }
 
                     if (variable.CopyPolicy is
@@ -467,12 +463,11 @@ namespace Opc.Ua.Robotics.Server.Builders
                     }
                 }
 
-                return new AttributeReadResult(
-                    ServiceResult.Good,
-                    value,
-                    dataValue.StatusCode,
-                    dataValue.SourceTimestamp);
-            };
+                return new ValueReadResult(value, dataValue.StatusCode, dataValue.SourceTimestamp)
+                {
+                    IndexRangeApplied = true
+                };
+            }
         }
 
         public static void BindWrite(
@@ -483,8 +478,8 @@ namespace Opc.Ua.Robotics.Server.Builders
             {
                 throw new ArgumentNullException(nameof(write));
             }
-            if (variable.OnWriteValueAsync != null ||
-                variable.OnSimpleWriteValueAsync != null)
+            var current = variable.ValueSource as CallbackValueSource;
+            if (current?.Write != null)
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadInvalidState,
@@ -494,12 +489,13 @@ namespace Opc.Ua.Robotics.Server.Builders
 
             variable.AccessLevel |= AccessLevels.CurrentWrite;
             variable.UserAccessLevel |= AccessLevels.CurrentWrite;
-            variable.OnSimpleWriteValueAsync = async (_, _, value, cancellationToken) =>
+            // A read bound before stays: the variable has one source for both.
+            variable.ValueSource = new CallbackValueSource(current?.Read, async (context, _, request) =>
             {
-                ServiceResult result = await write(value, cancellationToken)
+                ServiceResult result = await write(request.Value, context.CancellationToken)
                     .ConfigureAwait(false);
                 return new AttributeWriteResult(result ?? ServiceResult.Good);
-            };
+            });
         }
 
         private static DateTimeUtc NormalizeTimestamp(DateTimeUtc timestamp)

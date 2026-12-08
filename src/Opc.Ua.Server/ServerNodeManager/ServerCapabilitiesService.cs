@@ -321,7 +321,7 @@ namespace Opc.Ua.Server
 
                 if (conformanceUnitsNode != null)
                 {
-                    conformanceUnitsNode.OnSimpleReadValue = ReadConformanceValue;
+                    conformanceUnitsNode.ValueSource = ServerDiagnosticsService.ReadThrough(ReadConformanceValue);
                 }
 
                 BaseVariableState? profileArrayNode = m_host.FindPredefinedNode<BaseVariableState>(
@@ -365,7 +365,7 @@ namespace Opc.Ua.Server
                 }
                 if (profileArrayNode is not null)
                 {
-                    profileArrayNode.OnSimpleReadValue = ReadConformanceValue;
+                    profileArrayNode.ValueSource = ServerDiagnosticsService.ReadThrough(ReadConformanceValue);
                     profileArrayNode.Value = Variant.From(MergeDeclaredProfiles(serverProfiles));
                     profileArrayNode.ClearChangeMasks(m_host.SystemContext, false);
                 }

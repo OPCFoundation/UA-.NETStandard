@@ -106,9 +106,9 @@ namespace Opc.Ua.GranulateDrying.Server
             parent.GetChildren(Context, children);
             foreach (BaseInstanceState child in children)
             {
-                if (child is BaseVariableState variable)
+                if (child is BaseVariableState { ValueSource: CallbackValueSource { Write: not null } source } variable)
                 {
-                    variable.OnSimpleWriteValueAsync = null;
+                    variable.ValueSource = new CallbackValueSource(source.Read);
                 }
             }
         }

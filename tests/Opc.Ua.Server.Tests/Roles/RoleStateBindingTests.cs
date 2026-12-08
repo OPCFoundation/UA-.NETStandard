@@ -313,19 +313,19 @@ namespace Opc.Ua.Server.Tests.Roles
         }
 
         [Test]
-        public void ApplicationsExcludeWrite_AnonymousCaller_ReturnsBadUserAccessDenied()
+        public async Task ApplicationsExcludeWrite_AnonymousCaller_ReturnsBadUserAccessDeniedAsync()
         {
             ISystemContext ctx = BuildContext(MessageSecurityMode.SignAndEncrypt, anonymous: true);
-            ServiceResult result = InvokeBoolWrite(ctx, m_roleState.ApplicationsExclude!, true);
+            ServiceResult result = await InvokeBoolWriteAsync(ctx, m_roleState.ApplicationsExclude!, true).ConfigureAwait(false);
             Assert.That(result.StatusCode,
                 Is.EqualTo(StatusCodes.BadUserAccessDenied));
         }
 
         [Test]
-        public void ApplicationsExcludeWrite_AdminCaller_UpdatesRoleManager()
+        public async Task ApplicationsExcludeWrite_AdminCaller_UpdatesRoleManagerAsync()
         {
             ISystemContext ctx = BuildAdminContext(MessageSecurityMode.SignAndEncrypt);
-            ServiceResult result = InvokeBoolWrite(ctx, m_roleState.ApplicationsExclude!, false);
+            ServiceResult result = await InvokeBoolWriteAsync(ctx, m_roleState.ApplicationsExclude!, false).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(result), Is.True);
 
             RoleEntry? entry = m_roleManager.GetRole(ObjectIds.WellKnownRole_Observer);
@@ -333,11 +333,11 @@ namespace Opc.Ua.Server.Tests.Roles
         }
 
         [Test]
-        public void ApplicationsExcludeWrite_NonBoolValue_ReturnsBadTypeMismatch()
+        public async Task ApplicationsExcludeWrite_NonBoolValue_ReturnsBadTypeMismatchAsync()
         {
             ISystemContext ctx = BuildAdminContext(MessageSecurityMode.SignAndEncrypt);
-            ServiceResult result = InvokeWrite(
-                ctx, m_roleState.ApplicationsExclude!, new Variant("not-a-bool"));
+            ServiceResult result = await InvokeWriteAsync(
+                ctx, m_roleState.ApplicationsExclude!, new Variant("not-a-bool")).ConfigureAwait(false);
             Assert.That(result.StatusCode,
                 Is.EqualTo(StatusCodes.BadTypeMismatch));
         }
@@ -722,17 +722,17 @@ namespace Opc.Ua.Server.Tests.Roles
 
             // The binding must wire each typed method's OnCallAsync so callers
             // can invoke the methods immediately after AddRole returns.
-            Assert.That(role.AddIdentity!.OnCallAsync, Is.Not.Null);
-            Assert.That(role.RemoveIdentity!.OnCallAsync, Is.Not.Null);
-            Assert.That(role.AddApplication!.OnCallAsync, Is.Not.Null);
-            Assert.That(role.RemoveApplication!.OnCallAsync, Is.Not.Null);
-            Assert.That(role.AddEndpoint!.OnCallAsync, Is.Not.Null);
-            Assert.That(role.RemoveEndpoint!.OnCallAsync, Is.Not.Null);
+            Assert.That(role.AddIdentity!.OnCall, Is.Not.Null);
+            Assert.That(role.RemoveIdentity!.OnCall, Is.Not.Null);
+            Assert.That(role.AddApplication!.OnCall, Is.Not.Null);
+            Assert.That(role.RemoveApplication!.OnCall, Is.Not.Null);
+            Assert.That(role.AddEndpoint!.OnCall, Is.Not.Null);
+            Assert.That(role.RemoveEndpoint!.OnCall, Is.Not.Null);
 
             // And the exclude-flag writers.
-            Assert.That(role.ApplicationsExclude!.OnWriteValue, Is.Not.Null);
-            Assert.That(role.EndpointsExclude!.OnWriteValue, Is.Not.Null);
-            Assert.That(role.CustomConfiguration!.OnWriteValue, Is.Not.Null);
+            Assert.That(role.ApplicationsExclude!.ValueSource, Is.InstanceOf<CallbackValueSource>());
+            Assert.That(role.EndpointsExclude!.ValueSource, Is.InstanceOf<CallbackValueSource>());
+            Assert.That(role.CustomConfiguration!.ValueSource, Is.InstanceOf<CallbackValueSource>());
         }
 
         [Test]
@@ -806,13 +806,14 @@ namespace Opc.Ua.Server.Tests.Roles
                 Assert.That(m_roleManager.GetRole(readdedId), Is.Not.Null);
                 Assert.That(m_nodeManager.FindPredefinedNode<RoleState>(readdedId), Is.SameAs(engineer));
                 AddIdentityMethodState method = engineer.AddIdentity!;
-                AddIdentityMethodStateResult identity = await method.OnCallAsync!(
-                    context, method, engineer.NodeId,
+                AddIdentityMethodStateResult identity = await method.OnCall!(
+                    new NodeCallbackContext(context),
+                    method, engineer.NodeId,
                     new IdentityMappingRuleType
                     {
                         CriteriaType = IdentityCriteriaType.UserName,
                         Criteria = "replacement-engineer"
-                    }, CancellationToken.None).ConfigureAwait(false);
+                    }).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(identity.ServiceResult), Is.True);
                 Assert.That(m_roleManager.GetRole(readdedId)!.Identities,
                     Has.Some.Matches<IdentityMappingRuleType>(rule => rule is not null && rule.Criteria == "replacement-engineer"));
@@ -921,14 +922,14 @@ namespace Opc.Ua.Server.Tests.Roles
             // OnCallAsync delegate works end-to-end.
             var role = (RoleState)m_nodeManager.PredefinedNodes[addResult.RoleNodeId];
             AddIdentityMethodState addIdentity = role.AddIdentity!;
-            AddIdentityMethodStateResult identityResult = await addIdentity.OnCallAsync!(
-                ctx, addIdentity, role.NodeId,
+            AddIdentityMethodStateResult identityResult = await addIdentity.OnCall!(
+                new NodeCallbackContext(ctx),
+                addIdentity, role.NodeId,
                 new IdentityMappingRuleType
                 {
                     CriteriaType = IdentityCriteriaType.UserName,
                     Criteria = "carol"
-                },
-                CancellationToken.None).ConfigureAwait(false);
+                }).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(identityResult.ServiceResult), Is.True);
 
@@ -992,10 +993,9 @@ namespace Opc.Ua.Server.Tests.Roles
             Assume.That(binding, Is.Not.Null);
 
             AddRoleMethodState method = m_roleSet.AddRole!;
-            AddRoleMethodStateResult result = await method.OnCallAsync!(
-                BuildAdminContext(MessageSecurityMode.SignAndEncrypt),
-                method, m_roleSet.NodeId, "Colliding", string.Empty,
-                CancellationToken.None).ConfigureAwait(false);
+            AddRoleMethodStateResult result = await method.OnCall!(
+                new NodeCallbackContext(BuildAdminContext(MessageSecurityMode.SignAndEncrypt)),
+                method, m_roleSet.NodeId, "Colliding", string.Empty).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode,
                 Is.EqualTo(StatusCodes.BadNodeIdExists));
@@ -1028,7 +1028,7 @@ namespace Opc.Ua.Server.Tests.Roles
             var role = (RoleState)m_nodeManager.PredefinedNodes[configuredRoleId];
             Assert.That(role.BrowseName.Name, Is.EqualTo("Maintenance"));
             Assert.That(role.AddIdentity, Is.Not.Null);
-            Assert.That(role.AddIdentity!.OnCallAsync, Is.Not.Null,
+            Assert.That(role.AddIdentity!.OnCall, Is.Not.Null,
                 "The materialized role must be wired to the manager like any other.");
 
             // And the RoleSet must actually reference it, so a client browsing
@@ -1118,7 +1118,7 @@ namespace Opc.Ua.Server.Tests.Roles
                 "A role that cannot be materialized must not abort the binding.");
             Assert.That(m_nodeManager.PredefinedNodes.ContainsKey(roleId), Is.False,
                 "The failed role must not leave a half-built node behind.");
-            Assert.That(m_roleSet.AddRole!.OnCallAsync, Is.Not.Null,
+            Assert.That(m_roleSet.AddRole!.OnCall, Is.Not.Null,
                 "The RoleSet methods must still be wired up.");
         }
 
@@ -1268,14 +1268,14 @@ namespace Opc.Ua.Server.Tests.Roles
                     CriteriaType = IdentityCriteriaType.UserName,
                     Criteria = "after-readd"
                 };
-                AddIdentityMethodStateResult denied = await method.OnCallAsync!(
-                    BuildContext(MessageSecurityMode.SignAndEncrypt, anonymous: true),
-                    method, engineer.NodeId, rule, CancellationToken.None).ConfigureAwait(false);
+                AddIdentityMethodStateResult denied = await method.OnCall!(
+                    new NodeCallbackContext(BuildContext(MessageSecurityMode.SignAndEncrypt, anonymous: true)),
+                    method, engineer.NodeId, rule).ConfigureAwait(false);
                 Assert.That(denied.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
                 Assert.That(m_roleManager.GetRole(engineer.NodeId)!.Identities, Has.Count.EqualTo(1));
-                AddIdentityMethodStateResult allowed = await method.OnCallAsync!(
-                    BuildAdminContext(MessageSecurityMode.SignAndEncrypt),
-                    method, engineer.NodeId, rule, CancellationToken.None).ConfigureAwait(false);
+                AddIdentityMethodStateResult allowed = await method.OnCall!(
+                    new NodeCallbackContext(BuildAdminContext(MessageSecurityMode.SignAndEncrypt)),
+                    method, engineer.NodeId, rule).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(allowed.ServiceResult), Is.True);
                 Assert.That(engineer.Identities.Value, Has.Count.EqualTo(2));
                 Assert.That(engineer.Identities.Value[0].Criteria, Is.EqualTo("latest-engineer"));
@@ -1321,9 +1321,9 @@ namespace Opc.Ua.Server.Tests.Roles
                     m_nodeManager.NamespaceIndex, out NodeId laterId)), Is.True);
                 await recovered.WaitAsync(s_workerTimeout).ConfigureAwait(false);
 
-                Assert.That(m_nodeManager.FindPredefinedNode<RoleState>(failedId)!.AddIdentity!.OnCallAsync,
+                Assert.That(m_nodeManager.FindPredefinedNode<RoleState>(failedId)!.AddIdentity!.OnCall,
                     Is.Not.Null);
-                Assert.That(m_nodeManager.FindPredefinedNode<RoleState>(laterId)!.AddIdentity!.OnCallAsync,
+                Assert.That(m_nodeManager.FindPredefinedNode<RoleState>(laterId)!.AddIdentity!.OnCall,
                     Is.Not.Null);
                 Assert.That(GetBindingField<BackgroundTaskScope>("m_backgroundWork").PendingCount, Is.EqualTo(1));
                 Assert.That(GetBindingField<Task>("m_reconcileTask").IsCompleted, Is.False);
@@ -1696,11 +1696,12 @@ namespace Opc.Ua.Server.Tests.Roles
         {
             AddIdentityMethodState? method = m_roleState.AddIdentity;
             Assume.That(method, Is.Not.Null, "AddIdentity method state should be attached.");
-            Assume.That(method!.OnCallAsync, Is.Not.Null,
+            Assume.That(method!.OnCall, Is.Not.Null,
                 "Binding should have wired the typed OnCallAsync delegate.");
 
-            AddIdentityMethodStateResult result = await method.OnCallAsync!(
-                context, method, m_roleState.NodeId, rule, CancellationToken.None)
+            AddIdentityMethodStateResult result = await method.OnCall!(
+                new NodeCallbackContext(context),
+                method, m_roleState.NodeId, rule)
                 .ConfigureAwait(false);
             return result.ServiceResult;
         }
@@ -1710,15 +1711,14 @@ namespace Opc.Ua.Server.Tests.Roles
         {
             AddEndpointMethodState? method = m_roleState.AddEndpoint;
             Assume.That(method, Is.Not.Null, "AddEndpoint method state should be attached.");
-            Assume.That(method!.OnCallAsync, Is.Not.Null,
+            Assume.That(method!.OnCall, Is.Not.Null,
                 "Binding should have wired the typed OnCallAsync delegate.");
 
-            AddEndpointMethodStateResult result = await method.OnCallAsync!(
-                context,
+            AddEndpointMethodStateResult result = await method.OnCall!(
+                new NodeCallbackContext(context),
                 method,
                 m_roleState.NodeId,
-                endpoint,
-                CancellationToken.None).ConfigureAwait(false);
+                endpoint).ConfigureAwait(false);
             return result.ServiceResult;
         }
 
@@ -1727,11 +1727,12 @@ namespace Opc.Ua.Server.Tests.Roles
         {
             AddRoleMethodState? method = m_roleSet.AddRole;
             Assume.That(method, Is.Not.Null, "AddRole method state should be attached.");
-            Assume.That(method!.OnCallAsync, Is.Not.Null,
+            Assume.That(method!.OnCall, Is.Not.Null,
                 "Binding should have wired the typed OnCallAsync delegate.");
 
-            return method.OnCallAsync!(
-                context, method, m_roleSet.NodeId, roleName, namespaceUri, CancellationToken.None);
+            return method.OnCall!(
+                new NodeCallbackContext(context),
+                method, m_roleSet.NodeId, roleName, namespaceUri);
         }
 
         private async ValueTask<ServiceResult> InvokeRemoveRoleAsync(
@@ -1739,33 +1740,28 @@ namespace Opc.Ua.Server.Tests.Roles
         {
             RemoveRoleMethodState? method = m_roleSet.RemoveRole;
             Assume.That(method, Is.Not.Null, "RemoveRole method state should be attached.");
-            Assume.That(method!.OnCallAsync, Is.Not.Null,
+            Assume.That(method!.OnCall, Is.Not.Null,
                 "Binding should have wired the typed OnCallAsync delegate.");
 
-            RemoveRoleMethodStateResult result = await method.OnCallAsync!(
-                context, method, m_roleSet.NodeId, roleNodeId, CancellationToken.None)
+            RemoveRoleMethodStateResult result = await method.OnCall!(
+                new NodeCallbackContext(context),
+                method, m_roleSet.NodeId, roleNodeId)
                 .ConfigureAwait(false);
             return result.ServiceResult;
         }
 
-        private static ServiceResult InvokeBoolWrite(
+        private static ValueTask<ServiceResult> InvokeBoolWriteAsync(
             ISystemContext context, PropertyState<bool> property, bool value)
         {
-            return InvokeWrite(context, property, new Variant(value));
+            return InvokeWriteAsync(context, property, new Variant(value));
         }
 
-        private static ServiceResult InvokeWrite(
+        private static ValueTask<ServiceResult> InvokeWriteAsync(
             ISystemContext context, PropertyState<bool> property, Variant value)
         {
-            NodeValueEventHandler? handler = property.OnWriteValue;
-            Assume.That(handler, Is.Not.Null,
-                "Binding should have wired the OnWriteValue handler.");
-            StatusCode statusCode = StatusCodes.Good;
-            DateTimeUtc timestamp = DateTimeUtc.MinValue;
-            Variant working = value;
-            return handler!(
-                context, property, NumericRange.Null, QualifiedName.Null,
-                ref working, ref statusCode, ref timestamp);
+            Assume.That(property.ValueSource, Is.InstanceOf<CallbackValueSource>(),
+                "Binding should have installed a callback value source.");
+            return property.InvokeValueWriteAsync(context, value);
         }
 
         private sealed class ObservedLogger : ILogger, IDisposable

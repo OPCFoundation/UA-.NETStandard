@@ -175,7 +175,7 @@ namespace Opc.Ua.Server.Tests
                 NodeId secondId = default;
                 ValueTask removal = default;
                 bool removeOnRead = false;
-                NodeValueSimpleEventHandler updateFirst =
+                DiagnosticsUpdateHandler updateFirst =
                     (ISystemContext _, NodeState _, ref Variant value) =>
                     {
                         value = Variant.FromStructure(first);

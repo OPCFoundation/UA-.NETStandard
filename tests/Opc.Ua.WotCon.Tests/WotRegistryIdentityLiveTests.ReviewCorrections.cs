@@ -111,7 +111,7 @@ namespace Opc.Ua.WotCon.Tests
             m_registry.Changed += (_, _) => Interlocked.Increment(ref changes);
             using var cancellation = new CancellationTokenSource();
             var trace = new NativeCallTrace();
-            (MethodState method, GenericMethodCalledEventHandler2Async original) =
+            (MethodState method, MethodCallHandler original) =
                 InstallNativeTrace(group, getOrCreate, trace, cancellation.Token);
             m_store.PauseNextCommit();
             Task<WotRegistryResourceAllocation> request = InvokeBarrierAsync(
@@ -136,7 +136,7 @@ namespace Opc.Ua.WotCon.Tests
                 Assert.That(m_store.SuccessfulCommits, Is.EqualTo(1));
                 Assert.That(changes, Is.Zero);
             });
-            method.OnCallMethod2Async = original;
+            method.OnCall = original;
             WotRegistryResourceAllocation retry = await InvokeBarrierAsync(
                 group, getOrCreate, "urn:review:cancel-barrier").ConfigureAwait(false);
             await AssertOpenAndCleanCloseAsync(retry).ConfigureAwait(false);
@@ -475,28 +475,34 @@ namespace Opc.Ua.WotCon.Tests
                 ? description.GetOrCreateThingDescriptionResource! : description.CreateThingDescriptionResource!;
         }
 
-        private (MethodState Method, GenericMethodCalledEventHandler2Async Original) InstallNativeTrace(
+        private (MethodState Method, MethodCallHandler Original) InstallNativeTrace(
             WotRegistryGroupClient group,
             bool getOrCreate,
             NativeCallTrace trace,
             CancellationToken cancellationToken = default)
         {
             MethodState method = FindTypedMethod(group, WoTDocumentKindEnum.ThingDescription, getOrCreate);
-            GenericMethodCalledEventHandler2Async original = method.OnCallMethod2Async!;
-            method.OnCallMethod2Async = async (context, called, receiver, input, output, token) =>
+            MethodCallHandler original = method.OnCall!;
+            method.OnCall = async (context, call) =>
             {
                 Interlocked.Increment(ref trace.Calls);
-                if (context is SessionSystemContext { OperationContext: Ua.Server.OperationContext operation })
+                if (context.SystemContext is SessionSystemContext
+                    {
+                        OperationContext: Ua.Server.OperationContext operation
+                    })
                 {
                     trace.Owner = operation.Session;
                 }
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, cancellationToken);
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(
+                    context.CancellationToken,
+                    cancellationToken);
                 try
                 {
                     ServiceResult result = await original(
-                        context, called, receiver, input, output, linked.Token).ConfigureAwait(false);
+                        context.WithCancellation(linked.Token), call).ConfigureAwait(false);
                     trace.Status = ServiceResult.IsGood(result) ? StatusCodes.Good : result.StatusCode;
-                    if (output.Count >= 5)
+                    Variant[] output = call.OutputArguments;
+                    if (output.Length >= 5)
                     {
                         if (output[1].TryGetValue(out NodeId version))
                         {

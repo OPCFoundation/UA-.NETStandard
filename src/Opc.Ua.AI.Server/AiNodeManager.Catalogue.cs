@@ -68,12 +68,12 @@ namespace Opc.Ua.AI.Server
                     m_backendOptions.CredentialReference;
             }
 
-            Child<TestConnectionMethodState>(m_source, BrowseNames.TestConnection).OnCallAsync =
-                (context, method, objectId, ct) => TestConnectionAsync(ct);
+            Child<TestConnectionMethodState>(m_source, BrowseNames.TestConnection).OnCall =
+                (context, method, objectId) => TestConnectionAsync(context.CancellationToken);
 
-            Child<ListModelsMethodState>(m_source, BrowseNames.ListModels).OnCallAsync =
-                (context, method, objectId, filter, maxResults, continuationPoint, ct) =>
-                    ListModelsAsync(filter, maxResults, continuationPoint, ct);
+            Child<ListModelsMethodState>(m_source, BrowseNames.ListModels).OnCall =
+                (context, method, objectId, filter, maxResults, continuationPoint) =>
+                    ListModelsAsync(filter, maxResults, continuationPoint, context.CancellationToken);
 
             Child<FolderState>(m_root!, BrowseNames.Sources).AddChild(m_source);
 

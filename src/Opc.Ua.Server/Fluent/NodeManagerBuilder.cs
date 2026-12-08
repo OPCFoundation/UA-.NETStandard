@@ -1530,18 +1530,12 @@ namespace Opc.Ua.Server.Fluent
                     m_nodeAdded.ContainsKey(node.NodeId) ||
                     m_nodeRemoved.ContainsKey(node.NodeId));
 
-            bool configured = m_configuredNodes.Contains(node) || keyedConfiguration;
+            bool configured = m_configuredNodes.Contains(node) || keyedConfiguration ||
+                node.Middleware.Count != 0;
             if (!configured && node is BaseVariableState variable)
             {
                 configured =
-                    variable.OnSimpleReadValue is not null ||
-                    variable.OnSimpleWriteValue is not null ||
-                    variable.OnReadValue is not null ||
-                    variable.OnWriteValue is not null ||
-                    variable.OnReadValueAsync is not null ||
-                    variable.OnSimpleReadValueAsync is not null ||
-                    variable.OnWriteValueAsync is not null ||
-                    variable.OnSimpleWriteValueAsync is not null ||
+                    variable.ValueSource is not StoredValueSource ||
                     variable.OnReadDataType is not null ||
                     variable.OnWriteDataType is not null ||
                     variable.OnReadValueRank is not null ||
@@ -1566,9 +1560,7 @@ namespace Opc.Ua.Server.Fluent
                     method.OnWriteExecutable is not null ||
                     method.OnReadUserExecutable is not null ||
                     method.OnWriteUserExecutable is not null ||
-                    method.OnCallMethod is not null ||
-                    method.OnCallMethod2 is not null ||
-                    method.OnCallMethod2Async is not null;
+                    method.OnCall is not null;
             }
             if (!configured && node is BaseObjectState objectState)
             {

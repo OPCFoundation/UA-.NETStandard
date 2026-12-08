@@ -691,12 +691,12 @@ namespace Opc.Ua.Server.Tests.Fluent
                 builder => builder.Node("Value")
                     .OnCreateMonitoredItem((context, token) => new ValueTask<MonitoredItemCreateDecision>(
                         MonitoredItemCreateDecision.Use(factory => factory.CreatePushMonitoredItem())))
-                    .OnRead((context, node, range, encoding, token) =>
+                    .OnRead((ValueReadCallback)((context, node, request) =>
                     {
                         reads++;
-                        return new ValueTask<AttributeReadResult>(
-                            new AttributeReadResult(ServiceResult.Good, new Variant(99), StatusCodes.Good, default));
-                    }),
+                        return new ValueTask<ValueReadResult>(
+                            new ValueReadResult(new Variant(99), StatusCodes.Good, default));
+                    })),
                 useSamplingGroups).ConfigureAwait(false);
             (ServiceResult result, IMonitoredItem? original) = await harness.CreateAsync(CreateRequest())
                 .ConfigureAwait(false);

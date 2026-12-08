@@ -69,7 +69,7 @@ namespace Opc.Ua.AutoID.Tests
                     Assert.That(variable.UserAccessLevel, Is.EqualTo(AccessLevels.CurrentReadOrWrite));
                     Assert.That(variable.StatusCode, Is.EqualTo(StatusCodes.Good));
                     Assert.That(variable.Timestamp.IsNull, Is.False);
-                    Assert.That(variable.OnWriteValueAsync, Is.Not.Null);
+                    Assert.That(variable.HasWriteCallback(), Is.True);
                     Assert.That(variable.RolePermissions[0].RoleId,
                         Is.EqualTo(Opc.Ua.ObjectIds.WellKnownRole_Operator));
                 });
@@ -264,7 +264,7 @@ namespace Opc.Ua.AutoID.Tests
             BaseVariableState tags = ReaderParameter(reader, "TagTypes");
             DateTimeUtc timestamp = tags.Timestamp;
             Variant selection = Variant.From(new uint[] { 1 }.ToArrayOf());
-            AttributeWriteResult range = await tags.OnWriteValueAsync!(
+            AttributeWriteResult range = await tags.InvokeWriteAsync(
                 m_fixture.Context, tags, new NumericRange(0), selection, default).ConfigureAwait(false);
             tags.UserAccessLevel = AccessLevels.CurrentRead;
             ServiceResult denied = await tags.WriteAttributeAsync(
@@ -299,7 +299,7 @@ namespace Opc.Ua.AutoID.Tests
             using var cancelled = new CancellationTokenSource();
             cancelled.Cancel();
             await Assert.CatchAsync<OperationCanceledException>(async () =>
-                await template.OnWriteValueAsync!(
+                await template.InvokeWriteAsync(
                     m_fixture.Context, template, default, Variant.From("B"), cancelled.Token).ConfigureAwait(false));
             await WriteAsync(reader.Device.ScanActive!, Variant.From(true));
             Assert.That((await WriteAsync(template, Variant.From("B"))).StatusCode,
@@ -422,7 +422,7 @@ namespace Opc.Ua.AutoID.Tests
                 reader,
                 async () =>
                 {
-                    await Assert.ThatAsync(async () => await power.OnWriteValueAsync!(
+                    await Assert.ThatAsync(async () => await power.InvokeWriteAsync(
                         m_fixture.Context, power, default, Variant.From((sbyte)15), cancellation.Token),
                         Throws.InstanceOf<OperationCanceledException>());
                     return true;

@@ -302,18 +302,34 @@ namespace Opc.Ua
         /// </summary>
         private void WireAlarmMethods()
         {
-            Silence?.OnCallMethod = OnSilenceCalled;
-            Suppress?.OnCallMethod = OnSuppressCalled;
-            Suppress2?.OnCall = OnSuppress2Called;
-            Unsuppress?.OnCallMethod = OnUnsuppressCalled;
-            Unsuppress2?.OnCall = OnUnsuppress2Called;
-            RemoveFromService?.OnCallMethod = OnRemoveFromServiceCalled;
-            RemoveFromService2?.OnCall = OnRemoveFromService2Called;
-            PlaceInService?.OnCallMethod = OnPlaceInServiceCalled;
-            PlaceInService2?.OnCall = OnPlaceInService2Called;
-            Reset?.OnCallMethod = OnResetCalled;
-            Reset2?.OnCall = OnReset2Called;
-            GetGroupMemberships?.OnCall = OnGetGroupMembershipsCalled;
+            BindDefault(Silence, method => method.OnCall = BindMethod(OnSilenceCalled));
+            BindDefault(Suppress, method => method.OnCall = BindMethod(OnSuppressCalled));
+            BindDefault(Suppress2, method => method.OnCall = (c, m, objectId, comment) =>
+                new ValueTask<WithCommentMethodStateResult>(
+                    OnSuppress2Called(c.SystemContext, m, objectId, comment)));
+            BindDefault(Unsuppress, method => method.OnCall = BindMethod(OnUnsuppressCalled));
+            BindDefault(Unsuppress2, method => method.OnCall = (c, m, objectId, comment) =>
+                new ValueTask<WithCommentMethodStateResult>(
+                    OnUnsuppress2Called(c.SystemContext, m, objectId, comment)));
+            BindDefault(RemoveFromService, method => method.OnCall = BindMethod(OnRemoveFromServiceCalled));
+            BindDefault(RemoveFromService2, method => method.OnCall = (c, m, objectId, comment) =>
+                new ValueTask<WithCommentMethodStateResult>(
+                    OnRemoveFromService2Called(c.SystemContext, m, objectId, comment)));
+            BindDefault(PlaceInService, method => method.OnCall = BindMethod(OnPlaceInServiceCalled));
+            BindDefault(PlaceInService2, method => method.OnCall = (c, m, objectId, comment) =>
+                new ValueTask<WithCommentMethodStateResult>(
+                    OnPlaceInService2Called(c.SystemContext, m, objectId, comment)));
+            BindDefault(Reset, method => method.OnCall = BindMethod(OnResetCalled));
+            BindDefault(Reset2, method => method.OnCall = (c, m, objectId, comment) =>
+                new ValueTask<WithCommentMethodStateResult>(
+                    OnReset2Called(c.SystemContext, m, objectId, comment)));
+            BindDefault(GetGroupMemberships, method => method.OnCall = (c, m, objectId) =>
+            {
+                ArrayOf<NodeId> groups = default;
+                ServiceResult result = OnGetGroupMembershipsCalled(c.SystemContext, m, objectId, ref groups);
+                return new ValueTask<GetGroupMembershipsMethodStateResult>(
+                    new GetGroupMembershipsMethodStateResult { ServiceResult = result, Groups = groups });
+            });
         }
 
         /// <summary>
@@ -321,9 +337,7 @@ namespace Opc.Ua
         /// </summary>
         protected virtual ServiceResult OnSilenceCalled(
             ISystemContext context,
-            MethodState method,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+            MethodState method)
         {
             return HandleAlarmMethod(
                 context, method,
@@ -364,9 +378,7 @@ namespace Opc.Ua
         /// </summary>
         protected virtual ServiceResult OnSuppressCalled(
             ISystemContext context,
-            MethodState method,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+            MethodState method)
         {
             return HandleSuppressCore(context, method, comment: default);
         }
@@ -427,9 +439,7 @@ namespace Opc.Ua
         /// </summary>
         protected virtual ServiceResult OnUnsuppressCalled(
             ISystemContext context,
-            MethodState method,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+            MethodState method)
         {
             return HandleUnsuppressCore(context, method, comment: default);
         }
@@ -490,9 +500,7 @@ namespace Opc.Ua
         /// </summary>
         protected virtual ServiceResult OnRemoveFromServiceCalled(
             ISystemContext context,
-            MethodState method,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+            MethodState method)
         {
             return HandleOutOfServiceCore(context, method, outOfService: true, comment: default);
         }
@@ -514,9 +522,7 @@ namespace Opc.Ua
         /// </summary>
         protected virtual ServiceResult OnPlaceInServiceCalled(
             ISystemContext context,
-            MethodState method,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+            MethodState method)
         {
             return HandleOutOfServiceCore(context, method, outOfService: false, comment: default);
         }
@@ -582,9 +588,7 @@ namespace Opc.Ua
         /// </summary>
         protected virtual ServiceResult OnResetCalled(
             ISystemContext context,
-            MethodState method,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+            MethodState method)
         {
             return HandleResetCore(context, method, comment: default);
         }

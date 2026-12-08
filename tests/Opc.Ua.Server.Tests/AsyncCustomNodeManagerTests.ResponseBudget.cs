@@ -441,12 +441,12 @@ namespace Opc.Ua.Server.Tests
                     ]
                 };
             var calls = new Counter();
-            method.OnCallMethodWithResultAsync = (_, _, _, _, _) =>
+            method.OnCall = (_, call) =>
             {
                 calls.Value++;
                 ArrayOf<uint> output = new uint[1024];
-                return new ValueTask<MethodInvocationResult>(
-                    new MethodInvocationResult(ServiceResult.Good, [new Variant(output)]));
+                return new ValueTask<ServiceResult>(
+                    call.Complete(new MethodInvocationResult(ServiceResult.Good, [new Variant(output)])));
             };
             owner.AddChild(method);
             await manager.AddNodeAsync(manager.SystemContext, NodeId.Null, owner).ConfigureAwait(false);
@@ -513,11 +513,11 @@ namespace Opc.Ua.Server.Tests
                 variable.AccessLevel = AccessLevels.CurrentRead;
                 variable.UserAccessLevel = AccessLevels.CurrentRead;
                 variable.Value = array;
-                variable.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant _) =>
+                variable.ValueSource = VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
                 {
                     reads.Value++;
                     return ServiceResult.Good;
-                };
+                });
                 await manager.AddNodeAsync(manager.SystemContext, NodeId.Null, variable).ConfigureAwait(false);
                 nodesToRead[ii] = new ReadValueId { NodeId = variable.NodeId, AttributeId = Attributes.Value };
             }

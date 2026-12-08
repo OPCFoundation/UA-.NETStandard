@@ -48,13 +48,18 @@ namespace Opc.Ua.Vision.Server
             MethodState write = MachineVisionNodes.Require<MethodState>(
                 m_context.Manager, transfer, "GenerateFileForWrite");
             MethodState commit = MachineVisionNodes.Require<MethodState>(m_context.Manager, transfer, "CloseAndCommit");
-            ObserveMethodFailures(read, (context, _, _, args, output, ct) =>
-                GenerateFileAsync(context, transfer, kind, args, output, false, ct));
-            ObserveMethodFailures(write, (context, _, _, args, output, ct) =>
-                GenerateFileAsync(context, transfer, kind, args, output, true, ct));
-            ObserveMethodFailures(commit, async (context, _, _, args, output, ct) =>
+            ObserveMethodFailures(read, (context, call) => GenerateFileAsync(
+                context.SystemContext, transfer, kind, call.InputArguments, call.OutputArguments, false,
+                context.CancellationToken));
+            ObserveMethodFailures(write, (context, call) => GenerateFileAsync(
+                context.SystemContext, transfer, kind, call.InputArguments, call.OutputArguments, true,
+                context.CancellationToken));
+            ObserveMethodFailures(commit, async (callContext, call) =>
             {
-                uint handle = UInt32(args, 0);
+                ISystemContext context = callContext.SystemContext;
+                CancellationToken ct = callContext.CancellationToken;
+                Variant[] output = call.OutputArguments;
+                uint handle = UInt32(call.InputArguments, 0);
                 TransferSlot slot = await GetTransferAsync(context, transfer, handle, ct).ConfigureAwait(false);
                 if (!slot.Writable)
                 {
@@ -72,7 +77,7 @@ namespace Opc.Ua.Vision.Server
             TemporaryFileTransferState transfer,
             MachineVisionDocumentKind kind,
             ArrayOf<Variant> args,
-            List<Variant> output,
+            Variant[] output,
             bool writing,
             CancellationToken ct)
         {
@@ -158,12 +163,12 @@ namespace Opc.Ua.Vision.Server
             {
                 var method = (MethodState)slot.Binding.File.FindChild(
                     m_context.Context, new QualifiedName(name))!;
-                var original = method.OnCallMethod2Async!;
-                ObserveMethodFailures(method, async (context, called, objectId, args, output, ct) =>
+                MethodCallHandler original = method.OnCall!;
+                ObserveMethodFailures(method, async (context, call) =>
                 {
-                    await GetTransferAsync(context, slot.Transfer, slot.Handle, ct).ConfigureAwait(false);
-                    ServiceResult result = await original(context, called, objectId, args, output, ct)
-                        .ConfigureAwait(false);
+                    CancellationToken ct = context.CancellationToken;
+                    await GetTransferAsync(context.SystemContext, slot.Transfer, slot.Handle, ct).ConfigureAwait(false);
+                    ServiceResult result = await original(context, call).ConfigureAwait(false);
                     if (name == "Close" && ServiceResult.IsGood(result) && slot.Binding.File.OpenCount!.Value == 0)
                     {
                         await RetireTransferAsync(slot, ct).ConfigureAwait(false);
@@ -261,7 +266,7 @@ namespace Opc.Ua.Vision.Server
             foreach (string name in s_fileOperations)
             {
                 var method = (MethodState)file.FindChild(m_context.Context, new QualifiedName(name))!;
-                ObserveMethodFailures(method, method.OnCallMethod2Async!);
+                ObserveMethodFailures(method, method.OnCall!);
             }
             m_recipeFiles.Add(document.Id, binding);
         }

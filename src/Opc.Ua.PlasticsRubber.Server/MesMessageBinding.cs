@@ -79,15 +79,15 @@ namespace Opc.Ua.PlasticsRubber.Server
             m_binding = new PlasticsRubberMethodBinding(owner, context, accessPolicy);
             if (setMessage != null)
             {
-                if (setMessage.OnCallMethod2Async != null || setMessage.OnCallMethod2 != null ||
-                    setMessage is SetMESMessageMethodState { OnCallAsync: not null } or
-                        SetMESMessageMethodState { OnCall: not null })
+                if (setMessage.OnCall != null)
                 {
                     throw new InvalidOperationException("The message method already has a handler.");
                 }
-                setMessage.OnCallMethod2Async = (call, method, target, input, _, ct) =>
-                    m_binding.ExecuteAsync(
-                        call, target, method.NodeId,
+                setMessage.OnCall = (call, methodCall) =>
+                {
+                    ArrayOf<Variant> input = methodCall.InputArguments;
+                    return m_binding.ExecuteAsync(
+                        call.SystemContext, methodCall.ObjectId, methodCall.Method.NodeId,
                         async (request, token) =>
                         {
                             if (input.Count != 3)
@@ -118,7 +118,8 @@ namespace Opc.Ua.PlasticsRubber.Server
                             message.Severity.Value = severity;
                             message.ClearChangeMasks(context, true);
                         },
-                        ct);
+                        call.CancellationToken);
+                };
                 m_binding.Track(setMessage);
             }
             if (clearMessage != null)

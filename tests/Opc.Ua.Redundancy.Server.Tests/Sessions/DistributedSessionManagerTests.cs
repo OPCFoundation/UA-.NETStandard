@@ -1699,12 +1699,12 @@ namespace Opc.Ua.Server.Tests.Redundancy
                     .Setup(m => m.CreateSessionDiagnosticsAsync(
                         It.IsAny<ServerSystemContext>(),
                         It.IsAny<SessionDiagnosticsDataType>(),
-                        It.IsAny<NodeValueSimpleEventHandler>(),
+                        It.IsAny<DiagnosticsUpdateHandler>(),
                         It.IsAny<SessionSecurityDiagnosticsDataType>(),
-                        It.IsAny<NodeValueSimpleEventHandler>(),
+                        It.IsAny<DiagnosticsUpdateHandler>(),
                         It.IsAny<CancellationToken>()))
-                    .Callback<ServerSystemContext, SessionDiagnosticsDataType, NodeValueSimpleEventHandler,
-                        SessionSecurityDiagnosticsDataType, NodeValueSimpleEventHandler, CancellationToken>(
+                    .Callback<ServerSystemContext, SessionDiagnosticsDataType, DiagnosticsUpdateHandler,
+                        SessionSecurityDiagnosticsDataType, DiagnosticsUpdateHandler, CancellationToken>(
                         (_, diagnostics, _, _, _, _) => onCreateDiagnostics?.Invoke(diagnostics))
                     .Returns(new ValueTask<NodeId>(new NodeId(5001, 1)));
             }
@@ -1714,9 +1714,9 @@ namespace Opc.Ua.Server.Tests.Redundancy
                     .Setup(m => m.CreateSessionDiagnosticsAsync(
                         It.IsAny<ServerSystemContext>(),
                         It.IsAny<SessionDiagnosticsDataType>(),
-                        It.IsAny<NodeValueSimpleEventHandler>(),
+                        It.IsAny<DiagnosticsUpdateHandler>(),
                         It.IsAny<SessionSecurityDiagnosticsDataType>(),
-                        It.IsAny<NodeValueSimpleEventHandler>(),
+                        It.IsAny<DiagnosticsUpdateHandler>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(
                         new ValueTask<NodeId>(

@@ -1615,26 +1615,40 @@ namespace Opc.Ua.SourceGeneration
             writer.WriteLine("{0}{{", indent);
             writer.WriteLine("{0}if (handler == null) throw new global::System.ArgumentNullException(nameof(handler));",
                 bodyIndent);
+            // The handler is bound through a local function with the
+            // MethodCallHandler shape. A sync user handler completes the
+            // returned ValueTask synchronously.
             if (async)
             {
-                writer.WriteLine("{0}__node.OnCall(async (", bodyIndent);
-                writer.WriteLine("{0}global::Opc.Ua.ISystemContext __ctx,", lambdaIndent);
-                writer.WriteLine("{0}global::Opc.Ua.MethodState __m,", lambdaIndent);
-                writer.WriteLine("{0}global::Opc.Ua.NodeId __oid,", lambdaIndent);
-                writer.WriteLine("{0}global::Opc.Ua.ArrayOf<global::Opc.Ua.Variant> __inputs,", lambdaIndent);
-                writer.WriteLine("{0}global::System.Collections.Generic.List<global::Opc.Ua.Variant> __outputs,", lambdaIndent);
-                writer.WriteLine("{0}global::System.Threading.CancellationToken __ct) =>", lambdaIndent);
-                writer.WriteLine("{0}{{", bodyIndent);
+                writer.WriteLine("{0}__node.OnCall(__InvokeAsync);", bodyIndent);
+                writer.WriteLine("{0}return this;", bodyIndent);
+                writer.WriteLine();
+                writer.WriteLine(
+                    "{0}async global::System.Threading.Tasks.ValueTask<global::Opc.Ua.ServiceResult> __InvokeAsync(",
+                    bodyIndent);
             }
             else
             {
-                writer.WriteLine("{0}__node.OnCall((", bodyIndent);
-                writer.WriteLine("{0}global::Opc.Ua.ISystemContext __ctx,", lambdaIndent);
-                writer.WriteLine("{0}global::Opc.Ua.MethodState __m,", lambdaIndent);
-                writer.WriteLine("{0}global::Opc.Ua.NodeId __oid,", lambdaIndent);
-                writer.WriteLine("{0}global::Opc.Ua.ArrayOf<global::Opc.Ua.Variant> __inputs,", lambdaIndent);
-                writer.WriteLine("{0}global::System.Collections.Generic.List<global::Opc.Ua.Variant> __outputs) =>", lambdaIndent);
-                writer.WriteLine("{0}{{", bodyIndent);
+                writer.WriteLine(
+                    "{0}__node.OnCall((__c, __m) => new global::System.Threading.Tasks.ValueTask<global::Opc.Ua.ServiceResult>(__Invoke(__c, __m)));",
+                    bodyIndent);
+                writer.WriteLine("{0}return this;", bodyIndent);
+                writer.WriteLine();
+                writer.WriteLine("{0}global::Opc.Ua.ServiceResult __Invoke(", bodyIndent);
+            }
+            writer.WriteLine("{0}global::Opc.Ua.NodeCallbackContext __ctx,", lambdaIndent);
+            writer.WriteLine("{0}global::Opc.Ua.MethodCall __call)", lambdaIndent);
+            writer.WriteLine("{0}{{", bodyIndent);
+            writer.WriteLine("{0}global::Opc.Ua.ArrayOf<global::Opc.Ua.Variant> __inputs = __call.InputArguments;",
+                lambdaIndent);
+            if (outputs.Length > 0)
+            {
+                writer.WriteLine("{0}global::Opc.Ua.Variant[] __outputs = __call.OutputArguments;", lambdaIndent);
+            }
+            if (async)
+            {
+                writer.WriteLine("{0}global::System.Threading.CancellationToken __ct = __ctx.CancellationToken;",
+                    lambdaIndent);
             }
 
             // Validate input arg count.
@@ -1689,8 +1703,7 @@ namespace Opc.Ua.SourceGeneration
             }
 
             writer.WriteLine("{0}return global::Opc.Ua.ServiceResult.Good;", lambdaIndent);
-            writer.WriteLine("{0}}});", bodyIndent);
-            writer.WriteLine("{0}return this;", bodyIndent);
+            writer.WriteLine("{0}}}", bodyIndent);
             writer.WriteLine("{0}}}", indent);
         }
 
