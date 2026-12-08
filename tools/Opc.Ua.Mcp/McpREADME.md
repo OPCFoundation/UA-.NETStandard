@@ -47,9 +47,10 @@ opcua-mcp --transport http --port 5100
 
 Both transports load `Opc.Ua.Mcp.Config.xml` from the tool's installation
 directory at startup. The tool uses the transport quotas and PKI stores from
-that file and creates the application certificate in the configured own store
-if needed. If the configuration or certificate cannot be initialized, the
-tool exits before accepting MCP requests.
+that file. By default, it creates its application certificate, if needed, under
+`<LocalApplicationData>/OPC Foundation/OPC UA MCP Server/pki/own`, separate from
+other OPC UA applications. If the configuration or certificate cannot be
+initialized, the tool exits before accepting MCP requests.
 
 ## Client configuration
 
