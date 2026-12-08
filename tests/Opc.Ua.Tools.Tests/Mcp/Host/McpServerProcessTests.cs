@@ -155,6 +155,74 @@ namespace Opc.Ua.Tools.Tests.Mcp
             Assert.That(error, Does.Contain("Pcap diagnostics MCP tools"));
         }
 
+        /// <summary>
+        /// Verifies that the CLI applies its packaged XML and exposes its application certificate.
+        /// </summary>
+        [Test]
+        public async Task StdioLoadsPackagedConfigurationAndApplicationCertificateAsync()
+        {
+            using Process process = StartMcpProcess("--profile", "core,administration");
+            Task<string> standardError = process.StandardError.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+            try
+            {
+                using JsonDocument initialize = await SendRequestAsync(
+                    process,
+                    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"," +
+                    "\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{}," +
+                    "\"clientInfo\":{\"name\":\"Opc.Ua.Tools.Tests\",\"version\":\"1.0\"}}}",
+                    1,
+                    timeout.Token).ConfigureAwait(false);
+                Assert.That(initialize.RootElement.TryGetProperty("result", out _), Is.True);
+
+                await process.StandardInput.WriteLineAsync(
+                    """
+                    {"jsonrpc":"2.0","method":"notifications/initialized"}
+                    """).ConfigureAwait(false);
+                await process.StandardInput.FlushAsync(timeout.Token).ConfigureAwait(false);
+
+                using JsonDocument configuration = await SendRequestAsync(
+                    process,
+                    """
+                    {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"GetConfiguration","arguments":{}}}
+                    """,
+                    2,
+                    timeout.Token).ConfigureAwait(false);
+                using var values = JsonDocument.Parse(
+                    configuration.RootElement.GetProperty("result").GetProperty("content")[0]
+                        .GetProperty("text").GetString()!);
+                JsonElement quotas = values.RootElement.GetProperty("transportQuotas");
+                Assert.That(quotas.GetProperty("maxStringLength").GetInt32(), Is.EqualTo(4194304));
+                Assert.That(quotas.GetProperty("channelLifetime").GetInt32(), Is.EqualTo(300000));
+
+                using JsonDocument certificates = await SendRequestAsync(
+                    process,
+                    """
+                    {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+                      "name":"ListCertificates","arguments":{"store":"Own"}}}
+                    """,
+                    3,
+                    timeout.Token).ConfigureAwait(false);
+                using var ownStore = JsonDocument.Parse(
+                    certificates.RootElement.GetProperty("result").GetProperty("content")[0]
+                        .GetProperty("text").GetString()!);
+                Assert.That(
+                    ownStore.RootElement.GetProperty("certificates").EnumerateArray()
+                        .Select(cert => cert.GetProperty("subject").GetString()),
+                    Has.Some.Contains("CN=OPC UA MCP Server"));
+            }
+            finally
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(true);
+                }
+                await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+                await standardError.ConfigureAwait(false);
+            }
+        }
+
         [Test]
         public async Task StdioProtocolProvidesActionableErrorsAndExplicitSchemasAsync()
         {

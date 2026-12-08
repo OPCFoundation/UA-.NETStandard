@@ -3,6 +3,7 @@
 
 using System;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -34,7 +35,9 @@ namespace Opc.Ua.Mcp
             ArgumentNullException.ThrowIfNull(services);
             ArgumentNullException.ThrowIfNull(pcapOptions);
 
-            services.AddOpcUaMcpCore(OpcUaMcpOptions ?? CreateOpcUaMcpOptions());
+            services.AddOpcUaMcpCore(
+                OpcUaMcpOptions ?? CreateOpcUaMcpOptions(),
+                Path.Combine(AppContext.BaseDirectory, "Opc.Ua.Mcp.Config.xml"));
             services.AddOpcUaMcpPubSub();
             services.AddOpcUaMcpRobotics();
             services.AddOpcUaMcpVision();
