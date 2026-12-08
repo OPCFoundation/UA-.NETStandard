@@ -67,7 +67,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             if (cancel)
             {
                 cancellation.Cancel();
-                await Assert.ThatAsync(async () => await activation.ConfigureAwait(false),
+                await Assert.ThatAsync(() => activation,
                     Throws.InstanceOf<OperationCanceledException>()).ConfigureAwait(false);
                 return;
             }
