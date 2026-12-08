@@ -11,9 +11,10 @@ namespace Opc.Ua
         extension(NodeCallbackContext context)
         {
             /// <summary>
-            /// The session of the operation, or <c>null</c> for an operation without one.
+            /// The session of the operation, or <see cref="NodeId.Null"/> for an operation without one.
             /// </summary>
-            public NodeId? SessionId => (context.SystemContext as ISessionSystemContext)?.SessionId;
+            public NodeId SessionId =>
+                (context.SystemContext as ISessionSystemContext)?.SessionId ?? NodeId.Null;
 
             /// <summary>
             /// The identity of the user of the operation, or <c>null</c> when not available.

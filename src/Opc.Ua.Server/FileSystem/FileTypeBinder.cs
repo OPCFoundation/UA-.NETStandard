@@ -726,7 +726,7 @@ namespace Opc.Ua.Server.FileSystem
                 {
                     try
                     {
-                        await invoke(context.SessionId ?? NodeId.Null,
+                        await invoke(context.SessionId,
                             call.InputArguments, call.OutputArguments, context.CancellationToken).ConfigureAwait(false);
                         return ServiceResult.Good;
                     }

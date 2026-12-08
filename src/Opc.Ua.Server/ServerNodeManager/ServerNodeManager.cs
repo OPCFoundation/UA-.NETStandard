@@ -237,7 +237,8 @@ namespace Opc.Ua.Server
                 return new ValueTask<GetMonitoredItemsMethodStateResult>(StatusCodes.BadSubscriptionIdInvalid);
             }
 
-            if (context.SessionId is not NodeId sessionId ||
+            NodeId sessionId = context.SessionId;
+            if (sessionId.IsNull ||
                 subscription.SessionId.IsNull ||
                 !subscription.SessionId.Equals(sessionId))
             {
