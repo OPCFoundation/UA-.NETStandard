@@ -884,7 +884,7 @@ The net10.0 in-process short `BufferManagerBenchmarks` run completed 256 `Buffer
   Held Publishes then occupy workers. A server handling N sessions needs a
   pool well above N to prevent other services from returning
   `BadRequestTimeout`.
-* `MaxFailedAuthenticationAttempts` (default 5; `0` disables) is the brute-force lockout threshold, keyed per client certificate. A single-certificate client that opens many sessions can trip it on transient handshake failures, after which further sessions are rejected with `BadUserAccessDenied`; disable or raise it for such clients.
+* `MaxFailedAuthenticationAttempts` (default 5; `0` disables) is the brute-force lockout threshold. Username and verified user-certificate failures are tracked per account and client origin (application certificate thumbprint, or observed peer IP without a client certificate). Invalid application signatures have a separate client-level lockout.
 * Session establishment is CPU-bound (RSA handshakes) but parallelizes across cores; throttle/stagger concurrent connects and scale cores for bulk connection throughput.
 
 > A full macro benchmark that produces a capability matrix (sessions × subscriptions × items against CPU/memory) across configurations is planned as follow-up work.

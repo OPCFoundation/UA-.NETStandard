@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Linq;
 using System.Net;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.Server.Tests.Diagnostics;
 using Opc.Ua.Server.TestFramework;
 using Quickstarts.ReferenceServer;
 
@@ -19,7 +21,7 @@ namespace Opc.Ua.Server.Tests
     public class ClientLockoutTests
     {
         private ServerFixture<StandardServer> m_fixture;
-        private StandardServer m_server;
+        private AuditReferenceServer m_server;
 
         /// <summary>
         /// Starts the reference server with anonymous and username policies for authentication lockout tests.
@@ -27,14 +29,14 @@ namespace Opc.Ua.Server.Tests
         [OneTimeSetUp]
         public async Task OneTimeSetUpAsync()
         {
-            m_fixture = new ServerFixture<StandardServer>(t => new ReferenceServer(t));
+            m_fixture = new ServerFixture<StandardServer>(t => new AuditReferenceServer(t));
             await m_fixture.LoadConfigurationAsync().ConfigureAwait(false);
             m_fixture.Config.ServerConfiguration!.UserTokenPolicies =
             [
                 new UserTokenPolicy(UserTokenType.Anonymous),
                 new UserTokenPolicy(UserTokenType.UserName)
             ];
-            m_server = await m_fixture.StartAsync().ConfigureAwait(false);
+            m_server = (AuditReferenceServer)await m_fixture.StartAsync().ConfigureAwait(false);
         }
 
         [OneTimeTearDown]
@@ -146,7 +148,7 @@ namespace Opc.Ua.Server.Tests
 
             var invalidToken = new UserNameIdentityToken
             {
-                UserName = "lockoutuser",
+                UserName = "user1",
                 Password = System.Text.Encoding.UTF8.GetBytes("wrongpassword").ToByteString(),
                 PolicyId = userNamePolicy.PolicyId
             };
@@ -189,6 +191,7 @@ namespace Opc.Ua.Server.Tests
             ServerFixtureUtils.ValidateResponse(newCreateResponse.ResponseHeader);
             requestHeader.AuthenticationToken = newCreateResponse.AuthenticationToken;
 
+            int auditCount = m_server.Sink.Count;
             ServiceResultException lockoutException = await Assert.ThrowsAsync<ServiceResultException>(async () => await m_server.ActivateSessionAsync(
                     secureChannelContext,
                     requestHeader,
@@ -202,6 +205,30 @@ namespace Opc.Ua.Server.Tests
             Assert.That(lockoutException, Is.Not.Null);
             Assert.That(lockoutException.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             Assert.That(lockoutException.Message, Does.Contain("Too many failed authentication attempts"));
+            AuditActivateSessionEventState audit = m_server.Sink.Snapshot()
+                .Skip(auditCount)
+                .OfType<AuditActivateSessionEventState>()
+                .Single();
+            Assert.That(audit.Status!.Value, Is.False);
+            Assert.That(audit.ClientUserId!.Value, Is.EqualTo("user1"));
+            Assert.That(audit.Message!.Value.Text, Does.Contain("Too many failed authentication attempts"));
+
+            var otherUser = new UserNameIdentityToken
+            {
+                UserName = "user2",
+                Password = "password1"u8.ToArray().ToByteString(),
+                PolicyId = userNamePolicy.PolicyId
+            };
+            ActivateSessionResponse response = await m_server.ActivateSessionAsync(
+                secureChannelContext,
+                requestHeader,
+                newCreateResponse.ServerSignature,
+                [],
+                [],
+                new ExtensionObject(otherUser),
+                null,
+                RequestLifetime.None).ConfigureAwait(false);
+            ServerFixtureUtils.ValidateResponse(response.ResponseHeader);
 
             await m_server.CloseSessionAsync(
                 secureChannelContext,
@@ -326,7 +353,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Verifies that successful username authentication clears prior failed attempts for the client application.
+        /// Verifies that successful username authentication clears prior failed attempts for that account.
         /// </summary>
         /// <exception cref="AssertionException"></exception>
         [Test]
@@ -338,6 +365,7 @@ namespace Opc.Ua.Server.Tests
             UserTokenPolicy userNamePolicy = endpoint.UserIdentityTokens.Find(
                 policy => policy.TokenType == UserTokenType.UserName)
                 ?? throw new AssertionException("The endpoint must advertise a Username token policy.");
+            userNamePolicy.SecurityPolicyUri = SecurityPolicies.None;
 
             SecureChannelContext secureChannelContext = CreateSecureChannelContext(sessionName, endpoint);
             var requestHeader = new RequestHeader();
@@ -360,7 +388,7 @@ namespace Opc.Ua.Server.Tests
 
             var invalidToken = new UserNameIdentityToken
             {
-                UserName = "clearuser",
+                UserName = "user1",
                 Password = System.Text.Encoding.UTF8.GetBytes("wrongpassword").ToByteString(),
                 PolicyId = userNamePolicy.PolicyId
             };
@@ -378,8 +406,7 @@ namespace Opc.Ua.Server.Tests
 
             for (int i = 0; i < 3; i++)
             {
-                try
-                {
+                ServiceResultException failure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                     await m_server.ActivateSessionAsync(
                         secureChannelContext,
                         requestHeader,
@@ -388,11 +415,8 @@ namespace Opc.Ua.Server.Tests
                         [],
                         new ExtensionObject(invalidToken),
                         null,
-                        RequestLifetime.None).ConfigureAwait(false);
-                }
-                catch (ServiceResultException)
-                {
-                }
+                        RequestLifetime.None).ConfigureAwait(false));
+                Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             }
 
             ActivateSessionResponse activateResponse = await m_server.ActivateSessionAsync(
@@ -409,8 +433,7 @@ namespace Opc.Ua.Server.Tests
 
             for (int i = 0; i < 4; i++)
             {
-                try
-                {
+                ServiceResultException failure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                     await m_server.ActivateSessionAsync(
                         secureChannelContext,
                         requestHeader,
@@ -419,11 +442,8 @@ namespace Opc.Ua.Server.Tests
                         [],
                         new ExtensionObject(invalidToken),
                         null,
-                        RequestLifetime.None).ConfigureAwait(false);
-                }
-                catch (ServiceResultException)
-                {
-                }
+                        RequestLifetime.None).ConfigureAwait(false));
+                Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             }
 
             activateResponse = await m_server.ActivateSessionAsync(
@@ -476,6 +496,7 @@ namespace Opc.Ua.Server.Tests
                 UserTokenPolicy userNamePolicy = endpoint.UserIdentityTokens.Find(
                     policy => policy.TokenType == UserTokenType.UserName)
                     ?? throw new AssertionException("The endpoint must advertise a Username token policy.");
+                userNamePolicy.SecurityPolicyUri = SecurityPolicies.None;
 
                 SecureChannelContext secureChannelContext = CreateSecureChannelContext(sessionName, endpoint);
                 var requestHeader = new RequestHeader();
@@ -498,7 +519,7 @@ namespace Opc.Ua.Server.Tests
 
                 var invalidToken = new UserNameIdentityToken
                 {
-                    UserName = "lockoutuser",
+                    UserName = "user1",
                     Password = System.Text.Encoding.UTF8.GetBytes("wrongpassword").ToByteString(),
                     PolicyId = userNamePolicy.PolicyId
                 };
@@ -581,6 +602,18 @@ namespace Opc.Ua.Server.Tests
                 serverChannelCertificate: null,
                 channelThumbprint: null,
                 peerAddress: peerAddress);
+        }
+
+        private sealed class AuditReferenceServer(ITelemetryContext telemetry) : ReferenceServer(telemetry)
+        {
+            public ServiceAuditEnvelopeTests.CapturingAuditEventSink Sink { get; } = new();
+
+            protected override IAuditEventSink CreateAuditEventSink(
+                IServerInternal server,
+                IAuditEventSink addressSpaceSink)
+            {
+                return CompositeAuditEventSink.Combine(addressSpaceSink, [Sink]);
+            }
         }
     }
 }

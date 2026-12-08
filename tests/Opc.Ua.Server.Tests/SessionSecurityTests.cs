@@ -1340,6 +1340,59 @@ namespace Opc.Ua.Server.Tests
             Assert.That(other.Session.Activated, Is.True);
         }
 
+        [Test]
+        public async Task VerifiedUserCertificateLockoutDoesNotBlockAnotherCertificateAsync()
+        {
+            EndpointDescription endpoint = CreateEndpoint(MessageSecurityMode.SignAndEncrypt);
+            endpoint.UserIdentityTokens = endpoint.UserIdentityTokens.AddItem(new UserTokenPolicy
+            {
+                PolicyId = "certificate",
+                TokenType = UserTokenType.Certificate,
+                SecurityPolicyUri = SecurityPolicies.Basic256Sha256
+            });
+            using SecuritySessionManager manager = CreateManager(maxFailedAuthenticationAttempts: 1);
+            CreatedSession created = await CreateSessionAsync(
+                manager, endpoint, "client-channel", m_clientCertificate).ConfigureAwait(false);
+            SignatureData clientSignature = CreateClientSignature(
+                created.Context, created.ClientNonce, created.ServerNonce, m_clientCertificate);
+            SecurityPolicyInfo policy = SecurityPolicies.Default.GetInfo(SecurityPolicies.Basic256Sha256)!;
+            SecureChannelContext channel = created.Context.ChannelContext!;
+            byte[] dataToSign = policy.GetUserTokenSignatureData(
+                channel.ChannelThumbprint.ToArrayOrNull(),
+                created.ServerNonce.ToArray(),
+                m_serverCertificate.RawData,
+                channel.ServerChannelCertificate.ToArrayOrNull(),
+                m_clientCertificate.RawData,
+                channel.ClientChannelCertificate.ToArrayOrNull(),
+                created.ClientNonce.ToArray(),
+                endpoint.SecurityMode);
+
+            async Task ActivateAsync(Certificate userCertificate)
+            {
+                SignatureData userSignature = await SecurityPolicies.Default.CreateSignatureDataAsync(
+                    policy, userCertificate, dataToSign, CancellationToken.None).ConfigureAwait(false);
+                var identity = new ExtensionObject(new X509IdentityToken
+                {
+                    PolicyId = "certificate",
+                    CertificateData = userCertificate.RawData.ToByteString()
+                });
+                await manager.ActivateSessionAsync(
+                    created.Context, created.Result.AuthenticationToken, clientSignature,
+                    identity, userSignature, [], default).ConfigureAwait(false);
+            }
+
+            manager.FailNextAuthentication(new ServiceResultException(StatusCodes.BadIdentityTokenRejected));
+            ServiceResultException rejected = (await Assert.ThrowsAsync<ServiceResultException>(
+                () => ActivateAsync(m_clientCertificate)))!;
+            Assert.That(rejected.StatusCode, Is.EqualTo(StatusCodes.BadIdentityTokenRejected));
+            ServiceResultException locked = (await Assert.ThrowsAsync<ServiceResultException>(
+                () => ActivateAsync(m_clientCertificate)))!;
+            Assert.That(locked.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+
+            await ActivateAsync(m_otherClientCertificate).ConfigureAwait(false);
+            Assert.That(created.Result.Session.Activated, Is.True);
+        }
+
         private SecuritySessionManager CreateManager(
             Func<IUserIdentityTokenHandler, string>? canonicalize = null,
             int maxFailedAuthenticationAttempts = 0)
