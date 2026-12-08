@@ -306,25 +306,23 @@ namespace Opc.Ua.Client.ComplexTypes
             CancellationToken ct = default)
         {
             // cache type encodings
-#pragma warning disable IDE0008 // Use explicit type
-            var encodings = await FindReferencesAsync(
+            ArrayOf<INode> encodings = await FindReferencesAsync(
                 nodeIds,
                 ReferenceTypeIds.HasEncoding,
                 false,
                 ct)
                 .ConfigureAwait(false);
-#pragma warning restore IDE0008 // Use explicit type
+
+            // A failed target read can leave a nameless placeholder or a null entry.
+            encodings = encodings.Filter(r => r is { BrowseName.Name.Length: > 0 });
 
             // cache dictionary descriptions
-            nodeIds = encodings.ConvertAll(r => r.NodeId);
-#pragma warning disable IDE0008 // Use explicit type
-            var descriptions = await FindReferencesAsync(
-                nodeIds,
+            await FindReferencesAsync(
+                encodings.ConvertAll(r => r.NodeId),
                 ReferenceTypeIds.HasDescription,
                 false,
                 ct)
                 .ConfigureAwait(false);
-#pragma warning restore IDE0008 // Use explicit type
 
             return encodings
                 .Filter(r => supportedEncodings.Contains(r.BrowseName.Name))
@@ -341,14 +339,13 @@ namespace Opc.Ua.Client.ComplexTypes
             string[] supportedEncodings,
             CancellationToken ct = default)
         {
-#pragma warning disable IDE0008 // Use explicit type
-            var references = await FindReferencesAsync(
+            ArrayOf<INode> references = await FindReferencesAsync(
                 nodeId,
                 ReferenceTypeIds.HasEncoding,
                 false,
                 ct)
                 .ConfigureAwait(false);
-#pragma warning restore IDE0008 // Use explicit type
+            references = references.Filter(r => r is { BrowseName.Name.Length: > 0 });
 
             ExpandedNodeId binaryEncodingId = references
                 .Find(r => r.BrowseName.Name == BrowseNames.DefaultBinary)?
