@@ -364,12 +364,12 @@ namespace Opc.Ua.Server.StateMachines
             return available =>
             {
                 available.Value = read();
-                available.OnSimpleReadValue =
-                    (ISystemContext ctx, NodeState node, ref Variant value) =>
+                available.ValueSource = VariableValueSource.Callback(
+                    (NodeCallbackContext ctx, BaseVariableState node, ref Variant value) =>
                     {
                         value = Variant.From(read());
                         return ServiceResult.Good;
-                    };
+                    });
             };
         }
 

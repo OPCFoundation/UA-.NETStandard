@@ -718,16 +718,16 @@ namespace Opc.Ua.Server.FileSystem
 
             private void BindMethod(
                 string name,
-                Func<NodeId, ArrayOf<Variant>, List<Variant>, CancellationToken, ValueTask> invoke)
+                Func<NodeId, ArrayOf<Variant>, Variant[], CancellationToken, ValueTask> invoke)
             {
                 MethodState method = File.FindChild(m_context, new QualifiedName(name)) as MethodState
                     ?? throw new InvalidOperationException("The FileType method is missing: " + name);
-                method.OnCallMethod2Async = async (context, _, _, arguments, output, ct) =>
+                method.OnCall = async (context, call) =>
                 {
                     try
                     {
-                        await invoke((context as ISessionSystemContext)?.SessionId ?? NodeId.Null,
-                            arguments, output, ct).ConfigureAwait(false);
+                        await invoke(context.SessionId,
+                            call.InputArguments, call.OutputArguments, context.CancellationToken).ConfigureAwait(false);
                         return ServiceResult.Good;
                     }
                     catch (ServiceResultException exception)

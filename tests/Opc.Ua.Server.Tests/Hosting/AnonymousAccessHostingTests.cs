@@ -352,10 +352,10 @@ namespace Opc.Ua.Server.Tests.Hosting
                         setpointId = setpoint.NodeId;
                         actuateId = nodes
                             .AddMethod("Actuate", devices.NodeId)
-                            .OnCall((_, _, _, _, _) =>
+                            .OnCall((_, _) =>
                             {
                                 Interlocked.Increment(ref actuateCalls);
-                                return ServiceResult.Good;
+                                return new ValueTask<ServiceResult>(ServiceResult.Good);
                             })
                             .Node.NodeId;
                     })

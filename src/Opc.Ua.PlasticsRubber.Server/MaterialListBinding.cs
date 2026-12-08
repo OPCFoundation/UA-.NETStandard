@@ -47,7 +47,7 @@ namespace Opc.Ua.PlasticsRubber.Server
             m_binding = new PlasticsRubberMethodBinding(node, owner.SystemContext, accessPolicy);
             if (node.AddMaterial != null)
             {
-                node.AddMaterial.OnCallAsync = async (context, method, target, id, name, density, ct) =>
+                node.AddMaterial.OnCall = async (context, method, target, id, name, density) =>
                     new AddMaterialMethodStateResult
                     {
                         ServiceResult = await m_binding.ExecuteAsync(
@@ -64,13 +64,13 @@ namespace Opc.Ua.PlasticsRubber.Server
                                     await provider.AddAsync(request, id, name, density, token).ConfigureAwait(false);
                                 await ApplyAsync(committed, token).ConfigureAwait(false);
                             },
-                            ct).ConfigureAwait(false)
+                            context.CancellationToken).ConfigureAwait(false)
                     };
                 m_binding.Track(node.AddMaterial);
             }
             if (node.RemoveMaterialById != null)
             {
-                node.RemoveMaterialById.OnCallAsync = async (context, method, target, id, ct) =>
+                node.RemoveMaterialById.OnCall = async (context, method, target, id) =>
                     new RemoveMaterialByIdMethodStateResult
                     {
                         ServiceResult = await m_binding.ExecuteAsync(
@@ -82,7 +82,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                                     await provider.RemoveAsync(request, id, token).ConfigureAwait(false);
                                 await ApplyAsync(committed, token).ConfigureAwait(false);
                             },
-                            ct).ConfigureAwait(false)
+                            context.CancellationToken).ConfigureAwait(false)
                     };
                 m_binding.Track(node.RemoveMaterialById);
             }

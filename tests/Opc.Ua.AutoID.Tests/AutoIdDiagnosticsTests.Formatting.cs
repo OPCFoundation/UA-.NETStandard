@@ -33,7 +33,7 @@ namespace Opc.Ua.AutoID.Tests
                     Assert.That(variable.TypeDefinitionId,
                         Is.EqualTo(Opc.Ua.VariableTypeIds.MultiStateDiscreteType));
                     Assert.That(variable.AccessLevel, Is.EqualTo(AccessLevels.CurrentReadOrWrite));
-                    Assert.That(variable.OnWriteValueAsync, Is.Not.Null);
+                    Assert.That(variable.HasWriteCallback(), Is.True);
                     Assert.That(variable.EnumStrings!.Value.ToArray()!.Select(value => value.Text),
                         Is.EqualTo(s_rawDiagnosticFormats));
                     Assert.That(variable.EnumStrings.AccessLevel, Is.EqualTo(AccessLevels.CurrentRead));
@@ -125,10 +125,10 @@ namespace Opc.Ua.AutoID.Tests
                     });
                 var events = new EventCapture(reader.Device);
                 var device = (RfidReaderDeviceState)reader.Device;
-                ReadTagMethodStateResult result = await device.ReadTag!.OnCallAsync!(
-                    fixture.Context, device.ReadTag, device.NodeId,
+                ReadTagMethodStateResult result = await device.ReadTag!.OnCall!(
+                    new NodeCallbackContext(fixture.Context, CancellationToken.None), device.ReadTag, device.NodeId,
                     AutoIdTestData.Epc(AutoIdTestData.Bytes(1, 2)), "EPC", 1, 0, 2,
-                    ByteString.Empty, CancellationToken.None).ConfigureAwait(false);
+                    ByteString.Empty).ConfigureAwait(false);
                 RfidAccessResult access = events.Of<RfidAccessEventState>().Single().AccessResult!.Value[0];
                 Assert.Multiple(() =>
                 {
@@ -143,10 +143,10 @@ namespace Opc.Ua.AutoID.Tests
                 provider.Setup(value => value.FormatRWDataAsync(
                     It.IsAny<ScanData>(), It.IsAny<string>(), It.IsAny<ArrayOf<string>>(),
                     It.IsAny<CancellationToken>())).Throws(new InvalidOperationException("Formatting failed."));
-                ReadTagMethodStateResult afterFailure = await device.ReadTag.OnCallAsync!(
-                    fixture.Context, device.ReadTag, device.NodeId,
+                ReadTagMethodStateResult afterFailure = await device.ReadTag.OnCall!(
+                    new NodeCallbackContext(fixture.Context, CancellationToken.None), device.ReadTag, device.NodeId,
                     AutoIdTestData.Epc(AutoIdTestData.Bytes(1, 2)), "EPC", 1, 0, 2,
-                    ByteString.Empty, CancellationToken.None).ConfigureAwait(false);
+                    ByteString.Empty).ConfigureAwait(false);
                 Assert.Multiple(() =>
                 {
                     Assert.That(ServiceResult.IsGood(afterFailure.ServiceResult), Is.True);
@@ -155,10 +155,10 @@ namespace Opc.Ua.AutoID.Tests
                     Assert.That(events.Of<RfidAccessEventState>().Count(), Is.EqualTo(2));
                     Assert.That(FormatterDiagnostic(reader).StatusCode, Is.EqualTo(StatusCodes.BadNoData));
                 });
-                ReadTagMethodStateResult protectedData = await device.ReadTag.OnCallAsync!(
-                    fixture.Context, device.ReadTag, device.NodeId,
+                ReadTagMethodStateResult protectedData = await device.ReadTag.OnCall!(
+                    new NodeCallbackContext(fixture.Context, CancellationToken.None), device.ReadTag, device.NodeId,
                     AutoIdTestData.Epc(AutoIdTestData.Bytes(1, 2)), "EPC", 0, 0, 2,
-                    ByteString.Empty, CancellationToken.None).ConfigureAwait(false);
+                    ByteString.Empty).ConfigureAwait(false);
                 Assert.That(protectedData.Status, Is.EqualTo(AutoIdOperationStatusEnumeration.SUCCESS));
                 Assert.That(events.Of<RfidAccessEventState>().Last().AccessResult!.Value[0].EncodingMask &
                     (uint)RfidAccessResultFields.RWData, Is.Zero);
@@ -586,7 +586,7 @@ namespace Opc.Ua.AutoID.Tests
         private static async ValueTask<ServiceResult> WriteFormatAsync(AutoIdReader reader, ArrayOf<uint> selected)
         {
             BaseVariableState variable = FormatSelection(reader);
-            AttributeWriteResult result = await variable.OnWriteValueAsync!(
+            AttributeWriteResult result = await variable.InvokeWriteAsync(
                 reader.Runtime.SystemContext, variable, default, Variant.From(selected),
                 CancellationToken.None).ConfigureAwait(false);
             return result.Result;

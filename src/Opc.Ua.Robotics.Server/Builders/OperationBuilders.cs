@@ -400,8 +400,9 @@ namespace Opc.Ua.Robotics.Server.Builders
 
             Scope.EnsureMutable();
             Machine.AddGetReady(Scope.Context);
-            Machine.GetReady!.OnCallAsync = async (_, _, _, cancellationToken) =>
+            Machine.GetReady!.OnCall = async (callContext, _, _) =>
             {
+                CancellationToken cancellationToken = callContext.CancellationToken;
                 ServiceResult result = await InvokeOperationAsync(
                     RoboticsOperationState.Idle,
                     RoboticsOperationState.Ready,
@@ -427,8 +428,9 @@ namespace Opc.Ua.Robotics.Server.Builders
 
             Scope.EnsureMutable();
             Machine.AddStart(Scope.Context);
-            Machine.Start!.OnCallAsync = async (_, _, _, cancellationToken) =>
+            Machine.Start!.OnCall = async (callContext, _, _) =>
             {
+                CancellationToken cancellationToken = callContext.CancellationToken;
                 ServiceResult result = await InvokeOperationAsync(
                     RoboticsOperationState.Ready,
                     RoboticsOperationState.Executing,
@@ -454,8 +456,9 @@ namespace Opc.Ua.Robotics.Server.Builders
 
             Scope.EnsureMutable();
             Machine.AddStop(Scope.Context);
-            Machine.Stop!.OnCallAsync = async (_, _, _, stopMode, cancellationToken) =>
+            Machine.Stop!.OnCall = async (callContext, _, _, stopMode) =>
             {
+                CancellationToken cancellationToken = callContext.CancellationToken;
                 ServiceResult result = await InvokeStopAsync(stopMode, handler, cancellationToken)
                     .ConfigureAwait(false);
                 return new StopMethodStateResult
@@ -477,8 +480,9 @@ namespace Opc.Ua.Robotics.Server.Builders
 
             Scope.EnsureMutable();
             Machine.AddStandDown(Scope.Context);
-            Machine.StandDown!.OnCallAsync = async (_, _, _, cancellationToken) =>
+            Machine.StandDown!.OnCall = async (callContext, _, _) =>
             {
+                CancellationToken cancellationToken = callContext.CancellationToken;
                 ServiceResult result = await InvokeOperationAsync(
                     RoboticsOperationState.Ready,
                     RoboticsOperationState.Idle,

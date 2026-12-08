@@ -783,7 +783,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var harness = new Harness();
             (SessionSystemContext context, DeviceRegistrarState registrar) = CreateRegistrar();
             registrar.BindToRuntime(harness.Runtime);
-            Assert.That(registrar.ProvideIdentities!.OnCallMethod2Async, Is.Not.Null);
+            Assert.That(((MethodState)registrar.ProvideIdentities!).OnCall, Is.Not.Null);
             ArrayOf<ManagerDescription> expected =
             [
                 new ManagerDescription { PurposeUri = "urn:manager:test", EndpointUrls = ["https://manager/"] }
@@ -791,7 +791,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             harness.Managers.Setup(m => m.GetManagersAsync(Device, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(expected);
 
-            var outputs = new List<Variant> { default };
+            var outputs = new Variant[] { default };
             ServiceResult update = await CallAsync(
                 registrar.UpdateSoftwareStatus!, context, [Device, true, "2.0"], []).ConfigureAwait(false);
             ServiceResult endpoint = await CallAsync(
@@ -1022,9 +1022,11 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             MethodState method,
             ISystemContext context,
             ArrayOf<Variant> inputs,
-            List<Variant> outputs)
+            Variant[] outputs)
         {
-            return method.OnCallMethod2Async!(context, method, new NodeId("registrar", 0), inputs, outputs, default);
+            return method.OnCall!(
+                new NodeCallbackContext(context),
+                new MethodCall(method, new NodeId("registrar", 0), inputs, outputs));
         }
 
         private static SessionSystemContext CreateContext(

@@ -164,22 +164,24 @@ namespace Opc.Ua.Types.Tests.State
             var node = new BaseDataVariableState(null);
             Assert.That(NodeStateMemoryEvidence.CallbackGroups(node), Is.EqualTo((string.Empty, 0)));
             node.OnStateChangedAsync = static (_, _, _, _) => default;
-            node.OnReadValue = ReadValue;
-            node.OnWriteValue = ReadValue;
+            node.ValueSource = VariableValueSource.Callback(ReadValue, ReadValue);
             node.StateChangedAsync += static (_, _, _, _) => default;
             NodeStateReportEventHandler reported = static (_, _, _) => { };
             node.EventReported += reported;
             Assert.That(NodeStateMemoryEvidence.CallbackGroups(node),
-                Is.EqualTo(("Behavior+EventSubscription+Value", 5)));
-            node.OnReadValue += ReadValue;
-            Assert.That(NodeStateMemoryEvidence.CallbackGroups(node).Slots, Is.EqualTo(5));
+                Is.EqualTo(("Behavior+EventSubscription+Value", 4)));
+            // replacing the source keeps one Value slot.
+            node.ValueSource = VariableValueSource.Callback(ReadValue, ReadValue);
+            Assert.That(NodeStateMemoryEvidence.CallbackGroups(node).Slots, Is.EqualTo(4));
             node.OnStateChangedAsync = null;
-            Assert.That(NodeStateMemoryEvidence.CallbackGroups(node), Is.EqualTo(("EventSubscription+Value", 4)));
-            node.EventReported -= reported;
             Assert.That(NodeStateMemoryEvidence.CallbackGroups(node), Is.EqualTo(("EventSubscription+Value", 3)));
+            node.EventReported -= reported;
+            Assert.That(NodeStateMemoryEvidence.CallbackGroups(node), Is.EqualTo(("EventSubscription+Value", 2)));
+            node.ValueSource = VariableValueSource.Stored;
+            Assert.That(NodeStateMemoryEvidence.CallbackGroups(node), Is.EqualTo(("EventSubscription", 1)));
             NodeState synthetic = NodeStateMemoryScenarios.Construct(
                 NodeStateMemoryScenarios.Select("Variable.Synthetic.Callbacks"), 17);
-            Assert.That(NodeStateMemoryEvidence.CallbackGroups(synthetic), Is.EqualTo(("Behavior+Value", 5)));
+            Assert.That(NodeStateMemoryEvidence.CallbackGroups(synthetic), Is.EqualTo(("Behavior+Value", 2)));
         }
 
         /// <summary>
@@ -421,13 +423,9 @@ namespace Opc.Ua.Types.Tests.State
 #endif
 
         private static ServiceResult ReadValue(
-            ISystemContext context,
-            NodeState node,
-            NumericRange range,
-            QualifiedName encoding,
-            ref Variant value,
-            ref StatusCode status,
-            ref DateTimeUtc timestamp)
+            NodeCallbackContext context,
+            BaseVariableState node,
+            ref Variant value)
         {
             return ServiceResult.Good;
         }

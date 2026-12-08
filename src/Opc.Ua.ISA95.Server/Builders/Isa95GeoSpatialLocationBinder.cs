@@ -86,16 +86,15 @@ namespace Opc.Ua.ISA95.Server.Builders
             IGeoLocationTextFormatter effectiveFormatter =
                 formatter ?? WktGeoLocationTextFormatter.Instance;
 
-            state.OnReadValueAsync = async (ctx, node, indexRange, dataEncoding, ct) =>
+            state.ValueSource = new CallbackValueSource(async (ctx, node, request) =>
             {
                 GeoLocationSample sample = await provider
-                    .ReadAsync(sourceId, ct).ConfigureAwait(false);
-                return new AttributeReadResult(
-                    ServiceResult.Good,
+                    .ReadAsync(sourceId, ctx.CancellationToken).ConfigureAwait(false);
+                return new ValueReadResult(
                     ToVariant(effectiveFormatter, sample),
                     sample.StatusCode,
                     sample.GetEffectiveSourceTimestamp());
-            };
+            });
 
             ILogger logger = context.Telemetry.CreateLogger(
                 typeof(Isa95GeoSpatialLocationBinder).FullName!);

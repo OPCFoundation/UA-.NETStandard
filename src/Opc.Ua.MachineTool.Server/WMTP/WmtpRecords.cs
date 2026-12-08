@@ -145,33 +145,33 @@ namespace Opc.Ua.MachineTool.Server
                 state.ReportNumberOfStoredRecordsTime, state.DeleteAllStoredRecords,
                 state.DeleteStoredRecordsIndex, state.DeleteStoredRecordsTime,
                 state.CombinedReportFirstValue, state.CombinedReportLastValue);
-            state.CombinedReportAll!.OnCallAsync = async (ctx, _, _, token) =>
+            state.CombinedReportAll!.OnCall = async (ctx, _, _) =>
                 new CombinedReportAllWMTPWorkCycleDataTypeMethodStateResult
                 {
                     ServiceResult = ServiceResult.Good,
                     CombinedReport = Variant.FromStructure(await ReadAsync(
-                        new WmtpRecordQuery(), m_peripheral.Request(ctx), token).ConfigureAwait(false))
+                        new WmtpRecordQuery(), m_peripheral.Request(ctx), ctx.CancellationToken).ConfigureAwait(false))
                 };
             if (Has(WmtpRecordFeatures.ReportIndex))
             {
                 state.AddCombinedReportIndex(context);
-                state.CombinedReportIndex!.OnCallAsync = async (ctx, _, _, from, to, token) =>
+                state.CombinedReportIndex!.OnCall = async (ctx, _, _, from, to) =>
                     new CombinedReportIndexWMTPWorkCycleDataTypeMethodStateResult
                     {
                         ServiceResult = ServiceResult.Good,
                         CombinedReport = Variant.FromStructure(await ReadAsync(
-                            IndexQuery(from, to), m_peripheral.Request(ctx), token).ConfigureAwait(false))
+                            IndexQuery(from, to), m_peripheral.Request(ctx), ctx.CancellationToken).ConfigureAwait(false))
                     };
             }
             if (Has(WmtpRecordFeatures.ReportTime))
             {
                 state.AddCombinedReportTime(context);
-                state.CombinedReportTime!.OnCallAsync = async (ctx, _, _, from, to, token) =>
+                state.CombinedReportTime!.OnCall = async (ctx, _, _, from, to) =>
                     new CombinedReportTimeWMTPWorkCycleDataTypeMethodStateResult
                     {
                         ServiceResult = ServiceResult.Good,
                         CombinedReport = Variant.FromStructure(await ReadAsync(
-                            TimeQuery(from, to), m_peripheral.Request(ctx), token).ConfigureAwait(false))
+                            TimeQuery(from, to), m_peripheral.Request(ctx), ctx.CancellationToken).ConfigureAwait(false))
                     };
             }
         }
@@ -209,32 +209,32 @@ namespace Opc.Ua.MachineTool.Server
                 state.ReportNumberOfStoredRecordsTime, state.DeleteAllStoredRecords,
                 state.DeleteStoredRecordsIndex, state.DeleteStoredRecordsTime,
                 state.CombinedReportFirstValue, state.CombinedReportLastValue);
-            state.CombinedReportAll!.OnCallAsync = async (ctx, _, _, token) =>
+            state.CombinedReportAll!.OnCall = async (ctx, _, _) =>
                 new CombinedReportAllWMTPServiceCycleDataTypeMethodStateResult
                 {
                     ServiceResult = ServiceResult.Good,
-                    CombinedReport = await ReadAsync(new WmtpRecordQuery(), m_peripheral.Request(ctx), token)
+                    CombinedReport = await ReadAsync(new WmtpRecordQuery(), m_peripheral.Request(ctx), ctx.CancellationToken)
                         .ConfigureAwait(false)
                 };
             if (Has(WmtpRecordFeatures.ReportIndex))
             {
                 state.AddCombinedReportIndex(context);
-                state.CombinedReportIndex!.OnCallAsync = async (ctx, _, _, from, to, token) =>
+                state.CombinedReportIndex!.OnCall = async (ctx, _, _, from, to) =>
                     new CombinedReportIndexWMTPServiceCycleDataTypeMethodStateResult
                     {
                         ServiceResult = ServiceResult.Good,
-                        CombinedReport = await ReadAsync(IndexQuery(from, to), m_peripheral.Request(ctx), token)
+                        CombinedReport = await ReadAsync(IndexQuery(from, to), m_peripheral.Request(ctx), ctx.CancellationToken)
                             .ConfigureAwait(false)
                     };
             }
             if (Has(WmtpRecordFeatures.ReportTime))
             {
                 state.AddCombinedReportTime(context);
-                state.CombinedReportTime!.OnCallAsync = async (ctx, _, _, from, to, token) =>
+                state.CombinedReportTime!.OnCall = async (ctx, _, _, from, to) =>
                     new CombinedReportTimeWMTPServiceCycleDataTypeMethodStateResult
                     {
                         ServiceResult = ServiceResult.Good,
-                        CombinedReport = await ReadAsync(TimeQuery(from, to), m_peripheral.Request(ctx), token)
+                        CombinedReport = await ReadAsync(TimeQuery(from, to), m_peripheral.Request(ctx), ctx.CancellationToken)
                             .ConfigureAwait(false)
                     };
             }
@@ -253,32 +253,32 @@ namespace Opc.Ua.MachineTool.Server
             CombinedReportFirstValueMethodState? first,
             CombinedReportLastValueMethodState? last)
         {
-            abort.OnCallMethod2Async = async (context, _, _, _, _, token) =>
+            abort.OnCall = async (context, _) =>
             {
-                await m_peripheral.AbortAsync(m_peripheral.Request(context), token).ConfigureAwait(false);
+                await m_peripheral.AbortAsync(m_peripheral.Request(context), context.CancellationToken).ConfigureAwait(false);
                 return ServiceResult.Good;
             };
-            count.OnCallAsync = async (context, _, _, token) => new ReportNumberOfStoredRecordsMethodStateResult
+            count.OnCall = async (context, _, _) => new ReportNumberOfStoredRecordsMethodStateResult
             {
                 ServiceResult = ServiceResult.Good,
-                NumberOfStoredRecords = await CountAsync(new WmtpRecordQuery(), m_peripheral.Request(context), token)
+                NumberOfStoredRecords = await CountAsync(new WmtpRecordQuery(), m_peripheral.Request(context), context.CancellationToken)
                     .ConfigureAwait(false)
             };
             if (timeCount != null)
             {
-                timeCount.OnCallAsync = async (context, _, _, from, to, token) =>
+                timeCount.OnCall = async (context, _, _, from, to) =>
                     new ReportNumberOfStoredRecordsTimeMethodStateResult
                     {
                         ServiceResult = ServiceResult.Good,
                         NumberOfStoredRecords = await CountAsync(
-                            TimeQuery(from, to), m_peripheral.Request(context), token).ConfigureAwait(false)
+                            TimeQuery(from, to), m_peripheral.Request(context), context.CancellationToken).ConfigureAwait(false)
                     };
             }
             if (deleteAll != null)
             {
-                deleteAll.OnCallAsync = async (context, _, _, token) =>
+                deleteAll.OnCall = async (context, _, _) =>
                 {
-                    await DeleteAsync(new WmtpRecordQuery(), m_peripheral.Request(context), token)
+                    await DeleteAsync(new WmtpRecordQuery(), m_peripheral.Request(context), context.CancellationToken)
                         .ConfigureAwait(false);
                     return new DeleteAllStoredRecordsMethodStateResult
                     {
@@ -289,38 +289,38 @@ namespace Opc.Ua.MachineTool.Server
             }
             if (deleteIndex != null)
             {
-                deleteIndex.OnCallAsync = async (context, _, _, from, to, token) =>
+                deleteIndex.OnCall = async (context, _, _, from, to) =>
                 {
-                    await DeleteAsync(IndexQuery(from, to), m_peripheral.Request(context), token)
+                    await DeleteAsync(IndexQuery(from, to), m_peripheral.Request(context), context.CancellationToken)
                         .ConfigureAwait(false);
                     return new DeleteStoredRecordsIndexMethodStateResult { ServiceResult = ServiceResult.Good };
                 };
             }
             if (deleteTime != null)
             {
-                deleteTime.OnCallAsync = async (context, _, _, from, to, token) =>
+                deleteTime.OnCall = async (context, _, _, from, to) =>
                 {
-                    await DeleteAsync(TimeQuery(from, to), m_peripheral.Request(context), token)
+                    await DeleteAsync(TimeQuery(from, to), m_peripheral.Request(context), context.CancellationToken)
                         .ConfigureAwait(false);
                     return new DeleteStoredRecordsTimeMethodStateResult { ServiceResult = ServiceResult.Good };
                 };
             }
             if (first != null)
             {
-                first.OnCallAsync = async (context, _, _, token) => new CombinedReportFirstValueMethodStateResult
+                first.OnCall = async (context, _, _) => new CombinedReportFirstValueMethodStateResult
                 {
                     ServiceResult = ServiceResult.Good,
                     CombinedReport = (await ReadAsync(new WmtpRecordQuery { Selection = WmtpRecordSelection.First },
-                        m_peripheral.Request(context), token).ConfigureAwait(false))[0]
+                        m_peripheral.Request(context), context.CancellationToken).ConfigureAwait(false))[0]
                 };
             }
             if (last != null)
             {
-                last.OnCallAsync = async (context, _, _, token) => new CombinedReportLastValueMethodStateResult
+                last.OnCall = async (context, _, _) => new CombinedReportLastValueMethodStateResult
                 {
                     ServiceResult = ServiceResult.Good,
                     CombinedReport = (await ReadAsync(new WmtpRecordQuery { Selection = WmtpRecordSelection.Last },
-                        m_peripheral.Request(context), token).ConfigureAwait(false))[0]
+                        m_peripheral.Request(context), context.CancellationToken).ConfigureAwait(false))[0]
                 };
             }
         }

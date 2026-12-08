@@ -44,15 +44,14 @@ namespace Opc.Ua.AI.Tests
             try
             {
                 InvokeAsyncMethodStateResult started =
-                    await deployment.InvokeAsync!.OnCallAsync!(
-                        nm.SystemContext,
+                    await deployment.InvokeAsync!.OnCall!(
+                        new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                         deployment.InvokeAsync,
                         nm.PrimaryDeploymentId,
                         ByteString.From(Encoding.UTF8.GetBytes("{}")),
                         string.Empty,
                         "application/json",
-                        ArrayOf<Opc.Ua.KeyValuePair>.Empty,
-                        CancellationToken.None).ConfigureAwait(false);
+                        ArrayOf<Opc.Ua.KeyValuePair>.Empty).ConfigureAwait(false);
 
                 Assert.That(started.Job, Is.Not.EqualTo(NodeId.Null));
 
@@ -100,15 +99,14 @@ namespace Opc.Ua.AI.Tests
             var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
             InvokeAsyncMethodStateResult started =
-                await deployment.InvokeAsync!.OnCallAsync!(
-                    nm.SystemContext,
+                await deployment.InvokeAsync!.OnCall!(
+                    new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                     deployment.InvokeAsync,
                     nm.PrimaryDeploymentId,
                     ByteString.From(Encoding.UTF8.GetBytes("{}")),
                     string.Empty,
                     "application/json",
-                    ArrayOf<Opc.Ua.KeyValuePair>.Empty,
-                    CancellationToken.None).ConfigureAwait(false);
+                    ArrayOf<Opc.Ua.KeyValuePair>.Empty).ConfigureAwait(false);
 
             var job = nm.FindPredefinedNode<InferenceJobState>(started.Job);
             await WaitForHaltedAsync(job).ConfigureAwait(false);
@@ -153,15 +151,14 @@ namespace Opc.Ua.AI.Tests
                 }
             ];
 
-            InvokeAsyncMethodStateResult started = await deployment.InvokeAsync!.OnCallAsync!(
-                nm.SystemContext,
+            InvokeAsyncMethodStateResult started = await deployment.InvokeAsync!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 deployment.InvokeAsync,
                 nm.PrimaryDeploymentId,
                 ByteString.From(Encoding.UTF8.GetBytes("{}")),
                 string.Empty,
                 "application/json",
-                parameters,
-                CancellationToken.None).ConfigureAwait(false);
+                parameters).ConfigureAwait(false);
 
             InferenceJobState job = nm.FindPredefinedNode<InferenceJobState>(started.Job);
             await WaitForHaltedAsync(job).ConfigureAwait(false);
@@ -192,20 +189,18 @@ namespace Opc.Ua.AI.Tests
 
             ModelSourceState source = FindSource(nm);
 
-            TestConnectionMethodStateResult probe = await source.TestConnection!.OnCallAsync!(
-                nm.SystemContext,
+            TestConnectionMethodStateResult probe = await source.TestConnection!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 source.TestConnection,
-                source.NodeId,
-                CancellationToken.None).ConfigureAwait(false);
+                source.NodeId).ConfigureAwait(false);
 
-            ListModelsMethodStateResult listed = await source.ListModels!.OnCallAsync!(
-                nm.SystemContext,
+            ListModelsMethodStateResult listed = await source.ListModels!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 source.ListModels,
                 source.NodeId,
                 string.Empty,
                 0,
-                ByteString.Empty,
-                CancellationToken.None).ConfigureAwait(false);
+                ByteString.Empty).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -232,11 +227,10 @@ namespace Opc.Ua.AI.Tests
 
             ModelSourceState source = FindSource(nm);
 
-            TestConnectionMethodStateResult probe = await source.TestConnection!.OnCallAsync!(
-                nm.SystemContext,
+            TestConnectionMethodStateResult probe = await source.TestConnection!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 source.TestConnection,
-                source.NodeId,
-                CancellationToken.None).ConfigureAwait(false);
+                source.NodeId).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {

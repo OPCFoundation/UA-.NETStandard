@@ -100,23 +100,19 @@ namespace Opc.Ua.Types.Tests.State
         }
 
         [Test]
-        public void WriteWithOnWriteValueHandlerRejectsTypeMismatch()
+        public void WriteWithWriteCallbackRejectsTypeMismatch()
         {
             SystemContext context = CreateSystemContext();
             BaseDataVariableState variable = CreateVariable(DataTypeIds.String, ValueRanks.Scalar);
             variable.Value = "1";
             bool called = false;
-            variable.OnWriteValue = (
-                ISystemContext _,
-                NodeState _,
-                NumericRange _,
-                QualifiedName _,
-                ref Variant _,
-                ref StatusCode _,
-                ref DateTimeUtc _) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 called = true;
-                return ServiceResult.Good;
+                return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+            })
+            {
+                SupportsIndexRangeWrites = true
             };
 
             ServiceResult result = variable.WriteAttribute(
@@ -131,23 +127,19 @@ namespace Opc.Ua.Types.Tests.State
         }
 
         [Test]
-        public void WriteWithOnWriteValueHandlerMergesIndexRangeSlice()
+        public void WriteWithWriteCallbackMergesIndexRangeSlice()
         {
             SystemContext context = CreateSystemContext();
             BaseDataVariableState variable = CreateVariable(DataTypeIds.Int32, ValueRanks.OneDimension);
             variable.Value = Variant.From(s_initialArray);
             NumericRange observedRange = NumericRange.Null;
-            variable.OnWriteValue = (
-                ISystemContext _,
-                NodeState _,
-                NumericRange range,
-                QualifiedName _,
-                ref Variant _,
-                ref StatusCode _,
-                ref DateTimeUtc _) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, request) =>
             {
-                observedRange = range;
-                return ServiceResult.Good;
+                observedRange = request.IndexRange;
+                return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+            })
+            {
+                SupportsIndexRangeWrites = true
             };
 
             ServiceResult result = variable.WriteAttribute(
@@ -260,12 +252,12 @@ namespace Opc.Ua.Types.Tests.State
             SystemContext context = CreateSystemContext();
             BaseDataVariableState variable = CreateVariable(DataTypeIds.Double, ValueRanks.Scalar);
             bool called = false;
-            variable.OnWriteValueAsync = (c, n, range, value, ct) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 called = true;
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(ServiceResult.Good));
-            };
+            }) { SupportsIndexRangeWrites = true };
 
             ServiceResult result = await variable.WriteAttributeAsync(
                 context,
@@ -352,12 +344,12 @@ namespace Opc.Ua.Types.Tests.State
                 (byte)(AccessLevels.CurrentReadOrWrite | AccessLevels.StatusWrite),
                 AccessLevels.CurrentReadOrWrite);
             bool called = false;
-            variable.OnWriteValueAsync = (c, n, range, value, ct) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 called = true;
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(ServiceResult.Good));
-            };
+            }) { SupportsIndexRangeWrites = true };
 
             ServiceResult result = await variable.WriteAttributeAsync(
                 context,
@@ -494,22 +486,18 @@ namespace Opc.Ua.Types.Tests.State
         }
 
         [Test]
-        public void WriteWithOnWriteValueHandlerRejectsUndefinedEnumerationValue()
+        public void WriteWithWriteCallbackRejectsUndefinedEnumerationValue()
         {
             SystemContext context = CreateSystemContext();
             BaseDataVariableState variable = CreateVariable(s_enumTypeId, ValueRanks.Scalar);
             bool called = false;
-            variable.OnWriteValue = (
-                ISystemContext _,
-                NodeState _,
-                NumericRange _,
-                QualifiedName _,
-                ref Variant _,
-                ref StatusCode _,
-                ref DateTimeUtc _) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 called = true;
-                return ServiceResult.Good;
+                return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+            })
+            {
+                SupportsIndexRangeWrites = true
             };
 
             ServiceResult result = variable.WriteAttribute(

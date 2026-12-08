@@ -36,16 +36,15 @@ namespace Opc.Ua.AI.Tests
 
             var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
-            InvokeMethodStateResult result = await deployment.Invoke!.OnCallAsync!(
-                nm.SystemContext,
+            InvokeMethodStateResult result = await deployment.Invoke!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 deployment.Invoke,
                 nm.PrimaryDeploymentId,
                 ByteString.From(Encoding.UTF8.GetBytes("{}")),
                 string.Empty,
                 "application/json",
                 ArrayOf<Opc.Ua.KeyValuePair>.Empty,
-                5000,
-                CancellationToken.None).ConfigureAwait(false);
+                5000).ConfigureAwait(false);
 
             Assert.That(result.ModelUsed, Is.Not.EqualTo(NodeId.Null));
 

@@ -183,7 +183,7 @@ namespace Opc.Ua.PADIM.Server
             {
                 Add("Alarming", "Base Alarming", "Browsable Alarms");
             }
-            if (FindMember(State, "FactoryReset") is MethodState { OnCallMethod2Async: not null })
+            if (FindMember(State, "FactoryReset") is MethodState { OnCall: not null })
             {
                 Add("Admin", "IAdmin FactoryReset");
             }
@@ -331,11 +331,11 @@ namespace Opc.Ua.PADIM.Server
                 {
                     AddProcessOptions(facet, control);
                 }
-                if (FindMember(signal, "ZeroPointAdjustment") is MethodState { OnCallMethod2Async: not null })
+                if (FindMember(signal, "ZeroPointAdjustment") is MethodState { OnCall: not null })
                 {
                     Add(facet, "ZeroPointAdjustment method");
                 }
-                if (FindMember(signal, "AutoAdjustPositioner") is MethodState { OnCallMethod2Async: not null })
+                if (FindMember(signal, "AutoAdjustPositioner") is MethodState { OnCall: not null })
                 {
                     Add(facet, "AutoAdjustPositioner method");
                 }

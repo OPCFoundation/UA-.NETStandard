@@ -69,13 +69,11 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             device.Create(context, new NodeId("Device", ns),
                 new QualifiedName("Device", ns), new LocalizedText("Connected non-singleton DCA"), true);
             device.IsSingleton!.Value = false;
-            device.RequestTickets!.OnCallMethod2Async = (_, _, _, _, outputs, ct) =>
+            device.RequestTickets!.OnCall = (callContext, _, _) =>
             {
-                ct.ThrowIfCancellationRequested();
-                outputs.Clear();
+                callContext.CancellationToken.ThrowIfCancellationRequested();
                 ArrayOf<string> tickets = ["fixture-ticket"];
-                outputs.Add(new Variant(tickets));
-                return ValueTask.FromResult(ServiceResult.Good);
+                return ValueTask.FromResult(new RequestTicketsMethodStateResult { Tickets = tickets });
             };
             DeviceId = device.NodeId;
             SingletonId = device.IsSingleton.NodeId;
@@ -133,7 +131,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             m_paths.Add(node.NodeId, path);
             if (node is MethodState method)
             {
-                method.OnCallMethod2Async = ForwardAsync;
+                method.OnCall = ForwardAsync;
             }
             var children = new List<BaseInstanceState>();
             node.GetChildren(context, children);
@@ -147,14 +145,13 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// Routes the real Part 12 and File/TrustList operations through one transaction-owning secure session.
         /// After ApplyChanges, drains actual listener activation and reconnects instead of reusing a retired key.
         /// </summary>
-        private async ValueTask<ServiceResult> ForwardAsync(
-            ISystemContext context,
-            MethodState method,
-            NodeId objectId,
-            ArrayOf<Variant> inputs,
-            List<Variant> outputs,
-            CancellationToken ct)
+        private async ValueTask<ServiceResult> ForwardAsync(NodeCallbackContext context, MethodCall call)
         {
+            MethodState method = call.Method;
+            NodeId objectId = call.ObjectId;
+            ArrayOf<Variant> inputs = call.InputArguments;
+            Variant[] outputs = call.OutputArguments;
+            CancellationToken ct = context.CancellationToken;
             await m_gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
@@ -172,10 +169,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 }
                 ArrayOf<Variant> result = await session.CallAsync(remoteObject, remoteMethod, ct, arguments)
                     .ConfigureAwait(false);
-                outputs.Clear();
-                for (int i = 0; i < result.Count; i++)
+                for (int i = 0; i < result.Count && i < outputs.Length; i++)
                 {
-                    outputs.Add(result[i]);
+                    outputs[i] = result[i];
                 }
                 Calls.Add(method.BrowseName.Name!);
                 if (method.BrowseName.Name == Ua.BrowseNames.ApplyChanges)

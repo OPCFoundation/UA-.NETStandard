@@ -242,9 +242,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             harness.RefreshFailure = new OperationCanceledException("pre-refresh cancelled");
 
             await Assert.ThrowsAsync<OperationCanceledException>(async () =>
-                await harness.Root.DeleteFileSystemObject!.OnCallAsync!(
-                    harness.Context, harness.Root.DeleteFileSystemObject, harness.Root.NodeId, keptId,
-                    CancellationToken.None).ConfigureAwait(false));
+                await harness.Root.DeleteFileSystemObject!.OnCall!(
+                    new NodeCallbackContext(harness.Context),
+                    harness.Root.DeleteFileSystemObject, harness.Root.NodeId, keptId).ConfigureAwait(false));
 
             Assert.That(harness.MutationCount, Is.EqualTo(1));
             harness.Provider.Verify(provider => provider.DeleteAsync(
@@ -274,9 +274,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             harness.BeforeEnumeration = cancellation.Cancel;
 
             OperationCanceledException failure = (await Assert.ThrowsAsync<OperationCanceledException>(async () =>
-                await harness.Root.DeleteFileSystemObject!.OnCallAsync!(
-                    harness.Context, harness.Root.DeleteFileSystemObject, harness.Root.NodeId, keptId,
-                    cancellation.Token).ConfigureAwait(false)))!;
+                await harness.Root.DeleteFileSystemObject!.OnCall!(
+                    new NodeCallbackContext(harness.Context, cancellation.Token),
+                    harness.Root.DeleteFileSystemObject, harness.Root.NodeId, keptId).ConfigureAwait(false)))!;
 
             Assert.That(failure.CancellationToken, Is.EqualTo(cancellation.Token));
             Assert.That(harness.MutationCount, Is.EqualTo(1));

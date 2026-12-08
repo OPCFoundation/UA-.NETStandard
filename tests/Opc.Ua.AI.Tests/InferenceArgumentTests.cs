@@ -27,16 +27,15 @@ namespace Opc.Ua.AI.Tests
             using AINodeManager nm = await CreateAsync(backend).ConfigureAwait(false);
             DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
-            InvokeMethodStateResult result = await deployment.Invoke!.OnCallAsync!(
-                nm.SystemContext,
+            InvokeMethodStateResult result = await deployment.Invoke!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 deployment.Invoke,
                 nm.PrimaryDeploymentId,
                 ByteString.From(Encoding.UTF8.GetBytes("{}")),
                 string.Empty,
                 "application/json",
                 Parameters(),
-                5000,
-                CancellationToken.None).ConfigureAwait(false);
+                5000).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -54,26 +53,24 @@ namespace Opc.Ua.AI.Tests
             using AINodeManager nm = await CreateAsync(backend).ConfigureAwait(false);
             DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
-            InvokeMethodStateResult inline = await deployment.Invoke!.OnCallAsync!(
-                nm.SystemContext,
+            InvokeMethodStateResult inline = await deployment.Invoke!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 deployment.Invoke,
                 nm.PrimaryDeploymentId,
                 default,
                 "https://example.test/request.json",
                 "application/json",
                 ArrayOf<Opc.Ua.KeyValuePair>.Empty,
-                5000,
-                CancellationToken.None).ConfigureAwait(false);
+                5000).ConfigureAwait(false);
 
-            InvokeAsyncMethodStateResult asynchronous = await deployment.InvokeAsync!.OnCallAsync!(
-                nm.SystemContext,
+            InvokeAsyncMethodStateResult asynchronous = await deployment.InvokeAsync!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 deployment.InvokeAsync,
                 nm.PrimaryDeploymentId,
                 default,
                 "https://example.test/request.json",
                 "application/json",
-                ArrayOf<Opc.Ua.KeyValuePair>.Empty,
-                CancellationToken.None).ConfigureAwait(false);
+                ArrayOf<Opc.Ua.KeyValuePair>.Empty).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -91,16 +88,15 @@ namespace Opc.Ua.AI.Tests
                 .ConfigureAwait(false);
             DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
-            InvokeMethodStateResult result = await deployment.Invoke!.OnCallAsync!(
-                nm.SystemContext,
+            InvokeMethodStateResult result = await deployment.Invoke!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 deployment.Invoke,
                 nm.PrimaryDeploymentId,
                 ByteString.From(Encoding.UTF8.GetBytes("{}")),
                 string.Empty,
                 "application/json",
                 Parameters(),
-                5000,
-                CancellationToken.None).ConfigureAwait(false);
+                5000).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
@@ -112,8 +108,8 @@ namespace Opc.Ua.AI.Tests
             using AINodeManager nm = await CreateAsync(backend).ConfigureAwait(false);
             DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
-            InvokeMethodStateResult result = await deployment.Invoke!.OnCallAsync!(
-                nm.SystemContext,
+            InvokeMethodStateResult result = await deployment.Invoke!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 deployment.Invoke,
                 nm.PrimaryDeploymentId,
                 ByteString.From(Encoding.UTF8.GetBytes("{}")),
@@ -128,8 +124,7 @@ namespace Opc.Ua.AI.Tests
                     Parameter("offset", Variant.From((sbyte)-2)),
                     Parameter("stream", Variant.From(false))
                 ],
-                5000,
-                CancellationToken.None).ConfigureAwait(false);
+                5000).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
             IReadOnlyDictionary<string, string> forwarded = backend.Requests[0].Parameters;
@@ -161,16 +156,15 @@ namespace Opc.Ua.AI.Tests
 
             foreach (KeyValuePair<string, Variant> candidate in rejected)
             {
-                InvokeMethodStateResult result = await deployment.Invoke!.OnCallAsync!(
-                    nm.SystemContext,
+                InvokeMethodStateResult result = await deployment.Invoke!.OnCall!(
+                    new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                     deployment.Invoke,
                     nm.PrimaryDeploymentId,
                     ByteString.From(Encoding.UTF8.GetBytes("{}")),
                     string.Empty,
                     "application/json",
                     [Parameter("temperature", candidate.Value)],
-                    5000,
-                    CancellationToken.None).ConfigureAwait(false);
+                    5000).ConfigureAwait(false);
 
                 Assert.That(
                     result.ServiceResult.StatusCode,

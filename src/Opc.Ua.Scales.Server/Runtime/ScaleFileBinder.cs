@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Opc.Ua.Scales.Server.Runtime
 {
@@ -65,30 +66,47 @@ namespace Opc.Ua.Scales.Server.Runtime
 
             if (file.Open != null)
             {
-                file.Open.OnCall = (ISystemContext context, MethodState _, NodeId __, byte mode, ref uint handle) =>
-                    Open(context, file, mode, ref handle);
+                file.Open.OnCall = (context, _, _, mode) =>
+                {
+                    uint handle = 0;
+                    ServiceResult result = Open(context.SystemContext, file, mode, ref handle);
+                    return new ValueTask<OpenMethodStateResult>(
+                        new OpenMethodStateResult { ServiceResult = result, FileHandle = handle });
+                };
             }
             if (file.Close != null)
             {
-                file.Close.OnCall = (context, _, __, handle) => Close(context, file, handle);
+                file.Close.OnCall = (context, _, _, handle) => new(Close(context.SystemContext, file, handle));
             }
             if (file.Read != null)
             {
-                file.Read.OnCall = (ISystemContext context, MethodState _, NodeId __, uint handle, int length, ref ByteString data) =>
-                    Read(context, file, handle, length, ref data);
+                file.Read.OnCall = (context, _, _, handle, length) =>
+                {
+                    ByteString data = default;
+                    ServiceResult result = Read(context.SystemContext, file, handle, length, ref data);
+                    return new ValueTask<ReadMethodStateResult>(
+                        new ReadMethodStateResult { ServiceResult = result, Data = data });
+                };
             }
             if (file.Write != null)
             {
-                file.Write.OnCall = (context, _, __, handle, data) => Write(context, file, handle, data);
+                file.Write.OnCall = (context, _, _, handle, data) =>
+                    new(Write(context.SystemContext, file, handle, data));
             }
             if (file.GetPosition != null)
             {
-                file.GetPosition.OnCall = (ISystemContext context, MethodState _, NodeId __, uint handle, ref ulong position) =>
-                    GetPosition(context, file, handle, ref position);
+                file.GetPosition.OnCall = (context, _, _, handle) =>
+                {
+                    ulong position = 0;
+                    ServiceResult result = GetPosition(context.SystemContext, file, handle, ref position);
+                    return new ValueTask<GetPositionMethodStateResult>(
+                        new GetPositionMethodStateResult { ServiceResult = result, Position = position });
+                };
             }
             if (file.SetPosition != null)
             {
-                file.SetPosition.OnCall = (context, _, __, handle, position) => SetPosition(context, file, handle, position);
+                file.SetPosition.OnCall = (context, _, _, handle, position) =>
+                    new(SetPosition(context.SystemContext, file, handle, position));
             }
         }
 

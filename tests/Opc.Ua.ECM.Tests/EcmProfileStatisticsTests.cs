@@ -261,8 +261,8 @@ namespace Opc.Ua.ECM.Tests
             Assert.That(startTime!.WrappedValue.TryGetValue(out DateTimeUtc initial), Is.True);
             Assert.That(initial, Is.EqualTo((DateTimeUtc)started));
 
-            ServiceResult result = await reset!.OnCallMethod2Async!(
-                context, reset, point.NodeId, default, new List<Variant>(), CancellationToken.None);
+            ServiceResult result = await reset!.InvokeOnCallAsync(
+                context, point.NodeId, default, new List<Variant>(), CancellationToken.None);
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(provider.ResetCount, Is.EqualTo(1));
@@ -308,8 +308,8 @@ namespace Opc.Ua.ECM.Tests
             MethodState reset = children.OfType<MethodState>()
                 .Single(method => method.BrowseName.Name == "ResetStatistics");
 
-            ServiceResult result = await reset.OnCallMethod2Async!(
-                context, reset, binding.MeasurementPoint.NodeId, default, new List<Variant>(), CancellationToken.None);
+            ServiceResult result = await reset.InvokeOnCallAsync(
+                context, binding.MeasurementPoint.NodeId, default, new List<Variant>(), CancellationToken.None);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             Assert.That(provider.ResetCount, Is.Zero);
@@ -368,8 +368,8 @@ namespace Opc.Ua.ECM.Tests
                 .Single(property => property.BrowseName.Name == "StartTime");
 
             await Assert.ThatAsync(
-                async () => await reset.OnCallMethod2Async!(
-                    context, reset, point.NodeId, default, new List<Variant>(), CancellationToken.None),
+                async () => await reset.InvokeOnCallAsync(
+                    context, point.NodeId, default, new List<Variant>(), CancellationToken.None),
                 Throws.TypeOf<ArgumentException>());
             Assert.That(argument.FormatCount, Is.Zero);
             Assert.That(startTime.WrappedValue.TryGetValue(out DateTimeUtc retained), Is.True);
@@ -414,7 +414,7 @@ namespace Opc.Ua.ECM.Tests
             await binding.DisposeAsync();
             await binding.DisposeAsync();
 
-            Assert.That(reset.OnCallMethod2Async, Is.Null);
+            Assert.That(reset.OnCall, Is.Null);
         }
 
         /// <summary>
@@ -635,22 +635,22 @@ namespace Opc.Ua.ECM.Tests
             MethodState reset = children.OfType<MethodState>()
                 .Single(method => method.BrowseName.Name == "ResetStatistics");
 
-            ServiceResult denied = await reset.OnCallMethod2Async!(
-                context, reset, binding.MeasurementPoint.NodeId, default, new List<Variant>(), CancellationToken.None);
+            ServiceResult denied = await reset.InvokeOnCallAsync(
+                context, binding.MeasurementPoint.NodeId, default, new List<Variant>(), CancellationToken.None);
             Assert.That(denied.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             Assert.That(provider.ResetCount, Is.Zero);
 
             owner = true;
-            ServiceResult granted = await reset.OnCallMethod2Async!(
-                context, reset, binding.MeasurementPoint.NodeId, default, new List<Variant>(), CancellationToken.None);
+            ServiceResult granted = await reset.InvokeOnCallAsync(
+                context, binding.MeasurementPoint.NodeId, default, new List<Variant>(), CancellationToken.None);
             Assert.That(ServiceResult.IsGood(granted), Is.True);
             Assert.That(provider.ResetCount, Is.EqualTo(1));
 
             using var cancelled = new CancellationTokenSource();
             await cancelled.CancelAsync();
             await Assert.ThatAsync(
-                async () => await reset.OnCallMethod2Async!(
-                    context, reset, binding.MeasurementPoint.NodeId, default, new List<Variant>(), cancelled.Token),
+                async () => await reset.InvokeOnCallAsync(
+                    context, binding.MeasurementPoint.NodeId, default, new List<Variant>(), cancelled.Token),
                 Throws.InstanceOf<OperationCanceledException>());
             Assert.That(provider.ResetCount, Is.EqualTo(1));
         }
@@ -809,8 +809,8 @@ namespace Opc.Ua.ECM.Tests
             using var cancellation = new CancellationTokenSource();
             provider.OnReset = cancellation.Cancel;
 
-            ServiceResult result = await reset.OnCallMethod2Async!(
-                context, reset, binding.MeasurementPoint.NodeId, default, new List<Variant>(), cancellation.Token);
+            ServiceResult result = await reset.InvokeOnCallAsync(
+                context, binding.MeasurementPoint.NodeId, default, new List<Variant>(), cancellation.Token);
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(power.WrappedValue.TryGetValue(out float value), Is.True);
@@ -877,8 +877,8 @@ namespace Opc.Ua.ECM.Tests
             MethodState reset = children.OfType<MethodState>()
                 .Single(method => method.BrowseName.Name == "ResetStatistics");
 
-            ServiceResult result = await reset.OnCallMethod2Async!(
-                context, reset, binding.MeasurementPoint.NodeId, default, new List<Variant>(), CancellationToken.None);
+            ServiceResult result = await reset.InvokeOnCallAsync(
+                context, binding.MeasurementPoint.NodeId, default, new List<Variant>(), CancellationToken.None);
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             EnergyMeasurementValueState export = Child(
@@ -1282,8 +1282,8 @@ namespace Opc.Ua.ECM.Tests
                 .Single(method => method.BrowseName.Name == "ResetStatistics");
 
             DateTimeUtc currentTime = published.Timestamp;
-            ServiceResult result = await reset.OnCallMethod2Async!(
-                context, reset, binding.MeasurementPoint.NodeId, default, new List<Variant>(), CancellationToken.None);
+            ServiceResult result = await reset.InvokeOnCallAsync(
+                context, binding.MeasurementPoint.NodeId, default, new List<Variant>(), CancellationToken.None);
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(published.Timestamp, Is.EqualTo(currentTime));

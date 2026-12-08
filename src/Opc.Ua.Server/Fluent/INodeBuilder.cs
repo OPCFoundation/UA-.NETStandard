@@ -51,59 +51,36 @@ namespace Opc.Ua.Server.Fluent
         INodeBuilder<TState> As<TState>() where TState : NodeState;
 
         /// <summary>
-        /// Wires <see cref="BaseVariableState.OnReadValue"/>.
+        /// Reads the value of the variable through the asynchronous
+        /// <paramref name="handler"/>. The handler runs without a lock held,
+        /// so it can <c>await</c> freely. The framework applies index range,
+        /// data encoding and copy policy to the returned value.
         /// </summary>
-        INodeBuilder OnRead(NodeValueEventHandler handler);
+        INodeBuilder OnRead(ValueReadCallback handler);
 
         /// <summary>
-        /// Wires <see cref="BaseVariableState.OnSimpleReadValue"/>.
+        /// Passes written values to the asynchronous <paramref name="handler"/>
+        /// before the variable stores them.
         /// </summary>
-        INodeBuilder OnRead(NodeValueSimpleEventHandler handler);
+        INodeBuilder OnWrite(ValueWriteCallback handler);
 
         /// <summary>
-        /// Wires <see cref="BaseVariableState.OnWriteValue"/>.
+        /// Assigns the <see cref="BaseVariableState.ValueSource"/> of the
+        /// variable, for example an <see cref="ExternalValueSource"/> whose
+        /// reads the node manager batches.
         /// </summary>
-        INodeBuilder OnWrite(NodeValueEventHandler handler);
+        INodeBuilder WithValueSource(VariableValueSource source);
 
         /// <summary>
-        /// Wires <see cref="BaseVariableState.OnSimpleWriteValue"/>.
+        /// Assigns <see cref="MethodState.OnCall"/>.
         /// </summary>
-        INodeBuilder OnWrite(NodeValueSimpleEventHandler handler);
+        INodeBuilder OnCall(MethodCallHandler handler);
 
         /// <summary>
-        /// Wires <see cref="BaseVariableState.OnReadValueAsync"/>. Use this
-        /// overload when the read source performs I/O — the handler runs
-        /// without holding <c>lock(this)</c>, so the call can <c>await</c>
-        /// freely.
+        /// Adds attribute middleware to the node (see
+        /// <see cref="NodeState.UseMiddleware(AttributeMiddleware)"/>).
         /// </summary>
-        INodeBuilder OnRead(NodeValueEventHandlerAsync handler);
-
-        /// <summary>
-        /// Wires <see cref="BaseVariableState.OnSimpleReadValueAsync"/>.
-        /// The framework still applies index-range / data-encoding /
-        /// copy-policy post-processing to the returned value.
-        /// </summary>
-        INodeBuilder OnRead(NodeValueSimpleEventHandlerAsync handler);
-
-        /// <summary>
-        /// Wires <see cref="BaseVariableState.OnWriteValueAsync"/>.
-        /// </summary>
-        INodeBuilder OnWrite(NodeValueWriteEventHandlerAsync handler);
-
-        /// <summary>
-        /// Wires <see cref="BaseVariableState.OnSimpleWriteValueAsync"/>.
-        /// </summary>
-        INodeBuilder OnWrite(NodeValueSimpleWriteEventHandlerAsync handler);
-
-        /// <summary>
-        /// Wires <see cref="MethodState.OnCallMethod2"/>.
-        /// </summary>
-        INodeBuilder OnCall(GenericMethodCalledEventHandler2 handler);
-
-        /// <summary>
-        /// Wires <see cref="MethodState.OnCallMethod2Async"/>.
-        /// </summary>
-        INodeBuilder OnCall(GenericMethodCalledEventHandler2Async handler);
+        INodeBuilder UseMiddleware(AttributeMiddleware middleware);
 
         /// <summary>
         /// Invoked exactly once after the node has been added to the

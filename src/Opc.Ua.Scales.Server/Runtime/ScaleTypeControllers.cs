@@ -229,12 +229,12 @@ namespace Opc.Ua.Scales.Server.Runtime
                 if (totalizer.ResetTotalizer != null)
                 {
                     TotalizerState captured = totalizer;
-                    totalizer.ResetTotalizer.OnCallMethod2 = (ctx, method, objectId, inputs, outputs) =>
+                    totalizer.ResetTotalizer.OnCall = MethodCall.FromSync((ctx, call) =>
                         owner.Execute(ScaleCommand.ResetTotalizer, () =>
                         {
                             ResetTotalizer(captured);
                             return ServiceResult.Good;
-                        });
+                        }));
                 }
                 PublishTotal(totalizer);
             }
@@ -429,7 +429,7 @@ namespace Opc.Ua.Scales.Server.Runtime
             {
                 return;
             }
-            method.OnCallMethod2 = (context, called, objectId, inputs, outputs) =>
+            method.OnCall = MethodCall.FromSync((context, call) =>
                 m_owner.Execute(command, () =>
                 {
                     // Starting what already runs, or stopping what does not,
@@ -449,7 +449,7 @@ namespace Opc.Ua.Scales.Server.Runtime
                     }
                     SetActivity(discharging, refilling);
                     return ServiceResult.Good;
-                });
+                }));
         }
 
         private readonly ScaleHandle m_owner;
@@ -481,17 +481,20 @@ namespace Opc.Ua.Scales.Server.Runtime
                 }
             }
             scale.SetReferencePieceWeight?.OnCall = (context, method, objectId, weight, units) =>
-                    owner.Execute(
+                    new(owner.Execute(
                         ScaleCommand.SetReferencePieceWeight,
-                        () => SetReferencePieceWeightCore(weight, units, context),
-                        context);
+                        () => SetReferencePieceWeightCore(weight, units, context.SystemContext),
+                        context.SystemContext));
             scale.SetNumberOfReferencePieces?.OnCall = (context, method, objectId, count) =>
-                    owner.Execute(
+                    new(owner.Execute(
                         ScaleCommand.SetNumberOfReferencePieces,
-                        () => SetNumberOfReferencePiecesCore(count, context),
-                        context);
+                        () => SetNumberOfReferencePiecesCore(count, context.SystemContext),
+                        context.SystemContext));
             scale.StartReference?.OnCall = (context, method, objectId, count) =>
-                    owner.Execute(ScaleCommand.StartReference, () => StartReferenceCore(count, context), context);
+                    new(owner.Execute(
+                        ScaleCommand.StartReference,
+                        () => StartReferenceCore(count, context.SystemContext),
+                        context.SystemContext));
         }
 
         /// <summary>
@@ -958,15 +961,15 @@ namespace Opc.Ua.Scales.Server.Runtime
             m_owner = owner;
             Scale = scale;
             scale.OpenDraftShields?.OnCall = (context, method, objectId, shield) =>
-                    owner.Execute(ScaleCommand.OpenDraftShields, () => SetShields(shield, closed: false));
+                    new(owner.Execute(ScaleCommand.OpenDraftShields, () => SetShields(shield, closed: false)));
             scale.CloseDraftShields?.OnCall = (context, method, objectId, shield) =>
-                    owner.Execute(ScaleCommand.CloseDraftShields, () => SetShields(shield, closed: true));
+                    new(owner.Execute(ScaleCommand.CloseDraftShields, () => SetShields(shield, closed: true)));
             BindStart(scale.StartLeveling, ScaleCommand.StartLeveling, () => scale.LevelingRunning, CompleteLeveling);
             BindStart(scale.StartCalibration, ScaleCommand.StartCalibration, () => scale.CalibrationRunning, CompleteCalibration);
-            scale.StartIonisator?.OnCallMethod2 = (context, method, objectId, inputs, outputs) =>
-                    owner.Execute(ScaleCommand.StartIonisator, () => SetFlag(scale.IonisatorRunning, true));
-            scale.StopIonisator?.OnCallMethod2 = (context, method, objectId, inputs, outputs) =>
-                    owner.Execute(ScaleCommand.StopIonisator, () => SetFlag(scale.IonisatorRunning, false));
+            scale.StartIonisator?.OnCall = MethodCall.FromSync((context, call) =>
+                    owner.Execute(ScaleCommand.StartIonisator, () => SetFlag(scale.IonisatorRunning, true)));
+            scale.StopIonisator?.OnCall = MethodCall.FromSync((context, call) =>
+                    owner.Execute(ScaleCommand.StopIonisator, () => SetFlag(scale.IonisatorRunning, false)));
         }
 
         /// <summary>
@@ -1040,7 +1043,7 @@ namespace Opc.Ua.Scales.Server.Runtime
             {
                 return;
             }
-            method.OnCallMethod2 = (context, called, objectId, inputs, outputs) =>
+            method.OnCall = MethodCall.FromSync((context, call) =>
                 m_owner.Execute(command, () =>
                 {
                     if (flag()?.Value == true)
@@ -1053,7 +1056,7 @@ namespace Opc.Ua.Scales.Server.Runtime
                         complete();
                     }
                     return result;
-                });
+                }));
         }
 
         private ServiceResult SetFlag(PropertyState<bool>? flag, bool value)
@@ -1206,39 +1209,34 @@ namespace Opc.Ua.Scales.Server.Runtime
             m_owner = owner;
             m_aggregation = aggregation;
             Scale = scale;
-            scale.InboundWeighing?.OnCall = (context, method, objectId, vehicleId) =>
-                    owner.Execute(ScaleCommand.InboundWeighing, () => Inbound(vehicleId, context));
-            scale.OutboundWeighing?.OnCall = (context, method, objectId, vehicleId) =>
-                    owner.Execute(
-                        ScaleCommand.OutboundWeighing,
-                        () => Outbound(vehicleId, onePass: false, context));
-            scale.OnePassWeighing?.OnCall = (context, method, objectId, vehicleId) =>
-                    owner.Execute(
-                        ScaleCommand.OnePassWeighing,
-                        () => Outbound(vehicleId, onePass: true, context));
-            scale.InboundWeighing?.OnCallMethod2Async = async (context, method, objectId, inputs, outputs, ct) =>
+            scale.InboundWeighing?.OnCall = async (context, method, objectId, vehicleId) =>
                 {
-                    if (inputs.Count != 1 || !inputs[0].TryGetValue(out string? vehicleId))
+                    if (vehicleId == null)
                     {
                         return ServiceResult.Create(StatusCodes.BadInvalidArgument, "A vehicle id is required.");
                     }
-                    return await InboundAsync(vehicleId, context, ct).ConfigureAwait(false);
+                    return await InboundAsync(vehicleId, context.SystemContext, context.CancellationToken)
+                        .ConfigureAwait(false);
                 };
-            scale.OutboundWeighing?.OnCallMethod2Async = async (context, method, objectId, inputs, outputs, ct) =>
+            scale.OutboundWeighing?.OnCall = async (context, method, objectId, vehicleId) =>
                 {
-                    if (inputs.Count != 1 || !inputs[0].TryGetValue(out string? vehicleId))
+                    if (vehicleId == null)
                     {
                         return ServiceResult.Create(StatusCodes.BadInvalidArgument, "A vehicle id is required.");
                     }
-                    return await OutboundAsync(vehicleId, onePass: false, context, ct).ConfigureAwait(false);
+                    return await OutboundAsync(
+                        vehicleId, onePass: false, context.SystemContext, context.CancellationToken)
+                        .ConfigureAwait(false);
                 };
-            scale.OnePassWeighing?.OnCallMethod2Async = async (context, method, objectId, inputs, outputs, ct) =>
+            scale.OnePassWeighing?.OnCall = async (context, method, objectId, vehicleId) =>
                 {
-                    if (inputs.Count != 1 || !inputs[0].TryGetValue(out string? vehicleId))
+                    if (vehicleId == null)
                     {
                         return ServiceResult.Create(StatusCodes.BadInvalidArgument, "A vehicle id is required.");
                     }
-                    return await OutboundAsync(vehicleId, onePass: true, context, ct).ConfigureAwait(false);
+                    return await OutboundAsync(
+                        vehicleId, onePass: true, context.SystemContext, context.CancellationToken)
+                        .ConfigureAwait(false);
                 };
         }
 

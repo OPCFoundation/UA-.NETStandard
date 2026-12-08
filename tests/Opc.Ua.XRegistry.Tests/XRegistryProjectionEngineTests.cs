@@ -488,17 +488,15 @@ namespace Opc.Ua.XRegistry.Tests
             var group = (GroupState)harness.Added.Single(node => node is GroupState);
             var output = new List<Variant>();
 
-            ServiceResult result = await group.CreateResource!.OnCallMethod2Async!(
+            ServiceResult result = await group.CreateResource!.InvokeOnCallAsync(
                 harness.Context,
-                group.CreateResource,
                 group.NodeId,
                 [
                     new Variant("pump"),
                     new Variant(requestedVersionId),
                     new Variant(false)
                 ],
-                output,
-                CancellationToken.None).ConfigureAwait(false);
+                output).ConfigureAwait(false);
             await harness.Engine.ReconcileAsync(
                 new XRegistryProjectionGeneration(
                     strategy.Snapshot,
@@ -577,17 +575,15 @@ namespace Opc.Ua.XRegistry.Tests
             var group = (GroupState)harness.Added.Single(node => node is GroupState);
             var output = new List<Variant>();
 
-            ServiceResult claimed = await group.CreateResource!.OnCallMethod2Async!(
+            ServiceResult claimed = await group.CreateResource!.InvokeOnCallAsync(
                 harness.Context,
-                group.CreateResource,
                 group.NodeId,
                 [
                     new Variant("pump"),
                     new Variant("v1"),
                     new Variant(true)
                 ],
-                output,
-                CancellationToken.None).ConfigureAwait(false);
+                output).ConfigureAwait(false);
             NodeId claimedNodeId = output[0].TryGetValue(out NodeId nodeId)
                 ? nodeId
                 : NodeId.Null;
@@ -597,17 +593,15 @@ namespace Opc.Ua.XRegistry.Tests
 
             strategy.File.HasContent = true;
             output.Clear();
-            ServiceResult filled = await group.CreateResource.OnCallMethod2Async!(
+            ServiceResult filled = await group.CreateResource!.InvokeOnCallAsync(
                 harness.Context,
-                group.CreateResource,
                 group.NodeId,
                 [
                     new Variant("pump"),
                     new Variant("v1"),
                     new Variant(true)
                 ],
-                output,
-                CancellationToken.None).ConfigureAwait(false);
+                output).ConfigureAwait(false);
 
             Assert.Multiple(
                 () =>
@@ -648,9 +642,8 @@ namespace Opc.Ua.XRegistry.Tests
             using var cts = new CancellationTokenSource();
             var output = new List<Variant>();
 
-            Task<ServiceResult> create = group.CreateResource!.OnCallMethod2Async!(
+            Task<ServiceResult> create = group.CreateResource!.InvokeOnCallAsync(
                 context,
-                group.CreateResource,
                 group.NodeId,
                 [
                     new Variant("pump"),
@@ -673,7 +666,8 @@ namespace Opc.Ua.XRegistry.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadSessionClosed));
-                Assert.That(output, Is.Empty);
+                // Output slots are pre-sized to the declared outputs; none is filled.
+                Assert.That(output, Has.All.Matches<Variant>(value => value.IsNull));
                 Assert.That(strategy.File.Closes, Has.Count.EqualTo(1));
                 Assert.That(strategy.File.Closes[0].Handle, Is.EqualTo(AsyncContentlessResourceFile.ClaimedHandle));
                 Assert.That(strategy.File.Closes[0].Token.CanBeCanceled, Is.False);
@@ -779,8 +773,11 @@ namespace Opc.Ua.XRegistry.Tests
                 .ConfigureAwait(false);
             var group = (GroupState)harness.Added.Single(node => node is GroupState);
 
-            ServiceResult result = await group.Delete!.OnCallMethod2Async!(
-                harness.Context, group.Delete, group.NodeId, [new Variant(5u)], [], CancellationToken.None)
+            ServiceResult result = await group.Delete!.InvokeOnCallAsync(
+                harness.Context,
+                group.NodeId,
+                [new Variant(5u)],
+                [])
                 .ConfigureAwait(false);
 
             Assert.Multiple(() =>
@@ -809,8 +806,11 @@ namespace Opc.Ua.XRegistry.Tests
                 .ConfigureAwait(false);
             var group = (GroupState)harness.Added.Single(node => node is GroupState);
 
-            ServiceResult result = await group.Delete!.OnCallMethod2Async!(
-                harness.Context, group.Delete, group.NodeId, [new Variant(5u)], [], CancellationToken.None)
+            ServiceResult result = await group.Delete!.InvokeOnCallAsync(
+                harness.Context,
+                group.NodeId,
+                [new Variant(5u)],
+                [])
                 .ConfigureAwait(false);
 
             Assert.Multiple(() =>
@@ -1819,9 +1819,9 @@ namespace Opc.Ua.XRegistry.Tests
             Assert.Multiple(
                 () =>
                 {
-                    Assert.That(logicalNode.Delete?.OnCallMethod2Async, Is.Not.Null);
-                    Assert.That(v1Node.Delete?.OnCallMethod2Async, Is.Not.Null);
-                    Assert.That(v2Node.Delete?.OnCallMethod2Async, Is.Not.Null);
+                    Assert.That(((MethodState?)logicalNode.Delete)?.OnCall, Is.Not.Null);
+                    Assert.That(((MethodState?)v1Node.Delete)?.OnCall, Is.Not.Null);
+                    Assert.That(((MethodState?)v2Node.Delete)?.OnCall, Is.Not.Null);
                 });
 
             // Deleting non-default v2 Version uses Version-delete path.
@@ -1863,8 +1863,8 @@ namespace Opc.Ua.XRegistry.Tests
                 () =>
                 {
                     Assert.That(logicalNode.Open?.OnCall, Is.Not.Null);
-                    Assert.That(logicalNode.Close?.OnCallAsync, Is.Not.Null);
-                    Assert.That(logicalNode.Read?.OnCallAsync, Is.Not.Null);
+                    Assert.That(logicalNode.Close?.OnCall, Is.Not.Null);
+                    Assert.That(logicalNode.Read?.OnCall, Is.Not.Null);
                     Assert.That(logicalNode.Write?.OnCall, Is.Not.Null);
                     Assert.That(logicalNode.GetPosition?.OnCall, Is.Not.Null);
                     Assert.That(logicalNode.SetPosition?.OnCall, Is.Not.Null);
@@ -1953,13 +1953,10 @@ namespace Opc.Ua.XRegistry.Tests
             ResourceState logicalNode = FindLogicalResourceNode(harness, "pump");
 
             // Open while v1 is default -> forwards to fileV1, underlying handle 1.
-            uint handle1 = 0;
-            ServiceResult open1 = logicalNode.Open!.OnCall!.Invoke(
+            (ServiceResult open1, uint handle1) = await OpenLogicalAsync(
                 harness.Context,
-                logicalNode.Open,
-                logicalNode.NodeId,
-                TestWriteEraseMode,
-                ref handle1);
+                logicalNode,
+                TestWriteEraseMode).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(open1), Is.True);
 
             // Switch the default to v2.
@@ -1968,13 +1965,10 @@ namespace Opc.Ua.XRegistry.Tests
             await harness.Engine.ReconcileAsync(CancellationToken.None).ConfigureAwait(false);
 
             // Open again -> forwards to fileV2, ALSO underlying handle 1.
-            uint handle2 = 0;
-            ServiceResult open2 = logicalNode.Open!.OnCall!.Invoke(
+            (ServiceResult open2, uint handle2) = await OpenLogicalAsync(
                 harness.Context,
-                logicalNode.Open,
-                logicalNode.NodeId,
-                TestWriteEraseMode,
-                ref handle2);
+                logicalNode,
+                TestWriteEraseMode).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(open2), Is.True);
 
             // The engine must allocate distinct synthetic handles even though
@@ -1983,12 +1977,11 @@ namespace Opc.Ua.XRegistry.Tests
 
             // Closing the FIRST handle must close fileV1 with its OWN
             // underlying handle (1), and must not touch fileV2 at all.
-            CloseMethodStateResult close1 = await logicalNode.Close!.OnCallAsync!(
-                harness.Context,
+            CloseMethodStateResult close1 = await logicalNode.Close!.OnCall!(
+                new NodeCallbackContext(harness.Context),
                 logicalNode.Close,
                 logicalNode.NodeId,
-                handle1,
-                CancellationToken.None)
+                handle1)
                 .ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(close1.ServiceResult), Is.True);
 
@@ -2011,12 +2004,11 @@ namespace Opc.Ua.XRegistry.Tests
 
             // Closing the SECOND handle must close fileV2 with its own
             // underlying handle (1); fileV1 must still show exactly one close.
-            CloseMethodStateResult close2 = await logicalNode.Close!.OnCallAsync!(
-                harness.Context,
+            CloseMethodStateResult close2 = await logicalNode.Close!.OnCall!(
+                new NodeCallbackContext(harness.Context),
                 logicalNode.Close,
                 logicalNode.NodeId,
-                handle2,
-                CancellationToken.None)
+                handle2)
                 .ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(close2.ServiceResult), Is.True);
 
@@ -2102,21 +2094,17 @@ namespace Opc.Ua.XRegistry.Tests
                         {
                             while (!cts.IsCancellationRequested)
                             {
-                                uint handle = 0;
-                                ServiceResult result = logicalNode.Open!.OnCall!.Invoke(
+                                (ServiceResult result, uint handle) = await OpenLogicalAsync(
                                     harness.Context,
-                                    logicalNode.Open,
-                                    logicalNode.NodeId,
-                                    TestReadMode,
-                                    ref handle);
+                                    logicalNode,
+                                    TestReadMode).ConfigureAwait(false);
                                 if (ServiceResult.IsGood(result))
                                 {
-                                    await logicalNode.Close!.OnCallAsync!(
-                                        harness.Context,
+                                    await logicalNode.Close!.OnCall!(
+                                        new NodeCallbackContext(harness.Context),
                                         logicalNode.Close,
                                         logicalNode.NodeId,
-                                        handle,
-                                        CancellationToken.None)
+                                        handle)
                                         .ConfigureAwait(false);
                                 }
                             }
@@ -2173,22 +2161,18 @@ namespace Opc.Ua.XRegistry.Tests
             var attackerContext = (ServerSystemContext)harness.Context.Copy();
             attackerContext.SessionId = otherHasSession ? new NodeId("attacker-session", 1) : NodeId.Null;
 
-            uint handle = 0;
-            ServiceResult open = logicalNode.Open!.OnCall!.Invoke(
+            (ServiceResult open, uint handle) = await OpenLogicalAsync(
                 ownerContext,
-                logicalNode.Open,
-                logicalNode.NodeId,
-                TestWriteEraseMode,
-                ref handle);
+                logicalNode,
+                TestWriteEraseMode).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(open), Is.True);
 
             // A different session guesses/replays the same synthetic handle.
-            CloseMethodStateResult attackerClose = await logicalNode.Close!.OnCallAsync!(
-                attackerContext,
+            CloseMethodStateResult attackerClose = await logicalNode.Close!.OnCall!(
+                new NodeCallbackContext(attackerContext),
                 logicalNode.Close,
                 logicalNode.NodeId,
-                handle,
-                CancellationToken.None)
+                handle)
                 .ConfigureAwait(false);
             Assert.That(
                 attackerClose.ServiceResult.StatusCode,
@@ -2207,12 +2191,11 @@ namespace Opc.Ua.XRegistry.Tests
 
             // The rightful owner must still be able to close (and thereby
             // release the writer slot) using the SAME handle afterwards.
-            CloseMethodStateResult ownerClose = await logicalNode.Close!.OnCallAsync!(
-                ownerContext,
+            CloseMethodStateResult ownerClose = await logicalNode.Close!.OnCall!(
+                new NodeCallbackContext(ownerContext),
                 logicalNode.Close,
                 logicalNode.NodeId,
-                handle,
-                CancellationToken.None)
+                handle)
                 .ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(ownerClose.ServiceResult), Is.True);
 
@@ -2228,12 +2211,11 @@ namespace Opc.Ua.XRegistry.Tests
             // The handle is now fully released at our layer too: a further
             // close attempt (even by the owner) reports "unknown handle"
             // rather than silently succeeding or hitting a stale pin.
-            CloseMethodStateResult secondClose = await logicalNode.Close!.OnCallAsync!(
-                ownerContext,
+            CloseMethodStateResult secondClose = await logicalNode.Close!.OnCall!(
+                new NodeCallbackContext(ownerContext),
                 logicalNode.Close,
                 logicalNode.NodeId,
-                handle,
-                CancellationToken.None)
+                handle)
                 .ConfigureAwait(false);
             Assert.That(
                 secondClose.ServiceResult.StatusCode,
@@ -2272,13 +2254,10 @@ namespace Opc.Ua.XRegistry.Tests
             var notifications = new List<NodeStateChangeMasks>();
             logicalNode.Size!.OnStateChanged = (_, _, changes) => notifications.Add(changes);
 
-            uint handle = 0;
-            ServiceResult open = logicalNode.Open!.OnCall!.Invoke(
+            (ServiceResult open, uint handle) = await OpenLogicalAsync(
                 harness.Context,
-                logicalNode.Open,
-                logicalNode.NodeId,
-                TestWriteEraseMode,
-                ref handle);
+                logicalNode,
+                TestWriteEraseMode).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(open), Is.True);
 
             Assert.Multiple(
@@ -2292,12 +2271,11 @@ namespace Opc.Ua.XRegistry.Tests
                 });
 
             v1Node.Size.Value = 777UL;
-            await logicalNode.Close!.OnCallAsync!(
-                harness.Context,
+            await logicalNode.Close!.OnCall!(
+                new NodeCallbackContext(harness.Context),
                 logicalNode.Close,
                 logicalNode.NodeId,
-                handle,
-                CancellationToken.None)
+                handle)
                 .ConfigureAwait(false);
 
             Assert.Multiple(
@@ -2518,13 +2496,11 @@ namespace Opc.Ua.XRegistry.Tests
             string key,
             string value)
         {
-            return logicalNode.Labels!.AddAttribute!.OnCallMethod2Async!(
+            return logicalNode.Labels!.AddAttribute!.InvokeOnCallAsync(
                 harness.Context,
-                logicalNode.Labels.AddAttribute,
                 logicalNode.NodeId,
                 [new Variant(key), new Variant(value), new Variant(0u)],
-                [],
-                CancellationToken.None);
+                []);
         }
 
         private static string? ReadLabelValue(
@@ -2647,13 +2623,11 @@ namespace Opc.Ua.XRegistry.Tests
             ResourceState resource,
             uint expectedEpoch)
         {
-            return resource.Delete!.OnCallMethod2Async!(
+            return resource.Delete!.InvokeOnCallAsync(
                 harness.Context,
-                resource.Delete,
                 resource.NodeId,
                 [new Variant(expectedEpoch)],
-                [],
-                CancellationToken.None);
+                []);
         }
 
         private static ResourceState FindVersionNode(
@@ -2673,6 +2647,19 @@ namespace Opc.Ua.XRegistry.Tests
             ResourceState? versionChild = candidates
                 .FirstOrDefault(node => node.Parent is ResourceVersionsState);
             return versionChild ?? candidates.Single();
+        }
+
+        private static async ValueTask<(ServiceResult Result, uint FileHandle)> OpenLogicalAsync(
+            ISystemContext context,
+            ResourceState logicalNode,
+            byte mode)
+        {
+            OpenMethodStateResult result = await logicalNode.Open!.OnCall!(
+                new NodeCallbackContext(context),
+                logicalNode.Open,
+                logicalNode.NodeId,
+                mode).ConfigureAwait(false);
+            return (result.ServiceResult, result.FileHandle);
         }
 
         private static ResourceState FindLogicalResourceNode(

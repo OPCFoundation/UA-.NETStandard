@@ -112,22 +112,16 @@ namespace Opc.Ua.Server.Tests
             variable.AccessLevel = AccessLevels.CurrentRead;
             variable.UserAccessLevel = AccessLevels.CurrentRead;
             variable.Value = 1;
-            variable.OnReadValue = (
-                ISystemContext readContext,
-                NodeState node,
-                NumericRange indexRange,
-                QualifiedName dataEncoding,
-                ref Variant value,
-                ref StatusCode statusCode,
-                ref DateTimeUtc timestamp) =>
-            {
-                lock (contexts)
+            variable.ValueSource = VariableValueSource.Callback(
+                (NodeCallbackContext readContext, BaseVariableState node, ref Variant value) =>
                 {
-                    contexts.Add(readContext);
-                }
+                    lock (contexts)
+                    {
+                        contexts.Add(readContext.SystemContext);
+                    }
 
-                return ServiceResult.Good;
-            };
+                    return ServiceResult.Good;
+                });
 
             await manager.AddNodeAsync(context, default, variable).ConfigureAwait(false);
             return variable.NodeId;

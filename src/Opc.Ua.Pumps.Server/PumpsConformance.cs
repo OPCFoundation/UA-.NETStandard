@@ -358,10 +358,12 @@ namespace Opc.Ua.Pumps.Server
                 (variable.AccessLevel & AccessLevels.CurrentWrite) != 0 &&
                 (variable.UserAccessLevel & AccessLevels.CurrentWrite) != 0 &&
                 HasWritePermission(variable.RolePermissions) &&
-                (variable.OnSimpleWriteValueAsync is not null ||
-                    variable.OnSimpleWriteValue is not null ||
-                    variable.OnWriteValueAsync is not null ||
-                    variable.OnWriteValue is not null);
+                variable.ValueSource switch
+                {
+                    CallbackValueSource callback => callback.Write is not null,
+                    ExternalValueSource external => external.Writable,
+                    _ => false
+                };
         }
 
         /// <summary>

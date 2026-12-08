@@ -86,8 +86,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                                 "A Condition action requires a generation-bound captured source channel.");
                         }
                     }
-                    builder.OnCallWithResult(BuildMethodHandler(
-                        builder.Node, form, slot, condition, local.ConditionAction));
+                    builder.OnCall(ToMethodCallHandler(BuildMethodHandler(
+                        builder.Node, form, slot, condition, local.ConditionAction)));
                     if (condition?.Condition is { } state)
                     {
                         MethodState standard = state.FindChild(
@@ -100,20 +100,14 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         standard.Executable = builder.Node.Executable;
                         standard.UserExecutable = builder.Node.UserExecutable;
                         standard.MethodDeclarationId = GetConditionMethodDeclaration(local.ConditionAction!);
-                        if (standard is AddCommentMethodState commentMethod)
-                        {
-                            // Generated typed handlers precede the fluent hook.
-                            // A proxy must not run the default local transition.
-                            commentMethod.OnCall = null;
-                            commentMethod.OnCallAsync = null;
-                        }
-                        MethodCalledWithResultEventHandlerAsync aliasHandler = BuildConditionAliasHandler(
+                        // A proxy must not run the default local transition: the alias handler
+                        // replaces the built-in binding of the Condition Method, and the
+                        // condition does not reinstall it. An application binding is rejected.
+                        InvocationHandler aliasHandler = BuildConditionAliasHandler(
                             ResolveLocalNodeId(local.OwnerNodeId, plan.ResourceXid, local.JsonPointer),
                             builder.Node, standard,
                             BuildMethodHandler(standard, form, slot, condition, local.ConditionAction));
-                        // Condition initialization can reinstall typed callbacks. The complete-result
-                        // hook takes precedence over them, including after address-space registration.
-                        m_builder.Node(standard.NodeId).OnCallWithResult(aliasHandler);
+                        m_builder.Node(standard.NodeId).OnCall(ToMethodCallHandler(aliasHandler));
                     }
                 }
             }
@@ -124,11 +118,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// Dispatches remote aliases through the original Call service receiver so
         /// its live permissions, restrictions and executability remain authoritative.
         /// </summary>
-        private static MethodCalledWithResultEventHandlerAsync BuildConditionAliasHandler(
+        private static InvocationHandler BuildConditionAliasHandler(
             NodeId receiverId,
             MethodState original,
             MethodState alias,
-            MethodCalledWithResultEventHandlerAsync trustedHandler)
+            InvocationHandler trustedHandler)
         {
             NodeId originalMethodId = original.NodeId;
             ArrayOf<ArgumentSignature> originalInputs = CaptureSignature(original.InputArguments);
@@ -263,7 +257,30 @@ namespace Opc.Ua.WotCon.Server.Materialization
             return nodeId;
         }
 
-        private MethodCalledWithResultEventHandlerAsync BuildMethodHandler(
+        /// <summary>
+        /// A method handler that returns its complete invocation result.
+        /// </summary>
+        private delegate ValueTask<MethodInvocationResult> InvocationHandler(
+            ISystemContext context,
+            MethodState method,
+            NodeId objectId,
+            ArrayOf<Variant> inputArguments,
+            CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Binds a handler that returns its complete invocation result.
+        /// </summary>
+        private static MethodCallHandler ToMethodCallHandler(InvocationHandler handler)
+        {
+            return async (context, call) => call.Complete(await handler(
+                context.SystemContext,
+                call.Method,
+                call.ObjectId,
+                call.InputArguments,
+                context.CancellationToken).ConfigureAwait(false));
+        }
+
+        private InvocationHandler BuildMethodHandler(
             MethodState method,
             WotCompiledForm form,
             WotBindingChannelSlot slot,

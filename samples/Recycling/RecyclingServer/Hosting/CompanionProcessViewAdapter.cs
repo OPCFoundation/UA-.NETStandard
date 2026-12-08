@@ -309,21 +309,19 @@ namespace Opc.Ua.Recycling
             variable.OnReadUserAccessLevel = ReadAccess;
             bool availability = variable.BrowseName == new QualifiedName("Available",
                 RequireContext().Context.NamespaceUris.GetIndexOrAppend(RecyclingModelMapping.NamespaceUri));
-            variable.OnReadValueAsync = (_, _, range, encoding, ct) =>
+            variable.OnRead((context, target, request) =>
             {
-                ct.ThrowIfCancellationRequested();
+                context.CancellationToken.ThrowIfCancellationRequested();
                 ProjectionImage? image = Volatile.Read(ref m_image);
-                if (!encoding.IsNull)
+                if (!request.DataEncoding.IsNull)
                 {
-                    return new ValueTask<AttributeReadResult>(new AttributeReadResult(
-                        StatusCodes.BadDataEncodingUnsupported, Variant.Null,
-                        StatusCodes.BadDataEncodingUnsupported, image?.Timestamp ?? DateTime.UnixEpoch));
+                    return new ValueTask<ValueReadResult>(
+                        ValueReadResult.FromError(StatusCodes.BadDataEncodingUnsupported));
                 }
-                if (!range.IsNull)
+                if (!request.IndexRange.IsNull)
                 {
-                    return new ValueTask<AttributeReadResult>(new AttributeReadResult(
-                        StatusCodes.BadIndexRangeInvalid, Variant.Null,
-                        StatusCodes.BadIndexRangeInvalid, image?.Timestamp ?? DateTime.UnixEpoch));
+                    return new ValueTask<ValueReadResult>(
+                        ValueReadResult.FromError(StatusCodes.BadIndexRangeInvalid));
                 }
                 bool found = image != null && image.Values.TryGetValue(variable.NodeId, out _);
                 ProjectedValue value = found ? image!.Values[variable.NodeId] :
@@ -341,11 +339,11 @@ namespace Opc.Ua.Recycling
                     // Available is false, so no observer can mistake it for a current Good measurement.
                     value = value with { Status = StatusCodes.UncertainLastUsableValue };
                 }
-                return new ValueTask<AttributeReadResult>(new AttributeReadResult(
-                    ServiceResult.Good, CoreUtils.Clone(value.Value),
+                return new ValueTask<ValueReadResult>(new ValueReadResult(
+                    CoreUtils.Clone(value.Value),
                     value.Status,
                     value.SourceTimestamp));
-            };
+            });
         }
 
         private void TrackStateMachines(NodeState root)
@@ -404,24 +402,22 @@ namespace Opc.Ua.Recycling
                     {
                         if (m_readMethods.Add(method.NodeId))
                         {
-                            GenericMethodCalledEventHandler2Async handler = method.OnCallMethod2Async ??
+                            MethodCallHandler handler = method.OnCall ??
                                 throw new InvalidOperationException("The native result method was not bound.");
                             method.OnReadUserExecutable = ReadResultExecutable;
-                            method.OnCallMethod2Async = async (ctx, called, target, inputs, outputs, ct) =>
+                            method.OnCall = async (ctx, call) =>
                             {
-                                m_authorization.Resolve(ctx);
+                                m_authorization.Resolve(ctx.SystemContext);
                                 if (Volatile.Read(ref m_image)?.Available != true)
                                 {
                                     return new ServiceResult(StatusCodes.BadNoCommunication);
                                 }
-                                return await handler(ctx, called, target, inputs, outputs, ct).ConfigureAwait(false);
+                                return await handler(ctx, call).ConfigureAwait(false);
                             };
                         }
                         continue;
                     }
-                    method.OnCallMethod2 = null;
-                    method.OnCallMethod2Async = (_, _, _, _, _, _) =>
-                        new ValueTask<ServiceResult>(RefuseLocalCommand());
+                    method.OnCall = (_, _) => new ValueTask<ServiceResult>(RefuseLocalCommand());
                     method.Executable = false;
                     method.UserExecutable = false;
                     method.OnReadExecutable = RefuseExecutable;
