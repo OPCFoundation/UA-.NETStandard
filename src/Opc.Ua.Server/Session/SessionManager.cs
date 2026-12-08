@@ -3115,6 +3115,7 @@ namespace Opc.Ua.Server
         private readonly Dictionary<AuthenticationLockoutKey, ClientLockoutInfo> m_clientLockouts = [];
         private readonly Dictionary<string, int> m_authenticationLockoutCounts = new(StringComparer.Ordinal);
         private long m_lastAuthenticationLockoutSweep;
+        private long m_authenticationLockoutOverflowEndTicks;
         private readonly int m_maxFailedAuthenticationAttempts;
         private readonly long m_lockoutDurationTicks;
         private readonly long m_failureExpirationTicks;
@@ -3618,8 +3619,36 @@ namespace Opc.Ua.Server
             lock (m_authenticationLockoutLock)
             {
                 long now = m_timeProvider.GetTimestamp();
-                if (!m_clientLockouts.TryGetValue(key, out ClientLockoutInfo? lockoutInfo) ||
-                    !lockoutInfo.IsLockedOut(now))
+                if (!m_clientLockouts.TryGetValue(key, out ClientLockoutInfo? lockoutInfo))
+                {
+                    if (m_authenticationLockoutOverflowEndTicks > now)
+                    {
+                        throw new ServiceResultException(
+                            StatusCodes.BadUserAccessDenied,
+                            "Authentication lockout tracking is temporarily at capacity.");
+                    }
+
+                    m_authenticationLockoutCounts.TryGetValue(key.Origin, out int originCount);
+                    if (m_clientLockouts.Count >= MaxAuthenticationLockoutEntries ||
+                        originCount >= MaxAuthenticationLockoutEntriesPerOrigin)
+                    {
+                        if (now - m_lastAuthenticationLockoutSweep >= m_timeProvider.TimestampFrequency)
+                        {
+                            m_lastAuthenticationLockoutSweep = now;
+                            PruneExpiredAuthenticationLockoutsLocked(now);
+                        }
+                        m_authenticationLockoutCounts.TryGetValue(key.Origin, out originCount);
+                        if (m_clientLockouts.Count >= MaxAuthenticationLockoutEntries ||
+                            originCount >= MaxAuthenticationLockoutEntriesPerOrigin)
+                        {
+                            throw new ServiceResultException(
+                                StatusCodes.BadUserAccessDenied,
+                                "Authentication lockout tracking is temporarily at capacity.");
+                        }
+                    }
+                    return;
+                }
+                if (!lockoutInfo.IsLockedOut(now))
                 {
                     return;
                 }
@@ -3711,7 +3740,8 @@ namespace Opc.Ua.Server
                     if (m_clientLockouts.Count >= MaxAuthenticationLockoutEntries ||
                         originCount >= MaxAuthenticationLockoutEntriesPerOrigin)
                     {
-                        // Do not evict existing lockouts or block unrelated accounts.
+                        // Another authentication may have consumed the last slot while this one was in flight.
+                        m_authenticationLockoutOverflowEndTicks = currentTicks + m_lockoutDurationTicks;
                         return;
                     }
                     lockoutInfo = new ClientLockoutInfo(
@@ -3750,6 +3780,7 @@ namespace Opc.Ua.Server
             {
                 m_clientLockouts.Clear();
                 m_authenticationLockoutCounts.Clear();
+                m_authenticationLockoutOverflowEndTicks = 0;
             }
         }
 

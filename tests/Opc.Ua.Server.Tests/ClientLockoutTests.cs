@@ -4,6 +4,7 @@
 using System;
 using System.Linq;
 using System.Net;
+using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Server.Tests.Diagnostics;
@@ -235,6 +236,176 @@ namespace Opc.Ua.Server.Tests
                 requestHeader,
                 true,
                 RequestLifetime.None).ConfigureAwait(false);
+        }
+
+        [TestCase(1)]
+        [TestCase(64)]
+        public async Task SaturatedLockoutTrackingRejectsUntrackedAccountsAsync(int originCount)
+        {
+            const string sessionName = nameof(SaturatedLockoutTrackingRejectsUntrackedAccountsAsync);
+            EndpointDescription endpoint = FindTcpEndpoint(m_server.GetEndpoints());
+            UserTokenPolicy policy = endpoint.UserIdentityTokens.Find(
+                item => item.TokenType == UserTokenType.UserName)
+                ?? throw new AssertionException("The endpoint must advertise a Username token policy.");
+            policy.SecurityPolicyUri = SecurityPolicies.None;
+            SecureChannelContext context = CreateSecureChannelContext(
+                sessionName, endpoint, IPAddress.Parse("192.0.2.1"));
+            var header = new RequestHeader
+            {
+                ReturnDiagnostics = (uint)DiagnosticsMasks.ServiceLocalizedText
+            };
+            CreateSessionResponse session = await m_server.CreateSessionAsync(
+                context, header, null, null, null, sessionName, default, default,
+                ServerFixtureUtils.DefaultSessionTimeout,
+                ServerFixtureUtils.DefaultMaxResponseMessageSize,
+                RequestLifetime.None).ConfigureAwait(false);
+            header.AuthenticationToken = session.AuthenticationToken;
+
+            var token = new UserNameIdentityToken
+            {
+                Password = "wrongpassword"u8.ToArray().ToByteString(),
+                PolicyId = policy.PolicyId
+            };
+            for (int origin = 0; origin < originCount; origin++)
+            {
+                context = CreateSecureChannelContext(
+                    sessionName, endpoint, IPAddress.Parse($"192.0.2.{origin + 1}"));
+                for (int account = 0; account < 256; account++)
+                {
+                    token.UserName = $"invalid-{account}";
+                    ServiceResultException failure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                        await m_server.ActivateSessionAsync(
+                            context, header, session.ServerSignature, [], [],
+                            new ExtensionObject(token), null, RequestLifetime.None).ConfigureAwait(false));
+                    Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                    Assert.That(failure.Message, Does.Not.Contain("tracking is temporarily at capacity"));
+                }
+            }
+
+            token.UserName = "user1";
+            token.Password = "password"u8.ToArray().ToByteString();
+            ServiceResultException rejected = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                await m_server.ActivateSessionAsync(
+                    context, header, session.ServerSignature, [], [],
+                    new ExtensionObject(token), null, RequestLifetime.None).ConfigureAwait(false));
+            Assert.That(rejected.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(rejected.Message, Does.Contain("tracking is temporarily at capacity"));
+
+            context = CreateSecureChannelContext(sessionName, endpoint, IPAddress.Parse("192.0.2.254"));
+            if (originCount == 64)
+            {
+                rejected = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await m_server.ActivateSessionAsync(
+                        context, header, session.ServerSignature, [], [],
+                        new ExtensionObject(token), null, RequestLifetime.None).ConfigureAwait(false));
+                Assert.That(rejected.Message, Does.Contain("tracking is temporarily at capacity"));
+                m_server.CurrentInstance.SessionManager.ClearAuthenticationLockouts();
+            }
+
+            ActivateSessionResponse activated = await m_server.ActivateSessionAsync(
+                context, header, session.ServerSignature, [], [],
+                new ExtensionObject(token), null, RequestLifetime.None).ConfigureAwait(false);
+            ServerFixtureUtils.ValidateResponse(activated.ResponseHeader);
+            await m_server.CloseSessionAsync(context, header, true, RequestLifetime.None).ConfigureAwait(false);
+        }
+
+        [Test]
+        public async Task FailureRacingWithSaturationBlocksUntrackedAccountsAsync()
+        {
+            const string sessionName = nameof(FailureRacingWithSaturationBlocksUntrackedAccountsAsync);
+            EndpointDescription endpoint = FindTcpEndpoint(m_server.GetEndpoints());
+            UserTokenPolicy policy = endpoint.UserIdentityTokens.Find(
+                item => item.TokenType == UserTokenType.UserName)
+                ?? throw new AssertionException("The endpoint must advertise a Username token policy.");
+            policy.SecurityPolicyUri = SecurityPolicies.None;
+            IPAddress peer = IPAddress.Parse("192.0.2.1");
+            SecureChannelContext first = CreateSecureChannelContext(sessionName, endpoint, peer);
+            SecureChannelContext second = CreateSecureChannelContext(sessionName + "2", endpoint, peer);
+            var firstHeader = new RequestHeader
+            {
+                ReturnDiagnostics = (uint)DiagnosticsMasks.ServiceLocalizedText
+            };
+            var secondHeader = new RequestHeader
+            {
+                ReturnDiagnostics = (uint)DiagnosticsMasks.ServiceLocalizedText
+            };
+            CreateSessionResponse firstSession = await m_server.CreateSessionAsync(
+                first, firstHeader, null, null, null, sessionName, default, default,
+                ServerFixtureUtils.DefaultSessionTimeout,
+                ServerFixtureUtils.DefaultMaxResponseMessageSize, RequestLifetime.None).ConfigureAwait(false);
+            CreateSessionResponse secondSession = await m_server.CreateSessionAsync(
+                second, secondHeader, null, null, null, sessionName + "2", default, default,
+                ServerFixtureUtils.DefaultSessionTimeout,
+                ServerFixtureUtils.DefaultMaxResponseMessageSize, RequestLifetime.None).ConfigureAwait(false);
+            firstHeader.AuthenticationToken = firstSession.AuthenticationToken;
+            secondHeader.AuthenticationToken = secondSession.AuthenticationToken;
+
+            var token = new UserNameIdentityToken
+            {
+                UserName = "user1",
+                Password = "wrongpassword"u8.ToArray().ToByteString(),
+                PolicyId = policy.PolicyId
+            };
+            for (int i = 0; i < 255; i++)
+            {
+                if (i > 0)
+                {
+                    token.UserName = $"invalid-{i}";
+                }
+                await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await m_server.ActivateSessionAsync(
+                        first, firstHeader, firstSession.ServerSignature, [], [],
+                        new ExtensionObject(token), null, RequestLifetime.None).ConfigureAwait(false));
+            }
+
+            var pausedToken = new UserNameIdentityToken
+            {
+                UserName = "invalid-paused",
+                Password = token.Password,
+                PolicyId = policy.PolicyId
+            };
+            LockoutTestSessionManager manager = m_server.LockoutManager;
+            manager.PauseAuthentication = true;
+            Task<ActivateSessionResponse> paused = m_server.ActivateSessionAsync(
+                second, secondHeader, secondSession.ServerSignature, [], [],
+                new ExtensionObject(pausedToken), null, RequestLifetime.None).AsTask();
+            try
+            {
+                await manager.AuthenticationPaused.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                token.UserName = "invalid-last";
+                await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await m_server.ActivateSessionAsync(
+                        first, firstHeader, firstSession.ServerSignature, [], [],
+                        new ExtensionObject(token), null, RequestLifetime.None).ConfigureAwait(false));
+            }
+            finally
+            {
+                manager.ResumeAuthentication.TrySetResult(true);
+            }
+            await Assert.ThrowsAsync<ServiceResultException>(async () => await paused.ConfigureAwait(false));
+
+            token.UserName = "user1";
+            token.Password = "password"u8.ToArray().ToByteString();
+            ActivateSessionResponse activated = await m_server.ActivateSessionAsync(
+                first, firstHeader, firstSession.ServerSignature, [], [],
+                new ExtensionObject(token), null, RequestLifetime.None).ConfigureAwait(false);
+            ServerFixtureUtils.ValidateResponse(activated.ResponseHeader);
+
+            token.UserName = "user2";
+            token.Password = "password1"u8.ToArray().ToByteString();
+            ServiceResultException rejected = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                await m_server.ActivateSessionAsync(
+                    second, secondHeader, secondSession.ServerSignature, [], [],
+                    new ExtensionObject(token), null, RequestLifetime.None).ConfigureAwait(false));
+            Assert.That(rejected.Message, Does.Contain("tracking is temporarily at capacity"));
+
+            m_server.CurrentInstance.SessionManager.ClearAuthenticationLockouts();
+            activated = await m_server.ActivateSessionAsync(
+                second, secondHeader, secondSession.ServerSignature, [], [],
+                new ExtensionObject(token), null, RequestLifetime.None).ConfigureAwait(false);
+            ServerFixtureUtils.ValidateResponse(activated.ResponseHeader);
+            await m_server.CloseSessionAsync(first, firstHeader, true, RequestLifetime.None).ConfigureAwait(false);
+            await m_server.CloseSessionAsync(second, secondHeader, true, RequestLifetime.None).ConfigureAwait(false);
         }
 
         [TestCase(true)]
@@ -607,12 +778,56 @@ namespace Opc.Ua.Server.Tests
         private sealed class AuditReferenceServer(ITelemetryContext telemetry) : ReferenceServer(telemetry)
         {
             public ServiceAuditEnvelopeTests.CapturingAuditEventSink Sink { get; } = new();
+            public LockoutTestSessionManager LockoutManager { get; private set; } = null!;
+
+            protected override ISessionManager CreateSessionManager(
+                IServerInternal server,
+                ApplicationConfiguration configuration)
+            {
+                LockoutManager = new LockoutTestSessionManager(server, configuration);
+                return LockoutManager;
+            }
 
             protected override IAuditEventSink CreateAuditEventSink(
                 IServerInternal server,
                 IAuditEventSink addressSpaceSink)
             {
                 return CompositeAuditEventSink.Combine(addressSpaceSink, [Sink]);
+            }
+        }
+
+        private sealed class LockoutTestSessionManager(
+            IServerInternal server,
+            ApplicationConfiguration configuration) : SessionManager(server, configuration)
+        {
+            public bool PauseAuthentication { get; set; }
+            public TaskCompletionSource<bool> AuthenticationPaused { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource<bool> ResumeAuthentication { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            protected override async ValueTask<(
+                IUserIdentity? Identity,
+                IUserIdentity? EffectiveIdentity,
+                ServiceResult? Error)> AuthenticateUserIdentityAsync(
+                    ISession session,
+                    IUserIdentityTokenHandler newIdentity,
+                    UserTokenPolicy? userTokenPolicy,
+                    EndpointDescription endpointDescription,
+                    CancellationToken cancellationToken)
+            {
+                if (newIdentity.Token is UserNameIdentityToken { UserName: { } userName } &&
+                    userName.StartsWith("invalid-", StringComparison.Ordinal))
+                {
+                    if (PauseAuthentication && userName == "invalid-paused")
+                    {
+                        AuthenticationPaused.TrySetResult(true);
+                        await ResumeAuthentication.Task.ConfigureAwait(false);
+                    }
+                    return (null, null, new ServiceResult(StatusCodes.BadUserAccessDenied));
+                }
+                return await base.AuthenticateUserIdentityAsync(
+                    session, newIdentity, userTokenPolicy, endpointDescription, cancellationToken).ConfigureAwait(false);
             }
         }
     }

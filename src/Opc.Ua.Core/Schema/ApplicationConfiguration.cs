@@ -1398,7 +1398,8 @@ namespace Opc.Ua
         /// Invalid application signatures are tracked separately per client application.
         /// Issued tokens share a separate lockout per origin. Anonymous and unverified X.509
         /// tokens do not participate. Tracking is bounded per origin and globally. At capacity,
-        /// existing entries are retained and new entries are not tracked until space is available.
+        /// existing entries are retained and new keys are rejected until space is available.
+        /// A failure that races with saturation blocks new keys globally for five minutes.
         /// With auditing enabled, blocked attempts produce a failed AuditActivateSessionEvent
         /// without invoking user token authenticators. A value of zero or less disables lockout.
         /// </summary>
