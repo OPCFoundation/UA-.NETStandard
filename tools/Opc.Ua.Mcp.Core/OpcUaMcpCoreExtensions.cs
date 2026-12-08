@@ -85,15 +85,42 @@ namespace Opc.Ua.Mcp
             this IServiceCollection services,
             OpcUaMcpOptions options)
         {
+            return services.AddOpcUaMcpCore(options, configurationFile: null);
+        }
+
+        /// <summary>
+        /// Registers the OPC UA client application and session manager, optionally loading
+        /// the client configuration and ensuring its application certificate at host startup.
+        /// </summary>
+        /// <param name="services">The service collection to add to.</param>
+        /// <param name="options">The MCP tool options to register.</param>
+        /// <param name="configurationFile">
+        /// The OPC UA XML configuration path, or <see langword="null"/> to use SDK defaults.
+        /// </param>
+        /// <returns>The service collection, for chaining.</returns>
+        public static IServiceCollection AddOpcUaMcpCore(
+            this IServiceCollection services,
+            OpcUaMcpOptions options,
+            string? configurationFile)
+        {
             ArgumentNullException.ThrowIfNull(services);
             ArgumentNullException.ThrowIfNull(options);
 
-            services.AddOpcUa().AddClient(clientOptions =>
+            IOpcUaBuilder builder = services.AddOpcUa();
+            if (configurationFile != null)
             {
-                clientOptions.ApplicationName = kApplicationName;
-                clientOptions.ApplicationUri = kApplicationUri;
-                clientOptions.ProductUri = kProductUri;
-            });
+                builder.AddClient(configurationFile, clientOptions =>
+                    clientOptions.LoadConfigurationOnStart = true);
+            }
+            else
+            {
+                builder.AddClient(clientOptions =>
+                {
+                    clientOptions.ApplicationName = kApplicationName;
+                    clientOptions.ApplicationUri = kApplicationUri;
+                    clientOptions.ProductUri = kProductUri;
+                });
+            }
             services.AddSingleton<OpcUaSessionManager>();
             services.AddSingleton<McpFileTransfers>();
             services.AddSingleton(options);
