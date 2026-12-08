@@ -1466,24 +1466,22 @@ namespace Opc.Ua.Server
                     m_itemsToTrigger[triggeringItemId] = triggeredItems = [];
                 }
 
+                // the ids of the links, so that a link is found without a search of the list.
+                var linkIds = new HashSet<uint>();
+
+                for (int ii = 0; ii < triggeredItems.Count; ii++)
+                {
+                    linkIds.Add(triggeredItems[ii].Id);
+                }
+
                 // remove old links.
+                bool linksRemoved = false;
+
                 for (int ii = 0; ii < linksToRemove.Count; ii++)
                 {
                     removeResults.Add(StatusCodes.Good);
 
-                    bool found = false;
-
-                    for (int jj = 0; jj < triggeredItems.Count; jj++)
-                    {
-                        if (triggeredItems[jj].Id == linksToRemove[ii])
-                        {
-                            found = true;
-                            triggeredItems.RemoveAt(jj);
-                            break;
-                        }
-                    }
-
-                    if (!found)
+                    if (!linkIds.Remove(linksToRemove[ii]))
                     {
                         removeResults[ii] = StatusCodes.BadMonitoredItemIdInvalid;
 
@@ -1502,11 +1500,19 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
+                    linksRemoved = true;
+
                     // update diagnostics.
                     if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
                     {
                         removeDiagnosticInfos.Add(null);
                     }
+                }
+
+                // take the removed links out of the list in one pass.
+                if (linksRemoved)
+                {
+                    RemoveTriggeringLinks(triggeredItems, linkIds, false);
                 }
 
                 // add new links.
@@ -1557,20 +1563,31 @@ namespace Opc.Ua.Server
                     }
 
                     // add value if not already in list.
-                    bool found = false;
-
-                    for (int jj = 0; jj < triggeredItems.Count; jj++)
+                    if (!linkIds.Contains(triggeredItem.Id))
                     {
-                        if (triggeredItems[jj].Id == triggeredItem.Id)
+                        // a subscription does not take more than a fixed number of links.
+                        if (m_triggeringLinkCount >= kMaxTriggeringLinks)
                         {
-                            found = true;
-                            break;
-                        }
-                    }
+                            addResults[ii] = StatusCodes.BadTooManyOperations;
 
-                    if (!found)
-                    {
+                            // update diagnostics.
+                            if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
+                            {
+                                DiagnosticInfo diagnosticInfo = ServerUtils.CreateDiagnosticInfo(
+                                    m_server,
+                                    context,
+                                    addResults[ii],
+                                    m_logger);
+                                diagnosticsExist = true;
+                                addDiagnosticInfos.Add(diagnosticInfo);
+                            }
+
+                            continue;
+                        }
+
+                        linkIds.Add(triggeredItem.Id);
                         triggeredItems.Add(triggeredItem);
+                        m_triggeringLinkCount++;
                     }
 
                     // update diagnostics.
@@ -1594,6 +1611,25 @@ namespace Opc.Ua.Server
                     removeDiagnosticInfos?.Clear();
                 }
             }
+        }
+
+        /// <summary>
+        /// Removes the links to a set of items from a list of triggered items in one pass.
+        /// </summary>
+        /// <param name="triggeredItems">The list of triggered items.</param>
+        /// <param name="itemIds">The ids of a set of items.</param>
+        /// <param name="removeItems">Whether the items of the set are removed or
+        /// all other items.</param>
+        /// <remarks>The caller holds <c>m_lock</c>.</remarks>
+        private void RemoveTriggeringLinks(
+            List<ITriggeredMonitoredItem> triggeredItems,
+            HashSet<uint> itemIds,
+            bool removeItems)
+        {
+            int removed = triggeredItems.RemoveAll(item => itemIds.Contains(item.Id) == removeItems);
+
+            // links that were not added with SetTriggering are not counted.
+            m_triggeringLinkCount = Math.Max(0, m_triggeringLinkCount - removed);
         }
 
         /// <summary>
@@ -2042,6 +2078,8 @@ namespace Opc.Ua.Server
 
             lock (m_lock)
             {
+                HashSet<uint> deletedItemIds = null;
+
                 // check session.
                 if (!doNotCheckSession)
                 {
@@ -2080,21 +2118,21 @@ namespace Opc.Ua.Server
 
                     // remove the item from the internal lists.
                     m_monitoredItems.Remove(monitoredItemIds[ii]);
-                    m_itemsToTrigger.Remove(monitoredItemIds[ii]);
 
-                    //remove the links towards the deleted monitored item
-                    List<ITriggeredMonitoredItem> triggeredItems = null;
-                    foreach (KeyValuePair<uint, List<ITriggeredMonitoredItem>> item in m_itemsToTrigger)
+                    if (m_itemsToTrigger.Count > 0)
                     {
-                        triggeredItems = item.Value;
-                        for (int jj = 0; jj < triggeredItems.Count; jj++)
+                        if (m_itemsToTrigger.TryGetValue(
+                            monitoredItemIds[ii],
+                            out List<ITriggeredMonitoredItem> triggeredItems))
                         {
-                            if (triggeredItems[jj].Id == monitoredItemIds[ii])
-                            {
-                                triggeredItems.RemoveAt(jj);
-                                break;
-                            }
+                            m_itemsToTrigger.Remove(monitoredItemIds[ii]);
+                            m_triggeringLinkCount = Math.Max(
+                                0,
+                                m_triggeringLinkCount - triggeredItems.Count);
                         }
+
+                        // the links towards the deleted items are removed below.
+                        (deletedItemIds ??= []).Add(monitoredItemIds[ii]);
                     }
 
                     node.List?.Remove(node);
@@ -2109,6 +2147,16 @@ namespace Opc.Ua.Server
                     if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
                     {
                         diagnosticInfos.Add(null);
+                    }
+                }
+
+                // remove the links towards the deleted monitored items in one
+                // pass, not with a search of every list for each item.
+                if (deletedItemIds != null)
+                {
+                    foreach (List<ITriggeredMonitoredItem> triggeredItems in m_itemsToTrigger.Values)
+                    {
+                        RemoveTriggeringLinks(triggeredItems, deletedItemIds, true);
                     }
                 }
             }
@@ -2838,6 +2886,16 @@ namespace Opc.Ua.Server
         private bool m_refreshInProgress;
         private bool m_expired;
         private readonly Dictionary<uint, List<ITriggeredMonitoredItem>> m_itemsToTrigger;
+
+        /// <summary>
+        /// The triggering links of the subscription that were added with SetTriggering.
+        /// </summary>
+        private int m_triggeringLinkCount;
+
+        /// <summary>
+        /// The most triggering links a subscription takes.
+        /// </summary>
+        private const int kMaxTriggeringLinks = 262144;
         private readonly bool m_supportsDurable;
         private readonly ILogger m_logger;
     }
