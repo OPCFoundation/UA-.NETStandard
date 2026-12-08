@@ -334,19 +334,19 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
             }
             await using var binding = new CyclicJobInformationBinding(node, m_context, provider.Object, policy.Object);
             SetCyclicJobDataMethodState method = node.SetCyclicJobData!;
-            SetCyclicJobDataMethodStateMethodAsyncCallHandler handler = method.OnCallAsync!;
+            SetCyclicJobDataMethodStateMethodCallHandler handler = method.OnCall!;
             if (outcome == "disposed")
             {
                 await binding.DisposeAsync().ConfigureAwait(false);
             }
 
             Task<SetCyclicJobDataMethodStateResult> pending = handler(
-                m_context, method, outcome == "foreign" ? new NodeId("other-configuration", 1) : node.NodeId,
+                new NodeCallbackContext(m_context, caller.Token), method, outcome == "foreign" ? new NodeId("other-configuration", 1) : node.NodeId,
                 input.JobName, input.JobDescription!, input.CustomerName!,
                 input.ProductionDatasetName!, input.ProductionDatasetDescription!,
                 input.Material, input.ProductName, input.ProductDescription, input.ContinueAtJobEnd,
                 input.NominalParts, input.NominalBoxParts, input.ExpectedCycleTime,
-                input.MouldId!, input.NumCavities, caller.Token).AsTask();
+                input.MouldId!, input.NumCavities).AsTask();
             try
             {
                 if (reachesProvider)
@@ -426,13 +426,13 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
             NodeId? target = null,
             CancellationToken cancellationToken = default)
         {
-            return node.SetCyclicJobData!.OnCallAsync!(
-                m_context, node.SetCyclicJobData, target ?? node.NodeId,
+            return node.SetCyclicJobData!.OnCall!(
+                new NodeCallbackContext(m_context, cancellationToken), node.SetCyclicJobData, target ?? node.NodeId,
                 input.JobName, input.JobDescription!, input.CustomerName!,
                 input.ProductionDatasetName!, input.ProductionDatasetDescription!,
                 input.Material, input.ProductName, input.ProductDescription, input.ContinueAtJobEnd,
                 input.NominalParts, input.NominalBoxParts, input.ExpectedCycleTime,
-                input.MouldId!, input.NumCavities, cancellationToken);
+                input.MouldId!, input.NumCavities);
         }
 
         private static CyclicJobConfiguration ConfigurationRequest(int partition)

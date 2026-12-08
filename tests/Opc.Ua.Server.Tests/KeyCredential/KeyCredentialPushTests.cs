@@ -33,15 +33,14 @@ namespace Opc.Ua.Server.Tests.KeyCredential
             KeyCredentialConfigurationState credentialNode = await CreateCredentialNodeAsync(folder, context)
                 .ConfigureAwait(false);
             byte[] secret = [1, 2, 3, 4];
-            KeyCredentialUpdateMethodStateResult updateResult = await credentialNode.UpdateCredential!.OnCallAsync!(
-                    context,
+            KeyCredentialUpdateMethodStateResult updateResult = await credentialNode.UpdateCredential!.OnCall!(
+                    new NodeCallbackContext(context),
                     credentialNode.UpdateCredential,
                     credentialNode.NodeId,
                     "credential-1",
                     ByteString.From(secret),
                     string.Empty,
-                    string.Empty,
-                    CancellationToken.None)
+                    string.Empty)
                 .ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(updateResult.ServiceResult), Is.True);
@@ -50,13 +49,11 @@ namespace Opc.Ua.Server.Tests.KeyCredential
             Assert.That(stored, Is.Not.Null);
             Assert.That(stored.Secret, Is.EqualTo(secret));
 
-            ServiceResult deleteResult = await credentialNode.DeleteCredential!.OnCallMethod2Async!(
+            ServiceResult deleteResult = await credentialNode.DeleteCredential!.InvokeOnCallAsync(
                     context,
-                    credentialNode.DeleteCredential,
                     credentialNode.NodeId,
                     [],
-                    [],
-                    CancellationToken.None)
+                    [])
                 .ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(deleteResult), Is.True);
@@ -74,25 +71,23 @@ namespace Opc.Ua.Server.Tests.KeyCredential
             KeyCredentialConfigurationState credentialNode = await CreateCredentialNodeAsync(folder, context)
                 .ConfigureAwait(false);
 
-            await credentialNode.UpdateCredential!.OnCallAsync!(
-                context,
+            await credentialNode.UpdateCredential!.OnCall!(
+                new NodeCallbackContext(context),
                 credentialNode.UpdateCredential,
                 credentialNode.NodeId,
                 "credential-old",
                 ByteString.From([1, 2, 3, 4]),
                 string.Empty,
-                string.Empty,
-                CancellationToken.None).ConfigureAwait(false);
+                string.Empty).ConfigureAwait(false);
 
-            KeyCredentialUpdateMethodStateResult result = await credentialNode.UpdateCredential.OnCallAsync(
-                context,
+            KeyCredentialUpdateMethodStateResult result = await credentialNode.UpdateCredential.OnCall(
+                new NodeCallbackContext(context),
                 credentialNode.UpdateCredential,
                 credentialNode.NodeId,
                 "credential-new",
                 ByteString.From([5, 6, 7, 8]),
                 string.Empty,
-                string.Empty,
-                CancellationToken.None).ConfigureAwait(false);
+                string.Empty).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
             Assert.That(await store.GetAsync("credential-old", CancellationToken.None).ConfigureAwait(false), Is.Null);
@@ -109,15 +104,14 @@ namespace Opc.Ua.Server.Tests.KeyCredential
             await subject.BindAsync(folder, context).ConfigureAwait(false);
             await CreateCredentialNodeAsync(folder, context).ConfigureAwait(false);
 
-            CreateCredentialMethodStateResult result = await folder.CreateCredential!.OnCallAsync!(
-                context,
+            CreateCredentialMethodStateResult result = await folder.CreateCredential!.OnCall!(
+                new NodeCallbackContext(context),
                 folder.CreateCredential,
                 folder.NodeId,
                 "ServiceA",
                 "urn:test:resource-2",
                 KeyCredentialBridgeOptions.DefaultProfileUri,
-                [],
-                CancellationToken.None).ConfigureAwait(false);
+                []).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdExists));
         }
@@ -133,15 +127,14 @@ namespace Opc.Ua.Server.Tests.KeyCredential
             KeyCredentialConfigurationState credentialNode = await CreateCredentialNodeAsync(folder, adminContext)
                 .ConfigureAwait(false);
 
-            KeyCredentialUpdateMethodStateResult result = await credentialNode.UpdateCredential!.OnCallAsync!(
-                    CreateAnonymousContext(),
+            KeyCredentialUpdateMethodStateResult result = await credentialNode.UpdateCredential!.OnCall!(
+                    new NodeCallbackContext(CreateAnonymousContext()),
                     credentialNode.UpdateCredential,
                     credentialNode.NodeId,
                     "credential-1",
                     ByteString.From([1, 2, 3, 4]),
                     string.Empty,
-                    SecurityPolicies.Basic256Sha256,
-                    CancellationToken.None)
+                    SecurityPolicies.Basic256Sha256)
                 .ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
@@ -172,15 +165,14 @@ namespace Opc.Ua.Server.Tests.KeyCredential
             KeyCredentialConfigurationFolderState folder,
             ISystemContext context)
         {
-            CreateCredentialMethodStateResult createResult = await folder.CreateCredential!.OnCallAsync!(
-                    context,
+            CreateCredentialMethodStateResult createResult = await folder.CreateCredential!.OnCall!(
+                    new NodeCallbackContext(context),
                     folder.CreateCredential,
                     folder.NodeId,
                     "ServiceA",
                     "urn:test:resource",
                     KeyCredentialBridgeOptions.DefaultProfileUri,
-                    [],
-                    CancellationToken.None)
+                    [])
                 .ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(createResult.ServiceResult), Is.True);
             ushort expectedNamespaceIndex = (ushort)context.NamespaceUris.GetIndex(

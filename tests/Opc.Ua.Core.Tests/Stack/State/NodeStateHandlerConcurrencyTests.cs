@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Tests;
 
@@ -26,19 +27,19 @@ namespace Opc.Ua.Core.Tests.Stack.State
         {
             get
             {
-                // Test OnWriteValue
+                // Test a callback ValueSource with an async write callback
                 Action<BaseVariableState> action = state =>
                 {
-                    state.OnWriteValue = ValueChangedHandler;
-                    state.OnWriteValue = null;
+                    state.ValueSource = new CallbackValueSource(null, ValueChangedHandler);
+                    state.ValueSource = VariableValueSource.Stored;
                 };
                 yield return new TestCaseData(Attributes.Value, new Variant(15.5), action);
 
-                // Test OnSimpleWriteValue
+                // Test a callback ValueSource with a sync write handler
                 action = state =>
                 {
-                    state.OnSimpleWriteValue = NodeAttributeEventHandler;
-                    state.OnSimpleWriteValue = null;
+                    state.ValueSource = VariableValueSource.Callback(null, (ValueWriteHandler)ValueWriteHandler);
+                    state.ValueSource = VariableValueSource.Stored;
                 };
                 yield return new TestCaseData(Attributes.Value, new Variant(15.5), action);
 
@@ -714,14 +715,18 @@ namespace Opc.Ua.Core.Tests.Stack.State
             }
         }
 
-        private static ServiceResult ValueChangedHandler(
-            ISystemContext context,
-            NodeState node,
-            NumericRange indexRange,
-            QualifiedName dataEncoding,
-            ref Variant value,
-            ref StatusCode statusCode,
-            ref DateTimeUtc timestamp)
+        private static ValueTask<AttributeWriteResult> ValueChangedHandler(
+            NodeCallbackContext context,
+            BaseVariableState node,
+            ValueWriteRequest request)
+        {
+            return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+        }
+
+        private static ServiceResult ValueWriteHandler(
+            NodeCallbackContext context,
+            BaseVariableState node,
+            ref Variant value)
         {
             return ServiceResult.Good;
         }

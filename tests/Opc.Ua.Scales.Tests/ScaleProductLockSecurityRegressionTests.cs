@@ -113,113 +113,86 @@ namespace Opc.Ua.Scales.Tests
         }
 
         /// <summary>
-        /// A synchronous callback installed after binding is not bypassed by the native cache-writing policy.
+        /// A value source installed after binding is the target's one source: asynchronous and synchronous
+        /// writes run it, and restoring the stored value writes the cache again.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
-        public async Task BoundProductAsyncWritesRejectLateSynchronousHandlersWithoutMutationAsync(bool simple)
+        public async Task BoundProductWritesRunLateValueSourceAsync(bool simple)
         {
             using var harness = new Harness();
             ScaleHandle scale = harness.CreateScale(ScaleKind.AutomaticFilling, ConfigureFillingProduct);
             var product = (AutomaticFillingProductState)scale.ProductionPreset!.ActiveProduct!;
             TargetItemState target = product.TargetWeight!;
-            Assert.That(target.OnWriteValueAsync, Is.Not.Null);
+            Assert.That(target.ValueSource, Is.SameAs(VariableValueSource.Stored));
             int calls = 0;
-            if (simple)
-            {
-                target.OnSimpleWriteValue = (_, _, ref _) =>
-                {
-                    calls++;
-                    return ServiceResult.Good;
-                };
-            }
-            else
-            {
-                target.OnWriteValue = (
-                    ISystemContext _, NodeState _, NumericRange _, QualifiedName _,
-                    ref Variant _, ref StatusCode _, ref DateTimeUtc _) =>
-                {
-                    calls++;
-                    return ServiceResult.Good;
-                };
-            }
-            Variant original = target.WrappedValue;
-            StatusCode status = target.StatusCode;
-            DateTimeUtc timestamp = target.Timestamp;
+            target.ValueSource = CountingWriteSource(simple, () => calls++);
 
-            foreach (ISystemContext context in new ISystemContext[] { harness.Context, harness.Owner, harness.Other })
-            {
-                ServiceResult rejected = await WriteAsync(context, target, Variant.From(15.0)).ConfigureAwait(false);
-                Assert.That(rejected.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadNotSupported));
-                Assert.That(target.WrappedValue, Is.EqualTo(original));
-                Assert.That(target.StatusCode, Is.EqualTo(status));
-                Assert.That(target.Timestamp, Is.EqualTo(timestamp));
-                Assert.That(calls, Is.Zero);
-            }
+            AssertGood(await WriteAsync(harness.Owner, target, Variant.From(15.0)).ConfigureAwait(false));
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(ReadDouble(target), Is.EqualTo(15));
 
             AssertGood(Write(harness.Owner, target, Variant.From(12.0)));
-            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(calls, Is.EqualTo(2));
             Assert.That(ReadDouble(target), Is.EqualTo(12));
 
-            target.OnWriteValue = null;
-            target.OnSimpleWriteValue = null;
+            target.ValueSource = VariableValueSource.Stored;
             AssertGood(await WriteAsync(harness.Owner, target, Variant.From(14.0)).ConfigureAwait(false));
-            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(calls, Is.EqualTo(2));
             Assert.That(ReadDouble(target), Is.EqualTo(14));
         }
 
         /// <summary>
-        /// A synchronous application handler present before registration is not replaced by a cache policy.
+        /// A value source present before registration is not replaced by the product binding.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
-        public async Task BoundProductAsyncWritesPreserveExistingSynchronousHandlerPolicyAsync(bool simple)
+        public async Task BoundProductWritesPreserveExistingValueSourceAsync(bool simple)
         {
             using var harness = new Harness();
             int calls = 0;
+            var sources = new List<VariableValueSource>();
             ScaleHandle scale = harness.CreateScale(
                 ScaleKind.AutomaticFilling,
                 (context, state) =>
                 {
                     ConfigureFillingProduct(context, state);
                     TargetItemState target = ((AutomaticFillingProductState)state).TargetWeight!;
-                    if (simple)
-                    {
-                        target.OnSimpleWriteValue = (_, _, ref _) =>
-                        {
-                            calls++;
-                            return ServiceResult.Good;
-                        };
-                    }
-                    else
-                    {
-                        target.OnWriteValue = (
-                            ISystemContext _, NodeState _, NumericRange _, QualifiedName _,
-                            ref Variant _, ref StatusCode _, ref DateTimeUtc _) =>
-                        {
-                            calls++;
-                            return ServiceResult.Good;
-                        };
-                    }
+                    VariableValueSource source = CountingWriteSource(simple, () => calls++);
+                    sources.Add(source);
+                    target.ValueSource = source;
                 });
             var product = (AutomaticFillingProductState)scale.ProductionPreset!.ActiveProduct!;
             TargetItemState target = product.TargetWeight!;
-            Assert.That(target.OnWriteValueAsync, Is.Null);
-            Assert.That(target.OnSimpleWriteValueAsync, Is.Null);
-            StatusCode status = target.StatusCode;
-            DateTimeUtc timestamp = target.Timestamp;
+            Assert.That(sources, Has.Some.SameAs(target.ValueSource));
 
-            ServiceResult rejected = await WriteAsync(harness.Owner, target, Variant.From(12.0))
-                .ConfigureAwait(false);
-
-            Assert.That(rejected.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadNotSupported));
-            Assert.That(calls, Is.Zero);
-            Assert.That(ReadDouble(target), Is.EqualTo(10));
-            Assert.That(target.StatusCode, Is.EqualTo(status));
-            Assert.That(target.Timestamp, Is.EqualTo(timestamp));
-            AssertGood(Write(harness.Owner, target, Variant.From(12.0)));
+            AssertGood(await WriteAsync(harness.Owner, target, Variant.From(11.0)).ConfigureAwait(false));
             Assert.That(calls, Is.EqualTo(1));
+            Assert.That(ReadDouble(target), Is.EqualTo(11));
+            AssertGood(Write(harness.Owner, target, Variant.From(12.0)));
+            Assert.That(calls, Is.EqualTo(2));
             Assert.That(ReadDouble(target), Is.EqualTo(12));
+        }
+
+        /// <summary>
+        /// Creates a write-only callback source that counts its calls, with a synchronous or an
+        /// asynchronous delegate.
+        /// </summary>
+        private static CallbackValueSource CountingWriteSource(bool simple, Action count)
+        {
+            return simple
+                ? VariableValueSource.Callback(
+                    null,
+                    (NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
+                    {
+                        count();
+                        return ServiceResult.Good;
+                    })
+                : new CallbackValueSource(null, (_, _, _) =>
+                {
+                    count();
+                    return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+                });
         }
 
         /// <summary>
@@ -293,7 +266,7 @@ namespace Opc.Ua.Scales.Tests
             };
             product.AddChild(variable);
             await product.ClearChangeMasksAsync(harness.Context, true).ConfigureAwait(false);
-            Assert.That(variable.OnWriteValueAsync, Is.Not.Null);
+            Assert.That(variable.ValueSource, Is.SameAs(VariableValueSource.Stored));
             await harness.AcquireAsync(product).ConfigureAwait(false);
             var timestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 2);
             var requested = new DataValue(
@@ -384,7 +357,7 @@ namespace Opc.Ua.Scales.Tests
 
             foreach (BaseVariableState variable in variables)
             {
-                Assert.That(variable.OnWriteValueAsync, Is.Not.Null);
+                Assert.That(variable.ValueSource, Is.SameAs(VariableValueSource.Stored));
                 AssertGood(await WriteAsync(harness.Owner, variable, Variant.From(2.0)).ConfigureAwait(false));
                 Assert.That(variable.Value.GetDouble(), Is.EqualTo(2.0));
             }
@@ -435,10 +408,11 @@ namespace Opc.Ua.Scales.Tests
         }
 
         /// <summary>
-        /// External subtypes retain their synchronous semantics instead of receiving stock cache acceptance.
+        /// External subtypes validate writes once, for the synchronous and the asynchronous write path,
+        /// instead of receiving stock cache acceptance.
         /// </summary>
         [Test]
-        public async Task ExternalVariableOverrideRequiresExplicitNativeAsyncImplementationAsync()
+        public async Task ExternalVariableValidationAppliesToEveryWritePathAsync()
         {
             using var harness = new Harness();
             ScaleHandle scale = harness.CreateScale(ScaleKind.AutomaticFilling, ConfigureFillingProduct);
@@ -455,22 +429,21 @@ namespace Opc.Ua.Scales.Tests
             };
             product.AddChild(variable);
             await product.ClearChangeMasksAsync(harness.Context, true).ConfigureAwait(false);
-            Assert.That(variable.OnWriteValueAsync, Is.Null);
-            Assert.That(variable.OnSimpleWriteValueAsync, Is.Null);
+            Assert.That(variable.ValueSource, Is.SameAs(VariableValueSource.Stored));
 
             ServiceResult rejected = await WriteAsync(harness.Owner, variable, Variant.From(2.0))
                 .ConfigureAwait(false);
-            Assert.That(rejected.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadNotSupported));
-            Assert.That(variable.SynchronousCalls, Is.Zero);
+            Assert.That(rejected.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadOutOfRange));
+            Assert.That(variable.ValidationCalls, Is.EqualTo(1));
             Assert.That(variable.Value.GetDouble(), Is.EqualTo(1.0));
             ServiceResult synchronous = Write(harness.Owner, variable, Variant.From(2.0));
             Assert.That(synchronous.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadOutOfRange));
-            Assert.That(variable.SynchronousCalls, Is.EqualTo(1));
+            Assert.That(variable.ValidationCalls, Is.EqualTo(2));
             Assert.That(variable.Value.GetDouble(), Is.EqualTo(1.0));
         }
 
         /// <summary>
-        /// Supplies application-specific synchronous write semantics outside the audited model assemblies.
+        /// Supplies application-specific write validation outside the audited model assemblies.
         /// </summary>
         private sealed class CustomWriteVariableState : BaseDataVariableState
         {
@@ -483,20 +456,18 @@ namespace Opc.Ua.Scales.Tests
             }
 
             /// <summary>
-            /// Gets how often the synchronous semantic override ran.
+            /// Gets how often the write validation ran.
             /// </summary>
-            internal int SynchronousCalls { get; private set; }
+            internal int ValidationCalls { get; private set; }
 
             /// <inheritdoc/>
-            protected override ServiceResult WriteValueAttribute(
+            protected override AttributeWriteResult ValidateValueWrite(
                 ISystemContext context,
                 NumericRange indexRange,
-                Variant value,
-                StatusCode statusCode,
-                DateTimeUtc sourceTimestamp)
+                Variant value)
             {
-                SynchronousCalls++;
-                return StatusCodes.BadOutOfRange;
+                ValidationCalls++;
+                return new AttributeWriteResult(StatusCodes.BadOutOfRange);
             }
         }
 
@@ -524,7 +495,7 @@ namespace Opc.Ua.Scales.Tests
             }
             product.AddChild(variable);
             await product.ClearChangeMasksAsync(harness.Context, true).ConfigureAwait(false);
-            Assert.That(variable.OnWriteValueAsync, Is.Not.Null);
+            Assert.That(variable.ValueSource, Is.SameAs(VariableValueSource.Stored));
 
             ServiceResult result = await WriteAsync(harness.Owner, variable, Variant.From(input))
                 .ConfigureAwait(false);
@@ -543,7 +514,7 @@ namespace Opc.Ua.Scales.Tests
         }
 
         /// <summary>
-        /// Native async enum writes reject UInt64 overflow while the legacy synchronous cache fallback is retained.
+        /// Enum writes reject UInt64 overflow on the synchronous and the asynchronous write path alike.
         /// </summary>
         [TestCase(false, false)]
         [TestCase(false, true)]
@@ -576,19 +547,9 @@ namespace Opc.Ua.Scales.Tests
 
             if (overflowingUnsigned)
             {
-                if (asynchronous)
-                {
-                    Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadOutOfRange));
-                    Assert.That(variable.Value, Is.EqualTo(initialValue));
-                    Assert.That(variable.ChangeMasks, Is.EqualTo(NodeStateChangeMasks.None));
-                }
-                else
-                {
-                    AssertGood(result);
-                    Assert.That(variable.Value.GetUInt64(), Is.EqualTo(ulong.MaxValue));
-                    Assert.That(variable.ChangeMasks & NodeStateChangeMasks.Value,
-                        Is.EqualTo(NodeStateChangeMasks.Value));
-                }
+                Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadOutOfRange));
+                Assert.That(variable.Value, Is.EqualTo(initialValue));
+                Assert.That(variable.ChangeMasks, Is.EqualTo(NodeStateChangeMasks.None));
                 Assert.That(text.Value.Text, Is.EqualTo("initial"));
                 Assert.That(text.StatusCode, Is.EqualTo(initialTextStatus));
                 Assert.That(text.Timestamp, Is.EqualTo(initialTextTimestamp));
@@ -603,11 +564,12 @@ namespace Opc.Ua.Scales.Tests
         }
 
         /// <summary>
-        /// An internal post-commit cache mutation cannot bypass validation of the accepted enumeration sample.
+        /// An internal post-commit cache mutation by the value source replaces the dependent-state update of
+        /// the accepted enumeration sample and is not revalidated: the write succeeds, the derived text keeps
+        /// its earlier state.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task NativeEnumerationRejectsInternalPostCommitOverflowAsync(bool simple)
+        [Test]
+        public async Task NativeEnumerationDoesNotRevalidateInternalPostCommitMutationAsync()
         {
             using var harness = new Harness();
             ScaleHandle scale = harness.CreateScale(ScaleKind.AutomaticFilling, ConfigureFillingProduct);
@@ -629,19 +591,12 @@ namespace Opc.Ua.Scales.Tests
                     AfterOrdinaryCacheCommit = () => variable.WrappedValue = Variant.From(ulong.MaxValue)
                 });
             }
-            if (simple)
-            {
-                variable.OnSimpleWriteValueAsync = (_, _, _, _) => WriteValue();
-            }
-            else
-            {
-                variable.OnWriteValueAsync = (_, _, _, _, _) => WriteValue();
-            }
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) => WriteValue());
 
             ServiceResult result = await WriteAsync(harness.Owner, variable, Variant.From(4UL)).ConfigureAwait(false);
 
             Assert.That(calls, Is.EqualTo(1));
-            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadOutOfRange));
+            AssertGood(result);
             Assert.That(variable.Value.GetUInt64(), Is.EqualTo(ulong.MaxValue));
             Assert.That(variable.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good));
             Assert.That(variable.Timestamp, Is.Not.EqualTo(DateTimeUtc.MinValue));
@@ -2274,100 +2229,55 @@ namespace Opc.Ua.Scales.Tests
         }
 
         /// <summary>
-        /// Native application hooks retain authority; existing and subsequently added sync hooks are not adapted.
+        /// An application value source installed before or after binding is the variable's one source: the
+        /// product binding neither replaces nor bypasses it, and every write runs it once.
         /// </summary>
         [TestCase("existing", false)]
         [TestCase("existing", true)]
         [TestCase("late", false)]
         [TestCase("late", true)]
-        [TestCase("native", false)]
-        [TestCase("native", true)]
         public async Task NativeEnumerationPolicyPreservesApplicationHookAuthorityAsync(string policy, bool simple)
         {
             using var harness = new Harness();
             ScaleHandle scale = harness.CreateScale(ScaleKind.AutomaticFilling, ConfigureFillingProduct);
             ProductState product = scale.ProductionPreset!.ActiveProduct!;
             MultiStateValueDiscreteState variable = CreateNativeEnumeration(product);
-            int synchronousCalls = 0;
-            int nativeCalls = 0;
-            NodeValueSimpleEventHandler sync = (_, _, ref _) =>
-            {
-                synchronousCalls++;
-                return ServiceResult.Good;
-            };
-            if (policy is "existing" or "native")
-            {
-                if (simple)
-                {
-                    variable.OnSimpleWriteValue = sync;
-                }
-                else
-                {
-                    variable.OnWriteValue = (
-                        ISystemContext _, NodeState _, NumericRange _, QualifiedName _,
-                        ref Variant _, ref StatusCode _, ref DateTimeUtc _) =>
+            int calls = 0;
+            VariableValueSource source = simple
+                ? VariableValueSource.Callback(
+                    null,
+                    (NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
                     {
-                        synchronousCalls++;
+                        calls++;
                         return ServiceResult.Good;
-                    };
-                }
-            }
-            if (policy == "native")
+                    })
+                : new CallbackValueSource(null, (_, _, _) =>
+                {
+                    calls++;
+                    return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+                });
+            if (policy == "existing")
             {
-                if (simple)
-                {
-                    variable.OnSimpleWriteValueAsync = (_, _, _, _) =>
-                    {
-                        nativeCalls++;
-                        return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-                    };
-                }
-                else
-                {
-                    variable.OnWriteValueAsync = (_, _, _, _, _) =>
-                    {
-                        nativeCalls++;
-                        return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-                    };
-                }
+                variable.ValueSource = source;
             }
             product.AddChild(variable);
             await product.ClearChangeMasksAsync(harness.Context, true).ConfigureAwait(false);
             if (policy == "late")
             {
-                if (simple)
-                {
-                    variable.OnSimpleWriteValue = sync;
-                }
-                else
-                {
-                    variable.OnWriteValue = (
-                        ISystemContext _, NodeState _, NumericRange _, QualifiedName _,
-                        ref Variant _, ref StatusCode _, ref DateTimeUtc _) =>
-                    {
-                        synchronousCalls++;
-                        return ServiceResult.Good;
-                    };
-                }
+                variable.ValueSource = source;
             }
+            Assert.That(variable.ValueSource, Is.SameAs(source));
 
             ServiceResult result = await WriteAsync(harness.Owner, variable, Variant.From(4u))
                 .ConfigureAwait(false);
 
-            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)(
-                policy == "native" ? StatusCodes.Good : StatusCodes.BadNotSupported)));
-            Assert.That(synchronousCalls, Is.Zero);
-            Assert.That(nativeCalls, Is.EqualTo(policy == "native" ? 1 : 0));
-            Assert.That(variable.Value.GetUInt32(), Is.EqualTo(policy == "native" ? 4u : 1u));
-            Assert.That(variable.ValueAsText!.Value.Text,
-                Is.EqualTo(policy == "native" ? "four" : "initial"));
-            if (policy == "late")
-            {
-                variable.OnSimpleWriteValue = null;
-                variable.OnWriteValue = null;
-                AssertGood(await WriteAsync(harness.Owner, variable, Variant.From(4u)).ConfigureAwait(false));
-                Assert.That(variable.ValueAsText.Value.Text, Is.EqualTo("four"));
-            }
+            AssertGood(result);
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(variable.Value.GetUInt32(), Is.EqualTo(4u));
+            Assert.That(variable.ValueAsText!.Value.Text, Is.EqualTo("four"));
+            AssertGood(Write(harness.Owner, variable, Variant.From(1u)));
+            Assert.That(calls, Is.EqualTo(2));
+            Assert.That(variable.Value.GetUInt32(), Is.EqualTo(1u));
         }
 
         /// <summary>
@@ -2403,7 +2313,7 @@ namespace Opc.Ua.Scales.Tests
             Assert.That(variables, Is.Not.Empty);
             foreach (MultiStateValueDiscreteState variable in variables)
             {
-                Assert.That(variable.OnWriteValueAsync, Is.Not.Null);
+                Assert.That(variable.ValueSource, Is.SameAs(VariableValueSource.Stored));
                 int dependentStateUpdates = 0;
                 NodeStateChangeMasks textChangeMasks = NodeStateChangeMasks.None;
                 PropertyState<LocalizedText> text = variable.ValueAsText!;
@@ -2442,7 +2352,7 @@ namespace Opc.Ua.Scales.Tests
             foreach (MultiStateValueDiscreteState variable in variables)
             {
                 Assert.That(variable.AccessLevel & AccessLevels.CurrentWrite, Is.Not.Zero);
-                Assert.That(variable.OnWriteValueAsync, Is.Not.Null);
+                Assert.That(variable.ValueSource, Is.SameAs(VariableValueSource.Stored));
                 ArrayOf<EnumValueType> entries = variable.EnumValues!.Value;
                 Assert.That(entries.Count, Is.GreaterThan(0));
                 EnumValueType entry = entries[0];
@@ -2456,10 +2366,10 @@ namespace Opc.Ua.Scales.Tests
         }
 
         /// <summary>
-        /// An application subclass cannot inherit automatic stock enum acceptance.
+        /// An application subclass writes through the same base write path as the stock enumeration.
         /// </summary>
         [Test]
-        public async Task DerivedEnumerationRequiresExplicitNativeImplementationAsync()
+        public async Task DerivedEnumerationWritesThroughTheBaseWritePathAsync()
         {
             using var harness = new Harness();
             ScaleHandle scale = harness.CreateScale(ScaleKind.AutomaticFilling, ConfigureFillingProduct);
@@ -2477,12 +2387,12 @@ namespace Opc.Ua.Scales.Tests
             product.AddChild(variable);
             await product.ClearChangeMasksAsync(harness.Context, true).ConfigureAwait(false);
 
-            Assert.That(variable.OnWriteValueAsync, Is.Null);
+            Assert.That(variable.ValueSource, Is.SameAs(VariableValueSource.Stored));
             ServiceResult result = await WriteAsync(harness.Owner, variable, Variant.From(4u))
                 .ConfigureAwait(false);
 
-            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadNotSupported));
-            Assert.That(variable.Value.GetUInt32(), Is.EqualTo(1u));
+            AssertGood(result);
+            Assert.That(variable.Value.GetUInt32(), Is.EqualTo(4u));
         }
 
         /// <summary>
@@ -2518,10 +2428,11 @@ namespace Opc.Ua.Scales.Tests
         }
 
         /// <summary>
-        /// Cancellation during access validation prevents an ordinary native cache write from committing.
+        /// Cancellation requested during the synchronous access validation of a stored-value write is not
+        /// observed again before the commit: the write completes.
         /// </summary>
         [Test]
-        public async Task NativeCacheWriteCancellationAfterAdmissionDoesNotCommitAsync()
+        public async Task StoredValueWriteCancellationAfterAdmissionCommitsAsync()
         {
             using var harness = new Harness();
             using var cancellation = new CancellationTokenSource();
@@ -2547,8 +2458,9 @@ namespace Opc.Ua.Scales.Tests
                 new DataValue(Variant.From(15.0)),
                 cancellation.Token).ConfigureAwait(false);
 
-            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadUnexpectedError));
-            Assert.That(target.WrappedValue, Is.EqualTo(original));
+            AssertGood(result);
+            Assert.That(target.WrappedValue, Is.Not.EqualTo(original));
+            Assert.That(ReadDouble(target), Is.EqualTo(15));
         }
 
         /// <summary>
@@ -2566,10 +2478,10 @@ namespace Opc.Ua.Scales.Tests
         }
 
         /// <summary>
-        /// Other variable types with synchronous semantic overrides do not receive a cache-only async policy.
+        /// Other semantic variable types write asynchronously through their own validation and the stored value.
         /// </summary>
         [Test]
-        public async Task SemanticVariableOverridesDoNotReceiveNativeCachePolicyAsync()
+        public async Task SemanticVariablesWriteAsynchronouslyThroughTheStoredValueAsync()
         {
             using var harness = new Harness();
             ScaleHandle scale = harness.CreateScale(ScaleKind.AutomaticFilling, ConfigureFillingProduct);
@@ -2593,11 +2505,9 @@ namespace Opc.Ua.Scales.Tests
 
             foreach (BaseVariableState variable in variables)
             {
-                Assert.That(variable.OnWriteValueAsync, Is.Null);
-                ServiceResult rejected = await WriteAsync(harness.Owner, variable, Variant.From(2u))
-                    .ConfigureAwait(false);
-                Assert.That(rejected.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadNotSupported));
-                Assert.That(variable.Value.GetUInt32(), Is.EqualTo(1u));
+                Assert.That(variable.ValueSource, Is.SameAs(VariableValueSource.Stored));
+                AssertGood(await WriteAsync(harness.Owner, variable, Variant.From(2u)).ConfigureAwait(false));
+                Assert.That(variable.Value.GetUInt32(), Is.EqualTo(2u));
             }
         }
 
@@ -3107,7 +3017,6 @@ namespace Opc.Ua.Scales.Tests
         {
             using var harness = new Harness();
             int calls = 0;
-            int synchronousCalls = 0;
             bool applicationAllowsWrites = true;
             ScaleHandle scale = harness.CreateScale(
                 ScaleKind.AutomaticFilling,
@@ -3115,11 +3024,6 @@ namespace Opc.Ua.Scales.Tests
                 {
                     ConfigureFillingProduct(context, state);
                     TargetItemState target = ((AutomaticFillingProductState)state).TargetWeight!;
-                    target.OnSimpleWriteValue = (_, _, ref _) =>
-                    {
-                        synchronousCalls++;
-                        return StatusCodes.BadInvalidState;
-                    };
                     target.OnReadUserAccessLevel = (_, _, ref value) =>
                     {
                         if (!applicationAllowsWrites)
@@ -3128,22 +3032,20 @@ namespace Opc.Ua.Scales.Tests
                         }
                         return ServiceResult.Good;
                     };
-                    ValueTask<AttributeWriteResult> WriteValue(Variant value)
+                    ServiceResult WriteValue(Variant value)
                     {
                         calls++;
-                        ServiceResult result = value.TryGetValue(out double weight) && weight <= 20
+                        return value.TryGetValue(out double weight) && weight <= 20
                             ? ServiceResult.Good
                             : new ServiceResult(StatusCodes.BadOutOfRange);
-                        return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(result));
                     }
-                    if (simple)
-                    {
-                        target.OnSimpleWriteValueAsync = (_, _, value, _) => WriteValue(value);
-                    }
-                    else
-                    {
-                        target.OnWriteValueAsync = (_, _, _, value, _) => WriteValue(value);
-                    }
+                    target.ValueSource = simple
+                        ? VariableValueSource.Callback(
+                            null,
+                            (NodeCallbackContext _, BaseVariableState _, ref Variant value) => WriteValue(value))
+                        : new CallbackValueSource(
+                            null,
+                            (_, _, request) => new ValueTask<AttributeWriteResult>(WriteValue(request.Value)));
                 });
             var product = (AutomaticFillingProductState)scale.ProductionPreset!.ActiveProduct!;
             await harness.AcquireAsync(product).ConfigureAwait(false);
@@ -3159,13 +3061,11 @@ namespace Opc.Ua.Scales.Tests
                 .ConfigureAwait(false));
             Assert.That(calls, Is.EqualTo(2));
             Assert.That(ReadDouble(product.TargetWeight!), Is.EqualTo(15));
-            Assert.That(synchronousCalls, Is.Zero);
             applicationAllowsWrites = false;
             AssertDenied(await WriteAsync(harness.Owner, product.TargetWeight!, Variant.From(16.0))
                 .ConfigureAwait(false));
             Assert.That(calls, Is.EqualTo(2));
             Assert.That(ReadDouble(product.TargetWeight!), Is.EqualTo(15));
-            Assert.That(synchronousCalls, Is.Zero);
         }
 
         /// <summary>
@@ -3544,8 +3444,7 @@ namespace Opc.Ua.Scales.Tests
             BaseDataVariableState variable = CreateLateHookArray(product);
             product.AddChild(variable);
             await product.ClearChangeMasksAsync(harness.Context, true).ConfigureAwait(false);
-            Assert.That(variable.OnWriteValueAsync, Is.Not.Null);
-            Assert.That(variable.OnSimpleWriteValueAsync, Is.Null);
+            Assert.That(variable.ValueSource, Is.SameAs(VariableValueSource.Stored));
             var timestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 5);
 
             ServiceResult result = await variable.WriteAttributeAsync(
@@ -3560,10 +3459,10 @@ namespace Opc.Ua.Scales.Tests
         }
 
         /// <summary>
-        /// A later simple handler wins while the registered full policy remains installed.
+        /// A value source installed after binding runs for the write and the variable publishes its result.
         /// </summary>
         [Test]
-        public async Task LateSimpleHookWinsOverStockFullPolicyAndPublishesAsync()
+        public async Task LateValueSourceRunsAndPublishesAsync()
         {
             using var harness = new Harness();
             ScaleHandle scale = harness.CreateScale(ScaleKind.AutomaticFilling, ConfigureFillingProduct);
@@ -3572,18 +3471,17 @@ namespace Opc.Ua.Scales.Tests
             target.AccessLevel |= AccessLevels.StatusWrite | AccessLevels.TimestampWrite;
             target.UserAccessLevel |= AccessLevels.StatusWrite | AccessLevels.TimestampWrite;
             await target.ClearChangeMasksAsync(harness.Context, false).ConfigureAwait(false);
-            NodeValueWriteEventHandlerAsync? stock = target.OnWriteValueAsync;
-            Assert.That(stock, Is.Not.Null);
+            Assert.That(target.ValueSource, Is.SameAs(VariableValueSource.Stored));
             int calls = 0;
-            target.OnSimpleWriteValueAsync = (context, node, value, cancellationToken) =>
+            target.ValueSource = new CallbackValueSource(null, (context, node, request) =>
             {
                 calls++;
-                Assert.That(context, Is.SameAs(harness.Owner));
+                Assert.That(context.SystemContext, Is.SameAs(harness.Owner));
                 Assert.That(node, Is.SameAs(target));
-                Assert.That(value.GetDouble(), Is.EqualTo(17.5));
-                Assert.That(cancellationToken, Is.EqualTo(CancellationToken.None));
+                Assert.That(request.Value.GetDouble(), Is.EqualTo(17.5));
+                Assert.That(context.CancellationToken, Is.EqualTo(CancellationToken.None));
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(StatusCodes.GoodClamped));
-            };
+            });
             var timestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 5);
 
             ServiceResult result = await target.WriteAttributeAsync(
@@ -3592,7 +3490,6 @@ namespace Opc.Ua.Scales.Tests
 
             Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.GoodClamped));
             Assert.That(calls, Is.EqualTo(1));
-            Assert.That(target.OnWriteValueAsync, Is.SameAs(stock));
             Assert.That(ReadDouble(target), Is.EqualTo(17.5));
             Assert.That(target.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Uncertain));
             Assert.That(target.Timestamp, Is.EqualTo(timestamp));
@@ -3615,8 +3512,9 @@ namespace Opc.Ua.Scales.Tests
             target.Timestamp = originalTimestamp;
             await target.ClearChangeMasksAsync(harness.Context, false).ConfigureAwait(false);
             int calls = 0;
-            target.OnSimpleWriteValueAsync = (_, _, value, _) =>
+            target.ValueSource = new CallbackValueSource(null, (_, _, request) =>
             {
+                Variant value = request.Value;
                 calls++;
                 Assert.That(value.GetDouble(), Is.EqualTo(18.0));
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(
@@ -3624,7 +3522,7 @@ namespace Opc.Ua.Scales.Tests
                 {
                     SuppressCacheUpdate = suppress
                 });
-            };
+            });
 
             ServiceResult result = await WriteAsync(harness.Owner, target, Variant.From(18.0))
                 .ConfigureAwait(false);
@@ -3652,11 +3550,11 @@ namespace Opc.Ua.Scales.Tests
             product.AddChild(variable);
             await product.ClearChangeMasksAsync(harness.Context, true).ConfigureAwait(false);
             int calls = 0;
-            variable.OnSimpleWriteValueAsync = (_, _, _, _) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 calls++;
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            };
+            });
             DateTimeUtc timestamp = variable.Timestamp;
 
             ServiceResult result = await variable.WriteAttributeAsync(
@@ -3686,12 +3584,13 @@ namespace Opc.Ua.Scales.Tests
             await product.ClearChangeMasksAsync(harness.Context, true).ConfigureAwait(false);
             double[] input = [11.0, 12.0, 13.0];
             int calls = 0;
-            variable.OnSimpleWriteValueAsync = (_, _, value, _) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, request) =>
             {
+                Variant value = request.Value;
                 calls++;
                 Assert.That(value.GetDoubleArray(), Is.EqualTo(input.ToArrayOf()));
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            };
+            });
             var timestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 5);
 
             ServiceResult result = await variable.WriteAttributeAsync(
@@ -3708,32 +3607,32 @@ namespace Opc.Ua.Scales.Tests
         }
 
         /// <summary>
-        /// Replacing the registered full delegate restores full-handler precedence; restoring it yields again.
+        /// A variable has one value source: assigning another replaces it, and restoring the first one
+        /// makes it run again.
         /// </summary>
         [Test]
-        public async Task CustomFullAsyncHandlerRetainsPrecedenceOverLateSimpleHookAsync()
+        public async Task ReplacingTheValueSourceReplacesTheWriteCallbackAsync()
         {
             using var harness = new Harness();
             ScaleHandle scale = harness.CreateScale(ScaleKind.AutomaticFilling, ConfigureFillingProduct);
             var product = (AutomaticFillingProductState)scale.ProductionPreset!.ActiveProduct!;
             TargetItemState target = product.TargetWeight!;
             await target.ClearChangeMasksAsync(harness.Context, false).ConfigureAwait(false);
-            NodeValueWriteEventHandlerAsync? stock = target.OnWriteValueAsync;
-            Assert.That(stock, Is.Not.Null);
             int fullCalls = 0;
             int simpleCalls = 0;
-            target.OnSimpleWriteValueAsync = (_, _, _, _) =>
+            target.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 simpleCalls++;
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            };
-            target.OnWriteValueAsync = (_, _, range, value, _) =>
+            });
+            VariableValueSource first = target.ValueSource;
+            target.ValueSource = new CallbackValueSource(null, (_, _, request) =>
             {
                 fullCalls++;
-                Assert.That(range.IsNull, Is.True);
-                Assert.That(value.GetDouble(), Is.EqualTo(19.0));
+                Assert.That(request.IndexRange.IsNull, Is.True);
+                Assert.That(request.Value.GetDouble(), Is.EqualTo(19.0));
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(StatusCodes.BadOutOfRange));
-            };
+            });
             DateTimeUtc timestamp = target.Timestamp;
 
             ServiceResult rejected = await WriteAsync(harness.Owner, target, Variant.From(19.0))
@@ -3745,7 +3644,7 @@ namespace Opc.Ua.Scales.Tests
             Assert.That(target.Timestamp, Is.EqualTo(timestamp));
             Assert.That(target.ChangeMasks, Is.EqualTo(NodeStateChangeMasks.None));
 
-            target.OnWriteValueAsync = stock;
+            target.ValueSource = first;
             AssertGood(await WriteAsync(harness.Owner, target, Variant.From(19.0)).ConfigureAwait(false));
             Assert.That(fullCalls, Is.EqualTo(1));
             Assert.That(simpleCalls, Is.EqualTo(1));
@@ -3786,12 +3685,13 @@ namespace Opc.Ua.Scales.Tests
                 textChangeMasks |= changeMasks;
                 return default;
             };
-            variable.OnSimpleWriteValueAsync = (_, _, value, _) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, request) =>
             {
+                Variant value = request.Value;
                 calls++;
                 Assert.That(value.GetUInt32(), Is.EqualTo(input));
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(StatusCodes.GoodClamped));
-            };
+            });
 
             ServiceResult result = await WriteAsync(harness.Owner, variable, Variant.From(input))
                 .ConfigureAwait(false);
@@ -3832,11 +3732,11 @@ namespace Opc.Ua.Scales.Tests
             product.AddChild(variable);
             await product.ClearChangeMasksAsync(harness.Context, true).ConfigureAwait(false);
             int calls = 0;
-            variable.OnSimpleWriteValueAsync = (_, _, _, _) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 calls++;
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            };
+            });
             DateTimeUtc timestamp = variable.Timestamp;
 
             ServiceResult result = await variable.WriteAttributeAsync(
@@ -3868,8 +3768,9 @@ namespace Opc.Ua.Scales.Tests
             product.AddChild(variable);
             await product.ClearChangeMasksAsync(harness.Context, true).ConfigureAwait(false);
             int calls = 0;
-            variable.OnSimpleWriteValueAsync = (_, _, value, _) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, request) =>
             {
+                Variant value = request.Value;
                 calls++;
                 Assert.That(value.GetUInt32(), Is.EqualTo(4u));
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(
@@ -3877,7 +3778,7 @@ namespace Opc.Ua.Scales.Tests
                 {
                     SuppressCacheUpdate = suppress
                 });
-            };
+            });
             DateTimeUtc timestamp = variable.Timestamp;
 
             ServiceResult result = await WriteAsync(harness.Owner, variable, Variant.From(4u))

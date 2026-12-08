@@ -73,7 +73,7 @@ namespace Opc.Ua.Server.Tests
 
             GetMonitoredItemsMethodState getMonitoredItems = manager.FindPredefinedNode<GetMonitoredItemsMethodState>(MethodIds.Server_GetMonitoredItems);
             Assert.That(getMonitoredItems, Is.Not.Null, "GetMonitoredItems should exist.");
-            Assert.That(getMonitoredItems.OnCallMethod, Is.Not.Null, "GetMonitoredItems OnCallMethod should be wired.");
+            Assert.That(((MethodState)getMonitoredItems).OnCall, Is.Not.Null, "GetMonitoredItems OnCall should be wired.");
 
             // The OutputArguments child must resolve at its well-known
             // instance NodeId (i=11494). The source generator dispatches the
@@ -90,7 +90,7 @@ namespace Opc.Ua.Server.Tests
 
             ResendDataMethodState resendData = manager.FindPredefinedNode<ResendDataMethodState>(MethodIds.Server_ResendData);
             Assert.That(resendData, Is.Not.Null, "ResendData should exist.");
-            Assert.That(resendData.OnCallMethod, Is.Not.Null, "ResendData OnCallMethod should be wired.");
+            Assert.That(((MethodState)resendData).OnCall, Is.Not.Null, "ResendData OnCall should be wired.");
         }
 
         [Test]
@@ -194,17 +194,15 @@ namespace Opc.Ua.Server.Tests
             SetSubscriptionDurableMethodState setSubscriptionDurable =
                 manager.FindPredefinedNode<SetSubscriptionDurableMethodState>(MethodIds.Server_SetSubscriptionDurable);
 
-            uint actualRevisedLifetime = 0;
-            ServiceResult result = setSubscriptionDurable.OnCall!(
-                manager.SystemContext,
+            SetSubscriptionDurableMethodStateResult result = await setSubscriptionDurable.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
                 setSubscriptionDurable,
-ObjectIds.Server,
+                ObjectIds.Server,
                 1234,
-                100,
-                ref actualRevisedLifetime);
+                100).ConfigureAwait(false);
 
-            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
-            Assert.That(actualRevisedLifetime, Is.EqualTo(50));
+            Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(result.RevisedLifetimeInHours, Is.EqualTo(50));
             m_subscriptionManagerMock.Verify(m => m.SetSubscriptionDurable(It.IsAny<ISystemContext>(), 1234, 100, out It.Ref<uint>.IsAny), Times.Once);
         }
 
@@ -236,11 +234,11 @@ ObjectIds.Server,
             ArrayOf<Variant> inputs = [new Variant(1234u)];
             var outputs = new List<Variant> { Variant.Null, Variant.Null };
 
-            ServiceResult result = getMonitoredItems.OnCallMethod!(
+            ServiceResult result = await getMonitoredItems.InvokeOnCallAsync(
                 sysContextMock.Object,
-                getMonitoredItems,
+                ObjectIds.Server,
                 inputs,
-                outputs);
+                outputs).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(outputs[0].GetUInt32Array(), Is.EqualTo(serverHandles));
@@ -248,11 +246,11 @@ ObjectIds.Server,
 
             // Test access denied (different session ID)
             sysContextMock.Setup(c => c.SessionId).Returns(new NodeId(2, 1));
-            result = getMonitoredItems.OnCallMethod(
+            result = await getMonitoredItems.InvokeOnCallAsync(
                 sysContextMock.Object,
-                getMonitoredItems,
+                ObjectIds.Server,
                 inputs,
-                outputs);
+                outputs).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
         }
@@ -276,11 +274,11 @@ ObjectIds.Server,
             ArrayOf<Variant> inputs = [new Variant(1234u)];
             var outputs = new List<Variant> { Variant.Null, Variant.Null };
 
-            ServiceResult result = getMonitoredItems.OnCallMethod!(
+            ServiceResult result = await getMonitoredItems.InvokeOnCallAsync(
                 sysContextMock.Object,
-                getMonitoredItems,
+                ObjectIds.Server,
                 inputs,
-                outputs);
+                outputs).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadSubscriptionIdInvalid));
         }
@@ -317,22 +315,22 @@ ObjectIds.Server,
             ArrayOf<Variant> inputs = [new Variant(1234u)];
             var outputs = new List<Variant>();
 
-            ServiceResult result = resendData.OnCallMethod!(
+            ServiceResult result = await resendData.InvokeOnCallAsync(
                 sysContext,
-                resendData,
+                ObjectIds.Server,
                 inputs,
-                outputs);
+                outputs).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
             subMock.Verify(s => s.ResendData(opContext), Times.Once);
 
             // Test bad access denied
             sessionMock.Setup(s => s.Id).Returns(new NodeId(2, 1));
-            result = resendData.OnCallMethod(
+            result = await resendData.InvokeOnCallAsync(
                 sysContext,
-                resendData,
+                ObjectIds.Server,
                 inputs,
-                outputs);
+                outputs).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
         }
@@ -364,11 +362,11 @@ ObjectIds.Server,
             ArrayOf<Variant> inputs = [new Variant(1234u)];
             var outputs = new List<Variant>();
 
-            ServiceResult result = resendData.OnCallMethod!(
+            ServiceResult result = await resendData.InvokeOnCallAsync(
                 sysContext,
-                resendData,
+                ObjectIds.Server,
                 inputs,
-                outputs);
+                outputs).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadSubscriptionIdInvalid));
         }
@@ -824,14 +822,14 @@ VariableIds.Server_ServerDiagnostics_ServerDiagnosticsSummary);
             SessionDiagnosticsArrayState sessionArrayNode = manager.FindPredefinedNode<SessionDiagnosticsArrayState>(
 VariableIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary_SessionDiagnosticsArray);
             Assert.That(sessionArrayNode, Is.Not.Null);
-            Assert.That(sessionArrayNode.OnSimpleReadValue, Is.Not.Null,
-                "OnSimpleReadValue should be wired on SessionDiagnosticsArray.");
+            Assert.That(sessionArrayNode.ValueSource, Is.InstanceOf<CallbackValueSource>(),
+                "A read callback should be wired on SessionDiagnosticsArray.");
             Assert.That(sessionArrayNode.OnReadUserRolePermissions, Is.Not.Null,
                 "OnReadUserRolePermissions should be wired on SessionDiagnosticsArray.");
 
             manager.Diagnostics.ForceDiagnosticsScan();
             Variant arrayValue = default;
-            result = sessionArrayNode.OnSimpleReadValue(manager.SystemContext, sessionArrayNode, ref arrayValue);
+            (result, arrayValue) = await sessionArrayNode.InvokeValueReadAsync(manager.SystemContext).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(arrayValue.IsNull, Is.False); // Depends on Variant.FromStructure
 
@@ -839,17 +837,15 @@ VariableIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary_SessionDiagnosti
             SessionSecurityDiagnosticsArrayState sessionSecurityArrayNode = manager.FindPredefinedNode<SessionSecurityDiagnosticsArrayState>(
 VariableIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary_SessionSecurityDiagnosticsArray);
             Assert.That(sessionSecurityArrayNode, Is.Not.Null);
-            Assert.That(sessionSecurityArrayNode.OnSimpleReadValue, Is.Not.Null,
-                "OnSimpleReadValue should be wired on SessionSecurityDiagnosticsArray.");
+            Assert.That(sessionSecurityArrayNode.ValueSource, Is.InstanceOf<CallbackValueSource>(),
+                "A read callback should be wired on SessionSecurityDiagnosticsArray.");
             Assert.That(sessionSecurityArrayNode.OnReadUserRolePermissions, Is.Not.Null,
                 "OnReadUserRolePermissions should be wired on SessionSecurityDiagnosticsArray.");
 
             manager.Diagnostics.ForceDiagnosticsScan();
             arrayValue = default;
-            result = sessionSecurityArrayNode.OnSimpleReadValue(
-                manager.SystemContext,
-                sessionSecurityArrayNode,
-                ref arrayValue);
+            (result, arrayValue) = await sessionSecurityArrayNode.InvokeValueReadAsync(
+                manager.SystemContext).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(arrayValue.IsNull, Is.False);
 
@@ -857,14 +853,14 @@ VariableIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary_SessionSecurityD
             SubscriptionDiagnosticsArrayState subArrayNode = manager.FindPredefinedNode<SubscriptionDiagnosticsArrayState>(
 VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
             Assert.That(subArrayNode, Is.Not.Null);
-            Assert.That(subArrayNode.OnSimpleReadValue, Is.Not.Null,
-                "OnSimpleReadValue should be wired on SubscriptionDiagnosticsArray.");
+            Assert.That(subArrayNode.ValueSource, Is.InstanceOf<CallbackValueSource>(),
+                "A read callback should be wired on SubscriptionDiagnosticsArray.");
             Assert.That(subArrayNode.OnReadUserRolePermissions, Is.Not.Null,
                 "OnReadUserRolePermissions should be wired on SubscriptionDiagnosticsArray.");
 
             manager.Diagnostics.ForceDiagnosticsScan();
             arrayValue = default;
-            result = subArrayNode.OnSimpleReadValue(manager.SystemContext, subArrayNode, ref arrayValue);
+            (result, arrayValue) = await subArrayNode.InvokeValueReadAsync(manager.SystemContext).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(arrayValue.IsNull, Is.False);
         }
@@ -1232,8 +1228,8 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
 
             SessionDiagnosticsArrayState sessionArrayNode = manager.FindPredefinedNode<SessionDiagnosticsArrayState>(
 VariableIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary_SessionDiagnosticsArray);
-            Variant arrayValue = default;
-            ServiceResult result = sessionArrayNode.OnSimpleReadValue!(adminContext, sessionArrayNode, ref arrayValue);
+            (ServiceResult result, Variant arrayValue) = await sessionArrayNode.InvokeValueReadAsync(adminContext)
+                .ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(arrayValue.TryGetValue(out ArrayOf<ExtensionObject> sessionArray), Is.True);
@@ -1244,7 +1240,7 @@ VariableIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary_SessionDiagnosti
             SessionSecurityDiagnosticsArrayState sessionSecurityArrayNode = manager.FindPredefinedNode<SessionSecurityDiagnosticsArrayState>(
 VariableIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary_SessionSecurityDiagnosticsArray);
             arrayValue = default;
-            result = sessionSecurityArrayNode.OnSimpleReadValue!(adminContext, sessionSecurityArrayNode, ref arrayValue);
+            (result, arrayValue) = await sessionSecurityArrayNode.InvokeValueReadAsync(adminContext).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(arrayValue.TryGetValue(out ArrayOf<ExtensionObject> sessionSecurityArray), Is.True);
@@ -1256,7 +1252,7 @@ VariableIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary_SessionSecurityD
 VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
 
             arrayValue = default;
-            result = subArrayNode.OnSimpleReadValue!(adminContext, subArrayNode, ref arrayValue);
+            (result, arrayValue) = await subArrayNode.InvokeValueReadAsync(adminContext).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(arrayValue.TryGetValue(out ArrayOf<ExtensionObject> subArray), Is.True);
@@ -1281,7 +1277,7 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
             manager.Diagnostics.ForceDiagnosticsScan();
 
             arrayValue = default;
-            result = sessionArrayNode.OnSimpleReadValue(normalContext, sessionArrayNode, ref arrayValue);
+            (result, arrayValue) = await sessionArrayNode.InvokeValueReadAsync(normalContext).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(arrayValue.TryGetValue(out ArrayOf<ExtensionObject> normalSessionArray), Is.True);
@@ -1292,7 +1288,7 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
             manager.Diagnostics.ForceDiagnosticsScan();
 
             arrayValue = default;
-            result = sessionSecurityArrayNode.OnSimpleReadValue(normalContext, sessionSecurityArrayNode, ref arrayValue);
+            (result, arrayValue) = await sessionSecurityArrayNode.InvokeValueReadAsync(normalContext).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(arrayValue.TryGetValue(out ArrayOf<ExtensionObject> normalSessionSecArray), Is.True);
@@ -1303,7 +1299,7 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
             manager.Diagnostics.ForceDiagnosticsScan();
 
             arrayValue = default;
-            result = subArrayNode.OnSimpleReadValue(normalContext, subArrayNode, ref arrayValue);
+            (result, arrayValue) = await subArrayNode.InvokeValueReadAsync(normalContext).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(arrayValue.TryGetValue(out ArrayOf<ExtensionObject> normalSubArray), Is.True);
@@ -1312,12 +1308,12 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
             Assert.That(normalSubDiagObj!.SessionId, Is.EqualTo(sessionId));
 
             // Test if recently scanned just returns Good
-            result = sessionArrayNode.OnSimpleReadValue(adminContext, sessionArrayNode, ref arrayValue);
+            (result, arrayValue) = await sessionArrayNode.InvokeValueReadAsync(adminContext).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
 
             // Test behavior when diagnostics are disabled
             await manager.Diagnostics.SetDiagnosticsEnabledAsync(manager.SystemContext, false).ConfigureAwait(false);
-            result = sessionArrayNode.OnSimpleReadValue(adminContext, sessionArrayNode, ref arrayValue);
+            (result, arrayValue) = await sessionArrayNode.InvokeValueReadAsync(adminContext).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNotReadable));
         }
 

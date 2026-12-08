@@ -25,7 +25,7 @@ namespace Opc.Ua.Scales.Server.Runtime
             if (module is FeederModuleState feeder && feeder.SetFeederSpeed != null)
             {
                 feeder.SetFeederSpeed.OnCall = (context, method, objectId, speed, units) =>
-                    SetFeederSpeed(speed, units);
+                    new(SetFeederSpeed(speed, units));
             }
             ScaleMachineryStates.SetItemState(services, MachineryItemState, ScaleItemState.NotExecuting);
             ScaleMachineryStates.SetOperationMode(services, MachineryOperationMode, ScaleOperationMode.Processing);
@@ -266,7 +266,7 @@ namespace Opc.Ua.Scales.Server.Runtime
             }
             if (system.ResetGlobalStatistics != null)
             {
-                system.ResetGlobalStatistics.OnCallMethod2 = (context, method, objectId, inputs, outputs) =>
+                system.ResetGlobalStatistics.OnCall = MethodCall.FromSync((context, call) =>
                 {
                     if (!TryExecuteScaleWrites(() =>
                     {
@@ -287,7 +287,7 @@ namespace Opc.Ua.Scales.Server.Runtime
                             "A scale write is awaiting an asynchronous state notification.");
                     }
                     return result;
-                };
+                });
             }
             ScaleMachineryStates.SetItemState(services, system.MachineryItemState, ScaleItemState.NotExecuting);
             ScaleMachineryStates.SetOperationMode(services, system.MachineryOperationMode, ScaleOperationMode.Processing);

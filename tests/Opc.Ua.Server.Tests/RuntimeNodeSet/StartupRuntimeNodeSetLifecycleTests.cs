@@ -637,22 +637,17 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
                         $"{PrimaryRootBrowseName}/Value").Node.Value = generation;
                     builder.Node(
                         $"{PrimaryRootBrowseName}/Load").OnCall(
-                        static (
-                            ISystemContext context,
-                            MethodState method,
-                            NodeId objectId,
-                            ArrayOf<Variant> inputArguments,
-                            List<Variant> outputArguments) =>
+                        MethodCall.FromSync(static (_, call) =>
                         {
-                            if (inputArguments.Count != 1 ||
-                                !inputArguments[0].TryGetValue(out string revision) ||
+                            if (call.InputArguments.Count != 1 ||
+                                !call.InputArguments[0].TryGetValue(out string revision) ||
                                 string.IsNullOrEmpty(revision))
                             {
                                 return StatusCodes.BadInvalidArgument;
                             }
-                            outputArguments[0] = Variant.From(true);
+                            call.OutputArguments[0] = Variant.From(true);
                             return ServiceResult.Good;
-                        });
+                        }));
                 }
             };
         }

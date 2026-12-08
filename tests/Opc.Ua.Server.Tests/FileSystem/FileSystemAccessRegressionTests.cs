@@ -82,9 +82,10 @@ namespace Opc.Ua.Server.Tests.FileSystem
         {
             DirectoryObjectState a = CreateDirectory("a");
 
-            MoveOrCopyMethodStateResult result = await a.MoveOrCopy!.OnCallAsync!(
-                m_manager.SystemContext, a.MoveOrCopy, a.NodeId, FileId("c/secret.txt"), a.NodeId,
-                false, "stolen.txt", CancellationToken.None).ConfigureAwait(false);
+            MoveOrCopyMethodStateResult result = await a.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(m_manager.SystemContext),
+                a.MoveOrCopy, a.NodeId, FileId("c/secret.txt"), a.NodeId,
+                false, "stolen.txt").ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
             Assert.That(System.IO.File.Exists(Path.Combine(m_root, "c", "secret.txt")), Is.True);
@@ -105,9 +106,10 @@ namespace Opc.Ua.Server.Tests.FileSystem
             ServiceResult deleteDirectory = await DeleteAsync(CreateDirectory("a"), DirId("a/b"))
                 .ConfigureAwait(false);
             DirectoryObjectState root = CreateRoot();
-            MoveOrCopyMethodStateResult move = await root.MoveOrCopy!.OnCallAsync!(
-                m_manager.SystemContext, root.MoveOrCopy, root.NodeId, DirId("a"), DirId("c"),
-                false, string.Empty, CancellationToken.None).ConfigureAwait(false);
+            MoveOrCopyMethodStateResult move = await root.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(m_manager.SystemContext),
+                root.MoveOrCopy, root.NodeId, DirId("a"), DirId("c"),
+                false, string.Empty).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -241,8 +243,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             DirectoryObjectState a = CreateDirectory("a");
             var file = new FileObjectState(m_manager.SystemContext, FileId("a/x.txt"), "a/x.txt", "x.txt");
 
-            CreateFileMethodStateResult create = await a.CreateFile!.OnCallAsync!(
-                m_manager.SystemContext, a.CreateFile, a.NodeId, "new.txt", false, CancellationToken.None)
+            CreateFileMethodStateResult create = await a.CreateFile!.OnCall!(
+                new NodeCallbackContext(m_manager.SystemContext),
+                a.CreateFile, a.NodeId, "new.txt", false)
                 .ConfigureAwait(false);
             ServiceResult delete = await DeleteAsync(a, FileId("a/x.txt")).ConfigureAwait(false);
             (ServiceResult openWrite, _) = await FileReadRegressionTests.CallAsync(
@@ -293,9 +296,10 @@ namespace Opc.Ua.Server.Tests.FileSystem
         {
             DirectoryObjectState root = CreateRoot();
 
-            MoveOrCopyMethodStateResult result = await root.MoveOrCopy!.OnCallAsync!(
-                m_manager.SystemContext, root.MoveOrCopy, root.NodeId, DirId("a"), DirId("a/b"),
-                createCopy, string.Empty, CancellationToken.None).ConfigureAwait(false);
+            MoveOrCopyMethodStateResult result = await root.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(m_manager.SystemContext),
+                root.MoveOrCopy, root.NodeId, DirId("a"), DirId("a/b"),
+                createCopy, string.Empty).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
             Assert.That(System.IO.Directory.Exists(Path.Combine(m_root, "a", "b", "a")), Is.False);
@@ -311,9 +315,10 @@ namespace Opc.Ua.Server.Tests.FileSystem
         {
             DirectoryObjectState root = CreateRoot();
 
-            MoveOrCopyMethodStateResult result = await root.MoveOrCopy!.OnCallAsync!(
-                m_manager.SystemContext, root.MoveOrCopy, root.NodeId, FileId("a"), DirId("a/b"),
-                createCopy, string.Empty, CancellationToken.None).ConfigureAwait(false);
+            MoveOrCopyMethodStateResult result = await root.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(m_manager.SystemContext),
+                root.MoveOrCopy, root.NodeId, FileId("a"), DirId("a/b"),
+                createCopy, string.Empty).ConfigureAwait(false);
 
             // Part 20 4.3.6: a NodeId of the wrong kind names no organized object.
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
@@ -373,9 +378,10 @@ namespace Opc.Ua.Server.Tests.FileSystem
             ServiceResult deleteDirectory = await DeleteAsync(manager, CreateDirectory(manager, "a"), DirId(manager, "a/b"))
                 .ConfigureAwait(false);
             DirectoryObjectState root = CreateRoot(manager);
-            MoveOrCopyMethodStateResult move = await root.MoveOrCopy!.OnCallAsync!(
-                manager.SystemContext, root.MoveOrCopy, root.NodeId, DirId(manager, "a"), DirId(manager, "c"),
-                false, string.Empty, CancellationToken.None).ConfigureAwait(false);
+            MoveOrCopyMethodStateResult move = await root.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
+                root.MoveOrCopy, root.NodeId, DirId(manager, "a"), DirId(manager, "c"),
+                false, string.Empty).ConfigureAwait(false);
 
             releaseOpen.TrySetResult(true);
             (ServiceResult opened, _) = await open.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
@@ -528,9 +534,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
         private static async Task<ServiceResult> DeleteAsync(
             FileSystemNodeManager manager, DirectoryObjectState directory, NodeId objectToDelete)
         {
-            DeleteFileMethodStateResult result = await directory.DeleteFileSystemObject!.OnCallAsync!(
-                manager.SystemContext, directory.DeleteFileSystemObject, directory.NodeId, objectToDelete,
-                CancellationToken.None).ConfigureAwait(false);
+            DeleteFileMethodStateResult result = await directory.DeleteFileSystemObject!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
+                directory.DeleteFileSystemObject, directory.NodeId, objectToDelete).ConfigureAwait(false);
             return result.ServiceResult;
         }
 

@@ -55,10 +55,9 @@ namespace Opc.Ua.WotCon.Tests
             Assert.That(entry.Asset.ReferenceExists(Ua.ReferenceTypeIds.HasComponent, false, oldAction.NodeId),
                 Is.False);
             Assert.That(oldAction.ReferenceExists(Ua.ReferenceTypeIds.HasComponent, true, assetId), Is.False);
-            Assert.That(oldProperty.OnSimpleReadValueAsync, Is.Null);
-            Assert.That(oldProperty.OnSimpleWriteValueAsync, Is.Null);
+            Assert.That(oldProperty.ValueSource, Is.SameAs(VariableValueSource.Stored));
             Assert.That(oldProperty.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
-            Assert.That(oldAction.OnCallMethod2Async, Is.Null);
+            Assert.That(oldAction.OnCall, Is.Null);
             Assert.That(oldAction.Executable, Is.False);
             Assert.That(harness.Registry.TryGetProperty(oldProperty.NodeId, out _, out _, out _), Is.False);
             Assert.That(harness.Registry.TryGetAction(oldAction.NodeId, out _, out _, out _), Is.False);
@@ -106,9 +105,12 @@ namespace Opc.Ua.WotCon.Tests
             Assert.That(harness.Manager.Find(action.InputArguments!.NodeId), Is.SameAs(action.InputArguments));
             Assert.That(harness.Manager.Find(action.OutputArguments!.NodeId), Is.SameAs(action.OutputArguments));
             Assert.That(property.StatusCode, Is.EqualTo(StatusCodes.Good));
-            Assert.That(property.OnSimpleReadValueAsync, Is.Not.Null);
-            Assert.That(property.OnSimpleWriteValueAsync, Is.Not.Null);
-            Assert.That(action.OnCallMethod2Async, Is.Not.Null);
+            Assert.That(
+                property.ValueSource,
+                Is.InstanceOf<CallbackValueSource>()
+                    .With.Property(nameof(CallbackValueSource.Read)).Not.Null
+                    .And.Property(nameof(CallbackValueSource.Write)).Not.Null);
+            Assert.That(action.OnCall, Is.Not.Null);
             Assert.That(action.Executable, Is.True);
         }
 

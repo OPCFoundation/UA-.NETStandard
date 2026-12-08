@@ -242,9 +242,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 }
                 else
                 {
-                    OpenMethodStateResult result = await harness.File.Open!.OnCallAsync!(
-                        harness.Manager.SystemContext, harness.File.Open, harness.File.NodeId, 6,
-                        CancellationToken.None)
+                    OpenMethodStateResult result = await harness.File.Open!.OnCall!(
+                        new NodeCallbackContext(harness.Manager.SystemContext),
+                        harness.File.Open, harness.File.NodeId, 6)
                         .ConfigureAwait(false);
                     Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadNotWritable));
                     Assert.That(result.FileHandle, Is.Zero);
@@ -402,24 +402,26 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 .Returns(new ValueTask<Stream>(stream));
             uint id = await FileReadRegressionTests.OpenAsync(harness.File, harness.Manager.SystemContext)
                 .ConfigureAwait(false);
-            Task<ReadMethodStateResult> read = harness.File.Read!.OnCallAsync!(
-                harness.Manager.SystemContext, harness.File.Read, harness.File.NodeId, id, 1, CancellationToken.None)
+            Task<ReadMethodStateResult> read = harness.File.Read!.OnCall!(
+                new NodeCallbackContext(harness.Manager.SystemContext),
+                harness.File.Read, harness.File.NodeId, id, 1)
                 .AsTask();
-            Task<GetPositionMethodStateResult> position = harness.File.GetPosition!.OnCallAsync!(
-                harness.Manager.SystemContext, harness.File.GetPosition, harness.File.NodeId, id,
-                CancellationToken.None)
+            Task<GetPositionMethodStateResult> position = harness.File.GetPosition!.OnCall!(
+                new NodeCallbackContext(harness.Manager.SystemContext),
+                harness.File.GetPosition, harness.File.NodeId, id)
                 .AsTask();
-            Task<CloseMethodStateResult> close = harness.File.Close!.OnCallAsync!(
-                harness.Manager.SystemContext, harness.File.Close, harness.File.NodeId, id, CancellationToken.None)
+            Task<CloseMethodStateResult> close = harness.File.Close!.OnCall!(
+                new NodeCallbackContext(harness.Manager.SystemContext),
+                harness.File.Close, harness.File.NodeId, id)
                 .AsTask();
             try
             {
                 Assert.That(position.IsCompleted, Is.False);
                 Assert.That(close.IsCompleted, Is.False);
                 Assert.That(stream.CanRead, Is.True);
-                SetPositionMethodStateResult rejected = await harness.File.SetPosition!.OnCallAsync!(
-                    harness.Manager.SystemContext, harness.File.SetPosition, harness.File.NodeId, id, 0,
-                    CancellationToken.None).ConfigureAwait(false);
+                SetPositionMethodStateResult rejected = await harness.File.SetPosition!.OnCall!(
+                    new NodeCallbackContext(harness.Manager.SystemContext),
+                    harness.File.SetPosition, harness.File.NodeId, id, 0).ConfigureAwait(false);
                 Assert.That(rejected.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
                 Assert.That(harness.GetHandle().TryBlockOpens(), Is.False);
             }
@@ -451,8 +453,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             uint id = await FileReadRegressionTests.OpenAsync(harness.File, harness.Manager.SystemContext)
                 .ConfigureAwait(false);
             FileHandle handles = harness.GetHandle();
-            Task<ReadMethodStateResult> read = harness.File.Read!.OnCallAsync!(
-                harness.Manager.SystemContext, harness.File.Read, harness.File.NodeId, id, 1, CancellationToken.None)
+            Task<ReadMethodStateResult> read = harness.File.Read!.OnCall!(
+                new NodeCallbackContext(harness.Manager.SystemContext),
+                harness.File.Read, harness.File.NodeId, id, 1)
                 .AsTask();
             NodeManagerCleanupDeferredException? deferred = null;
             try

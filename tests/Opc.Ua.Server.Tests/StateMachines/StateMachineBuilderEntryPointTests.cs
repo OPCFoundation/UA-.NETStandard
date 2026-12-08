@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
@@ -73,10 +74,10 @@ namespace Opc.Ua.Server.Tests.StateMachines
         }
 
         [Test]
-        public void BothEntryPointsProduceIdenticalMachinesAndTransitionEvents()
+        public async Task BothEntryPointsProduceIdenticalMachinesAndTransitionEventsAsync()
         {
-            Trace fluent = Drive(useFluent: true);
-            Trace stateMachines = Drive(useFluent: false);
+            Trace fluent = await DriveAsync(useFluent: true).ConfigureAwait(false);
+            Trace stateMachines = await DriveAsync(useFluent: false).ConfigureAwait(false);
 
             Assert.That(fluent.Results, Is.EqualTo(new[] { StatusCodes.Good, StatusCodes.Good }));
             Assert.That(fluent.Results, Is.EqualTo(stateMachines.Results));
@@ -89,7 +90,7 @@ namespace Opc.Ua.Server.Tests.StateMachines
         }
 
         [Test]
-        public void ExplicitCauseOverloadWiresAMethodOutsideTheMachine()
+        public async Task ExplicitCauseOverloadWiresAMethodOutsideTheMachineAsync()
         {
             ServerSystemContext context = StateMachineTestFixtures.CreateContext();
             Rig rig = Rig.Create(context);
@@ -102,7 +103,7 @@ namespace Opc.Ua.Server.Tests.StateMachines
 
             StateMachineBuilder.For(rig.Machine, context).WithCause(method, kStartCause);
 
-            ServiceResult result = method.OnCallMethod2!(context, method, rig.Machine.NodeId, default, []);
+            ServiceResult result = await method.InvokeOnCallAsync(context, rig.Machine.NodeId, default).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(Current(rig.Machine), Is.EqualTo(kRunning));
             Assert.That(
@@ -141,7 +142,7 @@ namespace Opc.Ua.Server.Tests.StateMachines
         }
 
         [Test]
-        public void GuardFromAnEarlierFacadeSurvivesALaterFacadeOnTheSameMachine()
+        public async Task GuardFromAnEarlierFacadeSurvivesALaterFacadeOnTheSameMachineAsync()
         {
             ServerSystemContext context = StateMachineTestFixtures.CreateContext();
             Rig rig = Rig.Create(context);
@@ -158,8 +159,8 @@ namespace Opc.Ua.Server.Tests.StateMachines
                 .OnTransition((_, _, from, to) => observed.Add($"{from}->{to}"))
                 .WithCause(rig.StartMethod.NodeId, kStartCause);
 
-            ServiceResult result = rig.StartMethod.OnCallMethod2!(
-                context, rig.StartMethod, rig.Machine.NodeId, default, []);
+            ServiceResult result = await rig.StartMethod.InvokeOnCallAsync(
+                context, rig.Machine.NodeId, default).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
             Assert.That(Current(rig.Machine), Is.EqualTo(kIdle));
@@ -167,7 +168,7 @@ namespace Opc.Ua.Server.Tests.StateMachines
         }
 
         [Test]
-        public void ThrowingPreExistingAfterHandlerDoesNotSuppressLifecycleCallbacks()
+        public async Task ThrowingPreExistingAfterHandlerDoesNotSuppressLifecycleCallbacksAsync()
         {
             ServerSystemContext context = StateMachineTestFixtures.CreateContext();
             Rig rig = Rig.Create(context);
@@ -183,7 +184,7 @@ namespace Opc.Ua.Server.Tests.StateMachines
 
             try
             {
-                rig.StartMethod.OnCallMethod2!(context, rig.StartMethod, rig.Machine.NodeId, default, []);
+                await rig.StartMethod.InvokeOnCallAsync(context, rig.Machine.NodeId, default).ConfigureAwait(false);
             }
             catch (InvalidOperationException)
             {
@@ -213,7 +214,7 @@ namespace Opc.Ua.Server.Tests.StateMachines
         /// Builds one machine, wires it through one entry point, runs Start then Finish, and records everything a
         /// client or callback could observe.
         /// </summary>
-        private static Trace Drive(bool useFluent)
+        private static async Task<Trace> DriveAsync(bool useFluent)
         {
             ServerSystemContext context = StateMachineTestFixtures.CreateContext();
             Rig rig = Rig.Create(context);
@@ -254,7 +255,7 @@ namespace Opc.Ua.Server.Tests.StateMachines
             foreach (MethodState method in new[] { rig.StartMethod, rig.FinishMethod })
             {
                 trace.Results.Add(
-                    method.OnCallMethod2!(context, method, rig.Machine.NodeId, default, []).StatusCode);
+                    (await method.InvokeOnCallAsync(context, rig.Machine.NodeId, default).ConfigureAwait(false)).StatusCode);
                 trace.Variables.Add(DescribeVariables(context, rig.Machine));
             }
             trace.Events.AddRange(events.Select(e => Describe(context, (NodeState)e)));

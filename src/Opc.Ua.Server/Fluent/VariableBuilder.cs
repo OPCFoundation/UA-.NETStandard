@@ -43,7 +43,7 @@ namespace Opc.Ua.Server.Fluent
             {
                 throw new ArgumentNullException(nameof(getter));
             }
-            OnRead(
+            this.OnRead(
                 (context, _, ref value) =>
                 {
                     value = ToVariant(getter(context));
@@ -72,7 +72,7 @@ namespace Opc.Ua.Server.Fluent
             {
                 throw new ArgumentNullException(nameof(getter));
             }
-            OnRead(
+            this.OnRead(
                 async (context, _, ct) =>
                 {
                     TValue typed = await getter(context, ct).ConfigureAwait(false);
@@ -101,7 +101,7 @@ namespace Opc.Ua.Server.Fluent
             {
                 throw new ArgumentNullException(nameof(setter));
             }
-            OnWrite(
+            this.OnWrite(
                 (context, _, ref value) =>
                 {
                     setter(context, FromVariant(value)!);
@@ -129,7 +129,7 @@ namespace Opc.Ua.Server.Fluent
             {
                 throw new ArgumentNullException(nameof(setter));
             }
-            OnWrite(
+            this.OnWrite(
                 async (context, _, value, ct) =>
                 {
                     TValue? typed = FromVariant(value);

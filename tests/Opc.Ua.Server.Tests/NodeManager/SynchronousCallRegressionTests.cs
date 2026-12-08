@@ -185,11 +185,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             ValueRank = ValueRanks.Scalar
                         }]
                     };
-                Method.OnCallMethod = (_, _, _, output) =>
+                Method.OnCall = MethodCall.FromSync((_, call) =>
                 {
+                    Variant[] output = call.OutputArguments;
                     output[0] = new Variant(42);
                     return ServiceResult.Good;
-                };
+                });
                 Parent.AddChild(Method);
             }
 

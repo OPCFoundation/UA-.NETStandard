@@ -37,15 +37,16 @@ namespace Opc.Ua.CranesHoists.Server
                 }
                 if (binding.Telemetry || binding.Request)
                 {
-                    binding.Node.OnReadValueAsync = (context, _, range, encoding, cancellationToken) =>
-                        ReadAsync(binding, context, range, encoding, cancellationToken);
-                }
-                if (binding.Request)
-                {
-                    binding.Node.AccessLevel = AccessLevels.CurrentReadOrWrite;
-                    binding.Node.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
-                    binding.Node.OnSimpleWriteValueAsync = (context, _, value, cancellationToken) =>
-                        WriteAsync(binding, context, value, cancellationToken);
+                    ValueWriteCallback? write = null;
+                    if (binding.Request)
+                    {
+                        binding.Node.AccessLevel = AccessLevels.CurrentReadOrWrite;
+                        binding.Node.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
+                        write = (context, _, request) =>
+                            WriteAsync(binding, context.SystemContext, request.Value, context.CancellationToken);
+                    }
+                    binding.Node.ValueSource = new CallbackValueSource(
+                        (context, _, _) => ReadAsync(binding, context.CancellationToken), write);
                 }
             }
         }
@@ -403,31 +404,29 @@ namespace Opc.Ua.CranesHoists.Server
                 {
                     variable.AccessLevel = AccessLevels.CurrentRead;
                     variable.UserAccessLevel = AccessLevels.CurrentRead;
-                    NodeValueEventHandler? read = variable.OnReadValue;
-                    if (read != null)
+                    if (variable.ValueSource is CallbackValueSource { Read: { } read } projection)
                     {
-                        variable.OnReadValueAsync = (context, node, range, encoding, cancellationToken) =>
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            lock (m_gate)
+                        variable.ValueSource = new CallbackValueSource(
+                            (context, node, request) =>
                             {
-                                DataValue acquired = ReadSignal(address);
-                                if (StatusCode.IsBad(acquired.StatusCode))
+                                context.CancellationToken.ThrowIfCancellationRequested();
+                                DataValue acquired;
+                                ValueTask<ValueReadResult> pending;
+                                lock (m_gate)
                                 {
-                                    return new ValueTask<AttributeReadResult>(new AttributeReadResult(
-                                        ServiceResult.Good, Variant.Null,
-                                        acquired.StatusCode, acquired.SourceTimestamp));
+                                    acquired = ReadSignal(address);
+                                    if (StatusCode.IsBad(acquired.StatusCode))
+                                    {
+                                        return new ValueTask<ValueReadResult>(new ValueReadResult(
+                                            Variant.Null, acquired.StatusCode, acquired.SourceTimestamp));
+                                    }
+                                    pending = read(context, node, request);
                                 }
-                                Variant projected = Variant.Null;
-                                StatusCode quality = acquired.StatusCode;
-                                DateTimeUtc time = acquired.SourceTimestamp;
-                                ServiceResult result = read(
-                                    context, node, range, encoding, ref projected, ref quality, ref time);
-                                return new ValueTask<AttributeReadResult>(new AttributeReadResult(
-                                    result, projected,
-                                    ServiceResult.IsBad(result) ? result.StatusCode : acquired.StatusCode,
-                                    acquired.SourceTimestamp));
-                            }
+                                return ProjectGeometryAsync(pending, acquired);
+                            },
+                            projection.Write)
+                        {
+                            SupportsIndexRangeWrites = projection.SupportsIndexRangeWrites
                         };
                     }
                     variables.Add(variable);
@@ -441,6 +440,25 @@ namespace Opc.Ua.CranesHoists.Server
                 }
             }
             return variables.ToArrayOf();
+        }
+
+        /// <summary>
+        /// Stamps a structured projection read with the parent's acquired quality and source timestamp.
+        /// </summary>
+        private static async ValueTask<ValueReadResult> ProjectGeometryAsync(
+            ValueTask<ValueReadResult> pending,
+            DataValue acquired)
+        {
+            ValueReadResult result = await pending.ConfigureAwait(false);
+            if (ServiceResult.IsBad(result.Result))
+            {
+                return result;
+            }
+            return result with
+            {
+                StatusCode = acquired.StatusCode,
+                SourceTimestamp = acquired.SourceTimestamp
+            };
         }
 
         /// <summary>
@@ -459,26 +477,14 @@ namespace Opc.Ua.CranesHoists.Server
         /// <summary>
         /// Preserves async-read errors and index-range/data-encoding semantics.
         /// </summary>
-        private ValueTask<AttributeReadResult> ReadAsync(
+        private ValueTask<ValueReadResult> ReadAsync(
             CraneSignalBinding binding,
-            ISystemContext context,
-            NumericRange range,
-            QualifiedName encoding,
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             DataValue sample = ReadSignal(binding.Address);
-            Variant value = sample.WrappedValue;
-            if (StatusCode.IsBad(sample.StatusCode))
-            {
-                return new ValueTask<AttributeReadResult>(new AttributeReadResult(
-                    ServiceResult.Good, value, sample.StatusCode, sample.SourceTimestamp));
-            }
-            ServiceResult result = BaseVariableState.ApplyIndexRangeAndDataEncoding(
-                context, range, encoding, ref value);
-            return new ValueTask<AttributeReadResult>(new AttributeReadResult(
-                result, value, ServiceResult.IsBad(result) ? result.StatusCode : sample.StatusCode,
-                sample.SourceTimestamp));
+            return new ValueTask<ValueReadResult>(new ValueReadResult(
+                sample.WrappedValue, sample.StatusCode, sample.SourceTimestamp));
         }
 
         /// <summary>

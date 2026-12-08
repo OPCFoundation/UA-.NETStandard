@@ -328,14 +328,14 @@ namespace Opc.Ua.Scales.Server.Runtime
         private void BindMethods()
         {
             Preset.AddProduct?.OnCall = (
-                    context,
+                    callContext,
                     method,
                     objectId,
                     productName,
                     productId,
-                    productType,
-                    ref productNodeId) =>
+                    productType) =>
                 {
+                    ISystemContext context = callContext.SystemContext;
                     NodeId createdProductId = default;
                     ServiceResult result = RunWithNotifications(notifications =>
                     {
@@ -354,27 +354,30 @@ namespace Opc.Ua.Scales.Server.Runtime
                         }
                         return result;
                     });
-                    if (ServiceResult.IsGood(result))
+                    return new ValueTask<AddProductMethodStateResult>(new AddProductMethodStateResult
                     {
-                        productNodeId = createdProductId;
-                    }
-                    return result;
+                        ServiceResult = result,
+                        ProductNodeId = ServiceResult.IsGood(result) ? createdProductId : NodeId.Null
+                    });
                 };
-            Preset.RemoveProduct?.OnCallAsync = async (context, method, objectId, productId, ct) =>
+            Preset.RemoveProduct?.OnCall = async (context, method, objectId, productId) =>
             {
                 return new RemoveProductMethodStateResult
                 {
                     ServiceResult = await ExecuteAsynchronouslyAsync(
-                        token => RemoveCoreAsync(context, productId, checkLock: true, token),
-                        ct).ConfigureAwait(false)
+                        token => RemoveCoreAsync(context.SystemContext, productId, checkLock: true, token),
+                        context.CancellationToken).ConfigureAwait(false)
                 };
             };
             Preset.SelectProduct?.OnCall = (context, method, objectId, productId) =>
-                RunWithNotifications(notifications => SelectCore(context, productId, checkLock: true, notifications));
+                new(RunWithNotifications(notifications =>
+                    SelectCore(context.SystemContext, productId, checkLock: true, notifications)));
             Preset.DeselectProduct?.OnCall = (context, method, objectId, productId) =>
-                RunWithNotifications(notifications => DeselectCore(context, productId, checkLock: true, notifications));
+                new(RunWithNotifications(notifications =>
+                    DeselectCore(context.SystemContext, productId, checkLock: true, notifications)));
             Preset.SwitchProduct?.OnCall = (context, method, objectId, productId) =>
-                RunWithNotifications(notifications => SwitchCore(context, productId, checkLock: true, notifications));
+                new(RunWithNotifications(notifications =>
+                    SwitchCore(context.SystemContext, productId, checkLock: true, notifications)));
         }
 
         /// <summary>
@@ -852,13 +855,12 @@ namespace Opc.Ua.Scales.Server.Runtime
                     zoneName,
                     lowerLimit,
                     upperLimit,
-                    engineeringUnits,
-                    ref zoneNodeId) =>
+                    engineeringUnits) =>
                 {
                     NodeId createdZoneId = default;
                     ServiceResult result = RunSynchronous(() =>
                     {
-                        ServiceResult access = ScaleValues.CheckLock(m_services, context, product.NodeId);
+                        ServiceResult access = ScaleValues.CheckLock(m_services, context.SystemContext, product.NodeId);
                         if (ServiceResult.IsBad(access))
                         {
                             return access;
@@ -887,16 +889,16 @@ namespace Opc.Ua.Scales.Server.Runtime
                         createdZoneId = zone.NodeId;
                         return ServiceResult.Good;
                     });
-                    if (ServiceResult.IsGood(result))
+                    return new ValueTask<AddZoneMethodStateResult>(new AddZoneMethodStateResult
                     {
-                        zoneNodeId = createdZoneId;
-                    }
-                    return result;
+                        ServiceResult = result,
+                        ZoneNodeId = ServiceResult.IsGood(result) ? createdZoneId : NodeId.Null
+                    });
                 };
-            product.RemoveZone?.OnCallAsync = (context, method, objectId, zoneNodeId, ct) =>
+            product.RemoveZone?.OnCall = (context, method, objectId, zoneNodeId) =>
                 ExecuteAsynchronouslyAsync(async token =>
                 {
-                    ServiceResult access = ScaleValues.CheckLock(m_services, context, product.NodeId);
+                    ServiceResult access = ScaleValues.CheckLock(m_services, context.SystemContext, product.NodeId);
                     if (ServiceResult.IsBad(access))
                     {
                         return new RemoveZoneMethodStateResult { ServiceResult = access };
@@ -924,7 +926,7 @@ namespace Opc.Ua.Scales.Server.Runtime
                         product.RemoveChild(zone);
                     }
                     return new RemoveZoneMethodStateResult { ServiceResult = ServiceResult.Good };
-                }, ct);
+                }, context.CancellationToken);
         }
 
         /// <summary>
@@ -976,9 +978,9 @@ namespace Opc.Ua.Scales.Server.Runtime
         private void BindPieceCounting(PieceCountingProductState product)
         {
             product.SetTargetItemCount?.OnCall = (context, method, objectId, targetItemCount) =>
-                RunSynchronous(() =>
+                new(RunSynchronous(() =>
                 {
-                    ServiceResult access = ScaleValues.CheckLock(m_services, context, product.NodeId);
+                    ServiceResult access = ScaleValues.CheckLock(m_services, context.SystemContext, product.NodeId);
                     if (ServiceResult.IsBad(access))
                     {
                         return access;
@@ -997,11 +999,11 @@ namespace Opc.Ua.Scales.Server.Runtime
                         m_services.Register(targetItems);
                     }
                     return ServiceResult.Good;
-                });
+                }));
             product.SetTargetPieceCount?.OnCall = (context, method, objectId, target, plus, minus) =>
-                RunSynchronous(() =>
+                new(RunSynchronous(() =>
                 {
-                    ServiceResult access = ScaleValues.CheckLock(m_services, context, product.NodeId);
+                    ServiceResult access = ScaleValues.CheckLock(m_services, context.SystemContext, product.NodeId);
                     if (ServiceResult.IsBad(access))
                     {
                         return access;
@@ -1026,7 +1028,7 @@ namespace Opc.Ua.Scales.Server.Runtime
                         m_services.Register(targetPieces);
                     }
                     return ServiceResult.Good;
-                });
+                }));
         }
 
         private void BindVehicle(VehicleProductState product)
@@ -1036,9 +1038,9 @@ namespace Opc.Ua.Scales.Server.Runtime
                 return;
             }
             product.GetVehicleInformation.OnCall = (context, method, objectId, vehicleId) =>
-                RunSynchronous(() =>
+                new(RunSynchronous(() =>
                 {
-                    ServiceResult access = ScaleValues.CheckLock(m_services, context, product.NodeId);
+                    ServiceResult access = ScaleValues.CheckLock(m_services, context.SystemContext, product.NodeId);
                     if (ServiceResult.IsBad(access))
                     {
                         return access;
@@ -1059,7 +1061,7 @@ namespace Opc.Ua.Scales.Server.Runtime
                     }
                     ApplyVehicleInformation(product, vehicleId, info);
                     return ServiceResult.Good;
-                });
+                }));
         }
 
         internal void ApplyVehicleInformation(VehicleProductState product, string vehicleId, VehicleInformation info)

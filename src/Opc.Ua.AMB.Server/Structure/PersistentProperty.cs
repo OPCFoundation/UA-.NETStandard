@@ -210,6 +210,10 @@ namespace Opc.Ua.AMB.Server.Structure
         /// <param name="logger">The logger.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <param name="writable">Enables write access after restoration when true.</param>
+        /// <exception cref="InvalidOperationException">
+        /// The property has an external value source or a write callback, which persistence
+        /// would replace.
+        /// </exception>
         public static async ValueTask<PersistentProperty> BindAsync(
             BaseVariableState variable,
             IAssetConfigurationStore store,
@@ -221,6 +225,13 @@ namespace Opc.Ua.AMB.Server.Structure
             CancellationToken cancellationToken,
             bool writable = true)
         {
+            // Persistence keeps only a callback reader: an external source (even a
+            // read-only one) would lose its live reads, and a write callback its writes.
+            if (variable.ValueSource is ExternalValueSource or CallbackValueSource { Write: not null })
+            {
+                throw new InvalidOperationException(
+                    "The property already has a value source that persistence would replace.");
+            }
             string? stored = await store.GetValueAsync(productInstanceUri, name, cancellationToken)
                 .ConfigureAwait(false);
             if (stored != null && maxLength is int limit && UnicodeText.Length(stored) > limit)
@@ -240,16 +251,21 @@ namespace Opc.Ua.AMB.Server.Structure
                 variable.UserAccessLevel |= AccessLevels.CurrentReadOrWrite;
             }
             var binding = new PersistentProperty(variable, store, productInstanceUri, name, codec, maxLength, logger);
-            variable.OnSimpleWriteValueAsync = binding.OnWriteAsync;
+            // Only the write direction is persisted: a callback reader stays in place.
+            variable.ValueSource = new CallbackValueSource(
+                (variable.ValueSource as CallbackValueSource)?.Read,
+                binding.OnWriteAsync);
             return binding;
         }
 
         private async ValueTask<AttributeWriteResult> OnWriteAsync(
-            ISystemContext context,
-            NodeState node,
-            Variant value,
-            CancellationToken cancellationToken)
+            NodeCallbackContext callContext,
+            BaseVariableState node,
+            ValueWriteRequest request)
         {
+            ISystemContext context = callContext.SystemContext;
+            Variant value = request.Value;
+            CancellationToken cancellationToken = callContext.CancellationToken;
             if (!m_codec.TryEncode(value, out string? text))
             {
                 return new AttributeWriteResult(StatusCodes.BadTypeMismatch);

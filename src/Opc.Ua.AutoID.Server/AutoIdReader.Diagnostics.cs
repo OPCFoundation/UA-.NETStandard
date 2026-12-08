@@ -58,7 +58,7 @@ namespace Opc.Ua.AutoID.Server
                 BaseInstanceState node = pending.Dequeue();
                 if (node is BaseVariableState variable)
                 {
-                    variable.OnReadValueAsync = ReadCachedValueAsync;
+                    variable.ValueSource = new CallbackValueSource(ReadCachedValueAsync);
                 }
                 var children = new List<BaseInstanceState>();
                 node.GetChildren(Runtime.SystemContext, children);
@@ -72,15 +72,12 @@ namespace Opc.Ua.AutoID.Server
         /// <summary>
         /// Reads a complete cached value under the same lock as its report update.
         /// </summary>
-        private ValueTask<AttributeReadResult> ReadCachedValueAsync(
-            ISystemContext context,
-            NodeState node,
-            NumericRange range,
-            QualifiedName encoding,
-            CancellationToken cancellationToken)
+        private ValueTask<ValueReadResult> ReadCachedValueAsync(
+            NodeCallbackContext context,
+            BaseVariableState variable,
+            ValueReadRequest request)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var variable = (BaseVariableState)node;
+            context.CancellationToken.ThrowIfCancellationRequested();
             Variant value;
             StatusCode status;
             DateTimeUtc timestamp;
@@ -92,17 +89,19 @@ namespace Opc.Ua.AutoID.Server
             }
             if (StatusCode.IsBad(status))
             {
-                return new ValueTask<AttributeReadResult>(
-                    new AttributeReadResult(ServiceResult.Good, value, status, timestamp));
+                return new ValueTask<ValueReadResult>(
+                    new ValueReadResult(value, status, timestamp) { IndexRangeApplied = true });
             }
             ServiceResult result = BaseVariableState.ApplyIndexRangeAndDataEncoding(
-                context, range, encoding, ref value);
+                context.SystemContext, request.IndexRange, request.DataEncoding, ref value);
             if (ServiceResult.IsGood(result) &&
                 variable.CopyPolicy is VariableCopyPolicy.CopyOnRead or VariableCopyPolicy.Always)
             {
                 value = CoreUtils.Clone(value);
             }
-            return new ValueTask<AttributeReadResult>(new AttributeReadResult(result, value, status, timestamp));
+            return new ValueTask<ValueReadResult>(ServiceResult.IsBad(result)
+                ? ValueReadResult.FromError(result)
+                : new ValueReadResult(value, status, timestamp) { Result = result, IndexRangeApplied = true });
         }
 
         /// <summary>

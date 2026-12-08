@@ -261,7 +261,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                     BrowseName = new QualifiedName("Call", namespaceIndex),
                     Executable = true,
                     UserExecutable = true,
-                    OnCallMethod2Async = (_, _, _, _, _, _) =>
+                    OnCall = (_, _) =>
                     {
                         Interlocked.Increment(ref readyCalls);
                         return new ValueTask<ServiceResult>(ServiceResult.Good);

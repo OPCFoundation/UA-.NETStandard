@@ -231,7 +231,7 @@ namespace Opc.Ua.ISA95.Server
                 V2Binder.InitializeOrderVariables(
                     m_v2OrderReceiver,
                     m_providers.JobOrderCatalog?.MaxDownloadableJobOrders ?? 0);
-                m_v2OrderReceiver.JobOrderList!.OnSimpleReadValue = ReadV2JobOrderList;
+                m_v2OrderReceiver.JobOrderList!.ValueSource = VariableValueSource.Callback(ReadV2JobOrderList);
             }
             if (m_options.ExposeJobResponseProvider &&
                 m_providers.JobResponseProviderV2 != null)
@@ -308,14 +308,14 @@ namespace Opc.Ua.ISA95.Server
         {
             endpoint.ReceiveJobOrder!.MethodDeclarationId = ModelNodeId(
                 V1.MethodIds.ISA95JobOrderReceiverObjectType_ReceiveJobOrder);
-            endpoint.ReceiveJobOrder!.OnCallAsync = async (
-                _,
+            endpoint.ReceiveJobOrder!.OnCall = async (
+                callContext,
                 _,
                 _,
                 command,
-                order,
-                ct) =>
+                order) =>
             {
+                CancellationToken ct = callContext.CancellationToken;
                 Isa95JobOrderReceiptV1 result =
                     await provider.ReceiveJobOrderAsync(command, order, ct)
                         .ConfigureAwait(false);
@@ -334,14 +334,14 @@ namespace Opc.Ua.ISA95.Server
         {
             endpoint.RequestJobResponse!.MethodDeclarationId = ModelNodeId(
                 V1.MethodIds.ISA95JobResponseProviderObjectType_RequestJobResponse);
-            endpoint.RequestJobResponse!.OnCallAsync = async (
-                _,
+            endpoint.RequestJobResponse!.OnCall = async (
+                callContext,
                 _,
                 _,
                 jobOrderId,
-                state,
-                ct) =>
+                state) =>
             {
+                CancellationToken ct = callContext.CancellationToken;
                 Isa95JobResponseQueryV1 result =
                     await provider.RequestJobResponseAsync(jobOrderId, state, ct)
                         .ConfigureAwait(false);
@@ -360,13 +360,13 @@ namespace Opc.Ua.ISA95.Server
         {
             endpoint.ReceiveJobResponse!.MethodDeclarationId = ModelNodeId(
                 V1.MethodIds.ISA95JobResponseReceiverObjectType_ReceiveJobResponse);
-            endpoint.ReceiveJobResponse!.OnCallAsync = async (
+            endpoint.ReceiveJobResponse!.OnCall = async (
+                callContext,
                 _,
                 _,
-                _,
-                response,
-                ct) =>
+                response) =>
             {
+                CancellationToken ct = callContext.CancellationToken;
                 Isa95JobResponseReceiptV1 result =
                     await provider.ReceiveJobResponseAsync(response, ct)
                         .ConfigureAwait(false);
@@ -382,7 +382,7 @@ namespace Opc.Ua.ISA95.Server
             V1.ISA95JobOrderReceiverObjectState endpoint)
         {
             endpoint.JobOrderList!.Value = [];
-            endpoint.JobOrderList.OnSimpleReadValue = ReadV1JobOrderList;
+            endpoint.JobOrderList.ValueSource = VariableValueSource.Callback(ReadV1JobOrderList);
             endpoint.WorkMaster!.Value = [];
             endpoint.MaterialClassID!.Value = [];
             endpoint.MaterialDefinitionID!.Value = [];
@@ -451,8 +451,8 @@ namespace Opc.Ua.ISA95.Server
         }
 
         private ServiceResult ReadV1JobOrderList(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext context,
+            BaseVariableState node,
             ref Variant value)
         {
             ArrayOf<V1.ISA95JobOrderDataType> snapshot;
@@ -465,8 +465,8 @@ namespace Opc.Ua.ISA95.Server
         }
 
         private ServiceResult ReadV2JobOrderList(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext context,
+            BaseVariableState node,
             ref Variant value)
         {
             ArrayOf<V2.ISA95JobOrderAndStateDataType> snapshot;

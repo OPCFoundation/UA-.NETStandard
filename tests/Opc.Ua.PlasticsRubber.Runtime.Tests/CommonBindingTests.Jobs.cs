@@ -46,8 +46,8 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
                 Assert.Multiple(() =>
                 {
                     Assert.That(binding.Node, Is.SameAs(optional));
-                    Assert.That(optional.SendJobList?.OnCallAsync != null, Is.EqualTo((selection & 1) != 0));
-                    Assert.That(optional.SendCyclicJobList?.OnCallAsync != null, Is.EqualTo((selection & 2) != 0));
+                    Assert.That(optional.SendJobList?.OnCall != null, Is.EqualTo((selection & 1) != 0));
+                    Assert.That(optional.SendCyclicJobList?.OnCall != null, Is.EqualTo((selection & 2) != 0));
                 });
             }
             provider.VerifyNoOtherCalls();
@@ -390,15 +390,15 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
             var provider = new Mock<IJobListProvider>(MockBehavior.Strict);
             var policy = new Mock<IPlasticsRubberAccessPolicy>(MockBehavior.Strict);
             var binding = new JobsBinding(node, m_context, provider.Object, policy.Object);
-            SendJobListMethodStateMethodAsyncCallHandler standard = node.SendJobList!.OnCallAsync!;
-            SendCyclicJobListMethodStateMethodAsyncCallHandler periodic = node.SendCyclicJobList!.OnCallAsync!;
+            SendJobListMethodStateMethodCallHandler standard = node.SendJobList!.OnCall!;
+            SendCyclicJobListMethodStateMethodCallHandler periodic = node.SendCyclicJobList!.OnCall!;
 
             await binding.DisposeAsync().ConfigureAwait(false);
             await binding.DisposeAsync().ConfigureAwait(false);
             ServiceResult result = cyclic
-                ? (await periodic(m_context, node.SendCyclicJobList, node.NodeId, [], CancellationToken.None)
+                ? (await periodic(new NodeCallbackContext(m_context), node.SendCyclicJobList, node.NodeId, [])
                     .ConfigureAwait(false)).ServiceResult
-                : (await standard(m_context, node.SendJobList, node.NodeId, [], CancellationToken.None)
+                : (await standard(new NodeCallbackContext(m_context), node.SendJobList, node.NodeId, [])
                     .ConfigureAwait(false)).ServiceResult;
 
             Assert.Multiple(() =>
@@ -492,18 +492,16 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
             if (cyclic)
             {
                 SendCyclicJobListMethodState method = node.SendCyclicJobList!;
-                SendCyclicJobListMethodStateResult result = await method.OnCallAsync!(
-                    m_context, method, target ?? node.NodeId,
-                    rows.Cast<CyclicJobListElementType>().ToArray().ToArrayOf(),
-                        cancellationToken).ConfigureAwait(false);
+                SendCyclicJobListMethodStateResult result = await method.OnCall!(
+                    new NodeCallbackContext(m_context, cancellationToken), method, target ?? node.NodeId,
+                    rows.Cast<CyclicJobListElementType>().ToArray().ToArrayOf()).ConfigureAwait(false);
                 return result.ServiceResult;
             }
             else
             {
                 SendJobListMethodState method = node.SendJobList!;
-                SendJobListMethodStateResult result = await method.OnCallAsync!(
-                    m_context, method, target ?? node.NodeId, rows.ToArrayOf(),
-                        cancellationToken).ConfigureAwait(false);
+                SendJobListMethodStateResult result = await method.OnCall!(
+                    new NodeCallbackContext(m_context, cancellationToken), method, target ?? node.NodeId, rows.ToArrayOf()).ConfigureAwait(false);
                 return result.ServiceResult;
             }
         }

@@ -60,7 +60,7 @@ namespace Opc.Ua.Server.Tests
                 .Setup(d => d.CreateSubscriptionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(),
                     It.IsAny<SubscriptionDiagnosticsDataType>(),
-                    It.IsAny<NodeValueSimpleEventHandler>()))
+                    It.IsAny<DiagnosticsUpdateHandler>()))
                 .ReturnsAsync(new NodeId(1));
 
             m_diagnosticsMock

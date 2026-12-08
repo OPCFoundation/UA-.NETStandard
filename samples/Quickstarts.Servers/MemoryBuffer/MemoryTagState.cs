@@ -42,8 +42,10 @@ namespace MemoryBuffer
             Historizing = false;
 
             // re-direct read and write operations to the parent.
-            OnReadValue = parent.ReadTagValue;
-            OnWriteValue = parent.WriteTagValue;
+            ValueSource = new CallbackValueSource(parent.ReadTagValueAsync, parent.WriteTagValueAsync)
+            {
+                SupportsIndexRangeWrites = true
+            };
 
             Offset = offet;
         }

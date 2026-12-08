@@ -131,11 +131,14 @@ namespace Opc.Ua.Core.Tests.Stack.State
             var accepted = new AttributeWriteResult(ServiceResult.Good);
             if (fullHandler)
             {
-                node.OnWriteValueAsync = (_, _, _, _, _) => new ValueTask<AttributeWriteResult>(accepted);
+                node.ValueSource = new CallbackValueSource(null, (_, _, _) => new ValueTask<AttributeWriteResult>(accepted))
+                {
+                    SupportsIndexRangeWrites = true
+                };
             }
             else
             {
-                node.OnSimpleWriteValueAsync = (_, _, _, _) => new ValueTask<AttributeWriteResult>(accepted);
+                node.ValueSource = new CallbackValueSource(null, (_, _, _) => new ValueTask<AttributeWriteResult>(accepted));
             }
 
             ServiceResult result = await node.WriteAttributeAsync(
@@ -157,13 +160,13 @@ namespace Opc.Ua.Core.Tests.Stack.State
         public async Task AsyncEnumSuppressedWritePreservesHandlerOwnedPublication()
         {
             MultiStateValueDiscreteState node = CreateNode(s_states);
-            node.OnWriteValueAsync = (_, _, _, _, _) =>
+            node.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 node.Value = Variant.From(8u);
                 node.ValueAsText!.Value = LocalizedText.From("eight");
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(ServiceResult.Good) { SuppressCacheUpdate = true });
-            };
+            }) { SupportsIndexRangeWrites = true };
 
             ServiceResult result = await node.WriteAttributeAsync(
                 m_context, Attributes.Value, NumericRange.Null, new DataValue(Variant.From(4u)))
@@ -186,11 +189,11 @@ namespace Opc.Ua.Core.Tests.Stack.State
             MultiStateValueDiscreteState node = CreateNode(s_states);
             int calls = 0;
             node.WriteMask = AttributeWriteMask.DisplayName;
-            node.OnWriteValueAsync = (_, _, _, _, _) =>
+            node.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 calls++;
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            };
+            }) { SupportsIndexRangeWrites = true };
 
             ServiceResult result = await node.WriteAttributeAsync(
                 m_context,
@@ -230,24 +233,24 @@ namespace Opc.Ua.Core.Tests.Stack.State
             node.Timestamp = timestamp;
 
             int displacedCalls = 0;
-            node.OnSimpleWriteValueAsync = (_, _, _, _) =>
+            node.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 displacedCalls++;
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(StatusCodes.BadUnexpectedError));
-            };
+            });
 
             int applicationCalls = 0;
-            NodeValueSimpleWriteEventHandlerAsync lateHook = (context, state, requestedValue, _) =>
+            ValueWriteCallback lateHook = (context, state, request) =>
             {
                 applicationCalls++;
-                Assert.That(context, Is.SameAs(m_context));
+                Assert.That(context.SystemContext, Is.SameAs(m_context));
                 Assert.That(state, Is.SameAs(node));
-                Assert.That(requestedValue, Is.EqualTo(Variant.From(value)));
+                Assert.That(request.Value, Is.EqualTo(Variant.From(value)));
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(StatusCodes.GoodClamped));
             };
-            node.OnSimpleWriteValueAsync = lateHook;
+            node.ValueSource = new CallbackValueSource(null, lateHook);
             await node.ClearChangeMasksAsync(m_context, false).ConfigureAwait(false);
 
             int changeNotifications = 0;
@@ -270,7 +273,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
 
             Assert.Multiple(() =>
             {
-                Assert.That(node.OnSimpleWriteValueAsync, Is.SameAs(lateHook));
+                Assert.That(((CallbackValueSource)node.ValueSource).Write, Is.SameAs(lateHook));
                 Assert.That(displacedCalls, Is.Zero);
                 Assert.That(applicationCalls, Is.EqualTo(valid ? 1 : 0));
                 Assert.That(result.StatusCode,
@@ -312,20 +315,20 @@ namespace Opc.Ua.Core.Tests.Stack.State
             node.Timestamp = timestamp;
 
             int displacedCalls = 0;
-            node.OnSimpleWriteValueAsync = (_, _, _, _) =>
+            node.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 displacedCalls++;
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(StatusCodes.Good));
-            };
+            });
 
             int applicationCalls = 0;
-            NodeValueSimpleWriteEventHandlerAsync lateHook = (_, _, _, _) =>
+            ValueWriteCallback lateHook = (_, _, _) =>
             {
                 applicationCalls++;
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(StatusCodes.BadInvalidState));
             };
-            node.OnSimpleWriteValueAsync = lateHook;
+            node.ValueSource = new CallbackValueSource(null, lateHook);
             await node.ClearChangeMasksAsync(m_context, false).ConfigureAwait(false);
 
             ServiceResult result = await node.WriteAttributeAsync(
@@ -337,7 +340,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
 
             Assert.Multiple(() =>
             {
-                Assert.That(node.OnSimpleWriteValueAsync, Is.SameAs(lateHook));
+                Assert.That(((CallbackValueSource)node.ValueSource).Write, Is.SameAs(lateHook));
                 Assert.That(displacedCalls, Is.Zero);
                 Assert.That(applicationCalls, Is.EqualTo(1));
                 Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));

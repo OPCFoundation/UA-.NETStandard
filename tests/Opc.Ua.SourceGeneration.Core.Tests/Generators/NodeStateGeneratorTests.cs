@@ -444,33 +444,34 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Type executeDelegate = GetGeneratedType(
                 assembly,
                 "ExecuteMethodStateMethodCallHandler");
-            ParameterInfo[] executeParameters =
-                executeDelegate.GetMethod("Invoke")!.GetParameters();
+            MethodInfo executeInvoke = executeDelegate.GetMethod("Invoke")!;
+            ParameterInfo[] executeParameters = executeInvoke.GetParameters();
 
+            // One typed handler per method: (NodeCallbackContext, method,
+            // objectId, inputs...) returning the typed result. The outputs
+            // are properties of the result, not ref parameters.
             Assert.Multiple(() =>
             {
-                Assert.That(executeParameters, Has.Length.EqualTo(11));
+                Assert.That(executeParameters, Has.Length.EqualTo(7));
+                Assert.That(
+                    executeParameters[0].ParameterType.FullName,
+                    Is.EqualTo("Opc.Ua.NodeCallbackContext"));
                 Assert.That(executeParameters[3].ParameterType, Is.EqualTo(typeof(string)));
                 Assert.That(executeParameters[4].ParameterType.FullName, Is.EqualTo("Opc.Ua.NodeId"));
                 Assert.That(executeParameters[5].ParameterType, Is.EqualTo(typeof(short)));
                 AssertArrayOfNodeIds(executeParameters[6].ParameterType);
-                Assert.That(executeParameters[7].ParameterType, Is.EqualTo(typeof(short).MakeByRefType()));
                 Assert.That(
-                    executeParameters[8].ParameterType.GetElementType()?.FullName,
-                    Is.EqualTo("Opc.Ua.NodeId"));
+                    executeParameters.Any(parameter => parameter.ParameterType.IsByRef),
+                    Is.False);
                 Assert.That(
-                    executeParameters[9].ParameterType,
-                    Is.EqualTo(typeof(string).MakeByRefType()));
-                AssertArrayOfNodeIds(executeParameters[10].ParameterType.GetElementType()!);
+                    assembly.GetTypes().Any(
+                        candidate => candidate.Name == "ExecuteMethodStateMethodAsyncCallHandler"),
+                    Is.False);
             });
 
-            Type asyncDelegate = GetGeneratedType(
-                assembly,
-                "ExecuteMethodStateMethodAsyncCallHandler");
-            MethodInfo asyncInvoke = asyncDelegate.GetMethod("Invoke")!;
+            MethodInfo asyncInvoke = executeInvoke;
             Assert.Multiple(() =>
             {
-                Assert.That(asyncInvoke.GetParameters(), Has.Length.EqualTo(8));
                 Assert.That(asyncInvoke.ReturnType.IsGenericType, Is.True);
                 Assert.That(
                     asyncInvoke.ReturnType.GetGenericTypeDefinition(),
@@ -677,10 +678,14 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                         BindingFlags.Instance |
                         BindingFlags.DeclaredOnly)?.PropertyType.Name,
                     Is.EqualTo("StringConvertMethodState"));
+                Assert.That(parameters, Has.Length.EqualTo(4));
                 Assert.That(parameters[3].ParameterType, Is.EqualTo(typeof(string)));
                 Assert.That(
-                    parameters[4].ParameterType,
-                    Is.EqualTo(typeof(string).MakeByRefType()));
+                    GetGeneratedType(assembly, "StringConvertMethodStateResult")
+                        .GetProperties()
+                        .Where(property => property.Name != "ServiceResult")
+                        .Select(property => property.PropertyType),
+                    Is.EqualTo(new[] { typeof(string) }));
             });
         }
 
@@ -1325,14 +1330,12 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 Assert.That(nodeStateClasses, Does.Contain("string @__arglist,"));
                 Assert.That(nodeStateClasses, Does.Contain("string @__makeref,"));
                 Assert.That(nodeStateClasses, Does.Contain("string @__reftype,"));
-                Assert.That(nodeStateClasses, Does.Contain("string @__refvalue,"));
-                Assert.That(generatedCode, Does.Contain("ref string versionIdOut"));
-                Assert.That(generatedCode, Does.Contain("ref string classOut"));
-                Assert.That(generatedCode, Does.Contain("ref string outputArgumentsOut"));
-                Assert.That(generatedCode, Does.Contain("ref string serviceResultOut"));
-                Assert.That(nodeStateClasses, Does.Contain("ref string fooOut"));
-                Assert.That(nodeStateClasses,
-                    Does.Contain("ref string roundTripMethodStateResultOut"));
+                Assert.That(nodeStateClasses, Does.Contain("string @__refvalue)"));
+                // Outputs are result properties; the typed handler has no
+                // ref output parameters any more.
+                Assert.That(nodeStateClasses, Does.Not.Contain("ref string "));
+                Assert.That(nodeStateClasses, Does.Contain(
+                    "public string FooOut { get; set; }"));
                 Assert.That(generatedCode, Does.Contain(
                     "public string VersionIdOut { get; set; }"));
                 Assert.That(generatedCode, Does.Contain(

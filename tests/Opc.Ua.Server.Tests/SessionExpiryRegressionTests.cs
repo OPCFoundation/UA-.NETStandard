@@ -39,9 +39,9 @@ namespace Opc.Ua.Server.Tests
             diagnostics.Setup(value => value.CreateSessionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(),
                     It.IsAny<SessionDiagnosticsDataType>(),
-                    It.IsAny<NodeValueSimpleEventHandler>(),
+                    It.IsAny<DiagnosticsUpdateHandler>(),
                     It.IsAny<SessionSecurityDiagnosticsDataType>(),
-                    It.IsAny<NodeValueSimpleEventHandler>(),
+                    It.IsAny<DiagnosticsUpdateHandler>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(() => new ValueTask<NodeId>(new NodeId((uint)Interlocked.Increment(ref nextSessionId), 1)));
             server.Setup(value => value.Diagnostics).Returns(diagnostics.Object);

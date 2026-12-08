@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
+using System.Threading.Tasks;
 using Opc.Ua;
 using Range = Opc.Ua.Range;
 
@@ -19,7 +20,9 @@ namespace TestData
         {
             base.OnAfterCreate(context, node, ct);
 
-            GenerateValues!.OnCall = OnGenerateValues;
+            GenerateValues!.OnCall = (context, method, objectId, count) =>
+                new ValueTask<GenerateValuesMethodStateResult>(
+                    OnGenerateValues(context.SystemContext, method, objectId, count));
         }
 
         /// <summary>
@@ -31,11 +34,13 @@ namespace TestData
             uint numericId)
         {
             variable.NumericId = numericId;
+            ValueReadCallback? read = null;
+            ValueWriteHandler? write = null;
 
             // provide an implementation that produces a random value on each read.
             if (SimulationActive!.Value)
             {
-                variable.OnReadValue = DoDeviceRead;
+                read = DoDeviceReadAsync;
                 // Skip expensive initial value generation for simulated variables.
                 // DoDeviceRead produces fresh values on demand; the initial value
                 // from the generated code or a null is sufficient here.
@@ -98,7 +103,14 @@ namespace TestData
                 {
                     euRange.Value = Variant.FromStructure(new Range(100, -100));
                 }
-                variable.OnSimpleWriteValue = OnWriteAnalogValue;
+                write = OnWriteAnalogValue;
+            }
+
+            if (read != null || write != null)
+            {
+                variable.ValueSource = new CallbackValueSource(
+                    read,
+                    write != null ? CallbackValueSource.FromHandlers(null, write).Write : null);
             }
         }
 
@@ -106,10 +118,12 @@ namespace TestData
         /// Validates a written value.
         /// </summary>
         public ServiceResult OnWriteAnalogValue(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext callContext,
+            BaseVariableState node,
             ref Variant value)
         {
+            ISystemContext context = callContext.SystemContext;
+
             try
             {
                 if (node.FindChild(
@@ -214,54 +228,35 @@ namespace TestData
         /// <summary>
         /// Generates a new value each time the value is read.
         /// </summary>
-        private ServiceResult DoDeviceRead(
-            ISystemContext context,
-            NodeState node,
-            NumericRange indexRange,
-            QualifiedName dataEncoding,
-            ref Variant value,
-            ref StatusCode statusCode,
-            ref DateTimeUtc timestamp)
+        /// <remarks>
+        /// The framework applies the index range and data encoding of the
+        /// request to the returned value.
+        /// </remarks>
+        private ValueTask<ValueReadResult> DoDeviceReadAsync(
+            NodeCallbackContext context,
+            BaseVariableState variable,
+            ValueReadRequest request)
         {
-            if (node is not BaseVariableState variable)
-            {
-                return ServiceResult.Good;
-            }
-
             if (!SimulationActive!.Value)
             {
-                return ServiceResult.Good;
+                return new ValueTask<ValueReadResult>(new ValueReadResult(request.CachedValue));
             }
 
-            if (context.SystemHandle is not TestDataSystem system)
+            if (context.SystemContext.SystemHandle is not TestDataSystem system)
             {
-                return StatusCodes.BadOutOfService;
+                return new ValueTask<ValueReadResult>(ValueReadResult.FromError(StatusCodes.BadOutOfService));
             }
 
+            ValueReadResult result;
             try
             {
-                value = system.ReadValue(variable);
-
-                statusCode = StatusCodes.Good;
-                timestamp = DateTimeUtc.Now;
-
-                ServiceResult error = BaseVariableState.ApplyIndexRangeAndDataEncoding(
-                    context,
-                    indexRange,
-                    dataEncoding,
-                    ref value);
-
-                if (ServiceResult.IsBad(error))
-                {
-                    statusCode = error.StatusCode;
-                }
-
-                return ServiceResult.Good;
+                result = new ValueReadResult(system.ReadValue(variable), StatusCodes.Good, DateTimeUtc.Now);
             }
             catch (Exception e)
             {
-                return new ServiceResult(e);
+                result = ValueReadResult.FromError(new ServiceResult(e));
             }
+            return new ValueTask<ValueReadResult>(result);
         }
     }
 }

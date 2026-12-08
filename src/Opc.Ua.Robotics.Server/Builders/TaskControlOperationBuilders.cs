@@ -80,8 +80,9 @@ namespace Opc.Ua.Robotics.Server.Builders
 
             Scope.EnsureMutable();
             Machine.AddStart(Scope.Context);
-            Machine.Start!.OnCallAsync = async (_, _, _, cancellationToken) =>
+            Machine.Start!.OnCall = async (callContext, _, _) =>
             {
+                CancellationToken cancellationToken = callContext.CancellationToken;
                 ServiceResult result = await InvokeOperationAsync(
                     RoboticsOperationState.Ready,
                     RoboticsOperationState.Executing,
@@ -107,8 +108,9 @@ namespace Opc.Ua.Robotics.Server.Builders
 
             Scope.EnsureMutable();
             Machine.AddStop(Scope.Context);
-            Machine.Stop!.OnCallAsync = async (_, _, _, stopMode, cancellationToken) =>
+            Machine.Stop!.OnCall = async (callContext, _, _, stopMode) =>
             {
+                CancellationToken cancellationToken = callContext.CancellationToken;
                 ServiceResult result = await InvokeStopAsync(stopMode, handler, cancellationToken)
                     .ConfigureAwait(false);
                 return new StopMethodStateResult
@@ -130,8 +132,9 @@ namespace Opc.Ua.Robotics.Server.Builders
 
             Scope.EnsureMutable();
             Machine.AddLoadByName(Scope.Context);
-            Machine.LoadByName!.OnCallAsync = async (_, _, _, name, cancellationToken) =>
+            Machine.LoadByName!.OnCall = async (callContext, _, _, name) =>
             {
+                CancellationToken cancellationToken = callContext.CancellationToken;
                 RoboticsProgramResult result = await InvokeProgramAsync(
                     RoboticsOperationState.Idle,
                     RoboticsOperationState.Ready,
@@ -157,8 +160,9 @@ namespace Opc.Ua.Robotics.Server.Builders
 
             Scope.EnsureMutable();
             Machine.AddLoadByNodeId(Scope.Context);
-            Machine.LoadByNodeId!.OnCallAsync = async (_, _, _, id, cancellationToken) =>
+            Machine.LoadByNodeId!.OnCall = async (callContext, _, _, id) =>
             {
+                CancellationToken cancellationToken = callContext.CancellationToken;
                 NodeId nodeId = ExpandedNodeId.ToNodeId(id, Scope.Context.NamespaceUris);
                 RoboticsProgramResult result = await InvokeProgramAsync(
                     RoboticsOperationState.Idle,
@@ -185,8 +189,9 @@ namespace Opc.Ua.Robotics.Server.Builders
 
             Scope.EnsureMutable();
             Machine.AddUnloadByName(Scope.Context);
-            Machine.UnloadByName!.OnCallAsync = async (_, _, _, name, cancellationToken) =>
+            Machine.UnloadByName!.OnCall = async (callContext, _, _, name) =>
             {
+                CancellationToken cancellationToken = callContext.CancellationToken;
                 RoboticsProgramResult result = await InvokeProgramAsync(
                     RoboticsOperationState.Ready,
                     RoboticsOperationState.Idle,
@@ -212,8 +217,9 @@ namespace Opc.Ua.Robotics.Server.Builders
 
             Scope.EnsureMutable();
             Machine.AddUnloadByNodeId(Scope.Context);
-            Machine.UnloadByNodeId!.OnCallAsync = async (_, _, _, id, cancellationToken) =>
+            Machine.UnloadByNodeId!.OnCall = async (callContext, _, _, id) =>
             {
+                CancellationToken cancellationToken = callContext.CancellationToken;
                 NodeId nodeId = ExpandedNodeId.ToNodeId(id, Scope.Context.NamespaceUris);
                 RoboticsProgramResult result = await InvokeProgramAsync(
                     RoboticsOperationState.Ready,
@@ -240,8 +246,9 @@ namespace Opc.Ua.Robotics.Server.Builders
 
             Scope.EnsureMutable();
             Machine.AddUnloadProgram(Scope.Context);
-            Machine.UnloadProgram!.OnCallAsync = async (_, _, _, cancellationToken) =>
+            Machine.UnloadProgram!.OnCall = async (callContext, _, _) =>
             {
+                CancellationToken cancellationToken = callContext.CancellationToken;
                 RoboticsProgramResult result = await InvokeProgramAsync(
                     RoboticsOperationState.Ready,
                     RoboticsOperationState.Idle,
@@ -273,8 +280,9 @@ namespace Opc.Ua.Robotics.Server.Builders
             // complete its own — a state machine resolves the namespace
             // qualifying its element NodeIds in OnAfterCreate.
             Machine.ReadySubstateMachine.CreateAsPredefinedNode(Scope.Context);
-            Machine.ReadySubstateMachine.ResetToProgramStart!.OnCallAsync = async (_, _, _, cancellationToken) =>
+            Machine.ReadySubstateMachine.ResetToProgramStart!.OnCall = async (callContext, _, _) =>
             {
+                CancellationToken cancellationToken = callContext.CancellationToken;
                 RoboticsProgramResult result = await handler(cancellationToken).ConfigureAwait(false);
                 return new ResetToProgramStartMethodStateResult
                 {
