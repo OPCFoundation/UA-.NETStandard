@@ -345,7 +345,18 @@ namespace Opc.Ua.Client.ComplexTypes
                 false,
                 ct)
                 .ConfigureAwait(false);
-            references = references.Filter(r => r is { BrowseName.Name.Length: > 0 });
+            references = references.Filter(r =>
+            {
+                if (r is { BrowseName.Name.Length: > 0 })
+                {
+                    return true;
+                }
+                if (r is not null)
+                {
+                    m_logger.UnresolvedEncodingTarget(nodeId, r.NodeId);
+                }
+                return false;
+            });
 
             ExpandedNodeId binaryEncodingId = references
                 .Find(r => r.BrowseName.Name == BrowseNames.DefaultBinary)?
@@ -936,5 +947,15 @@ namespace Opc.Ua.Client.ComplexTypes
             this ILogger logger,
             int count,
             long duration);
+
+        /// <summary>
+        /// Reports an encoding target with no browse name and its owning data type.
+        /// </summary>
+        [LoggerMessage(EventId = ClientEventIds.NodeCacheResolver + 4, Level = LogLevel.Warning,
+            Message = "DataType {DataTypeId}: skipping HasEncoding target {EncodingId} because it has no browse name.")]
+        public static partial void UnresolvedEncodingTarget(
+            this ILogger logger,
+            ExpandedNodeId dataTypeId,
+            ExpandedNodeId encodingId);
     }
 }
