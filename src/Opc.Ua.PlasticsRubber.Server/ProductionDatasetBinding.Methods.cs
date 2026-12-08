@@ -31,13 +31,16 @@ namespace Opc.Ua.PlasticsRubber.Server
             {
                 BaseVariableState frozen = status.Frozen;
                 BindStatusRead(frozen, status, storage, value => Variant.From(value.Frozen));
-                if (frozen.OnWriteValue != null || frozen.OnWriteValueAsync != null ||
-                    frozen.OnSimpleWriteValue != null || frozen.OnSimpleWriteValueAsync != null)
+                if (frozen.ValueSource is ExternalValueSource or CallbackValueSource { Write: not null })
                 {
                     throw new InvalidOperationException("Frozen already has a write handler.");
                 }
-                frozen.OnWriteValueAsync = async (context, _, range, value, ct) =>
+                ValueReadCallback? frozenRead = (frozen.ValueSource as CallbackValueSource)?.Read;
+                frozen.ValueSource = new CallbackValueSource(frozenRead, async (context, _, writeRequest) =>
                 {
+                    NumericRange range = writeRequest.IndexRange;
+                    Variant value = writeRequest.Value;
+                    CancellationToken ct = context.CancellationToken;
                     ServiceResult result = await InvokeAsync(
                         context, status.NodeId, status, frozen, async (request, token) =>
                         {
@@ -59,6 +62,10 @@ namespace Opc.Ua.PlasticsRubber.Server
                             PublishStatus(storage, committed);
                         }, ct, publish: true).ConfigureAwait(false);
                     return new AttributeWriteResult(result);
+                })
+                {
+                    // Index range writes are rejected by the callback itself (BadIndexRangeInvalid).
+                    SupportsIndexRangeWrites = true
                 };
                 frozen.AccessLevel |= AccessLevels.CurrentWrite;
                 frozen.UserAccessLevel |= AccessLevels.CurrentWrite;
@@ -66,8 +73,8 @@ namespace Opc.Ua.PlasticsRubber.Server
             if (status.Load != null)
             {
                 LoadMethodState load = status.Load;
-                Own(load, load.OnCall != null || load.OnCallAsync != null);
-                load.OnCallAsync = async (context, _, target, name, components, ct) =>
+                Own(load, ((MethodState)load).OnCall != null);
+                load.OnCall = async (context, _, target, name, components) =>
                     new LoadMethodStateResult
                     {
                         ServiceResult = await InvokeAsync(
@@ -80,14 +87,14 @@ namespace Opc.Ua.PlasticsRubber.Server
                                     request, storage, name, components, token).ConfigureAwait(false);
                                 ValidateStatus(committed);
                                 PublishStatus(storage, committed);
-                            }, ct, publish: true).ConfigureAwait(false)
+                            }, context.CancellationToken, publish: true).ConfigureAwait(false)
                     };
             }
             if (status.Save != null)
             {
                 SaveMethodState save = status.Save;
-                Own(save, save.OnCall != null || save.OnCallAsync != null);
-                save.OnCallAsync = async (context, _, target, name, ct) =>
+                Own(save, ((MethodState)save).OnCall != null);
+                save.OnCall = async (context, _, target, name) =>
                     new SaveMethodStateResult
                     {
                         ServiceResult = await InvokeAsync(
@@ -99,7 +106,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                                     request, storage, name, token).ConfigureAwait(false);
                                 ValidateStatus(committed);
                                 PublishStatus(storage, committed);
-                            }, ct, publish: true).ConfigureAwait(false)
+                            }, context.CancellationToken, publish: true).ConfigureAwait(false)
                     };
             }
         }
@@ -113,8 +120,7 @@ namespace Opc.Ua.PlasticsRubber.Server
             StorageEnumeration storage,
             Func<ProductionDatasetStatus, Variant> select)
         {
-            if (variable.OnReadValue != null || variable.OnReadValueAsync != null ||
-                variable.OnSimpleReadValue != null || variable.OnSimpleReadValueAsync != null)
+            if (variable.ValueSource is ExternalValueSource or CallbackValueSource { Read: not null })
             {
                 throw new InvalidOperationException("A dataset status property already has a read handler.");
             }
@@ -122,8 +128,11 @@ namespace Opc.Ua.PlasticsRubber.Server
                 InvokeAsync(context, status.NodeId, status, variable, static (_, _) => default, ct, serialize: false)));
             variable.AccessLevel = AccessLevels.CurrentRead;
             variable.UserAccessLevel = AccessLevels.CurrentRead;
-            variable.OnReadValueAsync = async (context, _, range, encoding, ct) =>
+            variable.ValueSource = new CallbackValueSource(async (context, _, readRequest) =>
             {
+                NumericRange range = readRequest.IndexRange;
+                QualifiedName encoding = readRequest.DataEncoding;
+                CancellationToken ct = context.CancellationToken;
                 Variant value = Variant.Null;
                 ServiceResult result = await InvokeAsync(
                     context, status.NodeId, status, variable, async (request, token) =>
@@ -142,8 +151,10 @@ namespace Opc.Ua.PlasticsRubber.Server
                             .ConfigureAwait(false);
                         value = select(snapshot);
                     }, ct).ConfigureAwait(false);
-                return new AttributeReadResult(result, value, result.StatusCode, variable.Timestamp);
-            };
+                return ServiceResult.IsBad(result)
+                    ? ValueReadResult.FromError(result)
+                    : new ValueReadResult(value, result.StatusCode, variable.Timestamp);
+            }, (variable.ValueSource as CallbackValueSource)?.Write);
             m_variables.Add(variable);
         }
 
@@ -155,8 +166,8 @@ namespace Opc.Ua.PlasticsRubber.Server
             if (Node.ProductionDatasetLists is { } lists)
             {
                 GetProductionDatasetListMethodState get = lists.GetProductionDatasetList!;
-                Own(get, get.OnCall != null || get.OnCallAsync != null);
-                get.OnCallAsync = async (context, _, target, nameFilter, mouldId, ct) =>
+                Own(get, ((MethodState)get).OnCall != null);
+                get.OnCall = async (context, _, target, nameFilter, mouldId) =>
                 {
                     ArrayOf<ProductionDatasetInformationType> information = [];
                     ServiceResult result = await InvokeAsync(
@@ -179,7 +190,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                                 }
                             }
                             information = selected.ToArray().ToArrayOf();
-                        }, ct).ConfigureAwait(false);
+                        }, context.CancellationToken).ConfigureAwait(false);
                     return new GetProductionDatasetListMethodStateResult
                     {
                         ServiceResult = result,
@@ -187,14 +198,14 @@ namespace Opc.Ua.PlasticsRubber.Server
                     };
                 };
                 SendProductionDatasetListMethodState send = lists.SendProductionDatasetList!;
-                Own(send, send.OnCall != null || send.OnCallAsync != null);
-                send.OnCallAsync = async (context, _, target, information, ct) =>
+                Own(send, ((MethodState)send).OnCall != null);
+                send.OnCall = async (context, _, target, information) =>
                     new SendProductionDatasetListMethodStateResult
                     {
                         ServiceResult = await InvokeAsync(
                             context, target, lists, send,
                             (request, token) => m_provider.ReceiveListAsync(request, CopyList(information), token),
-                            ct).ConfigureAwait(false)
+                            context.CancellationToken).ConfigureAwait(false)
                     };
                 lists.EventNotifier |= EventNotifiers.SubscribeToEvents;
                 Node.AddNotifier(m_owner.SystemContext, ReferenceTypeIds.HasEventSource, false, lists);
@@ -202,8 +213,8 @@ namespace Opc.Ua.PlasticsRubber.Server
             }
             if (Node.GetProductionDatasetInformation is { } getInformation)
             {
-                Own(getInformation, getInformation.OnCall != null || getInformation.OnCallAsync != null);
-                getInformation.OnCallAsync = async (context, _, target, handle, ct) =>
+                Own(getInformation, ((MethodState)getInformation).OnCall != null);
+                getInformation.OnCall = async (context, _, target, handle) =>
                 {
                     var information = new ProductionDatasetInformationType();
                     ServiceResult result = await InvokeAsync(
@@ -216,7 +227,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                                 throw Error(StatusCodes.BadInvalidArgument, "Information requires a read handle.");
                             }
                             information = Copy(slot.Information!);
-                        }, ct).ConfigureAwait(false);
+                        }, context.CancellationToken).ConfigureAwait(false);
                     return new GetProductionDatasetInformationMethodStateResult
                     {
                         ServiceResult = result,
@@ -226,8 +237,8 @@ namespace Opc.Ua.PlasticsRubber.Server
             }
             if (Node.SendProductionDatasetInformation is { } sendInformation)
             {
-                Own(sendInformation, sendInformation.OnCall != null || sendInformation.OnCallAsync != null);
-                sendInformation.OnCallAsync = async (context, _, target, handle, information, ct) =>
+                Own(sendInformation, ((MethodState)sendInformation).OnCall != null);
+                sendInformation.OnCall = async (context, _, target, handle, information) =>
                     new SendProductionDatasetInformationMethodStateResult
                     {
                         ServiceResult = await InvokeAsync(
@@ -247,7 +258,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                                 await EnsureMutableAsync(request, slot.WriteOptions.Storage, token)
                                     .ConfigureAwait(false);
                                 slot.Information = Copy(information);
-                            }, ct).ConfigureAwait(false)
+                            }, context.CancellationToken).ConfigureAwait(false)
                     };
             }
         }

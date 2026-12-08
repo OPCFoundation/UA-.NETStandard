@@ -90,9 +90,10 @@ namespace Opc.Ua.Server.Tests.FileSystem
             NodeId source = FileSystemNodeId.BuildFile("keep.txt", manager.NamespaceIndex);
             NodeId target = FileSystemNodeId.BuildDirectory(providerPath, manager.NamespaceIndex);
 
-            MoveOrCopyMethodStateResult result = await root.MoveOrCopy!.OnCallAsync!(
-                manager.SystemContext, root.MoveOrCopy, root.NodeId, source, target,
-                createCopy, "renamed.txt", CancellationToken.None).ConfigureAwait(false);
+            MoveOrCopyMethodStateResult result = await root.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
+                root.MoveOrCopy, root.NodeId, source, target,
+                createCopy, "renamed.txt").ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -133,9 +134,10 @@ namespace Opc.Ua.Server.Tests.FileSystem
             else
             {
                 NodeId target = FileSystemNodeId.BuildDirectory("destination/nested", manager.NamespaceIndex);
-                MoveOrCopyMethodStateResult result = await parent.MoveOrCopy!.OnCallAsync!(
-                    manager.SystemContext, parent.MoveOrCopy, parent.NodeId, source, target,
-                    operation == "copy", "renamed.txt", CancellationToken.None).ConfigureAwait(false);
+                MoveOrCopyMethodStateResult result = await parent.MoveOrCopy!.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext),
+                    parent.MoveOrCopy, parent.NodeId, source, target,
+                    operation == "copy", "renamed.txt").ConfigureAwait(false);
                 NodeId expectedId = isDirectory
                     ? FileSystemNodeId.BuildDirectory(TargetPath, manager.NamespaceIndex)
                     : FileSystemNodeId.BuildFile(TargetPath, manager.NamespaceIndex);
@@ -160,9 +162,10 @@ namespace Opc.Ua.Server.Tests.FileSystem
             NodeId source = FileSystemNodeId.BuildFile("keep.txt", manager.NamespaceIndex);
             var target = new FileSystemNodeId(rootType, providerPath, manager.NamespaceIndex).ToNodeId();
 
-            MoveOrCopyMethodStateResult result = await root.MoveOrCopy!.OnCallAsync!(
-                manager.SystemContext, root.MoveOrCopy, root.NodeId, source, target,
-                createCopy, "renamed.txt", CancellationToken.None).ConfigureAwait(false);
+            MoveOrCopyMethodStateResult result = await root.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
+                root.MoveOrCopy, root.NodeId, source, target,
+                createCopy, "renamed.txt").ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(result.NewNodeId,
@@ -237,9 +240,10 @@ namespace Opc.Ua.Server.Tests.FileSystem
             var target = new NodeId(identifier,
                 foreignNamespace ? (ushort)(manager.NamespaceIndex + 1) : manager.NamespaceIndex);
 
-            MoveOrCopyMethodStateResult result = await root.MoveOrCopy!.OnCallAsync!(
-                manager.SystemContext, root.MoveOrCopy, root.NodeId, source, target,
-                createCopy, "renamed.txt", CancellationToken.None).ConfigureAwait(false);
+            MoveOrCopyMethodStateResult result = await root.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
+                root.MoveOrCopy, root.NodeId, source, target,
+                createCopy, "renamed.txt").ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -405,15 +409,17 @@ namespace Opc.Ua.Server.Tests.FileSystem
         {
             if (operation == "delete")
             {
-                DeleteFileMethodStateResult deleted = await root.DeleteFileSystemObject!.OnCallAsync!(
-                    context, root.DeleteFileSystemObject, root.NodeId, source, CancellationToken.None)
+                DeleteFileMethodStateResult deleted = await root.DeleteFileSystemObject!.OnCall!(
+                    new NodeCallbackContext(context),
+                    root.DeleteFileSystemObject, root.NodeId, source)
                     .ConfigureAwait(false);
                 return deleted.ServiceResult;
             }
 
-            MoveOrCopyMethodStateResult moved = await root.MoveOrCopy!.OnCallAsync!(
-                context, root.MoveOrCopy, root.NodeId, source, root.NodeId,
-                operation == "copy", "renamed.txt", CancellationToken.None).ConfigureAwait(false);
+            MoveOrCopyMethodStateResult moved = await root.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(context),
+                root.MoveOrCopy, root.NodeId, source, root.NodeId,
+                operation == "copy", "renamed.txt").ConfigureAwait(false);
             return moved.ServiceResult;
         }
 

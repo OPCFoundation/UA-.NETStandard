@@ -12,15 +12,16 @@ namespace Opc.Ua.AutoID.Server
         private const string RawBytes = "RAW:BYTES";
 
         private async ValueTask<ReadTagMethodStateResult> ReadTagCallAsync(
-            ISystemContext context,
+            NodeCallbackContext callContext,
             ScanData identifier,
             string codeType,
             ushort region,
             uint offset,
             uint length,
-            ByteString password,
-            CancellationToken cancellationToken)
+            ByteString password)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
             IAutoIdRfidProvider provider = RfidProviderFor(AutoIdRfidOperations.ReadTag);
             ServiceResult invalid = ValidateIdentifier(identifier, codeType);
             if (ServiceResult.IsGood(invalid) && length > Runtime.Options.MaximumTagReadLength)
@@ -53,15 +54,16 @@ namespace Opc.Ua.AutoID.Server
         }
 
         private async ValueTask<WriteTagMethodStateResult> WriteTagCallAsync(
-            ISystemContext context,
+            NodeCallbackContext callContext,
             ScanData identifier,
             string codeType,
             ushort region,
             uint offset,
             ByteString data,
-            ByteString password,
-            CancellationToken cancellationToken)
+            ByteString password)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
             IAutoIdRfidProvider provider = RfidProviderFor(AutoIdRfidOperations.WriteTag);
             ServiceResult invalid = ValidateIdentifier(identifier, codeType);
             if (ServiceResult.IsBad(invalid))
@@ -85,15 +87,16 @@ namespace Opc.Ua.AutoID.Server
         }
 
         private async ValueTask<WriteTagIDMethodStateResult> WriteTagIdCallAsync(
-            ISystemContext context,
+            NodeCallbackContext callContext,
             ScanData identifier,
             string codeType,
             ByteString newUId,
             byte afi,
             bool toggle,
-            ByteString password,
-            CancellationToken cancellationToken)
+            ByteString password)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
             IAutoIdRfidProvider provider = RfidProviderFor(AutoIdRfidOperations.WriteTagId);
             ServiceResult invalid = ValidateIdentifier(identifier, codeType);
             if (ServiceResult.IsBad(invalid))
@@ -109,12 +112,13 @@ namespace Opc.Ua.AutoID.Server
         }
 
         private async ValueTask<KillTagMethodStateResult> KillTagCallAsync(
-            ISystemContext context,
+            NodeCallbackContext callContext,
             ScanData identifier,
             string codeType,
-            ByteString killPassword,
-            CancellationToken cancellationToken)
+            ByteString killPassword)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
             IAutoIdRfidProvider provider = RfidProviderFor(AutoIdRfidOperations.KillTag);
             ServiceResult invalid = ValidateIdentifier(identifier, codeType);
             if (ServiceResult.IsBad(invalid))
@@ -130,16 +134,17 @@ namespace Opc.Ua.AutoID.Server
         }
 
         private async ValueTask<LockTagMethodStateResult> LockTagCallAsync(
-            ISystemContext context,
+            NodeCallbackContext callContext,
             ScanData identifier,
             string codeType,
             ByteString password,
             RfidLockRegionEnumeration region,
             RfidLockOperationEnumeration lockOperation,
             uint offset,
-            uint length,
-            CancellationToken cancellationToken)
+            uint length)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
             IAutoIdRfidProvider provider = RfidProviderFor(AutoIdRfidOperations.LockTag);
             ServiceResult invalid = ValidateIdentifier(identifier, codeType);
             if (ServiceResult.IsGood(invalid) &&
@@ -162,14 +167,15 @@ namespace Opc.Ua.AutoID.Server
         }
 
         private async ValueTask<SetTagPasswordMethodStateResult> SetTagPasswordCallAsync(
-            ISystemContext context,
+            NodeCallbackContext callContext,
             ScanData identifier,
             string codeType,
             RfidPasswordTypeEnumeration passwordType,
             ByteString accessPassword,
-            ByteString newPassword,
-            CancellationToken cancellationToken)
+            ByteString newPassword)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
             IAutoIdRfidProvider provider = RfidProviderFor(AutoIdRfidOperations.SetTagPassword);
             ServiceResult invalid = ValidateIdentifier(identifier, codeType);
             if (ServiceResult.IsGood(invalid) && !AutoIdCompat.IsDefined(passwordType))

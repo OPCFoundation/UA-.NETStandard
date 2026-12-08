@@ -126,9 +126,8 @@ namespace Opc.Ua.MachineTool.Tests
                         7 => Variant.From(new[] { new QualifiedName(new string('x', 70000), ns) }.ToArrayOf()),
                         _ => Variant.From("not the declared type")
                     };
-                    variable.OnSimpleReadValueAsync = (_, _, _) =>
-                        new ValueTask<AttributeSimpleReadResult>(
-                            new AttributeSimpleReadResult(ServiceResult.Good, value));
+                    variable.ValueSource = new CallbackValueSource((_, _, _) =>
+                        new ValueTask<ValueReadResult>(new ValueReadResult(value)));
                     break;
             }
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();

@@ -396,18 +396,12 @@ namespace Opc.Ua.Di.Tests
             ArrayOf<Variant> inputs = default)
         {
             Assert.That(method, Is.Not.Null, "the method is materialised");
-            var outputs = new List<Variant>();
-            if (method!.OnCallMethod2Async is not null)
+            if (method!.OnCall is null)
             {
-                return await method.OnCallMethod2Async(
-                    null!, method, nodes.SoftwareUpdateId, inputs, outputs,
-                    CancellationToken.None).ConfigureAwait(false);
+                return new ServiceResult(StatusCodes.BadNotImplemented);
             }
-            if (method.OnCallMethod2 is not null)
-            {
-                return method.OnCallMethod2(null!, method, nodes.SoftwareUpdateId, inputs, outputs);
-            }
-            return new ServiceResult(StatusCodes.BadNotImplemented);
+            return await method.InvokeOnCallAsync(
+                Moq.Mock.Of<ISystemContext>(), nodes.SoftwareUpdateId, inputs).ConfigureAwait(false);
         }
 
         private sealed record SoftwareUpdateNodes(

@@ -1350,8 +1350,12 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                         BrowseName = QualifiedName.From(name),
                         Executable = true,
                         UserExecutable = true,
-                        OnCall = (_, _, _, _, _) => new ServiceResult(StatusCodes.BadUnexpectedError)
+                        OnCall = (_, _, _, _, _) => new ValueTask<AddCommentMethodStateResult>(
+                            new ServiceResult(StatusCodes.BadUnexpectedError))
                     };
+                    // the factory's binding stands in for the built-in condition binding,
+                    // which the projected alias replaces.
+                    method.MarkOnCallAsDefault();
                     method.CreateOrReplaceInputArguments(builder.Context, null).Value =
                     [
                         new Argument

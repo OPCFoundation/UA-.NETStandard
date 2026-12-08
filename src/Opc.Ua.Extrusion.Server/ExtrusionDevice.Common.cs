@@ -132,10 +132,9 @@ namespace Opc.Ua.Extrusion.Server
             foreach (BaseInstanceState member in ExtrusionNodeAccess.Children(m_runtime.SystemContext, owner))
             {
                 if (member is BaseVariableState variable && !ReferenceEquals(variable, derivedValue) &&
-                    variable.OnReadValueAsync == null && variable.OnReadValue == null &&
-                    variable.OnSimpleReadValueAsync == null && variable.OnSimpleReadValue == null)
+                    !HasReader(variable))
                 {
-                    variable.OnReadValueAsync = ReadAsync;
+                    BindSource(variable, read: true, write: false);
                 }
             }
         }
@@ -259,11 +258,9 @@ namespace Opc.Ua.Extrusion.Server
             {
                 if (node is BaseVariableState variable &&
                     (variable.AccessLevel & AccessLevels.CurrentWrite) != 0 &&
-                    variable.OnWriteValueAsync == null && variable.OnWriteValue == null &&
-                    variable.OnSimpleWriteValueAsync == null && variable.OnSimpleWriteValue == null)
+                    !HasWriter(variable))
                 {
-                    variable.OnWriteValueAsync = WriteAsync;
-                    variable.OnReadValueAsync ??= ReadAsync;
+                    BindSource(variable, read: !HasReader(variable), write: true);
                 }
             }
         }

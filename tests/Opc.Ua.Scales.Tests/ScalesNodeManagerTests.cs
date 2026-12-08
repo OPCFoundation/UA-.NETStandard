@@ -13,6 +13,7 @@ using Opc.Ua.Scales.Server;
 using Opc.Ua.Scales.Server.Builders;
 using Opc.Ua.Scales.Server.Runtime;
 using Opc.Ua.Tests;
+using static Opc.Ua.Scales.Tests.NodeCallbackTestExtensions;
 
 namespace Opc.Ua.Scales.Tests
 {
@@ -92,11 +93,11 @@ namespace Opc.Ua.Scales.Tests
                 });
         }
 
-        private ServiceResult Call(MethodState? method, NodeId objectId, params Variant[] inputs)
+        private async Task<ServiceResult> CallAsync(MethodState? method, NodeId objectId, params Variant[] inputs)
         {
             Assert.That(method, Is.Not.Null, "the method is materialised");
-            Assert.That(method!.OnCallMethod2, Is.Not.Null, "the method is bound");
-            return method.OnCallMethod2!(m_fixture.Context, method, objectId, inputs.ToArrayOf(), []);
+            Assert.That(method!.OnCall, Is.Not.Null, "the method is bound");
+            return await method.InvokeOnCallAsync(m_fixture.Context, objectId, inputs.ToArrayOf()).ConfigureAwait(false);
         }
 
         private static ScaleKind[] AllKinds()
@@ -508,18 +509,18 @@ namespace Opc.Ua.Scales.Tests
             NodeId id = scale.NodeId;
 
             scale.PublishLoad(0.1);
-            Assert.That(ServiceResult.IsGood(Call(scale.Scale.SetZero, id)), Is.True);
+            Assert.That(ServiceResult.IsGood(await CallAsync(scale.Scale.SetZero, id)), Is.True);
             Assert.That(scale.CurrentReading.Gross, Is.Zero);
 
             scale.PublishLoad(0.6);
-            Assert.That(ServiceResult.IsGood(Call(scale.Scale.SetTare, id)), Is.True);
+            Assert.That(ServiceResult.IsGood(await CallAsync(scale.Scale.SetTare, id)), Is.True);
             Assert.That(scale.CurrentReading.TareMode, Is.EqualTo(TareMode.MeasuredTare_1));
             Assert.That(scale.Scale.CurrentWeight!.TareMode!.Value, Is.EqualTo(TareMode.MeasuredTare_1));
 
             scale.PublishLoad(2.1);
             Assert.That(scale.CurrentReading.Net, Is.EqualTo(1.5).Within(1e-9));
 
-            Assert.That(ServiceResult.IsGood(Call(scale.Scale.ClearTare, id)), Is.True);
+            Assert.That(ServiceResult.IsGood(await CallAsync(scale.Scale.ClearTare, id)), Is.True);
             Assert.That(scale.CurrentReading.TareMode, Is.EqualTo(TareMode.None_0));
 
             ScaleReading? registered = null;
@@ -551,12 +552,22 @@ namespace Opc.Ua.Scales.Tests
                 extra: b => b.WithAllowedEngineeringUnits(ScaleUnits.Kilogram, ScaleUnits.Gram));
             SetPresetTareMethodState method = scale.Scale.SetPresetTare!;
 
-            ServiceResult grams = method.OnCall!(m_fixture.Context, method, scale.NodeId, 250, ScaleUnits.Gram);
+            ServiceResult grams = (await method.OnCall!(
+                new NodeCallbackContext(m_fixture.Context),
+                method,
+                scale.NodeId,
+                250,
+                ScaleUnits.Gram)).ServiceResult;
             Assert.That(ServiceResult.IsGood(grams), Is.True);
             Assert.That(scale.CurrentReading.Tare, Is.EqualTo(0.25).Within(1e-9));
             Assert.That(scale.CurrentReading.TareMode, Is.EqualTo(TareMode.PresetTare_2));
 
-            ServiceResult pounds = method.OnCall(m_fixture.Context, method, scale.NodeId, 1, ScaleUnits.Pound);
+            ServiceResult pounds = (await method.OnCall!(
+                new NodeCallbackContext(m_fixture.Context),
+                method,
+                scale.NodeId,
+                1,
+                ScaleUnits.Pound)).ServiceResult;
             Assert.That(pounds.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadInvalidArgument));
 
             ServiceResult tooHeavy = scale.SetPresetTare(100);
@@ -1237,32 +1248,38 @@ namespace Opc.Ua.Scales.Tests
             Assert.That(execute.Start!.Executable, Is.True);
             Assert.That(execute.Hold!.Executable, Is.False);
             Assert.That(
-                ServiceResult.IsGood(execute.Start.OnCall!(m_fixture.Context, execute.Start, execute.NodeId, default)),
+                ServiceResult.IsGood((await execute.Start.OnCall!(
+                    new NodeCallbackContext(m_fixture.Context),
+                    execute.Start,
+                    execute.NodeId,
+                    default)).ServiceResult),
                 Is.True);
             Assert.That(packMl.CurrentState, Is.EqualTo(PackMLStateNumbers.Execute));
 
-            Assert.That(ServiceResult.IsGood(Call(execute.Hold, execute.NodeId)), Is.True);
+            Assert.That(ServiceResult.IsGood(await CallAsync(execute.Hold, execute.NodeId)), Is.True);
             Assert.That(packMl.CurrentState, Is.EqualTo(PackMLStateNumbers.Held));
-            Assert.That(ServiceResult.IsGood(Call(execute.Unhold, execute.NodeId)), Is.True);
-            Assert.That(ServiceResult.IsGood(Call(execute.Suspend, execute.NodeId)), Is.True);
+            Assert.That(ServiceResult.IsGood(await CallAsync(execute.Unhold, execute.NodeId)), Is.True);
+            Assert.That(ServiceResult.IsGood(await CallAsync(execute.Suspend, execute.NodeId)), Is.True);
             Assert.That(packMl.CurrentState, Is.EqualTo(PackMLStateNumbers.Suspended));
-            Assert.That(ServiceResult.IsGood(Call(execute.Unsuspend, execute.NodeId)), Is.True);
-            Assert.That(ServiceResult.IsGood(Call(execute.ToComplete, execute.NodeId)), Is.True);
+            Assert.That(ServiceResult.IsGood(await CallAsync(execute.Unsuspend, execute.NodeId)), Is.True);
+            Assert.That(ServiceResult.IsGood(await CallAsync(execute.ToComplete, execute.NodeId)), Is.True);
             Assert.That(packMl.CurrentState, Is.EqualTo(PackMLStateNumbers.Complete));
-            Assert.That(ServiceResult.IsGood(Call(execute.Reset, execute.NodeId)), Is.True);
+            Assert.That(ServiceResult.IsGood(await CallAsync(execute.Reset, execute.NodeId)), Is.True);
             Assert.That(packMl.CurrentState, Is.EqualTo(PackMLStateNumbers.Idle));
 
-            Assert.That(ServiceResult.IsGood(Call(state.MachineState.Stop, state.MachineState.NodeId)), Is.True);
+            Assert.That(ServiceResult.IsGood(await CallAsync(state.MachineState.Stop, state.MachineState.NodeId)), Is.True);
             Assert.That(packMl.CurrentState, Is.EqualTo(PackMLStateNumbers.Stopped));
             Assert.That(execute.CurrentState!.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadStateNotActive));
-            Assert.That(ServiceResult.IsGood(Call(state.MachineState.Reset, state.MachineState.NodeId)), Is.True);
+            Assert.That(ServiceResult.IsGood(await CallAsync(state.MachineState.Reset, state.MachineState.NodeId)), Is.True);
             Assert.That(packMl.CurrentState, Is.EqualTo(PackMLStateNumbers.Idle));
 
-            Assert.That(ServiceResult.IsGood(Call(state.Abort, state.NodeId)), Is.True);
+            Assert.That(ServiceResult.IsGood(await CallAsync(state.Abort, state.NodeId)), Is.True);
             Assert.That(packMl.CurrentState, Is.EqualTo(PackMLStateNumbers.Aborted));
-            Assert.That(Call(state.Abort, state.NodeId).StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
-            Assert.That(Call(state.MachineState.Reset, state.MachineState.NodeId).StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
-            Assert.That(ServiceResult.IsGood(Call(state.Clear, state.NodeId)), Is.True);
+            Assert.That((await CallAsync(state.Abort, state.NodeId)).StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
+            Assert.That(
+                (await CallAsync(state.MachineState.Reset, state.MachineState.NodeId)).StatusCode,
+                Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
+            Assert.That(ServiceResult.IsGood(await CallAsync(state.Clear, state.NodeId)), Is.True);
             Assert.That(packMl.CurrentState, Is.EqualTo(PackMLStateNumbers.Stopped));
             Assert.That(changes, Is.Not.Empty);
             Assert.That(state.AvailableStates!.Value.Count, Is.EqualTo(3));
@@ -1345,7 +1362,7 @@ namespace Opc.Ua.Scales.Tests
             Assert.That(packMl.CurrentState, Is.EqualTo(PackMLStateNumbers.Aborted));
             Assert.That(execute.Start!.Executable, Is.False);
             Assert.That(
-                execute.Start.OnCall!(m_fixture.Context, execute.Start, execute.NodeId, default).StatusCode,
+                (await execute.Start.OnCall!(new NodeCallbackContext(m_fixture.Context), execute.Start, execute.NodeId, default)).ServiceResult.StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
 
             Assert.Throws<ArgumentException>(() => packMl.Initialize(PackMLInitialState.Stopped));
@@ -1378,7 +1395,7 @@ namespace Opc.Ua.Scales.Tests
             Assert.That(packMl.CanExecute(PackMLCommand.Reset), Is.False);
             Assert.That(machine.Reset!.Executable, Is.False);
             Assert.That(
-                Call(machine.Reset, machine.NodeId).StatusCode,
+                (await CallAsync(machine.Reset, machine.NodeId)).StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
         }
 
@@ -1440,12 +1457,12 @@ namespace Opc.Ua.Scales.Tests
             // A command the state does not allow is refused before the guard
             // is asked.
             Assert.That(
-                Call(execute.Hold, execute.NodeId).StatusCode,
+                (await CallAsync(execute.Hold, execute.NodeId)).StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
             Assert.That(consulted, Is.EqualTo(new[] { PackMLCommand.Start }));
 
-            Assert.That(ServiceResult.IsGood(Call(state.MachineState.Stop, state.MachineState.NodeId)), Is.True);
-            Assert.That(ServiceResult.IsGood(Call(state.MachineState.Reset, state.MachineState.NodeId)), Is.True);
+            Assert.That(ServiceResult.IsGood(await CallAsync(state.MachineState.Stop, state.MachineState.NodeId)), Is.True);
+            Assert.That(ServiceResult.IsGood(await CallAsync(state.MachineState.Reset, state.MachineState.NodeId)), Is.True);
             Assert.That(
                 consulted,
                 Is.EqualTo(new[] { PackMLCommand.Start, PackMLCommand.Stop, PackMLCommand.Reset }));
@@ -1531,9 +1548,9 @@ namespace Opc.Ua.Scales.Tests
             // Initialize.
             ArrayOf<PackMLDescriptorDataType> parameters = new[] { new PackMLDescriptorDataType { ID = 7 } }.ToArrayOf();
             Assert.That(ServiceResult.IsGood(packMl.Execute(PackMLCommand.Start, parameters)), Is.True);
-            Assert.That(ServiceResult.IsGood(Call(machine.Stop, machine.NodeId)), Is.True);
+            Assert.That(ServiceResult.IsGood(await CallAsync(machine.Stop, machine.NodeId)), Is.True);
             packMl.AutoCompleteActingStates = false;
-            Assert.That(ServiceResult.IsGood(Call(machine.Reset, machine.NodeId)), Is.True);
+            Assert.That(ServiceResult.IsGood(await CallAsync(machine.Reset, machine.NodeId)), Is.True);
             Assert.That(ServiceResult.IsGood(packMl.CompleteActingState()), Is.True);
             packMl.Initialize(PackMLInitialState.Aborted);
 
@@ -1644,18 +1661,38 @@ namespace Opc.Ua.Scales.Tests
             Assert.That(preset.Find("P1")!.ProductMode!.Value, Is.True);
             Assert.That(node.CurrentProducts!.Value.ToArray(), Is.EqualTo(firstProduct));
 
-            Assert.That(ServiceResult.IsGood(node.SwitchProduct!.OnCall!(m_fixture.Context, node.SwitchProduct, node.NodeId, "P2")), Is.True);
+            Assert.That(ServiceResult.IsGood((await node.SwitchProduct!.OnCall!(
+                new NodeCallbackContext(m_fixture.Context),
+                node.SwitchProduct,
+                node.NodeId,
+                "P2")).ServiceResult), Is.True);
             Assert.That(preset.CurrentProducts, Is.EqualTo(secondProduct));
             Assert.That(preset.Find("P1")!.ProductMode!.Value, Is.False);
 
-            Assert.That(ServiceResult.IsGood(node.SelectProduct!.OnCall!(m_fixture.Context, node.SelectProduct, node.NodeId, "P1")), Is.True);
+            Assert.That(ServiceResult.IsGood((await node.SelectProduct!.OnCall!(
+                new NodeCallbackContext(m_fixture.Context),
+                node.SelectProduct,
+                node.NodeId,
+                "P1")).ServiceResult), Is.True);
             Assert.That(preset.ActiveProduct, Is.Null, "two products are in processing");
             Assert.That(
-                node.SwitchProduct.OnCall(m_fixture.Context, node.SwitchProduct, node.NodeId, "P2").StatusCode,
+                (await node.SwitchProduct.OnCall!(
+                    new NodeCallbackContext(m_fixture.Context),
+                    node.SwitchProduct,
+                    node.NodeId,
+                    "P2")).ServiceResult.StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
-            Assert.That(ServiceResult.IsGood(node.DeselectProduct!.OnCall!(m_fixture.Context, node.DeselectProduct, node.NodeId, "P1")), Is.True);
+            Assert.That(ServiceResult.IsGood((await node.DeselectProduct!.OnCall!(
+                new NodeCallbackContext(m_fixture.Context),
+                node.DeselectProduct,
+                node.NodeId,
+                "P1")).ServiceResult), Is.True);
             Assert.That(
-                node.SelectProduct.OnCall(m_fixture.Context, node.SelectProduct, node.NodeId, "nope").StatusCode,
+                (await node.SelectProduct.OnCall!(
+                    new NodeCallbackContext(m_fixture.Context),
+                    node.SelectProduct,
+                    node.NodeId,
+                    "nope")).ServiceResult.StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadNotFound));
             Assert.That(ServiceResult.IsGood(preset.Deselect("P2")), Is.True);
             Assert.That(ServiceResult.IsGood(preset.Switch("P1")), Is.True);
@@ -1701,23 +1738,53 @@ namespace Opc.Ua.Scales.Tests
 
             NodeId created = NodeId.Null;
             Assert.That(
-                ServiceResult.IsGood(add.OnCall!(m_fixture.Context, add, node.NodeId, "Bread", "P2", checkweigherProduct, ref created)),
+                ServiceResult.IsGood(Assign(await add.OnCall!(
+                    new NodeCallbackContext(m_fixture.Context),
+                    add,
+                    node.NodeId,
+                    "Bread",
+                    "P2",
+                    checkweigherProduct), r => (r.ServiceResult, r.ProductNodeId), ref created)),
                 Is.True);
             Assert.That(created.IsNull, Is.False);
             Assert.That(m_fixture.Manager.FindPredefinedNode(created), Is.InstanceOf<CheckweigherProductState>());
 
             NodeId ignored = NodeId.Null;
             Assert.That(
-                add.OnCall(m_fixture.Context, add, node.NodeId, "Bread", "P2", checkweigherProduct, ref ignored).StatusCode,
+                Assign(await add.OnCall!(
+                    new NodeCallbackContext(m_fixture.Context),
+                    add,
+                    node.NodeId,
+                    "Bread",
+                    "P2",
+                    checkweigherProduct), r => (r.ServiceResult, r.ProductNodeId), ref ignored).StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadNodeIdExists));
             Assert.That(
-                add.OnCall(m_fixture.Context, add, node.NodeId, "Cake", "P3", simpleProduct, ref ignored).StatusCode,
+                Assign(await add.OnCall!(
+                    new NodeCallbackContext(m_fixture.Context),
+                    add,
+                    node.NodeId,
+                    "Cake",
+                    "P3",
+                    simpleProduct), r => (r.ServiceResult, r.ProductNodeId), ref ignored).StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadTypeMismatch));
             Assert.That(
-                add.OnCall(m_fixture.Context, add, node.NodeId, "Cake", string.Empty, simpleProduct, ref ignored).StatusCode,
+                Assign(await add.OnCall!(
+                    new NodeCallbackContext(m_fixture.Context),
+                    add,
+                    node.NodeId,
+                    "Cake",
+                    string.Empty,
+                    simpleProduct), r => (r.ServiceResult, r.ProductNodeId), ref ignored).StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadInvalidArgument));
             Assert.That(
-                ServiceResult.IsGood(add.OnCall(m_fixture.Context, add, node.NodeId, "Cake", "P4", NodeId.Null, ref ignored)),
+                ServiceResult.IsGood(Assign(await add.OnCall!(
+                    new NodeCallbackContext(m_fixture.Context),
+                    add,
+                    node.NodeId,
+                    "Cake",
+                    "P4",
+                    NodeId.Null), r => (r.ServiceResult, r.ProductNodeId), ref ignored)),
                 Is.True, "a null type means the scale's own product type");
 
             ProductState direct = preset.AddProduct("P5", new LocalizedText("Direct"));
@@ -1725,12 +1792,11 @@ namespace Opc.Ua.Scales.Tests
             Assert.That(() => preset.AddProduct("P5", new LocalizedText("again")), Throws.InstanceOf<ServiceResultException>());
 
             Assert.That(ServiceResult.IsGood(preset.Select("P2")), Is.True);
-            RemoveProductMethodStateResult inProcessingResult = await node.RemoveProduct!.OnCallAsync!(
-                m_fixture.Context,
+            RemoveProductMethodStateResult inProcessingResult = await node.RemoveProduct!.OnCall!(
+                new NodeCallbackContext(m_fixture.Context),
                 node.RemoveProduct,
                 node.NodeId,
-                "P2",
-                default).ConfigureAwait(false);
+                "P2").ConfigureAwait(false);
             ServiceResult inProcessing = inProcessingResult.ServiceResult;
             Assert.That(inProcessing.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
             Assert.That(ServiceResult.IsGood(preset.Deselect("P2")), Is.True);
@@ -1851,9 +1917,17 @@ namespace Opc.Ua.Scales.Tests
                 }
             };
 
-            Task<ServiceResult> first = Task.Run(() => method.OnCall!(m_fixture.Context, method, truck.NodeId, "V1"));
+            Task<ServiceResult> first = Task.Run(async () => (await method.OnCall!(
+                new NodeCallbackContext(m_fixture.Context),
+                method,
+                truck.NodeId,
+                "V1")).ServiceResult);
             Assert.That(firstParked.Wait(TimeSpan.FromSeconds(30)), Is.True);
-            Task<ServiceResult> second = Task.Run(() => method.OnCall!(m_fixture.Context, method, truck.NodeId, "V2"));
+            Task<ServiceResult> second = Task.Run(async () => (await method.OnCall!(
+                new NodeCallbackContext(m_fixture.Context),
+                method,
+                truck.NodeId,
+                "V2")).ServiceResult);
             ServiceResult[] results = await Task.WhenAll(first, second).ConfigureAwait(false);
 
             Assert.That(interleaved, Is.False, "the second call ran while the first was applying its data");
@@ -1882,22 +1956,43 @@ namespace Opc.Ua.Scales.Tests
             EUInformation kg = ScaleUnits.Kilogram;
 
             NodeId zoneId = NodeId.Null;
-            ServiceResult added = addZone.OnCall!(ctx, addZone, product.NodeId, new LocalizedText("Light"), 0.1, 0.5, kg, ref zoneId);
+            ServiceResult added = Assign(await addZone.OnCall!(
+                new NodeCallbackContext(ctx),
+                addZone,
+                product.NodeId,
+                new LocalizedText("Light"),
+                0.1,
+                0.5,
+                kg), r => (r.ServiceResult, r.ZoneNodeId), ref zoneId);
             Assert.That(ServiceResult.IsGood(added), Is.True);
             var zone = (ZoneState)m_fixture.Manager.FindPredefinedNode(zoneId)!;
             Assert.That(zone.Name!.Value.Text, Is.EqualTo("Light"));
 
             NodeId ignored = NodeId.Null;
-            ServiceResult inverted = addZone.OnCall(ctx, addZone, product.NodeId, new LocalizedText("Bad"), 1, 0.5, kg, ref ignored);
+            ServiceResult inverted = Assign(await addZone.OnCall!(
+                new NodeCallbackContext(ctx),
+                addZone,
+                product.NodeId,
+                new LocalizedText("Bad"),
+                1,
+                0.5,
+                kg), r => (r.ServiceResult, r.ZoneNodeId), ref ignored);
             Assert.That(inverted.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadInvalidArgument));
-            ServiceResult unnamed = addZone.OnCall(ctx, addZone, product.NodeId, LocalizedText.Null, 0, 0.5, kg, ref ignored);
+            ServiceResult unnamed = Assign(await addZone.OnCall!(
+                new NodeCallbackContext(ctx),
+                addZone,
+                product.NodeId,
+                LocalizedText.Null,
+                0,
+                0.5,
+                kg), r => (r.ServiceResult, r.ZoneNodeId), ref ignored);
             Assert.That(unnamed.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadInvalidArgument));
 
             RemoveZoneMethodStateResult unknown =
-                await removeZone.OnCallAsync!(ctx, removeZone, product.NodeId, new NodeId(12345u), default);
+                await removeZone.OnCall!(new NodeCallbackContext(ctx), removeZone, product.NodeId, new NodeId(12345u));
             Assert.That(unknown.ServiceResult.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadNodeIdUnknown));
             RemoveZoneMethodStateResult removed =
-                await removeZone.OnCallAsync(ctx, removeZone, product.NodeId, zoneId, default);
+                await removeZone.OnCall(new NodeCallbackContext(ctx), removeZone, product.NodeId, zoneId);
             Assert.That(ServiceResult.IsGood(removed.ServiceResult), Is.True);
             Assert.That(m_fixture.Manager.FindPredefinedNode(zoneId), Is.Null);
         }

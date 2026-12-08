@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.Server;
@@ -175,8 +176,44 @@ namespace MemoryBuffer
         /// <summary>
         /// Handles the read operation for an invidual tag.
         /// </summary>
-        public ServiceResult ReadTagValue(
-            ISystemContext context,
+        public ValueTask<ValueReadResult> ReadTagValueAsync(
+            NodeCallbackContext context,
+            BaseVariableState node,
+            ValueReadRequest request)
+        {
+            Variant value = default;
+            StatusCode statusCode = StatusCodes.Good;
+            DateTimeUtc timestamp = DateTimeUtc.MinValue;
+            ServiceResult result = ReadTagValue(
+                node,
+                request.IndexRange,
+                request.DataEncoding,
+                ref value,
+                ref statusCode,
+                ref timestamp);
+            return new ValueTask<ValueReadResult>(ServiceResult.IsBad(result)
+                ? ValueReadResult.FromError(result)
+                : new ValueReadResult(value, statusCode, timestamp));
+        }
+
+        /// <summary>
+        /// Handles a write operation for an individual tag.
+        /// </summary>
+        public ValueTask<AttributeWriteResult> WriteTagValueAsync(
+            NodeCallbackContext context,
+            BaseVariableState node,
+            ValueWriteRequest request)
+        {
+            Variant value = request.Value;
+            return new ValueTask<AttributeWriteResult>(WriteTagValue(
+                node,
+                request.IndexRange,
+                request.StatusCode,
+                request.SourceTimestamp,
+                ref value));
+        }
+
+        private ServiceResult ReadTagValue(
             NodeState node,
             NumericRange indexRange,
             QualifiedName dataEncoding,
@@ -226,14 +263,12 @@ namespace MemoryBuffer
         /// Handles a write operation for an individual tag.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        public ServiceResult WriteTagValue(
-            ISystemContext context,
+        private ServiceResult WriteTagValue(
             NodeState node,
             NumericRange indexRange,
-            QualifiedName dataEncoding,
-            ref Variant value,
-            ref StatusCode statusCode,
-            ref DateTimeUtc timestamp)
+            StatusCode statusCode,
+            DateTimeUtc timestamp,
+            ref Variant value)
         {
             if (node is not MemoryTagState tag)
             {
@@ -243,11 +278,6 @@ namespace MemoryBuffer
             if (!indexRange.IsNull)
             {
                 return StatusCodes.BadIndexRangeInvalid;
-            }
-
-            if (!dataEncoding.IsNull)
-            {
-                return StatusCodes.BadDataEncodingUnsupported;
             }
 
             if (statusCode != StatusCodes.Good)

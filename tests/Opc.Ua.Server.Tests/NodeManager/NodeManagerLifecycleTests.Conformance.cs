@@ -130,18 +130,22 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 ArrayOf<QualifiedName> ReadUnits()
                 {
-                    Variant value = publishedUnits.Value;
-                    Assert.That(publishedUnits.OnSimpleReadValue, Is.Not.Null);
-                    publishedUnits.OnSimpleReadValue!(readContext, publishedUnits, ref value);
+                    Variant value = Variant.Null;
+                    DateTimeUtc timestamp = default;
+                    Assert.That(publishedUnits.ValueSource, Is.InstanceOf<CallbackValueSource>());
+                    ServiceResult read = publishedUnits.ReadAttribute(readContext, Attributes.Value, ref value, ref timestamp);
+                    Assert.That(ServiceResult.IsGood(read), Is.True);
                     Assert.That(value.TryGetValue(out ArrayOf<QualifiedName> units), Is.True);
                     return units;
                 }
 
                 ArrayOf<string> ReadProfiles()
                 {
-                    Variant value = publishedProfiles.Value;
-                    Assert.That(publishedProfiles.OnSimpleReadValue, Is.Not.Null);
-                    publishedProfiles.OnSimpleReadValue!(readContext, publishedProfiles, ref value);
+                    Variant value = Variant.Null;
+                    DateTimeUtc timestamp = default;
+                    Assert.That(publishedProfiles.ValueSource, Is.InstanceOf<CallbackValueSource>());
+                    ServiceResult read = publishedProfiles.ReadAttribute(readContext, Attributes.Value, ref value, ref timestamp);
+                    Assert.That(ServiceResult.IsGood(read), Is.True);
                     Assert.That(value.TryGetValue(out ArrayOf<string> profiles), Is.True);
                     return profiles;
                 }

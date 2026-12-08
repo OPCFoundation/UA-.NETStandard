@@ -368,54 +368,34 @@ namespace Opc.Ua.Server.Fluent
             return new AdHocInstanceNodeBuilder<TOther>(Builder, typed);
         }
 
-        public INodeBuilder OnRead(NodeValueEventHandler handler)
+        /// <inheritdoc/>
+        public INodeBuilder OnRead(ValueReadCallback handler)
         {
-            return SetVariable(v => v.OnReadValue = handler);
+            return Wire(node => FluentValueSlots.AddCallback(node, handler ?? throw new ArgumentNullException(nameof(handler)), null));
         }
 
-        public INodeBuilder OnRead(NodeValueSimpleEventHandler handler)
+        /// <inheritdoc/>
+        public INodeBuilder OnWrite(ValueWriteCallback handler)
         {
-            return SetVariable(v => v.OnSimpleReadValue = handler);
+            return Wire(node => FluentValueSlots.AddCallback(node, null, handler ?? throw new ArgumentNullException(nameof(handler))));
         }
 
-        public INodeBuilder OnWrite(NodeValueEventHandler handler)
+        /// <inheritdoc/>
+        public INodeBuilder WithValueSource(VariableValueSource source)
         {
-            return SetVariable(v => v.OnWriteValue = handler);
+            return Wire(node => FluentValueSlots.SetSource(node, source));
         }
 
-        public INodeBuilder OnWrite(NodeValueSimpleEventHandler handler)
+        /// <inheritdoc/>
+        public INodeBuilder OnCall(MethodCallHandler handler)
         {
-            return SetVariable(v => v.OnSimpleWriteValue = handler);
+            return Wire(node => FluentValueSlots.SetCall(node, handler));
         }
 
-        public INodeBuilder OnRead(NodeValueEventHandlerAsync handler)
+        /// <inheritdoc/>
+        public INodeBuilder UseMiddleware(AttributeMiddleware middleware)
         {
-            return SetVariable(v => v.OnReadValueAsync = handler);
-        }
-
-        public INodeBuilder OnRead(NodeValueSimpleEventHandlerAsync handler)
-        {
-            return SetVariable(v => v.OnSimpleReadValueAsync = handler);
-        }
-
-        public INodeBuilder OnWrite(NodeValueWriteEventHandlerAsync handler)
-        {
-            return SetVariable(v => v.OnWriteValueAsync = handler);
-        }
-
-        public INodeBuilder OnWrite(NodeValueSimpleWriteEventHandlerAsync handler)
-        {
-            return SetVariable(v => v.OnSimpleWriteValueAsync = handler);
-        }
-
-        public INodeBuilder OnCall(GenericMethodCalledEventHandler2 handler)
-        {
-            return SetMethod(m => m.OnCallMethod2 = handler);
-        }
-
-        public INodeBuilder OnCall(GenericMethodCalledEventHandler2Async handler)
-        {
-            return SetMethod(m => m.OnCallMethod2Async = handler);
+            return Wire(node => node.UseMiddleware(middleware));
         }
 
         /// <inheritdoc/>
@@ -542,41 +522,12 @@ namespace Opc.Ua.Server.Fluent
         }
 
         /// <summary>
-        /// Wires a variable callback after checking that graph authoring is open and the node is a variable.
+        /// Wires a value source, call handler or middleware after checking that graph authoring is open.
         /// </summary>
-        private AdHocInstanceNodeBuilder<TState> SetVariable(Action<BaseVariableState> wire)
+        private AdHocInstanceNodeBuilder<TState> Wire(Action<NodeState> wire)
         {
             FluentNodeRegistration.EnsureGraphAuthoringOpen(Builder);
-            if (Node is not BaseVariableState v)
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadInvalidArgument,
-                    "Cannot wire variable callback on '{0}' (not a BaseVariableState).",
-                    Node.BrowseName);
-            }
-            wire(v);
-            return this;
-        }
-
-        /// <summary>
-        /// Wires a method callback after checking that graph authoring is open and the node is a method.
-        /// </summary>
-        /// <param name="wire">The ordinary method-handler assignment.</param>
-        /// <exception cref="ServiceResultException">
-        /// The node is not a method, the graph is sealed, or a complete-result handler is installed.
-        /// </exception>
-        private AdHocInstanceNodeBuilder<TState> SetMethod(Action<MethodState> wire)
-        {
-            FluentNodeRegistration.EnsureGraphAuthoringOpen(Builder);
-            if (Node is not MethodState m)
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadInvalidArgument,
-                    "Cannot wire method callback on '{0}' (not a MethodState).",
-                    Node.BrowseName);
-            }
-            m.ThrowIfCompleteHandlerRegistered();
-            wire(m);
+            wire(Node);
             return this;
         }
     }

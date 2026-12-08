@@ -226,7 +226,7 @@ namespace Opc.Ua.Machinery.Tests
                 "The handle GenerateFileForRead returns is already open.");
 
             var openOutputs = new List<Variant>();
-            ServiceResult openStatus = file.Open!.Call(
+            ServiceResult openStatus = await file.Open!.CallAsync(
                 m_fixture.SessionContext,
                 file.NodeId,
                 new Variant[] { Variant.From((byte)1) }.ToArrayOf(),
@@ -237,16 +237,16 @@ namespace Opc.Ua.Machinery.Tests
             Assert.That(openHandle, Is.EqualTo(handle));
 
             Assert.That(
-                file.Open.Call(
+                (await file.Open.CallAsync(
                     m_fixture.SessionContext,
                     file.NodeId,
                     new Variant[] { Variant.From((byte)2) }.ToArrayOf(),
                     new List<ServiceResult>(),
-                    new List<Variant>()).StatusCode,
+                    new List<Variant>())).StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadNotSupported));
 
             Assert.That(
-                file.Write!.Call(
+                (await file.Write!.CallAsync(
                     m_fixture.SessionContext,
                     file.NodeId,
                     new Variant[]
@@ -255,13 +255,13 @@ namespace Opc.Ua.Machinery.Tests
                         Variant.From(new ByteString(new byte[] { 1 }))
                     }.ToArrayOf(),
                     new List<ServiceResult>(),
-                    new List<Variant>()).StatusCode,
+                    new List<Variant>())).StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadNotWritable));
 
             var positionOutputs = new List<Variant>();
             Assert.That(
                 ServiceResult.IsGood(
-                    file.GetPosition!.Call(
+                    await file.GetPosition!.CallAsync(
                         m_fixture.SessionContext,
                         file.NodeId,
                         new Variant[] { Variant.From(handle) }.ToArrayOf(),
@@ -270,29 +270,29 @@ namespace Opc.Ua.Machinery.Tests
                 Is.True);
 
             Assert.That(
-                file.SetPosition!.Call(
+                (await file.SetPosition!.CallAsync(
                     m_fixture.SessionContext,
                     file.NodeId,
                     new Variant[] { Variant.From(handle), Variant.From(3ul) }.ToArrayOf(),
                     new List<ServiceResult>(),
-                    new List<Variant>()).StatusCode,
+                    new List<Variant>())).StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.Good));
             Assert.That(
-                file.SetPosition.Call(
+                (await file.SetPosition.CallAsync(
                     m_fixture.SessionContext,
                     file.NodeId,
                     new Variant[] { Variant.From(handle), Variant.From(9999ul) }.ToArrayOf(),
                     new List<ServiceResult>(),
-                    new List<Variant>()).StatusCode,
+                    new List<Variant>())).StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadInvalidArgument));
 
             Assert.That(
-                file.Read!.Call(
+                (await file.Read!.CallAsync(
                     m_fixture.SessionContext,
                     file.NodeId,
                     new Variant[] { Variant.From(handle), Variant.From(-1) }.ToArrayOf(),
                     new List<ServiceResult>(),
-                    new List<Variant>()).StatusCode,
+                    new List<Variant>())).StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadInvalidArgument));
 
             Assert.That(
@@ -765,12 +765,12 @@ namespace Opc.Ua.Machinery.Tests
             var file = (FileState)m_fixture.Manager.FindPredefinedNode(fileNodeId)!;
 
             Assert.That(
-                file.Read!.Call(
+                (await file.Read!.CallAsync(
                     m_fixture.SessionContext,
                     file.NodeId,
                     new Variant[] { Variant.From(999u), Variant.From(4) }.ToArrayOf(),
                     new List<ServiceResult>(),
-                    new List<Variant>()).StatusCode,
+                    new List<Variant>())).StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadInvalidArgument));
             Assert.That(
                 (await file.Close!.CallAsync(

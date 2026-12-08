@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua.Di.Server.SoftwareUpdate;
 using Opc.Ua.Server;
@@ -108,41 +109,36 @@ namespace Opc.Ua.Di.Server.Builders
             }
         }
 
-        private ServiceResult OnGenerateFileForWrite(
-            ISystemContext context,
-            MethodState method,
+        private ValueTask<GenerateFileForWriteMethodStateResult> OnGenerateFileForWrite(
+            NodeCallbackContext callContext,
+            GenerateFileForWriteMethodState method,
             NodeId objectId,
-            Variant generateOptions,
-            ref NodeId fileNodeId,
-            ref uint fileHandle)
+            Variant generateOptions)
         {
             _ = method;
             _ = objectId;
+            ISystemContext context = callContext.SystemContext;
 
             if (IsRemoteSessionless(context))
             {
-                fileNodeId = NodeId.Null;
-                fileHandle = 0;
-                return StatusCodes.BadSessionIdInvalid;
+                return new ValueTask<GenerateFileForWriteMethodStateResult>(StatusCodes.BadSessionIdInvalid);
             }
             NodeId? sessionId = SessionIdOf(context);
             UploadSlot slot;
+            uint fileHandle;
+            NodeId fileNodeId;
 
             lock (m_gate)
             {
                 if (m_disposed)
                 {
-                    fileNodeId = NodeId.Null;
-                    fileHandle = 0;
-                    return StatusCodes.BadInvalidState;
+                    return new ValueTask<GenerateFileForWriteMethodStateResult>(StatusCodes.BadInvalidState);
                 }
                 if (m_slots.Count >= MaxConcurrentHandles)
                 {
-                    fileNodeId = NodeId.Null;
-                    fileHandle = 0;
-                    return ServiceResult.Create(
+                    return new ValueTask<GenerateFileForWriteMethodStateResult>(ServiceResult.Create(
                         StatusCodes.BadTooManyOperations,
-                        "Concurrent upload handle limit reached.");
+                        "Concurrent upload handle limit reached."));
                 }
 
                 fileHandle = ++m_nextHandle;
@@ -168,30 +164,29 @@ namespace Opc.Ua.Di.Server.Builders
                 {
                     m_logger.FailedToCreateTransientFileState(ex, fileHandle);
                     slot.Dispose();
-                    fileNodeId = NodeId.Null;
-                    fileHandle = 0;
-                    return ServiceResult.Create(
+                    return new ValueTask<GenerateFileForWriteMethodStateResult>(ServiceResult.Create(
                         ex,
                         StatusCodes.BadInternalError,
-                        "Failed to create transient upload FileState.");
+                        "Failed to create transient upload FileState."));
                 }
 
                 m_slots[fileHandle] = slot;
                 fileNodeId = slot.FileNodeId;
             }
 
-            return ServiceResult.Good;
+            return new ValueTask<GenerateFileForWriteMethodStateResult>(
+                new GenerateFileForWriteMethodStateResult { FileNodeId = fileNodeId, FileHandle = fileHandle });
         }
 
-        private ServiceResult OnCloseAndCommit(
-            ISystemContext context,
-            MethodState method,
+        private async ValueTask<CloseAndCommitMethodStateResult> OnCloseAndCommit(
+            NodeCallbackContext callContext,
+            CloseAndCommitMethodState method,
             NodeId objectId,
-            uint fileHandle,
-            ref NodeId completionStateMachine)
+            uint fileHandle)
         {
             _ = method;
             _ = objectId;
+            ISystemContext context = callContext.SystemContext;
 
             UploadSlot slot;
             byte[] payload;
@@ -200,12 +195,10 @@ namespace Opc.Ua.Di.Server.Builders
             {
                 if (m_disposed)
                 {
-                    completionStateMachine = NodeId.Null;
                     return StatusCodes.BadInvalidState;
                 }
                 if (!TryGetOwnedSlotLocked(context, fileHandle, null, out slot, out ServiceResult err))
                 {
-                    completionStateMachine = NodeId.Null;
                     return err;
                 }
                 payload = slot.SnapshotPayload();
@@ -216,17 +209,14 @@ namespace Opc.Ua.Di.Server.Builders
             {
                 SoftwarePackage metadata = BuildPackageMetadata(slot, payload);
                 using var payloadStream = new MemoryStream(payload, writable: false);
-                _ = m_packageStore.AddAsync(metadata, payloadStream, CancellationToken.None)
-                    .AsTask()
-                    .GetAwaiter()
-                    .GetResult();
+                _ = await m_packageStore.AddAsync(metadata, payloadStream, CancellationToken.None)
+                    .ConfigureAwait(false);
                 m_logger.CommittedUploadHandle(fileHandle, payload.Length, metadata.Id);
             }
             catch (Exception ex)
             {
                 m_logger.FailedToCommitUploadHandle(ex, fileHandle);
                 slot.Dispose();
-                completionStateMachine = NodeId.Null;
                 return ServiceResult.Create(
                     ex,
                     StatusCodes.BadUserAccessDenied,
@@ -238,28 +228,27 @@ namespace Opc.Ua.Di.Server.Builders
                 slot.Dispose();
             }
 
-            completionStateMachine = NodeId.Null;
-            return ServiceResult.Good;
+            return new CloseAndCommitMethodStateResult { CompletionStateMachine = NodeId.Null };
         }
 
-        private ServiceResult OpenSlot(
-            ISystemContext context,
-            MethodState method,
+        private ValueTask<OpenMethodStateResult> OpenSlot(
+            NodeCallbackContext callContext,
+            OpenMethodState method,
             NodeId objectId,
-            byte mode,
-            ref uint fileHandle)
+            byte mode)
         {
-            _ = method;
-            _ = objectId;
+            return new ValueTask<OpenMethodStateResult>(Open(callContext.SystemContext, method, mode));
+        }
+
+        private OpenMethodStateResult Open(ISystemContext context, MethodState method, byte mode)
+        {
 
             if (IsRemoteSessionless(context))
             {
-                fileHandle = 0;
                 return StatusCodes.BadSessionIdInvalid;
             }
             if (mode != OpenModeWriteEraseExisting)
             {
-                fileHandle = 0;
                 return ServiceResult.Create(
                     StatusCodes.BadNotSupported,
                     "Transient upload files only support Write|EraseExisting (mode 6).");
@@ -269,31 +258,37 @@ namespace Opc.Ua.Di.Server.Builders
                 UploadSlot? slot = FindSlotByFileObject(method.Parent);
                 if (slot is null)
                 {
-                    fileHandle = 0;
                     return StatusCodes.BadNotFound;
                 }
                 NodeId? sessionId = SessionIdOf(context);
                 if (slot.OwnerSessionId != sessionId)
                 {
-                    fileHandle = 0;
                     return ServiceResult.Create(
                         StatusCodes.BadUserAccessDenied,
                         "File handle is owned by another session.");
                 }
                 if (slot.IsOpen)
                 {
-                    fileHandle = 0;
                     return ServiceResult.Create(
                         StatusCodes.BadInvalidState,
                         "Transient upload file is already open.");
                 }
                 slot.OpenForWrite();
-                fileHandle = slot.Handle;
+                return new OpenMethodStateResult { FileHandle = slot.Handle };
             }
-            return ServiceResult.Good;
         }
 
-        private ServiceResult WriteSlot(
+        private ValueTask<WriteMethodStateResult> WriteSlot(
+            NodeCallbackContext callContext,
+            WriteMethodState method,
+            NodeId objectId,
+            uint fileHandle,
+            ByteString data)
+        {
+            return new ValueTask<WriteMethodStateResult>(Write(callContext.SystemContext, method, objectId, fileHandle, data));
+        }
+
+        private ServiceResult Write(
             ISystemContext context,
             MethodState method,
             NodeId objectId,
@@ -330,17 +325,25 @@ namespace Opc.Ua.Di.Server.Builders
             return ServiceResult.Good;
         }
 
-        private ServiceResult ReadSlot(
+        private ValueTask<ReadMethodStateResult> ReadSlot(
+            NodeCallbackContext callContext,
+            ReadMethodState method,
+            NodeId objectId,
+            uint fileHandle,
+            int length)
+        {
+            return new ValueTask<ReadMethodStateResult>(Read(callContext.SystemContext, method, objectId, fileHandle, length));
+        }
+
+        private ServiceResult Read(
             ISystemContext context,
             MethodState method,
             NodeId objectId,
             uint fileHandle,
-            int length,
-            ref ByteString data)
+            int length)
         {
             _ = objectId;
             _ = length;
-            data = default;
             lock (m_gate)
             {
                 if (!TryGetOwnedSlotLocked(context, fileHandle, method.Parent, out _, out ServiceResult error))
@@ -353,7 +356,16 @@ namespace Opc.Ua.Di.Server.Builders
                 "Transient upload files are write-only.");
         }
 
-        private ServiceResult CloseSlot(
+        private ValueTask<CloseMethodStateResult> CloseSlot(
+            NodeCallbackContext callContext,
+            CloseMethodState method,
+            NodeId objectId,
+            uint fileHandle)
+        {
+            return new ValueTask<CloseMethodStateResult>(Close(callContext.SystemContext, method, objectId, fileHandle));
+        }
+
+        private ServiceResult Close(
             ISystemContext context,
             MethodState method,
             NodeId objectId,
@@ -379,29 +391,37 @@ namespace Opc.Ua.Di.Server.Builders
             return ServiceResult.Good;
         }
 
-        private ServiceResult GetPositionSlot(
-            ISystemContext context,
-            MethodState method,
+        private ValueTask<GetPositionMethodStateResult> GetPositionSlot(
+            NodeCallbackContext callContext,
+            GetPositionMethodState method,
             NodeId objectId,
-            uint fileHandle,
-            ref ulong position)
+            uint fileHandle)
         {
-            _ = method;
             _ = objectId;
             lock (m_gate)
             {
                 if (!TryGetOwnedSlotLocked(
-                    context, fileHandle, method.Parent, out UploadSlot slot, out ServiceResult err))
+                    callContext.SystemContext, fileHandle, method.Parent, out UploadSlot slot, out ServiceResult err))
                 {
-                    position = 0;
-                    return err;
+                    return new ValueTask<GetPositionMethodStateResult>(err);
                 }
-                position = (ulong)slot.BufferedBytes;
+                return new ValueTask<GetPositionMethodStateResult>(
+                    new GetPositionMethodStateResult { Position = (ulong)slot.BufferedBytes });
             }
-            return ServiceResult.Good;
         }
 
-        private ServiceResult SetPositionSlot(
+        private ValueTask<SetPositionMethodStateResult> SetPositionSlot(
+            NodeCallbackContext callContext,
+            SetPositionMethodState method,
+            NodeId objectId,
+            uint fileHandle,
+            ulong position)
+        {
+            return new ValueTask<SetPositionMethodStateResult>(
+                SetPosition(callContext.SystemContext, method, objectId, fileHandle, position));
+        }
+
+        private ServiceResult SetPosition(
             ISystemContext context,
             MethodState method,
             NodeId objectId,

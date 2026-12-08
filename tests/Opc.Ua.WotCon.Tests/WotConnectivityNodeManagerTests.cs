@@ -396,12 +396,13 @@ namespace Opc.Ua.WotCon.Tests
             // Push a provider-side value the simulated provider remembers.
             ((SimulatedWotAssetProvider)entry.Provider!).SetValue("Voltage", new Variant(12.3));
 
-            Assert.That(variable.OnSimpleReadValueAsync, Is.Not.Null);
-            Assert.That(variable.OnSimpleReadValue, Is.Null,
-                "Async hooks should replace the sync OnSimpleReadValue.");
+            Assert.That(
+                variable.ValueSource,
+                Is.InstanceOf<CallbackValueSource>().With.Property(nameof(CallbackValueSource.Read)).Not.Null,
+                "Reads must go through the provider callback.");
 
-            AttributeSimpleReadResult result = await variable.OnSimpleReadValueAsync!(
-                harness.Manager.SystemContext, variable, CancellationToken.None).ConfigureAwait(false);
+            ValueReadResult result = await variable.ReadThroughSourceAsync(
+                harness.Manager.SystemContext, CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.Result), Is.True);
             Assert.That(result.Value.AsBoxedObject(), Is.EqualTo(12.3));
@@ -431,13 +432,13 @@ namespace Opc.Ua.WotCon.Tests
                 persistOnSuccess: false,
                 CancellationToken.None).ConfigureAwait(false);
             (BaseDataVariableState variable, _) = entry.Properties.Values.First();
-            Assert.That(variable.OnSimpleWriteValueAsync, Is.Not.Null,
-                "OnSimpleWriteValueAsync must be wired for non-read-only properties.");
-            Assert.That(variable.OnSimpleWriteValue, Is.Null,
-                "Async hooks should replace the sync OnSimpleWriteValue.");
+            Assert.That(
+                variable.ValueSource,
+                Is.InstanceOf<CallbackValueSource>().With.Property(nameof(CallbackValueSource.Write)).Not.Null,
+                "A write callback must be wired for non-read-only properties.");
 
-            AttributeWriteResult result = await variable.OnSimpleWriteValueAsync!(
-                harness.Manager.SystemContext, variable, new Variant(42.5), CancellationToken.None).ConfigureAwait(false);
+            AttributeWriteResult result = await variable.WriteThroughSourceAsync(
+                harness.Manager.SystemContext, new Variant(42.5), CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.Result), Is.True);
             var simulated = (SimulatedWotAssetProvider)entry.Provider!;
@@ -469,8 +470,8 @@ namespace Opc.Ua.WotCon.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             (BaseDataVariableState variable, _) = entry.Properties.Values.First();
-            Assert.That(variable.OnSimpleWriteValueAsync, Is.Null);
-            Assert.That(variable.OnSimpleWriteValue, Is.Null);
+            ValueWriteCallback? write = (variable.ValueSource as CallbackValueSource)?.Write;
+            Assert.That(write, Is.Null, "A read-only property must not wire a write callback.");
             Assert.That(variable.AccessLevel, Is.EqualTo(AccessLevels.CurrentRead));
         }
 
@@ -500,11 +501,12 @@ namespace Opc.Ua.WotCon.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             (BaseDataVariableState variable, _) = entry.Properties.Values.First();
-            Assert.That(variable.OnSimpleReadValueAsync, Is.Not.Null);
-            Assert.That(variable.OnSimpleReadValue, Is.Null);
-            AttributeSimpleReadResult result = await variable.OnSimpleReadValueAsync!(
-                harness.Manager.SystemContext, variable, CancellationToken.None).ConfigureAwait(false);
-            Assert.That(result.Result.StatusCode.Code,
+            Assert.That(
+                variable.ValueSource,
+                Is.InstanceOf<CallbackValueSource>().With.Property(nameof(CallbackValueSource.Read)).Not.Null);
+            ValueReadResult result = await variable.ReadThroughSourceAsync(
+                harness.Manager.SystemContext, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(result.Result!.StatusCode.Code,
                 Is.EqualTo(StatusCodes.BadConfigurationError));
             Assert.That(result.Value.IsNull, Is.True);
         }
@@ -559,8 +561,8 @@ namespace Opc.Ua.WotCon.Tests
             Assert.That(tag.OutputArguments, Has.Count.EqualTo(1));
             Assert.That(method.InputArguments, Is.Not.Null);
             Assert.That(method.OutputArguments, Is.Not.Null);
-            Assert.That(method.OnCallMethod2Async, Is.Not.Null,
-                "OnCallMethod2Async must be wired so the action routes through the provider.");
+            Assert.That(method.OnCall, Is.Not.Null,
+                "OnCall must be wired so the action routes through the provider.");
         }
 
         [Test]
@@ -606,13 +608,11 @@ namespace Opc.Ua.WotCon.Tests
             Assert.That(tag.ActsOn, Is.EqualTo("Overheating"));
 
             var outputs = new List<Variant>();
-            ServiceResult result = await method.OnCallMethod2Async!(
+            ServiceResult result = await method.InvokeOnCallAsync(
                 harness.Manager.SystemContext,
-                method,
                 entry.Asset.NodeId,
                 [new Variant("event-1")],
-                outputs,
-                CancellationToken.None).ConfigureAwait(false);
+                outputs).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             var provider = (SimulatedWotAssetProvider)entry.Provider!;

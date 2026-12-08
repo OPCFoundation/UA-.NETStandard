@@ -3,6 +3,7 @@
 
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using Moq;
 using Opc.Ua.Client;
 using Opc.Ua.Tests;
@@ -52,12 +53,12 @@ namespace Opc.Ua.Di.Tests
                     It.IsAny<RequestHeader?>(),
                     It.IsAny<ArrayOf<CallMethodRequest>>(),
                     It.IsAny<CancellationToken>()))
-                .ReturnsAsync((RequestHeader? _, ArrayOf<CallMethodRequest> calls, CancellationToken _) =>
+                .Returns(async (RequestHeader? _, ArrayOf<CallMethodRequest> calls, CancellationToken ct) =>
                 {
                     var results = new CallMethodResult[calls.Count];
                     for (int i = 0; i < calls.Count; i++)
                     {
-                        results[i] = InvokeCall(fixture, calls[i]);
+                        results[i] = await InvokeCallAsync(fixture, calls[i], ct).ConfigureAwait(false);
                     }
                     return new CallResponse
                     {
@@ -111,8 +112,8 @@ namespace Opc.Ua.Di.Tests
             };
         }
 
-        private static CallMethodResult InvokeCall(
-            DiServerFixture fixture, CallMethodRequest call)
+        private static async Task<CallMethodResult> InvokeCallAsync(
+            DiServerFixture fixture, CallMethodRequest call, CancellationToken ct)
         {
             MethodState? method = fixture.Manager.FindPredefinedNode<MethodState>(
                 call.MethodId);
@@ -129,12 +130,13 @@ namespace Opc.Ua.Di.Tests
 
             var outputs = new List<Variant>();
             var argErrors = new List<ServiceResult>();
-            ServiceResult status = method.Call(
+            ServiceResult status = await method.CallAsync(
                 fixture.Manager.SystemContext,
                 call.ObjectId,
                 call.InputArguments,
                 argErrors,
-                outputs);
+                outputs,
+                ct).ConfigureAwait(false);
             var inputResults = new StatusCode[argErrors.Count];
             for (int i = 0; i < argErrors.Count; i++)
             {

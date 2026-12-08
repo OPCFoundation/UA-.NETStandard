@@ -555,8 +555,8 @@ namespace Opc.Ua.AutoID.Tests
             AutoIdReader reader = await m_fixture!.Runtime.CreateReaderAsync(m_fixture.Name(Unique("Dock")), provider)
                 .ConfigureAwait(false);
             var device = (RfidReaderDeviceState)reader.Device;
-            await device.ScanStart!.OnCallAsync!(
-                m_fixture.Context, device.ScanStart, device.NodeId, AutoIdTestData.Settings(), CancellationToken.None)
+            await device.ScanStart!.OnCall!(
+                new NodeCallbackContext(m_fixture.Context, CancellationToken.None), device.ScanStart, device.NodeId, AutoIdTestData.Settings())
                 .ConfigureAwait(false);
             Assert.That(reader.IsAsyncScanActive, Is.True);
 
@@ -588,9 +588,8 @@ namespace Opc.Ua.AutoID.Tests
             AutoIdReader reader = await own.Runtime.CreateReaderAsync(own.Name("Dock"), provider)
                 .ConfigureAwait(false);
             var device = (RfidReaderDeviceState)reader.Device;
-            Task<ScanRfidReaderDeviceTypeMethodStateResult> call = device.Scan!.OnCallAsync!(
-                own.Context, device.Scan, device.NodeId, AutoIdTestData.Settings(duration: 1000),
-                CancellationToken.None).AsTask();
+            Task<ScanRfidReaderDeviceTypeMethodStateResult> call = device.Scan!.OnCall!(
+                new NodeCallbackContext(own.Context, CancellationToken.None), device.Scan, device.NodeId, AutoIdTestData.Settings(duration: 1000)).AsTask();
             await started.Task.ConfigureAwait(false);
 
             await own.Runtime.DisposeAsync().ConfigureAwait(false);

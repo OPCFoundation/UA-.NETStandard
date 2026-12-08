@@ -152,18 +152,6 @@ namespace Opc.Ua.Scales.Server.Runtime
                         ReferenceEquals(checkweigher.NominalWeight, node)
                         ? executor : gate.NodeWriteExecutor,
                     asynchronousChangeMaskNotifications);
-                if (node is BaseVariableState variable &&
-                    (variable.AccessLevel & AccessLevels.CurrentWrite) != 0 &&
-                    variable.OnWriteValueAsync == null &&
-                    variable.OnSimpleWriteValueAsync == null &&
-                    variable.OnWriteValue == null &&
-                    variable.OnSimpleWriteValue == null)
-                {
-                    if (IsOrdinaryCacheVariable(variable) || IsNativeEnumerationVariable(variable))
-                    {
-                        variable.SetWriteValueAsyncPolicyWithSimpleOverride(WriteCachedValueAsync);
-                    }
-                }
             }
             if ((product != null || writeGate != null) &&
                 (node.OnStateChanged?.Target is not ScaleProductWriteGuard guard ||
@@ -186,86 +174,6 @@ namespace Opc.Ua.Scales.Server.Runtime
                 }
                 Bind(services, child, product, scaleRoot, writeGate, asynchronousChangeMaskNotifications);
             }
-        }
-
-        /// <summary>
-        /// Limits automatic cache policy to exact audited stock types, never their derived application types.
-        /// </summary>
-        private static bool IsOrdinaryCacheVariable(BaseVariableState variable)
-        {
-            Type type = variable.GetType();
-            if (type == typeof(BaseDataVariableState) ||
-                type == typeof(PropertyState) ||
-                type == typeof(DataItemState) ||
-                type == typeof(AnalogItemState) ||
-                type == typeof(AnalogUnitState) ||
-                type == typeof(AnalogUnitRangeState) ||
-                type == typeof(TwoStateDiscreteState) ||
-                type == typeof(TargetItemState) ||
-                type == typeof(MeasuredItemState) ||
-                type == typeof(WeightItemState))
-            {
-                return true;
-            }
-            if (!type.IsGenericType)
-            {
-                return false;
-            }
-            Type definition = type.GetGenericTypeDefinition();
-            return definition == typeof(BaseDataVariableState<>.Implementation<>) ||
-                definition == typeof(PropertyState<>.Implementation<>) ||
-                definition == typeof(DataItemState<>.Implementation<>) ||
-                definition == typeof(AnalogItemState<>.Implementation<>) ||
-                definition == typeof(AnalogUnitState<>.Implementation<>) ||
-                definition == typeof(AnalogUnitRangeState<>.Implementation<>) ||
-                definition == typeof(TargetItemState<>.Implementation<>) ||
-                definition == typeof(MeasuredItemState<>.Implementation<>);
-        }
-
-        /// <summary>
-        /// Selects only the stock semantic type whose sparse enum and dependent text writes are native.
-        /// </summary>
-        private static bool IsNativeEnumerationVariable(BaseVariableState variable)
-        {
-            Type type = variable.GetType();
-            return type == typeof(MultiStateValueDiscreteState) ||
-                (type.IsGenericType &&
-                    type.GetGenericTypeDefinition() == typeof(MultiStateValueDiscreteState<>.Implementation<>));
-        }
-
-        /// <summary>
-        /// Accepts the Scales cache-writing policy for audited stock variable types.
-        /// </summary>
-        /// <remarks>
-        /// The native async core validates the request and applies copy policy, indexed writes and cache
-        /// publication. It selects a later simple-write handler instead of this policy.
-        /// Variables with SelectionList and MultiStateDiscrete overrides and all unknown types are excluded by
-        /// the exact type list.
-        /// </remarks>
-        /// <param name="context">The context used for the write.</param>
-        /// <param name="node">The variable receiving the write.</param>
-        /// <param name="indexRange">The elements to replace, or a null range for the whole value.</param>
-        /// <param name="value">The value being written.</param>
-        /// <param name="cancellationToken">The token passed to the async write.</param>
-        private static ValueTask<AttributeWriteResult> WriteCachedValueAsync(
-            ISystemContext context,
-            NodeState node,
-            NumericRange indexRange,
-            Variant value,
-            CancellationToken cancellationToken)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            _ = context;
-            _ = indexRange;
-            _ = value;
-            var variable = (BaseVariableState)node;
-            ServiceResult result = variable.OnWriteValue != null || variable.OnSimpleWriteValue != null
-                ? new ServiceResult(StatusCodes.BadNotSupported)
-                : ServiceResult.Good;
-            return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(result)
-            {
-                UseOrdinaryCacheWrite = true
-            });
         }
 
         /// <summary>

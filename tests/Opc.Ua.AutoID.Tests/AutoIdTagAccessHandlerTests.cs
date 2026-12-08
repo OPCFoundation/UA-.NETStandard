@@ -129,21 +129,24 @@ namespace Opc.Ua.AutoID.Tests
             ScanData id = AutoIdTestData.Epc(AutoIdTestData.Bytes(1, 2));
             ISystemContext context = m_fixture!.Context;
 
-            WriteTagMethodStateResult write = await device.WriteTag!.OnCallAsync!(
-                context, device.WriteTag, device.NodeId, id, "EPC", 3, 0, AutoIdTestData.Bytes(7), default,
-                CancellationToken.None).ConfigureAwait(false);
-            WriteTagIDMethodStateResult writeId = await device.WriteTagID!.OnCallAsync!(
-                context, device.WriteTagID, device.NodeId, id, "EPC", AutoIdTestData.Bytes(1, 2, 3, 4), 0, false,
-                default, CancellationToken.None).ConfigureAwait(false);
-            KillTagMethodStateResult kill = await device.KillTag!.OnCallAsync!(
-                context, device.KillTag, device.NodeId, id, "EPC", AutoIdTestData.Bytes(1, 1, 1, 1),
-                CancellationToken.None).ConfigureAwait(false);
-            LockTagMethodStateResult locked = await device.LockTag!.OnCallAsync!(
-                context, device.LockTag, device.NodeId, id, "EPC", default, RfidLockRegionEnumeration.User,
-                RfidLockOperationEnumeration.Lock, 0, 0, CancellationToken.None).ConfigureAwait(false);
-            SetTagPasswordMethodStateResult password = await device.SetTagPassword!.OnCallAsync!(
-                context, device.SetTagPassword, device.NodeId, id, "EPC", RfidPasswordTypeEnumeration.Access,
-                default, AutoIdTestData.Bytes(1, 1, 1, 1), CancellationToken.None).ConfigureAwait(false);
+            WriteTagMethodStateResult write = await device.WriteTag!.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
+                device.WriteTag, device.NodeId, id, "EPC", 3, 0, AutoIdTestData.Bytes(7), default).ConfigureAwait(false);
+            WriteTagIDMethodStateResult writeId = await device.WriteTagID!.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
+                device.WriteTagID, device.NodeId, id, "EPC", AutoIdTestData.Bytes(1, 2, 3, 4), 0, false,
+                default).ConfigureAwait(false);
+            KillTagMethodStateResult kill = await device.KillTag!.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
+                device.KillTag, device.NodeId, id, "EPC", AutoIdTestData.Bytes(1, 1, 1, 1)).ConfigureAwait(false);
+            LockTagMethodStateResult locked = await device.LockTag!.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
+                device.LockTag, device.NodeId, id, "EPC", default, RfidLockRegionEnumeration.User,
+                RfidLockOperationEnumeration.Lock, 0, 0).ConfigureAwait(false);
+            SetTagPasswordMethodStateResult password = await device.SetTagPassword!.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
+                device.SetTagPassword, device.NodeId, id, "EPC", RfidPasswordTypeEnumeration.Access,
+                default, AutoIdTestData.Bytes(1, 1, 1, 1)).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -173,24 +176,28 @@ namespace Opc.Ua.AutoID.Tests
             ScanData empty = new() { SwitchField = ScanDataFields.ByteString };
             ScanData good = AutoIdTestData.Epc(AutoIdTestData.Bytes(1, 2));
 
-            ReadTagMethodStateResult noData = await device.ReadTag!.OnCallAsync!(
-                context, device.ReadTag, device.NodeId, empty, "EPC", 1, 0, 4, default, CancellationToken.None)
+            ReadTagMethodStateResult noData = await device.ReadTag!.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None), device.ReadTag, device.NodeId, empty, "EPC", 1, 0, 4, default)
                 .ConfigureAwait(false);
-            ReadTagMethodStateResult noType = await device.ReadTag.OnCallAsync!(
-                context, device.ReadTag, device.NodeId, good, string.Empty, 1, 0, 4, default, CancellationToken.None)
+            ReadTagMethodStateResult noType = await device.ReadTag.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
+                device.ReadTag, device.NodeId, good, string.Empty, 1, 0, 4, default)
                 .ConfigureAwait(false);
-            ReadTagMethodStateResult tooLong = await device.ReadTag.OnCallAsync!(
-                context, device.ReadTag, device.NodeId, good, "EPC", 1, 0, 65537, default, CancellationToken.None)
+            ReadTagMethodStateResult tooLong = await device.ReadTag.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None), device.ReadTag, device.NodeId, good, "EPC", 1, 0, 65537, default)
                 .ConfigureAwait(false);
-            LockTagMethodStateResult badRegion = await device.LockTag!.OnCallAsync!(
-                context, device.LockTag, device.NodeId, good, "EPC", default, (RfidLockRegionEnumeration)9,
-                RfidLockOperationEnumeration.Lock, 0, 0, CancellationToken.None).ConfigureAwait(false);
-            LockTagMethodStateResult badOperation = await device.LockTag.OnCallAsync!(
-                context, device.LockTag, device.NodeId, good, "EPC", default, RfidLockRegionEnumeration.User,
-                (RfidLockOperationEnumeration)9, 0, 0, CancellationToken.None).ConfigureAwait(false);
-            SetTagPasswordMethodStateResult badPassword = await device.SetTagPassword!.OnCallAsync!(
-                context, device.SetTagPassword, device.NodeId, good, "EPC", (RfidPasswordTypeEnumeration)9,
-                default, default, CancellationToken.None).ConfigureAwait(false);
+            LockTagMethodStateResult badRegion = await device.LockTag!.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
+                device.LockTag, device.NodeId, good, "EPC", default, (RfidLockRegionEnumeration)9,
+                RfidLockOperationEnumeration.Lock, 0, 0).ConfigureAwait(false);
+            LockTagMethodStateResult badOperation = await device.LockTag.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
+                device.LockTag, device.NodeId, good, "EPC", default, RfidLockRegionEnumeration.User,
+                (RfidLockOperationEnumeration)9, 0, 0).ConfigureAwait(false);
+            SetTagPasswordMethodStateResult badPassword = await device.SetTagPassword!.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
+                device.SetTagPassword, device.NodeId, good, "EPC", (RfidPasswordTypeEnumeration)9,
+                default, default).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -222,15 +229,15 @@ namespace Opc.Ua.AutoID.Tests
             var statuses = new System.Collections.Generic.List<StatusCode>();
             foreach (ScanData identifier in identifiers)
             {
-                ReadTagMethodStateResult result = await device.ReadTag!.OnCallAsync!(
-                    context, device.ReadTag, device.NodeId, identifier, "EPC", 1, 0, 4, default,
-                    CancellationToken.None).ConfigureAwait(false);
+                ReadTagMethodStateResult result = await device.ReadTag!.OnCall!(
+                    new NodeCallbackContext(context, CancellationToken.None),
+                    device.ReadTag, device.NodeId, identifier, "EPC", 1, 0, 4, default).ConfigureAwait(false);
                 statuses.Add(result.ServiceResult.StatusCode);
             }
-            ReadTagMethodStateResult custom = await device.ReadTag!.OnCallAsync!(
-                context, device.ReadTag, device.NodeId,
+            ReadTagMethodStateResult custom = await device.ReadTag!.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None), device.ReadTag, device.NodeId,
                 new ScanData { SwitchField = ScanDataFields.Custom, Custom = Variant.From(5) },
-                "CUSTOM:X", 1, 0, 4, default, CancellationToken.None).ConfigureAwait(false);
+                "CUSTOM:X", 1, 0, 4, default).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -273,18 +280,22 @@ namespace Opc.Ua.AutoID.Tests
             var device = (RfidReaderDeviceState)reader.Device;
             ISystemContext context = m_fixture.Context;
 
-            GetDeviceLocationMethodStateResult matching = await device.GetDeviceLocation!.OnCallAsync!(
-                context, device.GetDeviceLocation, device.NodeId, LocationTypeEnumeration.NMEA, CancellationToken.None)
+            GetDeviceLocationMethodStateResult matching = await device.GetDeviceLocation!.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
+                device.GetDeviceLocation, device.NodeId, LocationTypeEnumeration.NMEA)
                 .ConfigureAwait(false);
-            GetDeviceLocationMethodStateResult other = await device.GetDeviceLocation.OnCallAsync!(
-                context, device.GetDeviceLocation, device.NodeId, LocationTypeEnumeration.WGS84, CancellationToken.None)
+            GetDeviceLocationMethodStateResult other = await device.GetDeviceLocation.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
+                device.GetDeviceLocation, device.NodeId, LocationTypeEnumeration.WGS84)
                 .ConfigureAwait(false);
-            GetDeviceLocationMethodStateResult undefined = await device.GetDeviceLocation.OnCallAsync!(
-                context, device.GetDeviceLocation, device.NodeId, (LocationTypeEnumeration)99, CancellationToken.None)
+            GetDeviceLocationMethodStateResult undefined = await device.GetDeviceLocation.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
+                device.GetDeviceLocation, device.NodeId, (LocationTypeEnumeration)99)
                 .ConfigureAwait(false);
             reader.SetDeviceLocation(new Location { SwitchField = LocationFields.Name, Name = "Truck 7" });
-            GetDeviceLocationMethodStateResult moved = await device.GetDeviceLocation.OnCallAsync!(
-                context, device.GetDeviceLocation, device.NodeId, LocationTypeEnumeration.NAME, CancellationToken.None)
+            GetDeviceLocationMethodStateResult moved = await device.GetDeviceLocation.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
+                device.GetDeviceLocation, device.NodeId, LocationTypeEnumeration.NAME)
                 .ConfigureAwait(false);
 
             Assert.Multiple(() =>
@@ -328,24 +339,25 @@ namespace Opc.Ua.AutoID.Tests
             ISystemContext context = m_fixture.Context;
             ScanData id = new() { SwitchField = ScanDataFields.ByteString, ByteString = tag };
 
-            GetSupportedLocationTypesMethodStateResult types = await device.GetSupportedLocationTypes!.OnCallAsync!(
-                context, device.GetSupportedLocationTypes, device.NodeId, CancellationToken.None).ConfigureAwait(false);
-            GetLocationMethodStateResult found = await device.GetLocation!.OnCallAsync!(
-                context, device.GetLocation, device.NodeId, id, LocationTypeEnumeration.NAME, "UID",
-                CancellationToken.None).ConfigureAwait(false);
-            GetLocationMethodStateResult wrongType = await device.GetLocation.OnCallAsync!(
-                context, device.GetLocation, device.NodeId, id, LocationTypeEnumeration.WGS84, "UID",
-                CancellationToken.None).ConfigureAwait(false);
-            GetLocationMethodStateResult unsupported = await device.GetLocation.OnCallAsync!(
-                context, device.GetLocation, device.NodeId, id, LocationTypeEnumeration.LOCAL, "UID",
-                CancellationToken.None).ConfigureAwait(false);
-            GetLocationMethodStateResult noId = await device.GetLocation.OnCallAsync!(
-                context, device.GetLocation, device.NodeId, new ScanData(), LocationTypeEnumeration.NAME, "UID",
-                CancellationToken.None).ConfigureAwait(false);
-            GetLocationMethodStateResult unknown = await device.GetLocation.OnCallAsync!(
-                context, device.GetLocation, device.NodeId,
+            GetSupportedLocationTypesMethodStateResult types = await device.GetSupportedLocationTypes!.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
+                device.GetSupportedLocationTypes, device.NodeId).ConfigureAwait(false);
+            GetLocationMethodStateResult found = await device.GetLocation!.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
+                device.GetLocation, device.NodeId, id, LocationTypeEnumeration.NAME, "UID").ConfigureAwait(false);
+            GetLocationMethodStateResult wrongType = await device.GetLocation.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
+                device.GetLocation, device.NodeId, id, LocationTypeEnumeration.WGS84, "UID").ConfigureAwait(false);
+            GetLocationMethodStateResult unsupported = await device.GetLocation.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
+                device.GetLocation, device.NodeId, id, LocationTypeEnumeration.LOCAL, "UID").ConfigureAwait(false);
+            GetLocationMethodStateResult noId = await device.GetLocation.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
+                device.GetLocation, device.NodeId, new ScanData(), LocationTypeEnumeration.NAME, "UID").ConfigureAwait(false);
+            GetLocationMethodStateResult unknown = await device.GetLocation.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None), device.GetLocation, device.NodeId,
                 new ScanData { SwitchField = ScanDataFields.ByteString, ByteString = AutoIdTestData.Bytes(9) },
-                LocationTypeEnumeration.NAME, "UID", CancellationToken.None).ConfigureAwait(false);
+                LocationTypeEnumeration.NAME, "UID").ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -442,14 +454,13 @@ namespace Opc.Ua.AutoID.Tests
             ByteString tag,
             LocationTypeEnumeration type)
         {
-            return device.GetLocation!.OnCallAsync!(
-                context,
+            return device.GetLocation!.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None),
                 device.GetLocation,
                 device.NodeId,
                 new ScanData { SwitchField = ScanDataFields.ByteString, ByteString = tag },
                 type,
-                "UID",
-                CancellationToken.None);
+                "UID");
         }
 
         private static RtlsLocationResult LocalResult(ByteString tag, double x, double y)
@@ -492,8 +503,8 @@ namespace Opc.Ua.AutoID.Tests
 
         private ValueTask<ReadTagMethodStateResult> ReadAsync(RfidReaderDeviceState device)
         {
-            return device.ReadTag!.OnCallAsync!(
-                m_fixture!.Context,
+            return device.ReadTag!.OnCall!(
+                new NodeCallbackContext(m_fixture!.Context, CancellationToken.None),
                 device.ReadTag,
                 device.NodeId,
                 AutoIdTestData.Epc(AutoIdTestData.Bytes(1, 2)),
@@ -501,8 +512,7 @@ namespace Opc.Ua.AutoID.Tests
                 1,
                 0,
                 4,
-                default,
-                CancellationToken.None);
+                default);
         }
 
         private AutoIdReader ReaderOf(RfidReaderDeviceState device)

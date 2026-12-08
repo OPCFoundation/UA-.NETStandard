@@ -294,8 +294,7 @@ namespace Opc.Ua.Types.Tests.State
         {
             return new BaseDataVariableState(null)
             {
-                OnReadValue = s_noopReadValue,
-                OnWriteValue = s_noopWriteValue
+                ValueSource = s_noopValueSource
             };
         }
 
@@ -304,8 +303,7 @@ namespace Opc.Ua.Types.Tests.State
             return new BaseDataVariableState(null)
             {
                 OnStateChangedAsync = s_noopChangedAsync,
-                OnReadValue = s_noopReadValue,
-                OnWriteValue = s_noopWriteValue
+                ValueSource = s_noopValueSource
             };
         }
 
@@ -332,14 +330,10 @@ namespace Opc.Ua.Types.Tests.State
             return default;
         }
 
-        private static ServiceResult NoopFullValue(
-            ISystemContext context,
-            NodeState node,
-            NumericRange range,
-            QualifiedName encoding,
-            ref Variant value,
-            ref StatusCode statusCode,
-            ref DateTimeUtc timestamp)
+        private static ServiceResult NoopValue(
+            NodeCallbackContext context,
+            BaseVariableState node,
+            ref Variant value)
         {
             return ServiceResult.Good;
         }
@@ -358,8 +352,7 @@ namespace Opc.Ua.Types.Tests.State
 
         private static readonly IList<string> s_categories = new List<string> { "Category" }.AsReadOnly();
         private static readonly NodeStateChangedAsyncHandler s_noopChangedAsync = NoopChangedAsync;
-        private static readonly NodeValueEventHandler s_noopReadValue = NoopFullValue;
-        private static readonly NodeValueEventHandler s_noopWriteValue = NoopFullValue;
+        private static readonly CallbackValueSource s_noopValueSource = VariableValueSource.Callback(NoopValue, NoopValue);
         private static readonly int[] s_referenceDegrees = [0, 1, 2, 4, 8, 16, 128, 1024];
         private static readonly ExpandedNodeId s_missingTarget = new NodeId(99999u, 2);
         private readonly Dictionary<int, BaseObjectState> m_referenceNodes = [];

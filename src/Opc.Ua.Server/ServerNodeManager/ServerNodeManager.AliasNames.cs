@@ -264,7 +264,7 @@ namespace Opc.Ua.Server
             }
             m_lastChangeNodes.Clear();
 
-            // Detach the dispatch handlers too — the OnCallAsync closures
+            // Detach the dispatch handlers too — the OnCall closures
             // capture the registry, so a call racing disposal would
             // otherwise still dispatch into stores this manager no longer
             // tracks. Without a handler the method reports itself as not
@@ -273,10 +273,10 @@ namespace Opc.Ua.Server
             {
                 if (node is AliasNameCategoryState category)
                 {
-                    category.FindAlias?.OnCallAsync = null;
-                    category.FindAliasVerbose?.OnCallAsync = null;
-                    category.AddAliasesToCategory?.OnCallAsync = null;
-                    category.DeleteAliasesFromCategory?.OnCallAsync = null;
+                    category.FindAlias?.OnCall = null;
+                    category.FindAliasVerbose?.OnCall = null;
+                    category.AddAliasesToCategory?.OnCall = null;
+                    category.DeleteAliasesFromCategory?.OnCall = null;
                 }
             }
         }

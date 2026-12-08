@@ -44,21 +44,35 @@ namespace Opc.Ua.PlasticsRubber.Server
             {
                 throw new ArgumentNullException(nameof(action));
             }
-            if (method.OnCallMethod2 != null || method.OnCallMethod2Async != null)
+            if (method.OnCall != null)
             {
                 throw new InvalidOperationException("The method already has a handler.");
             }
-            method.OnCallMethod2Async = async (context, _, target, input, _, ct) =>
+            method.OnCall = async (context, call) =>
             {
-                if (!input.IsEmpty)
+                if (!call.InputArguments.IsEmpty)
                 {
                     return StatusCodes.BadTooManyArguments;
                 }
-                return await ExecuteAsync(context, target, method.NodeId, action, ct).ConfigureAwait(false);
+                return await ExecuteAsync(context, call.ObjectId, method.NodeId, action, context.CancellationToken)
+                    .ConfigureAwait(false);
             };
             method.Executable = true;
             method.UserExecutable = true;
             m_methods.Add(method);
+        }
+
+        /// <summary>
+        /// Executes an authorized operation of a method or value callback.
+        /// </summary>
+        internal ValueTask<ServiceResult> ExecuteAsync(
+            NodeCallbackContext context,
+            NodeId targetId,
+            NodeId memberId,
+            Func<PlasticsRubberRequestContext, CancellationToken, ValueTask> action,
+            CancellationToken cancellationToken)
+        {
+            return ExecuteAsync(context.SystemContext, targetId, memberId, action, cancellationToken);
         }
 
         /// <summary>
@@ -146,26 +160,30 @@ namespace Opc.Ua.PlasticsRubber.Server
             {
                 throw new ArgumentNullException(nameof(variable));
             }
-            if (variable.OnWriteValueAsync != null ||
-                variable.OnWriteValue != null ||
-                variable.OnSimpleWriteValueAsync != null ||
-                variable.OnSimpleWriteValue != null)
+            if (variable.ValueSource is ExternalValueSource or CallbackValueSource { Write: not null })
             {
                 throw new InvalidOperationException("The variable already has a write handler.");
             }
-            variable.OnWriteValueAsync = async (context, _, range, value, ct) =>
-            {
-                if (!range.IsNull)
+            variable.ValueSource = new CallbackValueSource(
+                (variable.ValueSource as CallbackValueSource)?.Read,
+                async (context, _, writeRequest) =>
                 {
-                    return new AttributeWriteResult(StatusCodes.BadIndexRangeInvalid);
-                }
-                ServiceResult result = await ExecuteAsync(
-                    context,
-                    m_node.NodeId,
-                    variable.NodeId,
-                    (request, token) => write(request, value, token),
-                    ct).ConfigureAwait(false);
-                return new AttributeWriteResult(result) { SuppressCacheUpdate = m_suppressCacheUpdate };
+                    if (!writeRequest.IndexRange.IsNull)
+                    {
+                        return new AttributeWriteResult(StatusCodes.BadIndexRangeInvalid);
+                    }
+                    Variant value = writeRequest.Value;
+                    ServiceResult result = await ExecuteAsync(
+                        context,
+                        m_node.NodeId,
+                        variable.NodeId,
+                        (request, token) => write(request, value, token),
+                        context.CancellationToken).ConfigureAwait(false);
+                    return new AttributeWriteResult(result) { SuppressCacheUpdate = m_suppressCacheUpdate };
+                })
+            {
+                // Index range writes are rejected by the callback itself (BadIndexRangeInvalid).
+                SupportsIndexRangeWrites = true
             };
             variable.AccessLevel |= AccessLevels.CurrentWrite;
             variable.UserAccessLevel |= AccessLevels.CurrentWrite;

@@ -400,7 +400,13 @@ namespace Opc.Ua.WotCon.Server
             if (registry.FindChild(SystemContext, new QualifiedName(BrowseNames.Refresh, ns))
                 is MethodState refresh)
             {
-                refresh.OnCallMethod2Async = OnRefreshAsync;
+                refresh.OnCall = (context, call) => MethodCallListOutputs.CallAsync(call, outputs => OnRefreshAsync(
+                    context.SystemContext,
+                    call.Method,
+                    call.ObjectId,
+                    call.InputArguments,
+                    outputs,
+                    context.CancellationToken));
             }
         }
 
@@ -427,13 +433,13 @@ namespace Opc.Ua.WotCon.Server
                 typed.AddLastRefreshPlan(context);
                 typed.LastRefreshPlan!.AccessLevel = AccessLevels.CurrentRead;
                 typed.LastRefreshPlan.UserAccessLevel = AccessLevels.CurrentRead;
-                typed.LastRefreshPlan.OnSimpleReadValueAsync = (_, _, _) =>
+                typed.LastRefreshPlan.ValueSource = new CallbackValueSource((_, _, _) =>
                 {
                     WoTRefreshPlanDataType? plan = Coordinator.LastRefreshPlan;
-                    return new ValueTask<AttributeSimpleReadResult>(plan is null
-                        ? new AttributeSimpleReadResult(StatusCodes.BadWaitingForInitialData, Variant.Null)
-                        : new AttributeSimpleReadResult(StatusCodes.Good, Variant.FromStructure(plan)));
-                };
+                    return new ValueTask<ValueReadResult>(plan is null
+                        ? new ValueReadResult(Variant.Null) { Result = StatusCodes.BadWaitingForInitialData }
+                        : new ValueReadResult(Variant.FromStructure(plan)));
+                });
             }
             ApplyBindingCapabilities(registry);
         }
@@ -552,13 +558,13 @@ namespace Opc.Ua.WotCon.Server
             selected.Value = Variant.FromStructure(ArrayOf<WoTBindingCapabilityDataType>.Empty);
             selected.AccessLevel = AccessLevels.CurrentRead;
             selected.UserAccessLevel = AccessLevels.CurrentRead;
-            selected.OnSimpleReadValueAsync = async (_, _, cancellationToken) =>
+            selected.ValueSource = new CallbackValueSource(async (valueContext, _, _) =>
             {
                 ArrayOf<WoTBindingCapabilityDataType> active = await Coordinator
-                    .GetSelectedBindingCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
-                return new AttributeSimpleReadResult(StatusCodes.Good,
+                    .GetSelectedBindingCapabilitiesAsync(valueContext.CancellationToken).ConfigureAwait(false);
+                return new ValueReadResult(
                     new Variant(active.ConvertAll(capability => new ExtensionObject(capability))));
-            };
+            });
             AddPredefinedNodeSynchronously(selected);
         }
 

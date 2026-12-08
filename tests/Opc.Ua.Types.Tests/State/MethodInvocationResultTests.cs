@@ -61,17 +61,18 @@ namespace Opc.Ua.Types.Tests.State
                 "urn:method", new StatusCode(status.Code, "MethodStatus"),
                 new LocalizedText("en", "Method result"), "detail", innerResult: null);
             int calls = 0;
-            method.OnCallMethodWithResultAsync = (actualContext, actualMethod, owner, inputs, token) =>
+            method.OnCall = (callContext, call) =>
             {
                 calls++;
-                Assert.That(actualContext, Is.SameAs(context));
-                Assert.That(actualMethod, Is.SameAs(method));
-                Assert.That(owner, Is.EqualTo(receiver));
-                Assert.That(token, Is.EqualTo(cancellation.Token));
-                Assert.That(inputs.Count, Is.EqualTo(1));
-                Assert.That(inputs[0].TryGetValue(out int value), Is.True);
+                Assert.That(callContext.SystemContext, Is.SameAs(context));
+                Assert.That(call.Method, Is.SameAs(method));
+                Assert.That(call.ObjectId, Is.EqualTo(receiver));
+                Assert.That(callContext.CancellationToken, Is.EqualTo(cancellation.Token));
+                Assert.That(call.InputArguments.Count, Is.EqualTo(1));
+                Assert.That(call.InputArguments[0].TryGetValue(out int value), Is.True);
                 Assert.That(value, Is.EqualTo(31));
-                return new ValueTask<MethodInvocationResult>(new MethodInvocationResult(expected, [new Variant(32)]));
+                return new ValueTask<ServiceResult>(
+                    call.Complete(new MethodInvocationResult(expected, [new Variant(32)])));
             };
             var inputErrors = new List<ServiceResult>();
             var outputs = new List<Variant>();
@@ -81,7 +82,9 @@ namespace Opc.Ua.Types.Tests.State
 
             Assert.That(calls, Is.EqualTo(1));
             Assert.That(result, Is.SameAs(expected));
-            Assert.That(inputErrors, Is.Empty);
+            // a result without input results keeps the (Good) validation result of each input.
+            Assert.That(inputErrors, Has.Count.EqualTo(1));
+            Assert.That(inputErrors[0], Is.SameAs(ServiceResult.Good));
             if (StatusCode.IsBad(status))
             {
                 Assert.That(outputs, Is.Empty);
@@ -116,13 +119,13 @@ namespace Opc.Ua.Types.Tests.State
             };
             var secondResult = new ServiceResult(
                 StatusCodes.BadOutOfRange, diagnostic, ["urn:method", "OutsideLimits", "Second input", "en"]);
-            method.OnCallMethodWithResultAsync = (_, _, _, inputs, _) =>
+            method.OnCall = (_, call) =>
             {
-                Assert.That(inputs.Count, Is.EqualTo(2));
-                return new ValueTask<MethodInvocationResult>(new MethodInvocationResult(
+                Assert.That(call.InputArguments.Count, Is.EqualTo(2));
+                return new ValueTask<ServiceResult>(call.Complete(new MethodInvocationResult(
                     ServiceResult.Good,
                     [new Variant(20), new Variant(10)],
-                    [ServiceResult.Good, secondResult]));
+                    [ServiceResult.Good, secondResult])));
             };
             var errors = new List<ServiceResult>();
             var outputs = new List<Variant>();
@@ -155,15 +158,15 @@ namespace Opc.Ua.Types.Tests.State
         public async Task MalformedCompleteCallbacksCannotReturnPartialOutputs(string malformed)
         {
             MethodState method = CreateMethod();
-            method.OnCallMethodWithResultAsync = (_, _, _, _, _) =>
-                new ValueTask<MethodInvocationResult>(malformed switch
+            method.OnCall = (_, call) =>
+                new ValueTask<ServiceResult>(call.Complete(malformed switch
                 {
                     "input-count" => new MethodInvocationResult(
                         StatusCodes.BadInvalidArgument, [new Variant(10)],
                         [ServiceResult.Good, new ServiceResult(StatusCodes.BadTypeMismatch)]),
                     "output-count" => new MethodInvocationResult(ServiceResult.Good, []),
                     _ => null!
-                });
+                }));
             var outputs = new List<Variant>();
 
             ServiceResult result = await method.CallAsync(
@@ -175,14 +178,14 @@ namespace Opc.Ua.Types.Tests.State
         }
 
         /// <summary>
-        /// Verifies that complete callback retains an omitted upstream input result array.
+        /// Verifies that a complete callback that omits the input results keeps the (Good) validation results.
         /// </summary>
         [Test]
-        public async Task CompleteCallbackRetainsAnOmittedUpstreamInputResultArray()
+        public async Task CompleteCallbackOmittingInputResultsKeepsTheValidationResults()
         {
             MethodState method = CreateMethod();
-            method.OnCallMethodWithResultAsync = (_, _, _, _, _) =>
-                new ValueTask<MethodInvocationResult>(new MethodInvocationResult(StatusCodes.BadInvalidArgument));
+            method.OnCall = (_, call) =>
+                new ValueTask<ServiceResult>(call.Complete(new MethodInvocationResult(StatusCodes.BadInvalidArgument)));
             var errors = new List<ServiceResult>();
             var outputs = new List<Variant>();
 
@@ -190,7 +193,9 @@ namespace Opc.Ua.Types.Tests.State
                 CreateContext(), NodeId.Null, [new Variant(1)], errors, outputs).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
-            Assert.That(errors, Is.Empty, "Local validation cannot fabricate results omitted by the selected source.");
+            Assert.That(errors, Has.Count.EqualTo(1));
+            Assert.That(errors[0], Is.SameAs(ServiceResult.Good),
+                "An omitted input result array keeps the validation result of each input.");
             Assert.That(outputs, Is.Empty);
         }
 
@@ -205,10 +210,10 @@ namespace Opc.Ua.Types.Tests.State
         {
             MethodState method = CreateMethod();
             int calls = 0;
-            method.OnCallMethodWithResultAsync = (_, _, _, _, _) =>
+            method.OnCall = (_, call) =>
             {
                 calls++;
-                return new ValueTask<MethodInvocationResult>(new MethodInvocationResult(ServiceResult.Good));
+                return new ValueTask<ServiceResult>(call.Complete(new MethodInvocationResult(ServiceResult.Good)));
             };
             ArrayOf<Variant> inputs = kind switch
             {
@@ -236,28 +241,6 @@ namespace Opc.Ua.Types.Tests.State
             }
         }
 
-        /// <summary>
-        /// Verifies that synchronous call does not run an asynchronous complete callback.
-        /// </summary>
-        [Test]
-        public void SynchronousCallDoesNotRunAnAsynchronousCompleteCallback()
-        {
-            MethodState method = CreateMethod();
-            int calls = 0;
-            method.OnCallMethodWithResultAsync = (_, _, _, _, _) =>
-            {
-                calls++;
-                return new ValueTask<MethodInvocationResult>(new MethodInvocationResult(ServiceResult.Good));
-            };
-            var outputs = new List<Variant>();
-
-            ServiceResult result = method.Call(
-                CreateContext(), NodeId.Null, [new Variant(1)], [], outputs);
-
-            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
-            Assert.That(outputs, Is.Empty);
-            Assert.That(calls, Is.Zero);
-        }
 
         /// <summary>
         /// Creates a context that can validate built-in argument data types.

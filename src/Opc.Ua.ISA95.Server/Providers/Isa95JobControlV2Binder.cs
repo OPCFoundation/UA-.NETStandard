@@ -199,8 +199,9 @@ namespace Opc.Ua.ISA95.Server.Providers
             endpoint.RevokeStart!.MethodDeclarationId = ModelNodeId(
                 V2.MethodIds.ISA95JobOrderReceiverObjectType_RevokeStart);
 
-            endpoint.Store!.OnCallAsync = async (_, _, _, order, comment, ct) =>
+            endpoint.Store!.OnCall = async (callContext, _, _, order, comment) =>
             {
+                CancellationToken ct = callContext.CancellationToken;
                 Isa95JobOrderReceiptV2 result = await InvokeAsync(
                     provider, Isa95JobOrderOperationV2.Store, order, comment, ct)
                     .ConfigureAwait(false);
@@ -210,8 +211,9 @@ namespace Opc.Ua.ISA95.Server.Providers
                     ReturnStatus = result.ReturnStatus
                 };
             };
-            endpoint.StoreAndStart!.OnCallAsync = async (_, _, _, order, comment, ct) =>
+            endpoint.StoreAndStart!.OnCall = async (callContext, _, _, order, comment) =>
             {
+                CancellationToken ct = callContext.CancellationToken;
                 Isa95JobOrderReceiptV2 result = await InvokeAsync(
                     provider, Isa95JobOrderOperationV2.StoreAndStart, order, comment, ct)
                     .ConfigureAwait(false);
@@ -221,8 +223,9 @@ namespace Opc.Ua.ISA95.Server.Providers
                     ReturnStatus = result.ReturnStatus
                 };
             };
-            endpoint.Update!.OnCallAsync = async (_, _, _, order, comment, ct) =>
+            endpoint.Update!.OnCall = async (callContext, _, _, order, comment) =>
             {
+                CancellationToken ct = callContext.CancellationToken;
                 Isa95JobOrderReceiptV2 result = await InvokeAsync(
                     provider, Isa95JobOrderOperationV2.Update, order, comment, ct)
                     .ConfigureAwait(false);
@@ -232,8 +235,9 @@ namespace Opc.Ua.ISA95.Server.Providers
                     ReturnStatus = result.ReturnStatus
                 };
             };
-            endpoint.Start!.OnCallAsync = async (_, _, _, id, comment, ct) =>
+            endpoint.Start!.OnCall = async (callContext, _, _, id, comment) =>
             {
+                CancellationToken ct = callContext.CancellationToken;
                 Isa95JobOrderReceiptV2 result = await InvokeByIdAsync(
                     provider, Isa95JobOrderOperationV2.Start, id, comment, ct)
                     .ConfigureAwait(false);
@@ -243,8 +247,9 @@ namespace Opc.Ua.ISA95.Server.Providers
                     ReturnStatus = result.ReturnStatus
                 };
             };
-            endpoint.Stop!.OnCallAsync = async (_, _, _, id, comment, ct) =>
+            endpoint.Stop!.OnCall = async (callContext, _, _, id, comment) =>
             {
+                CancellationToken ct = callContext.CancellationToken;
                 Isa95JobOrderReceiptV2 result = await InvokeByIdAsync(
                     provider, Isa95JobOrderOperationV2.Stop, id, comment, ct)
                     .ConfigureAwait(false);
@@ -254,8 +259,9 @@ namespace Opc.Ua.ISA95.Server.Providers
                     ReturnStatus = result.ReturnStatus
                 };
             };
-            endpoint.Cancel!.OnCallAsync = async (_, _, _, id, comment, ct) =>
+            endpoint.Cancel!.OnCall = async (callContext, _, _, id, comment) =>
             {
+                CancellationToken ct = callContext.CancellationToken;
                 Isa95JobOrderReceiptV2 result = await InvokeByIdAsync(
                     provider, Isa95JobOrderOperationV2.Cancel, id, comment, ct)
                     .ConfigureAwait(false);
@@ -265,8 +271,9 @@ namespace Opc.Ua.ISA95.Server.Providers
                     ReturnStatus = result.ReturnStatus
                 };
             };
-            endpoint.Clear!.OnCallAsync = async (_, _, _, id, comment, ct) =>
+            endpoint.Clear!.OnCall = async (callContext, _, _, id, comment) =>
             {
+                CancellationToken ct = callContext.CancellationToken;
                 Isa95JobOrderReceiptV2 result = await InvokeByIdAsync(
                     provider, Isa95JobOrderOperationV2.Clear, id, comment, ct)
                     .ConfigureAwait(false);
@@ -276,8 +283,9 @@ namespace Opc.Ua.ISA95.Server.Providers
                     ReturnStatus = result.ReturnStatus
                 };
             };
-            endpoint.Pause!.OnCallAsync = async (_, _, _, id, comment, ct) =>
+            endpoint.Pause!.OnCall = async (callContext, _, _, id, comment) =>
             {
+                CancellationToken ct = callContext.CancellationToken;
                 Isa95JobOrderReceiptV2 result = await InvokeByIdAsync(
                     provider, Isa95JobOrderOperationV2.Pause, id, comment, ct)
                     .ConfigureAwait(false);
@@ -287,8 +295,9 @@ namespace Opc.Ua.ISA95.Server.Providers
                     ReturnStatus = result.ReturnStatus
                 };
             };
-            endpoint.Resume!.OnCallAsync = async (_, _, _, id, comment, ct) =>
+            endpoint.Resume!.OnCall = async (callContext, _, _, id, comment) =>
             {
+                CancellationToken ct = callContext.CancellationToken;
                 Isa95JobOrderReceiptV2 result = await InvokeByIdAsync(
                     provider, Isa95JobOrderOperationV2.Resume, id, comment, ct)
                     .ConfigureAwait(false);
@@ -298,8 +307,9 @@ namespace Opc.Ua.ISA95.Server.Providers
                     ReturnStatus = result.ReturnStatus
                 };
             };
-            endpoint.Abort!.OnCallAsync = async (_, _, _, id, comment, ct) =>
+            endpoint.Abort!.OnCall = async (callContext, _, _, id, comment) =>
             {
+                CancellationToken ct = callContext.CancellationToken;
                 Isa95JobOrderReceiptV2 result = await InvokeByIdAsync(
                     provider, Isa95JobOrderOperationV2.Abort, id, comment, ct)
                     .ConfigureAwait(false);
@@ -309,8 +319,9 @@ namespace Opc.Ua.ISA95.Server.Providers
                     ReturnStatus = result.ReturnStatus
                 };
             };
-            endpoint.RevokeStart!.OnCallAsync = async (_, _, _, id, comment, ct) =>
+            endpoint.RevokeStart!.OnCall = async (callContext, _, _, id, comment) =>
             {
+                CancellationToken ct = callContext.CancellationToken;
                 Isa95JobOrderReceiptV2 result = await InvokeByIdAsync(
                     provider, Isa95JobOrderOperationV2.RevokeStart, id, comment, ct)
                     .ConfigureAwait(false);
@@ -344,9 +355,10 @@ namespace Opc.Ua.ISA95.Server.Providers
             endpoint.RequestJobResponseByJobOrderState!.MethodDeclarationId = ModelNodeId(
                 V2.MethodIds.ISA95JobResponseProviderObjectType_RequestJobResponseByJobOrderState);
 
-            endpoint.RequestJobResponseByJobOrderID!.OnCallAsync = async (
-                _, _, _, jobOrderId, ct) =>
+            endpoint.RequestJobResponseByJobOrderID!.OnCall = async (
+                callContext, _, _, jobOrderId) =>
             {
+                CancellationToken ct = callContext.CancellationToken;
                 Isa95JobResponseByIdResultV2 result = await provider
                     .RequestJobResponseByJobOrderIdAsync(jobOrderId, ct)
                     .ConfigureAwait(false);
@@ -358,9 +370,10 @@ namespace Opc.Ua.ISA95.Server.Providers
                     ReturnStatus = result.ReturnStatus
                 };
             };
-            endpoint.RequestJobResponseByJobOrderState!.OnCallAsync = async (
-                _, _, _, state, ct) =>
+            endpoint.RequestJobResponseByJobOrderState!.OnCall = async (
+                callContext, _, _, state) =>
             {
+                CancellationToken ct = callContext.CancellationToken;
                 Isa95JobResponsesByStateResultV2 result = await provider
                     .RequestJobResponsesByStateAsync(state, ct)
                     .ConfigureAwait(false);
@@ -392,8 +405,9 @@ namespace Opc.Ua.ISA95.Server.Providers
 
             endpoint.ReceiveJobResponse!.MethodDeclarationId = ModelNodeId(
                 V2.MethodIds.ISA95JobResponseReceiverObjectType_ReceiveJobResponse);
-            endpoint.ReceiveJobResponse!.OnCallAsync = async (_, _, _, response, ct) =>
+            endpoint.ReceiveJobResponse!.OnCall = async (callContext, _, _, response) =>
             {
+                CancellationToken ct = callContext.CancellationToken;
                 Isa95JobResponseReceiptV2 result = await provider
                     .ReceiveJobResponseAsync(response, ct)
                     .ConfigureAwait(false);

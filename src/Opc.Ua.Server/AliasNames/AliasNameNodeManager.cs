@@ -17,7 +17,7 @@ namespace Opc.Ua.Server.AliasNames
     /// with its <c>AliasFor</c> references (Part 17 §6.2) — from an
     /// <see cref="IAliasNameStore"/>'s
     /// <see cref="IAliasNameStore.RootCategories"/>, wires the typed
-    /// <c>OnCallAsync</c> handlers of the generated
+    /// <c>OnCall</c> handlers of the generated
     /// <c>FindAliasMethodState</c>/<c>FindAliasVerboseMethodState</c>/<c>AddAliasesToCategoryMethodState</c>/<c>DeleteAliasesFromCategoryMethodState</c>
     /// children, and (when configured) registers the store with the
     /// server-wide <see cref="IAliasNameStoreRegistry"/> so that the

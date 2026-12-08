@@ -302,14 +302,37 @@ namespace Opc.Ua.PlasticsRubber.Server
         /// </summary>
         private void Own(MethodState method, bool typedHandlerPresent)
         {
-            if (typedHandlerPresent || method.OnCallMethod != null || method.OnCallMethod2 != null ||
-                method.OnCallMethod2Async != null)
+            if (typedHandlerPresent || method.OnCall != null)
             {
                 throw new InvalidOperationException("A production-dataset method already has a handler.");
             }
             method.Executable = true;
             method.UserExecutable = true;
             m_methods.Add(method);
+        }
+
+        /// <summary>
+        /// Authorizes and executes one operation of a method or value callback.
+        /// </summary>
+        private ValueTask<ServiceResult> InvokeAsync(
+            NodeCallbackContext context,
+            NodeId targetId,
+            NodeState expectedTarget,
+            NodeState member,
+            Func<PlasticsRubberRequestContext, CancellationToken, ValueTask> operation,
+            CancellationToken cancellationToken,
+            bool publish = false,
+            bool serialize = true)
+        {
+            return InvokeAsync(
+                context.SystemContext,
+                targetId,
+                expectedTarget,
+                member,
+                operation,
+                cancellationToken,
+                publish,
+                serialize);
         }
 
         /// <summary>

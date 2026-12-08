@@ -370,12 +370,12 @@ namespace Opc.Ua.Features.Tests
 
             public ServiceResult CallSilence(ISystemContext c)
             {
-                return OnSilenceCalled(c, s_method, default, []);
+                return OnSilenceCalled(c, s_method);
             }
 
             public ServiceResult CallSuppress(ISystemContext c)
             {
-                return OnSuppressCalled(c, s_method, default, []);
+                return OnSuppressCalled(c, s_method);
             }
 
             public ServiceResult CallSuppress2(ISystemContext c, LocalizedText comment)
@@ -385,7 +385,7 @@ namespace Opc.Ua.Features.Tests
 
             public ServiceResult CallUnsuppress(ISystemContext c)
             {
-                return OnUnsuppressCalled(c, s_method, default, []);
+                return OnUnsuppressCalled(c, s_method);
             }
 
             public ServiceResult CallUnsuppress2(ISystemContext c, LocalizedText comment)
@@ -395,7 +395,7 @@ namespace Opc.Ua.Features.Tests
 
             public ServiceResult CallRemoveFromService(ISystemContext c)
             {
-                return OnRemoveFromServiceCalled(c, s_method, default, []);
+                return OnRemoveFromServiceCalled(c, s_method);
             }
 
             public ServiceResult CallRemoveFromService2(ISystemContext c, LocalizedText comment)
@@ -405,7 +405,7 @@ namespace Opc.Ua.Features.Tests
 
             public ServiceResult CallPlaceInService(ISystemContext c)
             {
-                return OnPlaceInServiceCalled(c, s_method, default, []);
+                return OnPlaceInServiceCalled(c, s_method);
             }
 
             public ServiceResult CallPlaceInService2(ISystemContext c, LocalizedText comment)
@@ -415,7 +415,7 @@ namespace Opc.Ua.Features.Tests
 
             public ServiceResult CallReset(ISystemContext c)
             {
-                return OnResetCalled(c, s_method, default, []);
+                return OnResetCalled(c, s_method);
             }
 
             public ServiceResult CallReset2(ISystemContext c, LocalizedText comment)

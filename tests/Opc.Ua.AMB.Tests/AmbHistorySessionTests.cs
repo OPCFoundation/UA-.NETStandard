@@ -454,13 +454,14 @@ namespace Opc.Ua.AMB.Tests
                         .ConfigureAwait(false)).Select(reference => reference.NodeId),
                         Does.Not.Contain((ExpandedNodeId)location));
                 }
-                Assert.That(handle.ConfigurableAssetIdBinding!.Variable.OnSimpleWriteValueAsync, Is.Null);
-                Assert.That(handle.ConfigurableAssetIdBinding.Variable.OnWriteValueAsync, Is.Null);
+                Assert.That(
+                    handle.ConfigurableAssetIdBinding!.Variable.ValueSource,
+                    Is.SameAs(VariableValueSource.Stored));
                 BaseVariableState link = await server.FindNodeAsync<BaseVariableState>(
                     asset.DocumentationLinks!.Links[0].NodeId).ConfigureAwait(false);
                 Assert.That(link.AccessLevel, Is.EqualTo(AccessLevels.CurrentRead));
                 Assert.That(link.UserAccessLevel, Is.EqualTo(AccessLevels.CurrentRead));
-                Assert.That(link.OnSimpleWriteValueAsync, Is.Null);
+                Assert.That(link.ValueSource, Is.SameAs(VariableValueSource.Stored));
             }
             finally
             {

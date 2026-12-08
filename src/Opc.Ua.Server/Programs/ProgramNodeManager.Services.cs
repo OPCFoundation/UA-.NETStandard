@@ -218,8 +218,14 @@ namespace Opc.Ua.Server.Programs
             }
             create.Executable = definition.Creatable;
             create.UserExecutable = definition.Creatable;
-            create.OnCallMethodWithResultAsync = (context, method, objectId, inputs, cancellationToken) =>
-                CreateFromMethodAsync(context, type.NodeId, method, objectId, inputs, cancellationToken);
+            create.OnCall = async (context, call) => call.Complete(
+                await CreateFromMethodAsync(
+                    context.SystemContext,
+                    type.NodeId,
+                    call.Method,
+                    call.ObjectId,
+                    call.InputArguments,
+                    context.CancellationToken).ConfigureAwait(false));
             return new TypeRegistration(definition, count);
         }
 

@@ -40,8 +40,9 @@ namespace Opc.Ua.Server.Tests
             uint handle = await harness.OpenAsync(operation is "write" or "update").ConfigureAwait(false);
             if (closed)
             {
-                CloseMethodStateResult close = await harness.Node.Close!.OnCallAsync!(
-                    harness.Context, harness.Node.Close, harness.Node.NodeId, handle, CancellationToken.None)
+                CloseMethodStateResult close = await harness.Node.Close!.OnCall!(
+                    new NodeCallbackContext(harness.Context),
+                    harness.Node.Close, harness.Node.NodeId, handle)
                     .ConfigureAwait(false);
                 Assert.That(close.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
             }
@@ -88,8 +89,9 @@ namespace Opc.Ua.Server.Tests
                     SpecifiedLists = (uint)TrustListMasks.TrustedCertificates,
                     TrustedCertificates = outcome == "store" ? [certificate.RawData.ToByteString()] : []
                 });
-            WriteMethodStateResult written = await harness.Node.Write!.OnCallAsync!(
-                harness.Context, harness.Node.Write, harness.Node.NodeId, handle, payload, CancellationToken.None)
+            WriteMethodStateResult written = await harness.Node.Write!.OnCall!(
+                new NodeCallbackContext(harness.Context),
+                harness.Node.Write, harness.Node.NodeId, handle, payload)
                 .ConfigureAwait(false);
             Assert.That(written.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
             if (outcome == "store")
@@ -102,8 +104,9 @@ namespace Opc.Ua.Server.Tests
             {
                 cancellation.Cancel();
             }
-            CloseAndUpdateMethodStateResult result = await harness.Node.CloseAndUpdate!.OnCallAsync!(
-                harness.Context, harness.Node.CloseAndUpdate, harness.Node.NodeId, handle, cancellation.Token)
+            CloseAndUpdateMethodStateResult result = await harness.Node.CloseAndUpdate!.OnCall!(
+                new NodeCallbackContext(harness.Context, cancellation.Token),
+                harness.Node.CloseAndUpdate, harness.Node.NodeId, handle)
                 .ConfigureAwait(false);
             if (outcome == "success")
             {
@@ -147,27 +150,31 @@ namespace Opc.Ua.Server.Tests
                     SpecifiedLists = (uint)TrustListMasks.TrustedCertificates,
                     TrustedCertificates = [replacement.RawData.ToByteString()]
                 });
-                await harness.Node.Write!.OnCallAsync!(
-                    harness.Context, harness.Node.Write, harness.Node.NodeId, handle, payload, CancellationToken.None)
+                await harness.Node.Write!.OnCall!(
+                    new NodeCallbackContext(harness.Context),
+                    harness.Node.Write, harness.Node.NodeId, handle, payload)
                     .ConfigureAwait(false);
-                CloseAndUpdateMethodStateResult staged = await harness.Node.CloseAndUpdate!.OnCallAsync!(
-                    harness.Context, harness.Node.CloseAndUpdate, harness.Node.NodeId, handle, CancellationToken.None)
+                CloseAndUpdateMethodStateResult staged = await harness.Node.CloseAndUpdate!.OnCall!(
+                    new NodeCallbackContext(harness.Context),
+                    harness.Node.CloseAndUpdate, harness.Node.NodeId, handle)
                     .ConfigureAwait(false);
                 Assert.That(staged.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(staged.ApplyChangesRequired, Is.True);
             }
             else if (operation == "add")
             {
-                AddCertificateMethodStateResult staged = await harness.Node.AddCertificate!.OnCallAsync!(
-                    harness.Context, harness.Node.AddCertificate, harness.Node.NodeId,
-                    replacement.RawData.ToByteString(), true, CancellationToken.None).ConfigureAwait(false);
+                AddCertificateMethodStateResult staged = await harness.Node.AddCertificate!.OnCall!(
+                    new NodeCallbackContext(harness.Context),
+                    harness.Node.AddCertificate, harness.Node.NodeId,
+                    replacement.RawData.ToByteString(), true).ConfigureAwait(false);
                 Assert.That(staged.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
             }
             else
             {
-                RemoveCertificateMethodStateResult staged = await harness.Node.RemoveCertificate!.OnCallAsync!(
-                    harness.Context, harness.Node.RemoveCertificate, harness.Node.NodeId,
-                    originalCertificate.Thumbprint, true, CancellationToken.None).ConfigureAwait(false);
+                RemoveCertificateMethodStateResult staged = await harness.Node.RemoveCertificate!.OnCall!(
+                    new NodeCallbackContext(harness.Context),
+                    harness.Node.RemoveCertificate, harness.Node.NodeId,
+                    originalCertificate.Thumbprint, true).ConfigureAwait(false);
                 Assert.That(staged.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
             }
             Assert.That(harness.Node.LastUpdateTime.Value, Is.EqualTo(original));
@@ -235,11 +242,13 @@ namespace Opc.Ua.Server.Tests
                 TrustedCertificates = [replacement.RawData.ToByteString()],
                 IssuerCertificates = [replacement.RawData.ToByteString()]
             });
-            await harness.Node.Write!.OnCallAsync!(
-                harness.Context, harness.Node.Write, harness.Node.NodeId, handle, payload, CancellationToken.None)
+            await harness.Node.Write!.OnCall!(
+                new NodeCallbackContext(harness.Context),
+                harness.Node.Write, harness.Node.NodeId, handle, payload)
                 .ConfigureAwait(false);
-            CloseAndUpdateMethodStateResult staged = await harness.Node.CloseAndUpdate!.OnCallAsync!(
-                harness.Context, harness.Node.CloseAndUpdate, harness.Node.NodeId, handle, CancellationToken.None)
+            CloseAndUpdateMethodStateResult staged = await harness.Node.CloseAndUpdate!.OnCall!(
+                new NodeCallbackContext(harness.Context),
+                harness.Node.CloseAndUpdate, harness.Node.NodeId, handle)
                 .ConfigureAwait(false);
             Assert.That(staged.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
             failing.Verify(store => store.EnumerateAsync(It.IsAny<CancellationToken>()), Times.Never);
@@ -359,8 +368,9 @@ namespace Opc.Ua.Server.Tests
             /// </summary>
             public async ValueTask<uint> OpenAsync(bool write)
             {
-                OpenMethodStateResult result = await Node.Open!.OnCallAsync!(
-                    Context, Node.Open, Node.NodeId, write ? (byte)6 : (byte)1, CancellationToken.None)
+                OpenMethodStateResult result = await Node.Open!.OnCall!(
+                    new NodeCallbackContext(Context),
+                    Node.Open, Node.NodeId, write ? (byte)6 : (byte)1)
                     .ConfigureAwait(false);
                 Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 return result.FileHandle;

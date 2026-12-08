@@ -54,19 +54,4 @@ namespace Opc.Ua
         /// </summary>
         public ArrayOf<ServiceResult> InputArgumentResults { get; }
     }
-
-    /// <summary>
-    /// Processes a Method call with operation and per-input diagnostic results.
-    /// </summary>
-    /// <param name="context">The system context.</param>
-    /// <param name="method">The method state.</param>
-    /// <param name="objectId">The object identifier.</param>
-    /// <param name="inputArguments">The input arguments.</param>
-    /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
-    public delegate ValueTask<MethodInvocationResult> MethodCalledWithResultEventHandlerAsync(
-        ISystemContext context,
-        MethodState method,
-        NodeId objectId,
-        ArrayOf<Variant> inputArguments,
-        CancellationToken cancellationToken = default);
 }

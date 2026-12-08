@@ -377,10 +377,10 @@ namespace Opc.Ua.Vision.Tests
                 m_registry.AddSensor(registration);
                 var dispatcher = new VisionMethodDispatcher(m_registry, NullLogger.Instance);
                 dispatcher.AttachMediaMethods(SensorNodeId, Media);
-                m_getStream = Media.GetStreamEndpoint.OnCallAsync;
-                m_releaseStream = Media.ReleaseStreamEndpoint.OnCallAsync;
-                m_configureStream = Media.ConfigureStreamEndpoint.OnCallAsync;
-                m_selectEndpoint = Media.SelectEndpoint.OnCallAsync;
+                m_getStream = Media.GetStreamEndpoint.OnCall;
+                m_releaseStream = Media.ReleaseStreamEndpoint.OnCall;
+                m_configureStream = Media.ConfigureStreamEndpoint.OnCall;
+                m_selectEndpoint = Media.SelectEndpoint.OnCall;
                 Assert.Multiple(() =>
                 {
                     Assert.That(m_getStream, Is.Not.Null,
@@ -403,24 +403,22 @@ namespace Opc.Ua.Vision.Tests
                 NodeId endpoint, string profileName, VisionStreamProtocolEnum protocol)
             {
                 return await m_getStream!(
-                    null!,
+                    TestCallContext.Create(),
                     Media.GetStreamEndpoint!,
                     SensorNodeId,
                     endpoint,
                     profileName,
-                    protocol,
-                    CancellationToken.None).ConfigureAwait(false);
+                    protocol).ConfigureAwait(false);
             }
 
             public async Task<ReleaseStreamEndpointMethodStateResult> InvokeReleaseStreamEndpoint(
                 ByteString sessionToken)
             {
                 return await m_releaseStream!(
-                    null!,
+                    TestCallContext.Create(),
                     Media.ReleaseStreamEndpoint!,
                     SensorNodeId,
-                    sessionToken,
-                    CancellationToken.None).ConfigureAwait(false);
+                    sessionToken).ConfigureAwait(false);
             }
 
             public async Task<ConfigureStreamEndpointMethodStateResult> InvokeConfigureStreamEndpoint(
@@ -428,7 +426,7 @@ namespace Opc.Ua.Vision.Tests
                 uint width, uint height, double frameRate, uint bitrate)
             {
                 return await m_configureStream!(
-                    null!,
+                    TestCallContext.Create(),
                     Media.ConfigureStreamEndpoint!,
                     SensorNodeId,
                     endpoint,
@@ -436,27 +434,25 @@ namespace Opc.Ua.Vision.Tests
                     width,
                     height,
                     frameRate,
-                    bitrate,
-                    CancellationToken.None).ConfigureAwait(false);
+                    bitrate).ConfigureAwait(false);
             }
 
             public async Task<SelectEndpointMethodStateResult> InvokeSelectEndpoint(
                 NodeId streamEndpoint, NodeId clipEndpoint)
             {
                 return await m_selectEndpoint!(
-                    null!,
+                    TestCallContext.Create(),
                     Media.SelectEndpoint!,
                     SensorNodeId,
                     streamEndpoint,
-                    clipEndpoint,
-                    CancellationToken.None).ConfigureAwait(false);
+                    clipEndpoint).ConfigureAwait(false);
             }
 
             private readonly VisionRegistry m_registry;
-            private readonly GetStreamEndpointMethodStateMethodAsyncCallHandler? m_getStream;
-            private readonly ReleaseStreamEndpointMethodStateMethodAsyncCallHandler? m_releaseStream;
-            private readonly ConfigureStreamEndpointMethodStateMethodAsyncCallHandler? m_configureStream;
-            private readonly SelectEndpointMethodStateMethodAsyncCallHandler? m_selectEndpoint;
+            private readonly GetStreamEndpointMethodStateMethodCallHandler? m_getStream;
+            private readonly ReleaseStreamEndpointMethodStateMethodCallHandler? m_releaseStream;
+            private readonly ConfigureStreamEndpointMethodStateMethodCallHandler? m_configureStream;
+            private readonly SelectEndpointMethodStateMethodCallHandler? m_selectEndpoint;
         }
     }
 }

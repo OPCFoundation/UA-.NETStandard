@@ -142,12 +142,12 @@ namespace Opc.Ua.AutoID.Tests
             reader.Bind();
             await reader.AttachAsync(CancellationToken.None).ConfigureAwait(false);
 
-            ReadTagMethodStateResult read = await device.ReadTag!.OnCallAsync!(
-                system, device.ReadTag, device.NodeId, identifier, codeType, region, offset, 3,
-                password, CancellationToken.None).ConfigureAwait(false);
-            WriteTagMethodStateResult write = await device.WriteTag!.OnCallAsync!(
-                system, device.WriteTag, device.NodeId, identifier, codeType, region, offset, bytes,
-                password, CancellationToken.None).ConfigureAwait(false);
+            ReadTagMethodStateResult read = await device.ReadTag!.OnCall!(
+                new NodeCallbackContext(system, CancellationToken.None), device.ReadTag, device.NodeId, identifier, codeType, region, offset, 3,
+                password).ConfigureAwait(false);
+            WriteTagMethodStateResult write = await device.WriteTag!.OnCall!(
+                new NodeCallbackContext(system, CancellationToken.None), device.WriteTag, device.NodeId, identifier, codeType, region, offset, bytes,
+                password).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -212,9 +212,9 @@ namespace Opc.Ua.AutoID.Tests
             provider.Verify(value => value.WriteTagAsync(
                 identifier, codeType, region, offset, bytes, password, It.IsAny<CancellationToken>()), Times.Once);
 
-            SetTagPasswordMethodStateResult changed = await device.SetTagPassword!.OnCallAsync!(
-                system, device.SetTagPassword, device.NodeId, identifier, codeType,
-                RfidPasswordTypeEnumeration.Access, password, bytes, CancellationToken.None).ConfigureAwait(false);
+            SetTagPasswordMethodStateResult changed = await device.SetTagPassword!.OnCall!(
+                new NodeCallbackContext(system, CancellationToken.None), device.SetTagPassword, device.NodeId, identifier, codeType,
+                RfidPasswordTypeEnumeration.Access, password, bytes).ConfigureAwait(false);
             Assert.That(changed.Status, Is.EqualTo(AutoIdOperationStatusEnumeration.SUCCESS));
             Assert.Multiple(() =>
             {

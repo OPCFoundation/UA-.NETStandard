@@ -132,7 +132,7 @@ namespace Opc.Ua.OpenUsd.Server.Tests
         }
 
         [Test]
-        public void RegistryResourcesHaveDistinctExactVersionsWithTheSameReadOnlyContent()
+        public async Task RegistryResourcesHaveDistinctExactVersionsWithTheSameReadOnlyContentAsync()
         {
             byte[] payload = Bytes("immutable layer");
             byte[] input = (byte[])payload.Clone();
@@ -169,11 +169,10 @@ namespace Opc.Ua.OpenUsd.Server.Tests
 
             foreach (OpenUsdAssetState file in new[] { asset, version })
             {
-                uint handle = OpenHandle(file, context);
-                ByteString data = default;
-                Assert.That(file.Read!.OnCall!(
-                    context, file.Read, file.NodeId, handle, payload.Length, ref data),
-                    Is.EqualTo(ServiceResult.Good));
+                uint handle = await OpenHandleAsync(file, context).ConfigureAwait(false);
+                (ServiceResult read, ByteString data) = await ReadAsync(file, context, handle, payload.Length)
+                    .ConfigureAwait(false);
+                Assert.That(read, Is.EqualTo(ServiceResult.Good));
                 Assert.That(data.Span.SequenceEqual(payload), Is.True);
             }
         }
@@ -283,7 +282,7 @@ namespace Opc.Ua.OpenUsd.Server.Tests
         }
 
         [Test]
-        public void RegistryBootstrapCapabilitiesAreReadableAsAReadOnlyFile()
+        public async Task RegistryBootstrapCapabilitiesAreReadableAsAReadOnlyFileAsync()
         {
             (SystemContext context, ushort ns) = OpenUsdAuthoringHarness.NewContext();
             OpenUsdRootState root = OpenUsdAuthoringHarness.NewFacility(context, ns);
@@ -292,14 +291,12 @@ namespace Opc.Ua.OpenUsd.Server.Tests
             Assert.That(root.Artifacts!.SpecVersion!.Value, Is.EqualTo("0.1.0"));
 
             FileState capabilities = root.Artifacts.Capabilities!;
-            uint metadataHandle = 0;
-            Assert.That(capabilities.Open!.OnCall!(
-                context, capabilities.Open, capabilities.NodeId, ReadMode, ref metadataHandle),
-                Is.EqualTo(ServiceResult.Good));
-            ByteString json = default;
-            Assert.That(capabilities.Read!.OnCall!(
-                context, capabilities.Read, capabilities.NodeId, metadataHandle, 1024, ref json),
-                Is.EqualTo(ServiceResult.Good));
+            (ServiceResult opened, uint metadataHandle) = await OpenAsync(capabilities, context, ReadMode)
+                .ConfigureAwait(false);
+            Assert.That(opened, Is.EqualTo(ServiceResult.Good));
+            (ServiceResult read, ByteString json) = await ReadAsync(capabilities, context, metadataHandle, 1024)
+                .ConfigureAwait(false);
+            Assert.That(read, Is.EqualTo(ServiceResult.Good));
             using JsonDocument document = JsonDocument.Parse(json.Memory);
             JsonElement declaration = document.RootElement;
             Assert.That(declaration.GetProperty("available").GetProperty("entities").GetProperty("mutable").GetBoolean(),
@@ -419,212 +416,180 @@ namespace Opc.Ua.OpenUsd.Server.Tests
         }
 
         [Test]
-        public void OpenThenReadStreamsTheWholePayload()
+        public async Task OpenThenReadStreamsTheWholePayloadAsync()
         {
             byte[] payload = Bytes("#usda 1.0\ndef Xform \"Root\" {}\n");
             OpenUsdAssetState asset = SingleAsset(payload, out SystemContext context);
 
-            uint handle = 0;
-            Assert.That(
-                asset.Open!.OnCall!(context, asset.Open, asset.NodeId, ReadMode, ref handle),
-                Is.EqualTo(ServiceResult.Good));
+            (ServiceResult opened, uint handle) = await OpenAsync(asset, context, ReadMode).ConfigureAwait(false);
+            Assert.That(opened, Is.EqualTo(ServiceResult.Good));
             Assert.That(handle, Is.Not.Zero);
 
-            ByteString data = default;
-            Assert.That(
-                asset.Read!.OnCall!(
-                    context, asset.Read, asset.NodeId, handle, payload.Length, ref data),
-                Is.EqualTo(ServiceResult.Good));
+            (ServiceResult read, ByteString data) = await ReadAsync(asset, context, handle, payload.Length)
+                .ConfigureAwait(false);
+            Assert.That(read, Is.EqualTo(ServiceResult.Good));
             Assert.That(data.Length, Is.EqualTo(payload.Length));
             Assert.That(data.Span[0], Is.EqualTo(payload[0]));
 
             // A second read past the end returns an empty buffer rather than failing.
-            ByteString tail = default;
-            Assert.That(
-                asset.Read.OnCall!(context, asset.Read, asset.NodeId, handle, 16, ref tail),
-                Is.EqualTo(ServiceResult.Good));
+            (ServiceResult readTail, ByteString tail) = await ReadAsync(asset, context, handle, 16).ConfigureAwait(false);
+            Assert.That(readTail, Is.EqualTo(ServiceResult.Good));
             Assert.That(tail.Length, Is.Zero);
         }
 
         [Test]
-        public void OpenRejectsAWriteMode()
+        public async Task OpenRejectsAWriteModeAsync()
         {
             OpenUsdAssetState asset = SingleAsset(Bytes("payload"), out SystemContext context);
 
-            uint handle = 7;
-            ServiceResult result = asset.Open!.OnCall!(
-                context, asset.Open, asset.NodeId, WriteMode | ReadMode, ref handle);
+            (ServiceResult result, uint handle) = await OpenAsync(asset, context, WriteMode | ReadMode)
+                .ConfigureAwait(false);
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
             Assert.That(handle, Is.Zero);
         }
 
         [Test]
-        public void OpenRejectsAModeWithoutTheReadBit()
+        public async Task OpenRejectsAModeWithoutTheReadBitAsync()
         {
             OpenUsdAssetState asset = SingleAsset(Bytes("payload"), out SystemContext context);
 
-            uint handle = 7;
-            ServiceResult result = asset.Open!.OnCall!(
-                context, asset.Open, asset.NodeId, 0x00, ref handle);
+            (ServiceResult result, uint handle) = await OpenAsync(asset, context, 0x00).ConfigureAwait(false);
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
             Assert.That(handle, Is.Zero);
         }
 
         [Test]
-        public void OpenRejectsMoreThanTheSupportedNumberOfConcurrentHandles()
+        public async Task OpenRejectsMoreThanTheSupportedNumberOfConcurrentHandlesAsync()
         {
             OpenUsdAssetState asset = SingleAsset(Bytes("payload"), out SystemContext context);
 
             for (int i = 0; i < 8; i++)
             {
-                uint accepted = 0;
-                Assert.That(
-                    asset.Open!.OnCall!(context, asset.Open, asset.NodeId, ReadMode, ref accepted),
-                    Is.EqualTo(ServiceResult.Good));
+                (ServiceResult accepted, _) = await OpenAsync(asset, context, ReadMode).ConfigureAwait(false);
+                Assert.That(accepted, Is.EqualTo(ServiceResult.Good));
             }
 
-            uint refused = 99;
-            ServiceResult result = asset.Open!.OnCall!(
-                context, asset.Open, asset.NodeId, ReadMode, ref refused);
+            (ServiceResult result, uint refused) = await OpenAsync(asset, context, ReadMode).ConfigureAwait(false);
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadTooManyOperations));
             Assert.That(refused, Is.Zero);
         }
 
         [Test]
-        public void ReadRejectsANegativeLength()
+        public async Task ReadRejectsANegativeLengthAsync()
         {
             OpenUsdAssetState asset = SingleAsset(Bytes("payload"), out SystemContext context);
-            uint handle = OpenHandle(asset, context);
+            uint handle = await OpenHandleAsync(asset, context).ConfigureAwait(false);
 
-            ByteString data = default;
-            ServiceResult result = asset.Read!.OnCall!(
-                context, asset.Read, asset.NodeId, handle, -1, ref data);
+            (ServiceResult result, _) = await ReadAsync(asset, context, handle, -1).ConfigureAwait(false);
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
-        public void ReadRejectsAnUnknownHandle()
+        public async Task ReadRejectsAnUnknownHandleAsync()
         {
             OpenUsdAssetState asset = SingleAsset(Bytes("payload"), out SystemContext context);
 
-            ByteString data = default;
-            ServiceResult result = asset.Read!.OnCall!(
-                context, asset.Read, asset.NodeId, 4242u, 4, ref data);
+            (ServiceResult result, _) = await ReadAsync(asset, context, 4242u, 4).ConfigureAwait(false);
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
         }
 
         [Test]
-        public void CloseInvalidatesTheHandle()
+        public async Task CloseInvalidatesTheHandleAsync()
         {
             OpenUsdAssetState asset = SingleAsset(Bytes("payload"), out SystemContext context);
-            uint handle = OpenHandle(asset, context);
+            uint handle = await OpenHandleAsync(asset, context).ConfigureAwait(false);
 
             Assert.That(
-                asset.Close!.OnCall!(context, asset.Close, asset.NodeId, handle),
+                await CloseAsync(asset, context, handle).ConfigureAwait(false),
                 Is.EqualTo(ServiceResult.Good));
 
-            ByteString data = default;
-            Assert.That(
-                asset.Read!.OnCall!(context, asset.Read, asset.NodeId, handle, 4, ref data)
-                    .StatusCode.Code,
-                Is.EqualTo(StatusCodes.BadInvalidState));
+            (ServiceResult read, _) = await ReadAsync(asset, context, handle, 4).ConfigureAwait(false);
+            Assert.That(read.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
         }
 
         [Test]
-        public void CloseIsToleratedForAnUnknownHandle()
+        public async Task CloseIsToleratedForAnUnknownHandleAsync()
         {
             OpenUsdAssetState asset = SingleAsset(Bytes("payload"), out SystemContext context);
 
             Assert.That(
-                asset.Close!.OnCall!(context, asset.Close, asset.NodeId, 4242u),
+                await CloseAsync(asset, context, 4242u).ConfigureAwait(false),
                 Is.EqualTo(ServiceResult.Good));
         }
 
         [Test]
-        public void GetPositionTracksTheCursorOfItsOwnHandle()
+        public async Task GetPositionTracksTheCursorOfItsOwnHandleAsync()
         {
             byte[] payload = Bytes("0123456789");
             OpenUsdAssetState asset = SingleAsset(payload, out SystemContext context);
-            uint first = OpenHandle(asset, context);
-            uint second = OpenHandle(asset, context);
+            uint first = await OpenHandleAsync(asset, context).ConfigureAwait(false);
+            uint second = await OpenHandleAsync(asset, context).ConfigureAwait(false);
 
-            ByteString data = default;
-            asset.Read!.OnCall!(context, asset.Read, asset.NodeId, first, 4, ref data);
+            await ReadAsync(asset, context, first, 4).ConfigureAwait(false);
 
-            ulong firstPosition = 0;
-            ulong secondPosition = 0;
-            Assert.That(
-                asset.GetPosition!.OnCall!(
-                    context, asset.GetPosition, asset.NodeId, first, ref firstPosition),
-                Is.EqualTo(ServiceResult.Good));
-            Assert.That(
-                asset.GetPosition.OnCall!(
-                    context, asset.GetPosition, asset.NodeId, second, ref secondPosition),
-                Is.EqualTo(ServiceResult.Good));
+            (ServiceResult firstResult, ulong firstPosition) = await GetPositionAsync(asset, context, first)
+                .ConfigureAwait(false);
+            (ServiceResult secondResult, ulong secondPosition) = await GetPositionAsync(asset, context, second)
+                .ConfigureAwait(false);
+            Assert.That(firstResult, Is.EqualTo(ServiceResult.Good));
+            Assert.That(secondResult, Is.EqualTo(ServiceResult.Good));
 
             Assert.That(firstPosition, Is.EqualTo(4UL));
             Assert.That(secondPosition, Is.Zero);
         }
 
         [Test]
-        public void GetPositionRejectsAnUnknownHandle()
+        public async Task GetPositionRejectsAnUnknownHandleAsync()
         {
             OpenUsdAssetState asset = SingleAsset(Bytes("payload"), out SystemContext context);
 
-            ulong position = 0;
-            ServiceResult result = asset.GetPosition!.OnCall!(
-                context, asset.GetPosition, asset.NodeId, 4242u, ref position);
+            (ServiceResult result, _) = await GetPositionAsync(asset, context, 4242u).ConfigureAwait(false);
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
         }
 
         [Test]
-        public void SetPositionMovesTheCursor()
+        public async Task SetPositionMovesTheCursorAsync()
         {
             byte[] payload = Bytes("0123456789");
             OpenUsdAssetState asset = SingleAsset(payload, out SystemContext context);
-            uint handle = OpenHandle(asset, context);
+            uint handle = await OpenHandleAsync(asset, context).ConfigureAwait(false);
 
             Assert.That(
-                asset.SetPosition!.OnCall!(context, asset.SetPosition, asset.NodeId, handle, 6UL),
+                await SetPositionAsync(asset, context, handle, 6UL).ConfigureAwait(false),
                 Is.EqualTo(ServiceResult.Good));
 
-            ByteString data = default;
-            asset.Read!.OnCall!(context, asset.Read, asset.NodeId, handle, 16, ref data);
+            (_, ByteString data) = await ReadAsync(asset, context, handle, 16).ConfigureAwait(false);
             Assert.That(data.Length, Is.EqualTo(4));
             Assert.That(data.Span[0], Is.EqualTo((byte)'6'));
         }
 
         [Test]
-        public void SetPositionClampsBeyondTheEndOfTheFile()
+        public async Task SetPositionClampsBeyondTheEndOfTheFileAsync()
         {
             byte[] payload = Bytes("0123456789");
             OpenUsdAssetState asset = SingleAsset(payload, out SystemContext context);
-            uint handle = OpenHandle(asset, context);
+            uint handle = await OpenHandleAsync(asset, context).ConfigureAwait(false);
 
             Assert.That(
-                asset.SetPosition!.OnCall!(
-                    context, asset.SetPosition, asset.NodeId, handle, ulong.MaxValue),
+                await SetPositionAsync(asset, context, handle, ulong.MaxValue).ConfigureAwait(false),
                 Is.EqualTo(ServiceResult.Good));
 
-            ulong position = 0;
-            asset.GetPosition!.OnCall!(
-                context, asset.GetPosition, asset.NodeId, handle, ref position);
+            (_, ulong position) = await GetPositionAsync(asset, context, handle).ConfigureAwait(false);
             Assert.That(position, Is.EqualTo((ulong)payload.Length));
         }
 
         [Test]
-        public void SetPositionRejectsAnUnknownHandle()
+        public async Task SetPositionRejectsAnUnknownHandleAsync()
         {
             OpenUsdAssetState asset = SingleAsset(Bytes("payload"), out SystemContext context);
 
-            ServiceResult result = asset.SetPosition!.OnCall!(
-                context, asset.SetPosition, asset.NodeId, 4242u, 0UL);
+            ServiceResult result = await SetPositionAsync(asset, context, 4242u, 0UL).ConfigureAwait(false);
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
         }
@@ -639,11 +604,60 @@ namespace Opc.Ua.OpenUsd.Server.Tests
             return new ServedAsset(identifier, OpenUsdAssetKindEnum.Reference, Bytes("#usda 1.0"));
         }
 
-        private static uint OpenHandle(OpenUsdAssetState asset, SystemContext context)
+        private static async Task<uint> OpenHandleAsync(FileState file, SystemContext context)
         {
-            uint handle = 0;
-            asset.Open!.OnCall!(context, asset.Open, asset.NodeId, ReadMode, ref handle);
+            (_, uint handle) = await OpenAsync(file, context, ReadMode).ConfigureAwait(false);
             return handle;
+        }
+
+        private static async Task<(ServiceResult Result, uint Handle)> OpenAsync(
+            FileState file,
+            SystemContext context,
+            byte mode)
+        {
+            OpenMethodStateResult result = await file.Open!.OnCall!(
+                new NodeCallbackContext(context), file.Open, file.NodeId, mode).ConfigureAwait(false);
+            return (result.ServiceResult, result.FileHandle);
+        }
+
+        private static async Task<(ServiceResult Result, ByteString Data)> ReadAsync(
+            FileState file,
+            SystemContext context,
+            uint handle,
+            int length)
+        {
+            ReadMethodStateResult result = await file.Read!.OnCall!(
+                new NodeCallbackContext(context), file.Read, file.NodeId, handle, length).ConfigureAwait(false);
+            return (result.ServiceResult, result.Data);
+        }
+
+        private static async Task<ServiceResult> CloseAsync(FileState file, SystemContext context, uint handle)
+        {
+            CloseMethodStateResult result = await file.Close!.OnCall!(
+                new NodeCallbackContext(context), file.Close, file.NodeId, handle).ConfigureAwait(false);
+            return result.ServiceResult;
+        }
+
+        private static async Task<(ServiceResult Result, ulong Position)> GetPositionAsync(
+            FileState file,
+            SystemContext context,
+            uint handle)
+        {
+            GetPositionMethodStateResult result = await file.GetPosition!.OnCall!(
+                new NodeCallbackContext(context), file.GetPosition, file.NodeId, handle).ConfigureAwait(false);
+            return (result.ServiceResult, result.Position);
+        }
+
+        private static async Task<ServiceResult> SetPositionAsync(
+            FileState file,
+            SystemContext context,
+            uint handle,
+            ulong position)
+        {
+            SetPositionMethodStateResult result = await file.SetPosition!.OnCall!(
+                new NodeCallbackContext(context), file.SetPosition, file.NodeId, handle, position)
+                .ConfigureAwait(false);
+            return result.ServiceResult;
         }
 
         private static OpenUsdAssetState SingleAsset(byte[] payload, out SystemContext context)

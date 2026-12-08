@@ -10,11 +10,10 @@ using Opc.Ua.Tests;
 namespace Opc.Ua.Types.Tests.State
 {
     /// <summary>
-    /// Tests for the asynchronous Value-attribute hooks on
-    /// <see cref="BaseVariableState"/> — the four <c>On*ValueAsync</c>
-    /// slots and the <see cref="BaseVariableState.ReadAttributeAsync"/>
-    /// / <see cref="BaseVariableState.WriteAttributeAsync"/> entrypoint
-    /// that routes through them.
+    /// Tests for the asynchronous Value-attribute path of
+    /// <see cref="BaseVariableState"/> — the <see cref="BaseVariableState.ValueSource"/>
+    /// (<see cref="CallbackValueSource"/>) and the <see cref="NodeState.ReadAttributeAsync"/>
+    /// / <see cref="NodeState.WriteAttributeAsync"/> entrypoint that routes through it.
     /// </summary>
     /// <remarks>
     /// Coverage focuses on the contracts that distinguish the async
@@ -25,8 +24,8 @@ namespace Opc.Ua.Types.Tests.State
     ///   <item>Exceptions from the handler propagate to the caller.</item>
     ///   <item>The cached value / status / timestamp are updated on
     ///         successful writes (mirroring the sync flow).</item>
-    ///   <item>When no async slot is set, bound Value writes reject without
-    ///         synchronous fallback; unbound writes retain the ordinary flow.</item>
+    ///   <item>Without a callback source the stored value is read and written
+    ///         natively on both the bound and the unbound path.</item>
     /// </list>
     /// </remarks>
     [TestFixture]
@@ -248,17 +247,16 @@ namespace Opc.Ua.Types.Tests.State
             BaseDataVariableState v = CreateReadableVariable();
             DateTimeUtc handlerTimestamp = DateTimeUtc.Now;
 
-            v.OnReadValueAsync = (c, n, range, encoding, ct) =>
+            v.ValueSource = new CallbackValueSource((c, n, request) =>
             {
-                Assert.That(c, Is.SameAs(ctx));
+                Assert.That(c.SystemContext, Is.SameAs(ctx));
                 Assert.That(n, Is.SameAs(v));
-                return new ValueTask<AttributeReadResult>(
-                    new AttributeReadResult(
-                        ServiceResult.Good,
-                        new Variant(42.5),
-                        StatusCodes.Good,
-                        handlerTimestamp));
-            };
+                return new ValueTask<ValueReadResult>(
+                    new ValueReadResult(new Variant(42.5), StatusCodes.Good, handlerTimestamp)
+                    {
+                        IndexRangeApplied = true
+                    });
+            });
 
             var dv = new DataValue();
             (ServiceResult result, dv) = await v.ReadAttributeAsync(ctx, Attributes.Value, NumericRange.Null, QualifiedName.Null, dv).ConfigureAwait(false);
@@ -280,13 +278,12 @@ namespace Opc.Ua.Types.Tests.State
             var inHandlerGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var releaseGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            v.OnReadValueAsync = async (c, n, range, encoding, ct) =>
+            v.ValueSource = new CallbackValueSource(async (c, n, request) =>
             {
                 inHandlerGate.SetResult(true);
-                await releaseGate.Task.WaitAsync(ct).ConfigureAwait(false);
-                return new AttributeReadResult(
-                    ServiceResult.Good, new Variant(7.0), StatusCodes.Good, DateTimeUtc.Now);
-            };
+                await releaseGate.Task.WaitAsync(c.CancellationToken).ConfigureAwait(false);
+                return new ValueReadResult(new Variant(7.0), StatusCodes.Good, DateTimeUtc.Now);
+            });
 
             var dv = new DataValue();
             Task<(ServiceResult, DataValue)> readTask = v.ReadAttributeAsync(
@@ -335,8 +332,8 @@ namespace Opc.Ua.Types.Tests.State
             // so promote it to Good to validate the success path.
             v.StatusCode = StatusCodes.Good;
 
-            v.OnSimpleReadValueAsync = (c, n, ct) => new ValueTask<AttributeSimpleReadResult>(
-                new AttributeSimpleReadResult(ServiceResult.Good, new Variant(123.5)));
+            v.ValueSource = new CallbackValueSource((c, n, request) => new ValueTask<ValueReadResult>(
+                new ValueReadResult(new Variant(123.5))));
 
             var dv = new DataValue();
             (ServiceResult result, dv) = await v.ReadAttributeAsync(ctx, Attributes.Value, NumericRange.Null, QualifiedName.Null, dv).ConfigureAwait(false);
@@ -355,8 +352,8 @@ namespace Opc.Ua.Types.Tests.State
             // propagates a non-Good cached code to the caller.
             Assert.That(v.StatusCode.Code, Is.EqualTo((uint)StatusCodes.BadWaitingForInitialData));
 
-            v.OnSimpleReadValueAsync = (c, n, ct) => new ValueTask<AttributeSimpleReadResult>(
-                new AttributeSimpleReadResult(ServiceResult.Good, new Variant(123.5)));
+            v.ValueSource = new CallbackValueSource((c, n, request) => new ValueTask<ValueReadResult>(
+                new ValueReadResult(new Variant(123.5))));
 
             var dv = new DataValue();
             (ServiceResult result, dv) = await v.ReadAttributeAsync(ctx, Attributes.Value, NumericRange.Null, QualifiedName.Null, dv).ConfigureAwait(false);
@@ -375,14 +372,14 @@ namespace Opc.Ua.Types.Tests.State
             using var cts = new CancellationTokenSource();
             CancellationToken seenToken = default;
 
-            v.OnReadValueAsync = (c, n, range, encoding, ct) =>
+            v.ValueSource = new CallbackValueSource((c, n, request) =>
             {
+                CancellationToken ct = c.CancellationToken;
                 seenToken = ct;
                 ct.ThrowIfCancellationRequested();
-                return new ValueTask<AttributeReadResult>(
-                    new AttributeReadResult(
-                        ServiceResult.Good, new Variant(0.0), StatusCodes.Good, DateTimeUtc.Now));
-            };
+                return new ValueTask<ValueReadResult>(
+                    new ValueReadResult(new Variant(0.0), StatusCodes.Good, DateTimeUtc.Now));
+            });
 
             await cts.CancelAsync().ConfigureAwait(false);
             var dv = new DataValue();
@@ -404,7 +401,7 @@ namespace Opc.Ua.Types.Tests.State
             SystemContext ctx = CreateSystemContext();
             BaseDataVariableState v = CreateReadableVariable();
 
-            v.OnReadValueAsync = (c, n, range, encoding, ct) => throw new InvalidOperationException("boom");
+            v.ValueSource = new CallbackValueSource((c, n, request) => throw new InvalidOperationException("boom"));
 
             var dv = new DataValue();
             (ServiceResult result, dv) = await v.ReadAttributeAsync(ctx, Attributes.Value, NumericRange.Null, QualifiedName.Null, dv).ConfigureAwait(false);
@@ -420,12 +417,12 @@ namespace Opc.Ua.Types.Tests.State
             BaseDataVariableState v = CreateReadableVariable();
             double observedValue = double.NaN;
 
-            v.OnWriteValueAsync = (c, n, range, value, ct) =>
+            v.ValueSource = new CallbackValueSource(null, (c, n, request) =>
             {
-                observedValue = value.GetDouble();
+                observedValue = request.Value.GetDouble();
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(ServiceResult.Good));
-            };
+            }) { SupportsIndexRangeWrites = true };
 
             var dv = new DataValue(
                 new Variant(99.5),
@@ -478,13 +475,13 @@ namespace Opc.Ua.Types.Tests.State
                 }));
             Variant observedValue = Variant.Null;
             int handlerCalls = 0;
-            variable.OnSimpleWriteValueAsync = (_, _, value, _) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, request) =>
             {
                 handlerCalls++;
-                observedValue = value;
+                observedValue = request.Value;
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(ServiceResult.Good));
-            };
+            });
 
             int[] input = [5, 6];
             var sourceTimestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 1);
@@ -536,8 +533,8 @@ namespace Opc.Ua.Types.Tests.State
                 Is.False);
             SystemContext context = CreateSystemContext();
             var variable = CreateCoreOverrideVariable();
-            variable.OnSimpleWriteValueAsync = (_, _, _, _) =>
-                new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
+                new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good)));
             variable.BindWriteOperationExecutor(CreateSerializedWriteExecutor());
             var coreEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var coreRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -655,8 +652,8 @@ namespace Opc.Ua.Types.Tests.State
         {
             SystemContext context = CreateSystemContext();
             var variable = CreateCoreOverrideVariable();
-            variable.OnSimpleWriteValueAsync = (_, _, _, _) =>
-                new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
+                new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good)));
             variable.BindWriteOperationExecutor(CreateSerializedWriteExecutor());
             using var nestedCancellation = new CancellationTokenSource();
             variable.NestedWriteToken = nestedCancellation.Token;
@@ -719,8 +716,11 @@ namespace Opc.Ua.Types.Tests.State
                 Value = Variant.From(s_initialArray)
             };
             variable.BindWriteOperationExecutor(CreateInlineWriteExecutor());
-            variable.OnWriteValueAsync = (_, _, _, _, _) =>
-                new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
+                new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good)))
+            {
+                SupportsIndexRangeWrites = true
+            };
             var sourceTimestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 2);
 
             ServiceResult result = await variable.WriteAttributeAsync(
@@ -748,9 +748,12 @@ namespace Opc.Ua.Types.Tests.State
             variable.StatusCode = StatusCodes.Uncertain;
             variable.Timestamp = originalTimestamp;
             variable.BindWriteOperationExecutor(CreateInlineWriteExecutor());
-            variable.OnWriteValueAsync = (_, _, _, _, _) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
                 new ValueTask<AttributeWriteResult>(
-                    new AttributeWriteResult(ServiceResult.Good) { SuppressCacheUpdate = true });
+                    new AttributeWriteResult(ServiceResult.Good) { SuppressCacheUpdate = true }))
+            {
+                SupportsIndexRangeWrites = true
+            };
 
             ServiceResult result = await variable.WriteAttributeAsync(
                 context,
@@ -784,8 +787,15 @@ namespace Opc.Ua.Types.Tests.State
             int calls = 0;
             double observedValue = 0;
             StatusCode reentrantStatus = StatusCodes.Good;
-            variable.OnWriteValueAsync = (_, _, _, _, _) =>
+            int sourceWrites = 0;
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
+                // the source also receives the later synchronous writes: only the first
+                // write exercises the scenario.
+                if (++sourceWrites > 1)
+                {
+                    return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+                }
                 if (scenario == "cancel")
                 {
                     cancellation.Cancel();
@@ -807,7 +817,7 @@ namespace Opc.Ua.Types.Tests.State
                         }
                     }
                 });
-            };
+            }) { SupportsIndexRangeWrites = true };
 
             ServiceResult result = await variable.WriteAttributeAsync(
                 context,
@@ -853,11 +863,11 @@ namespace Opc.Ua.Types.Tests.State
             variable.Timestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 9);
             variable.BindWriteOperationExecutor(CreateInlineWriteExecutor());
             int calls = 0;
-            variable.OnWriteValueAsync = (_, _, _, _, _) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 calls++;
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            };
+            }) { SupportsIndexRangeWrites = true };
             await variable.ClearChangeMasksAsync(context, false).ConfigureAwait(false);
 
             ServiceResult result = await variable.WriteAttributeAsync(
@@ -881,9 +891,12 @@ namespace Opc.Ua.Types.Tests.State
             BaseDataVariableState v = CreateReadableVariable();
             v.Value = 1.0;
 
-            v.OnWriteValueAsync = (c, n, range, value, ct) =>
+            v.ValueSource = new CallbackValueSource(null, (c, n, request) =>
                 new ValueTask<AttributeWriteResult>(
-                    new AttributeWriteResult(StatusCodes.BadInvalidArgument));
+                    new AttributeWriteResult(StatusCodes.BadInvalidArgument)))
+            {
+                SupportsIndexRangeWrites = true
+            };
 
             var dv = new DataValue(
                 new Variant(99.5),
@@ -919,12 +932,12 @@ namespace Opc.Ua.Types.Tests.State
             v.BindWriteOperationExecutor(CreateInlineWriteExecutor());
             NumericRange observedRange = NumericRange.Null;
 
-            v.OnWriteValueAsync = (c, n, range, value, ct) =>
+            v.ValueSource = new CallbackValueSource(null, (c, n, request) =>
             {
-                observedRange = range;
+                observedRange = request.IndexRange;
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(ServiceResult.Good));
-            };
+            }) { SupportsIndexRangeWrites = true };
 
             var sourceTimestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 4);
             var dv = new DataValue(
@@ -965,9 +978,11 @@ namespace Opc.Ua.Types.Tests.State
                 UserAccessLevel = AccessLevels.CurrentReadOrWrite |
                     AccessLevels.StatusWrite |
                     AccessLevels.TimestampWrite,
-                OnWriteValueAsync = (c, n, range, value, ct) =>
-                    new ValueTask<AttributeWriteResult>(
-                        new AttributeWriteResult(ServiceResult.Good))
+                ValueSource = new CallbackValueSource(null, (c, n, request) =>
+                    new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good)))
+                {
+                    SupportsIndexRangeWrites = true
+                }
             };
 
             await v.ClearChangeMasksAsync(ctx, false).ConfigureAwait(false);
@@ -997,8 +1012,8 @@ namespace Opc.Ua.Types.Tests.State
             SystemContext ctx = CreateSystemContext();
             BaseDataVariableState v = CreateReadableVariable();
 
-            v.OnSimpleWriteValueAsync = (c, n, value, ct) => new ValueTask<AttributeWriteResult>(
-                new AttributeWriteResult(ServiceResult.Good));
+            v.ValueSource = new CallbackValueSource(null, (c, n, request) => new ValueTask<AttributeWriteResult>(
+                new AttributeWriteResult(ServiceResult.Good)));
 
             var dv = new DataValue(
                 new Variant(11.0),
@@ -1016,8 +1031,8 @@ namespace Opc.Ua.Types.Tests.State
         {
             SystemContext ctx = CreateSystemContext();
             BaseDataVariableState v = CreateReadableVariable();
-            v.OnSimpleWriteValueAsync = (c, n, value, ct) => new ValueTask<AttributeWriteResult>(
-                new AttributeWriteResult(ServiceResult.Good));
+            v.ValueSource = new CallbackValueSource(null, (c, n, request) => new ValueTask<AttributeWriteResult>(
+                new AttributeWriteResult(ServiceResult.Good)));
 
             var range = NumericRange.Parse("0:3");
             var dv = new DataValue(
@@ -1032,7 +1047,7 @@ namespace Opc.Ua.Types.Tests.State
         }
 
         /// <summary>
-        /// Verifies that the synchronous simple hook rejects indexed writes before calling the handler.
+        /// Verifies that a synchronous write handler source rejects indexed writes before calling the handler.
         /// </summary>
         [Test]
         public void WriteAttributeRejectsIndexRangeOnSimpleSyncHandler()
@@ -1042,11 +1057,11 @@ namespace Opc.Ua.Types.Tests.State
             SystemContext ctx = CreateSystemContext();
             BaseDataVariableState v = CreateReadableVariable();
             bool called = false;
-            v.OnSimpleWriteValue = (_, _, ref _) =>
+            v.ValueSource = VariableValueSource.Callback(null, (NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
             {
                 called = true;
                 return ServiceResult.Good;
-            };
+            });
 
             ServiceResult result = v.WriteAttribute(
                 ctx,
@@ -1091,19 +1106,18 @@ namespace Opc.Ua.Types.Tests.State
         }
 
         /// <summary>
-        /// Bound writes without native async hooks reject before synchronous callbacks or cache mutation.
+        /// Bound async writes of the stored value and of a synchronous handler source are
+        /// native: both commit (the former "no async hook" rejection is gone), and a later
+        /// synchronous write through the same executor still succeeds.
         /// </summary>
-        [TestCase(0)]
-        [TestCase(1)]
-        [TestCase(2)]
-        public async Task BoundWriteAttributeAsyncRejectsSynchronousFallbackWithoutChangingCacheAsync(int handler)
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task BoundWriteAttributeAsyncWritesStoredAndSynchronousSourcesAsync(bool handler)
         {
             SystemContext context = CreateSystemContext();
             BaseDataVariableState variable = CreateReadableVariable();
             variable.Value = new Variant(1.0);
             variable.StatusCode = StatusCodes.Uncertain;
-            var timestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 5);
-            variable.Timestamp = timestamp;
             int calls = 0;
             int accessChecks = 0;
             variable.OnReadUserAccessLevel = (_, _, ref _) =>
@@ -1111,147 +1125,70 @@ namespace Opc.Ua.Types.Tests.State
                 accessChecks++;
                 return ServiceResult.Good;
             };
-            if (handler == 1)
+            if (handler)
             {
-                variable.OnWriteValue = (
-                    ISystemContext _, NodeState _, NumericRange _, QualifiedName _,
-                    ref Variant _, ref StatusCode _, ref DateTimeUtc _) =>
-                {
-                    calls++;
-                    return ServiceResult.Good;
-                };
-            }
-            else if (handler == 2)
-            {
-                variable.OnSimpleWriteValue = (_, _, ref _) =>
-                {
-                    calls++;
-                    return ServiceResult.Good;
-                };
+                variable.ValueSource = VariableValueSource.Callback(
+                    null,
+                    (NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
+                    {
+                        calls++;
+                        return ServiceResult.Good;
+                    });
             }
             variable.BindWriteOperationExecutor(CreateSerializedWriteExecutor());
-            await variable.ClearChangeMasksAsync(context, false).ConfigureAwait(false);
-            NodeStateChangeMasks changeMasks = variable.ChangeMasks;
 
             ServiceResult result = await variable.WriteAttributeAsync(
                 context, Attributes.Value, NumericRange.Null, new DataValue(new Variant(2.0)));
 
-            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadNotSupported));
-            Assert.That(calls, Is.Zero);
-            Assert.That(accessChecks, Is.Zero);
-            Assert.That(variable.Value.GetDouble(), Is.EqualTo(1.0));
-            Assert.That(variable.StatusCode, Is.EqualTo(StatusCodes.Uncertain));
-            Assert.That(variable.Timestamp, Is.EqualTo(timestamp));
-            Assert.That(variable.ChangeMasks, Is.EqualTo(changeMasks));
+            Assert.That(ServiceResult.IsGood(result), Is.True);
+            Assert.That(calls, Is.EqualTo(handler ? 1 : 0));
+            Assert.That(accessChecks, Is.EqualTo(1));
+            Assert.That(variable.Value.GetDouble(), Is.EqualTo(2.0));
 
             ServiceResult synchronous = variable.WriteAttribute(
                 context, Attributes.Value, NumericRange.Null, new DataValue(new Variant(3.0)));
             Assert.That(ServiceResult.IsGood(synchronous), Is.True);
-            Assert.That(calls, Is.EqualTo(handler == 0 ? 0 : 1));
-            Assert.That(accessChecks, Is.EqualTo(1));
+            Assert.That(calls, Is.EqualTo(handler ? 2 : 0));
+            Assert.That(accessChecks, Is.EqualTo(2));
             Assert.That(variable.Value.GetDouble(), Is.EqualTo(3.0));
         }
-
         /// <summary>
-        /// Unsupported whole and indexed writes cannot invoke sync hooks or change cached value and metadata.
-        /// </summary>
-        [TestCase(0, false)]
-        [TestCase(0, true)]
-        [TestCase(1, false)]
-        [TestCase(1, true)]
-        [TestCase(2, false)]
-        [TestCase(2, true)]
-        public async Task BoundWriteAttributeAsyncRejectsMetadataBeforeSynchronousFallbackAsync(
-            int handler, bool indexed)
-        {
-            SystemContext context = CreateSystemContext();
-            BaseDataVariableState variable = CreateReadableVariable();
-            variable.DataType = DataTypeIds.Int32;
-            variable.ValueRank = ValueRanks.OneDimension;
-            variable.AccessLevel |= AccessLevels.StatusWrite | AccessLevels.TimestampWrite;
-            variable.UserAccessLevel |= AccessLevels.StatusWrite | AccessLevels.TimestampWrite;
-            variable.Value = Variant.From(s_initialArray);
-            variable.StatusCode = StatusCodes.Uncertain;
-            var timestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 6);
-            variable.Timestamp = timestamp;
-            int calls = 0;
-            if (handler == 1)
-            {
-                variable.OnWriteValue = (
-                    ISystemContext _, NodeState _, NumericRange _, QualifiedName _,
-                    ref Variant _, ref StatusCode _, ref DateTimeUtc _) =>
-                {
-                    calls++;
-                    return ServiceResult.Good;
-                };
-            }
-            else if (handler == 2)
-            {
-                variable.OnSimpleWriteValue = (_, _, ref _) =>
-                {
-                    calls++;
-                    return ServiceResult.Good;
-                };
-            }
-            variable.BindWriteOperationExecutor(CreateInlineWriteExecutor());
-            await variable.ClearChangeMasksAsync(context, false).ConfigureAwait(false);
-            NodeStateChangeMasks changeMasks = variable.ChangeMasks;
-
-            ServiceResult result = await variable.WriteAttributeAsync(
-                context,
-                Attributes.Value,
-                indexed ? NumericRange.Parse("1:2") : NumericRange.Null,
-                new DataValue(
-                    Variant.From(s_slice), StatusCodes.Good, new DateTimeUtc(2026, 1, 1, 0, 0, 8)));
-
-            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadNotSupported));
-            Assert.That(calls, Is.Zero);
-            Assert.That(variable.Value.GetInt32Array(), Is.EqualTo(s_initialArray.ToArrayOf()));
-            Assert.That(variable.StatusCode, Is.EqualTo(StatusCodes.Uncertain));
-            Assert.That(variable.Timestamp, Is.EqualTo(timestamp));
-            Assert.That(variable.ChangeMasks, Is.EqualTo(changeMasks));
-        }
-
-        /// <summary>
-        /// A custom core calling base without native async hooks rejects and releases admission.
+        /// A custom core calling base commits through the stored value or a callback source and
+        /// releases admission after every write.
         /// </summary>
         [Test]
-        public async Task BoundCoreOverrideCallingBaseWithoutAsyncHooksRejectsAndReleasesAdmissionAsync()
+        public async Task BoundCoreOverrideCallingBaseCommitsAndReleasesAdmissionAsync()
         {
             SystemContext context = CreateSystemContext();
             var variable = CreateCoreOverrideVariable();
             variable.BindWriteOperationExecutor(CreateSerializedWriteExecutor());
-            variable.StatusCode = StatusCodes.Uncertain;
-            var timestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 7);
-            variable.Timestamp = timestamp;
 
             ServiceResult result = await variable.WriteAttributeAsync(
                 context, Attributes.Value, NumericRange.Null, new DataValue(new Variant(2.0)));
 
-            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadNotSupported));
+            Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(variable.LastAttributeId, Is.EqualTo(Attributes.Value));
-            Assert.That(variable.Value.GetDouble(), Is.EqualTo(1.0));
-            Assert.That(variable.StatusCode, Is.EqualTo(StatusCodes.Uncertain));
-            Assert.That(variable.Timestamp, Is.EqualTo(timestamp));
+            Assert.That(variable.Value.GetDouble(), Is.EqualTo(2.0));
 
-            variable.OnSimpleWriteValueAsync = (_, _, _, _) =>
-                new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+            int calls = 0;
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
+            {
+                calls++;
+                return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+            });
             ServiceResult retry = await variable.WriteAttributeAsync(
                 context, Attributes.Value, NumericRange.Null, new DataValue(new Variant(3.0)));
             Assert.That(ServiceResult.IsGood(retry), Is.True);
+            Assert.That(calls, Is.EqualTo(1));
             Assert.That(variable.Value.GetDouble(), Is.EqualTo(3.0));
 
-            variable.OnSimpleWriteValueAsync = null;
-            StatusCode statusAfterRetry = variable.StatusCode;
-            DateTimeUtc timestampAfterRetry = variable.Timestamp;
-            ServiceResult unsupportedAgain = await variable.WriteAttributeAsync(
+            variable.ValueSource = VariableValueSource.Stored;
+            ServiceResult stored = await variable.WriteAttributeAsync(
                 context, Attributes.Value, NumericRange.Null, new DataValue(new Variant(4.0)));
-            Assert.That(unsupportedAgain.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadNotSupported));
-            Assert.That(variable.Value.GetDouble(), Is.EqualTo(3.0));
-            Assert.That(variable.StatusCode, Is.EqualTo(statusAfterRetry));
-            Assert.That(variable.Timestamp, Is.EqualTo(timestampAfterRetry));
+            Assert.That(ServiceResult.IsGood(stored), Is.True);
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(variable.Value.GetDouble(), Is.EqualTo(4.0));
         }
-
         /// <summary>
         /// Unbound writes continue invoking synchronous handlers and committing their result.
         /// </summary>
@@ -1264,20 +1201,24 @@ namespace Opc.Ua.Types.Tests.State
             int calls = 0;
             if (simple)
             {
-                variable.OnSimpleWriteValue = (_, _, ref _) =>
-                {
-                    calls++;
-                    return ServiceResult.Good;
-                };
+                variable.ValueSource = VariableValueSource.Callback(
+                    null,
+                    (NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
+                    {
+                        calls++;
+                        return ServiceResult.Good;
+                    });
             }
             else
             {
-                variable.OnWriteValue = (
-                    ISystemContext _, NodeState _, NumericRange _, QualifiedName _,
-                    ref Variant _, ref StatusCode _, ref DateTimeUtc _) =>
+                // a callback that completes synchronously.
+                variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
                 {
                     calls++;
-                    return ServiceResult.Good;
+                    return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+                })
+                {
+                    SupportsIndexRangeWrites = true
                 };
             }
 
@@ -1290,11 +1231,12 @@ namespace Opc.Ua.Types.Tests.State
         }
 
         /// <summary>
-        /// Native async hooks take precedence over sync hooks on bound nodes.
+        /// A variable has one value source: assigning a source replaces the previous one, so a
+        /// synchronous handler source assigned first never runs.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
-        public async Task BoundWriteAttributeAsyncPrefersNativeAsyncHooksAsync(bool simple)
+        public async Task BoundWriteAttributeAsyncUsesTheLastAssignedValueSourceAsync(bool simple)
         {
             SystemContext context = CreateSystemContext();
             BaseDataVariableState variable = CreateReadableVariable();
@@ -1307,32 +1249,30 @@ namespace Opc.Ua.Types.Tests.State
                 accessChecks++;
                 return ServiceResult.Good;
             };
-            variable.OnWriteValue = (
-                ISystemContext _, NodeState _, NumericRange _, QualifiedName _,
-                ref Variant _, ref StatusCode _, ref DateTimeUtc _) =>
-            {
-                synchronousCalls++;
-                return StatusCodes.BadNotSupported;
-            };
-            variable.OnSimpleWriteValue = (_, _, ref _) =>
-            {
-                synchronousCalls++;
-                return StatusCodes.BadNotSupported;
-            };
+            variable.ValueSource = VariableValueSource.Callback(
+                null,
+                (NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
+                {
+                    synchronousCalls++;
+                    return StatusCodes.BadNotSupported;
+                });
             if (simple)
             {
-                variable.OnSimpleWriteValueAsync = (_, _, _, _) =>
+                variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
                 {
                     asynchronousCalls++;
                     return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-                };
+                });
             }
             else
             {
-                variable.OnWriteValueAsync = (_, _, _, _, _) =>
+                variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
                 {
                     asynchronousCalls++;
                     return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+                })
+                {
+                    SupportsIndexRangeWrites = true
                 };
             }
 
@@ -1350,13 +1290,12 @@ namespace Opc.Ua.Types.Tests.State
         {
             SystemContext ctx = CreateSystemContext();
             BaseDataVariableState v = CreateReadableVariable();
-            v.OnReadValueAsync = (c, n, range, encoding, ct) =>
+            v.ValueSource = new CallbackValueSource((c, n, request) =>
             {
-                Assert.Fail("OnReadValueAsync must not run for non-Value attributes.");
-                return new ValueTask<AttributeReadResult>(
-                    new AttributeReadResult(
-                        ServiceResult.Good, Variant.Null, StatusCodes.Good, DateTimeUtc.Now));
-            };
+                Assert.Fail("The value source must not run for non-Value attributes.");
+                return new ValueTask<ValueReadResult>(
+                    new ValueReadResult(Variant.Null, StatusCodes.Good, DateTimeUtc.Now));
+            });
 
             var dv = new DataValue();
             (ServiceResult result, dv) = await v.ReadAttributeAsync(
@@ -1372,11 +1311,11 @@ namespace Opc.Ua.Types.Tests.State
             SystemContext ctx = CreateSystemContext();
             BaseDataVariableState v = CreateReadableVariable();
             v.AccessLevel = AccessLevels.None;
-            v.OnReadValueAsync = (c, n, range, encoding, ct) =>
+            v.ValueSource = new CallbackValueSource((c, n, request) =>
             {
                 Assert.Fail("Async hook must not run when CurrentRead is denied.");
-                return new ValueTask<AttributeReadResult>(default(AttributeReadResult));
-            };
+                return new ValueTask<ValueReadResult>(default(ValueReadResult));
+            });
 
             var dv = new DataValue();
             (ServiceResult result, dv) = await v.ReadAttributeAsync(ctx, Attributes.Value, NumericRange.Null, QualifiedName.Null, dv).ConfigureAwait(false);
@@ -1390,10 +1329,13 @@ namespace Opc.Ua.Types.Tests.State
             SystemContext ctx = CreateSystemContext();
             BaseDataVariableState v = CreateReadableVariable();
             v.AccessLevel = AccessLevels.CurrentRead;
-            v.OnWriteValueAsync = (c, n, range, value, ct) =>
+            v.ValueSource = new CallbackValueSource(null, (c, n, request) =>
             {
                 Assert.Fail("Async hook must not run when CurrentWrite is denied.");
                 return new ValueTask<AttributeWriteResult>(default(AttributeWriteResult));
+            })
+            {
+                SupportsIndexRangeWrites = true
             };
 
             var dv = new DataValue(

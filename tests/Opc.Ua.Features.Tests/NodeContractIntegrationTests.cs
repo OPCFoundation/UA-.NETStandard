@@ -531,7 +531,7 @@ namespace Opc.Ua.Features.Tests
                     ValueRank = ValueRanks.Scalar,
                     AccessLevel = AccessLevels.CurrentRead,
                     UserAccessLevel = AccessLevels.CurrentRead,
-                    OnReadValueAsync = ReadSizeAsync
+                    ValueSource = new CallbackValueSource(ReadSizeAsync)
                 };
                 size.CreateAsPredefinedNode(SystemContext, cancellationToken);
                 return AddPredefinedNodeAsync(size, cancellationToken);
@@ -545,22 +545,19 @@ namespace Opc.Ua.Features.Tests
                 return new ValueTask<ArrayOf<LocalReference>>([]);
             }
 
-            private async ValueTask<AttributeReadResult> ReadSizeAsync(
-                ISystemContext context,
-                NodeState node,
-                NumericRange indexRange,
-                QualifiedName dataEncoding,
-                CancellationToken cancellationToken)
+            private async ValueTask<ValueReadResult> ReadSizeAsync(
+                NodeCallbackContext context,
+                BaseVariableState node,
+                ValueReadRequest request)
             {
+                CancellationToken cancellationToken = context.CancellationToken;
                 FileSystemEntry? entry = await m_provider.GetEntryAsync("payload.bin", cancellationToken)
                     .ConfigureAwait(false);
                 if (entry is not { } file)
                 {
-                    return new AttributeReadResult(
-                        StatusCodes.BadNodeIdUnknown, Variant.Null, StatusCodes.BadNodeIdUnknown, DateTimeUtc.Now);
+                    return ValueReadResult.FromError(StatusCodes.BadNodeIdUnknown);
                 }
-                return new AttributeReadResult(
-                    ServiceResult.Good, new Variant((ulong)file.Length), StatusCodes.Good, DateTimeUtc.Now);
+                return new ValueReadResult(new Variant((ulong)file.Length), StatusCodes.Good, DateTimeUtc.Now);
             }
 
             private readonly IFileSystemProvider m_provider;

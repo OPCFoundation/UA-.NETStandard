@@ -156,15 +156,15 @@ namespace Opc.Ua.AI.Server
             m_files.Attach(response, entry.Response, writable: false, context => IsOwner(context, entry.Owner));
             m_files.Own(entry.Node, request, response);
 
-            Child<ExecuteMethodState>(entry.Node, BrowseNames.Execute).OnCallAsync =
-                (context, method, objectId, ct) => ExecuteTransferAsync(context, objectId, ct);
+            Child<ExecuteMethodState>(entry.Node, BrowseNames.Execute).OnCall =
+                (context, method, objectId) =>
+                    ExecuteTransferAsync(context.SystemContext, objectId, context.CancellationToken);
 
             // Materialised rather than looked up. FindChild does not create, so an
             // optional Method reached that way is silently absent: the sample would
             // claim to support Abort and publish nothing.
-            Child<MethodState>(entry.Node, BrowseNames.Abort).OnCallMethod2Async = (
-                context, method, objectId, inputs, outputs, ct) =>
-                DiscardTransferAsync(context, objectId, ct);
+            Child<MethodState>(entry.Node, BrowseNames.Abort).OnCall = (context, call) =>
+                DiscardTransferAsync(context.SystemContext, call.ObjectId, context.CancellationToken);
         }
 
         /// <summary>

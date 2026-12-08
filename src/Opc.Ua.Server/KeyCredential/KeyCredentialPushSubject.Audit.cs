@@ -37,15 +37,17 @@ namespace Opc.Ua.Server
     public sealed partial class KeyCredentialPushSubject
     {
         private async ValueTask<CreateCredentialMethodStateResult> OnAuditedCreateCredentialAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            CreateCredentialMethodState method,
             NodeId objectId,
             string name,
             string resourceUri,
             string profileUri,
-            ArrayOf<string> endpointUrls,
-            CancellationToken ct = default)
+            ArrayOf<string> endpointUrls)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken ct = callContext.CancellationToken;
+
             DateTime started = DateTime.UtcNow;
             ArrayOf<Variant> arguments = ArrayOf.Wrapped(new[]
             {
@@ -70,15 +72,17 @@ namespace Opc.Ua.Server
         }
 
         private async ValueTask<KeyCredentialUpdateMethodStateResult> OnAuditedUpdateCredentialAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            KeyCredentialUpdateMethodState method,
             NodeId objectId,
             string credentialId,
             ByteString credentialSecret,
             string certificateThumbprint,
-            string securityPolicyUri,
-            CancellationToken ct = default)
+            string securityPolicyUri)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken ct = callContext.CancellationToken;
+
             DateTime started = DateTime.UtcNow;
             ArrayOf<Variant> arguments = ArrayOf.Wrapped(new[]
             {
@@ -105,13 +109,13 @@ namespace Opc.Ua.Server
         }
 
         private async ValueTask<ServiceResult> OnAuditedDeleteCredentialAsync(
-            ISystemContext context,
-            MethodState method,
-            NodeId objectId,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments,
-            CancellationToken ct = default)
+            NodeCallbackContext callContext,
+            MethodCall call)
         {
+            ISystemContext context = callContext.SystemContext;
+            MethodState method = call.Method;
+            NodeId objectId = call.ObjectId;
+            CancellationToken ct = callContext.CancellationToken;
             DateTime started = DateTime.UtcNow;
             // read before the call: a successful delete removes the credential node
             string resourceUri = GetResourceUri(method);
@@ -119,7 +123,7 @@ namespace Opc.Ua.Server
             try
             {
                 result = await OnDeleteCredentialAsync(
-                    context, method, objectId, inputArguments, outputArguments, ct).ConfigureAwait(false);
+                    context, method, objectId, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (IsAuditedFailure(ex, ct))
             {

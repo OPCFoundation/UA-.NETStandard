@@ -483,13 +483,13 @@ namespace Opc.Ua.PubSub.Server
             MethodState? removeConn = diagnosticsNodeManager
                 .FindPredefinedNode<MethodState>(new NodeId(RemoveConnectionNodeId));
 
-            enable?.OnCallMethod = MethodHandlers.OnEnable;
-            disable?.OnCallMethod = MethodHandlers.OnDisable;
+            BindStandardMethod(enable, MethodHandlers.OnEnable);
+            BindStandardMethod(disable, MethodHandlers.OnDisable);
             if (m_options.ExposeConfigurationMethods)
             {
                 if (setKeys is not null)
                 {
-                    setKeys.OnCallMethod = MethodHandlers.OnSetSecurityKeys;
+                    BindStandardMethod(setKeys, MethodHandlers.OnSetSecurityKeys);
                     // Part 14 §9.1.3.3: the pushing SKS holds SecurityKeyServerPush; the handler
                     // asks the server authorization policy (SecurityKeyPush) for the rest.
                     setKeys.RolePermissions =
@@ -525,13 +525,24 @@ namespace Opc.Ua.PubSub.Server
                     .FindPredefinedNode<MethodState>(new NodeId(AddPushTargetNodeId));
                 MethodState? removePushTarget = diagnosticsNodeManager
                     .FindPredefinedNode<MethodState>(new NodeId(RemovePushTargetNodeId));
-                getKeys?.OnCallMethod2 = MethodHandlers.OnGetSecurityKeys;
-                getKeys?.OnCallMethod2Async = MethodHandlers.OnGetSecurityKeysAsync;
-                getGroup?.OnCallMethod = OnGetSecurityGroup;
-                addGroup?.OnCallMethod = OnAddSecurityGroup;
-                removeGroup?.OnCallMethod = OnRemoveSecurityGroup;
-                addPushTarget?.OnCallMethod = OnAddPushTarget;
-                removePushTarget?.OnCallMethod = OnRemovePushTarget;
+                getKeys?.OnCall = async (context, call) =>
+                {
+                    var outputs = new List<Variant>(call.OutputArguments.Length);
+                    ServiceResult result = await MethodHandlers.OnGetSecurityKeysAsync(
+                        context.SystemContext,
+                        call.Method,
+                        call.ObjectId,
+                        call.InputArguments,
+                        outputs,
+                        context.CancellationToken).ConfigureAwait(false);
+                    CopyOutputArguments(outputs, call);
+                    return result;
+                };
+                BindStandardMethod(getGroup, OnGetSecurityGroup);
+                BindStandardMethod(addGroup, OnAddSecurityGroup);
+                BindStandardMethod(removeGroup, OnRemoveSecurityGroup);
+                BindStandardMethod(addPushTarget, OnAddPushTarget);
+                BindStandardMethod(removePushTarget, OnRemovePushTarget);
             }
 
             m_methodsBound = enable is not null || disable is not null;
@@ -572,7 +583,7 @@ namespace Opc.Ua.PubSub.Server
         private static void BindStandardMethod(
             IServerNodeManager diagnosticsNodeManager,
             NodeId nodeId,
-            GenericMethodCalledEventHandler handler)
+            AppendOutputMethodHandler handler)
         {
             MethodState? method = diagnosticsNodeManager.FindPredefinedNode<MethodState>(nodeId);
             BindStandardMethod(method, handler);
@@ -581,14 +592,52 @@ namespace Opc.Ua.PubSub.Server
         /// <summary>
         /// Adapts append-style handlers to MethodState's preinitialized output slots.
         /// </summary>
-        private static void BindStandardMethod(MethodState? method, GenericMethodCalledEventHandler handler)
+        private static void BindStandardMethod(MethodState? method, AppendOutputMethodHandler handler)
         {
-            method?.OnCallMethod = (context, calledMethod, inputs, outputs) =>
-                {
-                    outputs.Clear();
-                    return handler(context, calledMethod, inputs, outputs);
-                };
+            method?.OnCall = ToMethodCallHandler(handler);
         }
+
+        /// <summary>
+        /// Wraps an append-style handler: it appends its outputs to an empty list, which
+        /// is copied onto the declared output slots of the call.
+        /// </summary>
+        private static MethodCallHandler ToMethodCallHandler(AppendOutputMethodHandler handler)
+        {
+            return MethodCall.FromSync((context, call) =>
+            {
+                var outputs = new List<Variant>(call.OutputArguments.Length);
+                ServiceResult result = handler(context.SystemContext, call.Method, call.InputArguments, outputs);
+                CopyOutputArguments(outputs, call);
+                return result;
+            });
+        }
+
+        private static void CopyOutputArguments(List<Variant> outputs, MethodCall call)
+        {
+            // the methods the manager creates itself declare no output arguments.
+            if (call.Method.OutputArguments == null)
+            {
+                call.SetUndeclaredOutputArguments([.. outputs]);
+                return;
+            }
+            for (int ii = 0; ii < outputs.Count && ii < call.OutputArguments.Length; ii++)
+            {
+                call.OutputArguments[ii] = outputs[ii];
+            }
+        }
+
+        /// <summary>
+        /// A method handler that appends its output arguments to <paramref name="outputArguments"/>.
+        /// </summary>
+        /// <param name="context">The system context.</param>
+        /// <param name="method">The called method.</param>
+        /// <param name="inputArguments">The input arguments.</param>
+        /// <param name="outputArguments">The list the output arguments are appended to.</param>
+        internal delegate ServiceResult AppendOutputMethodHandler(
+            ISystemContext context,
+            MethodState method,
+            ArrayOf<Variant> inputArguments,
+            List<Variant> outputArguments);
 
         private void OnConfigurationChanged(
             object? sender,
@@ -1025,7 +1074,7 @@ namespace Opc.Ua.PubSub.Server
                 UserExecutable = true,
                 RolePermissions = s_configurationMethodPermissions,
                 AccessRestrictions = AccessRestrictionType.SigningRequired,
-                OnCallMethod = (_, _, _, _) =>
+                OnCall = MethodCall.FromSync((_, _) =>
                 {
                     try
                     {
@@ -1042,7 +1091,7 @@ namespace Opc.Ua.PubSub.Server
                         m_logger.PubSubInstanceStatusMethodFailed(ex, browseName, componentId);
                         return new ServiceResult(StatusCodes.BadInvalidState, new LocalizedText(ex.Message));
                     }
-                }
+                })
             };
             status.AddChild(method);
         }
@@ -1449,7 +1498,7 @@ namespace Opc.Ua.PubSub.Server
         private static void AddInjectedMethod(
             BaseObjectState parent,
             string browseName,
-            GenericMethodCalledEventHandler handler,
+            AppendOutputMethodHandler handler,
             NodeId ownerNodeId)
         {
             AddMethod(
@@ -1472,7 +1521,7 @@ namespace Opc.Ua.PubSub.Server
         private static void AddPlainMethod(
             BaseObjectState parent,
             string browseName,
-            GenericMethodCalledEventHandler handler)
+            AppendOutputMethodHandler handler)
         {
             AddMethod(parent, browseName, handler, s_configurationMethodPermissions);
         }
@@ -1480,7 +1529,7 @@ namespace Opc.Ua.PubSub.Server
         private static void AddMethod(
             BaseObjectState parent,
             string browseName,
-            GenericMethodCalledEventHandler handler,
+            AppendOutputMethodHandler handler,
             ArrayOf<RolePermissionType> rolePermissions)
         {
             string parentId = parent.NodeId.IdentifierAsString;
@@ -1495,7 +1544,7 @@ namespace Opc.Ua.PubSub.Server
                 // node itself; nothing is inherited from the parent Object.
                 RolePermissions = rolePermissions,
                 AccessRestrictions = AccessRestrictionType.SigningRequired,
-                OnCallMethod = handler
+                OnCall = ToMethodCallHandler(handler)
             };
             parent.AddChild(method);
         }

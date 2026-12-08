@@ -320,8 +320,8 @@ namespace Opc.Ua.Di.Server.Builders
                     context,
                     sm.Prepare,
                     new QualifiedName("Prepare", diNs));
-                sm.Prepare.OnCallMethod2Async = (ctx, m, oid, ins, outs, ct) =>
-                    InvokePrepareAsync(config, callbackContext, sm, transitions, logger, ct);
+                sm.Prepare.OnCall = (ctx, call) =>
+                    InvokePrepareAsync(config, callbackContext, sm, transitions, logger, ctx.CancellationToken);
             }
             if (sm.Abort != null)
             {
@@ -329,11 +329,11 @@ namespace Opc.Ua.Di.Server.Builders
                     context,
                     sm.Abort,
                     new QualifiedName("Abort", diNs));
-                sm.Abort.OnCallMethod2Async = (ctx, m, oid, ins, outs, ct) =>
-                    InvokeAbortAsync(config, callbackContext, sm, transitions, logger, ct);
+                sm.Abort.OnCall = (ctx, call) =>
+                    InvokeAbortAsync(config, callbackContext, sm, transitions, logger, ctx.CancellationToken);
             }
-            sm.Resume?.OnCallMethod2Async = (ctx, m, oid, ins, outs, ct) =>
-                    InvokeResumeAsync(config, callbackContext, sm, parent, transitions, logger, ct);
+            sm.Resume?.OnCall = (ctx, call) =>
+                    InvokeResumeAsync(config, callbackContext, sm, parent, transitions, logger, ctx.CancellationToken);
 
             return sm;
         }
@@ -364,16 +364,16 @@ namespace Opc.Ua.Di.Server.Builders
             FinaliseChild(context, installPkg, installPkgBn);
             sm.AddChild(installPkg);
             sm.InstallSoftwarePackage = installPkg;
-            installPkg.OnCallMethod2Async =
-                (ctx, m, oid, ins, outs, ct) =>
+            ((MethodState)installPkg).OnCall =
+                (ctx, call) =>
                     InvokeInstallSoftwarePackageAsync(
                         config,
                         callbackContext,
                         sm,
                         transitions,
                         logger,
-                        ins,
-                        ct);
+                        call.InputArguments,
+                        ctx.CancellationToken);
 
             var installFilesBn = new QualifiedName("InstallFiles", diNs);
             InstallFilesMethodState installFiles =
@@ -383,18 +383,18 @@ namespace Opc.Ua.Di.Server.Builders
             FinaliseChild(context, installFiles, installFilesBn);
             sm.AddChild(installFiles);
             sm.InstallFiles = installFiles;
-            installFiles.OnCallMethod2Async =
-                (ctx, m, oid, ins, outs, ct) =>
-                    InvokeInstallFilesAsync(config, callbackContext, sm, transitions, logger, ct);
+            ((MethodState)installFiles).OnCall =
+                (ctx, call) =>
+                    InvokeInstallFilesAsync(config, callbackContext, sm, transitions, logger, ctx.CancellationToken);
 
             var uninstallBn = new QualifiedName("Uninstall", diNs);
             MethodState uninstall =
                 context.CreateInstallationStateMachineType_Uninstall(sm, forInstance: true);
             FinaliseChild(context, uninstall, uninstallBn);
             sm.Uninstall = uninstall;
-            uninstall.OnCallMethod2Async =
-                (ctx, m, oid, ins, outs, ct) =>
-                    InvokeUninstallAsync(config, callbackContext, sm, transitions, logger, ct);
+            uninstall.OnCall =
+                (ctx, call) =>
+                    InvokeUninstallAsync(config, callbackContext, sm, transitions, logger, ctx.CancellationToken);
 
             if (sm.Resume != null)
             {
@@ -402,7 +402,7 @@ namespace Opc.Ua.Di.Server.Builders
                     context,
                     sm.Resume,
                     new QualifiedName("Resume", diNs));
-                sm.Resume.OnCallMethod2Async = (ctx, m, oid, ins, outs, ct) =>
+                sm.Resume.OnCall = (ctx, call) =>
                     new ValueTask<ServiceResult>(
                         transitions.TryResumeInstallation(sm)
                             ? ServiceResult.Good
@@ -444,9 +444,9 @@ namespace Opc.Ua.Di.Server.Builders
                     context,
                     sm.Confirm,
                     new QualifiedName("Confirm", diNs));
-                sm.Confirm.OnCallMethod2Async =
-                    (ctx, m, oid, ins, outs, ct) =>
-                        InvokeConfirmAsync(config, callbackContext, sm, diNs, logger, ct);
+                sm.Confirm.OnCall =
+                    (ctx, call) =>
+                        InvokeConfirmAsync(config, callbackContext, sm, diNs, logger, ctx.CancellationToken);
             }
 
             return sm;

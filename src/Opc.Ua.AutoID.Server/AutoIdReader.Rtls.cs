@@ -25,12 +25,12 @@ namespace Opc.Ua.AutoID.Server
         }
 
         private async ValueTask<GetLocationMethodStateResult> GetLocationCallAsync(
-            ISystemContext context,
+            NodeCallbackContext callContext,
             ScanData identifier,
             LocationTypeEnumeration locationType,
-            string codeType,
-            CancellationToken cancellationToken)
+            string codeType)
         {
+            CancellationToken cancellationToken = callContext.CancellationToken;
             IAutoIdRtlsProvider provider = m_rtlsProvider ??
                 throw ServiceResultException.Create(
                     StatusCodes.BadMethodInvalid,

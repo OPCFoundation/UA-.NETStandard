@@ -61,7 +61,7 @@ namespace Opc.Ua.ECM.Tests
 
             Assert.That(error.Message, Does.StartWith("The ECM graph is missing a required "));
             Assert.That(packet.Value.ToArray(), Is.EqualTo(new byte[] { 9, 8, 7, 6, 5, 4 }));
-            Assert.That(method.OnCallAsync, Is.Null);
+            Assert.That(method.OnCall, Is.Null);
             provider.Verify(value => value.SwitchOffWolAsync(It.IsAny<CancellationToken>()), Times.Never);
         }
 
@@ -94,8 +94,8 @@ namespace Opc.Ua.ECM.Tests
             await using var binding = new EcmWolBinding(context, node, provider.Object,
                 authorize: static (_, _) => new ValueTask<bool>(true));
 
-            var call = await Required(node.SwitchOffWOL).OnCallAsync!(
-                context, Required(node.SwitchOffWOL), node.NodeId, CancellationToken.None);
+            var call = await Required(node.SwitchOffWOL).OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None), Required(node.SwitchOffWOL), node.NodeId);
 
             Assert.That(call.ServiceResult.StatusCode, Is.EqualTo(status));
             Assert.That(call.ReturnCode, Is.EqualTo(code));
@@ -123,8 +123,8 @@ namespace Opc.Ua.ECM.Tests
             Mock<IEcmWolProvider> provider = CreateProvider();
             await using var binding = new EcmWolBinding(context, node, provider.Object);
 
-            var call = await Required(node.SwitchOffWOL).OnCallAsync!(
-                context, Required(node.SwitchOffWOL), node.NodeId, CancellationToken.None);
+            var call = await Required(node.SwitchOffWOL).OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None), Required(node.SwitchOffWOL), node.NodeId);
 
             Assert.That(call.ServiceResult.StatusCode,
                 Is.EqualTo(StatusCodes.BadUserAccessDenied));
@@ -149,8 +149,8 @@ namespace Opc.Ua.ECM.Tests
             await using var binding = new EcmWolBinding(context, node, provider.Object, locks.Object,
                 static (_, _) => new ValueTask<bool>(true));
 
-            var call = await Required(node.SwitchOffWOL).OnCallAsync!(
-                context, Required(node.SwitchOffWOL), node.NodeId, CancellationToken.None);
+            var call = await Required(node.SwitchOffWOL).OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None), Required(node.SwitchOffWOL), node.NodeId);
 
             Assert.That(call.ServiceResult.StatusCode,
                 Is.EqualTo(owns ? StatusCodes.Good : StatusCodes.BadUserAccessDenied));
@@ -176,10 +176,10 @@ namespace Opc.Ua.ECM.Tests
             await using var binding = new EcmWolBinding(context, node, provider.Object,
                 authorize: static (_, _) => new ValueTask<bool>(true));
 
-            var failed = await Required(node.SwitchOffWOL).OnCallAsync!(
-                context, Required(node.SwitchOffWOL), node.NodeId, CancellationToken.None);
-            var accepted = await Required(node.SwitchOffWOL).OnCallAsync!(
-                context, Required(node.SwitchOffWOL), node.NodeId, CancellationToken.None);
+            var failed = await Required(node.SwitchOffWOL).OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None), Required(node.SwitchOffWOL), node.NodeId);
+            var accepted = await Required(node.SwitchOffWOL).OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None), Required(node.SwitchOffWOL), node.NodeId);
 
             Assert.That(failed.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
             Assert.That(failed.ModeID, Is.Zero);
@@ -205,8 +205,8 @@ namespace Opc.Ua.ECM.Tests
             await using var binding = new EcmWolBinding(context, node, provider.Object,
                 authorize: static (_, _) => new ValueTask<bool>(true));
             using var cancellation = new CancellationTokenSource();
-            var pending = Required(node.SwitchOffWOL).OnCallAsync!(
-                context, Required(node.SwitchOffWOL), node.NodeId, cancellation.Token).AsTask();
+            var pending = Required(node.SwitchOffWOL).OnCall!(
+                new NodeCallbackContext(context, cancellation.Token), Required(node.SwitchOffWOL), node.NodeId).AsTask();
             try
             {
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -218,8 +218,8 @@ namespace Opc.Ua.ECM.Tests
             await Assert.CatchAsync<OperationCanceledException>(async () =>
                 await pending.WaitAsync(TimeSpan.FromSeconds(10)));
 
-            var accepted = await Required(node.SwitchOffWOL).OnCallAsync!(
-                context, Required(node.SwitchOffWOL), node.NodeId, CancellationToken.None);
+            var accepted = await Required(node.SwitchOffWOL).OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None), Required(node.SwitchOffWOL), node.NodeId);
 
             Assert.That(accepted.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(accepted.ModeID, Is.EqualTo(0xFE));
@@ -257,8 +257,8 @@ namespace Opc.Ua.ECM.Tests
                 });
 
             await Assert.CatchAsync<OperationCanceledException>(async () =>
-                await Required(node.SwitchOffWOL).OnCallAsync!(
-                    context, Required(node.SwitchOffWOL), node.NodeId, cancellation.Token));
+                await Required(node.SwitchOffWOL).OnCall!(
+                    new NodeCallbackContext(context, cancellation.Token), Required(node.SwitchOffWOL), node.NodeId));
 
             Assert.That(checks, Is.EqualTo(1));
             provider.Verify(value => value.SwitchOffWolAsync(It.IsAny<CancellationToken>()), Times.Never);
@@ -284,8 +284,8 @@ namespace Opc.Ua.ECM.Tests
             await using var binding = new EcmWolBinding(context, node, provider.Object,
                 authorize: static (_, _) => new ValueTask<bool>(true));
 
-            var call = await Required(node.SwitchOffWOL).OnCallAsync!(
-                context, Required(node.SwitchOffWOL), node.NodeId, CancellationToken.None);
+            var call = await Required(node.SwitchOffWOL).OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None), Required(node.SwitchOffWOL), node.NodeId);
 
             Assert.That(call.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
             Assert.That(call.ModeID, Is.Zero);
@@ -314,19 +314,19 @@ namespace Opc.Ua.ECM.Tests
             await using var binding = new EcmWolBinding(context, node, provider.Object,
                 authorize: static (_, _) => new ValueTask<bool>(true));
             var method = Required(node.SwitchOffWOL);
-            var callback = method.OnCallAsync!;
-            var first = callback(context, method, node.NodeId, CancellationToken.None).AsTask();
+            var callback = method.OnCall!;
+            var first = callback(new NodeCallbackContext(context, CancellationToken.None), method, node.NodeId).AsTask();
             Task? stopping = null;
             try
             {
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                var queued = callback(context, method, node.NodeId, CancellationToken.None).AsTask();
+                var queued = callback(new NodeCallbackContext(context, CancellationToken.None), method, node.NodeId).AsTask();
                 stopping = binding.DisposeAsync().AsTask();
                 Assert.That(stopping.IsCompleted, Is.False);
                 await Assert.CatchAsync<OperationCanceledException>(async () =>
                     await queued.WaitAsync(TimeSpan.FromSeconds(10)));
                 await Assert.ThrowsAsync<ObjectDisposedException>(async () =>
-                    await callback(context, method, node.NodeId, CancellationToken.None));
+                    await callback(new NodeCallbackContext(context, CancellationToken.None), method, node.NodeId));
             }
             finally
             {
@@ -337,7 +337,7 @@ namespace Opc.Ua.ECM.Tests
                     await stopping.WaitAsync(TimeSpan.FromSeconds(10));
                 }
             }
-            Assert.That(method.OnCallAsync, Is.Null);
+            Assert.That(method.OnCall, Is.Null);
             provider.Verify(value => value.SwitchOffWolAsync(It.IsAny<CancellationToken>()), Times.Once);
         }
 
@@ -356,7 +356,7 @@ namespace Opc.Ua.ECM.Tests
 
             Assert.Throws<ArgumentException>(() => new EcmWolBinding(context, node, provider.Object));
 
-            Assert.That(Required(node.SwitchOffWOL).OnCallAsync, Is.Null);
+            Assert.That(Required(node.SwitchOffWOL).OnCall, Is.Null);
             provider.Verify(value => value.SwitchOffWolAsync(It.IsAny<CancellationToken>()), Times.Never);
         }
 
@@ -387,7 +387,7 @@ namespace Opc.Ua.ECM.Tests
 
             Assert.Throws<ArgumentOutOfRangeException>(() => new EcmWolBinding(context, node, provider.Object));
 
-            Assert.That(Required(node.SwitchOffWOL).OnCallAsync, Is.Null);
+            Assert.That(Required(node.SwitchOffWOL).OnCall, Is.Null);
             provider.Verify(item => item.SwitchOffWolAsync(It.IsAny<CancellationToken>()), Times.Never);
         }
 
