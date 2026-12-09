@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Encoders and Complex Types
 
 > **When to read this:** Read this for `IEncodeableFactoryBuilder` / `IType` / `EncodeableFactory.GlobalFactory` migration, JSON / XML / binary encoder/decoder changes (removed Default JSON encoding infrastructure, `IJsonEncodeable` removal), and the shared complex-type system in `Opc.Ua.Core.Schema` and its client-side factory helpers.
