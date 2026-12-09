@@ -583,7 +583,7 @@ namespace Opc.Ua.Server.UserManagement
         /// </summary>
         private void OnUserDeactivated(object? sender, UserDeactivatedEventArgs e)
         {
-            ISessionManager? sessionManager = m_sessionManager ?? m_server.SessionManager;
+            ISessionManager? sessionManager = m_sessionManager ?? m_server.TryGetSessionManager();
             if (sessionManager == null || string.IsNullOrEmpty(e.UserName))
             {
                 return;

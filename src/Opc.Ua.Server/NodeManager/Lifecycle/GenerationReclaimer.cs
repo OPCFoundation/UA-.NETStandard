@@ -655,7 +655,7 @@ namespace Opc.Ua.Server
         private static void InvalidateContinuationPoints(IServerInternal server, NodeManagerGeneration generation)
         {
             // A published initial generation can retire before startup installs the session manager.
-            if (server.SessionManager is not { } sessions)
+            if (server.TryGetSessionManager() is not { } sessions)
             {
                 return;
             }

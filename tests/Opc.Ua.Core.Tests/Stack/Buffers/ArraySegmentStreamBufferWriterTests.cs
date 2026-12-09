@@ -65,6 +65,25 @@ namespace Opc.Ua.Types.Buffers.Tests
         }
 
         /// <summary>
+        /// A message in a sequence of one array decodes from that array.
+        /// </summary>
+        [Test]
+        public void MessageInOneArrayDecodesFromTheSequence()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            IServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            byte[] encoded = EncodeToStream(CreateResponse(), context);
+            byte[] padded = new byte[encoded.Length + 6];
+            Array.Copy(encoded, 0, padded, 3, encoded.Length);
+
+            ReadResponse decoded = BinaryDecoder.DecodeMessage<ReadResponse>(
+                new ReadOnlySequence<byte>(padded, 3, encoded.Length),
+                context);
+
+            Assert.That(EncodeToStream(decoded, context), Is.EqualTo(encoded));
+        }
+
+        /// <summary>
         /// A message cut short in its last chunk fails to decode with a decoding
         /// error, gathered or as a sequence.
         /// </summary>

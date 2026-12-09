@@ -36,6 +36,18 @@ namespace Opc.Ua.Core.Tests.Types.Nonce
             .. SecurityPolicies.Default.GetDisplayNames().Select(name => SecurityPolicies.Default.GetUri(name)!)
         ];
 
+        /// <summary>
+        /// A caller that owns its configured length gets exactly that length,
+        /// without the process wide minimum widening it.
+        /// </summary>
+        [Test]
+        public void CreateNonceWithoutMinimumKeepsTheRequestedLength()
+        {
+            Assert.That(Ua.Nonce.CreateNonce(48, enforceMinimumLength: false).Data, Has.Length.EqualTo(48));
+            Assert.That(Ua.Nonce.CreateNonce(16, enforceMinimumLength: false).Data, Has.Length.EqualTo(16));
+            Assert.That(Ua.Nonce.CreateNonce(16).Data, Has.Length.EqualTo(32));
+        }
+
         [Test]
         public void RawEccSecretIsUnhashed([Values] bool p384)
         {

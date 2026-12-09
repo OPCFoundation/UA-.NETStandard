@@ -3025,11 +3025,9 @@ namespace Opc.Ua.Schema.Model
                 ServerUris = m_serverUris
             };
 
-            var decoder = new XmlDecoder((XmlElement)source, messageContext)
-            {
+            var decoder = new XmlDecoder((XmlElement)source, messageContext,
                 // pretty-printed NodeSets write empty strings as layout whitespace.
-                TreatWhitespaceOnlyStringsAsEmpty = true
-            };
+                new XmlDecoderOptions { TreatWhitespaceOnlyStringsAsEmpty = true });
 
             var serverUris = new StringTable();
 

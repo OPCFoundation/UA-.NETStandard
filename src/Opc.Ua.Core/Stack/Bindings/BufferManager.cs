@@ -7,6 +7,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace Opc.Ua.Bindings
 {
@@ -89,6 +90,56 @@ namespace Opc.Ua.Bindings
                 return count;
             }
         }
+
+        /// <summary>
+        /// Takes an empty collection for the chunks of one message, recycled from a
+        /// message that was sent as a single chunk if one is available.
+        /// </summary>
+        internal static BufferCollection RentForMessage()
+        {
+            BufferCollection?[] recycled = s_recycled;
+            for (int ii = 0; ii < recycled.Length; ii++)
+            {
+                BufferCollection? buffers = Volatile.Read(ref recycled[ii]);
+                if (buffers != null &&
+                    ReferenceEquals(Interlocked.CompareExchange(ref recycled[ii], null, buffers), buffers))
+                {
+                    return buffers;
+                }
+            }
+            return new BufferCollection(1);
+        }
+
+        /// <summary>
+        /// Gives a collection that no code references any more back for the chunks of a
+        /// later message. Only plain collections that hold at most a few chunks are kept;
+        /// the caller must not use the collection afterwards.
+        /// </summary>
+        internal static void Recycle(BufferCollection buffers)
+        {
+            if (buffers.GetType() != typeof(BufferCollection) ||
+                buffers.Capacity > kMaxRecycledCapacity)
+            {
+                return;
+            }
+            buffers.Clear();
+            BufferCollection?[] recycled = s_recycled;
+            for (int ii = 0; ii < recycled.Length; ii++)
+            {
+                if (Volatile.Read(ref recycled[ii]) == null &&
+                    Interlocked.CompareExchange(ref recycled[ii], buffers, null) == null)
+                {
+                    return;
+                }
+            }
+        }
+
+        private const int kMaxRecycledCapacity = 4;
+
+        // as many as messages can be between encoding and sending at once on a busy
+        // machine without the scan becoming long; a miss allocates, as before.
+        private static readonly BufferCollection?[] s_recycled =
+            new BufferCollection?[Math.Min(Math.Max(Environment.ProcessorCount * 4, 16), 128)];
     }
 
     /// <summary>

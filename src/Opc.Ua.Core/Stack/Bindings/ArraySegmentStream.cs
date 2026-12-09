@@ -183,7 +183,7 @@ namespace Opc.Ua.Bindings
                     GetBufferCount(ii));
             }
 
-            m_buffers = new BufferCollection(1);
+            m_buffers = BufferCollection.RentForMessage();
             ClearBuffers();
 
             return buffers;
@@ -629,11 +629,8 @@ namespace Opc.Ua.Bindings
                 return;
             }
 
-            if (count > m_currentBuffer.Count - m_currentPosition)
-            {
-                throw new InvalidOperationException("Cannot advance past the end of the buffer.");
-            }
-            UpdateCurrentPosition(count);
+            // Advance took any count that fits in the current buffer.
+            throw new InvalidOperationException("Cannot advance past the end of the buffer.");
         }
 
         private void Patch(int distance, ReadOnlySpan<byte> bytes)

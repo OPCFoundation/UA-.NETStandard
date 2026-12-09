@@ -1542,9 +1542,9 @@ namespace Opc.Ua.Bindings
         /// <exception cref="ServiceResultException"></exception>
         private IServiceResponse ParseResponse(BufferCollection chunksToProcess)
         {
-            // a response in one chunk, which most are, is decoded from that chunk's buffer; one in
-            // several is gathered into one buffer first, as the server decodes requests.
-            IServiceResponse? response = BinaryDecoder.DecodeMessage<IServiceResponse>(
+            // the response is decoded from the chunks with the decoder of the thread, across
+            // the chunk boundaries, as the server decodes requests.
+            IServiceResponse? response = DecodeMessage<IServiceResponse>(
                 chunksToProcess,
                 Quotas.MessageContext);
             return response ??

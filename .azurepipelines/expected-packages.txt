@@ -46,6 +46,7 @@ OPCFoundation.NetStandard.Opc.Ua.Extrusion.Client
 OPCFoundation.NetStandard.Opc.Ua.Extrusion.Server
 OPCFoundation.NetStandard.Opc.Ua.Gds
 OPCFoundation.NetStandard.Opc.Ua.Gds.Client
+OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo
 OPCFoundation.NetStandard.Opc.Ua.Gds.Server
 OPCFoundation.NetStandard.Opc.Ua.GMS
 OPCFoundation.NetStandard.Opc.Ua.GMS.Client

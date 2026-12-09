@@ -3012,7 +3012,7 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         bool IServerSessionBindingProvider.HasSession(string secureChannelId)
         {
-            return (m_serverInternal?.SessionManager as IServerSessionBindingProvider)?.HasSession(secureChannelId)
+            return (m_serverInternal?.BoundSessionManager as IServerSessionBindingProvider)?.HasSession(secureChannelId)
                 ?? false;
         }
 
@@ -3022,7 +3022,7 @@ namespace Opc.Ua.Server
             SecureChannelContext channelContext,
             [NotNullWhen(true)] out SessionBindingContext? context)
         {
-            if (m_serverInternal?.SessionManager is IServerSessionBindingProvider provider)
+            if (m_serverInternal?.BoundSessionManager is IServerSessionBindingProvider provider)
             {
                 return provider.TryGetSessionContext(authenticationToken, channelContext, out context);
             }

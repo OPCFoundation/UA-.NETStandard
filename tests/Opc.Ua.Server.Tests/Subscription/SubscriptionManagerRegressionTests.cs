@@ -413,6 +413,50 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The server deletes a subscription on its own (expiry, abandonment) with a
+        /// server-initiated context, which is not the owner's: the subscription is
+        /// removed and the owner's diagnostics are updated (RT-7).
+        /// </summary>
+        [Test]
+        public async Task ServerInitiatedDeletionRemovesASessionOwnedSubscriptionAsync()
+        {
+            using SubscriptionManager manager = CreateManager(new ServerConfiguration());
+            TestSession owner = CreateSession();
+            Subscription subscription = await CreateSubscriptionAsync(manager, owner).ConfigureAwait(false);
+            owner.Diagnostics.CurrentMonitoredItemsCount = 4;
+            SetMonitoredItemCount(subscription, 3);
+            using OperationContext context = OperationContext.CreateServerInitiated();
+
+            StatusCode result = await manager.DeleteSubscriptionAsync(context, subscription.Id).ConfigureAwait(false);
+
+            Assert.That(result, Is.EqualTo(StatusCodes.Good));
+            Assert.That(manager.GetSubscriptions(), Is.Empty);
+            Assert.That(owner.Diagnostics.CurrentSubscriptionsCount, Is.Zero);
+            Assert.That(owner.Diagnostics.CurrentMonitoredItemsCount, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// A request of another session cannot delete a subscription it does not own;
+        /// the subscription and the owner's diagnostics stay as they are.
+        /// </summary>
+        [Test]
+        public async Task DeletionByAnotherSessionIsRejectedAndKeepsTheSubscriptionAsync()
+        {
+            using SubscriptionManager manager = CreateManager(new ServerConfiguration());
+            TestSession owner = CreateSession("urn:client:a");
+            TestSession other = CreateSession("urn:client:b");
+            Subscription subscription = await CreateSubscriptionAsync(manager, owner).ConfigureAwait(false);
+            using var context = new OperationContext(other.Mock.Object, DiagnosticsMasks.None);
+
+            ServiceResultException? exception = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await manager.DeleteSubscriptionAsync(context, subscription.Id).ConfigureAwait(false));
+
+            Assert.That(exception!.StatusCode, Is.EqualTo(StatusCodes.BadSubscriptionIdInvalid));
+            Assert.That(manager.GetSubscriptions(), Has.Count.EqualTo(1));
+            Assert.That(owner.Diagnostics.CurrentSubscriptionsCount, Is.EqualTo(1));
+        }
+
+        /// <summary>
         /// A transfer counts as same-client or alternate-client by the ApplicationUri
         /// of the two sessions and moves the monitored item count to the new session (M2-4).
         /// </summary>
