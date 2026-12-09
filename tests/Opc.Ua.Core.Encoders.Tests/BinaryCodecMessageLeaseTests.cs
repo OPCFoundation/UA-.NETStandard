@@ -230,7 +230,7 @@ namespace Opc.Ua.Core.Encoders.Tests
             // prime the decoder of the thread, so the next message reuses it.
             BinaryDecoder.DecodeMessageWithThreadDecoder<ReadRequest>(new ArraySegment<byte>(bytes), context);
             Assert.Throws<ArgumentNullException>(() =>
-                BinaryDecoder.DecodeMessageWithThreadDecoder<ReadRequest>(default, context));
+                BinaryDecoder.DecodeMessageWithThreadDecoder<ReadRequest>(default(ArraySegment<byte>), context));
 
             ReadRequest decoded = BinaryDecoder.DecodeMessageWithThreadDecoder<ReadRequest>(
                 new ArraySegment<byte>(bytes), context);

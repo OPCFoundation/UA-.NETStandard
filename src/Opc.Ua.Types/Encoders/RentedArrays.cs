@@ -18,19 +18,27 @@ namespace Opc.Ua
     internal class RentedArrays
     {
         /// <summary>
-        /// Records an array rented from <see cref="ArrayPool{T}.Shared"/>.
+        /// The number of arrays recorded and not yet returned or forgotten.
+        /// </summary>
+        public int Count => m_first == null ? 0 : 1 + (m_more?.Count ?? 0);
+
+        /// <summary>
+        /// Records an array rented from <see cref="ArrayPool{T}.Shared"/>, of which
+        /// the decoder wrote the first <paramref name="length"/> elements: those are
+        /// cleared when it is returned, so that a pooled array keeps nothing of the
+        /// value, neither references nor bytes.
         /// </summary>
         /// <typeparam name="T">The element type.</typeparam>
         /// <param name="array">The rented array.</param>
-        public void Add<T>(T[] array)
+        /// <param name="length">The elements the decoder wrote.</param>
+        public void Add<T>(T[] array, int length)
         {
             if (m_first == null)
             {
-                m_first = array;
-                m_firstReturner = Returner<T>.Return;
+                m_first = new Entry(array, length, Returner<T>.Return);
                 return;
             }
-            (m_more ??= []).Add(new Entry(array, Returner<T>.Return));
+            (m_more ??= []).Add(new Entry(array, length, Returner<T>.Return));
         }
 
         /// <summary>
@@ -38,15 +46,15 @@ namespace Opc.Ua
         /// </summary>
         public void ReturnRentedArrays()
         {
-            if (m_first != null)
+            if (m_first is Entry first)
             {
-                m_firstReturner!(m_first);
+                first.Returner(first.Array, first.Length);
             }
             if (m_more != null)
             {
                 foreach (Entry entry in m_more)
                 {
-                    entry.Returner(entry.Array);
+                    entry.Returner(entry.Array, entry.Length);
                 }
             }
             ForgetRentedArrays();
@@ -59,21 +67,22 @@ namespace Opc.Ua
         public void ForgetRentedArrays()
         {
             m_first = null;
-            m_firstReturner = null;
             m_more?.Clear();
         }
 
-        private readonly record struct Entry(Array Array, Action<Array> Returner);
+        private readonly record struct Entry(Array Array, int Length, Action<Array, int> Returner);
 
         private static class Returner<T>
         {
-            // cleared so that a pooled array keeps nothing of the value alive.
-            public static readonly Action<Array> Return =
-                array => ArrayPool<T>.Shared.Return((T[])array, clearArray: true);
+            public static readonly Action<Array, int> Return = (array, length) =>
+            {
+                var values = (T[])array;
+                Array.Clear(values, 0, length);
+                ArrayPool<T>.Shared.Return(values);
+            };
         }
 
-        private Array? m_first;
-        private Action<Array>? m_firstReturner;
+        private Entry? m_first;
         private List<Entry>? m_more;
     }
 }

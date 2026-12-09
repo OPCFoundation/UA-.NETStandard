@@ -154,13 +154,13 @@ namespace Opc.Ua.Core.Encoders.Tests
         }
 
         /// <summary>
-        /// The decoding from the chunks as the channels do it: across the
-        /// chunk boundaries, without gathering them.
+        /// The decoding from the chunks as the channels do it: with the decoder
+        /// of the thread, across the chunk boundaries, without gathering them.
         /// </summary>
         [Benchmark]
         public int DecodeChunks()
         {
-            ReadResponse response = BinaryDecoder.DecodeMessage<ReadResponse>(m_chunks, m_context);
+            ReadResponse response = BinaryDecoder.DecodeMessageWithThreadDecoder<ReadResponse>(m_chunks, m_context);
             return m_sink = response.Results.Count;
         }
 
