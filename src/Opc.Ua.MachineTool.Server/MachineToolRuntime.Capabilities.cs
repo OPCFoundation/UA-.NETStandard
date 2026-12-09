@@ -58,7 +58,7 @@ namespace Opc.Ua.MachineTool.Server
                     StatusCode = StatusCodes.Good
                 };
                 variable.NodeId = m_context.Context.NodeIdFactory!.New(m_context.Context, variable);
-                variable.OnSimpleReadValueAsync = ReadCapabilityAsync;
+                variable.ValueSource = VariableValueSource.Callback(ReadCapabilityAsync);
                 m_capabilityDeclaration.AddChild(variable);
             }
         }
@@ -75,10 +75,10 @@ namespace Opc.Ua.MachineTool.Server
         /// Reads live capability values through the standard asynchronous variable-read pipeline.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        private ValueTask<AttributeSimpleReadResult> ReadCapabilityAsync(
-            ISystemContext context, NodeState node, CancellationToken cancellationToken)
+        private ValueTask<ValueReadResult> ReadCapabilityAsync(
+            NodeCallbackContext context, BaseVariableState node, ValueReadRequest request)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            context.CancellationToken.ThrowIfCancellationRequested();
             MachineToolCapabilities capabilities = Capabilities;
             MachineToolMonitoringCapacity capacity = capabilities.Monitoring;
             Variant value = node.SymbolicName switch
@@ -98,8 +98,11 @@ namespace Opc.Ua.MachineTool.Server
                 _ => throw new ServiceResultException(
                     StatusCodes.BadNodeIdUnknown, "Unknown capability declaration field.")
             };
-            ((BaseVariableState)node).Timestamp = DateTimeUtc.Now;
-            return new ValueTask<AttributeSimpleReadResult>(new AttributeSimpleReadResult(ServiceResult.Good, value));
+            // Return the acquisition time with the stored status: without a timestamp
+            // the read reports the one cached before this callback ran.
+            DateTimeUtc now = DateTimeUtc.Now;
+            node.Timestamp = now;
+            return new ValueTask<ValueReadResult>(new ValueReadResult(value, node.StatusCode, now));
         }
 
         /// <summary>
@@ -339,7 +342,7 @@ namespace Opc.Ua.MachineTool.Server
                     count++;
                 }
             }
-            ServerCapabilitiesState? server = m_context.Manager.Server.DiagnosticsNodeManager?
+            ServerCapabilitiesState? server = m_context.Manager.Server.ServerNodeManager?
                 .FindPredefinedNode<ServerCapabilitiesState>(Ua.ObjectIds.Server_ServerCapabilities);
             uint sessions = server?.MaxSessions?.Value ?? 0;
             uint subscriptions = server?.MaxSubscriptions?.Value ?? 0;

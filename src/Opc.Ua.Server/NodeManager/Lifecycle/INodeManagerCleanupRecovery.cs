@@ -1,29 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Threading;
@@ -34,7 +10,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Identifies a host-authorized cleanup recovery operation.
     /// </summary>
-    public enum NodeManagerCleanupOperation
+    internal enum NodeManagerCleanupOperation
     {
         /// <summary>Discover retained failures.</summary>
         Discover,
@@ -55,12 +31,12 @@ namespace Opc.Ua.Server
     /// <param name="GenerationId">The opaque identity of the exact generation.</param>
     /// <param name="ParticipantId">The opaque identity of the participant within that generation.</param>
     /// <param name="FailureId">The participant-issued identity of the retained failure.</param>
-    public readonly record struct NodeManagerCleanupFailureHandle(Guid GenerationId, Guid ParticipantId, Guid FailureId);
+    internal readonly record struct NodeManagerCleanupFailureHandle(Guid GenerationId, Guid ParticipantId, Guid FailureId);
 
     /// <summary>
     /// Describes a failure retained by a live or retiring NodeManager generation.
     /// </summary>
-    public sealed class RetainedNodeManagerCleanupFailure
+    internal sealed class RetainedNodeManagerCleanupFailure
     {
         /// <summary>
         /// Creates a host-scoped description of a participant's retained failure.
@@ -101,7 +77,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Identifies why part of a cleanup discovery snapshot could not be inspected.
     /// </summary>
-    public enum NodeManagerCleanupDiscoveryIssueKind
+    internal enum NodeManagerCleanupDiscoveryIssueKind
     {
         /// <summary>
         /// The generation is not currently admitting recovery operations.
@@ -125,7 +101,7 @@ namespace Opc.Ua.Server
     /// <param name="GenerationId">The opaque identity of the affected generation.</param>
     /// <param name="ParticipantId">The opaque participant identity, or an empty identifier when unknown.</param>
     /// <param name="Kind">The part of discovery that could not be completed.</param>
-    public readonly record struct NodeManagerCleanupDiscoveryIssue(
+    internal readonly record struct NodeManagerCleanupDiscoveryIssue(
         Guid GenerationId,
         Guid ParticipantId,
         NodeManagerCleanupDiscoveryIssueKind Kind);
@@ -133,7 +109,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Contains the available cleanup failures and any incomplete parts of discovery.
     /// </summary>
-    public sealed class NodeManagerCleanupDiscoveryResult
+    internal sealed class NodeManagerCleanupDiscoveryResult
     {
         /// <summary>
         /// Creates a detached discovery result.
@@ -162,7 +138,7 @@ namespace Opc.Ua.Server
     /// </summary>
     /// <param name="IsAuthorized">Whether the authenticated caller may perform the operation.</param>
     /// <param name="AuditUserId">The authenticated caller's audit identity, when known.</param>
-    public readonly record struct NodeManagerCleanupAuthorization(bool IsAuthorized, string? AuditUserId);
+    internal readonly record struct NodeManagerCleanupAuthorization(bool IsAuthorized, string? AuditUserId);
 
     /// <summary>
     /// Authenticates and authorizes the caller through the hosting environment.
@@ -173,7 +149,7 @@ namespace Opc.Ua.Server
     /// confirmation and reconciliation identify the exact failure. An authorized decision must include an audit
     /// identity.
     /// </remarks>
-    public interface INodeManagerCleanupAuthorization
+    internal interface INodeManagerCleanupAuthorization
     {
         /// <summary>
         /// Authorizes discovery, confirmation, or reconciliation for the current host request.
@@ -200,7 +176,7 @@ namespace Opc.Ua.Server
     /// the same generation is rejected while verification is active when the caller passes the supplied
     /// context. Pass that context to nested recovery calls, including calls to another recovery provider.
     /// </remarks>
-    public interface INodeManagerCleanupVerifier
+    internal interface INodeManagerCleanupVerifier
     {
         /// <summary>
         /// Verifies that the retained resource has actually been cleaned up.
@@ -223,7 +199,7 @@ namespace Opc.Ua.Server
     /// <remarks>
     /// This context grants no authorization and does not retain the resource, generation, or server.
     /// </remarks>
-    public sealed class NodeManagerCleanupVerificationContext
+    internal sealed class NodeManagerCleanupVerificationContext
     {
         /// <summary>
         /// Records the exact generation and any enclosing verification.
@@ -270,7 +246,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Identifies an auditable recovery operation outcome.
     /// </summary>
-    public enum NodeManagerCleanupAuditOutcome
+    internal enum NodeManagerCleanupAuditOutcome
     {
         /// <summary>The operation was requested and authorized.</summary>
         Requested,
@@ -313,7 +289,7 @@ namespace Opc.Ua.Server
     /// <param name="Outcome">The operation outcome.</param>
     /// <param name="Handle">The failure involved, or default for discovery.</param>
     /// <param name="AuditUserId">The authenticated audit identity, when known.</param>
-    public readonly record struct NodeManagerCleanupAuditRecord(
+    internal readonly record struct NodeManagerCleanupAuditRecord(
         Guid RequestId,
         NodeManagerCleanupOperation Operation,
         NodeManagerCleanupAuditOutcome Outcome,
@@ -328,7 +304,7 @@ namespace Opc.Ua.Server
     /// It remains available when the OPC UA server has stopped. Implementations should forward events
     /// to the host's audit infrastructure and, when available, the server's OPC UA audit-event API.
     /// </remarks>
-    public interface INodeManagerCleanupAudit
+    internal interface INodeManagerCleanupAudit
     {
         /// <summary>
         /// Records a recovery operation's audit event.
@@ -348,7 +324,7 @@ namespace Opc.Ua.Server
     /// A successful confirmation clears one participant failure; it does not mean that the generation has
     /// finished retirement or change the original retirement result.
     /// </remarks>
-    public interface INodeManagerCleanupRecovery
+    internal interface INodeManagerCleanupRecovery
     {
         /// <summary>
         /// Discovers the failures retained by NodeManager generations owned by this host.
@@ -455,7 +431,7 @@ namespace Opc.Ua.Server
     /// Confirmation is not rolled back. Use authorized pending-confirmation discovery to determine whether
     /// evidence still needs reconciliation; cleanup might have progressed before resumption reported a failure.
     /// </remarks>
-    public sealed class NodeManagerCleanupPostConfirmationException : InvalidOperationException
+    internal sealed class NodeManagerCleanupPostConfirmationException : InvalidOperationException
     {
         /// <summary>
         /// Creates an exception without a failure handle.
@@ -511,7 +487,7 @@ namespace Opc.Ua.Server
     /// <see cref="INodeManagerCleanupRecovery.ReconcileAsync(NodeManagerCleanupFailureHandle, CancellationToken)"/>
     /// with the same handle. This exception does not assert that the failure was either cleared or retained.
     /// </remarks>
-    public sealed class NodeManagerCleanupConfirmationOutcomeUnknownException : InvalidOperationException
+    internal sealed class NodeManagerCleanupConfirmationOutcomeUnknownException : InvalidOperationException
     {
         /// <summary>
         /// Creates an exception without a failure handle.

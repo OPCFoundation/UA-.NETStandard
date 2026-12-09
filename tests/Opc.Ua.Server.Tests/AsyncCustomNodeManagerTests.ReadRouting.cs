@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 #pragma warning disable CA2000
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -44,12 +43,6 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(many[1].StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(diagnostics.IsNull, Is.True);
             });
-            if (m_managerType != AsyncCustomNodeManagerType.CustomNodeManager2ViaAdapter)
-            {
-                // the default handle lookup finds the node again without a handle; a node
-                // manager that overrides it gets the handle routed (see WriteRouting).
-                Assert.That(single.Handle, Is.Null);
-            }
         }
 
         /// <summary>
@@ -75,11 +68,10 @@ namespace Opc.Ua.Server.Tests
             value = await ReadAsync(dispatcher, session, readValueId).ConfigureAwait(false);
             Assert.That((int)value.WrappedValue, Is.EqualTo(2));
 
-            // a read without a session validates no permissions and routes nothing.
+            // a read without a session validates no permissions but resolves the node again.
             Assert.That(manager.PredefinedNodes.TryRemove(second, manager.PredefinedNodes[second]), Is.True);
             value = await ReadAsync(dispatcher, null, readValueId).ConfigureAwait(false);
             Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
-            Assert.That(readValueId.Handle, Is.Null);
         }
 
         /// <summary>
@@ -179,15 +171,14 @@ namespace Opc.Ua.Server.Tests
             var resources = new ResourceManager(m_configuration);
             m_mockServer.Setup(server => server.ResourceManager).Returns(resources);
             manager ??= CreateManager();
-            var core = new Mock<ICoreNodeManager>();
-            core.Setup(value => value.SyncNodeManager).Returns(Mock.Of<INodeManager>());
+            var serverNodeManager = new Mock<IServerNodeManager>();
+            serverNodeManager.Setup(value => value.NamespaceMetadata)
+                .Returns(CreateUnrestrictedNamespaceMetadata().Object);
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateConfigurationNodeManager())
-                .Returns(CreateUnrestrictedConfigurationNodeManager().Object);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(core.Object);
+            factory.Setup(value => value.CreateServerNodeManager())
+                .Returns(serverNodeManager.Object);
             m_mockServer.Setup(server => server.MainNodeManagerFactory).Returns(factory.Object);
-            var dispatcher = new MasterNodeManager(m_mockServer.Object, m_configuration, null, manager);
+            var dispatcher = new MasterNodeManager(m_mockServer.Object, m_configuration, manager);
             m_mockServer.Setup(server => server.NodeManager).Returns(dispatcher);
 
             var identity = new Mock<IUserIdentity>();

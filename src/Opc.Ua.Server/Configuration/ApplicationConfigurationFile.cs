@@ -34,7 +34,7 @@ namespace Opc.Ua.Server
     /// </para>
     /// <para>
     /// Only the asynchronous Method handlers are registered because the
-    /// <see cref="ConfigurationNodeManager"/> that hosts this node dispatches
+    /// <see cref="ServerConfigurationService"/> that hosts this node dispatches
     /// through the async call path; no synchronous-over-asynchronous shim is
     /// installed.
     /// </para>
@@ -129,26 +129,32 @@ namespace Opc.Ua.Server
                 Expired = OnHandlesExpired
             };
 
-            node.Open!.OnCallAsync = OpenAsync;
-            node.Read!.OnCallAsync = ReadAsync;
-            node.Write!.OnCallAsync = WriteAsync;
-            node.Close!.OnCallAsync = CloseAsync;
-            node.SetPosition!.OnCallAsync = SetPositionAsync;
-            node.GetPosition!.OnCallAsync = GetPositionAsync;
-            node.CloseAndUpdate!.OnCallAsync = CloseAndUpdateAsync;
-            node.ConfirmUpdate!.OnCallAsync = ConfirmUpdateAsync;
-            node.Size!.OnReadValueAsync += static (_, _, _, _, _) =>
-                new ValueTask<AttributeReadResult>(new AttributeReadResult(
-                    StatusCodes.BadNotSupported,
-                    Variant.Null,
-                    StatusCodes.BadNotSupported,
-                    DateTimeUtc.Now));
+            node.Open!.OnCall = (c, m, o, mode) =>
+                OpenAsync(c.SystemContext, m, o, mode, c.CancellationToken);
+            node.Read!.OnCall = (c, m, o, fileHandle, length) =>
+                ReadAsync(c.SystemContext, m, o, fileHandle, length, c.CancellationToken);
+            node.Write!.OnCall = (c, m, o, fileHandle, data) =>
+                WriteAsync(c.SystemContext, m, o, fileHandle, data, c.CancellationToken);
+            node.Close!.OnCall = (c, m, o, fileHandle) =>
+                CloseAsync(c.SystemContext, m, o, fileHandle, c.CancellationToken);
+            node.SetPosition!.OnCall = (c, m, o, fileHandle, position) =>
+                SetPositionAsync(c.SystemContext, m, o, fileHandle, position, c.CancellationToken);
+            node.GetPosition!.OnCall = (c, m, o, fileHandle) =>
+                GetPositionAsync(c.SystemContext, m, o, fileHandle, c.CancellationToken);
+            node.CloseAndUpdate!.OnCall = (c, m, o, fileHandle, versionToUpdate, targets, revertAfterTime, restartDelayTime) =>
+                CloseAndUpdateAsync(c.SystemContext, m, o, fileHandle, versionToUpdate, targets, revertAfterTime, restartDelayTime, c.CancellationToken);
+            node.ConfirmUpdate!.OnCall = (c, m, o, updateId) =>
+                ConfirmUpdateAsync(c.SystemContext, m, o, updateId, c.CancellationToken);
+            node.Size!.ValueSource = VariableValueSource.Callback(
+                static (NodeCallbackContext _, BaseVariableState _, ValueReadRequest _) =>
+                    new ValueTask<ValueReadResult>(
+                        ValueReadResult.FromError(StatusCodes.BadNotSupported)));
         }
 
         /// <summary>
         /// Closes this file's open read/write handle if it is currently owned
         /// by <paramref name="sessionId"/>. Called by
-        /// <see cref="ConfigurationNodeManager.SessionClosingAsync"/> so an
+        /// <see cref="ServerNodeManager.SessionClosingAsync"/> so an
         /// abandoned Session does not leave the file permanently open.
         /// </summary>
         /// <param name="sessionId">The closing Session.</param>

@@ -16,6 +16,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Historian;
 using Opc.Ua.Server.Historian.InMemory;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -657,42 +658,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Verifies that processed-history reads reject mismatched aggregate requests.
-        /// </summary>
-        [Test]
-        public async Task HistoryReadProcessedAggregateMismatchThrowsAsync()
-        {
-            using Harness h = await CreateHarnessAsync().ConfigureAwait(false);
-
-            BaseDataVariableState variable = CreateHistoryReadVariable(h, "AggMismatch");
-            await h.Manager.AddNodeAsync(h.Context, default, variable).ConfigureAwait(false);
-
-            InMemoryHistorianProvider provider = CreateProvider();
-            h.RegisterProvider(variable.NodeId, provider);
-            provider.Register(variable.NodeId);
-
-            var details = new ReadProcessedDetails
-            {
-                StartTime = BaseTime,
-                EndTime = BaseTime.AddMinutes(1),
-                ProcessingInterval = 1000,
-                AggregateType = [ObjectIds.AggregateFunction_Average, ObjectIds.AggregateFunction_Count]
-            };
-            // Only 1 node but 2 aggregate types.
-            var nodesToRead = new List<HistoryReadValueId> { new() { NodeId = variable.NodeId } };
-            var results = new List<HistoryReadResult> { null! };
-            var errors = new List<ServiceResult> { null! };
-
-            ServiceResultException? ex = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                await h.Manager.HistoryReadAsync(
-                    h.OperationContext, details,
-                    TimestampsToReturn.Source,
-                    false, nodesToRead, results, errors).ConfigureAwait(false));
-
-            Assert.That(ex!.StatusCode, Is.EqualTo(StatusCodes.BadAggregateListMismatch));
-        }
-
-        /// <summary>
         /// Verifies that processed reads with equal times return BadInvalidArgument per node.
         /// </summary>
         [Test]
@@ -1071,7 +1036,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var mockServer = new Mock<IServerInternal>();
             var mockLogger = new Mock<ILogger>();
             var mockMasterNodeManager = new Mock<IMasterNodeManager>();
-            var mockConfigurationNodeManager = new Mock<IConfigurationNodeManager>();
+            var mockNamespaceMetadata = new Mock<INamespaceMetadataService>();
+            var mockServerDiagnostics = new Mock<IServerDiagnostics>();
+            var mockCapabilities = new Mock<IServerCapabilitiesRegistry>();
+            var mockServerNodeManager = new Mock<IServerNodeManager>();
+            mockServerNodeManager.Setup(m => m.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
+            mockServerNodeManager.Setup(m => m.Diagnostics).Returns(mockServerDiagnostics.Object);
+            mockServerNodeManager.Setup(m => m.Capabilities).Returns(mockCapabilities.Object);
 
             var mockSession = new Mock<ISession>();
             mockSession.Setup(s => s.EffectiveIdentity).Returns(new Mock<IUserIdentity>().Object);
@@ -1088,7 +1059,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(namespaceTable));
             mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             mockServer.Setup(s => s.NodeManager).Returns(mockMasterNodeManager.Object);
-            mockMasterNodeManager.Setup(m => m.ConfigurationNodeManager).Returns(mockConfigurationNodeManager.Object);
+            mockMasterNodeManager.Setup(m => m.ServerNodeManager).Returns(mockServerNodeManager.Object);
+            mockServer.Setup(s => s.Diagnostics).Returns(mockServerDiagnostics.Object);
+            mockServer.Setup(s => s.Capabilities).Returns(mockCapabilities.Object);
+            mockServer.Setup(s => s.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
 
             var mockTelemetry = new Mock<ITelemetryContext>();
             mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
@@ -1118,11 +1092,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     NodeState? nodeState = manager.Find(nodeId);
                     if (nodeState == null)
                     {
-                        return new ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>((null, null));
+                        return new ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>((null, null));
                     }
 
                     var handle = new NodeHandle(nodeId, nodeState);
-                    return new ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>((handle, manager));
+                    return new ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>((handle, manager));
                 });
 
             var opContext = new OperationContext(

@@ -24,7 +24,7 @@ namespace Opc.Ua.Server
     /// store instead of relying on this type.
     /// </para>
     /// <para>
-    /// <see cref="ConfigurationNodeManager"/> only falls back to the
+    /// <see cref="ServerConfigurationService"/> only falls back to the
     /// certificate-store-backed <see cref="DirectoryPendingCertificateKeyStore"/>
     /// by default; this type must be supplied explicitly (direct
     /// construction or DI) to be used at all.

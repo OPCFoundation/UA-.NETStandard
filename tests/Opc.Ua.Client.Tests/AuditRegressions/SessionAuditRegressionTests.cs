@@ -172,27 +172,6 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         }
 
         /// <summary>
-        /// The template constructor shared the template's default subscription
-        /// with the clone; both sessions dispose it, so the second disposal hit
-        /// an already disposed instance.
-        /// </summary>
-        [Test]
-        public void CloneDoesNotShareTheDefaultSubscriptionWithItsTemplate()
-        {
-            using SessionMock template = SessionMock.Create();
-            Subscription templateDefault = template.DefaultSubscription;
-
-            using Session clone = template.CloneSession(
-                template.TransportChannel,
-                copyEventHandlers: false);
-
-            Assert.That(
-                clone.DefaultSubscription,
-                Is.Not.SameAs(templateDefault),
-                "a shared default subscription is disposed twice");
-        }
-
-        /// <summary>
         /// ReadValuesAsync(expectedTypes) reported BadTypeMismatch for every
         /// failed node because it compared the (absent) value's type before
         /// looking at the per-node read error.

@@ -218,8 +218,14 @@ namespace Opc.Ua.Server.Programs
             }
             create.Executable = definition.Creatable;
             create.UserExecutable = definition.Creatable;
-            create.OnCallMethodWithResultAsync = (context, method, objectId, inputs, cancellationToken) =>
-                CreateFromMethodAsync(context, type.NodeId, method, objectId, inputs, cancellationToken);
+            create.OnCall = async (context, call) => call.Complete(
+                await CreateFromMethodAsync(
+                    context.SystemContext,
+                    type.NodeId,
+                    call.Method,
+                    call.ObjectId,
+                    call.InputArguments,
+                    context.CancellationToken).ConfigureAwait(false));
             return new TypeRegistration(definition, count);
         }
 
@@ -364,20 +370,20 @@ namespace Opc.Ua.Server.Programs
                 return new ServiceResult(defaults.Status);
             }
 
-            var metadata = new NodeMetadata(m_root, new NodeId(0u, NamespaceIndex))
+            var metadata = new NodeMetadata(null, new NodeId(0u, NamespaceIndex))
             {
                 DefaultRolePermissions = defaults.DefaultRolePermissions,
                 DefaultUserRolePermissions = defaults.DefaultUserRolePermissions,
                 DefaultAccessRestrictions = defaults.DefaultAccessRestrictions
             };
-            ServiceResult permission = MasterNodeManager.ValidateRolePermissions(
+            ServiceResult permission = NodeManagerRequestValidation.ValidateRolePermissions(
                 Server, context.OperationContext, metadata, PermissionType.AddNode);
             if (ServiceResult.IsBad(permission))
             {
                 return permission;
             }
 
-            permission = MasterNodeManager.ValidateAccessRestrictions(
+            permission = NodeManagerRequestValidation.ValidateAccessRestrictions(
                 context.OperationContext, metadata, PermissionType.AddNode);
             if (ServiceResult.IsBad(permission))
             {

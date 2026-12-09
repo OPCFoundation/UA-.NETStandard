@@ -301,17 +301,20 @@ namespace Opc.Ua.Server.Tests
                 server.SetupGet(value => value.IdentityRegistry).Returns(m_data.IdentityRegistry);
                 server.SetupGet(value => value.UserManagement).Returns(m_users);
                 server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
-                var diagnostics = new Mock<IDiagnosticsNodeManager>();
+                var diagnostics = new Mock<IServerDiagnostics>();
                 int nextSession = 0;
                 diagnostics.Setup(value => value.CreateSessionDiagnosticsAsync(
                         It.IsAny<ServerSystemContext>(),
                         It.IsAny<SessionDiagnosticsDataType>(),
-                        It.IsAny<NodeValueSimpleEventHandler>(),
+                        It.IsAny<DiagnosticsUpdateHandler>(),
                         It.IsAny<SessionSecurityDiagnosticsDataType>(),
-                        It.IsAny<NodeValueSimpleEventHandler>(),
+                        It.IsAny<DiagnosticsUpdateHandler>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(() => new ValueTask<NodeId>(new NodeId((uint)Interlocked.Increment(ref nextSession), 1)));
-                server.SetupGet(value => value.DiagnosticsNodeManager).Returns(diagnostics.Object);
+                var serverNodeManager = new Mock<IServerNodeManager>();
+                serverNodeManager.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
+                server.SetupGet(value => value.ServerNodeManager).Returns(serverNodeManager.Object);
+                server.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
                 Manager = new SessionManager(server.Object, configuration);
                 server.SetupGet(value => value.SessionManager).Returns(Manager);
                 m_certificate = CertificateBuilder.Create("CN=Security F09 Test").SetRSAKeySize(2048).CreateForRSA();

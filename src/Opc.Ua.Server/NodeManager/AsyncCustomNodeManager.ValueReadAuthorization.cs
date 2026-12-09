@@ -336,13 +336,13 @@ namespace Opc.Ua.Server
             {
                 return defaults.Status;
             }
-            var metadata = new NodeMetadata(notifier, notifier.NodeId)
+            var metadata = new NodeMetadata(null, notifier.NodeId)
             {
                 AccessRestrictions = notifier.AccessRestrictions ?? AccessRestrictionType.None,
                 DefaultAccessRestrictions = notifier.AccessRestrictions.HasValue
                     ? AccessRestrictionType.None : defaults.DefaultAccessRestrictions
             };
-            return MasterNodeManager.ValidateAccessRestrictions(context, metadata, PermissionType.ReceiveEvents);
+            return NodeManagerRequestValidation.ValidateAccessRestrictions(context, metadata, PermissionType.ReceiveEvents);
         }
 
         /// <summary>
@@ -617,26 +617,20 @@ namespace Opc.Ua.Server
                 return await custom.ValidateMonitoredReadAsync(context, node, attributeId, cancellationToken)
                     .ConfigureAwait(false);
             }
-#pragma warning disable CS0618, UA0031 // Legacy CustomNodeManager2 owners keep their monitored-read check.
-            if (manager is AsyncNodeManagerAdapter { SyncNodeManager: CustomNodeManager2 synchronous })
-#pragma warning restore CS0618, UA0031
-            {
-                return synchronous.ValidateMonitoredRead(context, node, attributeId);
-            }
 
-            var metadata = new NodeMetadata(node, node.NodeId)
+            var metadata = new NodeMetadata(null, node.NodeId)
             {
                 IsPartOfTypeHierarchy = node.IsPartOfTypeHierarchy,
                 AccessRestrictions = node.AccessRestrictions ?? AccessRestrictionType.None
             };
-            object? handle = await manager.GetManagerHandleAsync(node.NodeId, cancellationToken).ConfigureAwait(false);
+            NodeHandle? handle = await manager.GetManagerHandleAsync(node.NodeId, cancellationToken).ConfigureAwait(false);
             if (handle != null)
             {
                 metadata = await manager.GetNodeMetadataAsync(
                     context.OperationContext!, handle, BrowseResultMask.All, cancellationToken).ConfigureAwait(false)
                     ?? metadata;
             }
-            return MasterNodeManager.ValidateAccessRestrictions(
+            return NodeManagerRequestValidation.ValidateAccessRestrictions(
                 context.OperationContext!, metadata, PermissionFor(attributeId));
         }
     }

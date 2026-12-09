@@ -1402,14 +1402,13 @@ namespace Opc.Ua.Robotics.Server.Tests
 
             StatusCode cachedStatusCode = speedOverride.StatusCode;
             DateTimeUtc cachedTimestamp = speedOverride.Timestamp;
-            Assert.That(speedOverride.OnReadValueAsync, Is.Not.Null);
-            Assert.That(speedOverride.OnSimpleReadValueAsync, Is.Null);
-            Assert.That(speedOverride.OnSimpleWriteValueAsync, Is.Not.Null);
-            Assert.That(actualSpeed.OnReadValueAsync, Is.Not.Null);
-            Assert.That(actualAcceleration.OnReadValueAsync, Is.Not.Null);
-            Assert.That(executionMode.OnReadValueAsync, Is.Not.Null);
-            Assert.That(emergencyStop.State.Active!.OnReadValueAsync, Is.Not.Null);
-            Assert.That(protectiveStop.State.Enabled!.OnReadValueAsync, Is.Not.Null);
+            Assert.That(ReadCallback(speedOverride), Is.Not.Null);
+            Assert.That(WriteCallback(speedOverride), Is.Not.Null);
+            Assert.That(ReadCallback(actualSpeed), Is.Not.Null);
+            Assert.That(ReadCallback(actualAcceleration), Is.Not.Null);
+            Assert.That(ReadCallback(executionMode), Is.Not.Null);
+            Assert.That(ReadCallback(emergencyStop.State.Active!), Is.Not.Null);
+            Assert.That(ReadCallback(protectiveStop.State.Enabled!), Is.Not.Null);
 
             ValueTask<(ServiceResult, DataValue)> readTask = speedOverride.ReadAttributeAsync(
                 motionDevice.BuildContext.Context,
@@ -1772,24 +1771,24 @@ namespace Opc.Ua.Robotics.Server.Tests
                     BaseDataVariableState<double> speedOverride = FindChild<BaseDataVariableState<double>>(
                         graph.MotionDevice.State.ParameterSet!,
                         "SpeedOverride");
-                    speedOverride.OnReadValueAsync = (_, _, _, _, _) =>
-                        new ValueTask<AttributeReadResult>(
-                            new AttributeReadResult(
-                                ServiceResult.Good,
+                    speedOverride.ValueSource = new CallbackValueSource((_, _, _) =>
+                        new ValueTask<ValueReadResult>(
+                            new ValueReadResult(
                                 Variant.From(1.0),
                                 StatusCodes.Good,
-                                DateTimeUtc.Now));
+                                DateTimeUtc.Now)));
 
                     fullSlotException = Assert.Throws<ServiceResultException>(
                         () => graph.MotionDevice.BindSpeedOverrideRead(
                             _ => new ValueTask<DataValue>(new DataValue(1.0))));
 
-                    speedOverride.OnReadValueAsync = null;
-                    speedOverride.OnSimpleReadValueAsync = (_, _, _) =>
-                        new ValueTask<AttributeSimpleReadResult>(
-                            new AttributeSimpleReadResult(
-                                ServiceResult.Good,
-                                Variant.From(1.0)));
+                    // The synchronous form occupies the same single read slot.
+                    speedOverride.ValueSource = VariableValueSource.Callback(
+                        (NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
+                        {
+                            value = Variant.From(1.0);
+                            return ServiceResult.Good;
+                        });
                     simpleSlotException = Assert.Throws<ServiceResultException>(
                         () => graph.MotionDevice.BindSpeedOverrideRead(
                             _ => new ValueTask<DataValue>(new DataValue(1.0))));
@@ -1814,9 +1813,9 @@ namespace Opc.Ua.Robotics.Server.Tests
                     BaseDataVariableState<double> speedOverride = FindChild<BaseDataVariableState<double>>(
                         graph.MotionDevice.State.ParameterSet!,
                         "SpeedOverride");
-                    speedOverride.OnWriteValueAsync = (_, _, _, _, _) =>
+                    speedOverride.ValueSource = new CallbackValueSource(null, (_, _, _) =>
                         new ValueTask<AttributeWriteResult>(
-                            new AttributeWriteResult(ServiceResult.Good));
+                            new AttributeWriteResult(ServiceResult.Good)));
 
                     fullSlotException = Assert.Throws<ServiceResultException>(
                         () => graph.MotionDevice.BindSpeedOverrideWrite((_, _) =>
@@ -1825,10 +1824,10 @@ namespace Opc.Ua.Robotics.Server.Tests
                             return new ValueTask<ServiceResult>(ServiceResult.Good);
                         }));
 
-                    speedOverride.OnWriteValueAsync = null;
-                    speedOverride.OnSimpleWriteValueAsync = (_, _, _, _) =>
-                        new ValueTask<AttributeWriteResult>(
-                            new AttributeWriteResult(ServiceResult.Good));
+                    // The synchronous form occupies the same single write slot.
+                    speedOverride.ValueSource = VariableValueSource.Callback(
+                        null,
+                        (NodeCallbackContext _, BaseVariableState _, ref Variant _) => ServiceResult.Good);
                     simpleSlotException = Assert.Throws<ServiceResultException>(
                         () => graph.MotionDevice.BindSpeedOverrideWrite((_, _) =>
                         {
@@ -2115,6 +2114,16 @@ namespace Opc.Ua.Robotics.Server.Tests
                 $"Child '{browseName}' of type '{typeof(TChild).Name}' " +
                 $"was not found below '{parent.BrowseName}'.");
             return null!;
+        }
+
+        private static ValueReadCallback? ReadCallback(BaseVariableState variable)
+        {
+            return (variable.ValueSource as CallbackValueSource)?.Read;
+        }
+
+        private static ValueWriteCallback? WriteCallback(BaseVariableState variable)
+        {
+            return (variable.ValueSource as CallbackValueSource)?.Write;
         }
 
         private static List<BaseInstanceState> GetChildren(

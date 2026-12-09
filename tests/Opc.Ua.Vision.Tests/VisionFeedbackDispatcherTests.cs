@@ -475,11 +475,11 @@ namespace Opc.Ua.Vision.Tests
                 m_registry.AddPipeline(registration);
                 var dispatcher = new VisionMethodDispatcher(m_registry, NullLogger.Instance);
                 dispatcher.AttachFeedbackMethods(PipelineNodeId, feedback);
-                m_submitDetections = feedback.SubmitDetections!.OnCallAsync;
-                m_submitCorrection = feedback.SubmitCorrection?.OnCallAsync;
+                m_submitDetections = feedback.SubmitDetections!.OnCall;
+                m_submitCorrection = feedback.SubmitCorrection?.OnCall;
 
                 Assert.That(m_submitDetections, Is.Not.Null,
-                    "AttachFeedbackMethods must wire an OnCallAsync handler onto SubmitDetections.");
+                    "AttachFeedbackMethods must wire an OnCall handler onto SubmitDetections.");
             }
 
             public NodeId PipelineNodeId { get; }
@@ -492,15 +492,14 @@ namespace Opc.Ua.Vision.Tests
                 bool sceneIsEmpty = false)
             {
                 return await m_submitDetections!(
-                    null!,
+                    TestCallContext.Create(),
                     null!,
                     PipelineNodeId,
                     purpose,
                     detections,
                     frameReference,
                     inlineImage,
-                    sceneIsEmpty,
-                    CancellationToken.None).ConfigureAwait(false);
+                    sceneIsEmpty).ConfigureAwait(false);
             }
 
             public async Task<SubmitCorrectionMethodStateResult> InvokeSubmitCorrection(
@@ -515,7 +514,7 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(m_submitCorrection, Is.Not.Null,
                     "This helper requires a full feedback surface; construct FeedbackHarness with feedbackWithSubmitOnly=false.");
                 return await m_submitCorrection!(
-                    null!,
+                    TestCallContext.Create(),
                     null!,
                     PipelineNodeId,
                     resultId,
@@ -524,13 +523,12 @@ namespace Opc.Ua.Vision.Tests
                     correctedCharacteristics,
                     reason,
                     inlineImage,
-                    retractAll,
-                    CancellationToken.None).ConfigureAwait(false);
+                    retractAll).ConfigureAwait(false);
             }
 
             private readonly VisionRegistry m_registry;
-            private readonly SubmitDetectionsMethodStateMethodAsyncCallHandler? m_submitDetections;
-            private readonly SubmitCorrectionMethodStateMethodAsyncCallHandler? m_submitCorrection;
+            private readonly SubmitDetectionsMethodStateMethodCallHandler? m_submitDetections;
+            private readonly SubmitCorrectionMethodStateMethodCallHandler? m_submitCorrection;
         }
     }
 }

@@ -36,13 +36,15 @@ namespace Opc.Ua.Server.Tests
             using (queueFactory)
             {
                 server.SetupGet(value => value.IsRunning).Returns(false);
-                server.SetupGet(value => value.DiagnosticsNodeManager)
-                    .Returns(Mock.Of<IDiagnosticsNodeManager>());
+                server.SetupGet(value => value.ServerNodeManager)
+                    .Returns(Mock.Of<IServerNodeManager>());
+                server.SetupGet(value => value.Diagnostics)
+                    .Returns(Mock.Of<IServerDiagnostics>());
+                server.SetupGet(value => value.Capabilities)
+                    .Returns(Mock.Of<IServerCapabilitiesRegistry>());
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(Mock.Of<IConfigurationNodeManager>());
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(Mock.Of<ICoreNodeManager>());
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(Mock.Of<IServerNodeManager>());
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 var stored = new StoredSubscription
                 {
@@ -74,7 +76,7 @@ namespace Opc.Ua.Server.Tests
                         MaxDurableSubscriptionLifetimeInHours = 24
                     }
                 };
-                using var master = new MasterNodeManager(server.Object, configuration, null, [], null);
+                using var master = new MasterNodeManager(server.Object, configuration);
                 server.SetupGet(value => value.NodeManager).Returns(master);
                 using var manager = new SubscriptionManager(server.Object, configuration, clock);
                 var deleted = new TaskCompletionSource<StatusCode>(TaskCreationOptions.RunContinuationsAsynchronously);

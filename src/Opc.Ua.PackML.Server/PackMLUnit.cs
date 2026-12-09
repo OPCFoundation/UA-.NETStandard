@@ -880,65 +880,65 @@ namespace Opc.Ua.PackML.Server
         /// </summary>
         private void BindMethods()
         {
-            Require(Node.SetUnitMode).OnCallAsync = async (context, method, objectId, mode, ct) =>
+            Require(Node.SetUnitMode).OnCall = async (context, method, objectId, mode) =>
                 new SetUnitModeMethodStateResult
                 {
-                    ServiceResult = await RequestAsync(context, new PackMLRequest
+                    ServiceResult = await RequestAsync(context.SystemContext, new PackMLRequest
                     {
                         Operation = PackMLOperation.SetUnitMode,
                         Mode = mode
-                    }, ct).ConfigureAwait(false)
+                    }, context.CancellationToken).ConfigureAwait(false)
                 };
-            Require(Node.SetMachSpeed).OnCallAsync = async (context, method, objectId, speed, ct) =>
+            Require(Node.SetMachSpeed).OnCall = async (context, method, objectId, speed) =>
                 new SetMachSpeedMethodStateResult
                 {
-                    ServiceResult = await RequestAsync(context, new PackMLRequest
+                    ServiceResult = await RequestAsync(context.SystemContext, new PackMLRequest
                     {
                         Operation = PackMLOperation.SetMachSpeed,
                         MachineSpeed = speed
-                    }, ct).ConfigureAwait(false)
+                    }, context.CancellationToken).ConfigureAwait(false)
                 };
-            Require(Node.SetProduct).OnCallAsync = async (context, method, objectId, products, ct) =>
+            Require(Node.SetProduct).OnCall = async (context, method, objectId, products) =>
                 new SetProductMethodStateResult
                 {
-                    ServiceResult = await RequestAsync(context, new PackMLRequest
+                    ServiceResult = await RequestAsync(context.SystemContext, new PackMLRequest
                     {
                         Operation = PackMLOperation.SetProduct,
                         Products = products
-                    }, ct).ConfigureAwait(false)
+                    }, context.CancellationToken).ConfigureAwait(false)
                 };
-            Require(Node.SetParameter).OnCallAsync = async (context, method, objectId, parameters, ct) =>
+            Require(Node.SetParameter).OnCall = async (context, method, objectId, parameters) =>
                 new SetParameterMethodStateResult
                 {
-                    ServiceResult = await RequestAsync(context, new PackMLRequest
+                    ServiceResult = await RequestAsync(context.SystemContext, new PackMLRequest
                     {
                         Operation = PackMLOperation.SetParameter,
                         Parameters = parameters
-                    }, ct).ConfigureAwait(false)
+                    }, context.CancellationToken).ConfigureAwait(false)
                 };
             if (Node.RemoteCommand is { } remote)
             {
-                remote.OnCallAsync = async (context, method, objectId, interfaces, ct) =>
+                remote.OnCall = async (context, method, objectId, interfaces) =>
                     new RemoteCommandMethodStateResult
                     {
-                        ServiceResult = await RequestAsync(context, new PackMLRequest
+                        ServiceResult = await RequestAsync(context.SystemContext, new PackMLRequest
                         {
                             Operation = PackMLOperation.RemoteCommand,
                             RemoteInterfaces = interfaces
-                        }, ct).ConfigureAwait(false)
+                        }, context.CancellationToken).ConfigureAwait(false)
                     };
             }
             if (Node.SetInterlock is { } interlock)
             {
-                interlock.OnCallAsync = async (context, method, objectId, id, state, ct) =>
+                interlock.OnCall = async (context, method, objectId, id, state) =>
                     new SetInterlockMethodStateResult
                     {
-                        ServiceResult = await RequestAsync(context, new PackMLRequest
+                        ServiceResult = await RequestAsync(context.SystemContext, new PackMLRequest
                         {
                             Operation = PackMLOperation.SetInterlock,
                             InterlockId = id,
                             InterlockState = state
-                        }, ct).ConfigureAwait(false)
+                        }, context.CancellationToken).ConfigureAwait(false)
                     };
             }
             PackMLBaseStateMachineState root = Require(Node.BaseStateMachine);
@@ -955,17 +955,16 @@ namespace Opc.Ua.PackML.Server
             Bind(execute.Unsuspend, PackMLCommand.Unsuspend);
             Bind(execute.ToComplete, PackMLCommand.ToComplete);
             StartMethodState start = Require(execute.Start);
-            start.OnCallAsync = async (context, method, objectId, parameters, ct) =>
+            start.OnCall = async (context, method, objectId, parameters) =>
                 new StartMethodStateResult
                 {
-                    ServiceResult = await RequestCoreAsync(context, new PackMLRequest
+                    ServiceResult = await RequestCoreAsync(context.SystemContext, new PackMLRequest
                     {
                         Operation = PackMLOperation.Command,
                         Command = PackMLCommand.Start,
                         Parameters = parameters
-                    }, method, ct).ConfigureAwait(false)
+                    }, method, context.CancellationToken).ConfigureAwait(false)
                 };
-            start.OnCall = null;
         }
 
         /// <summary>
@@ -974,10 +973,11 @@ namespace Opc.Ua.PackML.Server
         private void Bind(MethodState? node, PackMLCommand command)
         {
             MethodState method = Require(node);
-            method.OnCallMethod2Async = (context, called, objectId, inputs, outputs, ct) =>
-                RequestCoreAsync(context,
-                    new PackMLRequest { Operation = PackMLOperation.Command, Command = command }, called, ct);
-            method.OnCallMethod2 = null;
+            method.OnCall = (context, call) =>
+                RequestCoreAsync(context.SystemContext,
+                    new PackMLRequest { Operation = PackMLOperation.Command, Command = command },
+                    call.Method,
+                    context.CancellationToken);
         }
 
         /// <summary>

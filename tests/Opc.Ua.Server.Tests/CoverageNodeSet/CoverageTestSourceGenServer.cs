@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
+using System.Threading;
+using System.Threading.Tasks;
 using Opc.Ua.CoverageTest;
 using Opc.Ua.CoverageTestSecondary;
 using Quickstarts.ReferenceServer;
@@ -41,29 +41,32 @@ namespace Opc.Ua.Server.Tests.CoverageNodeSet
     }
 
     /// <summary>
-    /// The <see cref="INodeManagerFactory"/> for the source-generation coverage
+    /// The <see cref="IAsyncNodeManagerFactory"/> for the source-generation coverage
     /// node manager.
     /// </summary>
-    public sealed class CoverageTestNodeManagerFactory : INodeManagerFactory
+    public sealed class CoverageTestNodeManagerFactory : IAsyncNodeManagerFactory
     {
         /// <inheritdoc/>
         public ArrayOf<string> NamespacesUris =>
             [CoverageTestCatalogue.NamespaceUri, CoverageTestCatalogue.SecondaryNamespaceUri];
 
         /// <inheritdoc/>
-        public INodeManager Create(IServerInternal server, ApplicationConfiguration configuration)
+        public ValueTask<IAsyncNodeManager> CreateAsync(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            CancellationToken cancellationToken = default)
         {
-            return new CoverageTestNodeManager(server, configuration);
+            return new ValueTask<IAsyncNodeManager>(new CoverageTestNodeManager(server, configuration));
         }
     }
 
     /// <summary>
-    /// A <see cref="CustomNodeManager2"/> that composes the coverage model from
+    /// An <see cref="AsyncCustomNodeManager"/> that composes the coverage model from
     /// the source-generated <c>AddOpcUaCoverageTest</c> extension. It owns both
     /// the primary and the secondary (dependent) namespaces and composes both
     /// generated node sets.
     /// </summary>
-    public sealed class CoverageTestNodeManager : CustomNodeManager2
+    public sealed class CoverageTestNodeManager : AsyncCustomNodeManager
     {
         /// <summary>
         /// Initializes the node manager for the coverage model namespaces.
@@ -86,12 +89,14 @@ namespace Opc.Ua.Server.Tests.CoverageNodeSet
         }
 
         /// <inheritdoc/>
-        protected override NodeStateCollection LoadPredefinedNodes(ISystemContext context)
+        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
+            ISystemContext context,
+            CancellationToken cancellationToken = default)
         {
             var predefinedNodes = new NodeStateCollection();
             predefinedNodes.AddOpcUaCoverageTest(context);
             predefinedNodes.AddOpcUaCoverageTestSecondary(context);
-            return predefinedNodes;
+            return new ValueTask<NodeStateCollection>(predefinedNodes);
         }
     }
 }

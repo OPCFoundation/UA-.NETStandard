@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -14,6 +12,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Tests;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -24,7 +23,9 @@ namespace Opc.Ua.Server.Tests
     {
         private Mock<IServerInternal> m_serverMock;
         private Mock<ISession> m_sessionMock;
-        private Mock<IDiagnosticsNodeManager> m_diagnosticsNodeManagerMock;
+        private Mock<IServerNodeManager> m_serverNodeManagerMock;
+        private Mock<IServerDiagnostics> m_diagnosticsMock;
+        private Mock<IServerCapabilitiesRegistry> m_capabilitiesMock;
         private Mock<IMasterNodeManager> m_nodeManagerMock;
         private Mock<IMonitoredItemQueueFactory> m_queueFactoryMock;
         private ITelemetryContext m_telemetry;
@@ -35,12 +36,18 @@ namespace Opc.Ua.Server.Tests
             m_telemetry = NUnitTelemetryContext.Create();
             m_serverMock = new Mock<IServerInternal>();
             m_sessionMock = new Mock<ISession>();
-            m_diagnosticsNodeManagerMock = new Mock<IDiagnosticsNodeManager>();
+            m_serverNodeManagerMock = new Mock<IServerNodeManager>();
+            m_diagnosticsMock = new Mock<IServerDiagnostics>();
+            m_capabilitiesMock = new Mock<IServerCapabilitiesRegistry>();
+            m_serverNodeManagerMock.Setup(m => m.Diagnostics).Returns(m_diagnosticsMock.Object);
+            m_serverNodeManagerMock.Setup(m => m.Capabilities).Returns(m_capabilitiesMock.Object);
             m_nodeManagerMock = new Mock<IMasterNodeManager>();
             m_queueFactoryMock = new Mock<IMonitoredItemQueueFactory>();
 
             m_serverMock.Setup(s => s.Telemetry).Returns(m_telemetry);
-            m_serverMock.Setup(s => s.DiagnosticsNodeManager).Returns(m_diagnosticsNodeManagerMock.Object);
+            m_serverMock.Setup(s => s.ServerNodeManager).Returns(m_serverNodeManagerMock.Object);
+            m_serverMock.Setup(s => s.Diagnostics).Returns(m_diagnosticsMock.Object);
+            m_serverMock.Setup(s => s.Capabilities).Returns(m_capabilitiesMock.Object);
             m_serverMock.Setup(s => s.NodeManager).Returns(m_nodeManagerMock.Object);
             m_serverMock.Setup(s => s.MonitoredItemQueueFactory).Returns(m_queueFactoryMock.Object);
             var serverDiagnostics = new ServerDiagnosticsSummaryDataType();
@@ -78,11 +85,11 @@ namespace Opc.Ua.Server.Tests
             m_sessionMock.Setup(s => s.ClientApplicationUri)
                 .Returns(() => sessionDiagnostics.ClientDescription?.ApplicationUri);
 
-            m_diagnosticsNodeManagerMock
+            m_diagnosticsMock
                 .Setup(d => d.CreateSubscriptionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(),
                     It.IsAny<SubscriptionDiagnosticsDataType>(),
-                    It.IsAny<NodeValueSimpleEventHandler>()))
+                    It.IsAny<DiagnosticsUpdateHandler>()))
                 .ReturnsAsync(new NodeId(1));
         }
 
@@ -313,124 +320,11 @@ namespace Opc.Ua.Server.Tests
                 ServiceMessageContext.Create(m_telemetry));
             var masterNodeManager = new Mock<IMasterNodeManager>();
             masterNodeManager
-                .SetupGet(manager => manager.DiagnosticsNodeManager)
-                .Returns(m_diagnosticsNodeManagerMock.Object);
-            masterNodeManager
-                .SetupGet(manager => manager.ConfigurationNodeManager)
-                .Returns((IConfigurationNodeManager)null!);
-            masterNodeManager
-                .SetupGet(manager => manager.CoreNodeManager)
-                .Returns((ICoreNodeManager)null!);
+                .SetupGet(manager => manager.ServerNodeManager)
+                .Returns(m_serverNodeManagerMock.Object);
             server.SetNodeManager(masterNodeManager.Object);
             server.SetMonitoredItemQueueFactory(m_queueFactoryMock.Object);
             return server;
-        }
-
-        [Test]
-        [Category("NodeManagerLifecycle")]
-        public async Task HasMonitoredItemsReturnsTrueForDifferentAdaptersOverSameSynchronousManagerAsync()
-        {
-            var synchronousNodeManager = new Mock<INodeManager>();
-            var adapterA = new AsyncNodeManagerAdapter(synchronousNodeManager.Object);
-            var adapterB = new AsyncNodeManagerAdapter(synchronousNodeManager.Object);
-            var differentAdapter = new AsyncNodeManagerAdapter(new Mock<INodeManager>().Object);
-            using var queueFactory = new MonitoredItemQueueFactory(m_telemetry);
-            m_serverMock.Setup(s => s.MonitoredItemQueueFactory).Returns(queueFactory);
-
-            using Subscription subscription = CreateSubscription();
-            var itemToMonitor = new ReadValueId
-            {
-                NodeId = new NodeId(1),
-                AttributeId = Attributes.Value
-            };
-            var monitoredItem = new MonitoredItem(
-                m_serverMock.Object,
-                adapterA,
-                new object(),
-                subscription.Id,
-                id: 1,
-                itemToMonitor,
-                DiagnosticsMasks.None,
-                TimestampsToReturn.Both,
-                MonitoringMode.Reporting,
-                clientHandle: 1,
-                originalFilter: null,
-                filterToUse: null,
-                range: null,
-                samplingInterval: 0,
-                queueSize: 1,
-                discardOldest: true,
-                sourceSamplingInterval: 0);
-            var masterNodeManager = new Mock<IMasterNodeManager>();
-            masterNodeManager
-                .Setup(n => n.CreateMonitoredItemsAsync(
-                    It.IsAny<OperationContext>(),
-                    It.IsAny<uint>(),
-                    It.IsAny<double>(),
-                    It.IsAny<TimestampsToReturn>(),
-                    It.IsAny<ArrayOf<MonitoredItemCreateRequest>>(),
-                    It.IsAny<IList<ServiceResult>>(),
-                    It.IsAny<IList<MonitoringFilterResult>>(),
-                    It.IsAny<IList<IMonitoredItem>>(),
-                    It.IsAny<bool>(),
-                    It.IsAny<CancellationToken>()))
-                .Callback<
-                    OperationContext,
-                    uint,
-                    double,
-                    TimestampsToReturn,
-                    ArrayOf<MonitoredItemCreateRequest>,
-                    IList<ServiceResult>,
-                    IList<MonitoringFilterResult>,
-                    IList<IMonitoredItem>,
-                    bool,
-                    CancellationToken>((
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    errors,
-                    filterResults,
-                    monitoredItems,
-                    _,
-                    _) =>
-                {
-                    errors[0] = ServiceResult.Good;
-                    filterResults[0] = null!;
-                    monitoredItems[0] = monitoredItem;
-                })
-                .Returns(default(ValueTask));
-            m_serverMock.Setup(s => s.NodeManager).Returns(masterNodeManager.Object);
-
-            var request = new MonitoredItemCreateRequest
-            {
-                ItemToMonitor = itemToMonitor,
-                MonitoringMode = MonitoringMode.Reporting,
-                RequestedParameters = new MonitoringParameters
-                {
-                    ClientHandle = 1,
-                    SamplingInterval = 0,
-                    QueueSize = 1,
-                    DiscardOldest = true
-                }
-            };
-            var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
-
-            CreateMonitoredItemsResponse response = await subscription.CreateMonitoredItemsAsync(
-                context,
-                TimestampsToReturn.Both,
-                [request],
-                CancellationToken.None).ConfigureAwait(false);
-
-            Assert.That(adapterA, Is.Not.SameAs(adapterB));
-            Assert.That(adapterA.SyncNodeManager, Is.SameAs(synchronousNodeManager.Object));
-            Assert.That(adapterB.SyncNodeManager, Is.SameAs(synchronousNodeManager.Object));
-            Assert.That(response.Results, Has.Count.EqualTo(1));
-            Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
-            Assert.That(subscription.HasMonitoredItems(adapterA), Is.True);
-            Assert.That(subscription.HasMonitoredItems(adapterB), Is.True);
-            Assert.That(subscription.HasMonitoredItems(differentAdapter), Is.False);
         }
 
         [Test]
@@ -879,7 +773,7 @@ namespace Opc.Ua.Server.Tests
         public async Task PublishMultipleTimesWithMaxMessageCountAsync()
         {
             using var subscription = new Subscription(m_serverMock.Object, m_sessionMock.Object, 1, 100, 1000, 10, 1, 0, true, 2);
-            var itemMock = new Mock<IDataChangeMonitoredItem2>();
+            var itemMock = new Mock<ISampledDataChangeMonitoredItem>().WithDataChangeFacet();
             itemMock.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
 
             var values = new List<MonitoredItemNotification>
@@ -1236,7 +1130,7 @@ namespace Opc.Ua.Server.Tests
                     calls.Add("unregister");
                     return default;
                 });
-            m_diagnosticsNodeManagerMock.Setup(manager => manager.DeleteSubscriptionDiagnosticsAsync(
+            m_diagnosticsMock.Setup(manager => manager.DeleteSubscriptionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(), It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                 .Returns((ServerSystemContext _, NodeId _, CancellationToken ct) =>
                 {
@@ -1797,10 +1691,10 @@ namespace Opc.Ua.Server.Tests
             using var queueFactory = new MonitoredItemQueueFactory(m_telemetry);
             m_serverMock.Setup(server => server.MonitoredItemQueueFactory).Returns(queueFactory);
             var itemOwner = new Mock<IAsyncNodeManager>();
-            using var monitoredItem = new MonitoredItem(
+            using var monitoredItem = new DataChangeMonitoredItem(
                 m_serverMock.Object,
                 itemOwner.Object,
-                new object(),
+                new NodeHandle(),
                 subscription.Id,
                 id: 10,
                 new ReadValueId
@@ -1835,22 +1729,8 @@ namespace Opc.Ua.Server.Tests
             var releaseTransfer = new TaskCompletionSource<bool>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             itemOwner
-                .Setup(nodeManager => nodeManager.TransferMonitoredItemsAsync(
-                    It.IsAny<OperationContext>(),
-                    It.IsAny<bool>(),
-                    It.IsAny<IList<IMonitoredItem>>(),
-                    It.IsAny<IList<bool>>(),
-                    It.IsAny<IList<ServiceResult>>(),
-                    It.IsAny<MonitoredItemTransferOptions>(),
-                    It.IsAny<CancellationToken>()))
-                .Returns<
-                    OperationContext,
-                    bool,
-                    IList<IMonitoredItem>,
-                    IList<bool>,
-                    IList<ServiceResult>,
-                    MonitoredItemTransferOptions,
-                    CancellationToken>(async (_, sendInitialValues, monitoredItems, processedItems, errors, transferOptions, cancellationToken) =>
+                .SetupTransferMonitoredItems(
+                    async (_, sendInitialValues, monitoredItems, processedItems, errors, transferOptions, cancellationToken) =>
                     {
                         for (int ii = 0; ii < monitoredItems.Count; ii++)
                         {
@@ -1869,26 +1749,18 @@ namespace Opc.Ua.Server.Tests
                         transferEntered.TrySetResult(true);
                         await releaseTransfer.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
                     });
-            var configurationNodeManager = new Mock<IConfigurationNodeManager>();
-            configurationNodeManager
-                .SetupGet(nodeManager => nodeManager.NamespaceUris)
-                .Returns([]);
-            var coreNodeManager = new Mock<ICoreNodeManager>();
-            coreNodeManager
+            var serverNodeManager = new Mock<IServerNodeManager>();
+            serverNodeManager
                 .SetupGet(nodeManager => nodeManager.NamespaceUris)
                 .Returns([]);
             var factory = new Mock<IMainNodeManagerFactory>();
             factory
-                .Setup(nodeManagerFactory => nodeManagerFactory.CreateConfigurationNodeManager())
-                .Returns(configurationNodeManager.Object);
-            factory
-                .Setup(nodeManagerFactory => nodeManagerFactory.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(coreNodeManager.Object);
+                .Setup(nodeManagerFactory => nodeManagerFactory.CreateServerNodeManager())
+                .Returns(serverNodeManager.Object);
             m_serverMock.Setup(server => server.MainNodeManagerFactory).Returns(factory.Object);
             using var masterNodeManager = new MasterNodeManager(
                 m_serverMock.Object,
                 new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                null,
                 itemOwner.Object);
             m_serverMock.Setup(server => server.NodeManager).Returns(masterNodeManager);
 
@@ -1913,9 +1785,7 @@ namespace Opc.Ua.Server.Tests
                     nodeManager => nodeManager.TransferMonitoredItemsAsync(
                         It.IsAny<OperationContext>(),
                         true,
-                        It.IsAny<IList<IMonitoredItem>>(),
-                        It.IsAny<IList<bool>>(),
-                        It.IsAny<IList<ServiceResult>>(),
+                        It.IsAny<ReadOnlyMemory<MonitoredItemOperation>>(),
                         It.Is<MonitoredItemTransferOptions>(options => options.DeferInitialValues),
                         It.IsAny<CancellationToken>()),
                     Times.Once);
@@ -1975,10 +1845,10 @@ namespace Opc.Ua.Server.Tests
             using var queueFactory = new MonitoredItemQueueFactory(m_telemetry);
             m_serverMock.Setup(server => server.MonitoredItemQueueFactory).Returns(queueFactory);
             var itemOwner = new Mock<IAsyncNodeManager>();
-            using var monitoredItem = new MonitoredItem(
+            using var monitoredItem = new DataChangeMonitoredItem(
                 m_serverMock.Object,
                 itemOwner.Object,
-                new object(),
+                new NodeHandle(),
                 subscription.Id,
                 id: 11,
                 new ReadValueId
@@ -2145,10 +2015,10 @@ namespace Opc.Ua.Server.Tests
             using var queueFactory = new MonitoredItemQueueFactory(m_telemetry);
             m_serverMock.Setup(server => server.MonitoredItemQueueFactory).Returns(queueFactory);
             var itemOwner = new Mock<IAsyncNodeManager>();
-            using var monitoredItem = new MonitoredItem(
+            using var monitoredItem = new DataChangeMonitoredItem(
                 m_serverMock.Object,
                 itemOwner.Object,
-                new object(),
+                new NodeHandle(),
                 subscription.Id,
                 id: 12,
                 new ReadValueId
@@ -2167,10 +2037,10 @@ namespace Opc.Ua.Server.Tests
                 queueSize: 10,
                 discardOldest: true,
                 sourceSamplingInterval: 1000);
-            using var linkedItem = new MonitoredItem(
+            using var linkedItem = new DataChangeMonitoredItem(
                 m_serverMock.Object,
                 itemOwner.Object,
-                new object(),
+                new NodeHandle(),
                 subscription.Id,
                 id: 14,
                 new ReadValueId
@@ -3345,22 +3215,23 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task FailedTransferRestoresDiagnosticsLinksAndSourcePermissionsAsync()
         {
-            m_serverMock.SetupGet(server => server.CoreNodeManager).Returns(Mock.Of<ICoreNodeManager>());
             m_serverMock.SetupGet(server => server.SubscriptionManager).Returns(Mock.Of<ISubscriptionManager>());
             m_serverMock.SetupGet(server => server.MessageContext).Returns(ServiceMessageContext.Create(m_telemetry));
-            using var diagnostics = new DiagnosticsNodeManager(m_serverMock.Object,
+            using var diagnostics = new ServerNodeManager(m_serverMock.Object,
                 new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                m_telemetry.CreateLogger<DiagnosticsNodeManager>());
-            m_serverMock.SetupGet(server => server.DiagnosticsNodeManager).Returns(diagnostics);
+                m_telemetry.CreateLogger<ServerNodeManager>());
+            m_serverMock.SetupGet(server => server.ServerNodeManager).Returns(diagnostics);
+            m_serverMock.SetupGet(server => server.Diagnostics).Returns(diagnostics.Diagnostics);
+            m_serverMock.SetupGet(server => server.Capabilities).Returns(diagnostics.Capabilities);
             await diagnostics.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                 .ConfigureAwait(false);
 
             static ServiceResult Update(ISystemContext context, NodeState node, ref Variant value) => ServiceResult.Good;
 
-            NodeId sourceId = await diagnostics.CreateSessionDiagnosticsAsync(
+            NodeId sourceId = await diagnostics.Diagnostics.CreateSessionDiagnosticsAsync(
                 diagnostics.SystemContext, new SessionDiagnosticsDataType { SessionName = "source" }, Update,
                 new SessionSecurityDiagnosticsDataType(), Update).ConfigureAwait(false);
-            NodeId destinationId = await diagnostics.CreateSessionDiagnosticsAsync(
+            NodeId destinationId = await diagnostics.Diagnostics.CreateSessionDiagnosticsAsync(
                 diagnostics.SystemContext, new SessionDiagnosticsDataType { SessionName = "destination" }, Update,
                 new SessionSecurityDiagnosticsDataType(), Update).ConfigureAwait(false);
             m_sessionMock.SetupGet(session => session.Id).Returns(sourceId);
@@ -3776,7 +3647,7 @@ namespace Opc.Ua.Server.Tests
                         }
                         return pending.Count > 0;
                     });
-            return item;
+            return item.WithEventFacet();
         }
 
         private static Mock<IDataChangeMonitoredItem> CreateDataChangeMonitoredItem(
@@ -3824,7 +3695,7 @@ namespace Opc.Ua.Server.Tests
                         }
                         return pending.Count > 0;
                     });
-            return item;
+            return item.WithDataChangePublish();
         }
 
         private static readonly string[] s_deleteCleanupOrder = ["unregister", "dispose", "diagnostics"];

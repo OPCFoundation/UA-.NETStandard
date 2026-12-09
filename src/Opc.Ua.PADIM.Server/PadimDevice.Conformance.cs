@@ -183,7 +183,7 @@ namespace Opc.Ua.PADIM.Server
             {
                 Add("Alarming", "Base Alarming", "Browsable Alarms");
             }
-            if (FindMember(State, "FactoryReset") is MethodState { OnCallMethod2Async: not null })
+            if (FindMember(State, "FactoryReset") is MethodState { OnCall: not null })
             {
                 Add("Admin", "IAdmin FactoryReset");
             }
@@ -331,11 +331,11 @@ namespace Opc.Ua.PADIM.Server
                 {
                     AddProcessOptions(facet, control);
                 }
-                if (FindMember(signal, "ZeroPointAdjustment") is MethodState { OnCallMethod2Async: not null })
+                if (FindMember(signal, "ZeroPointAdjustment") is MethodState { OnCall: not null })
                 {
                     Add(facet, "ZeroPointAdjustment method");
                 }
-                if (FindMember(signal, "AutoAdjustPositioner") is MethodState { OnCallMethod2Async: not null })
+                if (FindMember(signal, "AutoAdjustPositioner") is MethodState { OnCall: not null })
                 {
                     Add(facet, "AutoAdjustPositioner method");
                 }
@@ -377,48 +377,48 @@ namespace Opc.Ua.PADIM.Server
                 }
                 (ExpandedNodeId ConditionInterface, string[] Conditions,
                     ExpandedNodeId CalibrationInterface, string[] CalibrationFields) requirements = unit switch
-                {
-                    "AmperometricSignalType" => (ObjectTypeIds.IAmperometricSignalConditionSetType,
-                        ["SensingElementTemperature"], ObjectTypeIds.IAmperometricCalibrationType,
-                        ["AmperometricSensorSlope", "AmperometricSensorZeroPoint"]),
-                    "ConductivitySignalType" => (ObjectTypeIds.IConductivitySignalConditionSetType,
-                        ["ConductivityMeasuringMethod", "TemperatureCompensationStyle", "SensingElementTemperature"],
-                        ObjectTypeIds.IConductivityCalibrationType, ["ConductivityCellConstant"]),
-                    "OpticalFluorescenseQuenchingSignalType" =>
-                        (ObjectTypeIds.IOpticalFluorescenseQuenchingSignalConditionSetType,
-                            ["SensingElementTemperature"], ObjectTypeIds.IOpticalFluorescenseQuenchingCalibrationType,
-                            ["OpticalFluorescenseQuenchingSensorSlope", "OpticalFluorescenseQuenchingSensorZeroPoint"]),
-                    "PhSignalType" => (ObjectTypeIds.IPhSignalConditionSetType,
-                        ["PhMeasuringMethod", "SensingElementTemperature"], ObjectTypeIds.IPhCalibrationType,
-                        ["SensorSlope", "SensorAsymmetryPotential"]),
-                    "NonDispersiveInfraredSignalType" => (ObjectTypeIds.INonDispersiveInfraredSignalConditionSetType,
-                        ["SourceResidualLife", "SampleCellTemperature"], ExpandedNodeId.Null, []),
-                    "ParamagneticSignalType" => (ObjectTypeIds.IParamagneticSignalConditionSetType,
-                        ["SampleTemperature", "SensingElementTemperature"], ExpandedNodeId.Null, []),
-                    "ThermalConductivitySignalType" => (ObjectTypeIds.IThermalConductivitySignalConditionSetType,
-                        ["SampleTemperature"], ExpandedNodeId.Null, []),
-                    "TocSignalType" => (ObjectTypeIds.ITocSignalConditionSetType,
-                        ["DetectorZeroSignal", "SourceResidualLife", "SampleCellTemperature"], ExpandedNodeId.Null, []),
-                    "TunableDiodeLaserSignalType" => (ObjectTypeIds.ITunableDiodeLaserSignalConditionSetType,
-                        ["SampleTemperature"], ExpandedNodeId.Null, []),
-                    "ZirconiumDioxideSignalType" => (ObjectTypeIds.IZirconiumDioxideSignalConditionSetType,
-                        ["SensingElementTemperature"], ExpandedNodeId.Null, []),
-                    "DiodeArraySignalType" => (ObjectTypeIds.IDiodeArraySignalConditionSetType,
-                        ["SensingElementTemperature"], ExpandedNodeId.Null, []),
-                    "FtnirOrFtirSignalType" => (ObjectTypeIds.IFtnirOrFtirSignalConditionSetType,
-                        ["SensingElementTemperature"], ExpandedNodeId.Null, []),
-                    "AmperometricGasDetectorSignalType" =>
-                        (ObjectTypeIds.IAmperometricGasDetectorSignalConditionSetType, [], ExpandedNodeId.Null, []),
-                    "GasChromatographSignalType" => (ObjectTypeIds.IGasChromatographSignalConditionSetType,
-                        [], ExpandedNodeId.Null, []),
-                    "InfraredSignalType" => (ObjectTypeIds.IInfraredSignalConditionSetType,
-                        [], ExpandedNodeId.Null, []),
-                    "RamanSignalType" => (ObjectTypeIds.IRamanSignalConditionSetType,
-                        [], ExpandedNodeId.Null, []),
-                    "CatalyticBeadSignalType" => (ObjectTypeIds.ICatalyticBeadSignalConditionSetType,
-                        [], ExpandedNodeId.Null, []),
-                    _ => (ExpandedNodeId.Null, [], ExpandedNodeId.Null, [])
-                };
+                    {
+                        "AmperometricSignalType" => (ObjectTypeIds.IAmperometricSignalConditionSetType,
+                            ["SensingElementTemperature"], ObjectTypeIds.IAmperometricCalibrationType,
+                            ["AmperometricSensorSlope", "AmperometricSensorZeroPoint"]),
+                        "ConductivitySignalType" => (ObjectTypeIds.IConductivitySignalConditionSetType,
+                            ["ConductivityMeasuringMethod", "TemperatureCompensationStyle", "SensingElementTemperature"],
+                            ObjectTypeIds.IConductivityCalibrationType, ["ConductivityCellConstant"]),
+                        "OpticalFluorescenseQuenchingSignalType" =>
+                            (ObjectTypeIds.IOpticalFluorescenseQuenchingSignalConditionSetType,
+                                ["SensingElementTemperature"], ObjectTypeIds.IOpticalFluorescenseQuenchingCalibrationType,
+                                ["OpticalFluorescenseQuenchingSensorSlope", "OpticalFluorescenseQuenchingSensorZeroPoint"]),
+                        "PhSignalType" => (ObjectTypeIds.IPhSignalConditionSetType,
+                            ["PhMeasuringMethod", "SensingElementTemperature"], ObjectTypeIds.IPhCalibrationType,
+                            ["SensorSlope", "SensorAsymmetryPotential"]),
+                        "NonDispersiveInfraredSignalType" => (ObjectTypeIds.INonDispersiveInfraredSignalConditionSetType,
+                            ["SourceResidualLife", "SampleCellTemperature"], ExpandedNodeId.Null, []),
+                        "ParamagneticSignalType" => (ObjectTypeIds.IParamagneticSignalConditionSetType,
+                            ["SampleTemperature", "SensingElementTemperature"], ExpandedNodeId.Null, []),
+                        "ThermalConductivitySignalType" => (ObjectTypeIds.IThermalConductivitySignalConditionSetType,
+                            ["SampleTemperature"], ExpandedNodeId.Null, []),
+                        "TocSignalType" => (ObjectTypeIds.ITocSignalConditionSetType,
+                            ["DetectorZeroSignal", "SourceResidualLife", "SampleCellTemperature"], ExpandedNodeId.Null, []),
+                        "TunableDiodeLaserSignalType" => (ObjectTypeIds.ITunableDiodeLaserSignalConditionSetType,
+                            ["SampleTemperature"], ExpandedNodeId.Null, []),
+                        "ZirconiumDioxideSignalType" => (ObjectTypeIds.IZirconiumDioxideSignalConditionSetType,
+                            ["SensingElementTemperature"], ExpandedNodeId.Null, []),
+                        "DiodeArraySignalType" => (ObjectTypeIds.IDiodeArraySignalConditionSetType,
+                            ["SensingElementTemperature"], ExpandedNodeId.Null, []),
+                        "FtnirOrFtirSignalType" => (ObjectTypeIds.IFtnirOrFtirSignalConditionSetType,
+                            ["SensingElementTemperature"], ExpandedNodeId.Null, []),
+                        "AmperometricGasDetectorSignalType" =>
+                            (ObjectTypeIds.IAmperometricGasDetectorSignalConditionSetType, [], ExpandedNodeId.Null, []),
+                        "GasChromatographSignalType" => (ObjectTypeIds.IGasChromatographSignalConditionSetType,
+                            [], ExpandedNodeId.Null, []),
+                        "InfraredSignalType" => (ObjectTypeIds.IInfraredSignalConditionSetType,
+                            [], ExpandedNodeId.Null, []),
+                        "RamanSignalType" => (ObjectTypeIds.IRamanSignalConditionSetType,
+                            [], ExpandedNodeId.Null, []),
+                        "CatalyticBeadSignalType" => (ObjectTypeIds.ICatalyticBeadSignalConditionSetType,
+                            [], ExpandedNodeId.Null, []),
+                        _ => (ExpandedNodeId.Null, [], ExpandedNodeId.Null, [])
+                    };
                 var (conditionInterface, conditions, calibrationInterface, calibrationFields) = requirements;
                 if (!conditionInterface.IsNull &&
                     !SupportsGroup(signal, "SignalConditionSet", conditionInterface, conditions))
@@ -620,7 +620,7 @@ namespace Opc.Ua.PADIM.Server
         private bool SupportsNanoEmbeddedProfile()
         {
             BaseVariableState? profileArray =
-                Manager.Server.DiagnosticsNodeManager.FindPredefinedNode<BaseVariableState>(
+                Manager.Server.ServerNodeManager.FindPredefinedNode<BaseVariableState>(
                     Opc.Ua.VariableIds.Server_ServerCapabilities_ServerProfileArray);
             if (profileArray == null ||
                 !profileArray.Value.TryGetValue(out ArrayOf<string> profiles) ||

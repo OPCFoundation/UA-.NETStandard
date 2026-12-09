@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Threading;
+
 namespace Opc.Ua.AutoID.Server
 {
     public sealed partial class AutoIdReader
@@ -34,21 +36,21 @@ namespace Opc.Ua.AutoID.Server
         {
             if (Device.LastScanData != null)
             {
-                Device.LastScanData.OnReadValueAsync = ReadCachedValueAsync;
+                Device.LastScanData.ValueSource = new CallbackValueSource(ReadCachedValueAsync);
             }
             if (Device.LastScanTimestamp != null)
             {
-                Device.LastScanTimestamp.OnReadValueAsync = ReadCachedValueAsync;
+                Device.LastScanTimestamp.ValueSource = new CallbackValueSource(ReadCachedValueAsync);
             }
             if (Device is RfidReaderDeviceState rfid)
             {
                 if (rfid.LastScanAntenna != null)
                 {
-                    rfid.LastScanAntenna.OnReadValueAsync = ReadCachedValueAsync;
+                    rfid.LastScanAntenna.ValueSource = new CallbackValueSource(ReadCachedValueAsync);
                 }
                 if (rfid.LastScanRSSI != null)
                 {
-                    rfid.LastScanRSSI.OnReadValueAsync = ReadCachedValueAsync;
+                    rfid.LastScanRSSI.ValueSource = new CallbackValueSource(ReadCachedValueAsync);
                 }
             }
         }
@@ -58,8 +60,10 @@ namespace Opc.Ua.AutoID.Server
             switch (Device)
             {
                 case RfidReaderDeviceState { Scan: { } scan }:
-                    scan.OnCallAsync = async (context, method, objectId, setting, ct) =>
+                    scan.OnCall = async (callContext, method, objectId, setting) =>
                     {
+                        ISystemContext context = callContext.SystemContext;
+                        CancellationToken ct = callContext.CancellationToken;
                         ScanCallOutcome o = await ScanCoreAsync(context, setting, ct).ConfigureAwait(false);
                         return new ScanRfidReaderDeviceTypeMethodStateResult
                         {
@@ -70,8 +74,10 @@ namespace Opc.Ua.AutoID.Server
                     };
                     break;
                 case OcrReaderDeviceState { Scan: { } scan }:
-                    scan.OnCallAsync = async (context, method, objectId, setting, ct) =>
+                    scan.OnCall = async (callContext, method, objectId, setting) =>
                     {
+                        ISystemContext context = callContext.SystemContext;
+                        CancellationToken ct = callContext.CancellationToken;
                         ScanCallOutcome o = await ScanCoreAsync(context, setting, ct).ConfigureAwait(false);
                         return new ScanOcrReaderDeviceTypeMethodStateResult
                         {
@@ -82,8 +88,10 @@ namespace Opc.Ua.AutoID.Server
                     };
                     break;
                 case OpticalVerifierDeviceState { Scan: { } scan }:
-                    scan.OnCallAsync = async (context, method, objectId, setting, ct) =>
+                    scan.OnCall = async (callContext, method, objectId, setting) =>
                     {
+                        ISystemContext context = callContext.SystemContext;
+                        CancellationToken ct = callContext.CancellationToken;
                         ScanCallOutcome o = await ScanCoreAsync(context, setting, ct).ConfigureAwait(false);
                         return new ScanOpticalVerifierDeviceTypeMethodStateResult
                         {
@@ -96,8 +104,10 @@ namespace Opc.Ua.AutoID.Server
                     };
                     break;
                 case OpticalReaderDeviceState { Scan: { } scan }:
-                    scan.OnCallAsync = async (context, method, objectId, setting, ct) =>
+                    scan.OnCall = async (callContext, method, objectId, setting) =>
                     {
+                        ISystemContext context = callContext.SystemContext;
+                        CancellationToken ct = callContext.CancellationToken;
                         ScanCallOutcome o = await ScanCoreAsync(context, setting, ct).ConfigureAwait(false);
                         return new ScanOpticalReaderDeviceTypeMethodStateResult
                         {
@@ -110,8 +120,10 @@ namespace Opc.Ua.AutoID.Server
                     };
                     break;
                 case RtlsDeviceState { Scan: { } scan }:
-                    scan.OnCallAsync = async (context, method, objectId, setting, ct) =>
+                    scan.OnCall = async (callContext, method, objectId, setting) =>
                     {
+                        ISystemContext context = callContext.SystemContext;
+                        CancellationToken ct = callContext.CancellationToken;
                         ScanCallOutcome o = await ScanCoreAsync(context, setting, ct).ConfigureAwait(false);
                         return new ScanRtlsDeviceTypeMethodStateResult
                         {
@@ -128,39 +140,40 @@ namespace Opc.Ua.AutoID.Server
 
         private void BindDeviceMethods()
         {
-            Device.ScanStart?.OnCallAsync = async (context, method, objectId, settings, ct) =>
+            Device.ScanStart?.OnCall = async (callContext, method, objectId, settings) =>
                 {
+                    ISystemContext context = callContext.SystemContext;
+                    CancellationToken ct = callContext.CancellationToken;
                     (ServiceResult service, AutoIdOperationStatusEnumeration status) =
                         await ScanStartCoreAsync(context, settings, ct).ConfigureAwait(false);
                     return new ScanStartMethodStateResult { ServiceResult = service, Status = status };
                 };
-            Device.ScanStop?.OnCallMethod2Async = (context, method, objectId, inputs, outputs, ct) =>
-                    ScanStopCoreAsync(ct);
-            Device.GetDeviceLocation?.OnCallAsync = (context, method, objectId, locationType, ct) =>
+            Device.ScanStop?.OnCall = (context, _) => ScanStopCoreAsync(context.CancellationToken);
+            Device.GetDeviceLocation?.OnCall = (context, method, objectId, locationType) =>
                     GetDeviceLocationCallAsync(locationType);
         }
 
         private void BindRfid(RfidReaderDeviceState rfid)
         {
-            rfid.ReadTag?.OnCallAsync = (context, method, objectId, identifier, codeType, region, offset, length, password, ct) =>
-                    ReadTagCallAsync(context, identifier, codeType, region, offset, length, password, ct);
-            rfid.WriteTag?.OnCallAsync = (context, method, objectId, identifier, codeType, region, offset, data, password, ct) =>
-                    WriteTagCallAsync(context, identifier, codeType, region, offset, data, password, ct);
-            rfid.WriteTagID?.OnCallAsync = (context, method, objectId, identifier, codeType, newUId, afi, toggle, password, ct) =>
-                    WriteTagIdCallAsync(context, identifier, codeType, newUId, afi, toggle, password, ct);
-            rfid.KillTag?.OnCallAsync = (context, method, objectId, identifier, codeType, killPassword, ct) =>
-                    KillTagCallAsync(context, identifier, codeType, killPassword, ct);
-            rfid.LockTag?.OnCallAsync = (context, method, objectId, identifier, codeType, password, region, lockOperation, offset, length, ct) =>
-                    LockTagCallAsync(context, identifier, codeType, password, region, lockOperation, offset, length, ct);
-            rfid.SetTagPassword?.OnCallAsync = (context, method, objectId, identifier, codeType, passwordType, accessPassword, newPassword, ct) =>
-                    SetTagPasswordCallAsync(context, identifier, codeType, passwordType, accessPassword, newPassword, ct);
+            rfid.ReadTag?.OnCall = (context, method, objectId, identifier, codeType, region, offset, length, password) =>
+                    ReadTagCallAsync(context, identifier, codeType, region, offset, length, password);
+            rfid.WriteTag?.OnCall = (context, method, objectId, identifier, codeType, region, offset, data, password) =>
+                    WriteTagCallAsync(context, identifier, codeType, region, offset, data, password);
+            rfid.WriteTagID?.OnCall = (context, method, objectId, identifier, codeType, newUId, afi, toggle, password) =>
+                    WriteTagIdCallAsync(context, identifier, codeType, newUId, afi, toggle, password);
+            rfid.KillTag?.OnCall = (context, method, objectId, identifier, codeType, killPassword) =>
+                    KillTagCallAsync(context, identifier, codeType, killPassword);
+            rfid.LockTag?.OnCall = (context, method, objectId, identifier, codeType, password, region, lockOperation, offset, length) =>
+                    LockTagCallAsync(context, identifier, codeType, password, region, lockOperation, offset, length);
+            rfid.SetTagPassword?.OnCall = (context, method, objectId, identifier, codeType, passwordType, accessPassword, newPassword) =>
+                    SetTagPasswordCallAsync(context, identifier, codeType, passwordType, accessPassword, newPassword);
         }
 
         private void BindRtls(RtlsDeviceState rtls)
         {
-            rtls.GetLocation?.OnCallAsync = (context, method, objectId, identifier, locationType, codeType, ct) =>
-                    GetLocationCallAsync(context, identifier, locationType, codeType, ct);
-            rtls.GetSupportedLocationTypes?.OnCallAsync = (context, method, objectId, ct) =>
+            rtls.GetLocation?.OnCall = (context, method, objectId, identifier, locationType, codeType) =>
+                    GetLocationCallAsync(context, identifier, locationType, codeType);
+            rtls.GetSupportedLocationTypes?.OnCall = (context, method, objectId) =>
                     GetSupportedLocationTypesCallAsync();
         }
     }

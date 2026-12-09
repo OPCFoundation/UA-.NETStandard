@@ -286,11 +286,10 @@ namespace Opc.Ua.Extrusion.Server
                 {
                     continue;
                 }
-                variable.OnReadValueAsync = ReadAsync;
-                if ((variable.AccessLevel & AccessLevels.CurrentWrite) != 0 && variable.OnWriteValueAsync == null)
-                {
-                    variable.OnWriteValueAsync = WriteAsync;
-                }
+                BindSource(
+                    variable,
+                    read: true,
+                    write: (variable.AccessLevel & AccessLevels.CurrentWrite) != 0 && !HasWriter(variable));
             }
         }
 
@@ -379,69 +378,94 @@ namespace Opc.Ua.Extrusion.Server
                 if (kind.HasValue)
                 {
                     ExtrusionCommandKind command = kind.Value;
-                    method.OnCallMethod2Async = async (context, _, objectId, _, _, ct) =>
+                    method.OnCall = async (context, call) =>
                     {
-                        if (method.Parent == null || objectId != method.Parent.NodeId)
+                        if (method.Parent == null || call.ObjectId != method.Parent.NodeId)
                         {
                             return StatusCodes.BadNodeIdInvalid;
                         }
                         return await ExecuteAsync(new ExtrusionCommand(
-                            context, m_node, method, command, Variant.Null), ct).ConfigureAwait(false);
+                            context.SystemContext, m_node, method, command, Variant.Null), context.CancellationToken)
+                            .ConfigureAwait(false);
                     };
                 }
             }
         }
 
         /// <summary>
+        /// Whether a variable already has a reading source.
+        /// </summary>
+        private static bool HasReader(BaseVariableState variable)
+        {
+            return variable.ValueSource is ExternalValueSource or CallbackValueSource { Read: not null };
+        }
+
+        /// <summary>
+        /// Whether a variable already has a writing source.
+        /// </summary>
+        private static bool HasWriter(BaseVariableState variable)
+        {
+            return variable.ValueSource is ExternalValueSource or CallbackValueSource { Write: not null };
+        }
+
+        /// <summary>
+        /// Routes the selected Value directions through this device, keeping an existing callback for the other.
+        /// </summary>
+        private void BindSource(BaseVariableState variable, bool read, bool write)
+        {
+            var previous = variable.ValueSource as CallbackValueSource;
+            variable.ValueSource = new CallbackValueSource(
+                read ? ReadAsync : previous?.Read,
+                write ? WriteAsync : previous?.Write)
+            {
+                // The device rejects index range writes itself (BadIndexRangeInvalid).
+                SupportsIndexRangeWrites = write || (previous?.SupportsIndexRangeWrites ?? false)
+            };
+        }
+
+        /// <summary>
         /// Reads authoritative state instead of the write pipeline's optimistic cache.
         /// </summary>
-        private ValueTask<AttributeReadResult> ReadAsync(
-            ISystemContext context,
-            NodeState node,
-            NumericRange indexRange,
-            QualifiedName encoding,
-            CancellationToken cancellationToken)
+        private ValueTask<ValueReadResult> ReadAsync(
+            NodeCallbackContext context,
+            BaseVariableState node,
+            ValueReadRequest request)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            context.CancellationToken.ThrowIfCancellationRequested();
             DataValue value;
             lock (m_sync)
             {
                 if (m_disposed)
                 {
-                    return new ValueTask<AttributeReadResult>(new AttributeReadResult(
-                        StatusCodes.BadShutdown, Variant.Null, StatusCodes.BadShutdown, DateTimeUtc.Now));
+                    return new ValueTask<ValueReadResult>(ValueReadResult.FromError(StatusCodes.BadShutdown));
                 }
                 value = m_values[node.NodeId].Copy();
             }
-            if (!encoding.IsNull)
+            if (!request.DataEncoding.IsNull)
             {
-                return new ValueTask<AttributeReadResult>(new AttributeReadResult(
-                    StatusCodes.BadDataEncodingUnsupported, Variant.Null,
-                    StatusCodes.BadDataEncodingUnsupported, value.SourceTimestamp));
+                return new ValueTask<ValueReadResult>(
+                    ValueReadResult.FromError(StatusCodes.BadDataEncodingUnsupported));
             }
-            Variant result = value.WrappedValue;
-            StatusCode range = indexRange.ApplyRange(ref result);
-            return new ValueTask<AttributeReadResult>(new AttributeReadResult(
-                range, result, value.StatusCode, value.SourceTimestamp));
+            return new ValueTask<ValueReadResult>(
+                new ValueReadResult(value.WrappedValue, value.StatusCode, value.SourceTimestamp));
         }
 
         /// <summary>
         /// Sends writes through the end-user-aware hardware seam without changing counters locally.
         /// </summary>
         private async ValueTask<AttributeWriteResult> WriteAsync(
-            ISystemContext context,
-            NodeState node,
-            NumericRange indexRange,
-            Variant value,
-            CancellationToken cancellationToken)
+            NodeCallbackContext context,
+            BaseVariableState node,
+            ValueWriteRequest request)
         {
-            if (!indexRange.IsNull)
+            if (!request.IndexRange.IsNull)
             {
                 return new AttributeWriteResult(StatusCodes.BadIndexRangeInvalid);
             }
             var command = new ExtrusionCommand(
-                context, m_node, (BaseInstanceState)node, ExtrusionCommandKind.Write, value);
-            return new AttributeWriteResult(await ExecuteAsync(command, cancellationToken).ConfigureAwait(false))
+                context.SystemContext, m_node, node, ExtrusionCommandKind.Write, request.Value);
+            return new AttributeWriteResult(
+                await ExecuteAsync(command, context.CancellationToken).ConfigureAwait(false))
             {
                 SuppressCacheUpdate = true
             };

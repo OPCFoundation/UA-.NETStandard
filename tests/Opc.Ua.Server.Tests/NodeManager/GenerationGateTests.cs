@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Exercises intentionally retained synchronous compatibility.
-// TODO: Remove the legacy cases when the synchronous API is removed.
-
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -35,22 +32,23 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 IAsyncNodeManager source = Mock.Of<IAsyncNodeManager>();
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [source]);
                 NodeManagerGeneration generation = master.Generations.GetOrCreate(source);
-                NodeManagerGeneration core = master.Generations.GetOrCreate(master.CoreNodeManager!);
-                Assert.That(MasterNodeManager.TryCaptureSourceEmission(
-                    server.Object, source, out MasterNodeManager.SourceEmissionAdmission? admission), Is.True);
-                using MasterNodeManager.SourceEmissionOrigin? origin = admission?.TransferToOrigin();
+                NodeManagerGeneration serverGeneration =
+                    master.Generations.GetOrCreate(master.ServerNodeManager!);
+                Assert.That(NodeManagerEventSources.TryCaptureSourceEmission(
+                    server.Object, source, out NodeManagerEventSources.SourceEmissionAdmission? admission), Is.True);
+                using NodeManagerEventSources.SourceEmissionOrigin? origin = admission?.TransferToOrigin();
                 ISystemContext context = origin!.CreateContext(server.Object.DefaultSystemContext);
                 generation.Gate.Retire();
 
                 ExecutionContext.Run(ExecutionContext.Capture()!, _ =>
                 {
-                    bool explicitSource = MasterNodeManager.TryCaptureSourceEmission(
-                        server.Object, master.CoreNodeManager,
-                        out MasterNodeManager.SourceEmissionAdmission? explicitAdmission,
+                    bool explicitSource = NodeManagerEventSources.TryCaptureSourceEmission(
+                        server.Object, master.ServerNodeManager,
+                        out NodeManagerEventSources.SourceEmissionAdmission? explicitAdmission,
                         isGlobalServerEventSink: true, context: context);
-                    bool implicitSource = MasterNodeManager.TryCaptureSourceEmission(
-                        server.Object, master.CoreNodeManager,
-                        out MasterNodeManager.SourceEmissionAdmission? implicitAdmission,
+                    bool implicitSource = NodeManagerEventSources.TryCaptureSourceEmission(
+                        server.Object, master.ServerNodeManager,
+                        out NodeManagerEventSources.SourceEmissionAdmission? implicitAdmission,
                         isGlobalServerEventSink: true);
                     try
                     {
@@ -59,9 +57,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             Assert.That(explicitSource, Is.True);
                             Assert.That(explicitAdmission?.Generation, Is.SameAs(generation));
                             Assert.That(implicitSource, Is.True);
-                            Assert.That(implicitAdmission?.Generation, Is.SameAs(core));
+                            Assert.That(implicitAdmission?.Generation, Is.SameAs(serverGeneration));
                             Assert.That(generation.Gate.ActiveCount, Is.EqualTo(2));
-                            Assert.That(core.Gate.ActiveCount, Is.EqualTo(1));
+                            Assert.That(serverGeneration.Gate.ActiveCount, Is.EqualTo(1));
                         });
                     }
                     finally
@@ -72,109 +70,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }, null);
 
                 Assert.That(generation.Gate.ActiveCount, Is.EqualTo(1));
-                Assert.That(core.Gate.ActiveCount, Is.Zero);
-            }
-        }
-
-        /// <summary>
-        /// A propagated origin cannot authorize another custom facade merely through shared resource association.
-        /// </summary>
-        [Test]
-        public void SourceOriginRejectsAnotherFacadeButAcceptsItsOwnerAliases()
-        {
-            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            using (queues)
-            {
-                var resource = new Mock<IAsyncNodeManager>();
-                var synchronous = new SyncNodeManagerAdapter(resource.Object);
-                resource.SetupGet(value => value.SyncNodeManager).Returns(synchronous);
-                var owner = new Mock<IAsyncNodeManager>();
-                owner.SetupGet(value => value.SyncNodeManager).Returns(synchronous);
-                var candidate = new Mock<IAsyncNodeManager>();
-                candidate.SetupGet(value => value.SyncNodeManager).Returns(synchronous);
-                using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [owner.Object]);
-                NodeManagerGeneration generation = master.Generations.GetOrCreate(owner.Object);
-                _ = master.Generations.CreateAddition(candidate.Object);
-                Assert.That(MasterNodeManager.TryCaptureSourceEmission(
-                    server.Object, owner.Object, out MasterNodeManager.SourceEmissionAdmission? parent), Is.True);
-                using MasterNodeManager.SourceEmissionOrigin origin = parent!.Value.TransferToOrigin();
-                IAsyncNodeManager ownerAlias =
-                    new AsyncNodeManagerAdapter(new SyncNodeManagerAdapter(owner.Object));
-                IAsyncNodeManager candidateAlias =
-                    new AsyncNodeManagerAdapter(new SyncNodeManagerAdapter(candidate.Object));
-                MasterNodeManager.SourceEmissionAdmission? ownerAdmission = null;
-                MasterNodeManager.SourceEmissionAdmission? rawAdmission = null;
-                MasterNodeManager.SourceEmissionAdmission? aliasAdmission = null;
-                MasterNodeManager.SourceEmissionAdmission? candidateAdmission = null;
-                MasterNodeManager.SourceEmissionAdmission? candidateAliasAdmission = null;
-                try
-                {
-                    bool ownerAccepted = origin.TryCapture(
-                        master, owner.Object, generation.Reference, false, out ownerAdmission);
-                    bool rawAccepted = origin.TryCapture(
-                        master, resource.Object, generation.Reference, false, out rawAdmission);
-                    bool aliasAccepted = origin.TryCapture(
-                        master, ownerAlias, generation.Reference, false, out aliasAdmission);
-                    bool candidateAccepted = origin.TryCapture(
-                        master, candidate.Object, generation.Reference, false, out candidateAdmission);
-                    bool candidateAliasAccepted = origin.TryCapture(
-                        master, candidateAlias, generation.Reference, false, out candidateAliasAdmission);
-                    Assert.Multiple(() =>
-                    {
-                        Assert.That(ownerAccepted, Is.True);
-                        Assert.That(rawAccepted, Is.True);
-                        Assert.That(aliasAccepted, Is.True);
-                        Assert.That(candidateAccepted, Is.False);
-                        Assert.That(candidateAliasAccepted, Is.False);
-                    });
-                }
-                finally
-                {
-                    ownerAdmission?.Dispose();
-                    rawAdmission?.Dispose();
-                    aliasAdmission?.Dispose();
-                    candidateAdmission?.Dispose();
-                    candidateAliasAdmission?.Dispose();
-                }
-            }
-        }
-
-        /// <summary>
-        /// Exact facade aliases remain resolvable even when an unbound physical source is ambiguous.
-        /// </summary>
-        [Test]
-        public void RoutingResolvesDerivedFacadesAndTheirStandardAliasesSeparately()
-        {
-            INodeManager resource = Mock.Of<INodeManager>();
-            var first = new DerivedAsyncAdapter(resource);
-            var second = new DerivedAsyncAdapter(resource);
-            IAsyncNodeManager firstAlias = new AsyncNodeManagerAdapter(new SyncNodeManagerAdapter(first));
-            IAsyncNodeManager secondAlias = new AsyncNodeManagerAdapter(new SyncNodeManagerAdapter(second));
-            IAsyncNodeManager raw = resource.ToAsyncNodeManager();
-            IAsyncNodeManager rawAlias = new AsyncNodeManagerAdapter(resource);
-            var snapshot = new NodeManagerRoutingTable.RoutingSnapshot(
-                [first, second],
-                new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>(),
-                []);
-            try
-            {
-                Assert.That(snapshot.TryGetSourceGeneration(first, out NodeManagerGeneration? firstGeneration),
-                    Is.True);
-                Assert.That(snapshot.TryGetSourceGeneration(second, out NodeManagerGeneration? secondGeneration),
-                    Is.True);
-                Assert.That(firstGeneration, Is.Not.SameAs(secondGeneration));
-                Assert.That(snapshot.TryGetSourceGeneration(firstAlias, out NodeManagerGeneration? firstResolved),
-                    Is.True);
-                Assert.That(snapshot.TryGetSourceGeneration(secondAlias, out NodeManagerGeneration? secondResolved),
-                    Is.True);
-                Assert.That(firstResolved, Is.SameAs(firstGeneration));
-                Assert.That(secondResolved, Is.SameAs(secondGeneration));
-                Assert.That(snapshot.TryGetSourceGeneration(raw, out _), Is.False);
-                Assert.That(snapshot.TryGetSourceGeneration(rawAlias, out _), Is.False);
-            }
-            finally
-            {
-                snapshot.Epoch.Close();
+                Assert.That(serverGeneration.Gate.ActiveCount, Is.Zero);
             }
         }
 
@@ -192,10 +88,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [source]);
                 NodeManagerGeneration generation = master.Generations.GetOrCreate(source);
                 generation.ReadinessPending = true;
-                Assert.That(MasterNodeManager.TryCaptureSourceEmission(
-                    server.Object, source, out MasterNodeManager.SourceEmissionAdmission? parent), Is.True);
+                Assert.That(NodeManagerEventSources.TryCaptureSourceEmission(
+                    server.Object, source, out NodeManagerEventSources.SourceEmissionAdmission? parent), Is.True);
                 long eventId = parent!.Value.ReadinessEventId;
-                using MasterNodeManager.SourceEmissionOrigin origin = parent.Value.TransferToOrigin();
+                using NodeManagerEventSources.SourceEmissionOrigin origin = parent.Value.TransferToOrigin();
                 int deliveries = 0;
                 Assert.That(generation.TryDeferEvent(eventId, () =>
                 {
@@ -220,11 +116,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     generation.Gate.Retire();
                 }
 
-                Task<(bool Accepted, MasterNodeManager.SourceEmissionAdmission? Admission)> capture =
+                Task<(bool Accepted, NodeManagerEventSources.SourceEmissionAdmission? Admission)> capture =
                     Task.Factory.StartNew(() =>
                     {
                         bool accepted = origin.TryCaptureForItem(
-                            item.Object, out MasterNodeManager.SourceEmissionAdmission? child);
+                            item.Object, out NodeManagerEventSources.SourceEmissionAdmission? child);
                         return (accepted, child);
                     }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 Task? flush = null;
@@ -244,12 +140,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Assert.That(Volatile.Read(ref deliveries), Is.Zero);
                     }
                     Assert.That(origin.TryCaptureForItem(
-                        item.Object, out MasterNodeManager.SourceEmissionAdmission? rejected), Is.False);
+                        item.Object, out NodeManagerEventSources.SourceEmissionAdmission? rejected), Is.False);
                     Assert.That(rejected.HasValue, Is.False);
                     item.VerifyGet(value => value.NodeManager, Times.Once);
 
                     release.Set();
-                    (bool accepted, MasterNodeManager.SourceEmissionAdmission? child) =
+                    (bool accepted, NodeManagerEventSources.SourceEmissionAdmission? child) =
                         await capture.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                     Assert.That(accepted, Is.True);
                     Assert.That(child.HasValue, Is.True);
@@ -278,7 +174,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     release.Set();
                     try
                     {
-                        (bool Accepted, MasterNodeManager.SourceEmissionAdmission? Admission) result =
+                        (bool Accepted, NodeManagerEventSources.SourceEmissionAdmission? Admission) result =
                             await capture.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                         if (!childDisposed)
                         {
@@ -298,10 +194,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// A failed source validation releases its capture claim and does not strand readiness or the gate.
+        /// A rejected source validation releases its capture claim and does not strand readiness or the gate.
         /// </summary>
         [Test]
-        public async Task FailedSourceValidationReleasesOriginCaptureClaimAsync()
+        public async Task RejectedSourceValidationReleasesOriginCaptureClaimAsync()
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
@@ -310,16 +206,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [source]);
                 NodeManagerGeneration generation = master.Generations.GetOrCreate(source);
                 generation.ReadinessPending = true;
-                Assert.That(MasterNodeManager.TryCaptureSourceEmission(
-                    server.Object, source, out MasterNodeManager.SourceEmissionAdmission? parent), Is.True);
-                using MasterNodeManager.SourceEmissionOrigin origin = parent!.Value.TransferToOrigin();
-                var failure = new InvalidOperationException("Source identity lookup failed.");
-                var other = new Mock<IAsyncNodeManager>();
-                other.SetupGet(value => value.SyncNodeManager).Throws(failure);
+                Assert.That(NodeManagerEventSources.TryCaptureSourceEmission(
+                    server.Object, source, out NodeManagerEventSources.SourceEmissionAdmission? parent), Is.True);
+                using NodeManagerEventSources.SourceEmissionOrigin origin = parent!.Value.TransferToOrigin();
+                IAsyncNodeManager other = Mock.Of<IAsyncNodeManager>();
 
-                InvalidOperationException? actual = Assert.Throws<InvalidOperationException>(
-                    () => origin.TryCapture(master, other.Object, null, false, out _));
-                Assert.That(actual, Is.SameAs(failure));
+                Assert.That(origin.TryCapture(
+                    master.EventSources, other, null, false, out NodeManagerEventSources.SourceEmissionAdmission? rejected), Is.False);
+                Assert.That(rejected, Is.Null);
+                Assert.That(generation.Gate.ActiveCount, Is.EqualTo(1));
                 origin.Dispose();
                 generation.ReadinessPending = false;
                 await generation.FlushDeferredEventsAsync().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
@@ -329,7 +224,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(generation.Gate.ActiveCount, Is.Zero);
                     Assert.That(generation.IsDeferringEvents, Is.False);
                 }
-                Assert.That(origin.TryCapture(master, source, null, false, out _), Is.False);
+                Assert.That(origin.TryCapture(master.EventSources, source, null, false, out _), Is.False);
             }
         }
 
@@ -930,13 +825,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>(),
                 [],
                 registry: registry);
-        }
-
-        /// <summary>
-        /// Represents a customized facade over a synchronous manager.
-        /// </summary>
-        private sealed class DerivedAsyncAdapter(INodeManager manager) : AsyncNodeManagerAdapter(manager)
-        {
         }
     }
 }

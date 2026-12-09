@@ -356,7 +356,9 @@ namespace Opc.Ua.Server.Tests
                     new FakeTimeProvider(s_baseTime.ToDateTime()));
                 Telemetry = NUnitTelemetryContext.Create();
 
-                var diagnostics = new Mock<IDiagnosticsNodeManager>();
+                var capabilities = new Mock<IServerCapabilitiesRegistry>();
+                var serverNodeManager = new Mock<IServerNodeManager>();
+                serverNodeManager.Setup(manager => manager.Capabilities).Returns(capabilities.Object);
                 var session = new Mock<ISession>();
                 MockServer = new Mock<IServerInternal>();
                 MockServer.Setup(server => server.NamespaceUris).Returns(new NamespaceTable());
@@ -364,7 +366,8 @@ namespace Opc.Ua.Server.Tests
                 MockServer.Setup(server => server.TypeTree).Returns(new TypeTable(new NamespaceTable()));
                 MockServer.Setup(server => server.Factory).Returns(EncodeableFactory.Create());
                 MockServer.Setup(server => server.Telemetry).Returns(Telemetry);
-                MockServer.Setup(server => server.DiagnosticsNodeManager).Returns(diagnostics.Object);
+                MockServer.Setup(server => server.ServerNodeManager).Returns(serverNodeManager.Object);
+                MockServer.Setup(server => server.Capabilities).Returns(capabilities.Object);
 
                 AggregateManager = new AggregateManager(MockServer.Object);
                 MockServer.Setup(server => server.AggregateManager).Returns(AggregateManager);

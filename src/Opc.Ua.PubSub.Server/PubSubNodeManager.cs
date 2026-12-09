@@ -22,7 +22,7 @@ namespace Opc.Ua.PubSub.Server
     /// <summary>
     /// Mounts behaviour onto the standard <c>PublishSubscribe</c>
     /// Object (NodeId <c>i=14443</c>) loaded by the hosting server's
-    /// <c>DiagnosticsNodeManager</c>: binds the
+    /// <c>ServerNodeManager</c>: binds the
     /// <c>Status.Enable</c> / <c>Status.Disable</c> methods, the
     /// <c>AddConnection</c> / <c>RemoveConnection</c> methods, the
     /// <c>SecurityGroups</c> management methods, and the
@@ -155,7 +155,7 @@ namespace Opc.Ua.PubSub.Server
         private readonly Dictionary<uint, PubSubConfigurationFileHandle> m_fileHandles = [];
         private readonly Dictionary<NodeId, PubSubKeyPushTargetRegistration> m_keyPushTargets = [];
         private readonly IPubSubIdAllocator m_idAllocator;
-        private IDiagnosticsNodeManager? m_diagnosticsNodeManager;
+        private IServerNodeManager? m_diagnosticsNodeManager;
         private PubSubStatusBinding? m_statusBinding;
         private bool m_methodsBound;
 
@@ -258,10 +258,10 @@ namespace Opc.Ua.PubSub.Server
             await base.CreateAddressSpaceAsync(externalReferences, cancellationToken)
                 .ConfigureAwait(false);
 
-            IDiagnosticsNodeManager? diagnosticsNodeManager = Server.DiagnosticsNodeManager;
+            IServerNodeManager? diagnosticsNodeManager = Server.ServerNodeManager;
             if (diagnosticsNodeManager is null)
             {
-                m_logger.DiagnosticsNodeManagerNotAvailable();
+                m_logger.ServerNodeManagerNotAvailable();
                 return;
             }
 
@@ -320,7 +320,7 @@ namespace Opc.Ua.PubSub.Server
         /// Materializes implemented optional methods before binding their standard instance nodes.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        private void AddStandardConfigurationNodes(IDiagnosticsNodeManager diagnosticsNodeManager)
+        private void AddStandardConfigurationNodes(IServerNodeManager diagnosticsNodeManager)
         {
             if (!m_options.ExposeConfigurationMethods ||
                 diagnosticsNodeManager.FindPredefinedNode<BaseObjectState>(ObjectIds.PublishSubscribe)
@@ -470,7 +470,7 @@ namespace Opc.Ua.PubSub.Server
             return method;
         }
 
-        private void BindMethods(IDiagnosticsNodeManager diagnosticsNodeManager)
+        private void BindMethods(IServerNodeManager diagnosticsNodeManager)
         {
             MethodState? enable = diagnosticsNodeManager
                 .FindPredefinedNode<MethodState>(new NodeId(StatusEnableNodeId));
@@ -483,13 +483,13 @@ namespace Opc.Ua.PubSub.Server
             MethodState? removeConn = diagnosticsNodeManager
                 .FindPredefinedNode<MethodState>(new NodeId(RemoveConnectionNodeId));
 
-            enable?.OnCallMethod = MethodHandlers.OnEnable;
-            disable?.OnCallMethod = MethodHandlers.OnDisable;
+            BindStandardMethod(enable, MethodHandlers.OnEnable);
+            BindStandardMethod(disable, MethodHandlers.OnDisable);
             if (m_options.ExposeConfigurationMethods)
             {
                 if (setKeys is not null)
                 {
-                    setKeys.OnCallMethod = MethodHandlers.OnSetSecurityKeys;
+                    BindStandardMethod(setKeys, MethodHandlers.OnSetSecurityKeys);
                     // Part 14 §9.1.3.3: the pushing SKS holds SecurityKeyServerPush; the handler
                     // asks the server authorization policy (SecurityKeyPush) for the rest.
                     setKeys.RolePermissions =
@@ -525,13 +525,24 @@ namespace Opc.Ua.PubSub.Server
                     .FindPredefinedNode<MethodState>(new NodeId(AddPushTargetNodeId));
                 MethodState? removePushTarget = diagnosticsNodeManager
                     .FindPredefinedNode<MethodState>(new NodeId(RemovePushTargetNodeId));
-                getKeys?.OnCallMethod2 = MethodHandlers.OnGetSecurityKeys;
-                getKeys?.OnCallMethod2Async = MethodHandlers.OnGetSecurityKeysAsync;
-                getGroup?.OnCallMethod = OnGetSecurityGroup;
-                addGroup?.OnCallMethod = OnAddSecurityGroup;
-                removeGroup?.OnCallMethod = OnRemoveSecurityGroup;
-                addPushTarget?.OnCallMethod = OnAddPushTarget;
-                removePushTarget?.OnCallMethod = OnRemovePushTarget;
+                getKeys?.OnCall = async (context, call) =>
+                {
+                    var outputs = new List<Variant>(call.OutputArguments.Length);
+                    ServiceResult result = await MethodHandlers.OnGetSecurityKeysAsync(
+                        context.SystemContext,
+                        call.Method,
+                        call.ObjectId,
+                        call.InputArguments,
+                        outputs,
+                        context.CancellationToken).ConfigureAwait(false);
+                    CopyOutputArguments(outputs, call);
+                    return result;
+                };
+                BindStandardMethod(getGroup, OnGetSecurityGroup);
+                BindStandardMethod(addGroup, OnAddSecurityGroup);
+                BindStandardMethod(removeGroup, OnRemoveSecurityGroup);
+                BindStandardMethod(addPushTarget, OnAddPushTarget);
+                BindStandardMethod(removePushTarget, OnRemovePushTarget);
             }
 
             m_methodsBound = enable is not null || disable is not null;
@@ -541,7 +552,7 @@ namespace Opc.Ua.PubSub.Server
         /// Binds the methods of the standard <c>PublishSubscribe.PublishedDataSets</c>
         /// instance, the folder that holds the PublishedDataSets and DataSetFolders.
         /// </summary>
-        private void BindPublishedDataSetFolderMethods(IDiagnosticsNodeManager diagnosticsNodeManager)
+        private void BindPublishedDataSetFolderMethods(IServerNodeManager diagnosticsNodeManager)
         {
             BindStandardMethod(
                 diagnosticsNodeManager,
@@ -570,9 +581,9 @@ namespace Opc.Ua.PubSub.Server
         }
 
         private static void BindStandardMethod(
-            IDiagnosticsNodeManager diagnosticsNodeManager,
+            IServerNodeManager diagnosticsNodeManager,
             NodeId nodeId,
-            GenericMethodCalledEventHandler handler)
+            AppendOutputMethodHandler handler)
         {
             MethodState? method = diagnosticsNodeManager.FindPredefinedNode<MethodState>(nodeId);
             BindStandardMethod(method, handler);
@@ -581,14 +592,52 @@ namespace Opc.Ua.PubSub.Server
         /// <summary>
         /// Adapts append-style handlers to MethodState's preinitialized output slots.
         /// </summary>
-        private static void BindStandardMethod(MethodState? method, GenericMethodCalledEventHandler handler)
+        private static void BindStandardMethod(MethodState? method, AppendOutputMethodHandler handler)
         {
-            method?.OnCallMethod = (context, calledMethod, inputs, outputs) =>
-                {
-                    outputs.Clear();
-                    return handler(context, calledMethod, inputs, outputs);
-                };
+            method?.OnCall = ToMethodCallHandler(handler);
         }
+
+        /// <summary>
+        /// Wraps an append-style handler: it appends its outputs to an empty list, which
+        /// is copied onto the declared output slots of the call.
+        /// </summary>
+        private static MethodCallHandler ToMethodCallHandler(AppendOutputMethodHandler handler)
+        {
+            return MethodCall.FromSync((context, call) =>
+            {
+                var outputs = new List<Variant>(call.OutputArguments.Length);
+                ServiceResult result = handler(context.SystemContext, call.Method, call.InputArguments, outputs);
+                CopyOutputArguments(outputs, call);
+                return result;
+            });
+        }
+
+        private static void CopyOutputArguments(List<Variant> outputs, MethodCall call)
+        {
+            // the methods the manager creates itself declare no output arguments.
+            if (call.Method.OutputArguments == null)
+            {
+                call.SetUndeclaredOutputArguments([.. outputs]);
+                return;
+            }
+            for (int ii = 0; ii < outputs.Count && ii < call.OutputArguments.Length; ii++)
+            {
+                call.OutputArguments[ii] = outputs[ii];
+            }
+        }
+
+        /// <summary>
+        /// A method handler that appends its output arguments to <paramref name="outputArguments"/>.
+        /// </summary>
+        /// <param name="context">The system context.</param>
+        /// <param name="method">The called method.</param>
+        /// <param name="inputArguments">The input arguments.</param>
+        /// <param name="outputArguments">The list the output arguments are appended to.</param>
+        internal delegate ServiceResult AppendOutputMethodHandler(
+            ISystemContext context,
+            MethodState method,
+            ArrayOf<Variant> inputArguments,
+            List<Variant> outputArguments);
 
         private void OnConfigurationChanged(
             object? sender,
@@ -605,7 +654,7 @@ namespace Opc.Ua.PubSub.Server
         private async ValueTask RebuildConfigurationAddressSpaceAsync(
             CancellationToken cancellationToken)
         {
-            IDiagnosticsNodeManager? diagnosticsNodeManager = m_diagnosticsNodeManager;
+            IServerNodeManager? diagnosticsNodeManager = m_diagnosticsNodeManager;
             if (diagnosticsNodeManager is null)
             {
                 return;
@@ -1025,7 +1074,7 @@ namespace Opc.Ua.PubSub.Server
                 UserExecutable = true,
                 RolePermissions = s_configurationMethodPermissions,
                 AccessRestrictions = AccessRestrictionType.SigningRequired,
-                OnCallMethod = (_, _, _, _) =>
+                OnCall = MethodCall.FromSync((_, _) =>
                 {
                     try
                     {
@@ -1042,7 +1091,7 @@ namespace Opc.Ua.PubSub.Server
                         m_logger.PubSubInstanceStatusMethodFailed(ex, browseName, componentId);
                         return new ServiceResult(StatusCodes.BadInvalidState, new LocalizedText(ex.Message));
                     }
-                }
+                })
             };
             status.AddChild(method);
         }
@@ -1449,7 +1498,7 @@ namespace Opc.Ua.PubSub.Server
         private static void AddInjectedMethod(
             BaseObjectState parent,
             string browseName,
-            GenericMethodCalledEventHandler handler,
+            AppendOutputMethodHandler handler,
             NodeId ownerNodeId)
         {
             AddMethod(
@@ -1472,7 +1521,7 @@ namespace Opc.Ua.PubSub.Server
         private static void AddPlainMethod(
             BaseObjectState parent,
             string browseName,
-            GenericMethodCalledEventHandler handler)
+            AppendOutputMethodHandler handler)
         {
             AddMethod(parent, browseName, handler, s_configurationMethodPermissions);
         }
@@ -1480,7 +1529,7 @@ namespace Opc.Ua.PubSub.Server
         private static void AddMethod(
             BaseObjectState parent,
             string browseName,
-            GenericMethodCalledEventHandler handler,
+            AppendOutputMethodHandler handler,
             ArrayOf<RolePermissionType> rolePermissions)
         {
             string parentId = parent.NodeId.IdentifierAsString;
@@ -1495,7 +1544,7 @@ namespace Opc.Ua.PubSub.Server
                 // node itself; nothing is inherited from the parent Object.
                 RolePermissions = rolePermissions,
                 AccessRestrictions = AccessRestrictionType.SigningRequired,
-                OnCallMethod = handler
+                OnCall = ToMethodCallHandler(handler)
             };
             parent.AddChild(method);
         }
@@ -2232,8 +2281,8 @@ namespace Opc.Ua.PubSub.Server
     internal static partial class PubSubNodeManagerLog
     {
         [LoggerMessage(EventId = PubSubServerEventIds.PubSubNodeManager + 0, Level = LogLevel.Warning,
-            Message = "DiagnosticsNodeManager is not available; PubSub methods will not be bound.")]
-        public static partial void DiagnosticsNodeManagerNotAvailable(this ILogger logger);
+            Message = "ServerNodeManager is not available; PubSub methods will not be bound.")]
+        public static partial void ServerNodeManagerNotAvailable(this ILogger logger);
 
         [LoggerMessage(EventId = PubSubServerEventIds.PubSubNodeManager + 1, Level = LogLevel.Debug,
             Message = "IPubSubApplication implementation does not expose IPubSubDiagnostics; status binding skipped.")]

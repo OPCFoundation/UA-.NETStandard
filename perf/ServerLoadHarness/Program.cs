@@ -337,11 +337,10 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 ? new CounterServer(
                     telemetry,
                     counters,
-                    contract ? NativeWorkerBenchmark.ContractServerUri : CounterNodeManager.Namespace,
-                    ArgInt("counter-lock", 0) != 0,
-                    ArgInt("async-node-manager", contract ? 1 : 0) != 0)
+                    contract ? NativeWorkerBenchmark.ContractServerUri : AsyncCounterNodeManager.Namespace,
+                    ArgInt("counter-lock", 0) != 0)
                 : contract
-                ? new BenchmarkContractServer(telemetry, ArgInt("async-node-manager", 1) != 0)
+                ? new BenchmarkContractServer(telemetry)
                 : FaultInjection.Enabled
                 ? new FaultInjectingReferenceServer(telemetry)
                 : new ReferenceServer(telemetry);
@@ -376,6 +375,8 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 server.RateLimitOptions.ConnectionBurst = 2 * rate;
             }
             server.TransportBindings = TestTransportBindings.WithAllSchemes();
+            // --meters 1: listen to the server's node manager instruments (verdict cache, lifecycle mutation)
+            using ServerMeters? meters = ArgInt("meters", 0) != 0 ? new ServerMeters() : null;
             await application.StartAsync(server).ConfigureAwait(false);
             authenticator?.Register(server.CurrentInstance);
             // lifecycle-reload: runtime NodeSet managers added before ready, churned on command
@@ -446,6 +447,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                         (server as CounterServer)?.Counters.Mark();
                         events.Mark();
                         lifecycle.Mark();
+                        meters?.Mark();
                         authenticator?.Mark();
                         Console.WriteLine("MARKED");
                         break;
@@ -453,6 +455,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                         string counterReport = (server as CounterServer)?.Counters.Report(sampling) ?? string.Empty;
                         Console.WriteLine("REPORT " + ProcessStats.Capture().Delta(mark) + " " + counterReport + " " + events.Report() +
                             " " + lifecycle.Report() +
+                            (meters == null ? string.Empty : " " + meters.Report()) +
                             (authenticator == null ? string.Empty : " " + authenticator.Report()));
                         break;
                     case "quit":
@@ -537,12 +540,12 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 FormattableString.Invariant(
                     $"--lc-managers {(lifecycleScenario ? ArgInt("lc-managers", 8) : 0)} --lc-vars {Arg("lc-vars", "10")} ") +
                 FormattableString.Invariant(
-                    $"--lc-polled {(lifecycleScenario ? ArgInt("lc-polled", 0) : 0)} ") +
+                    $"--lc-polled {(lifecycleScenario ? ArgInt("lc-polled", 0) : 0)} --meters {ArgInt("meters", 0)} ") +
                 FormattableString.Invariant(
                     $"--counters {counterCount} --sampling {Arg("sampling", "10")} --queue {Arg("queue", "2000")} --isolation {Arg("isolation", "default")} ") +
                 FormattableString.Invariant($"--owner-share {Arg("owner-share", "1")} ") +
                 FormattableString.Invariant(
-                    $"--publish-requests {Math.Max(4, publishRequests)} --async-node-manager {Arg("async-node-manager", "0")} ") +
+                    $"--publish-requests {Math.Max(4, publishRequests)} ") +
                 FormattableString.Invariant(
                     $"--counter-lock {Arg("counter-lock", "0")} --connection-rate {Arg("connection-rate", "off")} ") +
                 FormattableString.Invariant(
@@ -719,7 +722,10 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                             ArgInt("nodes", 100),
                             ArgInt("subs", 5),
                             ArgInt("pub", 100),
-                            ArgInt("write-interval", 100),
+                            // 150 ms, not the 100 ms of sub: two writes in one 100 ms publishing cycle
+                            // of a queue-size-1 item leave one notification, so equal periods alias by
+                            // phase and delivery splits into 68-72 % and 100 % runs
+                            ArgInt("write-interval", 150),
                             false,
                             ArgInt("write-nodes", 0),
                             false,
@@ -1842,19 +1848,19 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 return;
             }
 #pragma warning disable CA2000 // ownership transfers to the session in AddSubscription; disposed below on failure before that
-#pragma warning disable CS0618 // the harness intentionally benchmarks the classic engine and its fast callbacks
-            var subscription = new Subscription(session.DefaultSubscription)
+            var subscription = new Subscription(session.MessageContext.Telemetry)
             {
                 PublishingInterval = m_publishingInterval,
                 KeepAliveCount = 10,
-                LifetimeCount = 100
+                LifetimeCount = 100,
+                PublishingEnabled = true,
+                Priority = 255
             };
 #pragma warning restore CA2000
             if (!m_itemCallback)
             {
-                subscription.FastDataChangeCallback = OnDataChange;
+                subscription.NotificationMessageHandler = new ClassicMessageHandler(OnDataChange, null);
             }
-#pragma warning restore CS0618
             try
             {
                 foreach (NodeId nodeId in m_nodeIds)
@@ -1885,11 +1891,11 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             await subscription.CreateAsync(ct).ConfigureAwait(false);
         }
 
-        private void OnDataChange(Subscription subscription, DataChangeNotification notification, ArrayOf<string> stringTable)
+        private void OnDataChange(ArrayOf<V2.DataValueChange> changes)
         {
             long now = Stopwatch.GetTimestamp();
             int count = 0;
-            foreach (MonitoredItemNotification item in notification.MonitoredItems)
+            foreach (V2.DataValueChange item in changes)
             {
                 RecordValue(now, item.Value);
                 count++;

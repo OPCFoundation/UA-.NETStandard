@@ -925,51 +925,6 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Constructs a Variant
-        /// </summary>
-        /// <param name="value">The value to store.</param>
-        /// <param name="typeInfo">The type information for the value.</param>
-        [JsonConstructor]
-        [Obsolete("Use Variant.From or concrete typed constructor.")]
-        public Variant(object value, TypeInfo typeInfo)
-        {
-            VariantHelper.TryCastFrom(value, out Variant variant);
-            this = variant;
-            if (variant.IsPackedScalar)
-            {
-                // An explicit, possibly mismatched TypeInfo keeps the original boxed payload semantics.
-                m_value = variant.GetStoredValue();
-                m_union = default;
-            }
-            m_typeInfo = typeInfo;
-        }
-
-        /// <summary>
-        /// Creates a new variant instance while specifying the value.
-        /// </summary>
-        /// <param name="value">The value to encode within the variant</param>
-        [OverloadResolutionPriority(0)]
-        [Obsolete("Use Variant.From or concrete typed constructor.")]
-        [RequiresDynamicCode("Uses reflection to cast types where not all may be available.")]
-        [RequiresUnreferencedCode("Uses reflection to cast types where not all may be available.")]
-        public Variant(object value)
-        {
-            VariantHelper.TryCastFromWithReflectionFallback(value, out Variant variant);
-            this = variant;
-        }
-
-        /// <summary>
-        /// Creates a new variant instance from legacy Matrix
-        /// </summary>
-        /// <param name="value"></param>
-        [Obsolete("Use MatrixOf<T> instead of Matrix.")]
-        public Variant(Matrix value)
-        {
-            VariantHelper.TryCastFrom(value, out Variant variant);
-            this = variant;
-        }
-
-        /// <summary>
         /// Private constructor for internal use.
         /// </summary>
         internal Variant(Union union, TypeInfo typeInfo, object? value = null)
@@ -989,18 +944,6 @@ namespace Opc.Ua
         /// </summary>
         [JsonIgnore]
         public bool IsNull => m_typeInfo.IsUnknown;
-
-        /// <summary>
-        /// The value stored -as <see cref="object"/>- within the
-        /// Variant object. All arrays and matrices are returned
-        /// as <see cref="Array"/>.
-        /// Use <see cref="AsBoxedObject(BoxingBehavior)"/> if you
-        /// need slightly different behavior (e.g. return a
-        /// <see cref="Matrix"/>)
-        /// </summary>
-        [JsonIgnore]
-        [Obsolete("Use TryGet pattern to access values or AsBoxedObject.")]
-        public object? Value => AsBoxedObject(BoxingBehavior.Legacy);
 
         /// <summary>
         /// The type information for the matrix.

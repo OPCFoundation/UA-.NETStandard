@@ -285,16 +285,15 @@ namespace Opc.Ua.OpenUsd.Client
 
         private async Task SubscribeModelChangesAsync(NodeId eventSource, CancellationToken ct)
         {
-#pragma warning disable CS0618 // TODO: migrate to the managed subscription model
-            var subscription = new Subscription(m_session.DefaultSubscription)
+            var subscription = new Subscription(m_session.MessageContext.Telemetry)
             {
                 DisplayName = "OpenUsdConnector.ModelChange",
                 PublishingInterval = 500,
                 KeepAliveCount = 10,
                 LifetimeCount = 100,
-                PublishingEnabled = true
+                PublishingEnabled = true,
+                Priority = 255
             };
-#pragma warning restore CS0618
             m_eventSubscription = subscription;
             m_session.AddSubscription(subscription);
             await subscription.CreateAsync(ct).ConfigureAwait(false);

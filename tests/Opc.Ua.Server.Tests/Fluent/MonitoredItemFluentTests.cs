@@ -10,6 +10,7 @@ using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Fluent;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.Fluent
 {
@@ -118,7 +119,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                             new ValueTask<MonitoredItemCreateDecision>(
                                 MonitoredItemCreateDecision.Use(
                                     factoryContext =>
-                                        new PushMonitoredItem(factoryContext))))
+                                        CreatePushMonitoredItem(factoryContext))))
                         .OnMonitoredItemCreated((context, node, item) => created++)
                         .OnMonitoredItemModified((context, node, item, cancellationToken) =>
                         {
@@ -149,10 +150,10 @@ namespace Opc.Ua.Server.Tests.Fluent
             (ServiceResult createResult, IMonitoredItem? item) =
                 await harness.CreateAsync(CreateRequest()).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(createResult), Is.True);
-            Assert.That(item, Is.TypeOf<PushMonitoredItem>());
+            Assert.That(item, Is.TypeOf<DataChangeMonitoredItem>());
 
             var pushed = new DataValue(Variant.From(123), StatusCodes.Good);
-            ((IDataChangeMonitoredItem2)item!).QueueValue(pushed, ServiceResult.Good, true);
+            ((ISampledDataChangeMonitoredItem)item!).QueueValue(pushed, ServiceResult.Good, true);
 
             ServiceResult modifyResult = await harness.ModifyAsync(item)
                 .ConfigureAwait(false);
@@ -562,7 +563,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                             new ValueTask<MonitoredItemCreateDecision>(
                                 MonitoredItemCreateDecision.Use(
                                     factoryContext =>
-                                        new PushMonitoredItem(factoryContext),
+                                        CreatePushMonitoredItem(factoryContext),
                                     queueInitialValue: true)));
                 },
                 useSamplingGroups).ConfigureAwait(false);
@@ -596,7 +597,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                             new ValueTask<MonitoredItemCreateDecision>(
                                 MonitoredItemCreateDecision.Use(
                                     factoryContext =>
-                                        new PushMonitoredItem(factoryContext),
+                                        CreatePushMonitoredItem(factoryContext),
                                     queueInitialValue: true)));
                 },
                 useSamplingGroups).ConfigureAwait(false);
@@ -690,17 +691,17 @@ namespace Opc.Ua.Server.Tests.Fluent
                 builder => builder.Node("Value")
                     .OnCreateMonitoredItem((context, token) => new ValueTask<MonitoredItemCreateDecision>(
                         MonitoredItemCreateDecision.Use(factory => factory.CreatePushMonitoredItem())))
-                    .OnRead((context, node, range, encoding, token) =>
+                    .OnRead((ValueReadCallback)((context, node, request) =>
                     {
                         reads++;
-                        return new ValueTask<AttributeReadResult>(
-                            new AttributeReadResult(ServiceResult.Good, new Variant(99), StatusCodes.Good, default));
-                    }),
+                        return new ValueTask<ValueReadResult>(
+                            new ValueReadResult(new Variant(99), StatusCodes.Good, default));
+                    })),
                 useSamplingGroups).ConfigureAwait(false);
             (ServiceResult result, IMonitoredItem? original) = await harness.CreateAsync(CreateRequest())
                 .ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(result), Is.True);
-            Assert.That(original, Is.TypeOf<MonitoredItem>());
+            Assert.That(original, Is.TypeOf<DataChangeMonitoredItem>());
             IStoredMonitoredItem stored = ((MonitoredItem)original!).ToStorableMonitoredItem();
             await harness.DeleteAsync(original).ConfigureAwait(false);
             IMonitoredItem restored = await harness.RestoreAsync(stored).ConfigureAwait(false);
@@ -711,7 +712,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 Assert.That(reads, Is.Zero, "Restoring a push source must not reinstate the unrelated Node read path.");
                 Assert.That(restored.IsReadyToPublish, Is.False,
                     "Re-enabling must wait for the source, not manufacture a sampled initial value.");
-                ((IDataChangeMonitoredItem2)restored).QueueValue(new DataValue(new Variant(42)), ServiceResult.Good);
+                ((ISampledDataChangeMonitoredItem)restored).QueueValue(new DataValue(new Variant(42)), ServiceResult.Good);
                 Assert.That(restored.IsReadyToPublish, Is.True);
             }
             finally
@@ -774,30 +775,27 @@ namespace Opc.Ua.Server.Tests.Fluent
             }
         }
 
-        private sealed class PushMonitoredItem : MonitoredItem
+        private static DataChangeMonitoredItem CreatePushMonitoredItem(MonitoredItemFactoryContext context)
         {
-            public PushMonitoredItem(MonitoredItemFactoryContext context)
-                : base(
-                    context.Server,
-                    context.NodeManager,
-                    context.Handle,
-                    context.SubscriptionId,
-                    context.MonitoredItemId,
-                    context.Request.ItemToMonitor,
-                    context.DiagnosticsMasks,
-                    context.TimestampsToReturn,
-                    context.Request.MonitoringMode,
-                    context.Request.RequestedParameters.ClientHandle,
-                    context.Filter,
-                    context.Filter,
-                    context.EuRange,
-                    context.SamplingInterval,
-                    context.QueueSize,
-                    context.Request.RequestedParameters.DiscardOldest,
-                    sourceSamplingInterval: 0,
-                    context.CreateDurable)
-            {
-            }
+            return new DataChangeMonitoredItem(
+                context.Server,
+                context.NodeManager,
+                context.Handle,
+                context.SubscriptionId,
+                context.MonitoredItemId,
+                context.Request.ItemToMonitor,
+                context.DiagnosticsMasks,
+                context.TimestampsToReturn,
+                context.Request.MonitoringMode,
+                context.Request.RequestedParameters.ClientHandle,
+                context.Filter,
+                context.Filter,
+                context.EuRange,
+                context.SamplingInterval,
+                context.QueueSize,
+                context.Request.RequestedParameters.DiscardOldest,
+                sourceSamplingInterval: 0,
+                context.CreateDurable);
         }
 
         private sealed class MonitoredItemHarness : IDisposable
@@ -984,8 +982,10 @@ namespace Opc.Ua.Server.Tests.Fluent
                     .Returns(time);
 
                 var master = new Mock<IMasterNodeManager>();
-                var configuration = new Mock<IConfigurationNodeManager>();
-                var core = new Mock<ICoreNodeManager>();
+                var serverNodeManager = new Mock<IServerNodeManager>();
+                var namespaceMetadata = new Mock<INamespaceMetadataService>();
+                serverNodeManager.SetupGet(value => value.NamespaceMetadata)
+                    .Returns(namespaceMetadata.Object);
                 var namespaceUris = new NamespaceTable();
                 namespaceUris.Append(kNamespaceUri);
 
@@ -999,14 +999,12 @@ namespace Opc.Ua.Server.Tests.Fluent
                     .Returns(EncodeableFactory.Create());
                 server.SetupGet(value => value.NodeManager)
                     .Returns(master.Object);
-                server.SetupGet(value => value.CoreNodeManager)
-                    .Returns(core.Object);
                 server.SetupGet(value => value.IsRunning)
                     .Returns(true);
-                master.SetupGet(value => value.ConfigurationNodeManager)
-                    .Returns(configuration.Object);
-                master.SetupGet(value => value.CoreNodeManager)
-                    .Returns(core.Object);
+                master.SetupGet(value => value.ServerNodeManager)
+                    .Returns(serverNodeManager.Object);
+                server.SetupGet(value => value.NamespaceMetadata)
+                    .Returns(namespaceMetadata.Object);
 
                 var telemetry = new Mock<ITelemetryContext>();
                 server.SetupGet(value => value.Telemetry)

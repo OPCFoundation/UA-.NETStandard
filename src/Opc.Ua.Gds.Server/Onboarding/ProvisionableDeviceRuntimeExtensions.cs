@@ -64,10 +64,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 }
             }
             device.IsSingleton.Value = runtime.IsSingleton;
-            device.RequestTickets.OnCall = null;
-            device.RequestTickets.OnCallAsync = null;
-            device.RequestTickets.OnCallMethod2Async = (_, _, _, inputs, outputs, ct) =>
-                RequestTicketsAsync(runtime, inputs, outputs, ct);
+            ((MethodState)device.RequestTickets).OnCall = (context, call) =>
+                RequestTicketsAsync(runtime, call.InputArguments, call.OutputArguments, context.CancellationToken);
             if (device.SetRegistrarEndpoints != null)
             {
                 device.SetRegistrarEndpoints.RolePermissions =
@@ -79,10 +77,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
                     }
                 ];
                 device.SetRegistrarEndpoints.UserRolePermissions = device.SetRegistrarEndpoints.RolePermissions;
-                device.SetRegistrarEndpoints.OnCall = null;
-                device.SetRegistrarEndpoints.OnCallAsync = null;
-                device.SetRegistrarEndpoints.OnCallMethod2Async = (callContext, _, _, inputs, _, ct) =>
-                    SetRegistrarEndpointsAsync(runtime, callContext, inputs, ct);
+                ((MethodState)device.SetRegistrarEndpoints).OnCall = (callContext, call) => SetRegistrarEndpointsAsync(
+                    runtime, callContext.SystemContext, call.InputArguments, callContext.CancellationToken);
             }
         }
 
@@ -92,14 +88,14 @@ namespace Opc.Ua.Gds.Server.Onboarding
         private static async ValueTask<ServiceResult> RequestTicketsAsync(
             IProvisionableDeviceRuntime runtime,
             ArrayOf<Variant> inputs,
-            List<Variant> outputs,
+            Variant[] outputs,
             CancellationToken cancellationToken)
         {
             if (inputs.Count != 0)
             {
                 return StatusCodes.BadTooManyArguments;
             }
-            if (outputs.Count < 1)
+            if (outputs.Length < 1)
             {
                 return StatusCodes.BadInternalError;
             }

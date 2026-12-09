@@ -3,7 +3,6 @@
 
 using NUnit.Framework;
 
-#pragma warning disable CS0618 // Type or member is obsolete
 #pragma warning disable NUnit2010
 
 namespace Opc.Ua.Types.Tests.Nodes
@@ -106,7 +105,7 @@ namespace Opc.Ua.Types.Tests.Nodes
         {
             ReferenceTypeNode original = CreatePopulatedNode();
 
-            var context = new ServiceMessageContext();
+            var context = ServiceMessageContext.CreateEmpty(null!);
 
             byte[] buffer;
             using (var encoder = new BinaryEncoder(context))
@@ -129,7 +128,7 @@ namespace Opc.Ua.Types.Tests.Nodes
         {
             var original = new ReferenceTypeNode();
 
-            var context = new ServiceMessageContext();
+            var context = ServiceMessageContext.CreateEmpty(null!);
 
             byte[] buffer;
             using (var encoder = new BinaryEncoder(context))

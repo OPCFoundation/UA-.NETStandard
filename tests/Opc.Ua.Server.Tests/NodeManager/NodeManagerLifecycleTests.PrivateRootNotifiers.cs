@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Legacy adapter coverage; TODO: remove with synchronous manager support.
-
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -59,10 +57,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Attaches a root registered after the route swap while preparation bookkeeping is still present.
         /// </summary>
-        /// <param name="adapted">Whether the registered facade wraps the asynchronous manager.</param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task RootRegisteredDuringPublicationAttachesExistingServerSubscriberAsync(bool adapted)
+        [Test]
+        public async Task RootRegisteredDuringPublicationAttachesExistingServerSubscriberAsync()
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var services = new ServerTestServices(m_server, m_secureChannelContext);
@@ -70,16 +66,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 services, ObjectIds.Server).ConfigureAwait(false);
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             var master = (MasterNodeManager)m_server.CurrentInstance.NodeManager;
-            var factory = new LifecycleRootNotifierFactory(kRootNotifierNamespaceUri, kRootNotifierNodeId, adapted);
+            var factory = new LifecycleRootNotifierFactory(kRootNotifierNamespaceUri, kRootNotifierNodeId);
             try
             {
                 await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
                     [LifecycleChange.Add(factory)], timeout.Token).ConfigureAwait(false);
                 LifecycleRootNotifierNodeManager candidate = RequireLifecycleValue(factory.Manager);
                 IAsyncNodeManager registered = RequireLifecycleValue(factory.RegisteredManager);
-                IAsyncNodeManager alternate = adapted
-                    ? candidate
-                    : new AsyncNodeManagerAdapter(candidate.SyncNodeManager);
+                var alternateFacade = new Mock<IAsyncNodeManager>();
+                IAsyncNodeManager alternate = alternateFacade.Object;
                 var lateRoot = new BaseObjectState(null)
                 {
                     NodeId = new NodeId(kRootNotifierNodeId + 1, candidate.NamespaceIndexes[0]),
@@ -155,14 +150,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Removes a root withdrawn after reference discovery instead of publishing a stale reference.
         /// </summary>
-        /// <param name="adapted">Whether the registered facade wraps the asynchronous manager.</param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task RootDeletedDuringDecisionDoesNotLeaveServerReferenceAsync(bool adapted)
+        [Test]
+        public async Task RootDeletedDuringDecisionDoesNotLeaveServerReferenceAsync()
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
-            var factory = new LifecycleRootNotifierFactory(kRootNotifierNamespaceUri, kRootNotifierNodeId, adapted);
+            var factory = new LifecycleRootNotifierFactory(kRootNotifierNamespaceUri, kRootNotifierNodeId);
             await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
                 [LifecycleChange.Add(factory)], timeout.Token).ConfigureAwait(false);
             LifecycleRootNotifierNodeManager candidate = RequireLifecycleValue(factory.Manager);
@@ -285,12 +278,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             /// <param name="namespaceUri">The manager namespace URI.</param>
             /// <param name="identifier">The numeric notifier identifier.</param>
-            /// <param name="adapted">Whether to register an adapter over the manager.</param>
-            public LifecycleRootNotifierFactory(string namespaceUri, uint identifier, bool adapted = false)
+            public LifecycleRootNotifierFactory(string namespaceUri, uint identifier)
             {
                 m_namespaceUri = namespaceUri;
                 m_identifier = identifier;
-                m_adapted = adapted;
             }
 
             /// <summary>
@@ -325,7 +316,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     configuration,
                     m_namespaceUri,
                     m_identifier);
-                RegisteredManager = m_adapted ? new AsyncNodeManagerAdapter(Manager.SyncNodeManager) : Manager;
+                RegisteredManager = Manager;
                 return new ValueTask<IAsyncNodeManager>(RegisteredManager);
             }
 
@@ -334,9 +325,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             /// <summary>The numeric notifier identifier.</summary>
             private readonly uint m_identifier;
-
-            /// <summary>Whether to register an adapter over the manager.</summary>
-            private readonly bool m_adapted;
         }
 
         /// <summary>
@@ -386,7 +374,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     BrowseName = new QualifiedName("RootNotifier", NamespaceIndexes[0]),
                     EventNotifier = EventNotifiers.SubscribeToEvents
                 };
-                await AddPredefinedNodeAsync(SystemContext, root, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
                 await AddRootNotifierAsync(root, cancellationToken).ConfigureAwait(false);
                 ServerReferenceExistsAfterCreation = Server.ServerObject!.ReferenceExists(
                     ReferenceTypeIds.HasNotifier,

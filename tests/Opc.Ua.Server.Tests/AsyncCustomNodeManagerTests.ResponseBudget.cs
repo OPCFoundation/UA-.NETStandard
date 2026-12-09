@@ -1,14 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -250,10 +249,7 @@ namespace Opc.Ua.Server.Tests
 
                 Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
                 // each value is 1 + (1 + 4 + 8192) bytes: the 128th passes 1 MiB.
-                if (m_managerType != AsyncCustomNodeManagerType.CustomNodeManager2ViaAdapter)
-                {
-                    Assert.That(reads.Value, Is.EqualTo(128));
-                }
+                Assert.That(reads.Value, Is.EqualTo(128));
             }
         }
 
@@ -307,9 +303,9 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A Read of nodes that are not in memory, which the node manager validates and
-        /// reads in a separate pass, stops at the value that passes the message size limit
-        /// instead of reading every value first.
+        /// A Read of nodes that are not in memory, which the node manager validates while
+        /// it reads them, stops at the value that passes the message size limit instead of
+        /// reading every value first. The dispatcher charges the values, not the node manager.
         /// </summary>
         [Test]
         public async Task ReadOfValidatedNodesStopsOnceTheValuesExceedTheResponseSizeLimitAsync()
@@ -332,7 +328,7 @@ namespace Opc.Ua.Server.Tests
 
             await manager.ReadAsync(context, 0, nodesToRead, values, errors).ConfigureAwait(false);
 
-            Assert.That(context.ResponseBudgetExceeded, Is.True);
+            Assert.That(context.ResponseBudgetExceeded, Is.False);
             // each value is 1 + (1 + 4 + 8192) bytes: the 128th passes 1 MiB.
             Assert.That(manager.Validations, Is.EqualTo(128));
         }
@@ -404,22 +400,21 @@ namespace Opc.Ua.Server.Tests
         private MasterNodeManager CreateDispatcher(ITestNodeManager manager)
         {
             m_mockServer.Setup(server => server.Telemetry).Returns(NUnitTelemetryContext.Create());
-            var core = new Mock<ICoreNodeManager>();
-            core.Setup(value => value.SyncNodeManager).Returns(Mock.Of<INodeManager>());
+            var serverNodeManager = new Mock<IServerNodeManager>();
+            serverNodeManager.Setup(value => value.NamespaceMetadata)
+                .Returns(CreateUnrestrictedNamespaceMetadata().Object);
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateConfigurationNodeManager())
-                .Returns(CreateUnrestrictedConfigurationNodeManager().Object);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(core.Object);
+            factory.Setup(value => value.CreateServerNodeManager())
+                .Returns(serverNodeManager.Object);
             m_mockServer.Setup(server => server.MainNodeManagerFactory).Returns(factory.Object);
-            var dispatcher = new MasterNodeManager(m_mockServer.Object, m_configuration, null, manager);
+            var dispatcher = new MasterNodeManager(m_mockServer.Object, m_configuration, manager);
             m_mockServer.Setup(server => server.NodeManager).Returns(dispatcher);
             return dispatcher;
         }
 
         private async Task<(MasterNodeManager, BaseObjectState, MethodState, Counter)> CreateCallDispatcherAsync()
         {
-            ITestNodeManager manager = CreateManager(asynchronousLegacyCall: true);
+            ITestNodeManager manager = CreateManager();
             MasterNodeManager dispatcher = CreateDispatcher(manager);
             ushort ns = manager.NamespaceIndexes[0];
             var owner = new BaseObjectState(null)
@@ -446,12 +441,12 @@ namespace Opc.Ua.Server.Tests
                     ]
                 };
             var calls = new Counter();
-            method.OnCallMethodWithResultAsync = (_, _, _, _, _) =>
+            method.OnCall = (_, call) =>
             {
                 calls.Value++;
                 ArrayOf<uint> output = new uint[1024];
-                return new ValueTask<MethodInvocationResult>(
-                    new MethodInvocationResult(ServiceResult.Good, [new Variant(output)]));
+                return new ValueTask<ServiceResult>(
+                    call.Complete(new MethodInvocationResult(ServiceResult.Good, [new Variant(output)])));
             };
             owner.AddChild(method);
             await manager.AddNodeAsync(manager.SystemContext, NodeId.Null, owner).ConfigureAwait(false);
@@ -518,11 +513,11 @@ namespace Opc.Ua.Server.Tests
                 variable.AccessLevel = AccessLevels.CurrentRead;
                 variable.UserAccessLevel = AccessLevels.CurrentRead;
                 variable.Value = array;
-                variable.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant _) =>
+                variable.ValueSource = VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
                 {
                     reads.Value++;
                     return ServiceResult.Good;
-                };
+                });
                 await manager.AddNodeAsync(manager.SystemContext, NodeId.Null, variable).ConfigureAwait(false);
                 nodesToRead[ii] = new ReadValueId { NodeId = variable.NodeId, AttributeId = Attributes.Value };
             }

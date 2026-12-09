@@ -104,15 +104,13 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets or sets the built-in Session-less Service invocation
         /// (OPC 10000-4 §6.3). <see langword="null"/>, the default, disables
-        /// it unless a <see cref="ValidateSessionLessRequest"/> handler
-        /// decides.
+        /// it.
         /// </summary>
         /// <remarks>
         /// While set, the Session-less requests of this manager are limited by
         /// <see cref="SessionlessInvocationOptions.MaxConcurrentRequests"/> and
-        /// <see cref="SessionlessInvocationOptions.MaxConcurrentRequestsPerChannel"/>,
-        /// including those a <see cref="ValidateSessionLessRequest"/> handler
-        /// decides. Setting it starts a new budget.
+        /// <see cref="SessionlessInvocationOptions.MaxConcurrentRequestsPerChannel"/>.
+        /// Setting it starts a new budget.
         /// </remarks>
         public SessionlessInvocationOptions? SessionlessInvocation
         {
@@ -1918,11 +1916,10 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Creates the context of a request that names no Session: it runs
         /// within the Session-less request budget, as the identity the
-        /// <see cref="ValidateSessionLessRequest"/> handler or the
         /// <see cref="SessionlessInvocation"/> options decide.
         /// </summary>
         /// <exception cref="ServiceResultException">
-        /// The request carries no acceptable identity, or the handler or the options refuse it.
+        /// The request carries no acceptable identity, or the options refuse it.
         /// </exception>
         /// <exception cref="ServerBusyException">
         /// The Session-less request budget has no place for the request.
@@ -1933,11 +1930,10 @@ namespace Opc.Ua.Server
             RequestType requestType,
             RequestLifetime requestLifetime)
         {
-            EventHandler<ValidateSessionLessRequestEventArgs>? handler = m_ValidateSessionLessRequest;
             SessionlessRequestBudget? budget = Volatile.Read(ref m_sessionlessBudget);
             SessionlessInvocationOptions? sessionless = budget?.Options;
 
-            if (handler == null && sessionless == null)
+            if (budget == null || sessionless == null)
             {
                 // No authenticationToken at all is a Session-less call; a
                 // Server without support answers Bad_ServiceUnsupported
@@ -1958,40 +1954,27 @@ namespace Opc.Ua.Server
             // bounds the validations that run at the same time as well. The
             // context returns the lease when the request is done, and every
             // other way out of here does.
-            IDisposable? lease = null;
-            if (budget != null)
+            SessionlessLimit limit = budget.TryAcquire(secureChannelContext, out IDisposable? lease);
+            if (limit != SessionlessLimit.None)
             {
-                SessionlessLimit limit = budget.TryAcquire(secureChannelContext, out lease);
-                if (limit != SessionlessLimit.None)
-                {
-                    m_logger.SessionlessRequestRefused(limit, requestType);
-                    throw new ServerBusyException(
-                        new ServiceResult(
-                            StatusCodes.BadServerTooBusy,
-                            new LocalizedText(limit == SessionlessLimit.Server
-                                ? "The Server runs the maximum number of Session-less requests."
-                                : "The channel runs the maximum number of Session-less requests.")),
-                        retryAfter: null);
-                }
+                m_logger.SessionlessRequestRefused(limit, requestType);
+                throw new ServerBusyException(
+                    new ServiceResult(
+                        StatusCodes.BadServerTooBusy,
+                        new LocalizedText(limit == SessionlessLimit.Server
+                            ? "The Server runs the maximum number of Session-less requests."
+                            : "The channel runs the maximum number of Session-less requests.")),
+                    retryAfter: null);
             }
 
             try
             {
-                IUserIdentity? identity = handler != null
-                    ? await ResolveSessionlessIdentityAsync(
-                            requestHeader.AuthenticationToken,
-                            secureChannelContext,
-                            requestType,
-                            sessionless,
-                            handler,
-                            requestLifetime.CancellationToken)
-                        .ConfigureAwait(false)
-                    : await ValidateSessionlessRequestAsync(
-                            requestHeader.AuthenticationToken,
-                            secureChannelContext,
-                            sessionless!,
-                            requestLifetime.CancellationToken)
-                        .ConfigureAwait(false);
+                IUserIdentity? identity = await ValidateSessionlessRequestAsync(
+                        requestHeader.AuthenticationToken,
+                        secureChannelContext,
+                        sessionless,
+                        requestLifetime.CancellationToken)
+                    .ConfigureAwait(false);
 
                 var context = new OperationContext(
                     requestHeader,
@@ -2118,7 +2101,6 @@ namespace Opc.Ua.Server
                 IdentityResolution resolution = await ResolveAccessTokenAsync(
                         accessToken,
                         endpoint,
-                        legacyFallback: null,
                         cancellationToken)
                     .ConfigureAwait(false);
                 if (resolution.Outcome == AuthenticationOutcome.Accepted && resolution.Identity != null)
@@ -2143,85 +2125,12 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Determines the identity of a Session-less request while a
-        /// <see cref="ValidateSessionLessRequest"/> handler is attached, in
-        /// the order ActivateSession uses: the identity registry decides an
-        /// Access Token first, and the handler only decides what no
-        /// authenticator handles. A rejection by the registry is final.
-        /// </summary>
-        /// <remarks>
-        /// The registry sees the Access Token where the built-in rules would
-        /// pass it on: when <paramref name="options"/> accept Access Tokens
-        /// (or are not set) and the channel keeps the token confidential.
-        /// A request the registry has nothing to decide on, such as one
-        /// without an Access Token, is the handler's.
-        /// </remarks>
-        /// <exception cref="ServiceResultException">
-        /// The registry or the handler rejects the request.
-        /// </exception>
-        private async ValueTask<IUserIdentity?> ResolveSessionlessIdentityAsync(
-            NodeId authenticationToken,
-            SecureChannelContext secureChannelContext,
-            RequestType requestType,
-            SessionlessInvocationOptions? options,
-            EventHandler<ValidateSessionLessRequestEventArgs> handler,
-            CancellationToken cancellationToken)
-        {
-            bool handlerDecided = false;
-            IdentityResolution RaiseHandler()
-            {
-                handlerDecided = true;
-                var args = new ValidateSessionLessRequestEventArgs(authenticationToken, requestType);
-                handler(this, args);
-                return ServiceResult.IsBad(args.Error)
-                    ? IdentityResolution.Reject(args.Error)
-                    : IdentityResolution.Accept(args.Identity, args.Identity);
-            }
-
-            EndpointDescription? endpoint = secureChannelContext.EndpointDescription;
-            IdentityResolution resolution;
-            if ((options?.AcceptAccessTokens ?? true) &&
-                TryGetAccessToken(authenticationToken, out string accessToken) &&
-                endpoint != null &&
-                IsConfidential(endpoint))
-            {
-                resolution = await ResolveAccessTokenAsync(
-                        accessToken,
-                        endpoint,
-                        RaiseHandler,
-                        cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            else
-            {
-                resolution = RaiseHandler();
-            }
-
-            if (!handlerDecided &&
-                (resolution.Outcome != AuthenticationOutcome.Accepted || resolution.Identity == null))
-            {
-                m_logger.SessionlessAccessTokenRejected(resolution.Outcome);
-                throw new ServiceResultException(
-                    resolution.Error ?? new ServiceResult(StatusCodes.BadIdentityTokenRejected));
-            }
-
-            if (resolution.Outcome == AuthenticationOutcome.Rejected)
-            {
-                throw new ServiceResultException(resolution.Error!);
-            }
-
-            // a handler may leave the request without an identity, as it always could.
-            return resolution.Identity;
-        }
-
-        /// <summary>
         /// Asks the identity registry about a Session-less Access Token, a JWT
         /// (OPC 10000-6 §7.6.5.2.3), through <see cref="ResolveIdentityAsync"/>.
         /// </summary>
         private ValueTask<IdentityResolution> ResolveAccessTokenAsync(
             string accessToken,
             EndpointDescription endpoint,
-            Func<IdentityResolution>? legacyFallback,
             CancellationToken cancellationToken)
         {
             var tokenHandler = new IssuedIdentityTokenHandler(
@@ -2234,7 +2143,6 @@ namespace Opc.Ua.Server
             };
             return ResolveIdentityAsync(
                 new AuthenticationContext(tokenHandler, policy, endpoint, m_server.MessageContext),
-                legacyFallback,
                 cancellationToken);
         }
 
@@ -2340,7 +2248,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Validates an inbound user token through the identity registry first, then the legacy event.
+        /// Validates an inbound user token through the identity registry.
         /// </summary>
         /// <exception cref="ArgumentNullException">
         /// Thrown when <paramref name="session"/>, <paramref name="newIdentity"/>, or
@@ -2401,32 +2309,7 @@ namespace Opc.Ua.Server
                     channelCert,
                     channelAppUri);
 
-                // check if the application has a callback which validates the identity tokens.
-                // The callback may be slow (password hashing, directory lookups), so it runs
-                // outside m_eventLock, which every session event of every request takes.
-                ImpersonateEventHandler? impersonateUser;
-                lock (m_eventLock)
-                {
-                    impersonateUser = m_ImpersonateUser;
-                }
-
-                IdentityResolution resolution = await ResolveIdentityAsync(
-                        authCtx,
-                        impersonateUser == null
-                            ? null
-                            : () =>
-                            {
-                                var args = new ImpersonateEventArgs(
-                                    newIdentity,
-                                    userTokenPolicy,
-                                    endpointDescription);
-                                impersonateUser(session, args);
-
-                                return ServiceResult.IsBad(args.IdentityValidationError)
-                                    ? IdentityResolution.Reject(args.IdentityValidationError)
-                                    : IdentityResolution.Accept(args.Identity, args.EffectiveIdentity);
-                            },
-                        cancellationToken)
+                IdentityResolution resolution = await ResolveIdentityAsync(authCtx, cancellationToken)
                     .ConfigureAwait(false);
 
                 return (resolution.Identity, resolution.EffectiveIdentity, resolution.Error);
@@ -2440,19 +2323,13 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Resolves the identity of a user token the way both ActivateSession
         /// and a Session-less request do: the identity registry
-        /// (<see cref="IUserTokenAuthenticator"/>s) decides first; only when
-        /// no authenticator handles the token does the legacy event, if any,
-        /// decide. A rejection by the registry is final.
+        /// (<see cref="IUserTokenAuthenticator"/>s) decides. A rejection by the
+        /// registry is final.
         /// </summary>
         /// <param name="context">The token to authenticate.</param>
-        /// <param name="legacyFallback">
-        /// Raises the obsolete event of the path, or <see langword="null"/>
-        /// when no handler is attached.
-        /// </param>
         /// <param name="cancellationToken">Cancels the authentication.</param>
         private async ValueTask<IdentityResolution> ResolveIdentityAsync(
             AuthenticationContext context,
-            Func<IdentityResolution>? legacyFallback,
             CancellationToken cancellationToken)
         {
             AuthenticationResult result = await m_server.IdentityRegistry
@@ -2468,7 +2345,7 @@ namespace Opc.Ua.Server
                         ReportRejectedUserCertificate(context.TokenHandler, result.Error) ??
                             new ServiceResult(StatusCodes.BadIdentityTokenRejected));
                 default:
-                    return legacyFallback?.Invoke() ?? IdentityResolution.NotHandled;
+                    return IdentityResolution.NotHandled;
             }
         }
 
@@ -2556,7 +2433,7 @@ namespace Opc.Ua.Server
         /// <para>
         /// Per OPC UA Part 18 §4.4 the live <see cref="IRoleManager"/> identity-mapping rules
         /// are evaluated and any matching roles are layered on top of the identity supplied
-        /// by the ImpersonateUser callback.
+        /// by the identity authenticator.
         /// </para>
         /// <para>
         /// Per OPC UA Part 18 §5.2.8, when the session authenticates via a USERNAME token and
@@ -2638,8 +2515,8 @@ namespace Opc.Ua.Server
             }
 
             // Layer in roles from the live IRoleManager identity-mapping rules
-            // (Part 18 §4.4.4). Roles already granted by the ImpersonateUser
-            // callback are preserved.
+            // (Part 18 §4.4.4). Roles already granted by the identity
+            // authenticator are preserved.
             IRoleManager roleManager = m_server.RoleManager;
             if (roleManager != null)
             {
@@ -2764,7 +2641,7 @@ namespace Opc.Ua.Server
                     snapshot.Identity);
 
                 // Start from the effective identity the activation mapped this identity to
-                // (e.g. by an ImpersonateUser callback), not from the raw client identity.
+                // (e.g. by an identity authenticator), not from the raw client identity.
                 IUserIdentity baseIdentity = snapshot.Identity;
                 if (m_sessionActivationStates.TryGetValue(session, out SessionActivationState? state) &&
                     state.Impersonated is ImpersonatedIdentity impersonated &&
@@ -3241,8 +3118,6 @@ namespace Opc.Ua.Server
         private event SessionEventHandler? m_SessionClosing;
         private event SessionEventHandler? m_SessionDiagnosticsChanged;
         private event SessionEventHandler? m_SessionChannelKeepAlive;
-        private event ImpersonateEventHandler? m_ImpersonateUser;
-        private event EventHandler<ValidateSessionLessRequestEventArgs>? m_ValidateSessionLessRequest;
         private SessionlessRequestBudget? m_sessionlessBudget;
 
         /// <summary>
@@ -3479,7 +3354,7 @@ namespace Opc.Ua.Server
             public bool CapEvictionClaimed { get; set; }
 
             /// <summary>
-            /// The effective identity the authenticator (or ImpersonateUser callback) returned
+            /// The effective identity the authenticator returned
             /// for the activated identity, before the mandatory roles were added. Live role
             /// re-evaluation starts from it so roles granted only to the effective identity
             /// survive a role configuration change.
@@ -3590,53 +3465,6 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        [Obsolete(
-            "Replaced by IUserTokenAuthenticator + IServerIdentityRegistry. " +
-            "Register authenticators via services.AddIdentityAuthenticator<T>() or " +
-            "server.CurrentInstance.IdentityRegistry.Register(...). See docs/IdentityProviders.md.")]
-        public event ImpersonateEventHandler ImpersonateUser
-        {
-            add
-            {
-                lock (m_eventLock)
-                {
-                    m_ImpersonateUser += value;
-                }
-            }
-            remove
-            {
-                lock (m_eventLock)
-                {
-                    m_ImpersonateUser -= value;
-                }
-            }
-        }
-
-        /// <inheritdoc/>
-        [Obsolete(
-            "Replaced by IUserTokenAuthenticator + IServerIdentityRegistry, which Session-less requests " +
-            "ask first, as ActivateSession does; this event only decides what no authenticator handles. " +
-            "Register authenticators via services.AddIdentityAuthenticator<T>() or " +
-            "server.CurrentInstance.IdentityRegistry.Register(...). See docs/SessionlessInvocation.md.")]
-        public event EventHandler<ValidateSessionLessRequestEventArgs> ValidateSessionLessRequest
-        {
-            add
-            {
-                lock (m_eventLock)
-                {
-                    m_ValidateSessionLessRequest += value;
-                }
-            }
-            remove
-            {
-                lock (m_eventLock)
-                {
-                    m_ValidateSessionLessRequest -= value;
-                }
-            }
-        }
-
-        /// <inheritdoc/>
         public virtual IList<ISession> GetSessions()
         {
             return [.. m_sessions.Values];
@@ -3658,12 +3486,9 @@ namespace Opc.Ua.Server
         /// </summary>
         internal static bool ContainsRegisteredSession(ISessionManager manager, ISession session)
         {
-            if (manager is SessionManager stock &&
-                stock.GetType() == typeof(SessionManager) &&
-                session is Session stockSession &&
-                stockSession.GetType() == typeof(Session))
+            if (TryGetStockRegistration(manager, session, out bool registered))
             {
-                return stockSession.IsRegisteredWith(stock);
+                return registered;
             }
 
             // A custom manager may override GetSessions or register its sessions differently.
@@ -3674,6 +3499,31 @@ namespace Opc.Ua.Server
                     return true;
                 }
             }
+            return false;
+        }
+
+        /// <summary>
+        /// Checks the exact registration of a stock session in a stock manager by token lookup, without listing
+        /// the sessions.
+        /// </summary>
+        /// <param name="manager">The session manager.</param>
+        /// <param name="session">The session object to check.</param>
+        /// <param name="registered">Whether the session object is registered, when the check applies.</param>
+        /// <returns>
+        /// <c>false</c> when the manager or the session is a custom type, whose registration only its session list
+        /// can answer.
+        /// </returns>
+        internal static bool TryGetStockRegistration(ISessionManager manager, ISession session, out bool registered)
+        {
+            if (manager is SessionManager stock &&
+                stock.GetType() == typeof(SessionManager) &&
+                session is Session stockSession &&
+                stockSession.GetType() == typeof(Session))
+            {
+                registered = stockSession.IsRegisteredWith(stock);
+                return true;
+            }
+            registered = false;
             return false;
         }
 

@@ -107,41 +107,40 @@ namespace Opc.Ua
         }
 
         /// <inheritdoc/>
-        protected override ServiceResult WriteValueAttribute(
+        protected override AttributeWriteResult ValidateValueWrite(
             ISystemContext context,
             NumericRange indexRange,
-            Variant value,
-            StatusCode statusCode,
-            DateTimeUtc sourceTimestamp)
+            Variant value)
         {
-            LocalizedText text = LocalizedText.Null;
-            ArrayOf<NodeId> dictionaryEntries = ArrayOf<NodeId>.Null;
-            bool resolved = false;
-            bool matched = indexRange.IsNull && value.TypeInfo.IsScalar &&
-                TryGetIntegerValue(value, out _) && TryGetEnumValues(context, out _);
-            if (matched)
+            if (!indexRange.IsNull || !value.TypeInfo.IsScalar)
             {
-                ServiceResult validation = ResolveEnumValue(
-                    context, value, out text, out dictionaryEntries, out resolved);
-                if (ServiceResult.IsBad(validation))
-                {
-                    return validation;
-                }
+                return new AttributeWriteResult(ServiceResult.Good);
             }
 
-            ServiceResult result = base.WriteValueAttribute(
-                context, indexRange, value, statusCode, sourceTimestamp);
-
-            if (matched && ServiceResult.IsGood(result))
+            ServiceResult validation = ValidateEnumValue(
+                context, value, out LocalizedText text, out ArrayOf<NodeId> dictionaryEntries, out bool resolved);
+            if (ServiceResult.IsBad(validation))
             {
-                UpdateDerivedValues(
-                    context, new DataValue(WrappedValue, StatusCode, Timestamp), text, dictionaryEntries, resolved);
+                return new AttributeWriteResult(validation);
             }
 
-            return result;
+            // the derived properties are resolved from the accepted request, so a source that
+            // changes the enumeration while it writes does not revalidate it. A source that
+            // stores a different value gets the derived properties of that value.
+            Variant requested = value;
+            return new AttributeWriteResult(ServiceResult.Good)
+            {
+                AfterOrdinaryCacheCommit = () => UpdateDerivedValuesAfterWrite(
+                    context, requested, text, dictionaryEntries, resolved)
+            };
         }
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// A Value write awaits the state-change notification of the derived properties after
+        /// the commit, with <see cref="CancellationToken.None"/>; a failing notification
+        /// propagates.
+        /// </remarks>
         protected override async ValueTask<ServiceResult> WriteAttributeCoreAsync(
             ISystemContext context,
             uint attributeId,
@@ -149,67 +148,84 @@ namespace Opc.Ua
             DataValue value,
             CancellationToken cancellationToken = default)
         {
-            if (attributeId == Attributes.Value && indexRange.IsNull &&
-                (value.WrappedValue.TypeInfo.IsScalar || ValueRank == ValueRanks.Scalar) &&
-                (OnWriteValueAsync != null || OnSimpleWriteValueAsync != null))
+            if (attributeId != Attributes.Value)
             {
-                AttributeWriteResult writeResult = await WriteAttributeWithResultAsync(
+                return await base.WriteAttributeCoreAsync(
                     context, attributeId, indexRange, value, cancellationToken).ConfigureAwait(false);
-                ServiceResult result = writeResult.Result;
-                if (ServiceResult.IsGood(result) && !writeResult.SuppressCacheUpdate)
-                {
-                    var accepted = new DataValue(WrappedValue, StatusCode, Timestamp);
-                    if (accepted.WrappedValue.IsNull && !StatusCode.IsBad(accepted.StatusCode))
-                    {
-                        return StatusCodes.BadTypeMismatch;
-                    }
-                    LocalizedText text = LocalizedText.Null;
-                    ArrayOf<NodeId> dictionaryEntries = ArrayOf<NodeId>.Null;
-                    bool resolved = false;
-                    if (!accepted.WrappedValue.IsNull)
-                    {
-                        ServiceResult acceptedValidation = ValidateEnumValue(
-                            context, accepted.WrappedValue, out text, out dictionaryEntries, out resolved);
-                        if (ServiceResult.IsBad(acceptedValidation))
-                        {
-                            return acceptedValidation;
-                        }
-                    }
-                    if (resolved)
-                    {
-                        UpdateDerivedValues(context, accepted, text, dictionaryEntries, resolved);
-                    }
-                    if (!DeferChangeMaskNotificationsUntilWriteAdmissionEnds())
-                    {
-                        await ClearChangeMasksAsync(
-                            context, includeChildren: true, cancellationToken: CancellationToken.None)
-                            .ConfigureAwait(false);
-                    }
-                }
-                return result;
             }
-            return await base.WriteAttributeCoreAsync(
-                context, attributeId, indexRange, value, cancellationToken).ConfigureAwait(false);
-        }
 
-        /// <inheritdoc/>
-        protected override AttributeWriteResult ValidateAsyncValueWrite(
-            ISystemContext context,
-            NumericRange indexRange,
-            Variant value)
-        {
-            if (indexRange.IsNull && value.TypeInfo.IsScalar)
+            var scope = new AsyncWriteScope();
+            AsyncWriteScope? previous = s_asyncWrite.Value;
+            s_asyncWrite.Value = scope;
+            AttributeWriteResult result;
+            try
             {
-                ServiceResult validation = ValidateEnumValue(
-                    context, value, out _, out _, out _);
-                if (ServiceResult.IsBad(validation))
-                {
-                    return new AttributeWriteResult(validation);
-                }
+                result = await WriteAttributeWithResultAsync(
+                    context, attributeId, indexRange, value, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                s_asyncWrite.Value = previous;
             }
 
-            return new AttributeWriteResult(ServiceResult.Good);
+            if (scope.DerivedValuesUpdated &&
+                ServiceResult.IsGood(result.Result) &&
+                !DeferChangeMaskNotificationsUntilWriteAdmissionEnds())
+            {
+                await ClearChangeMasksAsync(
+                    context, includeChildren: true, cancellationToken: CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            return result.Result ?? ServiceResult.Good;
         }
+
+        /// <summary>
+        /// Updates the derived properties after a committed write and, on the synchronous
+        /// path, reports the change.
+        /// </summary>
+        private void UpdateDerivedValuesAfterWrite(
+            ISystemContext context,
+            Variant requested,
+            LocalizedText text,
+            ArrayOf<NodeId> dictionaryEntries,
+            bool resolved)
+        {
+            var accepted = new DataValue(WrappedValue, StatusCode, Timestamp);
+            if (accepted.WrappedValue != requested &&
+                (accepted.WrappedValue.IsNull ||
+                    ServiceResult.IsBad(ResolveEnumValue(
+                        context, accepted.WrappedValue, out text, out dictionaryEntries, out resolved))))
+            {
+                return;
+            }
+            if (!resolved)
+            {
+                return;
+            }
+            UpdateDerivedValues(context, accepted, text, dictionaryEntries, resolved);
+            AsyncWriteScope? scope = s_asyncWrite.Value;
+            if (scope != null)
+            {
+                // the asynchronous write awaits the notification after the commit.
+                scope.DerivedValuesUpdated = true;
+                return;
+            }
+            if (!DeferChangeMaskNotificationsUntilWriteAdmissionEnds())
+            {
+                ClearChangeMasks(context, includeChildren: true);
+            }
+        }
+
+        /// <summary>
+        /// Marks a Value write running through <see cref="WriteAttributeCoreAsync"/>.
+        /// </summary>
+        private sealed class AsyncWriteScope
+        {
+            public bool DerivedValuesUpdated { get; set; }
+        }
+
+        // Ambient (keep): set only for the duration of one asynchronous Value write.
+        private static readonly AsyncLocal<AsyncWriteScope?> s_asyncWrite = new();
 
         /// <summary>
         /// Validates and resolves derived values before publishing any part of an enumeration sample.

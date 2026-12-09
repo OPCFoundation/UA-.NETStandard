@@ -23,21 +23,38 @@ namespace Opc.Ua.AI.Server
         /// </remarks>
         private void WireDeploymentMethods(DeploymentState deployment)
         {
-            Child<InvokeMethodState>(deployment, BrowseNames.Invoke).OnCallAsync =
-                (context, method, objectId, payload, payloadUri, contentType, parameters, timeout, ct) =>
-                    InvokeAsync(context, method, objectId, payload, payloadUri, contentType, parameters, timeout, ct);
+            Child<InvokeMethodState>(deployment, BrowseNames.Invoke).OnCall =
+                (context, method, objectId, payload, payloadUri, contentType, parameters, timeout) =>
+                    InvokeAsync(
+                        context.SystemContext,
+                        method,
+                        objectId,
+                        payload,
+                        payloadUri,
+                        contentType,
+                        parameters,
+                        timeout,
+                        context.CancellationToken);
 
-            Child<InvokeAsyncMethodState>(deployment, BrowseNames.InvokeAsync).OnCallAsync =
-                (context, method, objectId, payload, payloadUri, contentType, parameters, ct) =>
-                    StartJobAsync(context, objectId, payload, payloadUri, contentType, parameters, ct);
+            Child<InvokeAsyncMethodState>(deployment, BrowseNames.InvokeAsync).OnCall =
+                (context, method, objectId, payload, payloadUri, contentType, parameters) =>
+                    StartJobAsync(
+                        context.SystemContext,
+                        objectId,
+                        payload,
+                        payloadUri,
+                        contentType,
+                        parameters,
+                        context.CancellationToken);
 
             Child<GetCapabilitiesMethodState>(deployment, BrowseNames.GetCapabilities)
-                .OnCallAsync =
-                (context, method, objectId, ct) => GetCapabilitiesAsync(objectId, ct);
+                .OnCall =
+                (context, method, objectId) => GetCapabilitiesAsync(objectId, context.CancellationToken);
 
-            Child<BeginTransferMethodState>(deployment, BrowseNames.BeginTransfer).OnCallAsync =
-                (context, method, objectId, contentType, requestSize, ct) =>
-                    BeginTransferAsync(context, method, objectId, contentType, requestSize, null, ct);
+            Child<BeginTransferMethodState>(deployment, BrowseNames.BeginTransfer).OnCall =
+                (context, method, objectId, contentType, requestSize) =>
+                    BeginTransferAsync(
+                        context.SystemContext, method, objectId, contentType, requestSize, null, context.CancellationToken);
         }
 
         /// <summary>

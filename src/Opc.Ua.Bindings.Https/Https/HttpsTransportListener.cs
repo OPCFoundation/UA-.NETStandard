@@ -298,9 +298,22 @@ namespace Opc.Ua.Bindings
                     context.Response.StatusCode = (int)HttpStatusCode.NotFound;
                     return context.Response.WriteAsync(string.Empty);
                 }
-                RequestDelegate pipeline = m_listenerPipelines.GetOrAdd(
+                // The listener branch is built on the listener's first
+                // request. The shared host builds it once, never while
+                // another branch is built or the host is disposed: the
+                // contributors add endpoint data sources to the host's DI
+                // root, a collection that is not thread-safe.
+                RequestDelegate? pipeline = sharedHost!.GetOrBuildListenerPipeline(
                     listener,
                     value => BuildListenerPipeline(appBuilder, value));
+                if (pipeline == null)
+                {
+                    // The host is stopping.
+                    context.Response.ContentLength = 0;
+                    context.Response.ContentType = "text/plain";
+                    context.Response.StatusCode = (int)HttpStatusCode.ServiceUnavailable;
+                    return context.Response.WriteAsync(string.Empty);
+                }
                 return pipeline(context);
             });
         }
@@ -321,9 +334,6 @@ namespace Opc.Ua.Bindings
             branch.Run(context => Startup.DispatchListenerRequestAsync(listener, context));
             return branch.Build();
         }
-
-        private readonly ConcurrentDictionary<HttpsTransportListener, RequestDelegate> m_listenerPipelines
-            = new();
     }
 
     /// <summary>
@@ -1316,7 +1326,7 @@ namespace Opc.Ua.Bindings
 
             // Nothing to do if the listener was never opened. This keeps
             // the call safe to invoke unconditionally from the
-            // ConfigurationNodeManager fan-out.
+            // ServerConfigurationService fan-out.
             if (m_descriptions == null)
             {
                 return [];
@@ -4111,13 +4121,6 @@ namespace Opc.Ua.Bindings
                     "Reverse-connect WSS channels do not support reconnect-to-existing-channel.");
             }
 
-#pragma warning disable CS0618 // Type or member is obsolete
-            public Task<bool> TransferListenerChannel(uint channelId, string serverUri, Uri endpointUrl)
-            {
-                return TransferListenerChannelAsync(channelId, serverUri, endpointUrl);
-            }
-#pragma warning restore CS0618
-
             public Task<bool> TransferListenerChannelAsync(uint channelId, string serverUri, Uri endpointUrl)
             {
                 return Task.FromResult(false);
@@ -4293,12 +4296,6 @@ namespace Opc.Ua.Bindings
                 throw new ServiceResultException(
                     StatusCodes.BadTcpSecureChannelUnknown,
                     "Reconnect is not supported on the WSS transport.");
-            }
-
-            [Obsolete("Use TransferListenerChannelAsync instead.")]
-            public Task<bool> TransferListenerChannel(uint channelId, string serverUri, Uri endpointUrl)
-            {
-                return TransferListenerChannelAsync(channelId, serverUri, endpointUrl);
             }
 
             /// <summary>

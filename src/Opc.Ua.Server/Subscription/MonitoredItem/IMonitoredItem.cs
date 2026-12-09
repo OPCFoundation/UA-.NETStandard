@@ -11,7 +11,12 @@ namespace Opc.Ua.Server
     /// Manages a monitored item created by a client.
     /// Disposable to dispose unmanaged resources of durable queues
     /// </summary>
-    public interface IMonitoredItem : IDisposable
+    /// <remarks>
+    /// The kind of an item (data change or events) is fixed when it is created. Callers
+    /// that need the members of one kind dispatch once through <see cref="DataChangeItem"/>
+    /// or <see cref="EventItem"/> instead of testing the type of the item.
+    /// </remarks>
+    public interface IMonitoredItem : ITriggeredMonitoredItem, IDisposable
     {
         /// <summary>
         /// The currently bound node manager, or null while the item is unresolved.
@@ -27,11 +32,6 @@ namespace Opc.Ua.Server
         /// The monitored items owner identity.
         /// </summary>
         IUserIdentity EffectiveIdentity { get; }
-
-        /// <summary>
-        /// The identifier for the item that is unique within the server.
-        /// </summary>
-        uint Id { get; }
 
         /// <summary>
         /// The identifier for the subscription that is unique within the server.
@@ -57,7 +57,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The handle assigned by the bound NodeManager, or null while the item is unresolved.
         /// </summary>
-        object? ManagerHandle { get; }
+        NodeHandle? ManagerHandle { get; }
 
         /// <summary>
         /// A bit mask that indicates what the monitored item is.
@@ -123,6 +123,79 @@ namespace Opc.Ua.Server
         /// returns the previous monitoring mode.
         /// </summary>
         MonitoringMode SetMonitoringMode(MonitoringMode monitoringMode);
+
+        /// <summary>
+        /// The item as an event monitored item, or null when it reports data changes.
+        /// </summary>
+        IEventMonitoredItem? EventItem { get; }
+
+        /// <summary>
+        /// The item as a data change monitored item, or null when it reports events.
+        /// </summary>
+        ISampledDataChangeMonitoredItem? DataChangeItem { get; }
+
+        /// <summary>
+        /// Publishes the available notifications into the queues for the kind of the item:
+        /// a data change item fills <paramref name="dataChanges"/> and
+        /// <paramref name="dataChangeDiagnostics"/>, an event item fills
+        /// <paramref name="events"/>.
+        /// </summary>
+        /// <returns>True if the caller should re-queue the item for publishing after the next interval elaspses.</returns>
+        bool Publish(
+            OperationContext context,
+            Queue<MonitoredItemNotification> dataChanges,
+            Queue<DiagnosticInfo> dataChangeDiagnostics,
+            Queue<QueuedEvent> events,
+            uint maxNotificationsPerPublish,
+            ILogger logger);
+
+        /// <summary>
+        /// Whether the source of the item is unavailable: the item is unresolved or was
+        /// terminally invalidated.
+        /// </summary>
+        bool IsSourceUnavailable { get; }
+
+        /// <summary>
+        /// Whether the monitored source node was deleted.
+        /// </summary>
+        bool IsDeleted { get; }
+
+        /// <summary>
+        /// Whether the item was terminally invalidated and can no longer be rebound to a source.
+        /// </summary>
+        bool IsTerminal { get; }
+
+        /// <summary>
+        /// Whether the item was removed from its subscription.
+        /// </summary>
+        bool IsRemoved { get; }
+
+        /// <summary>
+        /// Whether the item was disposed.
+        /// </summary>
+        bool IsDisposed { get; }
+
+        /// <summary>
+        /// Whether the item signals its subscription when it has pending notifications. The
+        /// subscription scans an item that does not on every publish.
+        /// </summary>
+        bool IsReadySignaling { get; }
+
+        /// <summary>
+        /// Whether the item has notifications the subscription has not looked at yet.
+        /// </summary>
+        bool HasPendingNotifications { get; }
+
+        /// <summary>
+        /// Takes the ready signal of the item.
+        /// </summary>
+        /// <returns>True if the caller took the signal; false if another holder has it.</returns>
+        bool TryAcquireReadySignal();
+
+        /// <summary>
+        /// Releases the ready signal of the item, so a later notification signals again.
+        /// </summary>
+        void ReleaseReadySignal();
     }
 
     /// <summary>
@@ -219,9 +292,14 @@ namespace Opc.Ua.Server
     }
 
     /// <summary>
-    /// Manages a monitored item created by a client.
+    /// Manages a data change monitored item created by a client.
     /// </summary>
-    public interface IDataChangeMonitoredItem2 : IDataChangeMonitoredItem
+    /// <remarks>
+    /// Includes the members of the former <c>IDataChangeMonitoredItem2</c> and
+    /// <c>IInitialValueMonitoredItem</c> interfaces, so every data change consumer gets the
+    /// members it needs from this type.
+    /// </remarks>
+    public interface ISampledDataChangeMonitoredItem : IDataChangeMonitoredItem, IMonitoredItemValuePublication
     {
         /// <summary>
         /// The attribute being monitored.
@@ -263,14 +341,7 @@ namespace Opc.Ua.Server
         /// Updates the queue with a data value or an error.
         /// </summary>
         void QueueValue(in DataValue value, ServiceResult? error, bool ignoreFilters);
-    }
 
-    /// <summary>
-    /// Supports ordering asynchronously primed initial values ahead of live
-    /// values received while priming is in progress.
-    /// </summary>
-    public interface IInitialValueMonitoredItem
-    {
         /// <summary>
         /// Queues an initial value without placing it behind buffered live
         /// values.
@@ -285,13 +356,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <returns>An error if buffered live values could not be retained.</returns>
         ServiceResult CompleteInitialValue();
-    }
 
-    /// <summary>
-    /// Manages a monitored item created by a client.
-    /// </summary>
-    public interface ISampledDataChangeMonitoredItem : IDataChangeMonitoredItem2
-    {
         /// <summary>
         /// The diagnostics mask specified fro the monitored item.
         /// </summary>
@@ -340,18 +405,6 @@ namespace Opc.Ua.Server
         /// Updates the sampling interval for an item.
         /// </summary>
         void SetSamplingInterval(double samplingInterval);
-    }
-
-    /// <summary>
-    /// Restores monitored item transient state when a prepared subscription transfer is rolled back.
-    /// </summary>
-    internal interface IMonitoredItemTransferState
-    {
-        /// <summary>
-        /// Restores the resend-data trigger to the value captured before transfer preparation.
-        /// </summary>
-        /// <param name="resendData">The original resend-data trigger state.</param>
-        void RestoreResendDataTrigger(bool resendData);
     }
 
     /// <summary>

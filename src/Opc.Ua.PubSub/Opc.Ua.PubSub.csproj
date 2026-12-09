@@ -9,14 +9,6 @@
     <PackageReadmeFile>NugetREADME.md</PackageReadmeFile>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
-    <!--
-      IUaPubSubDataStore is marked [Obsolete(DiagnosticId = "UA0023")] so consumer
-      code sees the migration warning, but the modern PubSubApplicationBuilder and
-      DataStoreBackedPublishedDataSetSource still consume it, so we suppress
-      UA0023 + CS0618 within the library while keeping the warnings active for
-      downstream consumers.
-    -->
-    <NoWarn>$(NoWarn);UA0023;CS0618</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Opc.Ua.PubSub.Tests" />

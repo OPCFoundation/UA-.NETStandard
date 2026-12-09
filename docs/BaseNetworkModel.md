@@ -66,7 +66,8 @@ For direct server construction, register a
 `NetworkModelNodeManagerFactory(provider, authorizeMappingEdits)` with
 `StandardServer.AddNodeManager`. Both registration paths use the same manager.
 The manager references the namespace-zero Resources tree rather than creating
-an application-specific replacement. DiagnosticsNodeManager retains ownership of
+an application-specific replacement. `ServerNodeManager`, the single owner of
+namespace 0, retains ownership of
 these entry points, including LLDP's existing local-system and port container
 nodes; the network manager updates local-system values and attaches provider
 instances beneath them.
@@ -266,7 +267,7 @@ acquisitions carry the matrix dimensions and identifier bytes again.
 ## Run the simulated server/client scenario
 
 ```powershell
-dotnet run --project samples\Network\NetworkModelSample -- 62588
+dotnet run --project samples\Network\NetworkModelSample --framework net10.0 -- 62588
 ```
 
 The sample starts a local server, connects a separate client over a secured

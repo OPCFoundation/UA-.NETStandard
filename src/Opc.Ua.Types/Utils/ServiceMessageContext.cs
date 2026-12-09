@@ -12,27 +12,6 @@ namespace Opc.Ua
     public class ServiceMessageContext : IServiceMessageContext
     {
         /// <summary>
-        /// Initializes the object with default values.
-        /// </summary>
-        [Obsolete("Use ServiceMessageContext.Create(ITelemetryContext) instead.")]
-        public ServiceMessageContext()
-            : this(null!)
-        {
-        }
-
-        /// <summary>
-        /// Initializes the object with default values and a new encodeable
-        /// factory. Obsolete - use the factory method to create a context
-        /// safely as this constructor might create a message context with
-        /// an empty encodeable factory.
-        /// </summary>
-        [Obsolete("Use ServiceMessageContext.Create(ITelemetryContext) instead.")]
-        public ServiceMessageContext(ITelemetryContext telemetry)
-            : this(telemetry, null!)
-        {
-        }
-
-        /// <summary>
         /// Initializes the object with default values and a encodeable factory.
         /// </summary>
         /// <param name="telemetry">The telemetry context to use to create
@@ -81,24 +60,6 @@ namespace Opc.Ua
         public static ServiceMessageContext CreateEmpty(ITelemetryContext telemetry)
         {
             return new ServiceMessageContext(telemetry, new EncodeableFactory());
-        }
-
-        /// <summary>
-        /// The default context for the process (used only during XML serialization).
-        /// </summary>
-        [Obsolete("Use CreateEmpty() to create an empty context or a copy of an existing one for a scope.")]
-        public static ServiceMessageContext GlobalContext { get; } = new(null!);
-
-        /// <summary>
-        /// The default context for the thread (used only during XML serialization).
-        /// </summary>
-        [Obsolete("Use CreateEmpty() to create an empty context or a copy of an existing one for a scope.")]
-        public static ServiceMessageContext ThreadContext
-        {
-            get => GlobalContext;
-            set
-            {
-            }
         }
 
         /// <inheritdoc/>

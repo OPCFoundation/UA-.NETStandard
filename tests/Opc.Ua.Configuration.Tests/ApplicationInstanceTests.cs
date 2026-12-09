@@ -2454,7 +2454,7 @@ namespace Opc.Ua.Configuration.Tests
                     .Build(ApplicationUri, ProductUri)
                     .SetOperationTimeout(10000)
                     .AsServer([EndpointUrl])
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .CreateAsync()
                     .ConfigureAwait(false);
 
@@ -2703,7 +2703,7 @@ namespace Opc.Ua.Configuration.Tests
                 ApplicationConfiguration config = await applicationInstance
                     .Build(uri1, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .CreateAsync()
                     .ConfigureAwait(false);
                 Assert.That(config, Is.Not.Null);
@@ -2781,7 +2781,7 @@ namespace Opc.Ua.Configuration.Tests
                 ApplicationConfiguration config = await applicationInstance
                     .Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .CreateAsync()
                     .ConfigureAwait(false);
                 Assert.That(config, Is.Not.Null);
@@ -2852,7 +2852,7 @@ namespace Opc.Ua.Configuration.Tests
                 ApplicationConfiguration config = await applicationInstance
                     .Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .SetMinimumCertificateKeySize(256)
                     .CreateAsync()
                     .ConfigureAwait(false);
@@ -2930,7 +2930,7 @@ namespace Opc.Ua.Configuration.Tests
                 ApplicationConfiguration config = await applicationInstance
                     .Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .SetMinimumCertificateKeySize(256)
                     .CreateAsync()
                     .ConfigureAwait(false);
@@ -3011,7 +3011,7 @@ namespace Opc.Ua.Configuration.Tests
                 ApplicationConfiguration config = await applicationInstance
                     .Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .SetMinimumCertificateKeySize(256)
                     .CreateAsync()
                     .ConfigureAwait(false);
@@ -3095,7 +3095,7 @@ namespace Opc.Ua.Configuration.Tests
                 ApplicationConfiguration config = await applicationInstance
                     .Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .SetMinimumCertificateKeySize(256)
                     .CreateAsync()
                     .ConfigureAwait(false);
@@ -3393,6 +3393,20 @@ namespace Opc.Ua.Configuration.Tests
             /// The application that marks replacement provenance without cleaning up before the assertions.
             /// </summary>
             public ApplicationInstance? BorrowingApplication { get; set; }
+        }
+
+        private ArrayOf<CertificateIdentifier> DefaultApplicationCertificates()
+        {
+            return
+            [
+                new CertificateIdentifier
+                {
+                    StoreType = CertificateStoreType.Directory,
+                    StorePath = Path.Combine(m_pkiRoot, "own"),
+                    SubjectName = SubjectName,
+                    CertificateType = ObjectTypeIds.RsaSha256ApplicationCertificateType
+                }
+            ];
         }
 
         private string m_pkiRoot;

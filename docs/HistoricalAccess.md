@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Historical Access (OPC UA Part 11)
 
 ## Contents
@@ -66,7 +71,7 @@ flowchart TB
         history["Opc.Ua.Client.Historian.HistoryClient<br/>ReadRawAsync / ReadModifiedAsync (IAsyncEnumerable)<br/>ReadAtTimeAsync / ReadProcessedAsync (IAsyncEnumerable)<br/>ReadAnnotationsAsync / ReadEventsAsync<br/>InsertAsync / ReplaceAsync / UpdateAsync<br/>InsertEventsAsync / ReplaceEventsAsync<br/>UpdateEventsAsync / DeleteEventsAsync<br/>DeleteRawAsync / DeleteAtTimeAsync<br/>UpdateStructureDataAsync / WriteAnnotationsAsync<br/>GetServerCapabilitiesAsync / GetConfigurationAsync<br/>session.Historian() extension"]
     end
     subgraph server["OPC UA Server"]
-        managers["AsyncCustomNodeManager / CustomNodeManager2<br/>HistoryReadAsync / HistoryUpdateAsync"]
+        managers["AsyncCustomNodeManager<br/>HistoryReadAsync / HistoryUpdateAsync"]
         dispatch["Opc.Ua.Server.Historian.HistorianDispatcher<br/>Resolve provider per node:<br/>per-NM override, then registry, then fallback<br/>Report audit events on update"]
         providers["Opc.Ua.Server.Historian.IHistorianProvider<br/>IHistorianDataProvider (raw + Insert/Replace...)<br/>IHistorianModifiedProvider<br/>IHistorianAtTimeProvider (optional)<br/>IHistorianProcessedProvider (optional)<br/>IHistorianAnnotationProvider<br/>IHistorianEventProvider<br/>IHistorianTransactionalProvider (optional, atomic)"]
         implementations["InMemoryHistorianProvider<br/>Your TSDB adapter, ..."]
@@ -89,7 +94,7 @@ This release ships the following Part 11 capabilities:
 | Insert / Replace / Update raw values   | ✅ Shipped — HistoryUpdate uses per-value best-effort, including providers with explicit atomic batch APIs |
 | Delete raw / Delete at-time            | ✅ Shipped |
 | Annotations (read / write / delete)    | ✅ Shipped — server dispatcher routes the `Annotations` Property to the parent variable's `IHistorianAnnotationProvider`. Fluent `Historize(...)` auto-creates the Annotations property and sets its access-level bits when the provider advertises `InsertAnnotation`. Client supports single and batched writes/removes through `WriteAnnotationAsync`, `WriteAnnotationsAsync`, and `UpdateStructureDataAsync`. |
-| `HistoryServerCapabilities` population | ✅ Shipped (union of registered providers). `AggregateFunctions` folder populated by `AggregateManager.RegisterFactoryAsync` → `DiagnosticsNodeManager.AddAggregateFunctionAsync`. |
+| `HistoryServerCapabilities` population | ✅ Shipped (union of registered providers). `AggregateFunctions` folder populated by `AggregateManager.RegisterFactoryAsync` → `IServerInternal.Capabilities.AddAggregateFunctionAsync` (the `IServerCapabilitiesRegistry` hosted by `ServerNodeManager`). |
 | Event history (read / write / delete)  | ✅ Shipped — `IHistorianEventProvider`, queued automatic capture after both synchronous and asynchronous live event forwarding, dispatcher event paths, `InMemoryHistorianProvider` event store, and full `HistoryClient` read/insert/replace/update/delete APIs. Select clauses use complete type/attribute/path/range identity and `WhereClause` is evaluated server-side. |
 | `HistoricalDataConfigurationType`      | ✅ Shipped — install asynchronously with `await HistorianBuilder.HistorizeAsync(variable, systemContext, ...)`. |
 | Fluent registration                    | ✅ Shipped — `server.UseHistorian().UseInMemoryProvider().RegisterAsDefault()`. |
@@ -364,7 +369,7 @@ No `GetHistorianProvider(...)` override is required on the manager — the fluen
 
 ### Per-NodeManager `GetHistorianProvider` override
 
-Both `AsyncCustomNodeManager` and `CustomNodeManager2` expose a virtual hook that lets a node manager veto / customise provider resolution for nodes it owns:
+`AsyncCustomNodeManager` exposes a virtual hook that lets a node manager veto / customise provider resolution for nodes it owns:
 
 ```csharp
 protected override IHistorianProvider? GetHistorianProvider(NodeState node)
@@ -612,7 +617,7 @@ queues an error notification under the same queue-size rules, and continues
 with later live values.
 
 Custom monitored-item implementations can preserve the same ordering by
-implementing `IInitialValueMonitoredItem`.
+implementing the initial-value members of `ISampledDataChangeMonitoredItem`.
 
 [Part 4, 7.22.4](https://reference.opcfoundation.org/specs/OPC-10000-4/7.22.4)
 allows past start times and server revision; it does not require
@@ -1523,7 +1528,7 @@ The bundled `InMemoryHistorianProvider` implements the interface and acquires it
 
 When at least one provider is registered, `Server.ServerCapabilities.HistoryServerCapabilities` is populated as the union of every provider's `GetCapabilitiesAsync(NodeId.Null, …)`. Clients can read this through normal `Read` requests or via `session.Historian().Session.ReadValueAsync(...)`.
 
-The rollup runs both when the capabilities node is freshly created by `DiagnosticsNodeManager` and when it was loaded from the predefined nodeset XML — so the default server picks up the registered providers' capability set on every startup, without further wiring.
+The rollup runs both when the capabilities node is freshly created by the server's capabilities service (`IServerCapabilitiesRegistry.GetDefaultHistoryCapabilitiesAsync`, hosted by `ServerNodeManager`) and when it was loaded from the predefined nodeset XML — so the default server picks up the registered providers' capability set on every startup, without further wiring.
 
 ## Auditing
 

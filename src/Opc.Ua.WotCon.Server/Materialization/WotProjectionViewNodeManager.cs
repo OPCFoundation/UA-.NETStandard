@@ -314,7 +314,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 else
                 {
-                    (object? handle, IAsyncNodeManager? _) = await Server.NodeManager
+                    (NodeHandle? handle, IAsyncNodeManager? _) = await Server.NodeManager
                         .GetManagerHandleAsync(candidate, cancellationToken)
                         .ConfigureAwait(false);
                     materialized = handle is not null;

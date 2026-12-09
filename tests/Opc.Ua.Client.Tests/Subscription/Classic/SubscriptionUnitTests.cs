@@ -184,7 +184,8 @@ namespace Opc.Ua.Client.Tests
                     MaxMessageCount = messagesToProcess.Length
                 })
             {
-                FastDataChangeCallback = (_, message, _) => messageAwaiters[message.SequenceNumber].TrySetResult(true)
+                NotificationMessageHandler = new NotificationMessageCallback(message =>
+                    messageAwaiters[message.Acknowledgement.SequenceNumber].TrySetResult(true))
             };
             subscription.Session = BuildSessionMock((subscriptionId, sequenceNumber) =>
             {
@@ -279,7 +280,7 @@ namespace Opc.Ua.Client.Tests
                 new() { PublishingEnabled = true })
             {
                 DisableMonitoredItemCache = true,
-                FastDataChangeCallback = (_, _, _) => Interlocked.Increment(ref delivered)
+                NotificationMessageHandler = new NotificationMessageCallback(_ => Interlocked.Increment(ref delivered))
             };
             using (subscription)
             {
@@ -339,14 +340,14 @@ namespace Opc.Ua.Client.Tests
                 new() { PublishingEnabled = true })
             {
                 DisableMonitoredItemCache = true,
-                FastDataChangeCallback = (_, _, _) =>
+                NotificationMessageHandler = new NotificationMessageCallback(_ =>
                 {
                     if (Interlocked.Increment(ref delivered) == 1)
                     {
                         entered.Release();
                         gate.Wait(ct);
                     }
-                }
+                })
             };
             subscription.PublishStatusChanged += (_, e) => states.Enqueue(e.Status);
             using (subscription)
@@ -437,15 +438,15 @@ namespace Opc.Ua.Client.Tests
         public async Task CachedMessageKeepsDeferredBodyAsBytesAfterDispatchAsync(CancellationToken ct)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            var delivered = new ConcurrentDictionary<uint, TaskCompletionSource<EventNotificationList>>();
-            TaskCompletionSource<EventNotificationList> Delivered(uint sequenceNumber)
+            var delivered = new ConcurrentDictionary<uint, TaskCompletionSource<SubscriptionNotificationMessage>>();
+            TaskCompletionSource<SubscriptionNotificationMessage> Delivered(uint sequenceNumber)
             {
-                return delivered.GetOrAdd(sequenceNumber, _ => new TaskCompletionSource<EventNotificationList>(
+                return delivered.GetOrAdd(sequenceNumber, _ => new TaskCompletionSource<SubscriptionNotificationMessage>(
                     TaskCreationOptions.RunContinuationsAsynchronously));
             }
             using var subscription = new Subscription(telemetry, new() { PublishingEnabled = true })
             {
-                FastEventCallback = (_, events, _) => Delivered(events.SequenceNumber).TrySetResult(events),
+                NotificationMessageHandler = new NotificationMessageCallback(events => Delivered(events.Acknowledgement.SequenceNumber).TrySetResult(events)),
                 Session = BuildSessionMock()
             };
             await subscription.CreateAsync(ct).ConfigureAwait(false);
@@ -459,8 +460,8 @@ namespace Opc.Ua.Client.Tests
                 SequenceNumber = 1,
                 NotificationData = [body]
             });
-            EventNotificationList dispatched = await Delivered(1).Task.WaitAsync(ct).ConfigureAwait(false);
-            Assert.That(dispatched.Events[0].ClientHandle, Is.EqualTo(3u));
+            SubscriptionNotificationMessage dispatched = await Delivered(1).Task.WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(dispatched.Notifications[0].Events[0].ClientHandle, Is.EqualTo(3u));
 
             // Messages are dispatched in order, so the first one is done once the second arrives.
             subscription.SaveMessageInCache([2u], new NotificationMessage
@@ -473,7 +474,6 @@ namespace Opc.Ua.Client.Tests
             NotificationMessage cached = subscription.Notifications.First();
             Assert.That(cached.SequenceNumber, Is.EqualTo(1u));
             Assert.That(cached.NotificationData[0].TryGetValue(out EventNotificationList? reread), Is.True);
-            Assert.That(reread, Is.Not.SameAs(dispatched));
             Assert.That(reread!.Events[0].ClientHandle, Is.EqualTo(3u));
 
             // What the dispatch set on the first instance is set on the new one too.
@@ -481,8 +481,9 @@ namespace Opc.Ua.Client.Tests
             Assert.That(reread.Events[0].EventFields[0].TryGetValue(out string? field), Is.True);
             Assert.That(field, Is.EqualTo("first"));
 
-            // The dispatched instance stays usable for the application that holds it.
-            Assert.That(dispatched.Events[0].EventFields[0].TryGetValue(out string? kept), Is.True);
+            // The dispatched message stays usable for the application that holds it.
+
+            Assert.That(dispatched.Notifications[0].Events[0].Fields[0].TryGetValue(out string? kept), Is.True);
             Assert.That(kept, Is.EqualTo("first"));
         }
 
@@ -519,7 +520,7 @@ namespace Opc.Ua.Client.Tests
             using var subscription = new Subscription(telemetry, new() { PublishingEnabled = true })
             {
                 MaxMessageCount = 1,
-                FastEventCallback = (_, events, _) => Delivered(events.SequenceNumber).TrySetResult(true),
+                NotificationMessageHandler = new NotificationMessageCallback(events => Delivered(events.Acknowledgement.SequenceNumber).TrySetResult(true)),
                 Session = BuildSessionMock()
             };
             await subscription.CreateAsync(ct).ConfigureAwait(false);
@@ -823,7 +824,7 @@ namespace Opc.Ua.Client.Tests
             var subscription = new Subscription(telemetry, new() { PublishingEnabled = true })
             {
                 MaxMessageCount = 1,
-                FastEventCallback = (_, events, _) => Delivered(events.SequenceNumber).TrySetResult(true),
+                NotificationMessageHandler = new NotificationMessageCallback(events => Delivered(events.Acknowledgement.SequenceNumber).TrySetResult(true)),
                 Session = BuildSessionMock()
             };
             try
@@ -1028,13 +1029,13 @@ namespace Opc.Ua.Client.Tests
         {
             using var session = SessionMock.Create();
             session.Acknowledgements = new SessionAcknowledgements(AcknowledgementMode.AfterConfirmation, null, null);
-            var delivered = new TaskCompletionSource<DataChangeNotification>(
+            var delivered = new TaskCompletionSource<bool>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             using var subscription = new Subscription(
                 NUnitTelemetryContext.Create(),
                 new() { PublishingEnabled = true })
             {
-                FastDataChangeCallback = (_, notification, _) => delivered.TrySetResult(notification),
+                NotificationMessageHandler = new NotificationMessageCallback(_ => delivered.TrySetResult(true)),
                 Session = BuildSessionMock()
             };
             // Created through the mocked services, which starts the dispatch worker, then bound to a
@@ -1045,26 +1046,30 @@ namespace Opc.Ua.Client.Tests
             Assert.That(subscription.GetAcknowledgementScope(), Is.Not.SameAs(received),
                 "The lifetime changed after the message was received.");
 
+            var notification = new DataChangeNotification { SequenceNumber = 1 };
+
             subscription.SaveMessageInCache([1u], new NotificationMessage
             {
                 SequenceNumber = 1,
-                NotificationData = [new(new DataChangeNotification { SequenceNumber = 1 })]
+                NotificationData = [new(notification)]
             }, received);
-            DataChangeNotification notification = await delivered.Task.WaitAsync(ct).ConfigureAwait(false);
+
+            await delivered.Task.WaitAsync(ct).ConfigureAwait(false);
 
             Assert.That(subscription.TryGetAcknowledgementHandle(notification, out AcknowledgementHandle handle), Is.True);
             Assert.That(handle, Is.EqualTo(new AcknowledgementHandle(received, 1)));
 
             // A message cached without a tracked acknowledgement (the default-engine
             // compatibility path) gets no handle.
-            delivered = new TaskCompletionSource<DataChangeNotification>(
+            delivered = new TaskCompletionSource<bool>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
+            var untracked = new DataChangeNotification { SequenceNumber = 2 };
             subscription.SaveMessageInCache([2u], new NotificationMessage
             {
                 SequenceNumber = 2,
-                NotificationData = [new(new DataChangeNotification { SequenceNumber = 2 })]
+                NotificationData = [new(untracked)]
             });
-            DataChangeNotification untracked = await delivered.Task.WaitAsync(ct).ConfigureAwait(false);
+            await delivered.Task.WaitAsync(ct).ConfigureAwait(false);
             Assert.That(subscription.TryGetAcknowledgementHandle(untracked, out _), Is.False);
         }
 
@@ -1211,11 +1216,11 @@ namespace Opc.Ua.Client.Tests
             {
                 Session = BuildSessionMock(),
                 SequentialPublishing = sequentialPublishing,
-                FastDataChangeCallback = (_, notification, _) =>
+                NotificationMessageHandler = new NotificationMessageCallback(notification =>
                 {
-                    received.Enqueue(notification.SequenceNumber);
-                    completions[notification.SequenceNumber].TrySetResult(true);
-                }
+                    received.Enqueue(notification.Acknowledgement.SequenceNumber);
+                    completions[notification.Acknowledgement.SequenceNumber].TrySetResult(true);
+                })
             };
             await subscription.CreateAsync(CancellationToken.None).ConfigureAwait(false);
             for (int index = 0; index < sequenceNumbers.Count; index++)
@@ -1260,14 +1265,14 @@ namespace Opc.Ua.Client.Tests
             {
                 RepublishAfterTransfer = true,
                 SequentialPublishing = sequentialPublishing,
-                FastDataChangeCallback = (_, message, _) =>
+                NotificationMessageHandler = new NotificationMessageCallback(message =>
                 {
-                    received.Add(message.SequenceNumber);
+                    received.Add(message.Acknowledgement.SequenceNumber);
                     if (received.Count == messageCount)
                     {
                         delivered.TrySetResult(true);
                     }
-                }
+                })
             };
             var available = Enumerable.Range(11, messageCount).Select(value => (uint)value).ToArrayOf();
             ISession session = BuildSessionMock(
@@ -1322,7 +1327,7 @@ namespace Opc.Ua.Client.Tests
             var received = new ConcurrentQueue<uint>();
             using var subscription = new Subscription(NUnitTelemetryContext.Create())
             {
-                FastDataChangeCallback = (_, message, _) => received.Enqueue(message.SequenceNumber)
+                NotificationMessageHandler = new NotificationMessageCallback(message => received.Enqueue(message.Acknowledgement.SequenceNumber))
             };
             subscription.Session = BuildSessionMock();
             await subscription.CreateAsync(ct).ConfigureAwait(false);
@@ -1398,8 +1403,14 @@ namespace Opc.Ua.Client.Tests
             var keepAlive = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             using var subscription = new Subscription(NUnitTelemetryContext.Create())
             {
-                RepublishAfterTransfer = false,
-                FastKeepAliveCallback = (_, _) => keepAlive.TrySetResult(true)
+                RepublishAfterTransfer = false
+            };
+            subscription.PublishStatusChanged += (_, e) =>
+            {
+                if ((e.Status & PublishStateChangedMask.KeepAlive) != 0)
+                {
+                    keepAlive.TrySetResult(true);
+                }
             };
             ISession session = BuildSessionMock(setup: mock =>
             {
@@ -1708,11 +1719,11 @@ namespace Opc.Ua.Client.Tests
             {
                 Session = session,
                 SequentialPublishing = sequentialPublishing,
-                FastDataChangeCallback = (_, notification, _) =>
+                NotificationMessageHandler = new NotificationMessageCallback(notification =>
                 {
-                    received.Enqueue(notification.SequenceNumber);
-                    Completion(notification.SequenceNumber).TrySetResult(true);
-                }
+                    received.Enqueue(notification.Acknowledgement.SequenceNumber);
+                    Completion(notification.Acknowledgement.SequenceNumber).TrySetResult(true);
+                })
             };
             await subscription.CreateAsync(ct).ConfigureAwait(false);
             NotificationMessage[] messages = BuildMessages(4);
@@ -1822,14 +1833,14 @@ namespace Opc.Ua.Client.Tests
                 new() { MaxMessageCount = -1 })
             {
                 Session = BuildSessionMock(),
-                FastDataChangeCallback = (_, notification, _) =>
+                NotificationMessageHandler = new NotificationMessageCallback(notification =>
                 {
-                    received.Enqueue(notification.SequenceNumber);
+                    received.Enqueue(notification.Acknowledgement.SequenceNumber);
                     if (received.Count == 2)
                     {
                         delivered.TrySetResult(true);
                     }
-                }
+                })
             };
             await subscription.CreateAsync(ct).ConfigureAwait(false);
 
@@ -1931,13 +1942,13 @@ namespace Opc.Ua.Client.Tests
                 new() { MaxMessageCount = maxMessageCount })
             {
                 Session = BuildSessionMock(),
-                FastDataChangeCallback = (_, _, _) =>
+                NotificationMessageHandler = new NotificationMessageCallback(_ =>
                 {
                     if (Interlocked.Increment(ref received) == messageCount)
                     {
                         allDelivered.TrySetResult(true);
                     }
-                }
+                })
             };
         }
 

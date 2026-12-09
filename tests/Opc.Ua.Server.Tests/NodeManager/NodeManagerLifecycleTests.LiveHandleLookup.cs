@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -331,7 +329,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 table.Add(proxy.Object, [9]);
             }
-            (object? handle, IAsyncNodeManager? manager) = await routing.GetManagerHandleAsync(
+            (NodeHandle? handle, IAsyncNodeManager? manager) = await routing.GetManagerHandleAsync(
                 context, new NodeId("LegacyLookup", 9), CancellationToken.None).ConfigureAwait(false);
             using (Assert.EnterMultipleScope())
             {
@@ -363,7 +361,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             "Performance",
             "CA1812:Avoid uninstantiated internal classes",
             Justification = "The test methods instantiate this private helper directly.")]
-        private sealed class OverridingMasterNodeManager : MasterNodeManager
+        private sealed class OverridingMasterNodeManager : MasterNodeManager, INodeManagerHandleLookup
         {
             /// <summary>
             /// Creates an overriding master with an explicitly owned routing table.
@@ -374,11 +372,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NodeManagerRoutingTable routingTable)
                 : base(server, configuration, routingTable)
             {
+                SetHandleLookup(this);
             }
 
             public OverridingMasterNodeManager(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, null, Array.Empty<INodeManager>())
+                : base(server, configuration)
             {
+                SetHandleLookup(this);
             }
 
             public int LookupCount { get; private set; }
@@ -393,13 +393,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public IAsyncNodeManager? LookupManager { get; set; }
 
-            public override ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+            /// <inheritdoc/>
+            ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> INodeManagerHandleLookup.GetManagerHandleAsync(
                 OperationContext? context,
                 NodeId nodeId,
-                CancellationToken cancellationToken = default)
+                CancellationToken cancellationToken)
             {
                 LookupCount++;
-                return new ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>((LookupHandle, LookupManager));
+                return new ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>((LookupHandle, LookupManager));
             }
         }
     }

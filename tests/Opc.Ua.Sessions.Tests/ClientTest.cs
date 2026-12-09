@@ -29,9 +29,6 @@ using TraceableRequestHeaderClientSession = Opc.Ua.Client.TraceableRequestHeader
 // CA2000: test code; many disposables are ownership-transferred to test fixtures or short-lived,
 // making CA2000 noisy without a real leak risk. Disabled file-level for the suite.
 #pragma warning disable CA2000
-// CS0618: legacy AttachChannel/DetachChannel paths are explicitly tested here to keep
-// back-compat behavior validated; suppression is intentional for these legacy tests.
-#pragma warning disable CS0618
 
 namespace Opc.Ua.Sessions.Tests
 {
@@ -629,7 +626,7 @@ namespace Opc.Ua.Sessions.Tests
 
             // keep channel opened but detach so no comm goes through
             ITransportChannel channel = session.TransportChannel;
-            session.DetachChannel();
+            ReleaseChannel(session);
 
             int waitTime =
                 ServerFixture.Application.ApplicationConfiguration!.TransportQuotas!.ChannelLifetime +
@@ -900,14 +897,14 @@ namespace Opc.Ua.Sessions.Tests
                 VariableIds.Server_ServerStatus).ConfigureAwait(false);
 
             await session1.CloseAsync(closeChannel: false).ConfigureAwait(false);
-            session1.DetachChannel();
+            ReleaseChannel(session1);
             session1.Dispose();
 
             await session2.ReadValueAsync<ServerStatusDataType>(
                 VariableIds.Server_ServerStatus).ConfigureAwait(false);
 
             await session2.CloseAsync(closeChannel: false).ConfigureAwait(false);
-            session2.DetachChannel();
+            ReleaseChannel(session2);
             session2.Dispose();
 
             //Recreate session using same channel
@@ -958,7 +955,7 @@ namespace Opc.Ua.Sessions.Tests
             // test case: close the channel before reconnecting
             if (closeChannel)
             {
-                session1.DetachChannel();
+                ReleaseChannel(session1);
                 channel1.Dispose();
 
                 Assert.That(session1.NullableTransportChannel, Is.Null);
@@ -1357,7 +1354,6 @@ namespace Opc.Ua.Sessions.Tests
             TestContext.Out.WriteLine("PreferredLocales : {0}", Session.PreferredLocales);
             TestContext.Out.WriteLine("Subscriptions    : {0}", Session.Subscriptions);
             TestContext.Out.WriteLine("SubscriptionCount: {0}", Session.SubscriptionCount);
-            TestContext.Out.WriteLine("DefaultSubscription: {0}", Session.DefaultSubscription);
             TestContext.Out.WriteLine("LastKeepAliveTime: {0}", Session.LastKeepAliveTime);
             TestContext.Out
                 .WriteLine("LastKeepAliveTimestamp: {0}", Session.LastKeepAliveTimestamp);
@@ -2596,6 +2592,20 @@ namespace Opc.Ua.Sessions.Tests
             {
                 Assert.Ignore("Brainpool curve is not supported on Mac OS.");
             }
+        }
+
+        /// <summary>
+        /// Releases the transport channel from the session without closing it.
+        /// </summary>
+        private static void ReleaseChannel(ISession session)
+        {
+            Client.Session inner = session switch
+            {
+                Client.Session classic => classic,
+                ManagedSession managed => managed.InnerSession,
+                _ => throw new NotSupportedException(session.GetType().Name)
+            };
+            inner.ReleaseChannelWithoutClosing();
         }
     }
 }

@@ -83,36 +83,48 @@ namespace Opc.Ua.Server.Tests.FileSystem
         }
 
         [Test]
-        public void OpenForReadThenReadReturnsFileContent()
+        public async Task OpenForReadThenReadReturnsFileContentAsync()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
 
             uint fileHandle = 0;
-            ServiceResult openResult = state.Open!.OnCall!(
-                m_context, state.Open, state.NodeId, 0x1, ref fileHandle);
+            OpenMethodStateResult openResult2 = await state.Open!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.Open, state.NodeId, 0x1).ConfigureAwait(false);
+            ServiceResult openResult = openResult2.ServiceResult;
+            fileHandle = openResult2.FileHandle;
 
             Assert.That(ServiceResult.IsGood(openResult), Is.True);
             Assert.That(fileHandle, Is.GreaterThan(0u));
 
             ByteString data = default;
-            ServiceResult readResult = state.Read!.OnCall!(
-                m_context, state.Read, state.NodeId, fileHandle, 5, ref data);
+            ReadMethodStateResult readResult2 = await state.Read!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.Read, state.NodeId, fileHandle, 5).ConfigureAwait(false);
+            ServiceResult readResult = readResult2.ServiceResult;
+            data = readResult2.Data;
 
             Assert.That(ServiceResult.IsGood(readResult), Is.True);
             Assert.That(Encoding.UTF8.GetString(data.ToArray()), Is.EqualTo("hello"));
         }
 
         [Test]
-        public void OpenReturnsDistinctOpaqueHandles()
+        public async Task OpenReturnsDistinctOpaqueHandlesAsync()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
 
             uint firstHandle = 0;
             uint secondHandle = 0;
-            ServiceResult firstResult = state.Open!.OnCall!(
-                m_context, state.Open, state.NodeId, 0x1, ref firstHandle);
-            ServiceResult secondResult = state.Open.OnCall!(
-                m_context, state.Open, state.NodeId, 0x1, ref secondHandle);
+            OpenMethodStateResult openResult = await state.Open!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.Open, state.NodeId, 0x1).ConfigureAwait(false);
+            ServiceResult firstResult = openResult.ServiceResult;
+            firstHandle = openResult.FileHandle;
+            OpenMethodStateResult openResult2 = await state.Open.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.Open, state.NodeId, 0x1).ConfigureAwait(false);
+            ServiceResult secondResult = openResult2.ServiceResult;
+            secondHandle = openResult2.FileHandle;
 
             Assert.That(ServiceResult.IsGood(firstResult), Is.True);
             Assert.That(ServiceResult.IsGood(secondResult), Is.True);
@@ -146,15 +158,17 @@ namespace Opc.Ua.Server.Tests.FileSystem
             Assert.That(count, Is.EqualTo(sameFile ? 1 : 0));
             if (sameFile)
             {
-                OpenMethodStateResult second = await alternate.Open!.OnCallAsync!(
-                    m_context, alternate.Open, alternate.NodeId, 6, CancellationToken.None).ConfigureAwait(false);
+                OpenMethodStateResult second = await alternate.Open!.OnCall!(
+                    new NodeCallbackContext(m_context),
+                    alternate.Open, alternate.NodeId, 6).ConfigureAwait(false);
                 Assert.That(second.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadNotWritable));
                 Assert.That(second.FileHandle, Is.Zero);
             }
 
             FileState closingFile = sameFile ? alternate : original;
-            Assert.That(closingFile.Close!.OnCall!(
-                m_context, closingFile.Close, closingFile.NodeId, opened).StatusCode, Is.EqualTo(StatusCodes.Good));
+            CloseMethodStateResult closed = await closingFile.Close!.OnCall!(
+                new NodeCallbackContext(m_context), closingFile.Close, closingFile.NodeId, opened).ConfigureAwait(false);
+            Assert.That(closed.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
         }
 
         [TestCase(BrowseNames.Size)]
@@ -189,124 +203,165 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 FileObjectState file = CreateFileState("open-" + ii + ".txt", "payload");
                 uint opened = await FileReadRegressionTests.OpenAsync(file, m_context).ConfigureAwait(false);
                 Assert.That(m_manager.TrackedFileCount, Is.EqualTo(1));
-                Assert.That(file.Close!.OnCall!(m_context, file.Close, file.NodeId, opened).StatusCode,
-                    Is.EqualTo(StatusCodes.Good));
+                CloseMethodStateResult closed = await file.Close!.OnCall!(
+                    new NodeCallbackContext(m_context), file.Close, file.NodeId, opened).ConfigureAwait(false);
+                Assert.That(closed.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(m_manager.TrackedFileCount, Is.Zero);
             }
         }
 
         [Test]
-        public void OpenWithoutSessionReturnsBadSessionIdInvalid()
+        public async Task OpenWithoutSessionReturnsBadSessionIdInvalidAsync()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
             ISystemContext contextWithoutSession = m_manager.SystemContext.Copy();
 
             uint fileHandle = 0;
-            ServiceResult result = state.Open!.OnCall!(
-                contextWithoutSession, state.Open, state.NodeId, 0x1, ref fileHandle);
+            OpenMethodStateResult openResult = await state.Open!.OnCall!(
+                new NodeCallbackContext(contextWithoutSession),
+                state.Open, state.NodeId, 0x1).ConfigureAwait(false);
+            ServiceResult result = openResult.ServiceResult;
+            fileHandle = openResult.FileHandle;
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadSessionIdInvalid));
             Assert.That(fileHandle, Is.Zero);
         }
 
         [Test]
-        public void CloseWithoutSessionReturnsBadSessionIdInvalid()
+        public async Task CloseWithoutSessionReturnsBadSessionIdInvalidAsync()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
             uint fileHandle = 0;
-            state.Open!.OnCall!(m_context, state.Open, state.NodeId, 0x1, ref fileHandle);
+            OpenMethodStateResult openResult = await state.Open!.OnCall!(
+                new NodeCallbackContext(m_context), state.Open, state.NodeId, 0x1).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
             ISystemContext contextWithoutSession = m_manager.SystemContext.Copy();
 
-            ServiceResult result = state.Close!.OnCall!(
-                contextWithoutSession, state.Close, state.NodeId, fileHandle);
+            CloseMethodStateResult closeResult = await state.Close!.OnCall!(
+                new NodeCallbackContext(contextWithoutSession),
+                state.Close, state.NodeId, fileHandle).ConfigureAwait(false);
+            ServiceResult result = closeResult.ServiceResult;
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadSessionIdInvalid));
         }
 
         [Test]
-        public void SetPositionWithoutSessionReturnsBadSessionIdInvalid()
+        public async Task SetPositionWithoutSessionReturnsBadSessionIdInvalidAsync()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
             uint fileHandle = 0;
-            state.Open!.OnCall!(m_context, state.Open, state.NodeId, 0x1, ref fileHandle);
+            OpenMethodStateResult openResult = await state.Open!.OnCall!(
+                new NodeCallbackContext(m_context), state.Open, state.NodeId, 0x1).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
             ISystemContext contextWithoutSession = m_manager.SystemContext.Copy();
 
-            ServiceResult result = state.SetPosition!.OnCall!(
-                contextWithoutSession, state.SetPosition, state.NodeId, fileHandle, 1u);
+            SetPositionMethodStateResult setPositionResult = await state.SetPosition!.OnCall!(
+                new NodeCallbackContext(contextWithoutSession),
+                state.SetPosition, state.NodeId, fileHandle, 1u).ConfigureAwait(false);
+            ServiceResult result = setPositionResult.ServiceResult;
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadSessionIdInvalid));
         }
 
         [Test]
-        public void GetPositionWithoutSessionReturnsBadSessionIdInvalid()
+        public async Task GetPositionWithoutSessionReturnsBadSessionIdInvalidAsync()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
             uint fileHandle = 0;
-            state.Open!.OnCall!(m_context, state.Open, state.NodeId, 0x1, ref fileHandle);
+            OpenMethodStateResult openResult = await state.Open!.OnCall!(
+                new NodeCallbackContext(m_context), state.Open, state.NodeId, 0x1).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
             ISystemContext contextWithoutSession = m_manager.SystemContext.Copy();
 
             ulong position = 0;
-            ServiceResult result = state.GetPosition!.OnCall!(
-                contextWithoutSession, state.GetPosition, state.NodeId, fileHandle, ref position);
+            GetPositionMethodStateResult getPositionResult = await state.GetPosition!.OnCall!(
+                new NodeCallbackContext(contextWithoutSession),
+                state.GetPosition, state.NodeId, fileHandle).ConfigureAwait(false);
+            ServiceResult result = getPositionResult.ServiceResult;
+            position = getPositionResult.Position;
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadSessionIdInvalid));
         }
 
         [Test]
-        public void ReadWithoutSessionReturnsBadSessionIdInvalid()
+        public async Task ReadWithoutSessionReturnsBadSessionIdInvalidAsync()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
             uint fileHandle = 0;
-            state.Open!.OnCall!(m_context, state.Open, state.NodeId, 0x1, ref fileHandle);
+            OpenMethodStateResult openResult = await state.Open!.OnCall!(
+                new NodeCallbackContext(m_context), state.Open, state.NodeId, 0x1).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
             ISystemContext contextWithoutSession = m_manager.SystemContext.Copy();
 
             ByteString data = default;
-            ServiceResult result = state.Read!.OnCall!(
-                contextWithoutSession, state.Read, state.NodeId, fileHandle, 1, ref data);
+            ReadMethodStateResult readResult = await state.Read!.OnCall!(
+                new NodeCallbackContext(contextWithoutSession),
+                state.Read, state.NodeId, fileHandle, 1).ConfigureAwait(false);
+            ServiceResult result = readResult.ServiceResult;
+            data = readResult.Data;
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadSessionIdInvalid));
         }
 
         [Test]
-        public void WriteWithoutSessionReturnsBadSessionIdInvalid()
+        public async Task WriteWithoutSessionReturnsBadSessionIdInvalidAsync()
         {
             FileObjectState state = CreateFileState("out.txt");
             uint fileHandle = 0;
-            state.Open!.OnCall!(m_context, state.Open, state.NodeId, 0x2, ref fileHandle);
+            OpenMethodStateResult openResult = await state.Open!.OnCall!(
+                new NodeCallbackContext(m_context), state.Open, state.NodeId, 0x2).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
             ISystemContext contextWithoutSession = m_manager.SystemContext.Copy();
 
             var payload = ByteString.From([1, 2, 3]);
-            ServiceResult result = state.Write!.OnCall!(
-                contextWithoutSession, state.Write, state.NodeId, fileHandle, payload);
+            WriteMethodStateResult writeResult = await state.Write!.OnCall!(
+                new NodeCallbackContext(contextWithoutSession),
+                state.Write, state.NodeId, fileHandle, payload).ConfigureAwait(false);
+            ServiceResult result = writeResult.ServiceResult;
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadSessionIdInvalid));
         }
 
         [Test]
-        public void FileHandleMethodsRejectDifferentSession()
+        public async Task FileHandleMethodsRejectDifferentSessionAsync()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
             uint fileHandle = 0;
-            ServiceResult openResult = state.Open!.OnCall!(
-                m_context, state.Open, state.NodeId, 0x1, ref fileHandle);
+            OpenMethodStateResult openResult2 = await state.Open!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.Open, state.NodeId, 0x1).ConfigureAwait(false);
+            ServiceResult openResult = openResult2.ServiceResult;
+            fileHandle = openResult2.FileHandle;
             Assert.That(ServiceResult.IsGood(openResult), Is.True);
 
             Mock<ISession> otherSession = CreateSession(new NodeId("other-file-session", 0));
             ISystemContext otherContext = m_manager.SystemContext.Copy(otherSession.Object);
 
             ByteString data = default;
-            ServiceResult readResult = state.Read!.OnCall!(
-                otherContext, state.Read, state.NodeId, fileHandle, 1, ref data);
+            ReadMethodStateResult readResult2 = await state.Read!.OnCall!(
+                new NodeCallbackContext(otherContext),
+                state.Read, state.NodeId, fileHandle, 1).ConfigureAwait(false);
+            ServiceResult readResult = readResult2.ServiceResult;
+            data = readResult2.Data;
             var payload = ByteString.From([1]);
-            ServiceResult writeResult = state.Write!.OnCall!(
-                otherContext, state.Write, state.NodeId, fileHandle, payload);
+            WriteMethodStateResult writeResult2 = await state.Write!.OnCall!(
+                new NodeCallbackContext(otherContext),
+                state.Write, state.NodeId, fileHandle, payload).ConfigureAwait(false);
+            ServiceResult writeResult = writeResult2.ServiceResult;
             ulong position = 0;
-            ServiceResult getPositionResult = state.GetPosition!.OnCall!(
-                otherContext, state.GetPosition, state.NodeId, fileHandle, ref position);
-            ServiceResult setPositionResult = state.SetPosition!.OnCall!(
-                otherContext, state.SetPosition, state.NodeId, fileHandle, 1);
-            ServiceResult closeResult = state.Close!.OnCall!(
-                otherContext, state.Close, state.NodeId, fileHandle);
+            GetPositionMethodStateResult getPositionResult2 = await state.GetPosition!.OnCall!(
+                new NodeCallbackContext(otherContext),
+                state.GetPosition, state.NodeId, fileHandle).ConfigureAwait(false);
+            ServiceResult getPositionResult = getPositionResult2.ServiceResult;
+            position = getPositionResult2.Position;
+            SetPositionMethodStateResult setPositionResult2 = await state.SetPosition!.OnCall!(
+                new NodeCallbackContext(otherContext),
+                state.SetPosition, state.NodeId, fileHandle, 1).ConfigureAwait(false);
+            ServiceResult setPositionResult = setPositionResult2.ServiceResult;
+            CloseMethodStateResult closeResult2 = await state.Close!.OnCall!(
+                new NodeCallbackContext(otherContext),
+                state.Close, state.NodeId, fileHandle).ConfigureAwait(false);
+            ServiceResult closeResult = closeResult2.ServiceResult;
 
             Assert.Multiple(() =>
             {
@@ -323,15 +378,21 @@ namespace Opc.Ua.Server.Tests.FileSystem
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
             uint fileHandle = 0;
-            ServiceResult openResult = state.Open!.OnCall!(
-                m_context, state.Open, state.NodeId, 0x1, ref fileHandle);
+            OpenMethodStateResult openResult2 = await state.Open!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.Open, state.NodeId, 0x1).ConfigureAwait(false);
+            ServiceResult openResult = openResult2.ServiceResult;
+            fileHandle = openResult2.FileHandle;
             Assert.That(ServiceResult.IsGood(openResult), Is.True);
 
             Mock<ISession> otherSession = CreateSession(new NodeId("other-file-session", 0));
             ISystemContext otherContext = m_manager.SystemContext.Copy(otherSession.Object);
             uint otherFileHandle = 0;
-            ServiceResult otherOpenResult = state.Open.OnCall!(
-                otherContext, state.Open, state.NodeId, 0x1, ref otherFileHandle);
+            OpenMethodStateResult openResult3 = await state.Open.OnCall!(
+                new NodeCallbackContext(otherContext),
+                state.Open, state.NodeId, 0x1).ConfigureAwait(false);
+            ServiceResult otherOpenResult = openResult3.ServiceResult;
+            otherFileHandle = openResult3.FileHandle;
             Assert.That(ServiceResult.IsGood(otherOpenResult), Is.True);
 
             var operationContext = new OperationContext(m_session.Object, DiagnosticsMasks.None);
@@ -341,10 +402,16 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 deleteSubscriptions: false).ConfigureAwait(false);
 
             ByteString data = default;
-            ServiceResult readResult = state.Read!.OnCall!(
-                m_context, state.Read, state.NodeId, fileHandle, 1, ref data);
-            ServiceResult otherReadResult = state.Read.OnCall!(
-                otherContext, state.Read, state.NodeId, otherFileHandle, 1, ref data);
+            ReadMethodStateResult readResult2 = await state.Read!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.Read, state.NodeId, fileHandle, 1).ConfigureAwait(false);
+            ServiceResult readResult = readResult2.ServiceResult;
+            data = readResult2.Data;
+            ReadMethodStateResult readResult3 = await state.Read.OnCall!(
+                new NodeCallbackContext(otherContext),
+                state.Read, state.NodeId, otherFileHandle, 1).ConfigureAwait(false);
+            ServiceResult otherReadResult = readResult3.ServiceResult;
+            data = readResult3.Data;
             Variant openCount = await ReadPropertyAsync(state.OpenCount!).ConfigureAwait(false);
 
             Assert.That(readResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
@@ -354,44 +421,57 @@ namespace Opc.Ua.Server.Tests.FileSystem
         }
 
         [Test]
-        public void ReadWithShortRemainderTrimsBuffer()
+        public async Task ReadWithShortRemainderTrimsBufferAsync()
         {
             FileObjectState state = CreateFileState("data.txt", "abc");
 
             uint fileHandle = 0;
-            state.Open!.OnCall!(m_context, state.Open, state.NodeId, 0x1, ref fileHandle);
+            OpenMethodStateResult openResult = await state.Open!.OnCall!(
+                new NodeCallbackContext(m_context), state.Open, state.NodeId, 0x1).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
             ByteString data = default;
-            ServiceResult readResult = state.Read!.OnCall!(
-                m_context, state.Read, state.NodeId, fileHandle, 100, ref data);
+            ReadMethodStateResult readResult2 = await state.Read!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.Read, state.NodeId, fileHandle, 100).ConfigureAwait(false);
+            ServiceResult readResult = readResult2.ServiceResult;
+            data = readResult2.Data;
 
             Assert.That(ServiceResult.IsGood(readResult), Is.True);
             Assert.That(data.Length, Is.EqualTo(3));
         }
 
         [Test]
-        public void ReadWithNegativeLengthReturnsBadInvalidArgument()
+        public async Task ReadWithNegativeLengthReturnsBadInvalidArgumentAsync()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
 
             uint fileHandle = 0;
-            state.Open!.OnCall!(m_context, state.Open, state.NodeId, 0x1, ref fileHandle);
+            OpenMethodStateResult openResult = await state.Open!.OnCall!(
+                new NodeCallbackContext(m_context), state.Open, state.NodeId, 0x1).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
             ByteString data = default;
-            ServiceResult result = state.Read!.OnCall!(
-                m_context, state.Read, state.NodeId, fileHandle, -1, ref data);
+            ReadMethodStateResult readResult = await state.Read!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.Read, state.NodeId, fileHandle, -1).ConfigureAwait(false);
+            ServiceResult result = readResult.ServiceResult;
+            data = readResult.Data;
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
-        public void ReadWithUnknownHandleReturnsBadInvalidArgument()
+        public async Task ReadWithUnknownHandleReturnsBadInvalidArgumentAsync()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
 
             ByteString data = default;
-            ServiceResult result = state.Read!.OnCall!(
-                m_context, state.Read, state.NodeId, 999u, 4, ref data);
+            ReadMethodStateResult readResult = await state.Read!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.Read, state.NodeId, 999u, 4).ConfigureAwait(false);
+            ServiceResult result = readResult.ServiceResult;
+            data = readResult.Data;
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
@@ -402,83 +482,105 @@ namespace Opc.Ua.Server.Tests.FileSystem
             FileObjectState state = CreateFileState("out.txt");
 
             uint fileHandle = 0;
-            ServiceResult openResult = state.Open!.OnCall!(
-                m_context, state.Open, state.NodeId, 0x2, ref fileHandle);
+            OpenMethodStateResult openResult2 = await state.Open!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.Open, state.NodeId, 0x2).ConfigureAwait(false);
+            ServiceResult openResult = openResult2.ServiceResult;
+            fileHandle = openResult2.FileHandle;
             Assert.That(ServiceResult.IsGood(openResult), Is.True);
 
             var payload = ByteString.From(Encoding.UTF8.GetBytes("written"));
-            ServiceResult writeResult = state.Write!.OnCall!(
-                m_context, state.Write, state.NodeId, fileHandle, payload);
+            WriteMethodStateResult writeResult2 = await state.Write!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.Write, state.NodeId, fileHandle, payload).ConfigureAwait(false);
+            ServiceResult writeResult = writeResult2.ServiceResult;
             Assert.That(ServiceResult.IsGood(writeResult), Is.True);
 
-            CloseMethodStateResult closeResult = await state.Close!.OnCallAsync!(
-                m_context, state.Close, state.NodeId, fileHandle, CancellationToken.None).ConfigureAwait(false);
+            CloseMethodStateResult closeResult = await state.Close!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.Close, state.NodeId, fileHandle).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(closeResult.ServiceResult), Is.True);
 
             Assert.That(File.ReadAllText(Path.Combine(m_root, "out.txt")), Is.EqualTo("written"));
         }
 
         [Test]
-        public void WriteWithUnknownHandleReturnsBadInvalidArgument()
+        public async Task WriteWithUnknownHandleReturnsBadInvalidArgumentAsync()
         {
             FileObjectState state = CreateFileState("out.txt");
 
             var payload = ByteString.From(new byte[] { 1, 2, 3 });
-            ServiceResult result = state.Write!.OnCall!(
-                m_context, state.Write, state.NodeId, 999u, payload);
+            WriteMethodStateResult writeResult = await state.Write!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.Write, state.NodeId, 999u, payload).ConfigureAwait(false);
+            ServiceResult result = writeResult.ServiceResult;
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
-        public void SetPositionAndGetPositionRoundTrip()
+        public async Task SetPositionAndGetPositionRoundTripAsync()
         {
             FileObjectState state = CreateFileState("data.txt", "0123456789");
 
             uint fileHandle = 0;
-            state.Open!.OnCall!(m_context, state.Open, state.NodeId, 0x1, ref fileHandle);
+            OpenMethodStateResult openResult = await state.Open!.OnCall!(
+                new NodeCallbackContext(m_context), state.Open, state.NodeId, 0x1).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
-            ServiceResult setResult = state.SetPosition!.OnCall!(
-                m_context, state.SetPosition, state.NodeId, fileHandle, 3u);
+            SetPositionMethodStateResult setPositionResult = await state.SetPosition!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.SetPosition, state.NodeId, fileHandle, 3u).ConfigureAwait(false);
+            ServiceResult setResult = setPositionResult.ServiceResult;
             Assert.That(ServiceResult.IsGood(setResult), Is.True);
 
             ulong position = 0;
-            ServiceResult getResult = state.GetPosition!.OnCall!(
-                m_context, state.GetPosition, state.NodeId, fileHandle, ref position);
+            GetPositionMethodStateResult getPositionResult = await state.GetPosition!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.GetPosition, state.NodeId, fileHandle).ConfigureAwait(false);
+            ServiceResult getResult = getPositionResult.ServiceResult;
+            position = getPositionResult.Position;
             Assert.That(ServiceResult.IsGood(getResult), Is.True);
             Assert.That(position, Is.EqualTo(3u));
         }
 
         [Test]
-        public void SetPositionWithUnknownHandleReturnsBadInvalidArgument()
+        public async Task SetPositionWithUnknownHandleReturnsBadInvalidArgumentAsync()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
 
-            ServiceResult result = state.SetPosition!.OnCall!(
-                m_context, state.SetPosition, state.NodeId, 999u, 1u);
+            SetPositionMethodStateResult setPositionResult = await state.SetPosition!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.SetPosition, state.NodeId, 999u, 1u).ConfigureAwait(false);
+            ServiceResult result = setPositionResult.ServiceResult;
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
-        public void GetPositionWithUnknownHandleReturnsBadInvalidArgument()
+        public async Task GetPositionWithUnknownHandleReturnsBadInvalidArgumentAsync()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
 
             ulong position = 0;
-            ServiceResult result = state.GetPosition!.OnCall!(
-                m_context, state.GetPosition, state.NodeId, 999u, ref position);
+            GetPositionMethodStateResult getPositionResult = await state.GetPosition!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.GetPosition, state.NodeId, 999u).ConfigureAwait(false);
+            ServiceResult result = getPositionResult.ServiceResult;
+            position = getPositionResult.Position;
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
-        public void CloseWithInvalidHandleReturnsBadInvalidArgument()
+        public async Task CloseWithInvalidHandleReturnsBadInvalidArgumentAsync()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
 
-            ServiceResult result = state.Close!.OnCall!(
-                m_context, state.Close, state.NodeId, 999u);
+            CloseMethodStateResult closeResult = await state.Close!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.Close, state.NodeId, 999u).ConfigureAwait(false);
+            ServiceResult result = closeResult.ServiceResult;
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
@@ -542,14 +644,17 @@ namespace Opc.Ua.Server.Tests.FileSystem
         }
 
         [Test]
-        public void OpenWithUnavailableManagerReturnsBadInvalidState()
+        public async Task OpenWithUnavailableManagerReturnsBadInvalidStateAsync()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
             var orphanContext = new SystemContext(m_telemetry) { SystemHandle = null };
 
             uint fileHandle = 0;
-            ServiceResult result = state.Open!.OnCall!(
-                orphanContext, state.Open, state.NodeId, 0x1, ref fileHandle);
+            OpenMethodStateResult openResult = await state.Open!.OnCall!(
+                new NodeCallbackContext(orphanContext),
+                state.Open, state.NodeId, 0x1).ConfigureAwait(false);
+            ServiceResult result = openResult.ServiceResult;
+            fileHandle = openResult.FileHandle;
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
         }

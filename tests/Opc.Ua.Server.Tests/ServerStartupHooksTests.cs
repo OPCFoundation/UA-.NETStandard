@@ -51,32 +51,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A subclass that still overrides the obsolete synchronous
-        /// <c>CreateMasterNodeManager</c> keeps its override; its call to the base reaches
-        /// the asynchronous hook.
-        /// </summary>
-        [Test]
-        public async Task StartupCallsLegacySyncNodeManagerOverrideAsync()
-        {
-            var fixture = new ServerFixture<SyncHookServer>(telemetry => new SyncHookServer(telemetry))
-            {
-                SecurityNone = true
-            };
-            await fixture.LoadConfigurationAsync().ConfigureAwait(false);
-            await fixture.StartAsync().ConfigureAwait(false);
-            try
-            {
-                Assert.That(fixture.Server.SyncCalls, Is.EqualTo(1));
-                Assert.That(fixture.Server.AsyncCalls, Is.EqualTo(1));
-                Assert.That(fixture.Server.CurrentInstance.CurrentState, Is.EqualTo(ServerState.Running));
-            }
-            finally
-            {
-                await fixture.StopAsync().ConfigureAwait(false);
-            }
-        }
-
-        /// <summary>
         /// Cancelling the startup while the node-manager hook runs ends the startup with
         /// an <see cref="OperationCanceledException"/>.
         /// </summary>
@@ -271,30 +245,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// The obsolete <c>ShutDownDelay</c> returns at once when no session is connected.
-        /// </summary>
-        [Test]
-        public async Task ObsoleteShutDownDelayReturnsWithoutSessionsAsync()
-        {
-            var fixture = new ServerFixture<StateProbeServer>(telemetry => new StateProbeServer(telemetry))
-            {
-                SecurityNone = true
-            };
-            await fixture.LoadConfigurationAsync().ConfigureAwait(false);
-            await fixture.StartAsync().ConfigureAwait(false);
-            try
-            {
-                Task delay = Task.Run(fixture.Server.CallShutDownDelay);
-                Assert.That(await WhenCompletedAsync(delay).ConfigureAwait(false), Is.True);
-                Assert.That(fixture.Server.CurrentInstance.CurrentState, Is.EqualTo(ServerState.Running));
-            }
-            finally
-            {
-                await fixture.StopAsync().ConfigureAwait(false);
-            }
-        }
-
-        /// <summary>
         /// The default configuration reload loads the changed file and applies it; a file
         /// that cannot be loaded is logged, and a cancelled reload throws.
         /// </summary>
@@ -376,32 +326,6 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
-#pragma warning disable CS0618, CS0672 // the legacy synchronous hook is obsolete
-        private sealed class SyncHookServer(ITelemetryContext telemetry) : StandardServer(telemetry)
-        {
-            public int SyncCalls { get; private set; }
-
-            public int AsyncCalls { get; private set; }
-
-            protected override IMasterNodeManager CreateMasterNodeManager(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                SyncCalls++;
-                return base.CreateMasterNodeManager(server, configuration);
-            }
-
-            protected override ValueTask<IMasterNodeManager> CreateMasterNodeManagerAsync(
-                IServerInternal server,
-                ApplicationConfiguration configuration,
-                CancellationToken cancellationToken = default)
-            {
-                AsyncCalls++;
-                return base.CreateMasterNodeManagerAsync(server, configuration, cancellationToken);
-            }
-        }
-#pragma warning restore CS0618, CS0672
-
         private sealed class BlockingHookServer(ITelemetryContext telemetry) : StandardServer(telemetry)
         {
             private readonly TaskCompletionSource<bool> m_entered =
@@ -458,13 +382,6 @@ namespace Opc.Ua.Server.Tests
             public ValueTask CallSetServerErrorAsync(ServiceResult error)
             {
                 return SetServerErrorAsync(error);
-            }
-
-            public void CallShutDownDelay()
-            {
-#pragma warning disable CS0618 // the blocking shutdown delay is obsolete
-                ShutDownDelay();
-#pragma warning restore CS0618
             }
 
             public Task CallDefaultReloadAsync(
@@ -548,9 +465,7 @@ namespace Opc.Ua.Server.Tests
 
             public void RaiseConfigurationChanged(ConfigurationWatcherEventArgs args)
             {
-#pragma warning disable CS0618 // the event handler hook is obsolete
-                OnConfigurationChangedAsync(this, args);
-#pragma warning restore CS0618
+                QueueConfigurationReload(args);
             }
 
             protected override async Task OnConfigurationChangedAsync(

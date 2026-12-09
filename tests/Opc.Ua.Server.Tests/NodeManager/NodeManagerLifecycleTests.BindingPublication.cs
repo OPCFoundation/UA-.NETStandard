@@ -130,7 +130,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(intermediate.AllEventsUnsubscribeCount, Is.EqualTo(1));
                     Assert.That(intermediate.DisposeCount, Is.EqualTo(1));
                     Assert.That(intermediateRegistration.Identity.Gate.ActiveCount, Is.Zero);
-                    Assert.That(((MasterNodeManager)server.NodeManager).RetiringEventGenerations,
+                    Assert.That(((MasterNodeManager)server.NodeManager).EventSources.RetiringEventGenerations,
                         Has.None.SameAs(intermediateRegistration.Identity));
                 }
                 IEventMonitoredItem item = server.EventManager.GetMonitoredItems()
@@ -270,7 +270,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Assert.That(record.State, Is.EqualTo(GenerationEventBindingState.Removed),
                             "A sealed generation may retain only its released tombstone, not an active binding.");
                     }
-                    Assert.That(master.RetiringEventGenerations, Has.None.SameAs(registration.Identity));
+                    Assert.That(master.EventSources.RetiringEventGenerations, Has.None.SameAs(registration.Identity));
                     Assert.That(target.Identity.EventBindings.ContainsKey(item), Is.EqualTo(!deleteDuringCallback));
                     if (!deleteDuringCallback)
                     {
@@ -651,8 +651,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Assert.That(prepared.IsCommitted, Is.True);
                         Assert.That(GetBranchRegistration(lifecycle, registration.Id).NodeManager,
                             Is.SameAs(candidate));
-                        Assert.That(original.SessionActivatedCount, Is.EqualTo(2),
-                            "The old generation observes the setup session and the one racing activation once each.");
+                        Assert.That(original.SessionActivatedCount, Is.EqualTo(1),
+                            "The old generation observes only the racing activation; the idle setup session " +
+                            "is not replayed.");
                         Assert.That(
                             original.ActivatedSessionIds.ToList().Count(id => id == newSessionId), Is.EqualTo(1));
                         Assert.That(
@@ -660,7 +661,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             "The activation admitted before the view swap must be reconciled exactly once " +
                             "to the new generation.");
                         Assert.That(
-                            candidate.ActivatedSessionIds.ToList().Count(id => id == existingSessionId), Is.EqualTo(1));
+                            candidate.ActivatedSessionIds.ToList().Count(id => id == existingSessionId), Is.Zero,
+                            "The idle setup session is not replayed into the new generation.");
                         Assert.That(publishedValue.StatusCode, Is.EqualTo(StatusCodes.Good));
                         Assert.That(publishedValue.WrappedValue.GetInt32(), Is.EqualTo(kGeneration2Value),
                             "The existing server session must observe the replacement generation's route.");
@@ -704,6 +706,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             try
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                var services = new ServerTestServices(m_server, m_secureChannelContext);
+                (uint subscriptionId, uint existingItemId) =
+                    await CreateSubscriptionAndEventMonitoredItemAsync(services, ObjectIds.Server)
+                        .ConfigureAwait(false);
                 TrackingLifecycleNodeManager? original = null;
                 LifecycleResult publicationResult6 = await CommitChangeAsync(
                     m_server.NodeManagerLifecycle, LifecycleChange.Add(
@@ -729,18 +735,22 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     TaskCreationOptions.RunContinuationsAsynchronously);
                 var concurrentActivationEntered = new TaskCompletionSource<bool>(
                     TaskCreationOptions.RunContinuationsAsynchronously);
-                int activationCallbacks = 0;
-                candidate.SessionActivatedCallback = async token =>
+                // Idle sessions are not replayed into the published generation, so the post-publication binding of
+                // the existing all-events item holds reconciliation open.
+                int eventCallbacks = 0;
+                candidate.AllEventsCallback = async (item, unsubscribe, token) =>
                 {
-                    if (Interlocked.Increment(ref activationCallbacks) == 1)
+                    if (!unsubscribe && item.Id == existingItemId &&
+                        Interlocked.Increment(ref eventCallbacks) == 1)
                     {
                         reconciliationEntered.TrySetResult(true);
                         await releaseReconciliation.Task.WaitAsync(token).ConfigureAwait(false);
                     }
-                    else
-                    {
-                        concurrentActivationEntered.TrySetResult(true);
-                    }
+                };
+                candidate.SessionActivatedCallback = _ =>
+                {
+                    concurrentActivationEntered.TrySetResult(true);
+                    return default;
                 };
 
                 Task<LifecycleResult>? commit = null;
@@ -755,8 +765,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     candidateViewWasPublishedAtReconciliation = ReferenceEquals(
                         GetBranchRegistration(lifecycle, registration.Id).NodeManager, candidate);
 
-                    // The first callback holds reconciliation inside its current session
-                    // enumeration while a new session is activated against the published view.
+                    // The event binding holds post-publication reconciliation while a new
+                    // session is activated against the published view.
                     lateSession = m_server.CreateAndActivateSessionAsync(
                         "ActivationDuringPostPublishReconciliation",
                         clientApplicationUri: kClientApplicationUri);
@@ -810,7 +820,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                                         "this session binding.");
                                     Assert.That(
                                         candidate.ActivatedSessionIds.ToList().Count(id => id == existingSessionId),
-                                        Is.EqualTo(1));
+                                        Is.Zero, "The idle existing session is not replayed into the new generation.");
                                     Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.Good));
                                     Assert.That(value.WrappedValue.GetInt32(), Is.EqualTo(kGeneration2Value));
                                 }
@@ -825,6 +835,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     finally
                     {
                         candidate.SessionActivatedCallback = _ => default;
+                        candidate.AllEventsCallback = (_, _, _) => default;
+                        await DeleteSubscriptionAsync(services, subscriptionId).ConfigureAwait(false);
                     }
                 }
             }
@@ -885,10 +897,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         await releaseUnrelatedCallback.Task.WaitAsync(token).ConfigureAwait(false);
                     }
                 };
-                candidate.SessionActivatedCallback = async token =>
+                // Idle sessions are not replayed into the published generation; the post-swap binding of the
+                // existing all-events item is the candidate work observed here.
+                candidate.AllEventsCallback = async (item, unsubscribe, token) =>
                 {
-                    candidateCallbackEntered.TrySetResult(true);
-                    await releaseCandidateCallback.Task.WaitAsync(token).ConfigureAwait(false);
+                    if (!unsubscribe && item.Id == existingItemId)
+                    {
+                        candidateCallbackEntered.TrySetResult(true);
+                        await releaseCandidateCallback.Task.WaitAsync(token).ConfigureAwait(false);
+                    }
                 };
 
                 Task<uint>? heldAdmission = null;
@@ -954,7 +971,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     finally
                     {
                         original.AllEventsCallback = (_, _, _) => default;
-                        candidate.SessionActivatedCallback = _ => default;
+                        candidate.AllEventsCallback = (_, _, _) => default;
                         await DeleteSubscriptionAsync(services, subscriptionId).ConfigureAwait(false);
                     }
                 }
@@ -1160,10 +1177,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 uint subscriptionId,
                 double publishingInterval,
                 TimestampsToReturn timestampsToReturn,
-                ArrayOf<MonitoredItemCreateRequest> itemsToCreate,
-                IList<ServiceResult> errors,
-                IList<MonitoringFilterResult> filterErrors,
-                IList<IMonitoredItem> monitoredItems,
+                ReadOnlyMemory<MonitoredItemCreateOperation> operations,
                 bool createDurable,
                 MonitoredItemIdFactory monitoredItemIdFactory,
                 CancellationToken cancellationToken = default)
@@ -1173,9 +1187,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     await beforeCreate(cancellationToken).ConfigureAwait(false);
                 }
                 await base.CreateMonitoredItemsAsync(
-                    context, subscriptionId, publishingInterval, timestampsToReturn, itemsToCreate,
-                    errors, filterErrors, monitoredItems, createDurable, monitoredItemIdFactory,
-                    cancellationToken).ConfigureAwait(false);
+                    context, subscriptionId, publishingInterval, timestampsToReturn, operations,
+                    createDurable, monitoredItemIdFactory, cancellationToken).ConfigureAwait(false);
             }
 
             /// <inheritdoc/>

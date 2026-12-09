@@ -91,10 +91,10 @@ namespace Opc.Ua.Server.Tests
                 ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
                 for (int repeat = 0; repeat < 2; repeat++)
                 {
-                    OpenWithMasksMethodStateResult result = await node.OpenWithMasks!.OnCallAsync!(
-                        context, node.OpenWithMasks, node.NodeId,
-                        (uint)(TrustListMasks.TrustedCertificates | TrustListMasks.IssuerCertificates),
-                        CancellationToken.None).ConfigureAwait(false);
+                    OpenWithMasksMethodStateResult result = await node.OpenWithMasks!.OnCall!(
+                        new NodeCallbackContext(context),
+                        node.OpenWithMasks, node.NodeId,
+                        (uint)(TrustListMasks.TrustedCertificates | TrustListMasks.IssuerCertificates)).ConfigureAwait(false);
                     Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
                 }
                 trusted.Verify(store => store.Dispose(), Times.Never);
@@ -129,8 +129,9 @@ namespace Opc.Ua.Server.Tests
                 await decision.Task.ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
             });
-            Task<OpenWithMasksMethodStateResult> pending = node.OpenWithMasks!.OnCallAsync!(
-                context, node.OpenWithMasks, node.NodeId, 0, CancellationToken.None).AsTask();
+            Task<OpenWithMasksMethodStateResult> pending = node.OpenWithMasks!.OnCall!(
+                new NodeCallbackContext(context),
+                node.OpenWithMasks, node.NodeId, 0).AsTask();
 
             Assert.That(pending.IsCompleted, Is.False);
             Assert.That(Directory.Exists(m_basePath), Is.False);
@@ -142,11 +143,12 @@ namespace Opc.Ua.Server.Tests
             Assert.That(actual, Is.SameAs(failure));
             Assert.That(node.OpenCount!.Value, Is.Zero);
             Assert.That(Directory.Exists(m_basePath), Is.False);
-            Assert.That(node.Open!.OnCall, Is.Null);
-            Assert.That(node.OpenWithMasks.OnCall, Is.Null);
-            Assert.That(node.Read!.OnCall, Is.Null);
-            Assert.That(node.Close!.OnCall, Is.Null);
-            Assert.That(node.Write!.OnCallAsync, Is.Not.Null);
+            // 2.1 binds one async OnCall per method; there is no synchronous fallback slot.
+            Assert.That(node.Open!.OnCall, Is.Not.Null);
+            Assert.That(node.OpenWithMasks.OnCall, Is.Not.Null);
+            Assert.That(node.Read!.OnCall, Is.Not.Null);
+            Assert.That(node.Close!.OnCall, Is.Not.Null);
+            Assert.That(node.Write!.OnCall, Is.Not.Null);
         }
 
         /// <summary>
@@ -186,39 +188,44 @@ namespace Opc.Ua.Server.Tests
             Assert.That(calls, Is.EqualTo(1));
             Assert.That(node.OpenCount.Value, Is.Zero);
             Assert.That(Directory.Exists(m_basePath), Is.False);
-            Assert.That(node.Open!.OnCall, Is.Null);
-            Assert.That(node.Write!.OnCall, Is.Null);
-            Assert.That(node.CloseAndUpdate!.OnCall, Is.Null);
-            Assert.That(node.AddCertificate!.OnCall, Is.Null);
-            Assert.That(node.RemoveCertificate!.OnCall, Is.Null);
+            // 2.1 binds one async OnCall per method; there is no synchronous fallback slot.
+            Assert.That(node.Open!.OnCall, Is.Not.Null);
+            Assert.That(node.Write!.OnCall, Is.Not.Null);
+            Assert.That(node.CloseAndUpdate!.OnCall, Is.Not.Null);
+            Assert.That(node.AddCertificate!.OnCall, Is.Not.Null);
+            Assert.That(node.RemoveCertificate!.OnCall, Is.Not.Null);
 
             async Task InvokeAsync()
             {
                 switch (operation)
                 {
                     case "open":
-                        await node.Open!.OnCallAsync!(context, node.Open, node.NodeId,
-                            (byte)(OpenFileMode.Write | OpenFileMode.EraseExisting), CancellationToken.None)
+                        await node.Open!.OnCall!(new NodeCallbackContext(context), node.Open, node.NodeId,
+                            (byte)(OpenFileMode.Write | OpenFileMode.EraseExisting))
                             .ConfigureAwait(false);
                         break;
                     case "write":
-                        await node.Write!.OnCallAsync!(
-                            context, node.Write, node.NodeId, 42, ByteString.Empty, CancellationToken.None)
+                        await node.Write!.OnCall!(
+                            new NodeCallbackContext(context),
+                            node.Write, node.NodeId, 42, ByteString.Empty)
                             .ConfigureAwait(false);
                         break;
                     case "update":
-                        await node.CloseAndUpdate!.OnCallAsync!(
-                            context, node.CloseAndUpdate, node.NodeId, 42, CancellationToken.None)
+                        await node.CloseAndUpdate!.OnCall!(
+                            new NodeCallbackContext(context),
+                            node.CloseAndUpdate, node.NodeId, 42)
                             .ConfigureAwait(false);
                         break;
                     case "add":
-                        await node.AddCertificate!.OnCallAsync!(
-                            context, node.AddCertificate, node.NodeId, ByteString.Empty, true, CancellationToken.None)
+                        await node.AddCertificate!.OnCall!(
+                            new NodeCallbackContext(context),
+                            node.AddCertificate, node.NodeId, ByteString.Empty, true)
                             .ConfigureAwait(false);
                         break;
                     default:
-                        await node.RemoveCertificate!.OnCallAsync!(
-                            context, node.RemoveCertificate, node.NodeId, "missing", true, CancellationToken.None)
+                        await node.RemoveCertificate!.OnCall!(
+                            new NodeCallbackContext(context),
+                            node.RemoveCertificate, node.NodeId, "missing", true)
                             .ConfigureAwait(false);
                         break;
                 }
@@ -246,8 +253,8 @@ namespace Opc.Ua.Server.Tests
                 }
                 return default;
             });
-            OpenMethodStateResult opened = await node.Open!.OnCallAsync!(context, node.Open, node.NodeId,
-                (byte)(OpenFileMode.Write | OpenFileMode.EraseExisting), CancellationToken.None).ConfigureAwait(false);
+            OpenMethodStateResult opened = await node.Open!.OnCall!(new NodeCallbackContext(context), node.Open, node.NodeId,
+                (byte)(OpenFileMode.Write | OpenFileMode.EraseExisting)).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(opened.ServiceResult), Is.True);
             allowed = false;
 
@@ -255,14 +262,16 @@ namespace Opc.Ua.Server.Tests
             {
                 if (operation == "write")
                 {
-                    await node.Write!.OnCallAsync!(
-                        context, node.Write, node.NodeId, opened.FileHandle,
-                        ByteString.From(new byte[] { 1, 2, 3 }), CancellationToken.None).ConfigureAwait(false);
+                    await node.Write!.OnCall!(
+                        new NodeCallbackContext(context),
+                        node.Write, node.NodeId, opened.FileHandle,
+                        ByteString.From(new byte[] { 1, 2, 3 })).ConfigureAwait(false);
                 }
                 else
                 {
-                    await node.CloseAndUpdate!.OnCallAsync!(
-                        context, node.CloseAndUpdate, node.NodeId, opened.FileHandle, CancellationToken.None)
+                    await node.CloseAndUpdate!.OnCall!(
+                        new NodeCallbackContext(context),
+                        node.CloseAndUpdate, node.NodeId, opened.FileHandle)
                         .ConfigureAwait(false);
                 }
             });
@@ -275,12 +284,14 @@ namespace Opc.Ua.Server.Tests
             {
                 SpecifiedLists = (uint)TrustListMasks.None
             });
-            WriteMethodStateResult written = await node.Write!.OnCallAsync!(
-                context, node.Write, node.NodeId, opened.FileHandle, payload, CancellationToken.None)
+            WriteMethodStateResult written = await node.Write!.OnCall!(
+                new NodeCallbackContext(context),
+                node.Write, node.NodeId, opened.FileHandle, payload)
                 .ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(written.ServiceResult), Is.True);
-            CloseAndUpdateMethodStateResult updated = await node.CloseAndUpdate!.OnCallAsync!(
-                context, node.CloseAndUpdate, node.NodeId, opened.FileHandle, CancellationToken.None)
+            CloseAndUpdateMethodStateResult updated = await node.CloseAndUpdate!.OnCall!(
+                new NodeCallbackContext(context),
+                node.CloseAndUpdate, node.NodeId, opened.FileHandle)
                 .ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(updated.ServiceResult), Is.True);
             Assert.That(node.OpenCount.Value, Is.Zero);
@@ -307,8 +318,9 @@ namespace Opc.Ua.Server.Tests
                 }
                 return default;
             });
-            OpenWithMasksMethodStateResult opened = await node.OpenWithMasks!.OnCallAsync!(
-                context, node.OpenWithMasks, node.NodeId, 0, CancellationToken.None).ConfigureAwait(false);
+            OpenWithMasksMethodStateResult opened = await node.OpenWithMasks!.OnCall!(
+                new NodeCallbackContext(context),
+                node.OpenWithMasks, node.NodeId, 0).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(opened.ServiceResult), Is.True);
             allowed = false;
 
@@ -316,14 +328,16 @@ namespace Opc.Ua.Server.Tests
             {
                 if (operation == "read")
                 {
-                    await node.Read!.OnCallAsync!(
-                        context, node.Read, node.NodeId, opened.FileHandle, 1, CancellationToken.None)
+                    await node.Read!.OnCall!(
+                        new NodeCallbackContext(context),
+                        node.Read, node.NodeId, opened.FileHandle, 1)
                         .ConfigureAwait(false);
                 }
                 else
                 {
-                    await node.Close!.OnCallAsync!(
-                        context, node.Close, node.NodeId, opened.FileHandle, CancellationToken.None)
+                    await node.Close!.OnCall!(
+                        new NodeCallbackContext(context),
+                        node.Close, node.NodeId, opened.FileHandle)
                         .ConfigureAwait(false);
                 }
             });
@@ -332,12 +346,14 @@ namespace Opc.Ua.Server.Tests
             Assert.That(node.OpenCount!.Value, Is.EqualTo(1));
             Assert.That(calls, Is.EqualTo(2));
             allowed = true;
-            ReadMethodStateResult read = await node.Read!.OnCallAsync!(
-                context, node.Read, node.NodeId, opened.FileHandle, 1, CancellationToken.None).ConfigureAwait(false);
+            ReadMethodStateResult read = await node.Read!.OnCall!(
+                new NodeCallbackContext(context),
+                node.Read, node.NodeId, opened.FileHandle, 1).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(read.ServiceResult), Is.True);
             Assert.That(read.Data.Length, Is.EqualTo(1));
-            CloseMethodStateResult closed = await node.Close!.OnCallAsync!(
-                context, node.Close, node.NodeId, opened.FileHandle, CancellationToken.None).ConfigureAwait(false);
+            CloseMethodStateResult closed = await node.Close!.OnCall!(
+                new NodeCallbackContext(context),
+                node.Close, node.NodeId, opened.FileHandle).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(closed.ServiceResult), Is.True);
             Assert.That(node.OpenCount.Value, Is.Zero);
         }
@@ -358,14 +374,14 @@ namespace Opc.Ua.Server.Tests
                 return default;
             });
             ServiceResultException? denied = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                await node.Open!.OnCallAsync!(context, node.Open, node.NodeId,
-                    (byte)(OpenFileMode.Write | OpenFileMode.EraseExisting), CancellationToken.None)
+                await node.Open!.OnCall!(new NodeCallbackContext(context), node.Open, node.NodeId,
+                    (byte)(OpenFileMode.Write | OpenFileMode.EraseExisting))
                     .ConfigureAwait(false));
             Assert.That(denied!.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             using var cancellation = new CancellationTokenSource();
             cancellation.Cancel();
             await Assert.ThatAsync(async () =>
-                await node.OpenWithMasks!.OnCallAsync!(context, node.OpenWithMasks, node.NodeId, 0, cancellation.Token)
+                await node.OpenWithMasks!.OnCall!(new NodeCallbackContext(context, cancellation.Token), node.OpenWithMasks, node.NodeId, 0)
                     .ConfigureAwait(false), Throws.InstanceOf<OperationCanceledException>());
             Assert.That(calls, Is.Zero);
             Assert.That(node.OpenCount!.Value, Is.Zero);
@@ -395,8 +411,8 @@ namespace Opc.Ua.Server.Tests
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             IOException actual = await Assert.ThrowsAsync<IOException>(async () =>
-                await node.OpenWithMasks!.OnCallAsync!(context, node.OpenWithMasks, node.NodeId,
-                    (uint)mask, CancellationToken.None).ConfigureAwait(false));
+                await node.OpenWithMasks!.OnCall!(new NodeCallbackContext(context), node.OpenWithMasks, node.NodeId,
+                    (uint)mask).ConfigureAwait(false));
 
             Assert.That(actual, Is.SameAs(failure));
             resolver.Verify(instance => instance.OpenCertificateStore(
@@ -411,19 +427,20 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void OpenReadReturnsGoodAndSetsOpenCount()
+        public async Task OpenReadReturnsGoodAndSetsOpenCountAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            ServiceResult result = node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (byte)OpenFileMode.Read,
-                ref fileHandle);
+                (byte)OpenFileMode.Read).ConfigureAwait(false);
+            ServiceResult result = openResult.ServiceResult;
+            fileHandle = openResult.FileHandle;
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(fileHandle, Is.Not.Zero);
@@ -437,12 +454,11 @@ namespace Opc.Ua.Server.Tests
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
-            OpenMethodStateResult result = await node.Open!.OnCallAsync!(
-                context,
+            OpenMethodStateResult result = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (byte)OpenFileMode.Read,
-                CancellationToken.None).ConfigureAwait(false);
+                (byte)OpenFileMode.Read).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
             Assert.That(result.FileHandle, Is.Not.Zero);
@@ -450,27 +466,25 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void OpenReadWithoutReadAccessThrowsBadUserAccessDenied()
+        public async Task OpenReadWithoutReadAccessThrowsBadUserAccessDeniedAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node, allowRead: false);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
-            uint fileHandle = 0;
-            Assert.That(
+            await Assert.ThatAsync(
                 () => node.Open!.OnCall!(
-                    context,
+                    new NodeCallbackContext(context),
                     node.Open,
                     node.NodeId,
-                    (byte)OpenFileMode.Read,
-                    ref fileHandle),
+                    (byte)OpenFileMode.Read).AsTask(),
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode))
-                    .EqualTo(StatusCodes.BadUserAccessDenied));
+                    .EqualTo(StatusCodes.BadUserAccessDenied)).ConfigureAwait(false);
         }
 
         [Test]
-        public void OpenWriteWithoutEraseFlagReturnsBadNotSupported()
+        public async Task OpenWriteWithoutEraseFlagReturnsBadNotSupportedAsync()
         {
             TrustListState node = CreateNode();
             // Neither read nor write access is granted: this mode is rejected
@@ -479,12 +493,13 @@ namespace Opc.Ua.Server.Tests
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            ServiceResult result = node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (byte)OpenFileMode.Write,
-                ref fileHandle);
+                (byte)OpenFileMode.Write).ConfigureAwait(false);
+            ServiceResult result = openResult.ServiceResult;
+            fileHandle = openResult.FileHandle;
 
             // OPC 10000-12 §7.8.2.2: modes other than Read and
             // Write|EraseExisting return Bad_NotSupported.
@@ -493,19 +508,20 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void OpenWriteEraseExistingReturnsGoodAndPreparesEmptyStream()
+        public async Task OpenWriteEraseExistingReturnsGoodAndPreparesEmptyStreamAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            ServiceResult result = node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref fileHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            ServiceResult result = openResult.ServiceResult;
+            fileHandle = openResult.FileHandle;
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(fileHandle, Is.Not.Zero);
@@ -513,27 +529,25 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void OpenWriteWithoutWriteAccessThrowsBadUserAccessDenied()
+        public async Task OpenWriteWithoutWriteAccessThrowsBadUserAccessDeniedAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node, allowWrite: false);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
-            uint fileHandle = 0;
-            Assert.That(
+            await Assert.ThatAsync(
                 () => node.Open!.OnCall!(
-                    context,
+                    new NodeCallbackContext(context),
                     node.Open,
                     node.NodeId,
-                    (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                    ref fileHandle),
+                    (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).AsTask(),
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode))
-                    .EqualTo(StatusCodes.BadUserAccessDenied));
+                    .EqualTo(StatusCodes.BadUserAccessDenied)).ConfigureAwait(false);
         }
 
         [Test]
-        public void OpenForReadSeveralTimesKeepsEveryReadHandle()
+        public async Task OpenForReadSeveralTimesKeepsEveryReadHandleAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
@@ -541,22 +555,26 @@ namespace Opc.Ua.Server.Tests
             ISystemContext contextB = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint handleA = 0;
-            node.Open!.OnCall!(contextA, node.Open, node.NodeId, (byte)OpenFileMode.Read, ref handleA);
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(contextA), node.Open, node.NodeId, (byte)OpenFileMode.Read).ConfigureAwait(false);
+            handleA = openResult.FileHandle;
 
             uint handleB = 0;
-            ServiceResult secondOpenResult = node.Open.OnCall(
-                contextB,
+            OpenMethodStateResult openResult2 = await node.Open.OnCall(
+                new NodeCallbackContext(contextB),
                 node.Open,
                 node.NodeId,
-                (byte)OpenFileMode.Read,
-                ref handleB);
+                (byte)OpenFileMode.Read).ConfigureAwait(false);
+            ServiceResult secondOpenResult = openResult2.ServiceResult;
+            handleB = openResult2.FileHandle;
             uint handleA2 = 0;
-            ServiceResult sameSessionOpenResult = node.Open.OnCall(
-                contextA,
+            OpenMethodStateResult openResult3 = await node.Open.OnCall(
+                new NodeCallbackContext(contextA),
                 node.Open,
                 node.NodeId,
-                (byte)OpenFileMode.Read,
-                ref handleA2);
+                (byte)OpenFileMode.Read).ConfigureAwait(false);
+            ServiceResult sameSessionOpenResult = openResult3.ServiceResult;
+            handleA2 = openResult3.FileHandle;
 
             // OPC 10000-20 §4.2.2: Clients can open the same file several
             // times for read; no read handle is evicted by another one.
@@ -566,11 +584,17 @@ namespace Opc.Ua.Server.Tests
             Assert.That(node.OpenCount!.Value, Is.EqualTo((ushort)3));
 
             ByteString dataA = default;
-            ServiceResult readA = node.Read!.OnCall!(
-                contextA, node.Read, node.NodeId, handleA, 1024 * 1024, ref dataA);
+            ReadMethodStateResult readResult = await node.Read!.OnCall!(
+                new NodeCallbackContext(contextA),
+                node.Read, node.NodeId, handleA, 1024 * 1024).ConfigureAwait(false);
+            ServiceResult readA = readResult.ServiceResult;
+            dataA = readResult.Data;
             ByteString dataB = default;
-            ServiceResult readB = node.Read.OnCall(
-                contextB, node.Read, node.NodeId, handleB, 1024 * 1024, ref dataB);
+            ReadMethodStateResult readResult2 = await node.Read.OnCall(
+                new NodeCallbackContext(contextB),
+                node.Read, node.NodeId, handleB, 1024 * 1024).ConfigureAwait(false);
+            ServiceResult readB = readResult2.ServiceResult;
+            dataB = readResult2.Data;
             Assert.That(ServiceResult.IsGood(readA), Is.True, readA.ToString());
             Assert.That(ServiceResult.IsGood(readB), Is.True, readB.ToString());
             Assert.That(dataA.Length, Is.GreaterThan(0));
@@ -578,61 +602,74 @@ namespace Opc.Ua.Server.Tests
 
             // A handle is only usable by the Session that opened it.
             ByteString data = default;
-            ServiceResult readWithOtherSessionsHandle = node.Read.OnCall(
-                contextB, node.Read, node.NodeId, handleA, 1024, ref data);
+            ReadMethodStateResult readResult3 = await node.Read.OnCall(
+                new NodeCallbackContext(contextB),
+                node.Read, node.NodeId, handleA, 1024).ConfigureAwait(false);
+            ServiceResult readWithOtherSessionsHandle = readResult3.ServiceResult;
+            data = readResult3.Data;
             Assert.That(
                 readWithOtherSessionsHandle.StatusCode,
                 Is.EqualTo(StatusCodes.BadUserAccessDenied));
 
-            ServiceResult close = node.Close!.OnCall!(contextA, node.Close, node.NodeId, handleA);
+            CloseMethodStateResult closeResult = await node.Close!.OnCall!(
+                new NodeCallbackContext(contextA), node.Close, node.NodeId, handleA).ConfigureAwait(false);
+            ServiceResult close = closeResult.ServiceResult;
             Assert.That(ServiceResult.IsGood(close), Is.True);
             Assert.That(node.OpenCount.Value, Is.EqualTo((ushort)2));
 
             // A write open is refused while any read handle is open.
             uint writeHandle = 0;
-            ServiceResult writeOpen = node.Open.OnCall(
-                contextA,
+            OpenMethodStateResult openResult4 = await node.Open.OnCall(
+                new NodeCallbackContext(contextA),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref writeHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            ServiceResult writeOpen = openResult4.ServiceResult;
+            writeHandle = openResult4.FileHandle;
             Assert.That(writeOpen.StatusCode, Is.EqualTo(StatusCodes.BadNotWritable));
         }
 
         [Test]
-        public void SameSessionOpenWhileItsWriteHandleIsOpenIsRejected()
+        public async Task SameSessionOpenWhileItsWriteHandleIsOpenIsRejectedAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint writeHandle = 0;
-            ServiceResult firstOpen = node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref writeHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            ServiceResult firstOpen = openResult.ServiceResult;
+            writeHandle = openResult.FileHandle;
             Assert.That(ServiceResult.IsGood(firstOpen), Is.True);
 
             // OPC 10000-20 §4.2.2: a file that is already open cannot be
             // opened for writing, and a file open for writing cannot be
             // opened for reading - also by the Session holding the handle.
             uint secondHandle = 0;
-            ServiceResult reopenWrite = node.Open.OnCall(
-                context,
+            OpenMethodStateResult openResult2 = await node.Open.OnCall(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref secondHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            ServiceResult reopenWrite = openResult2.ServiceResult;
+            secondHandle = openResult2.FileHandle;
             Assert.That(reopenWrite.StatusCode, Is.EqualTo(StatusCodes.BadNotWritable));
-            ServiceResult reopenRead = node.Open.OnCall(
-                context, node.Open, node.NodeId, (byte)OpenFileMode.Read, ref secondHandle);
+            OpenMethodStateResult openResult3 = await node.Open.OnCall(
+                new NodeCallbackContext(context),
+                node.Open, node.NodeId, (byte)OpenFileMode.Read).ConfigureAwait(false);
+            ServiceResult reopenRead = openResult3.ServiceResult;
+            secondHandle = openResult3.FileHandle;
             Assert.That(reopenRead.StatusCode, Is.EqualTo(StatusCodes.BadNotReadable));
 
             // The original write handle survives.
-            ServiceResult write = node.Write!.OnCall!(
-                context, node.Write, node.NodeId, writeHandle, ByteString.From(new byte[] { 1 }));
+            WriteMethodStateResult writeResult = await node.Write!.OnCall!(
+                new NodeCallbackContext(context),
+                node.Write, node.NodeId, writeHandle, ByteString.From(new byte[] { 1 })).ConfigureAwait(false);
+            ServiceResult write = writeResult.ServiceResult;
             Assert.That(ServiceResult.IsGood(write), Is.True, write.ToString());
             Assert.That(node.OpenCount!.Value, Is.EqualTo((ushort)1));
         }
@@ -644,7 +681,7 @@ namespace Opc.Ua.Server.Tests
         /// not block other Sessions forever.
         /// </summary>
         [Test]
-        public void IdleWriteHandleIsClosedAfterActivityTimeout()
+        public async Task IdleWriteHandleIsClosedAfterActivityTimeoutAsync()
         {
             TrustListState node = CreateNode();
             TrustList trustList = CreateTrustList(node);
@@ -661,49 +698,56 @@ namespace Opc.Ua.Server.Tests
             Assert.That(trustList.ActivityTimeout, Is.EqualTo(60000));
 
             uint writeHandle = 0;
-            ServiceResult writeOpen = node.Open!.OnCall!(
-                writer,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(writer),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref writeHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            ServiceResult writeOpen = openResult.ServiceResult;
+            writeHandle = openResult.FileHandle;
             Assert.That(ServiceResult.IsGood(writeOpen), Is.True);
 
             // Every Method call on the handle restarts the timeout.
             timeProvider.Advance(TimeSpan.FromSeconds(50));
-            ServiceResult write = node.Write!.OnCall!(
-                writer, node.Write, node.NodeId, writeHandle, ByteString.From(new byte[] { 1 }));
+            WriteMethodStateResult writeResult = await node.Write!.OnCall!(
+                new NodeCallbackContext(writer),
+                node.Write, node.NodeId, writeHandle, ByteString.From(new byte[] { 1 })).ConfigureAwait(false);
+            ServiceResult write = writeResult.ServiceResult;
             Assert.That(ServiceResult.IsGood(write), Is.True, write.ToString());
             timeProvider.Advance(TimeSpan.FromSeconds(50));
             Assert.That(node.OpenCount!.Value, Is.EqualTo((ushort)1));
 
             uint otherHandle = 0;
-            ServiceResult blocked = node.Open.OnCall(
-                other,
+            OpenMethodStateResult openResult2 = await node.Open.OnCall(
+                new NodeCallbackContext(other),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref otherHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            ServiceResult blocked = openResult2.ServiceResult;
+            otherHandle = openResult2.FileHandle;
             Assert.That(blocked.StatusCode, Is.EqualTo(StatusCodes.BadNotWritable));
 
             timeProvider.Advance(TimeSpan.FromSeconds(11));
             Assert.That(node.OpenCount.Value, Is.Zero);
 
-            ServiceResult staleWrite = node.Write.OnCall(
-                writer, node.Write, node.NodeId, writeHandle, ByteString.From(new byte[] { 1 }));
+            WriteMethodStateResult writeResult2 = await node.Write.OnCall(
+                new NodeCallbackContext(writer),
+                node.Write, node.NodeId, writeHandle, ByteString.From(new byte[] { 1 })).ConfigureAwait(false);
+            ServiceResult staleWrite = writeResult2.ServiceResult;
             Assert.That(staleWrite.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
 
-            ServiceResult reopen = node.Open.OnCall(
-                other,
+            OpenMethodStateResult openResult3 = await node.Open.OnCall(
+                new NodeCallbackContext(other),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref otherHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            ServiceResult reopen = openResult3.ServiceResult;
+            otherHandle = openResult3.FileHandle;
             Assert.That(ServiceResult.IsGood(reopen), Is.True, reopen.ToString());
         }
 
         [Test]
-        public void ActivityTimeoutPropertyValueIsHonored()
+        public async Task ActivityTimeoutPropertyValueIsHonoredAsync()
         {
             TrustListState node = CreateNode();
             var systemContext = new SystemContext(m_telemetry)
@@ -718,31 +762,37 @@ namespace Opc.Ua.Server.Tests
             Assert.That(trustList.ActivityTimeout, Is.EqualTo(5000));
 
             uint readHandle = 0;
-            node.Open!.OnCall!(context, node.Open, node.NodeId, (byte)OpenFileMode.Read, ref readHandle);
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context), node.Open, node.NodeId, (byte)OpenFileMode.Read).ConfigureAwait(false);
+            readHandle = openResult.FileHandle;
             Assert.That(node.OpenCount!.Value, Is.EqualTo((ushort)1));
 
             trustList.ExpireForInactivity(readHandle);
             Assert.That(node.OpenCount.Value, Is.Zero);
             ByteString data = default;
-            ServiceResult read = node.Read!.OnCall!(
-                context, node.Read, node.NodeId, readHandle, 16, ref data);
+            ReadMethodStateResult readResult = await node.Read!.OnCall!(
+                new NodeCallbackContext(context),
+                node.Read, node.NodeId, readHandle, 16).ConfigureAwait(false);
+            ServiceResult read = readResult.ServiceResult;
+            data = readResult.Data;
             Assert.That(read.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
-        public void OpenWithMasksSyncAllReturnsGood()
+        public async Task OpenWithMasksSyncAllReturnsGoodAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            ServiceResult result = node.OpenWithMasks!.OnCall!(
-                context,
+            OpenWithMasksMethodStateResult openWithMasksResult = await node.OpenWithMasks!.OnCall!(
+                new NodeCallbackContext(context),
                 node.OpenWithMasks,
                 node.NodeId,
-                (uint)TrustListMasks.All,
-                ref fileHandle);
+                (uint)TrustListMasks.All).ConfigureAwait(false);
+            ServiceResult result = openWithMasksResult.ServiceResult;
+            fileHandle = openWithMasksResult.FileHandle;
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(fileHandle, Is.Not.Zero);
@@ -766,21 +816,19 @@ namespace Opc.Ua.Server.Tests
                 await issuerStore.AddAsync(issuerCert).ConfigureAwait(false);
             }
 
-            OpenWithMasksMethodStateResult openResult = await node.OpenWithMasks!.OnCallAsync!(
-                context,
+            OpenWithMasksMethodStateResult openResult = await node.OpenWithMasks!.OnCall!(
+                new NodeCallbackContext(context),
                 node.OpenWithMasks,
                 node.NodeId,
-                (uint)TrustListMasks.TrustedCertificates,
-                CancellationToken.None).ConfigureAwait(false);
+                (uint)TrustListMasks.TrustedCertificates).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(openResult.ServiceResult), Is.True);
 
-            ReadMethodStateResult readResult = await node.Read!.OnCallAsync!(
-                context,
+            ReadMethodStateResult readResult = await node.Read!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Read,
                 node.NodeId,
                 openResult.FileHandle,
-                65536,
-                CancellationToken.None).ConfigureAwait(false);
+                65536).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(readResult.ServiceResult), Is.True);
 
             TrustListDataType decoded = DecodeTrustListPayload(context, readResult.Data);
@@ -790,29 +838,32 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void ReadWithInvalidFileHandleReturnsBadInvalidArgument()
+        public async Task ReadWithInvalidFileHandleReturnsBadInvalidArgumentAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(context, node.Open, node.NodeId, (byte)OpenFileMode.Read, ref fileHandle);
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context), node.Open, node.NodeId, (byte)OpenFileMode.Read).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
             ByteString data = default;
-            ServiceResult result = node.Read!.OnCall!(
-                context,
+            ReadMethodStateResult readResult = await node.Read!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Read,
                 node.NodeId,
                 fileHandle + 1,
-                1024,
-                ref data);
+                1024).ConfigureAwait(false);
+            ServiceResult result = readResult.ServiceResult;
+            data = readResult.Data;
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
-        public void ReadFromDifferentSessionReturnsBadUserAccessDenied()
+        public async Task ReadFromDifferentSessionReturnsBadUserAccessDeniedAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
@@ -820,27 +871,28 @@ namespace Opc.Ua.Server.Tests
             ISystemContext otherContext = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(
-                openingContext,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(openingContext),
                 node.Open,
                 node.NodeId,
-                (byte)OpenFileMode.Read,
-                ref fileHandle);
+                (byte)OpenFileMode.Read).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
             ByteString data = default;
-            ServiceResult result = node.Read!.OnCall!(
-                otherContext,
+            ReadMethodStateResult readResult = await node.Read!.OnCall!(
+                new NodeCallbackContext(otherContext),
                 node.Read,
                 node.NodeId,
                 fileHandle,
-                1024,
-                ref data);
+                1024).ConfigureAwait(false);
+            ServiceResult result = readResult.ServiceResult;
+            data = readResult.Data;
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
         }
 
         [Test]
-        public void ReadWithoutReadAccessThrowsBadUserAccessDenied()
+        public async Task ReadWithoutReadAccessThrowsBadUserAccessDeniedAsync()
         {
             TrustListState node = CreateNode();
             // Read requires read access even when the file was opened for
@@ -848,48 +900,51 @@ namespace Opc.Ua.Server.Tests
             CreateTrustList(node, allowRead: false);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
-            ByteString data = default;
-            Assert.That(
-                () => node.Read!.OnCall!(context, node.Read, node.NodeId, 1, 1024, ref data),
+            await Assert.ThatAsync(
+                () => node.Read!.OnCall!(new NodeCallbackContext(context), node.Read, node.NodeId, 1, 1024).AsTask(),
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode))
-                    .EqualTo(StatusCodes.BadUserAccessDenied));
+                    .EqualTo(StatusCodes.BadUserAccessDenied)).ConfigureAwait(false);
         }
 
         [Test]
-        public void ReadLongerThanRemainingReturnsRemainingBytesThenEndOfFile()
+        public async Task ReadLongerThanRemainingReturnsRemainingBytesThenEndOfFileAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node, maxTrustListSize: 10);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(context, node.Open, node.NodeId, (byte)OpenFileMode.Read, ref fileHandle);
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context), node.Open, node.NodeId, (byte)OpenFileMode.Read).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
             // OPC 10000-20 §4.2.4: the length is an upper bound; the rest of
             // the file is returned even when the requested length exceeds the
             // size limit, and an empty ByteString marks the end of the file.
             ByteString data = default;
-            ServiceResult result = node.Read!.OnCall!(
-                context,
+            ReadMethodStateResult readResult = await node.Read!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Read,
                 node.NodeId,
                 fileHandle,
-                1024 * 1024,
-                ref data);
+                1024 * 1024).ConfigureAwait(false);
+            ServiceResult result = readResult.ServiceResult;
+            data = readResult.Data;
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(data.Length, Is.GreaterThan(0));
             Assert.That(DecodeTrustListPayload(context, data), Is.Not.Null);
 
             ByteString endOfFile = default;
-            result = node.Read.OnCall(
-                context,
+            ReadMethodStateResult readResult2 = await node.Read.OnCall(
+                new NodeCallbackContext(context),
                 node.Read,
                 node.NodeId,
                 fileHandle,
-                1024 * 1024,
-                ref endOfFile);
+                1024 * 1024).ConfigureAwait(false);
+            result = readResult2.ServiceResult;
+            endOfFile = readResult2.Data;
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(endOfFile.Length, Is.Zero);
@@ -902,47 +957,46 @@ namespace Opc.Ua.Server.Tests
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
-            OpenMethodStateResult openResult = await node.Open!.OnCallAsync!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (byte)OpenFileMode.Read,
-                CancellationToken.None).ConfigureAwait(false);
+                (byte)OpenFileMode.Read).ConfigureAwait(false);
 
-            ReadMethodStateResult readResult = await node.Read!.OnCallAsync!(
-                context,
+            ReadMethodStateResult readResult = await node.Read!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Read,
                 node.NodeId,
                 openResult.FileHandle,
-                65536,
-                CancellationToken.None).ConfigureAwait(false);
+                65536).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(readResult.ServiceResult), Is.True);
             Assert.That(readResult.Data.Length, Is.GreaterThan(0));
         }
 
         [Test]
-        public void WriteAfterOpenWriteSucceeds()
+        public async Task WriteAfterOpenWriteSucceedsAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref fileHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
             var payload = ByteString.From(new byte[] { 1, 2, 3, 4 });
-            ServiceResult result = node.Write!.OnCall!(
-                context,
+            WriteMethodStateResult writeResult = await node.Write!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Write,
                 node.NodeId,
                 fileHandle,
-                payload);
+                payload).ConfigureAwait(false);
+            ServiceResult result = writeResult.ServiceResult;
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
         }
@@ -954,53 +1008,52 @@ namespace Opc.Ua.Server.Tests
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
-            OpenMethodStateResult openResult = await node.Open!.OnCallAsync!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                CancellationToken.None).ConfigureAwait(false);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
 
             var payload = ByteString.From(new byte[] { 1, 2, 3, 4 });
-            WriteMethodStateResult writeResult = await node.Write!.OnCallAsync!(
-                context,
+            WriteMethodStateResult writeResult = await node.Write!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Write,
                 node.NodeId,
                 openResult.FileHandle,
-                payload,
-                CancellationToken.None).ConfigureAwait(false);
+                payload).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(writeResult.ServiceResult), Is.True);
         }
 
         [Test]
-        public void WriteWithInvalidFileHandleReturnsBadInvalidArgument()
+        public async Task WriteWithInvalidFileHandleReturnsBadInvalidArgumentAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref fileHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
             var payload = ByteString.From(new byte[] { 1, 2, 3 });
-            ServiceResult result = node.Write!.OnCall!(
-                context,
+            WriteMethodStateResult writeResult = await node.Write!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Write,
                 node.NodeId,
                 fileHandle + 1,
-                payload);
+                payload).ConfigureAwait(false);
+            ServiceResult result = writeResult.ServiceResult;
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
-        public void WriteFromDifferentSessionReturnsBadUserAccessDenied()
+        public async Task WriteFromDifferentSessionReturnsBadUserAccessDeniedAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
@@ -1008,61 +1061,63 @@ namespace Opc.Ua.Server.Tests
             ISystemContext otherContext = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(
-                openingContext,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(openingContext),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref fileHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
             var payload = ByteString.From(new byte[] { 1, 2, 3 });
-            ServiceResult result = node.Write!.OnCall!(
-                otherContext,
+            WriteMethodStateResult writeResult = await node.Write!.OnCall!(
+                new NodeCallbackContext(otherContext),
                 node.Write,
                 node.NodeId,
                 fileHandle,
-                payload);
+                payload).ConfigureAwait(false);
+            ServiceResult result = writeResult.ServiceResult;
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
         }
 
         [Test]
-        public void WriteWithoutWriteAccessThrowsBadUserAccessDenied()
+        public async Task WriteWithoutWriteAccessThrowsBadUserAccessDeniedAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node, allowWrite: false);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             var payload = ByteString.From(new byte[] { 1 });
-            Assert.That(
-                () => node.Write!.OnCall!(context, node.Write, node.NodeId, 1, payload),
+            await Assert.ThatAsync(
+                () => node.Write!.OnCall!(new NodeCallbackContext(context), node.Write, node.NodeId, 1, payload).AsTask(),
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode))
-                    .EqualTo(StatusCodes.BadUserAccessDenied));
+                    .EqualTo(StatusCodes.BadUserAccessDenied)).ConfigureAwait(false);
         }
 
         [Test]
-        public void WriteExceedingMaxTrustListSizeReturnsBadRequestTooLarge()
+        public async Task WriteExceedingMaxTrustListSizeReturnsBadRequestTooLargeAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node, maxTrustListSize: 5);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref fileHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
             var payload = ByteString.From(new byte[10]);
-            ServiceResult result = node.Write!.OnCall!(
-                context,
+            WriteMethodStateResult writeResult = await node.Write!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Write,
                 node.NodeId,
                 fileHandle,
-                payload);
+                payload).ConfigureAwait(false);
+            ServiceResult result = writeResult.ServiceResult;
 
             Assert.That(
                 result.StatusCode,
@@ -1070,16 +1125,20 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void CloseValidHandleResetsOpenCountToZero()
+        public async Task CloseValidHandleResetsOpenCountToZeroAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(context, node.Open, node.NodeId, (byte)OpenFileMode.Read, ref fileHandle);
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context), node.Open, node.NodeId, (byte)OpenFileMode.Read).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
-            ServiceResult result = node.Close!.OnCall!(context, node.Close, node.NodeId, fileHandle);
+            CloseMethodStateResult closeResult = await node.Close!.OnCall!(
+                new NodeCallbackContext(context), node.Close, node.NodeId, fileHandle).ConfigureAwait(false);
+            ServiceResult result = closeResult.ServiceResult;
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(node.OpenCount!.Value, Is.Zero);
@@ -1092,41 +1151,43 @@ namespace Opc.Ua.Server.Tests
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
-            OpenMethodStateResult openResult = await node.Open!.OnCallAsync!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (byte)OpenFileMode.Read,
-                CancellationToken.None).ConfigureAwait(false);
+                (byte)OpenFileMode.Read).ConfigureAwait(false);
 
-            CloseMethodStateResult closeResult = await node.Close!.OnCallAsync!(
-                context,
+            CloseMethodStateResult closeResult = await node.Close!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Close,
                 node.NodeId,
-                openResult.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+                openResult.FileHandle).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(closeResult.ServiceResult), Is.True);
             Assert.That(node.OpenCount!.Value, Is.Zero);
         }
 
         [Test]
-        public void CloseWithInvalidFileHandleReturnsBadInvalidArgument()
+        public async Task CloseWithInvalidFileHandleReturnsBadInvalidArgumentAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(context, node.Open, node.NodeId, (byte)OpenFileMode.Read, ref fileHandle);
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context), node.Open, node.NodeId, (byte)OpenFileMode.Read).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
-            ServiceResult result = node.Close!.OnCall!(context, node.Close, node.NodeId, fileHandle + 1);
+            CloseMethodStateResult closeResult = await node.Close!.OnCall!(
+                new NodeCallbackContext(context), node.Close, node.NodeId, fileHandle + 1).ConfigureAwait(false);
+            ServiceResult result = closeResult.ServiceResult;
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
-        public void CloseFromDifferentSessionReturnsBadUserAccessDenied()
+        public async Task CloseFromDifferentSessionReturnsBadUserAccessDeniedAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
@@ -1134,30 +1195,32 @@ namespace Opc.Ua.Server.Tests
             ISystemContext otherContext = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(
-                openingContext,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(openingContext),
                 node.Open,
                 node.NodeId,
-                (byte)OpenFileMode.Read,
-                ref fileHandle);
+                (byte)OpenFileMode.Read).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
-            ServiceResult result = node.Close!.OnCall!(otherContext, node.Close, node.NodeId, fileHandle);
+            CloseMethodStateResult closeResult = await node.Close!.OnCall!(
+                new NodeCallbackContext(otherContext), node.Close, node.NodeId, fileHandle).ConfigureAwait(false);
+            ServiceResult result = closeResult.ServiceResult;
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
         }
 
         [Test]
-        public void CloseWithoutReadAccessThrowsBadUserAccessDenied()
+        public async Task CloseWithoutReadAccessThrowsBadUserAccessDeniedAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node, allowRead: false);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
-            Assert.That(
-                () => node.Close!.OnCall!(context, node.Close, node.NodeId, 1),
+            await Assert.ThatAsync(
+                () => node.Close!.OnCall!(new NodeCallbackContext(context), node.Close, node.NodeId, 1).AsTask(),
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode))
-                    .EqualTo(StatusCodes.BadUserAccessDenied));
+                    .EqualTo(StatusCodes.BadUserAccessDenied)).ConfigureAwait(false);
         }
 
         [Test]
@@ -1170,12 +1233,12 @@ namespace Opc.Ua.Server.Tests
             using Certificate trustedCert = CreateTestCertificate("CN=TrustList CloseAndUpdate Cert");
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref fileHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
             var trustListData = new TrustListDataType
             {
@@ -1184,15 +1247,16 @@ namespace Opc.Ua.Server.Tests
             ArrayOf<ByteString> trustedCertificates = new ByteString[] { trustedCert.RawData.ToByteString() };
             trustListData.TrustedCertificates = trustListData.TrustedCertificates.AddItems(trustedCertificates);
             ByteString payload = EncodeTrustListPayload(context, trustListData);
-            node.Write!.OnCall!(context, node.Write, node.NodeId, fileHandle, payload);
+            await node.Write!.OnCall!(new NodeCallbackContext(context), node.Write, node.NodeId, fileHandle, payload).ConfigureAwait(false);
 
             bool restartRequired = true;
-            ServiceResult result = node.CloseAndUpdate!.OnCall!(
-                context,
+            CloseAndUpdateMethodStateResult closeAndUpdateResult = await node.CloseAndUpdate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.CloseAndUpdate,
                 node.NodeId,
-                fileHandle,
-                ref restartRequired);
+                fileHandle).ConfigureAwait(false);
+            ServiceResult result = closeAndUpdateResult.ServiceResult;
+            restartRequired = closeAndUpdateResult.ApplyChangesRequired;
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(restartRequired, Is.False);
@@ -1212,85 +1276,84 @@ namespace Opc.Ua.Server.Tests
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
-            OpenMethodStateResult openResult = await node.Open!.OnCallAsync!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                CancellationToken.None).ConfigureAwait(false);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
 
             var trustListData = new TrustListDataType { SpecifiedLists = (uint)TrustListMasks.None };
             ByteString payload = EncodeTrustListPayload(context, trustListData);
-            await node.Write!.OnCallAsync!(
-                context,
+            await node.Write!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Write,
                 node.NodeId,
                 openResult.FileHandle,
-                payload,
-                CancellationToken.None).ConfigureAwait(false);
+                payload).ConfigureAwait(false);
 
-            CloseAndUpdateMethodStateResult result = await node.CloseAndUpdate!.OnCallAsync!(
-                context,
+            CloseAndUpdateMethodStateResult result = await node.CloseAndUpdate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.CloseAndUpdate,
                 node.NodeId,
-                openResult.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+                openResult.FileHandle).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
             Assert.That(result.ApplyChangesRequired, Is.False);
         }
 
         [Test]
-        public void CloseAndUpdateWithInvalidFileHandleReturnsBadInvalidArgument()
+        public async Task CloseAndUpdateWithInvalidFileHandleReturnsBadInvalidArgumentAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref fileHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
             bool restartRequired = false;
-            ServiceResult result = node.CloseAndUpdate!.OnCall!(
-                context,
+            CloseAndUpdateMethodStateResult closeAndUpdateResult = await node.CloseAndUpdate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.CloseAndUpdate,
                 node.NodeId,
-                fileHandle + 1,
-                ref restartRequired);
+                fileHandle + 1).ConfigureAwait(false);
+            ServiceResult result = closeAndUpdateResult.ServiceResult;
+            restartRequired = closeAndUpdateResult.ApplyChangesRequired;
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
-        public void CloseAndUpdateWithCorruptDataReturnsBadCertificateInvalid()
+        public async Task CloseAndUpdateWithCorruptDataReturnsBadCertificateInvalidAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref fileHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
             var payload = ByteString.From([0x01, 0x02, 0x03, 0x04, 0x05]);
-            node.Write!.OnCall!(context, node.Write, node.NodeId, fileHandle, payload);
+            await node.Write!.OnCall!(new NodeCallbackContext(context), node.Write, node.NodeId, fileHandle, payload).ConfigureAwait(false);
 
             bool restartRequired = false;
-            ServiceResult result = node.CloseAndUpdate!.OnCall!(
-                context,
+            CloseAndUpdateMethodStateResult closeAndUpdateResult = await node.CloseAndUpdate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.CloseAndUpdate,
                 node.NodeId,
-                fileHandle,
-                ref restartRequired);
+                fileHandle).ConfigureAwait(false);
+            ServiceResult result = closeAndUpdateResult.ServiceResult;
+            restartRequired = closeAndUpdateResult.ApplyChangesRequired;
 
             Assert.That(
                 result.StatusCode,
@@ -1298,23 +1361,21 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void CloseAndUpdateWithoutWriteAccessThrowsBadUserAccessDenied()
+        public async Task CloseAndUpdateWithoutWriteAccessThrowsBadUserAccessDeniedAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node, allowWrite: false);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
-            bool restartRequired = false;
-            Assert.That(
+            await Assert.ThatAsync(
                 () => node.CloseAndUpdate!.OnCall!(
-                    context,
+                    new NodeCallbackContext(context),
                     node.CloseAndUpdate,
                     node.NodeId,
-                    1,
-                    ref restartRequired),
+                    1).AsTask(),
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode))
-                    .EqualTo(StatusCodes.BadUserAccessDenied));
+                    .EqualTo(StatusCodes.BadUserAccessDenied)).ConfigureAwait(false);
         }
 
         [Test]
@@ -1325,12 +1386,13 @@ namespace Opc.Ua.Server.Tests
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
             using Certificate cert = CreateTestCertificate("CN=TrustList AddCertificate Trusted");
 
-            ServiceResult result = node.AddCertificate!.OnCall!(
-                context,
+            AddCertificateMethodStateResult addCertificateResult = await node.AddCertificate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.AddCertificate,
                 node.NodeId,
                 cert.RawData.ToByteString(),
-                true);
+                true).ConfigureAwait(false);
+            ServiceResult result = addCertificateResult.ServiceResult;
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
 
@@ -1349,13 +1411,12 @@ namespace Opc.Ua.Server.Tests
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
             using Certificate cert = CreateTestCertificate("CN=TrustList AddCertificate Issuer");
 
-            AddCertificateMethodStateResult result = await node.AddCertificate!.OnCallAsync!(
-                context,
+            AddCertificateMethodStateResult result = await node.AddCertificate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.AddCertificate,
                 node.NodeId,
                 cert.RawData.ToByteString(),
-                false,
-                CancellationToken.None).ConfigureAwait(false);
+                false).ConfigureAwait(false);
 
             // OPC 10000-12 §7.8.2.6: IsTrustedCertificate FALSE returns
             // Bad_CertificateInvalid; issuers cannot be added without a CRL.
@@ -1369,35 +1430,37 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void AddCertificateWithEmptyCertificateReturnsBadInvalidArgument()
+        public async Task AddCertificateWithEmptyCertificateReturnsBadInvalidArgumentAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
-            ServiceResult result = node.AddCertificate!.OnCall!(
-                context,
+            AddCertificateMethodStateResult addCertificateResult = await node.AddCertificate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.AddCertificate,
                 node.NodeId,
                 ByteString.Empty,
-                true);
+                true).ConfigureAwait(false);
+            ServiceResult result = addCertificateResult.ServiceResult;
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
-        public void AddCertificateWithInvalidDataReturnsBadCertificateInvalid()
+        public async Task AddCertificateWithInvalidDataReturnsBadCertificateInvalidAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
-            ServiceResult result = node.AddCertificate!.OnCall!(
-                context,
+            AddCertificateMethodStateResult addCertificateResult = await node.AddCertificate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.AddCertificate,
                 node.NodeId,
                 ByteString.From([0x01, 0x02, 0x03]),
-                true);
+                true).ConfigureAwait(false);
+            ServiceResult result = addCertificateResult.ServiceResult;
 
             Assert.That(
                 result.StatusCode,
@@ -1405,7 +1468,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void AddCertificateWhileOpenForReadReturnsBadNotWritable()
+        public async Task AddCertificateWhileOpenForReadReturnsBadNotWritableAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
@@ -1413,20 +1476,23 @@ namespace Opc.Ua.Server.Tests
             using Certificate cert = CreateTestCertificate("CN=TrustList AddCertificate SessionOpen");
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(context, node.Open, node.NodeId, (byte)OpenFileMode.Read, ref fileHandle);
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context), node.Open, node.NodeId, (byte)OpenFileMode.Read).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
-            ServiceResult result = node.AddCertificate!.OnCall!(
-                context,
+            AddCertificateMethodStateResult addCertificateResult = await node.AddCertificate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.AddCertificate,
                 node.NodeId,
                 cert.RawData.ToByteString(),
-                true);
+                true).ConfigureAwait(false);
+            ServiceResult result = addCertificateResult.ServiceResult;
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNotWritable));
         }
 
         [Test]
-        public void AddCertificateWhileOpenForWriteReturnsBadInvalidState()
+        public async Task AddCertificateWhileOpenForWriteReturnsBadInvalidStateAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
@@ -1434,41 +1500,42 @@ namespace Opc.Ua.Server.Tests
             using Certificate cert = CreateTestCertificate("CN=TrustList AddCertificate WriteOpen");
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref fileHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
-            ServiceResult result = node.AddCertificate!.OnCall!(
-                context,
+            AddCertificateMethodStateResult addCertificateResult = await node.AddCertificate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.AddCertificate,
                 node.NodeId,
                 cert.RawData.ToByteString(),
-                true);
+                true).ConfigureAwait(false);
+            ServiceResult result = addCertificateResult.ServiceResult;
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
         }
 
         [Test]
-        public void AddCertificateWithoutWriteAccessThrowsBadUserAccessDenied()
+        public async Task AddCertificateWithoutWriteAccessThrowsBadUserAccessDeniedAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node, allowWrite: false);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
             using Certificate cert = CreateTestCertificate("CN=TrustList AddCertificate NoAccess");
 
-            Assert.That(
+            await Assert.ThatAsync(
                 () => node.AddCertificate!.OnCall!(
-                    context,
+                    new NodeCallbackContext(context),
                     node.AddCertificate,
                     node.NodeId,
                     cert.RawData.ToByteString(),
-                    true),
+                    true).AsTask(),
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode))
-                    .EqualTo(StatusCodes.BadUserAccessDenied));
+                    .EqualTo(StatusCodes.BadUserAccessDenied)).ConfigureAwait(false);
         }
 
         [Test]
@@ -1484,12 +1551,13 @@ namespace Opc.Ua.Server.Tests
                 await trustedStore.AddAsync(cert).ConfigureAwait(false);
             }
 
-            ServiceResult result = node.RemoveCertificate!.OnCall!(
-                context,
+            RemoveCertificateMethodStateResult removeCertificateResult = await node.RemoveCertificate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.RemoveCertificate,
                 node.NodeId,
                 cert.Thumbprint,
-                true);
+                true).ConfigureAwait(false);
+            ServiceResult result = removeCertificateResult.ServiceResult;
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
 
@@ -1513,13 +1581,12 @@ namespace Opc.Ua.Server.Tests
                 await issuerStore.AddAsync(cert).ConfigureAwait(false);
             }
 
-            RemoveCertificateMethodStateResult result = await node.RemoveCertificate!.OnCallAsync!(
-                context,
+            RemoveCertificateMethodStateResult result = await node.RemoveCertificate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.RemoveCertificate,
                 node.NodeId,
                 cert.Thumbprint,
-                false,
-                CancellationToken.None).ConfigureAwait(false);
+                false).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
 
@@ -1531,76 +1598,81 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void RemoveCertificateWithEmptyThumbprintReturnsBadInvalidArgument()
+        public async Task RemoveCertificateWithEmptyThumbprintReturnsBadInvalidArgumentAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
-            ServiceResult result = node.RemoveCertificate!.OnCall!(
-                context,
+            RemoveCertificateMethodStateResult removeCertificateResult = await node.RemoveCertificate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.RemoveCertificate,
                 node.NodeId,
                 string.Empty,
-                true);
+                true).ConfigureAwait(false);
+            ServiceResult result = removeCertificateResult.ServiceResult;
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
-        public void RemoveCertificateNotFoundReturnsBadInvalidArgument()
+        public async Task RemoveCertificateNotFoundReturnsBadInvalidArgumentAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
-            ServiceResult result = node.RemoveCertificate!.OnCall!(
-                context,
+            RemoveCertificateMethodStateResult removeCertificateResult = await node.RemoveCertificate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.RemoveCertificate,
                 node.NodeId,
                 "0000000000000000000000000000000000000000",
-                true);
+                true).ConfigureAwait(false);
+            ServiceResult result = removeCertificateResult.ServiceResult;
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
-        public void RemoveCertificateWhileOpenForReadReturnsBadNotWritable()
+        public async Task RemoveCertificateWhileOpenForReadReturnsBadNotWritableAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(context, node.Open, node.NodeId, (byte)OpenFileMode.Read, ref fileHandle);
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context), node.Open, node.NodeId, (byte)OpenFileMode.Read).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
-            ServiceResult result = node.RemoveCertificate!.OnCall!(
-                context,
+            RemoveCertificateMethodStateResult removeCertificateResult = await node.RemoveCertificate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.RemoveCertificate,
                 node.NodeId,
                 "AABBCCDDEEFF00112233445566778899AABBCCDD",
-                true);
+                true).ConfigureAwait(false);
+            ServiceResult result = removeCertificateResult.ServiceResult;
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNotWritable));
         }
 
         [Test]
-        public void RemoveCertificateWithoutWriteAccessThrowsBadUserAccessDenied()
+        public async Task RemoveCertificateWithoutWriteAccessThrowsBadUserAccessDeniedAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node, allowWrite: false);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
-            Assert.That(
+            await Assert.ThatAsync(
                 () => node.RemoveCertificate!.OnCall!(
-                    context,
+                    new NodeCallbackContext(context),
                     node.RemoveCertificate,
                     node.NodeId,
                     "AABBCCDDEEFF00112233445566778899AABBCCDD",
-                    true),
+                    true).AsTask(),
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode))
-                    .EqualTo(StatusCodes.BadUserAccessDenied));
+                    .EqualTo(StatusCodes.BadUserAccessDenied)).ConfigureAwait(false);
         }
 
         [Test]
@@ -1687,62 +1759,70 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void WriteAtExactEffectiveLimitSucceedsAndOneMoreByteFails()
+        public async Task WriteAtExactEffectiveLimitSucceedsAndOneMoreByteFailsAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node, maxTrustListSize: 0, maxTrustListSizeSafetyCeiling: 16);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (byte)((int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting),
-                ref fileHandle);
+                (byte)((int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting)).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
-            ServiceResult atLimit = node.Write!.OnCall!(
-                context, node.Write, node.NodeId, fileHandle, ByteString.From(new byte[16]));
+            WriteMethodStateResult writeResult = await node.Write!.OnCall!(
+                new NodeCallbackContext(context),
+                node.Write, node.NodeId, fileHandle, ByteString.From(new byte[16])).ConfigureAwait(false);
+            ServiceResult atLimit = writeResult.ServiceResult;
             Assert.That(ServiceResult.IsGood(atLimit), Is.True);
 
-            ServiceResult overLimit = node.Write.OnCall(
-                context, node.Write, node.NodeId, fileHandle, ByteString.From(new byte[1]));
+            WriteMethodStateResult writeResult2 = await node.Write.OnCall(
+                new NodeCallbackContext(context),
+                node.Write, node.NodeId, fileHandle, ByteString.From(new byte[1])).ConfigureAwait(false);
+            ServiceResult overLimit = writeResult2.ServiceResult;
             Assert.That(
                 overLimit.StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadRequestTooLarge));
         }
 
         [Test]
-        public void WriteCumulativeAcrossChunksEnforcesEffectiveLimit()
+        public async Task WriteCumulativeAcrossChunksEnforcesEffectiveLimitAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node, maxTrustListSize: 0, maxTrustListSizeSafetyCeiling: 10);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (byte)((int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting),
-                ref fileHandle);
+                (byte)((int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting)).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
             for (int i = 0; i < 5; i++)
             {
-                ServiceResult chunk = node.Write!.OnCall!(
-                    context, node.Write, node.NodeId, fileHandle, ByteString.From(new byte[2]));
+                WriteMethodStateResult writeResult = await node.Write!.OnCall!(
+                    new NodeCallbackContext(context),
+                    node.Write, node.NodeId, fileHandle, ByteString.From(new byte[2])).ConfigureAwait(false);
+                ServiceResult chunk = writeResult.ServiceResult;
                 Assert.That(ServiceResult.IsGood(chunk), Is.True);
             }
 
-            ServiceResult overLimit = node.Write!.OnCall!(
-                context, node.Write, node.NodeId, fileHandle, ByteString.From(new byte[1]));
+            WriteMethodStateResult writeResult2 = await node.Write!.OnCall!(
+                new NodeCallbackContext(context),
+                node.Write, node.NodeId, fileHandle, ByteString.From(new byte[1])).ConfigureAwait(false);
+            ServiceResult overLimit = writeResult2.ServiceResult;
             Assert.That(
                 overLimit.StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadRequestTooLarge));
         }
 
         [Test]
-        public void ReadInChunksReturnsWholeStreamLargerThanEffectiveLimit()
+        public async Task ReadInChunksReturnsWholeStreamLargerThanEffectiveLimitAsync()
         {
             TrustListState node = CreateNode();
             // The encoded read stream of the (empty) stores is larger than the
@@ -1752,14 +1832,19 @@ namespace Opc.Ua.Server.Tests
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(context, node.Open, node.NodeId, (byte)OpenFileMode.Read, ref fileHandle);
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context), node.Open, node.NodeId, (byte)OpenFileMode.Read).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
             var received = new List<byte>();
             while (true)
             {
                 ByteString data = default;
-                ServiceResult chunk = node.Read!.OnCall!(
-                    context, node.Read, node.NodeId, fileHandle, 4, ref data);
+                ReadMethodStateResult readResult = await node.Read!.OnCall!(
+                    new NodeCallbackContext(context),
+                    node.Read, node.NodeId, fileHandle, 4).ConfigureAwait(false);
+                ServiceResult chunk = readResult.ServiceResult;
+                data = readResult.Data;
                 Assert.That(ServiceResult.IsGood(chunk), Is.True);
                 if (data.Length == 0)
                 {
@@ -1773,18 +1858,23 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void ReadWithNegativeLengthReturnsBadInvalidArgument()
+        public async Task ReadWithNegativeLengthReturnsBadInvalidArgumentAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(context, node.Open, node.NodeId, (byte)OpenFileMode.Read, ref fileHandle);
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context), node.Open, node.NodeId, (byte)OpenFileMode.Read).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
             ByteString data = default;
-            ServiceResult result = node.Read!.OnCall!(
-                context, node.Read, node.NodeId, fileHandle, -1, ref data);
+            ReadMethodStateResult readResult = await node.Read!.OnCall!(
+                new NodeCallbackContext(context),
+                node.Read, node.NodeId, fileHandle, -1).ConfigureAwait(false);
+            ServiceResult result = readResult.ServiceResult;
+            data = readResult.Data;
 
             Assert.That(
                 result.StatusCode,
@@ -1792,7 +1882,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void WriteEncodedPayloadExceedingEffectiveLimitReturnsBadRequestTooLarge()
+        public async Task WriteEncodedPayloadExceedingEffectiveLimitReturnsBadRequestTooLargeAsync()
         {
             TrustListState node = CreateNode();
             // A real certificate payload is well over the 100-byte ceiling.
@@ -1811,15 +1901,17 @@ namespace Opc.Ua.Server.Tests
             Assert.That(payload.Length, Is.GreaterThan(100));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (byte)((int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting),
-                ref fileHandle);
+                (byte)((int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting)).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
-            ServiceResult result = node.Write!.OnCall!(
-                context, node.Write, node.NodeId, fileHandle, payload);
+            WriteMethodStateResult writeResult = await node.Write!.OnCall!(
+                new NodeCallbackContext(context),
+                node.Write, node.NodeId, fileHandle, payload).ConfigureAwait(false);
+            ServiceResult result = writeResult.ServiceResult;
 
             Assert.That(
                 result.StatusCode,
@@ -1836,12 +1928,12 @@ namespace Opc.Ua.Server.Tests
             using Certificate trustedCert = CreateTestCertificate("CN=TrustList Ceiling Payload");
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (byte)((int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting),
-                ref fileHandle);
+                (byte)((int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting)).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
             var trustListData = new TrustListDataType
             {
@@ -1852,11 +1944,14 @@ namespace Opc.Ua.Server.Tests
             trustListData.TrustedCertificates = trustListData.TrustedCertificates.AddItems(
                 trustedCertificates);
             ByteString payload = EncodeTrustListPayload(context, trustListData);
-            node.Write!.OnCall!(context, node.Write, node.NodeId, fileHandle, payload);
+            await node.Write!.OnCall!(new NodeCallbackContext(context), node.Write, node.NodeId, fileHandle, payload).ConfigureAwait(false);
 
             bool restartRequired = true;
-            ServiceResult result = node.CloseAndUpdate!.OnCall!(
-                context, node.CloseAndUpdate, node.NodeId, fileHandle, ref restartRequired);
+            CloseAndUpdateMethodStateResult closeAndUpdateResult = await node.CloseAndUpdate!.OnCall!(
+                new NodeCallbackContext(context),
+                node.CloseAndUpdate, node.NodeId, fileHandle).ConfigureAwait(false);
+            ServiceResult result = closeAndUpdateResult.ServiceResult;
+            restartRequired = closeAndUpdateResult.ApplyChangesRequired;
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
 
@@ -1868,7 +1963,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void AddCertificateExceedingEffectiveLimitReturnsBadRequestTooLarge()
+        public async Task AddCertificateExceedingEffectiveLimitReturnsBadRequestTooLargeAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node, maxTrustListSize: 0, maxTrustListSizeSafetyCeiling: 100);
@@ -1878,8 +1973,10 @@ namespace Opc.Ua.Server.Tests
             ByteString rawCertificate = cert.RawData.ToByteString();
             Assert.That(rawCertificate.Length, Is.GreaterThan(100));
 
-            ServiceResult result = node.AddCertificate!.OnCall!(
-                context, node.AddCertificate, node.NodeId, rawCertificate, true);
+            AddCertificateMethodStateResult addCertificateResult = await node.AddCertificate!.OnCall!(
+                new NodeCallbackContext(context),
+                node.AddCertificate, node.NodeId, rawCertificate, true).ConfigureAwait(false);
+            ServiceResult result = addCertificateResult.ServiceResult;
 
             Assert.That(
                 result.StatusCode,
@@ -1887,7 +1984,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void CloseAndUpdateLegacyNotifiesCertificateChangeForCertificates()
+        public async Task CloseAndUpdateLegacyNotifiesCertificateChangeForCertificatesAsync()
         {
             TrustListState node = CreateNode();
             TrustList trustList = CreateTrustList(node);
@@ -1898,12 +1995,12 @@ namespace Opc.Ua.Server.Tests
             using Certificate trustedCert = CreateTestCertificate("CN=TrustList Notify Cert");
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref fileHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
             var trustListData = new TrustListDataType
             {
@@ -1912,15 +2009,16 @@ namespace Opc.Ua.Server.Tests
             ArrayOf<ByteString> trustedCertificates = new ByteString[] { trustedCert.RawData.ToByteString() };
             trustListData.TrustedCertificates = trustListData.TrustedCertificates.AddItems(trustedCertificates);
             ByteString payload = EncodeTrustListPayload(context, trustListData);
-            node.Write!.OnCall!(context, node.Write, node.NodeId, fileHandle, payload);
+            await node.Write!.OnCall!(new NodeCallbackContext(context), node.Write, node.NodeId, fileHandle, payload).ConfigureAwait(false);
 
             bool restartRequired = true;
-            ServiceResult result = node.CloseAndUpdate!.OnCall!(
-                context,
+            CloseAndUpdateMethodStateResult closeAndUpdateResult = await node.CloseAndUpdate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.CloseAndUpdate,
                 node.NodeId,
-                fileHandle,
-                ref restartRequired);
+                fileHandle).ConfigureAwait(false);
+            ServiceResult result = closeAndUpdateResult.ServiceResult;
+            restartRequired = closeAndUpdateResult.ApplyChangesRequired;
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(notifier.Notifications, Has.Count.EqualTo(1));
@@ -1930,7 +2028,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void CloseAndUpdateLegacyNotifiesCertificateChangeForCrls()
+        public async Task CloseAndUpdateLegacyNotifiesCertificateChangeForCrlsAsync()
         {
             TrustListState node = CreateNode();
             TrustList trustList = CreateTrustList(node);
@@ -1949,12 +2047,12 @@ namespace Opc.Ua.Server.Tests
                 null!);
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref fileHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
             // The CA certificate must accompany its CRL: the directory store
             // resolves a CRL's issuer from its own certificates on AddCRL.
@@ -1967,15 +2065,16 @@ namespace Opc.Ua.Server.Tests
             ArrayOf<ByteString> trustedCrls = new ByteString[] { crl.RawData.ToByteString() };
             trustListData.TrustedCrls = trustListData.TrustedCrls.AddItems(trustedCrls);
             ByteString payload = EncodeTrustListPayload(context, trustListData);
-            node.Write!.OnCall!(context, node.Write, node.NodeId, fileHandle, payload);
+            await node.Write!.OnCall!(new NodeCallbackContext(context), node.Write, node.NodeId, fileHandle, payload).ConfigureAwait(false);
 
             bool restartRequired = true;
-            ServiceResult result = node.CloseAndUpdate!.OnCall!(
-                context,
+            CloseAndUpdateMethodStateResult closeAndUpdateResult = await node.CloseAndUpdate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.CloseAndUpdate,
                 node.NodeId,
-                fileHandle,
-                ref restartRequired);
+                fileHandle).ConfigureAwait(false);
+            ServiceResult result = closeAndUpdateResult.ServiceResult;
+            restartRequired = closeAndUpdateResult.ApplyChangesRequired;
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(notifier.Notifications, Has.Count.EqualTo(1));
@@ -1984,7 +2083,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void AddCertificateLegacyNotifiesTrustChangeOnly()
+        public async Task AddCertificateLegacyNotifiesTrustChangeOnlyAsync()
         {
             TrustListState node = CreateNode();
             TrustList trustList = CreateTrustList(node);
@@ -1994,12 +2093,13 @@ namespace Opc.Ua.Server.Tests
 
             using Certificate cert = CreateTestCertificate("CN=TrustList Notify Add Cert");
 
-            ServiceResult result = node.AddCertificate!.OnCall!(
-                context,
+            AddCertificateMethodStateResult addCertificateResult = await node.AddCertificate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.AddCertificate,
                 node.NodeId,
                 cert.RawData.ToByteString(),
-                true);
+                true).ConfigureAwait(false);
+            ServiceResult result = addCertificateResult.ServiceResult;
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(notifier.Notifications, Has.Count.EqualTo(1));
@@ -2009,7 +2109,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void RemoveCertificateLegacyNotifiesTrustChange()
+        public async Task RemoveCertificateLegacyNotifiesTrustChangeAsync()
         {
             TrustListState node = CreateNode();
             TrustList trustList = CreateTrustList(node);
@@ -2018,21 +2118,23 @@ namespace Opc.Ua.Server.Tests
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             using Certificate cert = CreateTestCertificate("CN=TrustList Notify Remove Cert");
-            ServiceResult addResult = node.AddCertificate!.OnCall!(
-                context,
+            AddCertificateMethodStateResult addCertificateResult = await node.AddCertificate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.AddCertificate,
                 node.NodeId,
                 cert.RawData.ToByteString(),
-                true);
+                true).ConfigureAwait(false);
+            ServiceResult addResult = addCertificateResult.ServiceResult;
             Assert.That(ServiceResult.IsGood(addResult), Is.True);
             notifier.Notifications.Clear();
 
-            ServiceResult result = node.RemoveCertificate!.OnCall!(
-                context,
+            RemoveCertificateMethodStateResult removeCertificateResult = await node.RemoveCertificate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.RemoveCertificate,
                 node.NodeId,
                 cert.Thumbprint,
-                true);
+                true).ConfigureAwait(false);
+            ServiceResult result = removeCertificateResult.ServiceResult;
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(notifier.Notifications, Has.Count.EqualTo(1));
@@ -2082,7 +2184,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void ReadOpenWhileAnotherSessionWritesReturnsBadNotReadableAndKeepsWriter()
+        public async Task ReadOpenWhileAnotherSessionWritesReturnsBadNotReadableAndKeepsWriterAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
@@ -2090,36 +2192,42 @@ namespace Opc.Ua.Server.Tests
             ISystemContext reader = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint writeHandle = 0;
-            node.Open!.OnCall!(
-                writer,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(writer),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref writeHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            writeHandle = openResult.FileHandle;
 
             // OPC 10000-20 §4.2.2: a file open for writing cannot be opened
             // for reading; the writer's upload must survive.
             uint readHandle = 0;
-            ServiceResult readOpen = node.Open.OnCall(
-                reader, node.Open, node.NodeId, (byte)OpenFileMode.Read, ref readHandle);
+            OpenMethodStateResult openResult2 = await node.Open.OnCall(
+                new NodeCallbackContext(reader),
+                node.Open, node.NodeId, (byte)OpenFileMode.Read).ConfigureAwait(false);
+            ServiceResult readOpen = openResult2.ServiceResult;
+            readHandle = openResult2.FileHandle;
             Assert.That(readOpen.StatusCode, Is.EqualTo(StatusCodes.BadNotReadable));
 
             uint secondWriteHandle = 0;
-            ServiceResult writeOpen = node.Open.OnCall(
-                reader,
+            OpenMethodStateResult openResult3 = await node.Open.OnCall(
+                new NodeCallbackContext(reader),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref secondWriteHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            ServiceResult writeOpen = openResult3.ServiceResult;
+            secondWriteHandle = openResult3.FileHandle;
             Assert.That(writeOpen.StatusCode, Is.EqualTo(StatusCodes.BadNotWritable));
 
-            ServiceResult write = node.Write!.OnCall!(
-                writer, node.Write, node.NodeId, writeHandle, ByteString.From(new byte[] { 1 }));
+            WriteMethodStateResult writeResult = await node.Write!.OnCall!(
+                new NodeCallbackContext(writer),
+                node.Write, node.NodeId, writeHandle, ByteString.From(new byte[] { 1 })).ConfigureAwait(false);
+            ServiceResult write = writeResult.ServiceResult;
             Assert.That(ServiceResult.IsGood(write), Is.True);
         }
 
         [Test]
-        public void WriteOpenWhileAnotherSessionReadsReturnsBadNotWritableAndKeepsReader()
+        public async Task WriteOpenWhileAnotherSessionReadsReturnsBadNotWritableAndKeepsReaderAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
@@ -2134,41 +2242,49 @@ namespace Opc.Ua.Server.Tests
             ServerSystemContext writer = CreateServerContext(sessionManager.Object, writerId);
 
             uint readHandle = 0;
-            ServiceResult readOpen = node.Open!.OnCall!(
-                reader, node.Open, node.NodeId, (byte)OpenFileMode.Read, ref readHandle);
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(reader),
+                node.Open, node.NodeId, (byte)OpenFileMode.Read).ConfigureAwait(false);
+            ServiceResult readOpen = openResult.ServiceResult;
+            readHandle = openResult.FileHandle;
             Assert.That(ServiceResult.IsGood(readOpen), Is.True);
 
             // OPC 10000-20 §4.2.2: a file that is already open cannot be
             // opened for writing; the reader's download must survive.
             uint writeHandle = 0;
-            ServiceResult blocked = node.Open.OnCall(
-                writer,
+            OpenMethodStateResult openResult2 = await node.Open.OnCall(
+                new NodeCallbackContext(writer),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref writeHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            ServiceResult blocked = openResult2.ServiceResult;
+            writeHandle = openResult2.FileHandle;
             Assert.That(blocked.StatusCode, Is.EqualTo(StatusCodes.BadNotWritable));
 
             ByteString data = default;
-            ServiceResult read = node.Read!.OnCall!(
-                reader, node.Read, node.NodeId, readHandle, 16, ref data);
+            ReadMethodStateResult readResult = await node.Read!.OnCall!(
+                new NodeCallbackContext(reader),
+                node.Read, node.NodeId, readHandle, 16).ConfigureAwait(false);
+            ServiceResult read = readResult.ServiceResult;
+            data = readResult.Data;
             Assert.That(ServiceResult.IsGood(read), Is.True, read.ToString());
             Assert.That(data.Length, Is.GreaterThan(0));
 
             // Once the reading Session is gone its handle no longer blocks.
             liveSessions.RemoveAt(0);
-            ServiceResult writeOpen = node.Open.OnCall(
-                writer,
+            OpenMethodStateResult openResult3 = await node.Open.OnCall(
+                new NodeCallbackContext(writer),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref writeHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            ServiceResult writeOpen = openResult3.ServiceResult;
+            writeHandle = openResult3.FileHandle;
             Assert.That(ServiceResult.IsGood(writeOpen), Is.True, writeOpen.ToString());
             Assert.That(node.OpenCount!.Value, Is.EqualTo((ushort)1));
         }
 
         [Test]
-        public void WriteOpenAbandonedByClosedSessionIsReleasedForAnotherSession()
+        public async Task WriteOpenAbandonedByClosedSessionIsReleasedForAnotherSessionAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
@@ -2183,26 +2299,30 @@ namespace Opc.Ua.Server.Tests
             ServerSystemContext other = CreateServerContext(sessionManager.Object, otherId);
 
             uint writeHandle = 0;
-            ServiceResult writeOpen = node.Open!.OnCall!(
-                writer,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(writer),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref writeHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            ServiceResult writeOpen = openResult.ServiceResult;
+            writeHandle = openResult.FileHandle;
             Assert.That(ServiceResult.IsGood(writeOpen), Is.True);
 
             // While the writing Session is alive its upload is protected.
             uint otherHandle = 0;
-            ServiceResult blocked = node.Open.OnCall(
-                other,
+            OpenMethodStateResult openResult2 = await node.Open.OnCall(
+                new NodeCallbackContext(other),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref otherHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            ServiceResult blocked = openResult2.ServiceResult;
+            otherHandle = openResult2.FileHandle;
             Assert.That(blocked.StatusCode, Is.EqualTo(StatusCodes.BadNotWritable));
             using Certificate cert = CreateTestCertificate("CN=TrustList Abandoned Handle");
-            ServiceResult blockedAdd = node.AddCertificate!.OnCall!(
-                other, node.AddCertificate, node.NodeId, cert.RawData.ToByteString(), true);
+            AddCertificateMethodStateResult addCertificateResult = await node.AddCertificate!.OnCall!(
+                new NodeCallbackContext(other),
+                node.AddCertificate, node.NodeId, cert.RawData.ToByteString(), true).ConfigureAwait(false);
+            ServiceResult blockedAdd = addCertificateResult.ServiceResult;
             Assert.That(blockedAdd.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
 
             // The writing Session goes away without Close/CloseAndUpdate and
@@ -2210,50 +2330,62 @@ namespace Opc.Ua.Server.Tests
             // TrustList): the abandoned handle must not lock the TrustList.
             liveSessions.RemoveAt(0);
 
-            ServiceResult add = node.AddCertificate.OnCall(
-                other, node.AddCertificate, node.NodeId, cert.RawData.ToByteString(), true);
+            AddCertificateMethodStateResult addCertificateResult2 = await node.AddCertificate.OnCall(
+                new NodeCallbackContext(other),
+                node.AddCertificate, node.NodeId, cert.RawData.ToByteString(), true).ConfigureAwait(false);
+            ServiceResult add = addCertificateResult2.ServiceResult;
             Assert.That(ServiceResult.IsGood(add), Is.True, add.ToString());
             Assert.That(node.OpenCount!.Value, Is.Zero);
 
-            node.Open.OnCall(
-                writer,
+            OpenMethodStateResult openResult3 = await node.Open.OnCall(
+                new NodeCallbackContext(writer),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref writeHandle);
-            ServiceResult reopen = node.Open.OnCall(
-                other,
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            writeHandle = openResult3.FileHandle;
+            OpenMethodStateResult openResult4 = await node.Open.OnCall(
+                new NodeCallbackContext(other),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref otherHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            ServiceResult reopen = openResult4.ServiceResult;
+            otherHandle = openResult4.FileHandle;
             Assert.That(ServiceResult.IsGood(reopen), Is.True, reopen.ToString());
             Assert.That(otherHandle, Is.Not.Zero);
 
             // The stale handle of the closed Session is gone.
-            ServiceResult staleWrite = node.Write!.OnCall!(
-                writer, node.Write, node.NodeId, writeHandle, ByteString.From(new byte[] { 1 }));
+            WriteMethodStateResult writeResult = await node.Write!.OnCall!(
+                new NodeCallbackContext(writer),
+                node.Write, node.NodeId, writeHandle, ByteString.From(new byte[] { 1 })).ConfigureAwait(false);
+            ServiceResult staleWrite = writeResult.ServiceResult;
             Assert.That(ServiceResult.IsBad(staleWrite), Is.True);
         }
 
         [Test]
-        public void WriteAndCloseAndUpdateOnReadHandleReturnBadInvalidState()
+        public async Task WriteAndCloseAndUpdateOnReadHandleReturnBadInvalidStateAsync()
         {
             TrustListState node = CreateNode();
             CreateTrustList(node);
             ISystemContext context = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(context, node.Open, node.NodeId, (byte)OpenFileMode.Read, ref fileHandle);
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context), node.Open, node.NodeId, (byte)OpenFileMode.Read).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
 
-            ServiceResult write = node.Write!.OnCall!(
-                context, node.Write, node.NodeId, fileHandle, ByteString.From(new byte[] { 1 }));
+            WriteMethodStateResult writeResult = await node.Write!.OnCall!(
+                new NodeCallbackContext(context),
+                node.Write, node.NodeId, fileHandle, ByteString.From(new byte[] { 1 })).ConfigureAwait(false);
+            ServiceResult write = writeResult.ServiceResult;
             Assert.That(write.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
 
             // OPC 10000-12 §7.8.2.5: CloseAndUpdate only for a write open.
             bool restartRequired = false;
-            ServiceResult closeAndUpdate = node.CloseAndUpdate!.OnCall!(
-                context, node.CloseAndUpdate, node.NodeId, fileHandle, ref restartRequired);
+            CloseAndUpdateMethodStateResult closeAndUpdateResult = await node.CloseAndUpdate!.OnCall!(
+                new NodeCallbackContext(context),
+                node.CloseAndUpdate, node.NodeId, fileHandle).ConfigureAwait(false);
+            ServiceResult closeAndUpdate = closeAndUpdateResult.ServiceResult;
+            restartRequired = closeAndUpdateResult.ApplyChangesRequired;
             Assert.That(closeAndUpdate.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
         }
 
@@ -2285,16 +2417,22 @@ namespace Opc.Ua.Server.Tests
 
             // OPC 10000-12 §7.8.2.7: a CA needed to validate another
             // certificate of the TrustList cannot be removed.
-            ServiceResult result = node.RemoveCertificate!.OnCall!(
-                context, node.RemoveCertificate, node.NodeId, caCert.Thumbprint, false);
+            RemoveCertificateMethodStateResult removeCertificateResult = await node.RemoveCertificate!.OnCall!(
+                new NodeCallbackContext(context),
+                node.RemoveCertificate, node.NodeId, caCert.Thumbprint, false).ConfigureAwait(false);
+            ServiceResult result = removeCertificateResult.ServiceResult;
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateChainIncomplete));
 
-            ServiceResult removeLeaf = node.RemoveCertificate.OnCall(
-                context, node.RemoveCertificate, node.NodeId, leaf.Thumbprint, true);
+            RemoveCertificateMethodStateResult removeCertificateResult2 = await node.RemoveCertificate.OnCall(
+                new NodeCallbackContext(context),
+                node.RemoveCertificate, node.NodeId, leaf.Thumbprint, true).ConfigureAwait(false);
+            ServiceResult removeLeaf = removeCertificateResult2.ServiceResult;
             Assert.That(ServiceResult.IsGood(removeLeaf), Is.True);
 
-            ServiceResult removeCa = node.RemoveCertificate.OnCall(
-                context, node.RemoveCertificate, node.NodeId, caCert.Thumbprint, false);
+            RemoveCertificateMethodStateResult removeCertificateResult3 = await node.RemoveCertificate.OnCall(
+                new NodeCallbackContext(context),
+                node.RemoveCertificate, node.NodeId, caCert.Thumbprint, false).ConfigureAwait(false);
+            ServiceResult removeCa = removeCertificateResult3.ServiceResult;
             Assert.That(ServiceResult.IsGood(removeCa), Is.True);
         }
 
@@ -2327,8 +2465,10 @@ namespace Opc.Ua.Server.Tests
 
             // OPC 10000-12 §7.8.2.7: the trusted root is needed to validate
             // the intermediate in the issuer list.
-            ServiceResult result = node.RemoveCertificate!.OnCall!(
-                context, node.RemoveCertificate, node.NodeId, rootCa.Thumbprint, true);
+            RemoveCertificateMethodStateResult removeCertificateResult = await node.RemoveCertificate!.OnCall!(
+                new NodeCallbackContext(context),
+                node.RemoveCertificate, node.NodeId, rootCa.Thumbprint, true).ConfigureAwait(false);
+            ServiceResult result = removeCertificateResult.ServiceResult;
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateChainIncomplete));
             using (ICertificateStore trustedStore = m_trustedStore.OpenStore(m_telemetry))
             {
@@ -2343,8 +2483,10 @@ namespace Opc.Ua.Server.Tests
             {
                 await issuerStore.AddAsync(rootCa).ConfigureAwait(false);
             }
-            ServiceResult removeWithCopy = node.RemoveCertificate.OnCall(
-                context, node.RemoveCertificate, node.NodeId, rootCa.Thumbprint, true);
+            RemoveCertificateMethodStateResult removeCertificateResult2 = await node.RemoveCertificate.OnCall(
+                new NodeCallbackContext(context),
+                node.RemoveCertificate, node.NodeId, rootCa.Thumbprint, true).ConfigureAwait(false);
+            ServiceResult removeWithCopy = removeCertificateResult2.ServiceResult;
             Assert.That(ServiceResult.IsGood(removeWithCopy), Is.True, removeWithCopy.ToString());
         }
 
@@ -2474,8 +2616,10 @@ namespace Opc.Ua.Server.Tests
 
             // OPC 10000-12 §7.8.2.6: a CA-issued certificate whose issuer is
             // not in the TrustList is rejected with a validation error.
-            ServiceResult result = node.AddCertificate!.OnCall!(
-                context, node.AddCertificate, node.NodeId, leaf.RawData.ToByteString(), true);
+            AddCertificateMethodStateResult addCertificateResult = await node.AddCertificate!.OnCall!(
+                new NodeCallbackContext(context),
+                node.AddCertificate, node.NodeId, leaf.RawData.ToByteString(), true).ConfigureAwait(false);
+            ServiceResult result = addCertificateResult.ServiceResult;
             Assert.That(ServiceResult.IsBad(result), Is.True);
 
             using ICertificateStore trustedStore = m_trustedStore.OpenStore(m_telemetry);
@@ -2486,8 +2630,10 @@ namespace Opc.Ua.Server.Tests
 
             // A self-signed certificate passes: untrusted is suppressible.
             using Certificate selfSigned = CreateTestCertificate("CN=TrustList Validated SelfSigned");
-            ServiceResult accepted = node.AddCertificate.OnCall(
-                context, node.AddCertificate, node.NodeId, selfSigned.RawData.ToByteString(), true);
+            AddCertificateMethodStateResult addCertificateResult2 = await node.AddCertificate.OnCall(
+                new NodeCallbackContext(context),
+                node.AddCertificate, node.NodeId, selfSigned.RawData.ToByteString(), true).ConfigureAwait(false);
+            ServiceResult accepted = addCertificateResult2.ServiceResult;
             Assert.That(ServiceResult.IsGood(accepted), Is.True, accepted.ToString());
         }
 
@@ -2519,8 +2665,10 @@ namespace Opc.Ua.Server.Tests
                 .SetRSAKeySize(2048)
                 .CreateForRSA();
 
-            ServiceResult result = node.AddCertificate!.OnCall!(
-                context, node.AddCertificate, node.NodeId, leaf.RawData.ToByteString(), true);
+            AddCertificateMethodStateResult addCertificateResult = await node.AddCertificate!.OnCall!(
+                new NodeCallbackContext(context),
+                node.AddCertificate, node.NodeId, leaf.RawData.ToByteString(), true).ConfigureAwait(false);
+            ServiceResult result = addCertificateResult.ServiceResult;
             Assert.That(ServiceResult.IsBad(result), Is.True);
 
             // The refused certificate is not a rejected peer: the server's
@@ -2566,11 +2714,11 @@ namespace Opc.Ua.Server.Tests
             // The new TrustList drops the CA but keeps the certificate it
             // issued: the CA still in the current issuer store must not make
             // the orphaned certificate validate (OPC 10000-12 §7.8.2.5).
-            ServiceResult result = CloseAndUpdateWith(node, context, new TrustListDataType
+            ServiceResult result = await CloseAndUpdateWithAsync(node, context, new TrustListDataType
             {
                 SpecifiedLists = (uint)(TrustListMasks.TrustedCertificates | TrustListMasks.IssuerCertificates),
                 TrustedCertificates = [leaf.RawData.ToByteString()]
-            });
+            }).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateInvalid));
 
             using (ICertificateStore issuerStore = m_issuerStore.OpenStore(m_telemetry))
@@ -2580,17 +2728,17 @@ namespace Opc.Ua.Server.Tests
             }
 
             // The same certificate with its CA in the uploaded list is valid.
-            result = CloseAndUpdateWith(node, context, new TrustListDataType
+            result = await CloseAndUpdateWithAsync(node, context, new TrustListDataType
             {
                 SpecifiedLists = (uint)(TrustListMasks.TrustedCertificates | TrustListMasks.IssuerCertificates),
                 TrustedCertificates = [leaf.RawData.ToByteString()],
                 IssuerCertificates = [caCert.RawData.ToByteString()]
-            });
+            }).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(result), Is.True, result.ToString());
         }
 
         [Test]
-        public void CloseAndUpdateWithValidationRejectsCertificateRevokedByUploadedCrl()
+        public async Task CloseAndUpdateWithValidationRejectsCertificateRevokedByUploadedCrlAsync()
         {
             TrustListState node = CreateNode();
             TrustList trustList = CreateTrustList(node);
@@ -2614,41 +2762,44 @@ namespace Opc.Ua.Server.Tests
                 .CreateForRSA(caCert);
 
             // The uploaded TrustList revokes one of its own certificates.
-            ServiceResult result = CloseAndUpdateWith(node, context, new TrustListDataType
+            ServiceResult result = await CloseAndUpdateWithAsync(node, context, new TrustListDataType
             {
                 SpecifiedLists = (uint)(TrustListMasks.TrustedCertificates |
                     TrustListMasks.IssuerCertificates | TrustListMasks.IssuerCrls),
                 TrustedCertificates = [leaf.RawData.ToByteString()],
                 IssuerCertificates = [caCert.RawData.ToByteString()],
                 IssuerCrls = [crl.RawData.ToByteString()]
-            });
+            }).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateInvalid));
         }
 
-        private static ServiceResult CloseAndUpdateWith(
+        private static async Task<ServiceResult> CloseAndUpdateWithAsync(
             TrustListState node,
             ISystemContext context,
             TrustListDataType trustListData)
         {
             uint fileHandle = 0;
-            ServiceResult open = node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref fileHandle);
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            ServiceResult open = openResult.ServiceResult;
+            fileHandle = openResult.FileHandle;
             Assert.That(ServiceResult.IsGood(open), Is.True, open.ToString());
-            ServiceResult write = node.Write!.OnCall!(
-                context, node.Write, node.NodeId, fileHandle, EncodeTrustListPayload(context, trustListData));
+            WriteMethodStateResult writeResult = await node.Write!.OnCall!(
+                new NodeCallbackContext(context),
+                node.Write, node.NodeId, fileHandle, EncodeTrustListPayload(context, trustListData)).ConfigureAwait(false);
+            ServiceResult write = writeResult.ServiceResult;
             Assert.That(ServiceResult.IsGood(write), Is.True, write.ToString());
 
-            bool restartRequired = false;
-            return node.CloseAndUpdate!.OnCall!(
-                context, node.CloseAndUpdate, node.NodeId, fileHandle, ref restartRequired);
+            CloseAndUpdateMethodStateResult closeResult = await node.CloseAndUpdate!.OnCall!(
+                new NodeCallbackContext(context), node.CloseAndUpdate, node.NodeId, fileHandle).ConfigureAwait(false);
+            return closeResult.ServiceResult;
         }
 
         [Test]
-        public void CloseAndUpdateWithValidationRejectsNonCaIssuerCertificate()
+        public async Task CloseAndUpdateWithValidationRejectsNonCaIssuerCertificateAsync()
         {
             TrustListState node = CreateNode();
             TrustList trustList = CreateTrustList(node);
@@ -2663,20 +2814,24 @@ namespace Opc.Ua.Server.Tests
             };
 
             uint fileHandle = 0;
-            node.Open!.OnCall!(
-                context,
+            OpenMethodStateResult openResult = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting,
-                ref fileHandle);
-            node.Write!.OnCall!(
-                context, node.Write, node.NodeId, fileHandle, EncodeTrustListPayload(context, trustListData));
+                (int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting).ConfigureAwait(false);
+            fileHandle = openResult.FileHandle;
+            await node.Write!.OnCall!(
+                new NodeCallbackContext(context),
+                node.Write, node.NodeId, fileHandle, EncodeTrustListPayload(context, trustListData)).ConfigureAwait(false);
 
             // OPC 10000-12 §7.8.2.5: the new TrustList is validated before it
             // is applied; a leaf certificate is not a valid issuer.
             bool restartRequired = false;
-            ServiceResult result = node.CloseAndUpdate!.OnCall!(
-                context, node.CloseAndUpdate, node.NodeId, fileHandle, ref restartRequired);
+            CloseAndUpdateMethodStateResult closeAndUpdateResult = await node.CloseAndUpdate!.OnCall!(
+                new NodeCallbackContext(context),
+                node.CloseAndUpdate, node.NodeId, fileHandle).ConfigureAwait(false);
+            ServiceResult result = closeAndUpdateResult.ServiceResult;
+            restartRequired = closeAndUpdateResult.ApplyChangesRequired;
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateInvalid));
         }
 

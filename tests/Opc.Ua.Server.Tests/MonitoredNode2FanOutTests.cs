@@ -33,15 +33,15 @@ namespace Opc.Ua.Server.Tests
         {
             BaseDataVariableState node = CreateNode();
             int reads = 0;
-            node.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant value) =>
+            node.ValueSource = VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
             {
                 Interlocked.Increment(ref reads);
                 return ServiceResult.Good;
-            };
+            });
             var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, CreateServer().Object, node);
-            Mock<IDataChangeMonitoredItem2>[] items = [.. Enumerable.Range(1, 3)
+            Mock<ISampledDataChangeMonitoredItem>[] items = [.. Enumerable.Range(1, 3)
                 .Select(i => CreateItem((uint)i, Attributes.Value))];
-            foreach (Mock<IDataChangeMonitoredItem2> item in items)
+            foreach (Mock<ISampledDataChangeMonitoredItem> item in items)
             {
                 monitoredNode.Add(item.Object);
             }
@@ -52,7 +52,7 @@ namespace Opc.Ua.Server.Tests
             await monitoredNode.DisposeAsync().ConfigureAwait(false);
 
             Assert.That(reads, Is.EqualTo(1));
-            foreach (Mock<IDataChangeMonitoredItem2> item in items)
+            foreach (Mock<ISampledDataChangeMonitoredItem> item in items)
             {
                 Assert.That(QueuedValues(item).Select(v => v.WrappedValue.AsBoxedObject()), Is.EqualTo(new object[] { 42 }));
             }
@@ -75,9 +75,9 @@ namespace Opc.Ua.Server.Tests
             node.Value = 7;
             node.DisplayName = new LocalizedText("name");
             var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, CreateServer().Object, node);
-            Mock<IDataChangeMonitoredItem2> valueItem = CreateItem(1u, Attributes.Value);
-            Mock<IDataChangeMonitoredItem2> displayNameItem = CreateItem(2u, Attributes.DisplayName);
-            Mock<IDataChangeMonitoredItem2> secondDisplayNameItem = CreateItem(3u, Attributes.DisplayName);
+            Mock<ISampledDataChangeMonitoredItem> valueItem = CreateItem(1u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> displayNameItem = CreateItem(2u, Attributes.DisplayName);
+            Mock<ISampledDataChangeMonitoredItem> secondDisplayNameItem = CreateItem(3u, Attributes.DisplayName);
             monitoredNode.Add(valueItem.Object);
             monitoredNode.Add(displayNameItem.Object);
             monitoredNode.Add(secondDisplayNameItem.Object);
@@ -91,7 +91,7 @@ namespace Opc.Ua.Server.Tests
             {
                 Assert.That(values[0].WrappedValue.AsBoxedObject(), Is.EqualTo(7));
             }
-            foreach (Mock<IDataChangeMonitoredItem2> item in new[] { displayNameItem, secondDisplayNameItem })
+            foreach (Mock<ISampledDataChangeMonitoredItem> item in new[] { displayNameItem, secondDisplayNameItem })
             {
                 List<DataValue> names = QueuedValues(item);
                 Assert.That(names, Has.Count.EqualTo(expectDisplayName ? 1 : 0));
@@ -115,9 +115,9 @@ namespace Opc.Ua.Server.Tests
             node.ValueRank = ValueRanks.OneDimension;
             node.Value = s_whole;
             var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, CreateServer().Object, node);
-            Mock<IDataChangeMonitoredItem2> rangeItem = CreateItem(1u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> rangeItem = CreateItem(1u, Attributes.Value);
             rangeItem.Setup(m => m.IndexRange).Returns(new NumericRange(1, 2));
-            Mock<IDataChangeMonitoredItem2> wholeItem = CreateItem(2u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> wholeItem = CreateItem(2u, Attributes.Value);
             monitoredNode.Add(rangeItem.Object);
             monitoredNode.Add(wholeItem.Object);
 
@@ -144,7 +144,7 @@ namespace Opc.Ua.Server.Tests
             var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Mock<IAsyncNodeManager> nodeManager = CreateGatedNodeManager(gate, started);
             var monitoredNode = new MonitoredNode2(nodeManager.Object, CreateServer().Object, node);
-            Mock<IDataChangeMonitoredItem2> item = CreateItem(1u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1u, Attributes.Value);
             monitoredNode.Add(item.Object);
 
             Task writer = Task.Run(async () =>
@@ -182,9 +182,9 @@ namespace Opc.Ua.Server.Tests
             var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Mock<IAsyncNodeManager> nodeManager = CreateGatedNodeManager(gate, started);
             var monitoredNode = new MonitoredNode2(nodeManager.Object, CreateServer().Object, node);
-            Mock<IDataChangeMonitoredItem2> first = CreateItem(1u, Attributes.Value);
-            Mock<IDataChangeMonitoredItem2> removed = CreateItem(2u, Attributes.Value);
-            Mock<IDataChangeMonitoredItem2> added = CreateItem(3u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> first = CreateItem(1u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> removed = CreateItem(2u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> added = CreateItem(3u, Attributes.Value);
             monitoredNode.Add(first.Object);
             monitoredNode.Add(removed.Object);
 
@@ -224,8 +224,8 @@ namespace Opc.Ua.Server.Tests
         {
             BaseDataVariableState node = CreateNode();
             var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, CreateServer().Object, node);
-            Mock<IDataChangeMonitoredItem2> removed = CreateItem(1u, Attributes.Value);
-            Mock<IDataChangeMonitoredItem2> added = CreateItem(2u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> removed = CreateItem(1u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> added = CreateItem(2u, Attributes.Value);
             monitoredNode.Add(removed.Object);
 
             node.Value = 1;
@@ -340,7 +340,7 @@ namespace Opc.Ua.Server.Tests
         {
             BaseDataVariableState node = CreateNode();
             var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, CreateServer().Object, node);
-            Mock<IDataChangeMonitoredItem2> item = CreateItem(1u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1u, Attributes.Value);
             monitoredNode.Add(item.Object);
             await monitoredNode.OnMonitoredNodeChangedAsync(
                 s_context, node, NodeStateChangeMasks.Value).ConfigureAwait(false);
@@ -418,13 +418,13 @@ namespace Opc.Ua.Server.Tests
             return server;
         }
 
-        private static Mock<IDataChangeMonitoredItem2> CreateItem(uint id, uint attributeId)
+        private static Mock<ISampledDataChangeMonitoredItem> CreateItem(uint id, uint attributeId)
         {
             var session = new Mock<ISession>();
             var identity = new Mock<IUserIdentity>();
             session.Setup(s => s.EffectiveIdentity).Returns(identity.Object);
 
-            var item = new Mock<IDataChangeMonitoredItem2>();
+            var item = new Mock<ISampledDataChangeMonitoredItem>();
             item.Setup(m => m.Id).Returns(id);
             item.Setup(m => m.AttributeId).Returns(attributeId);
             item.Setup(m => m.IndexRange).Returns(NumericRange.Null);
@@ -434,10 +434,10 @@ namespace Opc.Ua.Server.Tests
             return item;
         }
 
-        private static List<DataValue> QueuedValues(Mock<IDataChangeMonitoredItem2> item)
+        private static List<DataValue> QueuedValues(Mock<ISampledDataChangeMonitoredItem> item)
         {
             return [.. item.Invocations
-                .Where(i => i.Method.Name == nameof(IDataChangeMonitoredItem2.QueueValue))
+                .Where(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue))
                 .Select(i => (DataValue)i.Arguments[0]!)];
         }
 

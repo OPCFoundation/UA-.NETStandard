@@ -52,29 +52,6 @@ namespace Opc.Ua
             => m_complexTypeResolver.DataTypeSystem;
 
         /// <summary>
-        /// Obsolete constructor
-        /// </summary>
-        [Obsolete("Use ComplexTypeSystem(IComplexTypeResolver, ITelemetryContext) instead.")]
-        public ComplexTypeSystem(IComplexTypeResolver complexTypeResolver)
-            // Telemetry is required by the modern ctor; this obsolete bridge forwards null!
-            // to preserve the resolver-only instantiation pattern.
-            : this(complexTypeResolver, (ITelemetryContext)null!)
-        {
-        }
-
-        /// <summary>
-        /// Obsolete constructor
-        /// </summary>
-        [Obsolete("Use ComplexTypeSystem(IComplexTypeResolver, IComplexTypeFactory, ITelemetryContext) instead.")]
-        public ComplexTypeSystem(
-            IComplexTypeResolver complexTypeResolver,
-            IComplexTypeFactory complexTypeBuilderFactory)
-            // Telemetry is required by the modern ctor; this obsolete bridge forwards null!.
-            : this(complexTypeResolver, complexTypeBuilderFactory, null!)
-        {
-        }
-
-        /// <summary>
         /// Initializes the type system with a complex type resolver to load the custom types.
         /// </summary>
         public ComplexTypeSystem(
@@ -286,18 +263,6 @@ namespace Opc.Ua
                 }
                 return false;
             }
-        }
-
-        /// <summary>
-        /// <see cref="LoadAsync(bool, bool, CancellationToken)"/>
-        /// </summary>
-        [Obsolete("Use LoadAsync instead.")]
-        public Task<bool> Load(
-            bool onlyEnumTypes = false,
-            bool throwOnError = false,
-            CancellationToken ct = default)
-        {
-            return LoadAsync(onlyEnumTypes, throwOnError, ct).AsTask();
         }
 
         /// <summary>

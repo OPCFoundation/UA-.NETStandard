@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # AutoID Devices
 
 The AutoID packages implement
@@ -268,10 +273,8 @@ receives the stand-alone runtime, so configuration code can be shared by both
 hosting paths. `Opc.Ua.AutoID.Server` references only the Machinery model for component
 identification. A stand-alone server loads only the DI and AutoID models.
 
-`AddAutoIdToMachinery` remains available as an obsolete alias of `AddAutoIdModel`
-in the same server package. It forwards options and model registration without
-claiming an owner or depending on the Machinery server package. Use `AddAutoIdModel`
-in new code and register owner configuration before dependent reader callbacks.
+Use `AddAutoIdModel` and register owner configuration before dependent reader
+callbacks.
 
 For a plain DI owner, use `AddOpcUaDi().AddAutoIdModel()` and
 `ConfigureAutoIdFor<DiNodeManager>`. The

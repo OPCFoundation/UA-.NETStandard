@@ -41,12 +41,14 @@ namespace Opc.Ua.Aot.Tests
             eventFilter.AddSelectClause(
                 ObjectTypeIds.BaseEventType, QualifiedName.From("Message"));
 
-            using var subscription = new Subscription(fixture.Session.DefaultSubscription)
+            using var subscription = new Subscription(fixture.Session.MessageContext.Telemetry)
             {
                 DisplayName = "AotDrumHeartbeats",
                 PublishingEnabled = true,
                 PublishingInterval = 250,
-                KeepAliveCount = 10
+                KeepAliveCount = 10,
+                LifetimeCount = 1000,
+                Priority = 255
             };
 
             fixture.Session.AddSubscription(subscription);

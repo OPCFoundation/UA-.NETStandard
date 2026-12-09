@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace Opc.Ua.Server
 {
-    public sealed partial class NodeManagerLifecycle
+    internal sealed partial class NodeManagerLifecycle
     {
         /// <summary>
         /// Transfers the host's exact stable system identities to the server's generation owner.

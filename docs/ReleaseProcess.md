@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Release process
 
 This is the authoritative procedure for every release operation on this
@@ -40,8 +43,10 @@ without any other context.
   shares the same root version except the **preview-only families**.
 - **Preview-only families** - the XRegistry, WoT Connectivity,
   Robotics, CranesHoists, Redundancy, Positioning, OpenUSD, and AI package
-  families, the Vision.OpenUsd renderer, the Robotics, CranesHoists, Positioning, WotCon and XRegistry MCP extensions, and the OpenUSD connector
-  tools. `version.targets` keeps these on a `-preview.N` suffix even when the
+  families, the Vision.OpenUsd renderer, the Robotics, CranesHoists,
+  Positioning, WotCon and XRegistry MCP extensions, the opt-in GDS FDO adapter
+  (`Opc.Ua.Gds.Fdo`, which depends on the prerelease `Fdo` package), and the
+  OpenUSD connector tools. `version.targets` keeps these on a `-preview.N` suffix even when the
   root version is an exact stable release. The full, single source of truth
   for which package IDs this covers is `_IsPreviewPackage` in
   `version.targets` (build-time) and `Test-PreviewPackageId` in
@@ -107,7 +112,8 @@ Every procedure below starts here.
    dotnet --version
    gh auth status
    ```
-   *Completion evidence*: a .NET 10 SDK version, and `gh` reports an
+   *Completion evidence*: a .NET 11 SDK version (`global.json` pins
+   `11.0.100` with `latestFeature` roll-forward), and `gh` reports an
    authenticated account with access to `OPCFoundation/UA-.NETStandard`.
    Promotion (`release.yml`) additionally requires the `release` GitHub
    Environment's approval; you cannot grant that to yourself; a repository
@@ -161,6 +167,15 @@ Every procedure below starts here.
 
 ## Branch and channel model
 
+- `master20` is the development branch for the 2.0 line. It was cut from
+  `master` at `8cf324148` (the commit merged into `release/2.0` for `2.0.3`)
+  when `master` moved to `2.1.0-preview.{height}`, and carries the next 2.0
+  patch's `-preview.{height}` version. 2.0 fixes land on `master20` by PR;
+  `master` is no longer merged into `release/2.0`. A 2.0 patch release
+  merges `master20` into `release/2.0` instead (see
+  [Patch release](#patch-release)). `master20` pushes run the full CI like
+  `master`, but are built unsigned and never publish packages; the 2.0 line
+  publishes only from `release/2.0`.
 - `master` always carries a `-preview.{height}` root version for the next
   minor release under development (e.g. `2.0.0-preview.{height}` while `2.0`
   is being prepared, `2.1.0-preview.{height}` once `2.0` has shipped).
@@ -316,6 +331,10 @@ run of this same procedure).
 
 2. Collect and backport the fixes intended for this patch (see
    [Routine backport](#routine-backport) for each one) before continuing.
+   For `release/2.0`, the fixes are already collected on `master20`: branch
+   from `origin/release/2.0`, merge `origin/master20` into it, and make that
+   merge the release PR together with step 3 (merge it with "Create a merge
+   commit", not squash, so later merges stay small).
 
 3. Open a PR against `release/<major>.<minor>` that sets `version.json`'s
    `"version"` to the exact next patch (e.g. `"2.0.1"`, no prerelease label),
@@ -329,6 +348,8 @@ run of this same procedure).
 5. After promotion, open a PR against the same release branch advancing
    `version.json` to the *following* patch's preview version (e.g.
    `"2.0.2-preview.{height}"`) before accepting further servicing work.
+   For the 2.0 line, advance `master20` to the same preview version in a
+   second PR.
 
 ## Minor release
 
@@ -355,17 +376,28 @@ out of an older line.
 Ports an already-merged, already-tested fix from `master` onto a release
 branch for an upcoming patch.
 
+The **backport target** below is the branch that collects fixes for the
+line's next patch:
+
+- For the 2.0 line it is `master20`, never `release/2.0` directly. The fix
+  reaches `release/2.0` with the next patch's `master20` merge (see
+  [Patch release](#patch-release) step 2). A fix that is written on
+  `master20` first must also be ported forward to `master`.
+- For every other line it is the release branch itself,
+  `release/<major>.<minor>`.
+
 **Owner**: any contributor.
 
 **Preconditions**: the fix already has a merged commit on `master`; the
-[common preflight](#common-preflight) is complete; you know the target
-`release/<major>.<minor>` branch and the commit SHA to port.
+[common preflight](#common-preflight) is complete; you know the
+backport target and the commit SHA to port.
 
-1. Branch from the release line, not from `master`:
+1. Branch from the backport target, not from `master`. For the 2.0 line:
    ```powershell
-   git fetch origin release/2.0
-   git switch -c backport-<short-description> origin/release/2.0
+   git fetch origin master20
+   git switch -c backport-<short-description> origin/master20
    ```
+   For another line, use `release/<major>.<minor>` in place of `master20`.
 
 2. Cherry-pick the fix with traceability to its source commit. Never
    cherry-pick a version-only or release-preparation commit (that would
@@ -377,11 +409,11 @@ branch for an upcoming patch.
    unrelated `master`-only changes, and do not alter `version.json` or
    `preview-version.props` in this PR.
 
-3. Push and open a PR **against the release branch**
-   (`release/<major>.<minor>`, not `master`). Reference the original `master`
-   PR/commit in the description.
-   *Completion evidence*: required checks pass on the release branch build;
-   the PR is reviewed and merged.
+3. Push and open a PR **against the backport target** (`master20` for the
+   2.0 line, otherwise `release/<major>.<minor>`; never `master`). Reference
+   the original `master` PR/commit in the description.
+   *Completion evidence*: required checks pass on the backport target's
+   build; the PR is reviewed and merged.
 
 4. Confirm the fix is included in the next
    [Patch release](#patch-release) for that line.
@@ -400,19 +432,24 @@ have identified every maintained release line the defect affects (there may
 be more than one) and the current state of `master`.
 
 1. Start on the **oldest** affected maintained release branch. Branch, fix,
-   and open a PR against that release branch exactly as in
-   [Routine backport](#routine-backport) steps 1-3, except the fix itself is
-   authored fresh here rather than cherry-picked from an existing commit.
+   and open a PR against that release branch as in
+   [Routine backport](#routine-backport) steps 1-3, except that the fix itself
+   is authored fresh here rather than cherry-picked from an existing commit,
+   and that the target is always the release branch itself: for the 2.0 line
+   the hotfix goes straight to `release/2.0`, not through `master20`.
 
 2. Once merged there, forward-port the same fix (cherry-pick with `-x` from
    the release-branch commit this time) into every newer affected maintained
    release line, in ascending order, each through its own PR against that
-   line.
+   line. A fix merged into `release/2.0` is also forward-ported into
+   `master20` through its own PR, so 2.0 servicing work on `master20` has it
+   too.
 
 3. Forward-port the same fix into `master` last, through an ordinary PR.
 
 4. Track the forward-port chain to completion explicitly (for example in the
-   original issue or PR description): list every affected line, and do not
+   original issue or PR description): list every affected line (and
+   `master20` for a 2.0 hotfix), and do not
    consider the hotfix done until each one has a merged PR. A hotfix that
    never reaches `master` will keep reappearing on every future release of
    the older line.

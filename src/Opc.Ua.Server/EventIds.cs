@@ -83,9 +83,9 @@ namespace Opc.Ua
         public const int DataChangeQueueHandler = 120;
 
         /// <summary>
-        /// Event identifier offset for diagnostics node management messages.
+        /// Event identifier offset for server node manager messages.
         /// </summary>
-        public const int DiagnosticsNodeManager = 130;
+        public const int ServerNodeManager = 130;
 
         /// <summary>
         /// Event identifier offset for event monitored-item queue messages.

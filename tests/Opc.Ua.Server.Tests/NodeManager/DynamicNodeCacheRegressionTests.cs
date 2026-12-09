@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
@@ -27,7 +26,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [TestCase("sharedComponent")]
         [TestCase("validated")]
         [TestCase("miss")]
-        public void CacheLookupPreservesHitsAndFallsBackOnMiss(string source)
+        public async Task CacheLookupPreservesHitsAndFallsBackOnMissAsync(string source)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
@@ -67,7 +66,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         break;
                 }
 
-                NodeState result = manager.Find(handle, cache);
+                NodeState result = await manager.FindAsync(handle, cache).ConfigureAwait(false);
                 if (source == "miss")
                 {
                     Assert.That(result, Is.Null);
@@ -83,7 +82,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Exposes dynamic-node cache lookup and shared-component registration for focused cache tests.
         /// </summary>
-        private sealed class CacheHooks : CustomNodeManager2
+        private sealed class CacheHooks : AsyncCustomNodeManager
         {
             /// <summary>
             /// Creates a node manager whose dynamic caches can be populated and queried directly.
@@ -96,9 +95,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>
             /// Resolves a handle through the request cache and manager-owned component cache.
             /// </summary>
-            public NodeState Find(NodeHandle handle, IDictionary<NodeId, NodeState> cache)
+            public ValueTask<NodeState> FindAsync(NodeHandle handle, IDictionary<NodeId, NodeState> cache)
             {
-                return FindNodeInCache(SystemContext, handle, cache)!;
+                return FindNodeInCacheAsync(SystemContext, handle, cache);
             }
 
             /// <summary>

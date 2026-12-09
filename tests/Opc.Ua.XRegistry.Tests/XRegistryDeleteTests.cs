@@ -85,12 +85,11 @@ namespace Opc.Ua.XRegistry.Tests
                 nm.SystemContext, null!, group, "urn:doc", string.Empty, true, CancellationToken.None)
                 .ConfigureAwait(false);
             var resource = (ResourceState)nm.Find(created.ResourceNodeId)!;
-            await resource.Write!.OnCallAsync!(
-                nm.SystemContext, resource.Write, created.ResourceNodeId, created.FileHandle,
-                ByteString.From(document), CancellationToken.None).ConfigureAwait(false);
-            await resource.Close!.OnCallAsync!(
-                nm.SystemContext, resource.Close, created.ResourceNodeId, created.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+            await resource.Write!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Write, created.ResourceNodeId, created.FileHandle,
+                ByteString.From(document)).ConfigureAwait(false);
+            await resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Close, created.ResourceNodeId, created.FileHandle).ConfigureAwait(false);
 
             string storeKey = created.ResourceNodeId.ToString()!;
             var fastPathNodeId = new NodeId(ByteString.From(document), NamespaceIndex(nm));

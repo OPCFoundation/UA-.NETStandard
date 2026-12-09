@@ -170,36 +170,5 @@ namespace Opc.Ua
             /// </summary>
             public const int All = 0x3FF;
         }
-
-        /// <summary>
-        /// Format a log string of the certificate
-        /// </summary>
-        /// <param name="certificate"></param>
-        /// <returns></returns>
-        [Obsolete("Use Certificate.ToString() instead.")]
-        public static string AsLogSafeString(this X509Certificate2 certificate)
-        {
-            if (certificate == null)
-            {
-                return "(none)";
-            }
-            var buffer = new StringBuilder();
-            buffer
-                .Append('[')
-                .Append(certificate.Subject)
-                .Append("], [")
-                .Append(certificate.Thumbprint)
-                .Append(']');
-
-            if (certificate.Handle == IntPtr.Zero)
-            {
-                buffer.Append(" !!DISPOSED!!");
-            }
-            else if (certificate.HasPrivateKey)
-            {
-                buffer.Append(" (with Private Key)");
-            }
-            return buffer.ToString();
-        }
     }
 }

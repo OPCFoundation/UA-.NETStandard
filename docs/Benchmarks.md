@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Performance Benchmarks
 
 This document explains how to run the **2.0** stack's BenchmarkDotNet
@@ -1007,7 +1012,7 @@ sampling with a **managed client**, use the matching 48-session, five-subscripti
 1,000-item shape from [#4955](https://github.com/OPCFoundation/UA-.NETStandard/pull/4955):
 
 ```powershell
-ServerLoadHarness.exe run --scenario counters --sessions 48 --subs 5 --nodes 1000 --sampling 100 --pub 100 --async-node-manager 1 --duration 20 --warmup 15
+ServerLoadHarness.exe run --scenario counters --sessions 48 --subs 5 --nodes 1000 --sampling 100 --pub 100 --duration 20 --warmup 15
 ```
 
 Report managed `counters` results separately from native `native-subs` results.

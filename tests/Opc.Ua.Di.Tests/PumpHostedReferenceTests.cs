@@ -187,12 +187,14 @@ namespace Opc.Ua.Di.Tests
                 });
 
                 using var subscription = new Ua.Client.Subscription(
-                    session.DefaultSubscription)
+                    session.MessageContext.Telemetry)
                 {
                     DisplayName = "Pump simulation and events",
                     PublishingEnabled = true,
                     PublishingInterval = 250,
-                    KeepAliveCount = 10
+                    KeepAliveCount = 10,
+                    LifetimeCount = 1000,
+                    Priority = 255
                 };
                 session.AddSubscription(subscription);
                 await subscription.CreateAsync(CancellationToken.None)

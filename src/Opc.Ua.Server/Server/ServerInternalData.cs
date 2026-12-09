@@ -277,9 +277,11 @@ namespace Opc.Ua.Server
             m_conformanceUnitsManager?.Dispose();
             m_conformanceUnitsManager = null;
             m_nodeManager = null;
-            m_diagnosticsNodeManager = null;
-            m_configurationNodeManager = null;
-            m_coreNodeManager = null;
+            m_serverNodeManager = null;
+            m_diagnostics = null;
+            m_capabilities = null;
+            ServerConfiguration = null;
+            NamespaceMetadata = null;
             m_sessionManager?.Dispose();
             m_sessionManager = null;
             if (m_subscriptionManager is IAsyncDisposable asyncSubscriptionManager)
@@ -366,7 +368,7 @@ namespace Opc.Ua.Server
         /// A snapshot of the transport listeners currently bound to the
         /// server. Populated by <see cref="StandardServer"/> once
         /// listeners are opened so consumers such as
-        /// <see cref="ConfigurationNodeManager"/> can fan-out post-
+        /// <see cref="ServerConfigurationService"/> can fan-out post-
         /// response channel cuts per OPC UA Part 12 §7.10.9.
         /// </summary>
         /// <remarks>
@@ -396,7 +398,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// A snapshot of the endpoints currently advertised by the server,
         /// populated by <see cref="StandardServer"/> once endpoints are
-        /// created so <see cref="ConfigurationNodeManager"/> can enforce the
+        /// created so <see cref="ServerConfigurationService"/> can enforce the
         /// OPC UA Part 12 §7.10.7 endpoint-reference rule for
         /// <c>DeleteCertificate</c>. Surfaced through the optional
         /// <see cref="IServerEndpointRegistryProvider"/> interface so
@@ -517,25 +519,27 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Stores the MasterNodeManager, the DiagnosticsNodeManager and the CoreNodeManager
+        /// Stores the MasterNodeManager and the server node manager
         /// </summary>
         /// <remarks>
-        /// Binding the master node manager also binds the three managers it owns, because
+        /// Binding the master node manager also binds the server node manager and its components, because
         /// they are reached through it and have no independent lifetime.
         /// </remarks>
         /// <param name="nodeManager">The node manager.</param>
         [MemberNotNull(
             nameof(m_nodeManager),
-            nameof(m_diagnosticsNodeManager),
-            nameof(m_configurationNodeManager),
-            nameof(m_coreNodeManager))]
+            nameof(m_serverNodeManager),
+            nameof(m_diagnostics),
+            nameof(m_capabilities))]
         public void SetNodeManager(IMasterNodeManager nodeManager)
         {
             ThrowIfBindPhaseComplete();
             m_nodeManager = nodeManager;
-            m_diagnosticsNodeManager = nodeManager.DiagnosticsNodeManager!;
-            m_configurationNodeManager = nodeManager.ConfigurationNodeManager!;
-            m_coreNodeManager = nodeManager.CoreNodeManager!;
+            m_serverNodeManager = nodeManager.ServerNodeManager!;
+            m_diagnostics = nodeManager.ServerNodeManager?.Diagnostics!;
+            m_capabilities = nodeManager.ServerNodeManager?.Capabilities!;
+            ServerConfiguration = nodeManager.ServerNodeManager?.ServerConfiguration;
+            NamespaceMetadata = nodeManager.ServerNodeManager?.NamespaceMetadata;
         }
 
         /// <summary>
@@ -873,7 +877,7 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public T? FindPredefinedNode<T>(NodeId nodeId) where T : NodeState
         {
-            return m_diagnosticsNodeManager?.FindPredefinedNode<T>(nodeId);
+            return m_serverNodeManager?.FindPredefinedNode<T>(nodeId);
         }
 
         /// <inheritdoc/>
@@ -885,23 +889,7 @@ namespace Opc.Ua.Server
                 return [];
             }
 
-            // A node manager is registered as an asynchronous manager and surfaced again
-            // through a synchronous adapter. A manager that already implements INodeManager
-            // is its own adapter, so the two lists overlap and the capability may sit on
-            // either face; both are searched and the overlap is removed.
-            //
-            // The overlap is the *same instance* appearing twice, so identity is the only
-            // correct comparison. Distinct() would use EqualityComparer<T>.Default and
-            // honour an Equals override on an implementation, silently collapsing two
-            // managers that merely compare equal.
-            List<T> asyncManagers = [.. nodeManager.AsyncNodeManagers.OfType<T>()];
-
-            return asyncManagers.Concat(
-#pragma warning disable CS0618, UA0031 // Legacy managers registered only through the sync list still count.
-                nodeManager.NodeManagers
-#pragma warning restore CS0618, UA0031
-                    .OfType<T>()
-                    .Where(manager => !asyncManagers.Exists(known => ReferenceEquals(known, manager))));
+            return [.. nodeManager.AsyncNodeManagers.OfType<T>()];
         }
 
         /// <summary>
@@ -960,47 +948,47 @@ namespace Opc.Ua.Server
         /// </summary>
         internal IMainNodeManagerFactory? BoundMainNodeManagerFactory => m_mainNodeManagerFactory;
 
-        /// <summary>
-        /// The internal node manager for the servers.
-        /// </summary>
-        /// <value>The core node manager.</value>
+        /// <inheritdoc/>
         /// <exception cref="InvalidOperationException">
         /// The server has not bound it yet, or has shut down
         /// (<see cref="ObjectDisposedException"/>).
         /// </exception>
-        public ICoreNodeManager CoreNodeManager => m_coreNodeManager ?? throw NotBound(nameof(CoreNodeManager));
+        public IServerNodeManager ServerNodeManager => m_serverNodeManager ?? throw NotBound(nameof(ServerNodeManager));
 
         /// <summary>
-        /// <see cref="CoreNodeManager"/>, or <see langword="null"/> while it is not bound.
+        /// <see cref="ServerNodeManager"/>, or <see langword="null"/> while it is not bound.
         /// </summary>
-        internal ICoreNodeManager? BoundCoreNodeManager => m_coreNodeManager;
-
-        /// <summary>
-        /// Returns the node manager that managers the server diagnostics.
-        /// </summary>
-        /// <value>The diagnostics node manager.</value>
-        /// <exception cref="InvalidOperationException">
-        /// The server has not bound it yet, or has shut down
-        /// (<see cref="ObjectDisposedException"/>).
-        /// </exception>
-        public IDiagnosticsNodeManager DiagnosticsNodeManager => m_diagnosticsNodeManager ?? throw NotBound(nameof(DiagnosticsNodeManager));
-
-        /// <summary>
-        /// <see cref="DiagnosticsNodeManager"/>, or <see langword="null"/> while it is not bound.
-        /// </summary>
-        internal IDiagnosticsNodeManager? BoundDiagnosticsNodeManager => m_diagnosticsNodeManager;
+        internal IServerNodeManager? BoundServerNodeManager => m_serverNodeManager;
 
         /// <inheritdoc/>
         /// <exception cref="InvalidOperationException">
         /// The server has not bound it yet, or has shut down
         /// (<see cref="ObjectDisposedException"/>).
         /// </exception>
-        public IConfigurationNodeManager ConfigurationNodeManager => m_configurationNodeManager ?? throw NotBound(nameof(ConfigurationNodeManager));
+        public IServerDiagnostics Diagnostics => m_diagnostics ?? throw NotBound(nameof(Diagnostics));
 
         /// <summary>
-        /// <see cref="ConfigurationNodeManager"/>, or <see langword="null"/> while it is not bound.
+        /// <see cref="Diagnostics"/>, or <see langword="null"/> while it is not bound.
         /// </summary>
-        internal IConfigurationNodeManager? BoundConfigurationNodeManager => m_configurationNodeManager;
+        internal IServerDiagnostics? BoundDiagnostics => m_diagnostics;
+
+        /// <inheritdoc/>
+        /// <exception cref="InvalidOperationException">
+        /// The server has not bound it yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        public IServerCapabilitiesRegistry Capabilities => m_capabilities ?? throw NotBound(nameof(Capabilities));
+
+        /// <summary>
+        /// <see cref="Capabilities"/>, or <see langword="null"/> while it is not bound.
+        /// </summary>
+        internal IServerCapabilitiesRegistry? BoundCapabilities => m_capabilities;
+
+        /// <inheritdoc/>
+        public IServerConfigurationService? ServerConfiguration { get; private set; }
+
+        /// <inheritdoc/>
+        public INamespaceMetadataService? NamespaceMetadata { get; private set; }
 
         /// <summary>
         /// The manager for events that all components use to queue events that occur.
@@ -1186,13 +1174,6 @@ namespace Opc.Ua.Server
         public ITelemetryContext Telemetry => MessageContext.Telemetry;
 
         /// <summary>
-        /// Returns the status object for the server.
-        /// </summary>
-        /// <value>The status.</value>
-        [Obsolete("No longer thread safe. To read the value use CurrentState, to write use UpdateServerStatus.")]
-        public ServerStatusValue Status => NonThreadSafeStatus;
-
-        /// <summary>
         /// Gets or sets the current state of the server.
         /// </summary>
         /// <value>The state of the current.</value>
@@ -1266,7 +1247,7 @@ namespace Opc.Ua.Server
                 update.Invoke(ServerDiagnostics);
 
                 // mark diagnostic nodes dirty
-                m_diagnosticsNodeManager?.ForceDiagnosticsScan();
+                m_diagnostics?.ForceDiagnosticsScan();
             }
         }
 
@@ -1346,12 +1327,12 @@ namespace Opc.Ua.Server
         {
             get
             {
-                if (m_diagnosticsNodeManager == null)
+                if (m_diagnostics == null)
                 {
                     return false;
                 }
 
-                return m_diagnosticsNodeManager.DiagnosticsEnabled;
+                return m_diagnostics.DiagnosticsEnabled;
             }
         }
 
@@ -1821,7 +1802,7 @@ namespace Opc.Ua.Server
         {
             // get the server object.
             ServerObjectState serverObject = m_serverObject =
-                DiagnosticsNodeManager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
+                ServerNodeManager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
 
             // update server capabilities.
             ServerCapabilitiesState serverCapabilities = serverObject.ServerCapabilities!;
@@ -1833,7 +1814,7 @@ namespace Opc.Ua.Server
                 .. m_configuration.ServerConfiguration!.ServerProfileArray
             ];
 
-            BaseVariableState conformanceUnits = DiagnosticsNodeManager.FindPredefinedNode<BaseVariableState>(
+            BaseVariableState conformanceUnits = ServerNodeManager.FindPredefinedNode<BaseVariableState>(
                 VariableIds.Server_ServerCapabilities_ConformanceUnits);
             conformanceUnits?.Value = Variant.From(Array.Empty<QualifiedName>().ToArrayOf());
 
@@ -1861,7 +1842,7 @@ namespace Opc.Ua.Server
             // global MaxSubscriptionCount as the per-session ceiling — the
             // SDK doesn't track per-session limits separately at this
             // layer. The node itself is lazy-added by
-            // DiagnosticsNodeManager.LoadPredefinedNodesAsync.
+            // ServerNodeManager.LoadPredefinedNodesAsync.
             serverCapabilities.MaxSubscriptionsPerSession!.Value = (uint)Math.Max(1,
                 m_configuration.ServerConfiguration.MaxSubscriptionCount);
 
@@ -1887,7 +1868,7 @@ namespace Opc.Ua.Server
 
             // Operational-limit Properties: per Part 5 §6.3.4, any exposed
             // operational-limit Property shall have a non-zero value.
-            // DiagnosticsNodeManager.LoadPredefinedNodesAsync lazy-adds the
+            // ServerNodeManager.LoadPredefinedNodesAsync lazy-adds the
             // typed slots for every Property; here we either set the value
             // when the configured value is non-zero, or null out the typed
             // slot so the Property is not exposed in the address space.
@@ -1935,21 +1916,21 @@ namespace Opc.Ua.Server
             const PubSubState pubSubState = PubSubState.Disabled;
 
             BaseVariableState default_PubSubState =
-                DiagnosticsNodeManager.FindPredefinedNode<BaseVariableState>(
+                ServerNodeManager.FindPredefinedNode<BaseVariableState>(
                     VariableIds.PublishSubscribe_Status_State);
             default_PubSubState.Value = Variant.From(pubSubState);
 
             // setup value for SupportedTransportProfiles
             BaseVariableState default_SupportedTransportProfiles =
-                DiagnosticsNodeManager.FindPredefinedNode<BaseVariableState>(
+                ServerNodeManager.FindPredefinedNode<BaseVariableState>(
                     VariableIds.PublishSubscribe_SupportedTransportProfiles);
             default_SupportedTransportProfiles.Value = "uadp";
 
             // setup callbacks for dynamic values.
-            serverObject.NamespaceArray!.OnSimpleReadValue = OnReadNamespaceArray;
+            serverObject.NamespaceArray!.ValueSource = VariableValueSource.Callback(OnReadNamespaceArray);
             serverObject.NamespaceArray.MinimumSamplingInterval = 1000;
 
-            serverObject.ServerArray!.OnSimpleReadValue = OnReadServerArray;
+            serverObject.ServerArray!.ValueSource = VariableValueSource.Callback(OnReadServerArray);
             serverObject.ServerArray.MinimumSamplingInterval = 1000;
 
             // UrisVersion starts at the startup time (Part 5 §6.3.1, Part 4 §7.43) and is raised
@@ -1958,7 +1939,7 @@ namespace Opc.Ua.Server
             // change no caller reported as well.
             if (serverObject.UrisVersion is { } urisVersion)
             {
-                urisVersion.OnSimpleReadValue = OnReadUrisVersion;
+                urisVersion.ValueSource = VariableValueSource.Callback(OnReadUrisVersion);
                 urisVersion.MinimumSamplingInterval = 1000;
                 ServerUrisVersion.Update(this);
             }
@@ -1970,10 +1951,9 @@ namespace Opc.Ua.Server
                 .CurrentReadOrWrite;
             serverObject.ServerDiagnostics.EnabledFlag.OnReadUserAccessLevel
                 = OnReadDiagnosticsEnabledFlagUserAccessLevel;
-            serverObject.ServerDiagnostics.EnabledFlag.OnSimpleReadValue
-                = OnReadDiagnosticsEnabledFlag;
-            serverObject.ServerDiagnostics.EnabledFlag.OnSimpleWriteValueAsync
-                = OnWriteDiagnosticsEnabledFlagAsync;
+            serverObject.ServerDiagnostics.EnabledFlag.ValueSource = new CallbackValueSource(
+                CallbackValueSource.FromHandlers(OnReadDiagnosticsEnabledFlag).Read,
+                OnWriteDiagnosticsEnabledFlagAsync);
             serverObject.ServerDiagnostics.EnabledFlag.MinimumSamplingInterval = 1000;
 
             // initialize status.
@@ -1995,7 +1975,7 @@ namespace Opc.Ua.Server
                 BuildDate = m_serverDescription.BuildDate
             };
             BuildInfoVariableState buildInfoVariableState =
-                DiagnosticsNodeManager.FindPredefinedNode<BuildInfoVariableState>(
+                ServerNodeManager.FindPredefinedNode<BuildInfoVariableState>(
                     VariableIds.Server_ServerStatus_BuildInfo);
             var buildInfoVariable = new BuildInfoVariableValue(
                 buildInfoVariableState,
@@ -2032,34 +2012,34 @@ namespace Opc.Ua.Server
                 RejectedRequestsCount = 0
             };
 
-            await DiagnosticsNodeManager.CreateServerDiagnosticsAsync(
+            await Diagnostics.CreateServerDiagnosticsAsync(
                 DefaultSystemContext,
                 ServerDiagnostics,
                 OnUpdateDiagnostics,
                 cancellationToken).ConfigureAwait(false);
 
             // set the diagnostics enabled state.
-            await DiagnosticsNodeManager.SetDiagnosticsEnabledAsync(
+            await Diagnostics.SetDiagnosticsEnabledAsync(
                 DefaultSystemContext,
                 m_configuration.ServerConfiguration.DiagnosticsEnabled,
                 cancellationToken).ConfigureAwait(false);
 
-            var configurationNodeManager = DiagnosticsNodeManager as ConfigurationNodeManager;
-            if (configurationNodeManager != null)
+            IServerConfigurationService? serverConfiguration = ServerConfiguration;
+            if (serverConfiguration != null)
             {
-                await configurationNodeManager.CreateServerConfigurationAsync(
+                await serverConfiguration.CreateServerConfigurationAsync(
                     DefaultSystemContext,
                     m_configuration,
                     cancellationToken).ConfigureAwait(false);
             }
-            if (configurationNodeManager != null)
+            if (serverConfiguration != null)
             {
-                await configurationNodeManager.RecoverConfigurationFileUpdateAsync(cancellationToken)
+                await serverConfiguration.RecoverConfigurationFileUpdateAsync(cancellationToken)
                     .ConfigureAwait(false);
             }
 
             // Initialize history capabilities and update Server EventNotifier accordingly
-            await DiagnosticsNodeManager.UpdateServerEventNotifierAsync(cancellationToken)
+            await Capabilities.UpdateServerEventNotifierAsync(cancellationToken)
                 .ConfigureAwait(false);
 
             foreach (IAsyncNodeManager nodeManager in NodeManager.AsyncNodeManagers)
@@ -2073,8 +2053,7 @@ namespace Opc.Ua.Server
 
             Auditing = m_configuration.ServerConfiguration.AuditingEnabled;
             PropertyState<bool>? auditing = serverObject.Auditing;
-            auditing!.OnSimpleWriteValue += OnWriteAuditing;
-            auditing.OnSimpleReadValue += OnReadAuditing;
+            auditing!.ValueSource = VariableValueSource.Callback(OnReadAuditing, OnWriteAuditing);
             auditing.Value = Auditing;
             auditing.AccessLevel = AccessLevels.CurrentRead;
             auditing.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
@@ -2082,14 +2061,14 @@ namespace Opc.Ua.Server
 
             // Wire RoleManager into the well-known role nodes per Part 18 §4.
             // The binding upgrades RoleSet to the typed RoleSetState proxy,
-            // wires typed OnCallAsync delegates on each Role's method-state
+            // wires typed OnCall delegates on each Role's method-state
             // children, applies the SecurityAdmin + SignAndEncrypt
             // authorization gate, and raises RoleMappingRuleChangedAuditEvent
             // on every successful mutation.
-            if (DiagnosticsNodeManager is AsyncCustomNodeManager diagnosticsCustom)
+            if (ServerNodeManager is AsyncCustomNodeManager serverNodeManager)
             {
                 m_roleStateBinding = await RoleStateBinding
-                    .BindAsync(diagnosticsCustom, RoleManager, this, cancellationToken)
+                    .BindAsync(serverNodeManager, RoleManager, this, cancellationToken)
                     .ConfigureAwait(false);
             }
         }
@@ -2145,8 +2124,8 @@ namespace Opc.Ua.Server
         /// Returns a copy of the namespace array.
         /// </summary>
         private ServiceResult OnReadNamespaceArray(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext context,
+            BaseVariableState node,
             ref Variant value)
         {
             value = NamespaceUris.ToArrayOf();
@@ -2157,8 +2136,8 @@ namespace Opc.Ua.Server
         /// Returns a copy of the server array.
         /// </summary>
         private ServiceResult OnReadServerArray(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext context,
+            BaseVariableState node,
             ref Variant value)
         {
             value = ServerUris.ToArrayOf();
@@ -2169,8 +2148,8 @@ namespace Opc.Ua.Server
         /// Returns the UrisVersion, raised first when a table changed since the last update.
         /// </summary>
         private ServiceResult OnReadUrisVersion(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext context,
+            BaseVariableState node,
             ref Variant value)
         {
             ServerUrisVersion.Update(this);
@@ -2182,11 +2161,11 @@ namespace Opc.Ua.Server
         /// Returns Diagnostics.EnabledFlag
         /// </summary>
         private ServiceResult OnReadDiagnosticsEnabledFlag(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext context,
+            BaseVariableState node,
             ref Variant value)
         {
-            value = DiagnosticsNodeManager.DiagnosticsEnabled;
+            value = Diagnostics.DiagnosticsEnabled;
             return ServiceResult.Good;
         }
 
@@ -2194,20 +2173,19 @@ namespace Opc.Ua.Server
         /// Sets the Diagnostics.EnabledFlag
         /// </summary>
         private async ValueTask<AttributeWriteResult> OnWriteDiagnosticsEnabledFlagAsync(
-            ISystemContext context,
-            NodeState node,
-            Variant value,
-            CancellationToken cancellationToken)
+            NodeCallbackContext context,
+            BaseVariableState node,
+            ValueWriteRequest request)
         {
-            if (!value.TryGetValue(out bool enabled))
+            if (!request.Value.TryGetValue(out bool enabled))
             {
                 return new AttributeWriteResult(StatusCodes.BadTypeMismatch);
             }
 
-            await DiagnosticsNodeManager.SetDiagnosticsEnabledAsync(
+            await Diagnostics.SetDiagnosticsEnabledAsync(
                 DefaultSystemContext,
                 enabled,
-                cancellationToken).ConfigureAwait(false);
+                context.CancellationToken).ConfigureAwait(false);
 
             return new AttributeWriteResult(ServiceResult.Good);
         }
@@ -2242,8 +2220,8 @@ namespace Opc.Ua.Server
         /// Updates the Server.Auditing flag.
         /// </summary>
         private ServiceResult OnWriteAuditing(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext context,
+            BaseVariableState node,
             ref Variant value)
         {
             // Variant is no IConvertible: Convert.ToBoolean(object) threw here.
@@ -2259,8 +2237,8 @@ namespace Opc.Ua.Server
         /// Reads the Server.Auditing flag.
         /// </summary>
         private ServiceResult OnReadAuditing(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext context,
+            BaseVariableState node,
             ref Variant value)
         {
             value = Auditing;
@@ -2336,9 +2314,9 @@ namespace Opc.Ua.Server
         private ISubscriptionManager? m_subscriptionManager;
         private IMasterNodeManager? m_nodeManager;
         private IMainNodeManagerFactory? m_mainNodeManagerFactory;
-        private ICoreNodeManager? m_coreNodeManager;
-        private IDiagnosticsNodeManager? m_diagnosticsNodeManager;
-        private IConfigurationNodeManager? m_configurationNodeManager;
+        private IServerNodeManager? m_serverNodeManager;
+        private IServerDiagnostics? m_diagnostics;
+        private IServerCapabilitiesRegistry? m_capabilities;
         private EventManager? m_eventManager;
         private AggregateManager? m_aggregateManager;
         private ModellingRulesManager? m_modellingRulesManager;

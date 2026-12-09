@@ -329,7 +329,7 @@ namespace Opc.Ua.Server
             if (m_additionalNodeManager is not null &&
                 await m_additionalNodeManager
                     .GetManagerHandleAsync(nodeId, ct)
-                    .ConfigureAwait(false) is NodeHandle handle)
+                    .ConfigureAwait(false) is { } handle)
             {
                 return handle.Node;
             }

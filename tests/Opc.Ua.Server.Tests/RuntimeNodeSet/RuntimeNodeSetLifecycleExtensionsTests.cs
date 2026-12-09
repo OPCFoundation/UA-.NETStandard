@@ -53,7 +53,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
         public async Task AddRuntimeNodeSetForwardsARuntimeNodeSetFactoryAsync(bool hasContext)
         {
             NodeManagerRegistration registration = CreateRegistration();
-            Mock<INodeManagerLifecycle> lifecycle = CreateLifecycle(registration);
+            Mock<INodeManagerCallbackLifecycle> lifecycle = CreateLifecycle(registration);
             using var cancellation = new CancellationTokenSource();
             ILifecycleCapture capture = lifecycle.Object.CaptureChanges();
             var factory = new RuntimeNodeSetNodeManagerFactory(CreateOptions());
@@ -85,7 +85,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
         public async Task AddRuntimeNodeSetWithoutCallerContextForwardsARuntimeNodeSetFactoryAsync()
         {
             NodeManagerRegistration registration = CreateRegistration();
-            Mock<INodeManagerLifecycle> lifecycle = CreateLifecycle(registration);
+            Mock<INodeManagerCallbackLifecycle> lifecycle = CreateLifecycle(registration);
             using var cancellation = new CancellationTokenSource();
             ILifecycleCapture capture = lifecycle.Object.CaptureChanges();
             var factory = new RuntimeNodeSetNodeManagerFactory(CreateOptions());
@@ -142,7 +142,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
         public async Task ReloadRuntimeNodeSetForwardsARuntimeNodeSetFactoryAsync(bool hasContext)
         {
             NodeManagerRegistration registration = CreateRegistration();
-            Mock<INodeManagerLifecycle> lifecycle = CreateLifecycle(registration);
+            Mock<INodeManagerCallbackLifecycle> lifecycle = CreateLifecycle(registration);
             using var cancellation = new CancellationTokenSource();
             ILifecycleCapture capture = LifecycleInspection.Capture(lifecycle.Object, registration);
             var factory = new RuntimeNodeSetNodeManagerFactory(CreateOptions());
@@ -174,7 +174,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
         public async Task ReloadRuntimeNodeSetWithoutCallerContextForwardsARuntimeNodeSetFactoryAsync()
         {
             NodeManagerRegistration registration = CreateRegistration();
-            Mock<INodeManagerLifecycle> lifecycle = CreateLifecycle(registration);
+            Mock<INodeManagerCallbackLifecycle> lifecycle = CreateLifecycle(registration);
             using var cancellation = new CancellationTokenSource();
             ILifecycleCapture capture = LifecycleInspection.Capture(lifecycle.Object, registration);
             var factory = new RuntimeNodeSetNodeManagerFactory(CreateOptions());
@@ -226,7 +226,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
         public async Task ShadowReloadRuntimeNodeSetForwardsARuntimeNodeSetFactoryAsync()
         {
             NodeManagerRegistration registration = CreateRegistration();
-            Mock<INodeManagerLifecycle> lifecycle = CreateLifecycle(registration);
+            Mock<INodeManagerCallbackLifecycle> lifecycle = CreateLifecycle(registration);
             using var cancellation = new CancellationTokenSource();
             ILifecycleCapture capture = LifecycleInspection.Capture(lifecycle.Object, registration);
             var factory = new RuntimeNodeSetNodeManagerFactory(CreateOptions());
@@ -278,7 +278,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
         public async Task ImmediateReloadRuntimeNodeSetForwardsARuntimeNodeSetFactoryAsync()
         {
             NodeManagerRegistration registration = CreateRegistration();
-            Mock<INodeManagerLifecycle> lifecycle = CreateLifecycle(registration);
+            Mock<INodeManagerCallbackLifecycle> lifecycle = CreateLifecycle(registration);
             using var cancellation = new CancellationTokenSource();
             ILifecycleCapture capture = LifecycleInspection.Capture(lifecycle.Object, registration);
             var factory = new RuntimeNodeSetNodeManagerFactory(CreateOptions());
@@ -298,7 +298,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
                     cancellation.Token), Times.Once);
         }
 
-        private static Mock<INodeManagerLifecycle> CreateLifecycle(NodeManagerRegistration registration)
+        private static Mock<INodeManagerCallbackLifecycle> CreateLifecycle(NodeManagerRegistration registration)
         {
             var result = new LifecycleResult([new NodeManagerRegistrationSnapshot(registration)],
                 0, null, 1, [registration.Slot], Task.CompletedTask);
@@ -311,7 +311,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             writer.Setup(owner => owner.DisposeAsync()).Returns(default(ValueTask));
             var capture = new Mock<ILifecycleCapture>(MockBehavior.Strict);
             capture.Setup(owner => owner.BeginAsync(It.IsAny<CancellationToken>())).ReturnsAsync(writer.Object);
-            var lifecycle = new Mock<INodeManagerLifecycle>(MockBehavior.Strict);
+            var lifecycle = new Mock<INodeManagerCallbackLifecycle>(MockBehavior.Strict);
             lifecycle.SetupGet(owner => owner.Registrations).Returns([registration]);
             lifecycle.Setup(owner => owner.CaptureChanges()).Returns(capture.Object);
             return lifecycle;

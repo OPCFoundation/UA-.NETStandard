@@ -282,21 +282,20 @@ namespace Opc.Ua.Tools.Tests
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var finished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             BaseVariableState operation = m_fixture.System.State.Monitoring!.MachineTool!.OperationMode!;
-            NodeValueEventHandlerAsync? original = operation.OnReadValueAsync;
-            operation.OnReadValueAsync = async (_, _, _, _, ct) =>
+            VariableValueSource original = operation.ValueSource;
+            operation.ValueSource = new CallbackValueSource(async (context, _, _) =>
             {
                 entered.TrySetResult(true);
                 try
                 {
-                    await release.Task.WaitAsync(ct).ConfigureAwait(false);
-                    return new AttributeReadResult(
-                        ServiceResult.Good, Variant.From(0), StatusCodes.Good, GmsMcpFixture.Acquired);
+                    await release.Task.WaitAsync(context.CancellationToken).ConfigureAwait(false);
+                    return new ValueReadResult(Variant.From(0), StatusCodes.Good, GmsMcpFixture.Acquired);
                 }
                 finally
                 {
                     finished.TrySetResult(true);
                 }
-            };
+            });
             try
             {
                 Task<CallToolResult> pending = ObserveAsync("IntermediateResults", 1);
@@ -311,7 +310,7 @@ namespace Opc.Ua.Tools.Tests
             finally
             {
                 release.TrySetResult(true);
-                operation.OnReadValueAsync = original;
+                operation.ValueSource = original;
                 if (entered.Task.IsCompleted)
                 {
                     await finished.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);

@@ -18,7 +18,7 @@ namespace Opc.Ua.Server
     /// <c>ServerConfigurationType</c>. The Method (and its address-space node)
     /// is only exposed when an implementation of this interface is configured;
     /// otherwise the optional child is suppressed. The
-    /// <see cref="ConfigurationNodeManager"/> owns the standard concerns
+    /// <see cref="ServerConfigurationService"/> owns the standard concerns
     /// (SecurityAdmin Role and authenticated-channel enforcement, transaction
     /// conflict rejection, auditing, and advertising the pending shutdown via
     /// <c>ServerState</c>/<c>SecondsTillShutdown</c>/<c>ShutdownReason</c>) and
@@ -39,7 +39,7 @@ namespace Opc.Ua.Server
     {
         /// <summary>
         /// Resets the application's security configuration to its default
-        /// settings. Invoked by <see cref="ConfigurationNodeManager"/> after
+        /// settings. Invoked by <see cref="ServerConfigurationService"/> after
         /// the <c>ResetToServerDefaults</c> Method response has been returned
         /// and the advertised shutdown grace period has elapsed.
         /// </summary>

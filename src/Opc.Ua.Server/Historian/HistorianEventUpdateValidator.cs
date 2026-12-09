@@ -276,7 +276,7 @@ namespace Opc.Ua.Server.Historian
                             plan.SourceNodeIndex,
                             BrowseNames.SourceNode);
                     }
-                    (object? handle, IAsyncNodeManager? _) = await systemContext
+                    (NodeHandle? handle, IAsyncNodeManager? _) = await systemContext
                         .Server.NodeManager.ResolveManagerHandleAsync(
                             systemContext.OperationContext,
                             sourceNode,

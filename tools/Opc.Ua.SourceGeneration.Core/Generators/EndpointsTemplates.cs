@@ -37,15 +37,6 @@ namespace Opc.Ua.SourceGeneration
             public partial class {{Tokens.ServiceSet}}Endpoint : global::Opc.Ua.EndpointBase
             {
                 /// <summary>
-                /// Initializes the object.
-                /// </summary>
-                [Obsolete("WCF not supported")]
-                public {{Tokens.ServiceSet}}Endpoint()
-                {
-                    this.CreateKnownTypes();
-                }
-
-                /// <summary>
                 /// Initializes the when it is created directly.
                 /// </summary>
                 public {{Tokens.ServiceSet}}Endpoint(global::Opc.Ua.IServiceHostBase host)

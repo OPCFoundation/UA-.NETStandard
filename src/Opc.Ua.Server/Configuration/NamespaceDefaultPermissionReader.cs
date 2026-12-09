@@ -23,9 +23,9 @@ namespace Opc.Ua.Server
 
     /// <summary>
     /// Resolves the namespace metadata Object, typed or untyped, for the asynchronous reads of
-    /// <see cref="NamespaceDefaultPermissionReader"/>. A configuration node manager without it
+    /// <see cref="NamespaceDefaultPermissionReader"/>. A namespace metadata service without it
     /// only provides <see cref="NamespaceMetadataState"/> Objects through
-    /// <see cref="IConfigurationNodeManager.GetNamespaceMetadataStateAsync(ushort, CancellationToken)"/>.
+    /// <see cref="INamespaceMetadataService.GetNamespaceMetadataStateAsync(ushort, CancellationToken)"/>.
     /// </summary>
     internal interface INamespaceMetadataSource
     {
@@ -42,7 +42,7 @@ namespace Opc.Ua.Server
     /// The single reader of the namespace defaults (<c>DefaultAccessRestrictions</c>,
     /// <c>DefaultRolePermissions</c> and <c>DefaultUserRolePermissions</c>, OPC 10000-5 6.3.13)
     /// used by permission checks. Values are read with the caller's system context, so
-    /// <c>OnReadValue</c>/<c>OnSimpleReadValue</c> callbacks see the caller. A missing property,
+    /// value source callbacks see the caller. A missing property,
     /// a null value or a stored property that was never initialized (declared without a value,
     /// reporting <c>BadWaitingForInitialData</c>) is reported as absent, a configured zero/empty
     /// value as present. A failed
@@ -104,7 +104,7 @@ namespace Opc.Ua.Server
             }
 
             OperationContext? operationContext = callerContext.OperationContext;
-            IConfigurationNodeManager? configuration = server.TryGetNodeManager()?.ConfigurationNodeManager;
+            INamespaceMetadataService? configuration = server.NamespaceMetadata;
             if (TryGetCached(operationContext, configuration, namespaceIndex, out NamespaceDefaultPermissions cached))
             {
                 return cached;
@@ -159,7 +159,7 @@ namespace Opc.Ua.Server
             }
 
             OperationContext? operationContext = callerContext.OperationContext;
-            IConfigurationNodeManager? configuration = server.TryGetNodeManager()?.ConfigurationNodeManager;
+            INamespaceMetadataService? configuration = server.NamespaceMetadata;
             if (TryGetCached(operationContext, configuration, namespaceIndex, out NamespaceDefaultPermissions cached))
             {
                 return cached;
@@ -196,7 +196,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private static bool TryGetCached(
             OperationContext? operationContext,
-            IConfigurationNodeManager? configuration,
+            INamespaceMetadataService? configuration,
             ushort namespaceIndex,
             out NamespaceDefaultPermissions permissions)
         {
@@ -225,7 +225,7 @@ namespace Opc.Ua.Server
         private static NamespaceDefaultPermissions DecodeAndRemember(
             ServerSystemContext callerContext,
             OperationContext? operationContext,
-            IConfigurationNodeManager? configuration,
+            INamespaceMetadataService? configuration,
             NamespaceMetadataNode? state,
             ushort namespaceIndex,
             long generation)
@@ -421,7 +421,7 @@ namespace Opc.Ua.Server
             out NamespaceMetadataNode? state)
         {
             state = null;
-            IConfigurationNodeManager? configuration = server.TryGetNodeManager()?.ConfigurationNodeManager;
+            INamespaceMetadataService? configuration = server.NamespaceMetadata;
             if (configuration == null)
             {
                 return true;
@@ -470,10 +470,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private static bool IsWithoutReadCallbacks(BaseVariableState property)
         {
-            return property.OnReadValue == null &&
-                property.OnSimpleReadValue == null &&
-                property.OnReadValueAsync == null &&
-                property.OnSimpleReadValueAsync == null;
+            return !property.ValueSource.HasReader && property.Middleware.Count == 0;
         }
 
         /// <summary>

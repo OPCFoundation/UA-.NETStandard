@@ -34,8 +34,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 server.SetupGet(value => value.EventManager).Returns(events);
                 var sessionId = new NodeId("ReactivatedSession", 2);
-                IUserIdentity identity = new UserIdentity();
-                var replacementIdentity = new UserIdentity();
+                IUserIdentity identity = new UserIdentity("original", []);
+                var replacementIdentity = new UserIdentity("refreshed", []);
                 var original = new Mock<ISession>();
                 original.SetupGet(value => value.Id).Returns(sessionId);
                 original.SetupGet(value => value.Activated).Returns(true);
@@ -49,6 +49,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 sessions.Setup(value => value.GetSessions()).Returns(() => [currentSession]);
                 server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
                 var manager = new Mock<IAsyncNodeManager>();
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>();
                 var calls = new List<string>();
                 manager.Setup(value => value.SessionActivatedAsync(
                     It.IsAny<OperationContext>(), sessionId, It.IsAny<CancellationToken>()))
@@ -59,8 +60,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var generation = new NodeManagerGeneration(
                     new NodeManagerSlot(), 1, manager.Object, NodeManagerGenerationState.Live);
                 var reconciler = new GenerationReconciler(server.Object);
-                GenerationReconciler.Bindings bindings = await reconciler.BindAsync(
-                    generation, CancellationToken.None).ConfigureAwait(false);
+                var bindings = new GenerationReconciler.Bindings();
+                await reconciler.ActivateSessionAsync(generation, original.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
                 if (replaceSession)
                 {
                     currentSession = replacement.Object;
@@ -162,6 +164,281 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// An activation that kept the identity binds only a generation without a binding for the session, even
+        /// when the session installed a new identity object.
+        /// </summary>
+        [Test]
+        public async Task UnchangedIdentityActivationBindsOnlyUnboundGenerationsAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            using (var events = new EventManager(server.Object, 100, 100))
+            {
+                server.SetupGet(value => value.EventManager).Returns(events);
+                var sessionId = new NodeId("UnchangedIdentity", 2);
+                IUserIdentity identity = new UserIdentity();
+                var session = new Mock<ISession>();
+                session.SetupGet(value => value.Id).Returns(sessionId);
+                session.SetupGet(value => value.Activated).Returns(true);
+                session.SetupGet(value => value.EffectiveIdentity).Returns(() => identity);
+                var sessions = new Mock<ISessionManager>();
+                sessions.Setup(value => value.GetSessions()).Returns([session.Object]);
+                server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
+                var bound = new Mock<IAsyncNodeManager>();
+                var unbound = new Mock<IAsyncNodeManager>();
+                var boundGeneration = new NodeManagerGeneration(
+                    new NodeManagerSlot(), 1, bound.Object, NodeManagerGenerationState.Live);
+                var unboundGeneration = new NodeManagerGeneration(
+                    new NodeManagerSlot(), 1, unbound.Object, NodeManagerGenerationState.Live);
+                var reconciler = new GenerationReconciler(server.Object);
+                await reconciler.ActivateSessionAsync(boundGeneration, session.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
+                identity = new UserIdentity();
+
+                await reconciler.ActivateSessionAsync(
+                    boundGeneration, session.Object, CancellationToken.None, unchangedIdentity: true)
+                    .ConfigureAwait(false);
+                await reconciler.ActivateSessionAsync(
+                    unboundGeneration, session.Object, CancellationToken.None, unchangedIdentity: true)
+                    .ConfigureAwait(false);
+                await reconciler.ReconcileAsync(
+                    boundGeneration, new GenerationReconciler.Bindings(), CancellationToken.None)
+                    .ConfigureAwait(false);
+
+                Assert.That(boundGeneration.SessionBindings[sessionId].Binding!.Identity, Is.SameAs(identity));
+                bound.Verify(value => value.SessionActivatedAsync(
+                    It.IsAny<OperationContext>(), sessionId, It.IsAny<CancellationToken>()), Times.Once);
+                unbound.Verify(value => value.SessionActivatedAsync(
+                    It.IsAny<OperationContext>(), sessionId, It.IsAny<CancellationToken>()), Times.Once);
+                Assert.That(unboundGeneration.SessionBindings[sessionId].Binding!.Identity, Is.SameAs(identity));
+            }
+        }
+
+        /// <summary>
+        /// Publication binding and reconciliation that run after an equivalent reactivation installed a new identity
+        /// object, but before its unchanged-identity notification, do not repeat the activation callback; the late
+        /// notification then refreshes the binding without a callback.
+        /// </summary>
+        [Test]
+        public async Task BindingBeforeUnchangedIdentityNotificationDoesNotRepeatActivationAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            using (var events = new EventManager(server.Object, 100, 100))
+            {
+                server.SetupGet(value => value.EventManager).Returns(events);
+                var sessionId = new NodeId("BindBeforeUnchanged", 2);
+                IUserIdentity identity = new UserIdentity("user", []);
+                IUserIdentity boundIdentity = identity;
+                var session = new Mock<ISession>();
+                session.SetupGet(value => value.Id).Returns(sessionId);
+                session.SetupGet(value => value.Activated).Returns(true);
+                session.SetupGet(value => value.EffectiveIdentity).Returns(() => identity);
+                var sessions = new Mock<ISessionManager>();
+                sessions.Setup(value => value.GetSessions()).Returns([session.Object]);
+                server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
+                var manager = new Mock<IAsyncNodeManager>();
+                var generation = new NodeManagerGeneration(
+                    new NodeManagerSlot(), 1, manager.Object, NodeManagerGenerationState.Live);
+                var reconciler = new GenerationReconciler(server.Object);
+                await reconciler.ActivateSessionAsync(generation, session.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
+
+                // The reactivation installs an equivalent identity object; its notification has not run yet.
+                identity = new UserIdentity("user", []);
+                Assert.That(identity, Is.EqualTo(boundIdentity), "Precondition: the identities are equivalent.");
+                Assert.That(identity, Is.Not.SameAs(boundIdentity));
+
+                await reconciler.ReconcileAsync(
+                    generation, new GenerationReconciler.Bindings(), CancellationToken.None).ConfigureAwait(false);
+                await reconciler.BindAsync(generation, CancellationToken.None, [session.Object])
+                    .ConfigureAwait(false);
+
+                manager.Verify(value => value.SessionActivatedAsync(
+                    It.IsAny<OperationContext>(), sessionId, It.IsAny<CancellationToken>()), Times.Once);
+                Assert.That(generation.SessionBindings[sessionId].Binding!.Identity, Is.SameAs(boundIdentity),
+                    "Binding alone keeps the snapshot for the pending notification.");
+
+                await reconciler.ActivateSessionAsync(
+                    generation, session.Object, CancellationToken.None, unchangedIdentity: true)
+                    .ConfigureAwait(false);
+
+                manager.Verify(value => value.SessionActivatedAsync(
+                    It.IsAny<OperationContext>(), sessionId, It.IsAny<CancellationToken>()), Times.Once);
+                Assert.That(generation.SessionBindings[sessionId].Binding!.Identity, Is.SameAs(identity));
+            }
+        }
+
+        /// <summary>
+        /// An unchanged-identity notification that overtakes the notification of an earlier identity change delivers
+        /// that change instead of suppressing it; the late changed notification then does not repeat the callback.
+        /// </summary>
+        [Test]
+        public async Task ReorderedUnchangedIdentityNotificationDeliversEarlierIdentityChangeAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                var sessionId = new NodeId("ReorderedIdentity", 2);
+                IUserIdentity identity = new UserIdentity("first", []);
+                var session = new Mock<ISession>();
+                session.SetupGet(value => value.Id).Returns(sessionId);
+                session.SetupGet(value => value.Activated).Returns(true);
+                session.SetupGet(value => value.EffectiveIdentity).Returns(() => identity);
+                var sessions = new Mock<ISessionManager>();
+                sessions.Setup(value => value.GetSessions()).Returns([session.Object]);
+                server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
+                var manager = new Mock<IAsyncNodeManager>();
+                var observed = new List<IUserIdentity>();
+                manager.Setup(value => value.SessionActivatedAsync(
+                    It.IsAny<OperationContext>(), sessionId, It.IsAny<CancellationToken>()))
+                    .Callback<OperationContext, NodeId, CancellationToken>(
+                        (context, _, _) => observed.Add(context.UserIdentity));
+                var generation = new NodeManagerGeneration(
+                    new NodeManagerSlot(), 1, manager.Object, NodeManagerGenerationState.Live);
+                var reconciler = new GenerationReconciler(server.Object);
+                await reconciler.ActivateSessionAsync(generation, session.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
+
+                // Activation 1 changes the identity; activation 2 keeps it and is notified first.
+                IUserIdentity changed = new UserIdentity("second", []);
+                identity = changed;
+                await reconciler.ActivateSessionAsync(
+                    generation, session.Object, CancellationToken.None, unchangedIdentity: true)
+                    .ConfigureAwait(false);
+                await reconciler.ActivateSessionAsync(generation, session.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
+
+                Assert.That(observed, Has.Count.EqualTo(2));
+                Assert.That(observed[1], Is.SameAs(changed));
+                Assert.That(generation.SessionBindings[sessionId].Binding!.Identity, Is.SameAs(changed));
+            }
+        }
+
+        /// <summary>
+        /// An identity installed by a concurrent activation after an unchanged-identity notification compared the
+        /// identity is not recorded silently: that activation's own notification still delivers the change.
+        /// </summary>
+        [Test]
+        public async Task IdentityInstalledDuringUnchangedRefreshIsStillDeliveredAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                var sessionId = new NodeId("RacingIdentity", 2);
+                IUserIdentity bound = new UserIdentity("operator", []);
+                IUserIdentity equivalent = new UserIdentity("operator", []);
+                IUserIdentity changed = new UserIdentity("other", []);
+                IUserIdentity identity = bound;
+                bool switchAfterNextRead = false;
+                var session = new Mock<ISession>();
+                session.SetupGet(value => value.Id).Returns(sessionId);
+                session.SetupGet(value => value.Activated).Returns(true);
+                session.SetupGet(value => value.EffectiveIdentity).Returns(() =>
+                {
+                    IUserIdentity read = identity;
+                    if (switchAfterNextRead)
+                    {
+                        // A concurrent activation installs another identity right after this read.
+                        switchAfterNextRead = false;
+                        identity = changed;
+                    }
+                    return read;
+                });
+                var sessions = new Mock<ISessionManager>();
+                sessions.Setup(value => value.GetSessions()).Returns([session.Object]);
+                server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
+                var manager = new Mock<IAsyncNodeManager>();
+                var observed = new List<IUserIdentity>();
+                manager.Setup(value => value.SessionActivatedAsync(
+                    It.IsAny<OperationContext>(), sessionId, It.IsAny<CancellationToken>()))
+                    .Callback<OperationContext, NodeId, CancellationToken>(
+                        (context, _, _) => observed.Add(context.UserIdentity));
+                var generation = new NodeManagerGeneration(
+                    new NodeManagerSlot(), 1, manager.Object, NodeManagerGenerationState.Live);
+                var reconciler = new GenerationReconciler(server.Object);
+                await reconciler.ActivateSessionAsync(generation, session.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
+                Assume.That(bound.Equals(equivalent), Is.True);
+
+                identity = equivalent;
+                switchAfterNextRead = true;
+                await reconciler.ActivateSessionAsync(
+                    generation, session.Object, CancellationToken.None, unchangedIdentity: true)
+                    .ConfigureAwait(false);
+
+                Assert.That(observed, Has.Count.EqualTo(1));
+                Assert.That(generation.SessionBindings[sessionId].Binding!.Identity, Is.SameAs(equivalent));
+
+                await reconciler.ActivateSessionAsync(generation, session.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
+
+                Assert.That(observed, Has.Count.EqualTo(2));
+                Assert.That(observed[1], Is.SameAs(changed));
+                Assert.That(generation.SessionBindings[sessionId].Binding!.Identity, Is.SameAs(changed));
+            }
+        }
+
+        /// <summary>
+        /// A replacement custom session whose activation fails during reconciliation is retried by the next
+        /// reconciliation instead of being left unbound.
+        /// </summary>
+        [Test]
+        public async Task FailedReplacementSessionActivationIsRetriedByReconciliationAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            using (var events = new EventManager(server.Object, 100, 100))
+            {
+                server.SetupGet(value => value.EventManager).Returns(events);
+                var sessionId = new NodeId("FailedReplacement", 2);
+                var original = new Mock<ISession>();
+                original.SetupGet(value => value.Id).Returns(sessionId);
+                original.SetupGet(value => value.Activated).Returns(true);
+                original.SetupGet(value => value.EffectiveIdentity).Returns(new UserIdentity());
+                var replacement = new Mock<ISession>();
+                replacement.SetupGet(value => value.Id).Returns(sessionId);
+                replacement.SetupGet(value => value.Activated).Returns(true);
+                replacement.SetupGet(value => value.EffectiveIdentity).Returns(new UserIdentity());
+                ISession currentSession = original.Object;
+                var sessions = new Mock<ISessionManager>();
+                sessions.Setup(value => value.GetSessions()).Returns(() => [currentSession]);
+                server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
+                var manager = new Mock<IAsyncNodeManager>();
+                int activations = 0;
+                manager.Setup(value => value.SessionActivatedAsync(
+                    It.IsAny<OperationContext>(), sessionId, It.IsAny<CancellationToken>()))
+                    .Returns(() =>
+                    {
+                        if (++activations == 2)
+                        {
+                            throw new InvalidOperationException("Injected replacement activation failure.");
+                        }
+                        return default;
+                    });
+                var generation = new NodeManagerGeneration(
+                    new NodeManagerSlot(), 1, manager.Object, NodeManagerGenerationState.Live);
+                var reconciler = new GenerationReconciler(server.Object);
+                var bindings = new GenerationReconciler.Bindings();
+                await reconciler.ActivateSessionAsync(generation, original.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
+                currentSession = replacement.Object;
+
+                await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                    await reconciler.ReconcileAsync(generation, bindings, CancellationToken.None)
+                        .ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(generation.SessionBindings[sessionId].Binding, Is.Null);
+
+                await reconciler.ReconcileAsync(generation, bindings, CancellationToken.None).ConfigureAwait(false);
+
+                Assert.That(activations, Is.EqualTo(3));
+                Assert.That(generation.SessionBindings[sessionId].Binding!.Session, Is.SameAs(replacement.Object));
+                Assert.That(generation.SessionBindings[sessionId].FailedSession, Is.Null);
+                Assert.That(bindings.Sessions[sessionId].Session, Is.SameAs(replacement.Object));
+            }
+        }
+
+        /// <summary>
         /// A claimed custom session remains registered but cannot acquire a new generation binding.
         /// </summary>
         [TestCase(false)]
@@ -214,6 +491,69 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// Publication neither lists nor binds the open sessions: a generation learns about a session when that
+        /// session activates, so binding and reconciliation cost does not grow with idle sessions.
+        /// </summary>
+        [Test]
+        public async Task PublicationDoesNotListOrBindIdleSessionsAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            using (var events = new EventManager(server.Object, 100, 100))
+            {
+                server.SetupGet(value => value.EventManager).Returns(events);
+                var idle = new Mock<ISession>();
+                idle.SetupGet(value => value.Id).Returns(new NodeId("IdleSession", 2));
+                idle.SetupGet(value => value.Activated).Returns(true);
+                idle.SetupGet(value => value.EffectiveIdentity).Returns(new UserIdentity());
+                var active = new Mock<ISession>();
+                active.SetupGet(value => value.Id).Returns(new NodeId("ActivatedSession", 2));
+                active.SetupGet(value => value.Activated).Returns(true);
+                active.SetupGet(value => value.EffectiveIdentity).Returns(new UserIdentity());
+                var sessions = new Mock<ISessionManager>();
+                sessions.Setup(value => value.GetSessions()).Returns([idle.Object, active.Object]);
+                server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
+                var manager = new Mock<IAsyncNodeManager>();
+                var generation = new NodeManagerGeneration(
+                    new NodeManagerSlot(), 1, manager.Object, NodeManagerGenerationState.Live);
+                var reconciler = new GenerationReconciler(server.Object);
+
+                GenerationReconciler.Bindings bindings = await reconciler.BindAsync(
+                    generation, CancellationToken.None).ConfigureAwait(false);
+                await reconciler.ReconcileAsync(generation, bindings, CancellationToken.None).ConfigureAwait(false);
+
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(bindings.Sessions, Is.Empty);
+                    Assert.That(generation.SessionBindings, Is.Empty);
+                    sessions.Verify(value => value.GetSessions(), Times.Never);
+                    manager.Verify(value => value.SessionActivatedAsync(
+                        It.IsAny<OperationContext>(), It.IsAny<NodeId>(), It.IsAny<CancellationToken>()), Times.Never);
+                }
+
+                // A session activated while the generation is live binds, and only it is reconciled and retired.
+                await reconciler.ActivateSessionAsync(generation, active.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
+                await reconciler.ReconcileAsync(generation, bindings, CancellationToken.None).ConfigureAwait(false);
+                generation.Gate.Retire();
+                await reconciler.UnbindRetiredAsync(generation, false, CancellationToken.None).ConfigureAwait(false);
+
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(generation.SessionBindings, Is.Empty);
+                    manager.Verify(value => value.SessionActivatedAsync(
+                        It.IsAny<OperationContext>(), active.Object.Id, It.IsAny<CancellationToken>()), Times.Once);
+                    manager.Verify(value => value.SessionClosingAsync(
+                        It.IsAny<OperationContext>(), active.Object.Id, false, It.IsAny<CancellationToken>()),
+                        Times.Once);
+                    manager.Verify(value => value.SessionClosingAsync(
+                        It.IsAny<OperationContext>(), idle.Object.Id, It.IsAny<bool>(), It.IsAny<CancellationToken>()),
+                        Times.Never);
+                }
+            }
+        }
+
+        /// <summary>
         /// Reconciliation releases an existing binding once even while a claimed custom session remains registered.
         /// </summary>
         [Test]
@@ -235,8 +575,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var generation = new NodeManagerGeneration(
                     new NodeManagerSlot(), 1, manager.Object, NodeManagerGenerationState.Live);
                 var reconciler = new GenerationReconciler(server.Object);
-                GenerationReconciler.Bindings bindings = await reconciler.BindAsync(
-                    generation, CancellationToken.None).ConfigureAwait(false);
+                var bindings = new GenerationReconciler.Bindings();
+                await reconciler.ActivateSessionAsync(generation, session.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
                 Assert.That(generation.SessionBindings, Has.Count.EqualTo(1));
                 Assert.That(SessionTermination.TryClaimClose(session.Object), Is.True);
 
@@ -408,26 +749,27 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 session.SetupGet(value => value.EffectiveIdentity).Returns(new UserIdentity());
                 var sessions = new Mock<ISessionManager>();
                 NodeManagerGeneration? generation = null;
-                bool retireOnEnumeration = retireDuringActivation;
-                sessions.Setup(value => value.GetSessions()).Returns(() =>
-                {
-                    if (retireOnEnumeration)
-                    {
-                        retireOnEnumeration = false;
-                        Assert.That(generation!.Gate.ActiveCount, Is.EqualTo(1),
-                            "Session lookup runs after this notification's generation admission.");
-                        generation.Gate.Retire();
-                    }
-                    return [session.Object];
-                });
+                sessions.Setup(value => value.GetSessions()).Returns(() => [session.Object]);
                 server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
                 var manager = new Mock<IAsyncNodeManager>();
+                if (retireDuringActivation)
+                {
+                    manager.Setup(value => value.SessionActivatedAsync(
+                        It.IsAny<OperationContext>(), session.Object.Id, It.IsAny<CancellationToken>()))
+                        .Callback(() =>
+                        {
+                            Assert.That(generation!.Gate.ActiveCount, Is.EqualTo(1),
+                                "The activation callback runs inside this notification's generation admission.");
+                            generation.Gate.Retire();
+                        })
+                        .Returns(default(ValueTask));
+                }
                 await using MasterNodeManager master =
                     DeterministicServerMock.CreateMasterNodeManager(server, [manager.Object]);
                 generation = master.Generations.GetOrCreate(manager.Object);
                 if (!retireDuringActivation)
                 {
-                    Mock.Get(master.ConfigurationNodeManager!).Setup(value => value.SessionClosingAsync(
+                    Mock.Get(master.ServerNodeManager!).Setup(value => value.SessionClosingAsync(
                         It.IsAny<OperationContext>(), session.Object.Id, true, It.IsAny<CancellationToken>()))
                         .Callback(() =>
                         {
@@ -477,6 +819,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
                 var reconciler = new GenerationReconciler(server.Object);
                 var manager = new Mock<IAsyncNodeManager>();
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>();
                 var generation = new NodeManagerGeneration(
                     new NodeManagerSlot(), 1, manager.Object, NodeManagerGenerationState.Live);
                 var ids = new MonitoredItemIdFactory();
@@ -485,11 +828,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 IEventMonitoredItem? successfulItem = null;
                 int subscriptions = 0;
                 bool reject = true;
-                manager.Setup(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), It.IsAny<IEventMonitoredItem>(),
-                    It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                    It.IsAny<bool>(), It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()))
                     .Returns((OperationContext _, uint _, IEventMonitoredItem item, bool unsubscribe,
-                        CancellationToken _) =>
+                        AllEventsBinding? _, CancellationToken _) =>
                     {
                         if (!unsubscribe)
                         {
@@ -518,8 +861,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 Assert.That(successfulItem, Is.Not.Null);
                 Assert.That(generation.EventBindings.ContainsKey(successfulItem!), Is.True);
-                manager.Verify(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), successfulItem!, true,
+                    It.IsAny<AllEventsBinding?>(),
                     It.IsAny<CancellationToken>()), Times.Never);
                 reject = false;
                 GenerationReconciler.Bindings recovered = await reconciler.BindAsync(
@@ -527,8 +871,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 Assert.That(recovered.EventMonitoredItems, Has.Count.EqualTo(2));
                 Assert.That(subscriptions, Is.EqualTo(3), "Only the failed binding may repeat.");
-                manager.Verify(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), successfulItem!, false,
+                    It.IsAny<AllEventsBinding?>(),
                     It.IsAny<CancellationToken>()), Times.Once);
                 await reconciler.ReleaseRetiredEventsAsync(generation, CancellationToken.None).ConfigureAwait(false);
                 Assert.That(generation.EventBindings, Has.Count.EqualTo(2));
@@ -536,8 +881,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     Assert.That(record.State, Is.EqualTo(GenerationEventBindingState.Removed));
                 }
-                manager.Verify(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), successfulItem!, true,
+                    It.IsAny<AllEventsBinding?>(),
                     It.IsAny<CancellationToken>()), Times.Once);
             }
         }
@@ -632,9 +978,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 server.SetupGet(value => value.EventManager).Returns(events);
                 var reconciler = new GenerationReconciler(server.Object);
                 var manager = new Mock<IAsyncNodeManager>();
-                manager.Setup(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), It.IsAny<IEventMonitoredItem>(),
-                    true, It.IsAny<CancellationToken>()))
+                    true, It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
                 var generation = new NodeManagerGeneration(
                     new NodeManagerSlot(), 1, manager.Object, NodeManagerGenerationState.Live);
@@ -679,8 +1025,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await reconciler.ReleaseRetiredEventsAsync(generation, CancellationToken.None).ConfigureAwait(false);
                 await reconciler.ReleaseRetiredEventsAsync(generation, CancellationToken.None).ConfigureAwait(false);
                 Assert.That(record.State, Is.EqualTo(GenerationEventBindingState.Removed));
-                manager.Verify(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), item.Object, true,
+                    It.IsAny<AllEventsBinding?>(),
                     It.IsAny<CancellationToken>()), Times.Once);
             }
         }
@@ -792,9 +1139,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
                 var reconciler = new GenerationReconciler(server.Object);
                 var manager = new Mock<IAsyncNodeManager>();
-                manager.Setup(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), It.IsAny<IEventMonitoredItem>(),
-                    It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                    It.IsAny<bool>(), It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(new ServiceResult(StatusCodes.BadNotSupported)));
                 IEventMonitoredItem item = CreateAllEventsItem(events, manager.Object, context);
                 NodeManagerGeneration generation =
@@ -805,13 +1152,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(bindings.EventMonitoredItems, Is.Empty);
                 Assert.That(generation.EventBindings.ContainsKey(item), Is.True);
                 await reconciler.BindAsync(generation, CancellationToken.None).ConfigureAwait(false);
-                manager.Verify(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), item, false,
+                    It.IsAny<AllEventsBinding?>(),
                     It.IsAny<CancellationToken>()), Times.Once);
                 await reconciler.ReleaseRetiredEventsAsync(generation, CancellationToken.None).ConfigureAwait(false);
                 await reconciler.ReleaseRetiredEventsAsync(generation, CancellationToken.None).ConfigureAwait(false);
-                manager.Verify(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), item, true,
+                    It.IsAny<AllEventsBinding?>(),
                     It.IsAny<CancellationToken>()), Times.Once);
             }
         }
@@ -832,9 +1181,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 server.SetupGet(value => value.EventManager).Returns(events);
                 var reconciler = new GenerationReconciler(server.Object);
                 var manager = new Mock<IAsyncNodeManager>();
-                manager.Setup(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), It.IsAny<IEventMonitoredItem>(),
-                    true, It.IsAny<CancellationToken>()))
+                    true, It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(unsupportedRelease
                         ? new ServiceResult(StatusCodes.BadNotSupported)
                         : ServiceResult.Good));
@@ -854,8 +1203,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 Assert.That(record.State, Is.EqualTo(GenerationEventBindingState.Removed));
                 Assert.That(generation.EventBindings, Is.Empty);
-                manager.Verify(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), item, true,
+                    It.IsAny<AllEventsBinding?>(),
                     It.IsAny<CancellationToken>()), Times.Once);
             }
         }
@@ -895,100 +1245,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 manager.Verify(value => value.SessionClosingAsync(
                     It.Is<OperationContext>(context => ReferenceEquals(context.Session, session.Object)),
                     sessionId, false, It.IsAny<CancellationToken>()), Times.Once);
-            }
-        }
-
-        /// <summary>
-        /// Retirement releases raw and facade bindings through the owners that created them.
-        /// </summary>
-        /// <param name="failFirstRelease">Whether the raw owner's first event release needs a retry.</param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task ForwardedRetirementPreservesBindingCallbackOwnersAsync(bool failFirstRelease)
-        {
-            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            using (queues)
-            using (var events = new EventManager(server.Object, 100, 100))
-            using (var context = new OperationContext(
-                new RequestHeader(), null, RequestType.CreateMonitoredItems, RequestLifetime.None))
-            {
-                server.SetupGet(value => value.EventManager).Returns(events);
-                var session = new Mock<ISession>();
-                var sessionId = new NodeId("forwarded-binding-session", 2);
-                session.SetupGet(value => value.Id).Returns(sessionId);
-                session.SetupGet(value => value.Activated).Returns(true);
-                session.SetupGet(value => value.EffectiveIdentity).Returns(new UserIdentity());
-                var sessions = new Mock<ISessionManager>();
-                sessions.Setup(value => value.GetSessions()).Returns([session.Object]);
-                server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
-                var resource = new Mock<IAsyncNodeManager>();
-                resource.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
-                resource.SetupGet(value => value.SyncNodeManager).Returns(new SyncNodeManagerAdapter(resource.Object));
-                int releases = 0;
-                resource.Setup(value => value.SubscribeToAllEventsAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<uint>(), It.IsAny<IEventMonitoredItem>(),
-                        It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext _, uint _, IEventMonitoredItem _, bool unsubscribe,
-                        CancellationToken _) =>
-                    {
-                        if (unsubscribe && failFirstRelease && ++releases == 1)
-                        {
-                            return new ValueTask<ServiceResult>(new ServiceResult(StatusCodes.BadServerNotConnected));
-                        }
-                        return new ValueTask<ServiceResult>(ServiceResult.Good);
-                    });
-                var facade = new Mock<IAsyncNodeManager>();
-                facade.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
-                facade.SetupGet(value => value.SyncNodeManager).Returns(new SyncNodeManagerAdapter(resource.Object));
-                facade.Setup(value => value.SubscribeToAllEventsAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<uint>(), It.IsAny<IEventMonitoredItem>(),
-                        It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-                    .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
-                // The item, its raw generation and the published facade share one server registry.
-                var routing = new NodeManagerRoutingTable();
-                NodeManagerGenerationRegistry.Bind(server.Object, routing.Generations);
-                IEventMonitoredItem item = CreateAllEventsItem(events, resource.Object, context);
-                NodeManagerGeneration original = routing.Generations.GetOrCreate(resource.Object);
-                var reconciler = new GenerationReconciler(server.Object);
-                await reconciler.BindAsync(original, CancellationToken.None).ConfigureAwait(false);
-
-                routing.Add(facade.Object, [1]);
-                NodeManagerGeneration published = routing.Revision.GetGeneration(facade.Object);
-                NodeManagerGenerationReference? itemReference = ((MonitoredItem)item).Generation;
-                Assert.That(itemReference, Is.Not.Null);
-                Assert.That(itemReference!.TryGetGeneration(out NodeManagerGeneration? itemGeneration), Is.True);
-                Assert.That(itemGeneration, Is.SameAs(original));
-                Assert.That(published.ResourceOwnership, Is.SameAs(original.ResourceOwnership));
-                Assert.That(itemGeneration!.Gate, Is.Not.SameAs(published.Gate));
-                await reconciler.BindAsync(published, CancellationToken.None).ConfigureAwait(false);
-                routing.Remove(facade.Object);
-
-                if (failFirstRelease)
-                {
-                    await Assert.ThatAsync(
-                        async () => await reconciler.UnbindRetiredAsync(
-                            published, true, CancellationToken.None).ConfigureAwait(false),
-                        Throws.TypeOf<ServiceResultException>()).ConfigureAwait(false);
-                }
-                await reconciler.UnbindRetiredAsync(published, true, CancellationToken.None).ConfigureAwait(false);
-                await reconciler.UnbindRetiredAsync(published, true, CancellationToken.None).ConfigureAwait(false);
-
-                resource.Verify(value => value.SubscribeToAllEventsAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<uint>(), item, false, It.IsAny<CancellationToken>()),
-                    Times.Once);
-                facade.Verify(value => value.SubscribeToAllEventsAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<uint>(), item, false, It.IsAny<CancellationToken>()),
-                    Times.Once);
-                resource.Verify(value => value.SubscribeToAllEventsAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<uint>(), item, true, It.IsAny<CancellationToken>()),
-                    Times.Exactly(failFirstRelease ? 2 : 1));
-                facade.Verify(value => value.SubscribeToAllEventsAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<uint>(), item, true, It.IsAny<CancellationToken>()),
-                    Times.Once);
-                resource.Verify(value => value.SessionClosingAsync(
-                    It.IsAny<OperationContext>(), sessionId, false, It.IsAny<CancellationToken>()), Times.Once);
-                facade.Verify(value => value.SessionClosingAsync(
-                    It.IsAny<OperationContext>(), sessionId, false, It.IsAny<CancellationToken>()), Times.Once);
             }
         }
 
@@ -1045,7 +1301,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await master.SessionActivatedAsync(context, sessionId).ConfigureAwait(false);
                 Assert.That(generation.SessionBindings, Has.Count.EqualTo(1));
                 var closeAdmissions = new List<long>();
-                Mock.Get(master.ConfigurationNodeManager!).Setup(value => value.SessionClosingAsync(
+                Mock.Get(master.ServerNodeManager!).Setup(value => value.SessionClosingAsync(
                     It.IsAny<OperationContext>(), sessionId, deleteSubscriptions, It.IsAny<CancellationToken>()))
                     .Callback(() =>
                     {
@@ -1074,6 +1330,64 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(generation.SessionBindings, Is.Empty);
                 Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
                 Assert.That(generation.Gate.ActiveCount, Is.Zero);
+            }
+        }
+
+        /// <summary>
+        /// A replacement session that equals the original by its own equality is still tracked as a distinct
+        /// activation, both when the activation is in progress at observation time and when it starts later.
+        /// </summary>
+        [Test]
+        public void EqualReplacementSessionsAreTrackedAsDistinctActivations()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                ISession original = CreateEqualSession();
+                ISession replacement = CreateEqualSession();
+                Assert.That(original, Is.EqualTo(replacement), "Precondition: the sessions compare equal.");
+                Assert.That(original, Is.Not.SameAs(replacement));
+                Assert.That(original.GetHashCode(), Is.EqualTo(replacement.GetHashCode()));
+
+                var reconciler = new GenerationReconciler(server.Object);
+
+                // Both activations in progress before the commit starts observing.
+                using (reconciler.BeginActivation(original))
+                using (reconciler.BeginActivation(replacement))
+                using (GenerationReconciler.ActivationObserver observer = reconciler.ObserveActivations())
+                {
+                    Assert.That(observer.Sessions, Has.Count.EqualTo(2));
+                    Assert.That(observer.Sessions, Has.Some.SameAs(original));
+                    Assert.That(observer.Sessions, Has.Some.SameAs(replacement));
+                }
+
+                // Both activations start while the commit observes.
+                using (GenerationReconciler.ActivationObserver observer = reconciler.ObserveActivations())
+                using (reconciler.BeginActivation(original))
+                using (reconciler.BeginActivation(replacement))
+                {
+                    Assert.That(observer.Sessions, Has.Count.EqualTo(2));
+                    Assert.That(observer.Sessions, Has.Some.SameAs(original));
+                    Assert.That(observer.Sessions, Has.Some.SameAs(replacement));
+                }
+
+                // Ending the original activation leaves the replacement in progress.
+                using (reconciler.BeginActivation(replacement))
+                {
+                    reconciler.BeginActivation(original).Dispose();
+                    using GenerationReconciler.ActivationObserver observer = reconciler.ObserveActivations();
+                    Assert.That(observer.Sessions, Has.Count.EqualTo(1));
+                    Assert.That(observer.Sessions[0], Is.SameAs(replacement));
+                }
+            }
+
+            static ISession CreateEqualSession()
+            {
+                var session = new Mock<ISession>();
+                session.Setup(value => value.Equals(It.IsAny<object>()))
+                    .Returns<object>(other => other is ISession);
+                session.Setup(value => value.GetHashCode()).Returns(42);
+                return session.Object;
             }
         }
     }

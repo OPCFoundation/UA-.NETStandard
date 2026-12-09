@@ -372,10 +372,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             public static async Task<NativeEvents> OpenAsync(
                 ISession session, CancellationToken ct, NodeId eventNotifier = default)
             {
-                var subscription = new Subscription(session.DefaultSubscription)
+                var subscription = new Subscription(session.MessageContext.Telemetry)
                 {
                     PublishingInterval = 20,
-                    PublishingEnabled = true
+                    PublishingEnabled = true,
+                    KeepAliveCount = 10,
+                    LifetimeCount = 1000,
+                    Priority = 255
                 };
                 var result = new NativeEvents(session, subscription);
                 session.AddSubscription(subscription);

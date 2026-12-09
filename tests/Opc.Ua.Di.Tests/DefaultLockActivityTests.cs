@@ -195,22 +195,22 @@ namespace Opc.Ua.Di.Tests
             node.BindToLockService(s_element, service);
             SessionSystemContext context = Context("owner");
             Assert.That(service.InitLock(context, s_element, "application"), Is.Zero);
-            AttributeSimpleReadResult locked = await node.Locked.OnSimpleReadValueAsync!(
-                context, node.Locked, CancellationToken.None).ConfigureAwait(false);
+            ValueReadResult locked = await node.Locked.ReadThroughSourceAsync(
+                context, CancellationToken.None).ConfigureAwait(false);
             Assert.That(locked.Value.TryGetValue(out bool isLocked), Is.True);
             Assert.That(isLocked, Is.True);
             clock.Advance(7);
-            AttributeSimpleReadResult remaining = await node.RemainingLockTime.OnSimpleReadValueAsync!(
-                context, node.RemainingLockTime, CancellationToken.None).ConfigureAwait(false);
+            ValueReadResult remaining = await node.RemainingLockTime.ReadThroughSourceAsync(
+                context, CancellationToken.None).ConfigureAwait(false);
             Assert.That(remaining.Value.TryGetValue(out double remainingMilliseconds), Is.True);
             Assert.That(remainingMilliseconds, Is.EqualTo(23000));
             clock.Advance(23);
-            locked = await node.Locked.OnSimpleReadValueAsync!(
-                context, node.Locked, CancellationToken.None).ConfigureAwait(false);
+            locked = await node.Locked.ReadThroughSourceAsync(
+                context, CancellationToken.None).ConfigureAwait(false);
             Assert.That(locked.Value.TryGetValue(out isLocked), Is.True);
             Assert.That(isLocked, Is.False);
-            remaining = await node.RemainingLockTime.OnSimpleReadValueAsync!(
-                context, node.RemainingLockTime, CancellationToken.None).ConfigureAwait(false);
+            remaining = await node.RemainingLockTime.ReadThroughSourceAsync(
+                context, CancellationToken.None).ConfigureAwait(false);
             Assert.That(remaining.Value.TryGetValue(out remainingMilliseconds), Is.True);
             Assert.That(remainingMilliseconds, Is.Zero);
         }

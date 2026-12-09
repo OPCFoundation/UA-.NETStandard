@@ -120,18 +120,15 @@ namespace Opc.Ua.Redundancy.Server.Tests
             existingChild.Handle = runtimeHandle;
             int callbackCount = 0;
             ServiceResult callback(
-ISystemContext context,
-NodeState node,
-NumericRange indexRange,
-QualifiedName dataEncoding,
-                ref Variant value,
-                ref StatusCode statusCode,
-                ref DateTimeUtc timestamp)
+                NodeCallbackContext context,
+                BaseVariableState node,
+                ref Variant value)
             {
                 callbackCount++;
                 return ServiceResult.Good;
             }
-            existingChild.OnReadValue = callback;
+            CallbackValueSource source = VariableValueSource.Callback(callback, null);
+            existingChild.ValueSource = source;
             DataValue before = await serverB.ReadAsync(
                 existingChild.NodeId, ObjectIds.WellKnownRole_AuthenticatedUser).ConfigureAwait(false);
             Assert.That(before.StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -155,7 +152,7 @@ QualifiedName dataEncoding,
             Assert.That(replicaB.GetVariable(root.NodeId), Is.SameAs(existingRoot));
             Assert.That(replicaB.GetVariable(child.NodeId), Is.SameAs(existingChild));
             Assert.That(existingChild.Handle, Is.SameAs(runtimeHandle));
-            Assert.That(existingChild.OnReadValue, Is.EqualTo((NodeValueEventHandler)callback));
+            Assert.That(existingChild.ValueSource, Is.SameAs(source));
             DataValue denied = await serverB.ReadAsync(
                 child.NodeId, ObjectIds.WellKnownRole_AuthenticatedUser).ConfigureAwait(false);
             Assert.That(denied.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
@@ -987,20 +984,17 @@ QualifiedName dataEncoding,
                 server.Setup(value => value.Factory).Returns(EncodeableFactory.Create());
                 server.Setup(value => value.TypeTree).Returns(new TypeTable(namespaces));
                 server.Setup(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
-                var configurationManager = new Mock<IConfigurationNodeManager>();
-                configurationManager.Setup(value => value.NamespaceUris).Returns(Array.Empty<string>());
-                var coreManager = new Mock<ICoreNodeManager>();
+                var serverManager = new Mock<IServerNodeManager>();
+                serverManager.Setup(value => value.NamespaceUris).Returns(Array.Empty<string>());
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager()).Returns(configurationManager.Object);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(coreManager.Object);
+                factory.Setup(value => value.CreateServerNodeManager()).Returns(serverManager.Object);
                 server.Setup(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 var nodeManager = new AuthorizationNodeManager(server.Object);
 #pragma warning disable CS0618 // Standalone fixture; TODO: replace when the compatibility constructor is removed.
                 m_dispatcher = new MasterNodeManager(
                     server.Object,
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    null,
-                    [nodeManager]);
+                    nodeManager);
 #pragma warning restore CS0618
                 server.Setup(value => value.NodeManager).Returns(m_dispatcher);
                 Space = ((ILocalAddressSpaceSource)nodeManager).CreateLocalAddressSpace();

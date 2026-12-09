@@ -55,14 +55,14 @@ namespace Opc.Ua.Server.Tests
             using var harness = new Harness();
             using MonitoredItem item = harness.CreateDataItem(queueSize: 1, samplingInterval: 0);
 
-            item.QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
+            item.AsData().QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
             Assert.That(PublishData(harness, item), Has.Count.EqualTo(1));
 
             ModifyQueueSize(item, 10);
             Assert.That(item.ItemsInQueue, Is.Zero);
             Assert.That(item.IsReadyToPublish, Is.False);
 
-            item.QueueValue(new DataValue(Variant.From(2)), ServiceResult.Good);
+            item.AsData().QueueValue(new DataValue(Variant.From(2)), ServiceResult.Good);
             List<MonitoredItemNotification> published = PublishData(harness, item);
 
             Assert.That(published, Has.Count.EqualTo(1));
@@ -78,9 +78,9 @@ namespace Opc.Ua.Server.Tests
             using var harness = new Harness();
             using MonitoredItem item = harness.CreateDataItem(queueSize: 1, samplingInterval: 0);
 
-            item.QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
+            item.AsData().QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
             ModifyQueueSize(item, 10);
-            item.QueueValue(new DataValue(Variant.From(2)), ServiceResult.Good);
+            item.AsData().QueueValue(new DataValue(Variant.From(2)), ServiceResult.Good);
             List<MonitoredItemNotification> published = PublishData(harness, item);
 
             Assert.That(published, Has.Count.EqualTo(2));
@@ -99,12 +99,12 @@ namespace Opc.Ua.Server.Tests
             using var harness = new Harness();
             using MonitoredItem item = harness.CreateDataItem(queueSize: 1, samplingInterval: 0);
 
-            item.QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
+            item.AsData().QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
             _ = PublishData(harness, item);
 
             item.SetMonitoringMode(MonitoringMode.Disabled);
             item.SetMonitoringMode(MonitoringMode.Reporting);
-            item.QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
+            item.AsData().QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
 
             Assert.That(item.IsReadyToTrigger, Is.True);
         }
@@ -122,11 +122,11 @@ namespace Opc.Ua.Server.Tests
                 MonitoringMode.Disabled,
                 samplingInterval: 0);
 
-            item.QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
+            item.AsData().QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
             Assert.That(item.IsReadyToTrigger, Is.False, "a disabled item queues nothing");
 
             item.SetMonitoringMode(MonitoringMode.Reporting);
-            item.QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
+            item.AsData().QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
 
             Assert.That(item.IsReadyToTrigger, Is.True);
         }
@@ -141,7 +141,7 @@ namespace Opc.Ua.Server.Tests
             using var harness = new Harness();
             using MonitoredItem item = harness.CreateDataItem(queueSize: 1, samplingInterval: 0);
 
-            item.QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
+            item.AsData().QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
             Assert.That(PublishData(harness, item), Has.Count.EqualTo(1));
 
             item.SetupResendDataTrigger();
@@ -168,7 +168,7 @@ namespace Opc.Ua.Server.Tests
             using var harness = new Harness();
             using MonitoredItem item = harness.CreateDataItem(queueSize, samplingInterval: 0);
 
-            item.QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
+            item.AsData().QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
             Assert.That(PublishData(harness, item), Has.Count.EqualTo(1));
 
             item.SetMonitoringMode(MonitoringMode.Disabled);
@@ -234,14 +234,14 @@ namespace Opc.Ua.Server.Tests
             {
                 manager.MonitoredItems[item.Id] = item;
 
-                item.QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
+                item.AsData().QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
                 Assert.That(PublishData(harness, item), Has.Count.EqualTo(1));
 
                 item.SetMonitoringMode(MonitoringMode.Disabled);
                 ((IMonitoredItemGenerationBinding)item).Invalidate(terminal: false);
 
                 (ServiceResult result, MonitoringMode? previousMode) = await manager.SetMonitoringModeAsync(
-                    context, item, MonitoringMode.Reporting, handle).ConfigureAwait(false);
+                    context, item.AsData(), MonitoringMode.Reporting, handle).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(result), Is.True);
                 Assert.That(previousMode, Is.EqualTo(MonitoringMode.Disabled));
 
@@ -268,10 +268,10 @@ namespace Opc.Ua.Server.Tests
             };
             using MonitoredItem item = harness.CreateEventItem(filter, samplingInterval: 5000);
 
-            item.QueueEvent(new NamedFieldTarget());
+            item.AsEvent().QueueEvent(new NamedFieldTarget());
             Assert.That(PublishEvents(item), Has.Count.EqualTo(1));
 
-            item.QueueEvent(new NamedFieldTarget());
+            item.AsEvent().QueueEvent(new NamedFieldTarget());
 
             Assert.That(item.IsReadyToPublish, Is.True);
             Assert.That(PublishEvents(item), Has.Count.EqualTo(1));
@@ -316,7 +316,7 @@ namespace Opc.Ua.Server.Tests
                 RestoredEventQueue = queue
             };
 
-            using var item = new MonitoredItem(
+            using MonitoredItem item = MonitoredItem.Restore(
                 harness.ServerMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -325,7 +325,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(item.ItemsInQueue, Is.EqualTo(1));
             Assert.That(item.IsReadyToPublish, Is.True);
-            Assert.That(PublishEvents(item), Has.Count.EqualTo(1));
+            Assert.That(PublishEvents(item.AsEvent()), Has.Count.EqualTo(1));
         }
 
         /// <summary>
@@ -361,7 +361,7 @@ namespace Opc.Ua.Server.Tests
                 RestoredDataChangeQueue = queue
             };
 
-            using var item = new MonitoredItem(
+            using var item = new DataChangeMonitoredItem(
                 harness.ServerMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -411,7 +411,7 @@ namespace Opc.Ua.Server.Tests
                 RestoredDataChangeQueue = queue
             };
 
-            using var item = new MonitoredItem(
+            using var item = new DataChangeMonitoredItem(
                 harness.ServerMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -436,7 +436,7 @@ namespace Opc.Ua.Server.Tests
             };
             using MonitoredItem item = harness.CreateEventItem(filter);
             var target = new NamedFieldTarget();
-            item.QueueEvent(target);
+            item.AsEvent().QueueEvent(target);
 
             var modified = new EventFilter
             {
@@ -474,7 +474,7 @@ namespace Opc.Ua.Server.Tests
                 WhereClause = new ContentFilter()
             };
             using MonitoredItem item = harness.CreateEventItem(filter);
-            item.QueueEvent(new NamedFieldTarget());
+            item.AsEvent().QueueEvent(new NamedFieldTarget());
 
             ModifyEventItem(item, filter, clientHandle: 11);
 
@@ -499,7 +499,7 @@ namespace Opc.Ua.Server.Tests
                 WhereClause = new ContentFilter()
             };
             using MonitoredItem item = harness.CreateEventItem(filter);
-            item.QueueEvent(new EventFieldList
+            item.AsEvent().QueueEvent(new EventFieldList
             {
                 ClientHandle = 5,
                 EventFields = [Variant.From("a"), Variant.From("b")]
@@ -539,7 +539,7 @@ namespace Opc.Ua.Server.Tests
                 WhereClause = new ContentFilter()
             };
             using MonitoredItem item = harness.CreateEventItem(filter);
-            item.QueueEvent(new EventFieldList
+            item.AsEvent().QueueEvent(new EventFieldList
             {
                 ClientHandle = 5,
                 EventFields = [Variant.From("A")]
@@ -573,7 +573,7 @@ namespace Opc.Ua.Server.Tests
                 WhereClause = new ContentFilter()
             };
             using MonitoredItem item = harness.CreateEventItem(filter);
-            item.QueueEvent(new NamedFieldTarget());
+            item.AsEvent().QueueEvent(new NamedFieldTarget());
 
             var modified = new EventFilter
             {
@@ -624,7 +624,7 @@ namespace Opc.Ua.Server.Tests
             {
                 for (int ii = 0; ii < 5; ii++)
                 {
-                    item.QueueEvent(new NamedFieldTarget());
+                    item.AsEvent().QueueEvent(new NamedFieldTarget());
                 }
             }
             finally
@@ -716,7 +716,7 @@ namespace Opc.Ua.Server.Tests
             MonitoredItem item)
         {
             var notifications = new Queue<MonitoredItemNotification>();
-            _ = item.Publish(
+            _ = item.AsData().Publish(
                 new OperationContext(item),
                 notifications,
                 new Queue<DiagnosticInfo>(),
@@ -728,7 +728,7 @@ namespace Opc.Ua.Server.Tests
         private static List<QueuedEvent> PublishEvents(MonitoredItem item)
         {
             var notifications = new Queue<QueuedEvent>();
-            _ = item.Publish(new OperationContext(item), notifications, 100);
+            _ = item.AsEvent().Publish(new OperationContext(item), notifications, 100);
             return [.. notifications];
         }
 
@@ -761,7 +761,7 @@ namespace Opc.Ua.Server.Tests
 
             public FakeTimeProvider TimeProvider { get; }
 
-            public MonitoredItem CreateDataItem(
+            public DataChangeMonitoredItem CreateDataItem(
                 uint queueSize,
                 MonitoringMode monitoringMode = MonitoringMode.Reporting,
                 double samplingInterval = 1000)
@@ -770,7 +770,7 @@ namespace Opc.Ua.Server.Tests
                 {
                     Trigger = DataChangeTrigger.StatusValue
                 };
-                return new MonitoredItem(
+                return new DataChangeMonitoredItem(
                     ServerMock.Object,
                     new Mock<IAsyncNodeManager>().Object,
                     null!,
@@ -796,12 +796,12 @@ namespace Opc.Ua.Server.Tests
                     TimeProvider);
             }
 
-            public MonitoredItem CreateEventItem(
+            public EventMonitoredItem CreateEventItem(
                 EventFilter filter,
                 double samplingInterval = 0,
                 uint queueSize = 10)
             {
-                return new MonitoredItem(
+                return TestMonitoredItems.CreateEvent(
                     ServerMock.Object,
                     new Mock<IAsyncNodeManager>().Object,
                     null!,

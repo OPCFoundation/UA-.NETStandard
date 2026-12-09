@@ -1632,11 +1632,19 @@ namespace Opc.Ua.Server.Tests.Historian
 
                 if (withAggregateManager)
                 {
-                    var diagnosticsNodeManager =
-                        new Mock<IDiagnosticsNodeManager>();
+                    var capabilities =
+                        new Mock<IServerCapabilitiesRegistry>();
+                    var serverNodeManager =
+                        new Mock<IServerNodeManager>();
+                    serverNodeManager
+                        .Setup(s => s.Capabilities)
+                        .Returns(capabilities.Object);
                     MockServer
-                        .Setup(s => s.DiagnosticsNodeManager)
-                        .Returns(diagnosticsNodeManager.Object);
+                        .Setup(s => s.ServerNodeManager)
+                        .Returns(serverNodeManager.Object);
+                    MockServer
+                        .Setup(s => s.Capabilities)
+                        .Returns(capabilities.Object);
                     AggregateManager = new AggregateManager(MockServer.Object);
                     MockServer
                         .Setup(s => s.AggregateManager)

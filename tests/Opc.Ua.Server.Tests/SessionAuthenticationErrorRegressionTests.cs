@@ -268,7 +268,9 @@ namespace Opc.Ua.Server.Tests
             server.Setup(value => value.NamespaceUris).Returns(new NamespaceTable());
             server.Setup(value => value.MessageContext).Returns(ServiceMessageContext.CreateEmpty(telemetry));
             server.Setup(value => value.IdentityRegistry).Returns(registry);
-            server.Setup(value => value.DiagnosticsNodeManager).Returns(Mock.Of<IDiagnosticsNodeManager>());
+            server.Setup(value => value.ServerNodeManager).Returns(Mock.Of<IServerNodeManager>());
+            server.Setup(value => value.Diagnostics).Returns(Mock.Of<IServerDiagnostics>());
+            server.Setup(value => value.Capabilities).Returns(Mock.Of<IServerCapabilitiesRegistry>());
             server.Setup(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
             var configuration = new ApplicationConfiguration
             {

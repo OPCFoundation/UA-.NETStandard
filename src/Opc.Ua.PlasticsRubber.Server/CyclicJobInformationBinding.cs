@@ -134,10 +134,10 @@ namespace Opc.Ua.PlasticsRubber.Server
                     field.UserAccessLevel = AccessLevels.CurrentRead;
                 }
             }
-            method.OnCallAsync = async (
+            method.OnCall = async (
                 call, called, target, name, description, customer, datasetName, datasetDescription,
                 material, products, productDescriptions, continueAtEnd, nominalParts, nominalBoxParts,
-                cycleTime, mouldId, cavities, ct) => new SetCyclicJobDataMethodStateResult
+                cycleTime, mouldId, cavities) => new SetCyclicJobDataMethodStateResult
                 {
                     ServiceResult = await m_binding.ExecuteAsync(
                         call, target, called.NodeId,
@@ -184,7 +184,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                             Set(node.NumCavities, cavities);
                             node.ClearChangeMasks(context, true);
                         },
-                        ct).ConfigureAwait(false)
+                        call.CancellationToken).ConfigureAwait(false)
                 };
             m_binding.Track(method);
         }

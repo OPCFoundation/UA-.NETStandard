@@ -32,6 +32,5 @@
   <ItemGroup>
     <ProjectReference Include="..\..\tools\Opc.Ua.MigrationAnalyzer\Opc.Ua.MigrationAnalyzer.csproj" />
     <ProjectReference Include="..\..\tools\Opc.Ua.MigrationAnalyzer.CodeFixer\Opc.Ua.MigrationAnalyzer.CodeFixer.csproj" />
-    <ProjectReference Include="..\..\tools\Opc.Ua.MigrationAnalyzer.Generator\Opc.Ua.MigrationAnalyzer.Generator.csproj" />
   </ItemGroup>
 </Project>

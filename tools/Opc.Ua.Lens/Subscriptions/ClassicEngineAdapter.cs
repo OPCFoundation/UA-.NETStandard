@@ -17,12 +17,14 @@ using ClassicMonitoredItem = Opc.Ua.Client.MonitoredItem;
 using ClassicMonitoredItemOptions = Opc.Ua.Client.MonitoredItemOptions;
 using ClassicSubscription = Opc.Ua.Client.Subscription;
 using ClassicSubscriptionOptions = Opc.Ua.Client.SubscriptionOptions;
+using DataValueChange = Opc.Ua.Client.Subscriptions.DataValueChange;
+using EventNotification = Opc.Ua.Client.Subscriptions.EventNotification;
 
 namespace UaLens.Subscriptions
 {
     /// <summary>
-    /// Adapter on top of the legacy <see cref="ClassicSubscription"/> with
-    /// <c>FastDataChange / FastEvent / FastKeepAlive</c> callbacks.
+    /// Adapter on top of the legacy <see cref="ClassicSubscription"/> with a
+    /// whole-message notification handler and the publish status keep-alive.
     /// </summary>
     internal sealed class ClassicEngineAdapter : ISubscriptionAdapter
     {
@@ -116,14 +118,11 @@ namespace UaLens.Subscriptions
                     Priority = config.Priority,
                     PublishingEnabled = config.PublishingEnabled,
                     MinLifetimeInterval = 60_000
-                })
-                {
-#pragma warning disable CS0618 // the classic engine adapter intentionally wires the classic fast callbacks
-                    FastDataChangeCallback = OnDataChange,
-                    FastEventCallback = OnEvent,
-                    FastKeepAliveCallback = OnKeepAlive
-#pragma warning restore CS0618
-                };
+                });
+                sub.NotificationMessageHandler = new ClassicNotificationHandler(
+                    (seq, time, changes) => OnDataChange(sub, seq, time, changes),
+                    (seq, time, events) => OnEvent(sub, seq, time, events));
+                sub.PublishStatusChanged += OnPublishStatusChanged;
                 var creation = new ClassicSubscriptionLease(m_session, sub);
                 await using (creation.ConfigureAwait(false))
                 {
@@ -305,19 +304,20 @@ namespace UaLens.Subscriptions
             }
         }
 
-        private void OnDataChange(
+        internal void OnDataChange(
             ClassicSubscription subscription,
-            DataChangeNotification notification,
-            ArrayOf<string> stringTable)
+            uint sequenceNumber,
+            DateTime publishTime,
+            ArrayOf<DataValueChange> changes)
         {
-            int n = notification.MonitoredItems.Count;
+            int n = changes.Count;
             Counters.IncDataMessage(n);
-            m_publishLog?.Record(subscription.Id, subscription.SequenceNumber,
-                (DateTime)subscription.PublishTime, n, PublishLogKind.Data);
+            m_publishLog?.Record(subscription.Id, sequenceNumber,
+                publishTime, n, PublishLogKind.Data);
             DateTime now = DateTime.UtcNow;
             for (int i = 0; i < n; i++)
             {
-                MonitoredItemNotification mi = notification.MonitoredItems[i];
+                DataValueChange mi = changes[i];
                 m_attribution.TryGetValue(mi.ClientHandle, out MonitoredItemConfig? config);
                 int itemId = config?.Id ?? 0;
                 if (itemId != 0 && m_stats.TryGetValue(itemId, out MonitoredItemLiveStats? stats))
@@ -327,37 +327,51 @@ namespace UaLens.Subscriptions
                 double? d = VariantNumeric.TryToDouble(mi.Value.WrappedValue, out double parsed)
                     ? parsed : null;
                 WriteEventOrCount(new NotificationEvent(
-                    NotificationKind.DataChange, itemId, 1, subscription.SequenceNumber, now, d,
+                    NotificationKind.DataChange, itemId, 1, sequenceNumber, now, d,
                     config?.DisplayName ?? string.Empty, config?.NodeId.ToString() ?? string.Empty));
             }
         }
 
-        private void OnEvent(
+        internal void OnEvent(
             ClassicSubscription subscription,
-            EventNotificationList notification,
-            ArrayOf<string> stringTable)
+            uint sequenceNumber,
+            DateTime publishTime,
+            ArrayOf<EventNotification> events)
         {
-            int n = notification.Events.Count;
+            int n = events.Count;
             Counters.IncEventMessage(n);
-            m_publishLog?.Record(subscription.Id, subscription.SequenceNumber,
-                (DateTime)subscription.PublishTime, n, PublishLogKind.Event);
+            m_publishLog?.Record(subscription.Id, sequenceNumber,
+                publishTime, n, PublishLogKind.Event);
             DateTime now = DateTime.UtcNow;
             for (int i = 0; i < n; i++)
             {
-                m_attribution.TryGetValue(notification.Events[i].ClientHandle, out MonitoredItemConfig? config);
+                m_attribution.TryGetValue(events[i].ClientHandle, out MonitoredItemConfig? config);
                 int itemId = config?.Id ?? 0;
                 if (itemId != 0 && m_stats.TryGetValue(itemId, out MonitoredItemLiveStats? stats))
                 {
                     stats.RecordEvent();
                 }
                 WriteEventOrCount(new NotificationEvent(
-                    NotificationKind.Event, itemId, 1, subscription.SequenceNumber, now,
+                    NotificationKind.Event, itemId, 1, sequenceNumber, now,
                     DisplayName: config?.DisplayName ?? string.Empty,
                     NodeId: config?.NodeId.ToString() ?? string.Empty));
             }
         }
 
-        private void OnKeepAlive(ClassicSubscription subscription, NotificationData notification)
+        private void OnPublishStatusChanged(ClassicSubscription subscription, PublishStateChangedEventArgs e)
+        {
+            OnPublishStatus(subscription, e.Status);
+        }
+
+        internal void OnPublishStatus(ClassicSubscription subscription, PublishStateChangedMask status)
+        {
+            if ((status & PublishStateChangedMask.KeepAlive) != 0)
+            {
+                OnKeepAlive(subscription);
+            }
+        }
+
+        internal void OnKeepAlive(ClassicSubscription subscription)
         {
             Counters.IncKeepAlive();
             m_publishLog?.Record(subscription.Id, subscription.SequenceNumber,

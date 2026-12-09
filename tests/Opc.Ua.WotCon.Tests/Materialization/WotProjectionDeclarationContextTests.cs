@@ -287,7 +287,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(runtime, Is.Not.Null);
             await using var owner = runtime!.ConfigureAwait(false);
             Assert.That(h.Builder.Node(method.NodeId).Node, Is.SameAs(method));
-            Assert.That(method.OnCallMethod2Async, Is.Null);
+            Assert.That(method.OnCall, Is.Null);
             Assert.That(method.Executable, Is.True);
             Assert.That(plan.ProjectedAffordances[0], Is.SameAs(declaration));
             Assert.That(h.ChannelFactory.OpenCount, Is.Zero);

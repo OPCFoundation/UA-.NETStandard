@@ -54,7 +54,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             {
                 LifecycleResult result = await Lifecycle.ApplyAsync([LifecycleChange.Add(CreateFactory(i))])
                     .ConfigureAwait(false);
-                m_slots[i] = result.Registrations[0].Slot;
+                m_slots[i] = result.ChangedSlots[0];
             }
             Console.Error.WriteLine(FormattableString.Invariant(
                 $"lifecycle: {m_slots.Length} managers x {m_variables} variables added in {time.ElapsedMilliseconds} ms"));
@@ -254,7 +254,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             // leaves the slot null, and the worker retries the add on its next turn at this index.
             LifecycleResult added = await ApplyAsync([LifecycleChange.Add(CreateFactory(index))], CancellationToken.None)
                 .ConfigureAwait(false);
-            m_slots[index] = added.Registrations[0].Slot;
+            m_slots[index] = added.ChangedSlots[0];
             Interlocked.Increment(ref m_adds);
         }
 

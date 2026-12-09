@@ -70,7 +70,7 @@ namespace MemoryBuffer
         /// </summary>
         /// <remarks>
         /// The externalReferences is an out parameter that allows the node manager to link to nodes
-        /// in other node managers. For example, the 'Objects' node is managed by the CoreNodeManager and
+        /// in other node managers. For example, the 'Objects' node is managed by the server node manager (ServerNodeManager) and
         /// should have a reference to the root folder node(s) exposed by this node manager.
         /// </remarks>
         public override async ValueTask CreateAddressSpaceAsync(
@@ -388,12 +388,13 @@ namespace MemoryBuffer
         protected override ValueTask OnMonitoredItemAttachedAsync(
             ServerSystemContext context,
             NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
+            IMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
-            if (TryGetTag(handle, monitoredItem, out MemoryBufferState? buffer, out uint offset))
+            if (monitoredItem.DataChangeItem is { } dataItem &&
+                TryGetTag(handle, dataItem, out MemoryBufferState? buffer, out uint offset))
             {
-                buffer!.AddMonitoredItem(monitoredItem, offset);
+                buffer!.AddMonitoredItem(dataItem, offset);
             }
 
             return base.OnMonitoredItemAttachedAsync(context, handle, monitoredItem, cancellationToken);
@@ -405,12 +406,13 @@ namespace MemoryBuffer
         protected override ValueTask OnMonitoredItemDetachedAsync(
             ServerSystemContext context,
             NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
+            IMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
-            if (TryGetTag(handle, monitoredItem, out MemoryBufferState? buffer, out uint offset))
+            if (monitoredItem.DataChangeItem is { } dataItem &&
+                TryGetTag(handle, dataItem, out MemoryBufferState? buffer, out uint offset))
             {
-                buffer!.RemoveMonitoredItem(monitoredItem, offset);
+                buffer!.RemoveMonitoredItem(dataItem, offset);
             }
 
             return base.OnMonitoredItemDetachedAsync(context, handle, monitoredItem, cancellationToken);

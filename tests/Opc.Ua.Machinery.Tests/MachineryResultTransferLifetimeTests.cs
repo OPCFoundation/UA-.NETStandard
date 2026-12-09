@@ -58,7 +58,7 @@ namespace Opc.Ua.Machinery.Tests
             harness.AssertRemoved(file);
             GeneratedFile next = await harness.GenerateAsync(harness.SecondContext);
             Assert.That(next.Status.StatusCode, Is.EqualTo(StatusCodes.Good));
-            Assert.That(harness.Read(next, harness.SecondContext), Is.EqualTo(ByteString.From(1, 2, 3)));
+            Assert.That(await harness.ReadAsync(next, harness.SecondContext), Is.EqualTo(ByteString.From(1, 2, 3)));
         }
 
         /// <summary>
@@ -72,15 +72,14 @@ namespace Opc.Ua.Machinery.Tests
             GeneratedFile first = await harness.GenerateAsync(harness.FirstContext);
             GeneratedFile second = await harness.GenerateAsync(harness.SecondContext);
             FileState file = harness.File(second);
-            ByteString bytes = default;
-            ServiceResult denied = file.Read!.OnCall!(
-                harness.FirstContext, file.Read, file.NodeId, second.Handle, 3, ref bytes);
-            Assert.That(denied.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            ReadMethodStateResult denied = await file.Read!.OnCall!(
+                new NodeCallbackContext(harness.FirstContext), file.Read, file.NodeId, second.Handle, 3);
+            Assert.That(denied.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
 
             await harness.CloseSessionAsync(false);
 
             harness.AssertRemoved(first);
-            Assert.That(harness.Read(second, harness.SecondContext), Is.EqualTo(ByteString.From(1, 2, 3)));
+            Assert.That(await harness.ReadAsync(second, harness.SecondContext), Is.EqualTo(ByteString.From(1, 2, 3)));
             Assert.That(harness.Manager.RemovedFiles.ContainsKey(second.NodeId), Is.False);
             await Assert.ThatAsync(
                 () => harness.GenerateAsync(harness.FirstContext),
@@ -116,19 +115,16 @@ namespace Opc.Ua.Machinery.Tests
             await harness.InitializeAsync();
             GeneratedFile generated = await harness.GenerateAsync(harness.FirstContext);
             FileState file = harness.File(generated);
-            ByteString bytes = default;
-
-            ServiceResult denied = file.Read!.OnCall!(
-                harness.Manager.SystemContext,
+            ReadMethodStateResult denied = await file.Read!.OnCall!(
+                new NodeCallbackContext(harness.Manager.SystemContext),
                 file.Read,
                 file.NodeId,
                 generated.Handle,
-                3,
-                ref bytes);
+                3);
 
-            Assert.That(denied.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
-            Assert.That(bytes.IsNull, Is.True);
-            Assert.That(harness.Read(generated, harness.FirstContext), Is.EqualTo(ByteString.From(1, 2, 3)));
+            Assert.That(denied.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(denied.Data.IsNull, Is.True);
+            Assert.That(await harness.ReadAsync(generated, harness.FirstContext), Is.EqualTo(ByteString.From(1, 2, 3)));
         }
 
         /// <summary>
@@ -142,7 +138,7 @@ namespace Opc.Ua.Machinery.Tests
             GeneratedFile first = await harness.GenerateAsync(harness.FirstContext);
             GeneratedFile second = await harness.GenerateAsync(harness.SecondContext);
             harness.Clock.Advance(TimeSpan.FromSeconds(4));
-            Assert.That(harness.Read(second, harness.SecondContext), Is.EqualTo(ByteString.From(1, 2, 3)));
+            Assert.That(await harness.ReadAsync(second, harness.SecondContext), Is.EqualTo(ByteString.From(1, 2, 3)));
             harness.Clock.Advance(TimeSpan.FromSeconds(2));
 
             GeneratedFile replacement = await harness.GenerateAsync(harness.SecondContext);
@@ -405,8 +401,8 @@ namespace Opc.Ua.Machinery.Tests
                 entered.TrySetResult(true);
                 await release.Task;
             };
-            Task<CloseMethodStateResult> fileClose = file.Close!.OnCallAsync!(
-                harness.FirstContext, file.Close, file.NodeId, generated.Handle, CancellationToken.None).AsTask();
+            Task<CloseMethodStateResult> fileClose = file.Close!.OnCall!(
+                new NodeCallbackContext(harness.FirstContext), file.Close, file.NodeId, generated.Handle).AsTask();
             Task? sessionClose = null;
             Task? disposing = null;
             Task<GeneratedFile>? sweeping = null;
@@ -647,7 +643,10 @@ namespace Opc.Ua.Machinery.Tests
                 server.SetupGet(value => value.Telemetry).Returns(telemetry);
                 server.SetupGet(value => value.MonitoredItemQueueFactory).Returns(m_queues);
                 server.SetupGet(value => value.NodeManager).Returns(master.Object);
-                master.SetupGet(value => value.ConfigurationNodeManager).Returns(Mock.Of<IConfigurationNodeManager>());
+                master.SetupGet(value => value.ServerNodeManager).Returns(Mock.Of<IServerNodeManager>());
+                server.SetupGet(value => value.Diagnostics).Returns(Mock.Of<IServerDiagnostics>());
+                server.SetupGet(value => value.Capabilities).Returns(Mock.Of<IServerCapabilitiesRegistry>());
+                server.SetupGet(value => value.NamespaceMetadata).Returns(Mock.Of<INamespaceMetadataService>());
                 server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
                 server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
                 FirstSession.SetupGet(value => value.Id).Returns(new NodeId("first", 1));
@@ -743,8 +742,8 @@ namespace Opc.Ua.Machinery.Tests
                 CancellationToken cancellationToken = default)
             {
                 var outputs = new List<Variant> { Variant.Null, Variant.Null, Variant.Null };
-                ServiceResult status = await Transfer.GenerateFileForRead!.OnCallMethod2Async!(
-                    context, Transfer.GenerateFileForRead, Transfer.NodeId,
+                ServiceResult status = await Transfer.GenerateFileForRead!.InvokeOnCallAsync(
+                    context, Transfer.NodeId,
                     [Variant.FromStructure(new ResultTransferOptionsDataType { ResultId = "result" })],
                     outputs, cancellationToken);
                 outputs[0].TryGetValue(out NodeId fileId);
@@ -764,14 +763,13 @@ namespace Opc.Ua.Machinery.Tests
             /// <summary>
             /// Reads through the bound FileType method.
             /// </summary>
-            public ByteString Read(GeneratedFile generated, ServerSystemContext context)
+            public async Task<ByteString> ReadAsync(GeneratedFile generated, ServerSystemContext context)
             {
                 FileState file = File(generated);
-                ByteString bytes = default;
-                ServiceResult result = file.Read!.OnCall!(
-                    context, file.Read, file.NodeId, generated.Handle, 3, ref bytes);
-                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
-                return bytes;
+                ReadMethodStateResult result = await file.Read!.OnCall!(
+                    new NodeCallbackContext(context), file.Read, file.NodeId, generated.Handle, 3);
+                Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+                return result.Data;
             }
 
             /// <summary>

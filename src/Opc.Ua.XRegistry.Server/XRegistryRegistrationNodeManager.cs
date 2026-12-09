@@ -271,8 +271,10 @@ namespace Opc.Ua.XRegistry.Server
             SetValue(registry.ModifiedAt, DateTimeUtc.Now);
             SetValue(registry.EventSourceUrl, m_eventSourceUrl);
 
-            registry.CreateGroup?.OnCallAsync = OnCreateGroupAsync;
-            registry.GetOrCreateGroup?.OnCallAsync = OnGetOrCreateGroupAsync;
+            registry.CreateGroup?.OnCall = (c, m, o, groupId) =>
+                OnCreateGroupAsync(c.SystemContext, m, o, groupId, c.CancellationToken);
+            registry.GetOrCreateGroup?.OnCall = (c, m, o, groupId) =>
+                OnGetOrCreateGroupAsync(c.SystemContext, m, o, groupId, c.CancellationToken);
 
             await AddPredefinedNodeAsync(registry, cancellationToken)
                 .ConfigureAwait(false);
@@ -442,11 +444,13 @@ namespace Opc.Ua.XRegistry.Server
             await AddPredefinedNodeAsync(group, cancellationToken).ConfigureAwait(false);
             m_groups[groupId] = group;
 
-            group.CreateResource?.OnCallAsync = OnCreateResourceAsync;
-            group.GetOrCreateResource?.OnCallAsync = OnGetOrCreateResourceAsync;
+            group.CreateResource?.OnCall = (c, m, o, resourceId, versionId, requestFileOpen) =>
+                OnCreateResourceAsync(c.SystemContext, m, o, resourceId, versionId, requestFileOpen, c.CancellationToken);
+            group.GetOrCreateResource?.OnCall = (c, m, o, resourceId, versionId, requestFileOpen) =>
+                OnGetOrCreateResourceAsync(c.SystemContext, m, o, resourceId, versionId, requestFileOpen, c.CancellationToken);
             m_groupsByNodeId[group.NodeId] = group;
-            group.Delete?.OnCallAsync = (ctx, m, id, epoch, ct) => IsWriteChannelSecure(ctx)
-                    ? OnDeleteGroupAsync(group, epoch, ct)
+            group.Delete?.OnCall = (ctx, m, id, epoch) => IsWriteChannelSecure(ctx.SystemContext)
+                    ? OnDeleteGroupAsync(group, epoch, ctx.CancellationToken)
                     : InsecureDelete();
             return group;
         }
@@ -727,8 +731,8 @@ namespace Opc.Ua.XRegistry.Server
                     ResourceSubject(new ResourceKey(group.NodeId, resourceId, string.Empty)));
                 logical.AddVersions(SystemContext);
                 logical.Versions!.NodeId = new NodeId(m_nextInstanceId++, logical.NodeId.NamespaceIndex);
-                logical.Delete!.OnCallAsync = (ctx, m, id, epoch, ct) => IsWriteChannelSecure(ctx)
-                    ? OnDeleteLogicalResourceAsync(logical, epoch, ct)
+                logical.Delete!.OnCall = (ctx, m, id, epoch) => IsWriteChannelSecure(ctx.SystemContext)
+                    ? OnDeleteLogicalResourceAsync(logical, epoch, ctx.CancellationToken)
                     : InsecureDelete();
             }
 
@@ -738,8 +742,8 @@ namespace Opc.Ua.XRegistry.Server
                 resourceId,
                 versionId,
                 VersionSubject(new ResourceKey(group.NodeId, resourceId, versionId)));
-            resource.Delete!.OnCallAsync = (ctx, m, id, epoch, ct) => IsWriteChannelSecure(ctx)
-                ? OnDeleteResourceAsync(resource, epoch, ct)
+            resource.Delete!.OnCall = (ctx, m, id, epoch) => IsWriteChannelSecure(ctx.SystemContext)
+                ? OnDeleteResourceAsync(resource, epoch, ctx.CancellationToken)
                 : InsecureDelete();
             bool published = false;
             try
@@ -1165,16 +1169,16 @@ namespace Opc.Ua.XRegistry.Server
         /// </summary>
         private void BindFileMethods(ResourceState resource)
         {
-            resource.Open?.OnCallAsync = (ctx, m, id, mode, ct) =>
-                    OnFileOpenAsync(resource, mode, ctx, ct);
-            resource.Write?.OnCallAsync = (ctx, m, id, handle, data, ct) => IsWriteChannelSecure(ctx)
-                    ? OnFileWriteAsync(resource, handle, data, ctx, ct)
+            resource.Open?.OnCall = (ctx, m, id, mode) =>
+                    OnFileOpenAsync(resource, mode, ctx.SystemContext, ctx.CancellationToken);
+            resource.Write?.OnCall = (ctx, m, id, handle, data) => IsWriteChannelSecure(ctx.SystemContext)
+                    ? OnFileWriteAsync(resource, handle, data, ctx.SystemContext, ctx.CancellationToken)
                     : new ValueTask<WriteMethodStateResult>(new WriteMethodStateResult
                     {
                         ServiceResult = StatusCodes.BadSecurityModeInsufficient
                     });
-            resource.Read?.OnCallAsync = (ctx, m, id, handle, length, ct) => IsReadChannelSecure(ctx)
-                    ? OnFileReadAsync(resource, handle, length, ctx, ct)
+            resource.Read?.OnCall = (ctx, m, id, handle, length) => IsReadChannelSecure(ctx.SystemContext)
+                    ? OnFileReadAsync(resource, handle, length, ctx.SystemContext, ctx.CancellationToken)
                     : new ValueTask<ReadMethodStateResult>(new ReadMethodStateResult
                     {
                         ServiceResult = StatusCodes.BadSecurityModeInsufficient
@@ -1182,12 +1186,12 @@ namespace Opc.Ua.XRegistry.Server
             // Close is gated on the mode of the handle being closed, not unconditionally on the
             // write requirement: a read handle opened on a channel the read policy allows has
             // to be closable on that same channel, or it leaks and consumes the handle budget.
-            resource.Close?.OnCallAsync = (ctx, m, id, handle, ct) =>
-                OnFileCloseAsync(resource, handle, ctx, ct);
-            resource.GetPosition?.OnCallAsync = (ctx, m, id, handle, ct) =>
-                OnFileGetPositionAsync(resource, handle, ctx, ct);
-            resource.SetPosition?.OnCallAsync = (ctx, m, id, handle, position, ct) =>
-                OnFileSetPositionAsync(resource, handle, position, ctx, ct);
+            resource.Close?.OnCall = (ctx, m, id, handle) =>
+                OnFileCloseAsync(resource, handle, ctx.SystemContext, ctx.CancellationToken);
+            resource.GetPosition?.OnCall = (ctx, m, id, handle) =>
+                OnFileGetPositionAsync(resource, handle, ctx.SystemContext, ctx.CancellationToken);
+            resource.SetPosition?.OnCall = (ctx, m, id, handle, position) =>
+                OnFileSetPositionAsync(resource, handle, position, ctx.SystemContext, ctx.CancellationToken);
         }
 
         /// <summary>
@@ -3040,17 +3044,17 @@ namespace Opc.Ua.XRegistry.Server
             }
             labels.AddAddAttribute(SystemContext)
                 .AddRemoveAttribute(SystemContext);
-            labels.AddAttribute?.OnCallAsync = (ctx, m, id, key, value, expectedEpoch, ct) =>
-                    IsWriteChannelSecure(ctx)
-                        ? OnAddMetaAttributeAsync(resource, key, value, expectedEpoch, ct)
+            labels.AddAttribute?.OnCall = (ctx, m, id, key, value, expectedEpoch) =>
+                    IsWriteChannelSecure(ctx.SystemContext)
+                        ? OnAddMetaAttributeAsync(resource, key, value, expectedEpoch, ctx.CancellationToken)
                         : new ValueTask<AddAttributeMethodStateResult>(
                             new AddAttributeMethodStateResult
                             {
                                 ServiceResult = StatusCodes.BadSecurityModeInsufficient
                             });
-            labels.RemoveAttribute?.OnCallAsync = (ctx, m, id, key, expectedEpoch, ct) =>
-                    IsWriteChannelSecure(ctx)
-                        ? OnRemoveMetaAttributeAsync(resource, key, expectedEpoch, ct)
+            labels.RemoveAttribute?.OnCall = (ctx, m, id, key, expectedEpoch) =>
+                    IsWriteChannelSecure(ctx.SystemContext)
+                        ? OnRemoveMetaAttributeAsync(resource, key, expectedEpoch, ctx.CancellationToken)
                         : new ValueTask<RemoveAttributeMethodStateResult>(
                             new RemoveAttributeMethodStateResult
                             {
@@ -3214,8 +3218,8 @@ namespace Opc.Ua.XRegistry.Server
             labels.AddAddAttribute(SystemContext)
                 .AddRemoveAttribute(SystemContext);
 
-            labels.AddAttribute?.OnCallAsync = (ctx, m, id, key, value, expectedEpoch, ct) =>
-                    IsWriteChannelSecure(ctx)
+            labels.AddAttribute?.OnCall = (ctx, m, id, key, value, expectedEpoch) =>
+                    IsWriteChannelSecure(ctx.SystemContext)
                         ? OnAddBoundAttributeAsync(
                             labels,
                             epoch(),
@@ -3223,21 +3227,21 @@ namespace Opc.Ua.XRegistry.Server
                             value,
                             expectedEpoch,
                             captureChangesLocked,
-                            ct)
+                            ctx.CancellationToken)
                         : new ValueTask<AddAttributeMethodStateResult>(
                             new AddAttributeMethodStateResult
                             {
                                 ServiceResult = StatusCodes.BadSecurityModeInsufficient
                             });
-            labels.RemoveAttribute?.OnCallAsync = (ctx, m, id, key, expectedEpoch, ct) =>
-                    IsWriteChannelSecure(ctx)
+            labels.RemoveAttribute?.OnCall = (ctx, m, id, key, expectedEpoch) =>
+                    IsWriteChannelSecure(ctx.SystemContext)
                         ? OnRemoveBoundAttributeAsync(
                             labels,
                             epoch(),
                             key,
                             expectedEpoch,
                             captureChangesLocked,
-                            ct)
+                            ctx.CancellationToken)
                         : new ValueTask<RemoveAttributeMethodStateResult>(
                             new RemoveAttributeMethodStateResult
                             {

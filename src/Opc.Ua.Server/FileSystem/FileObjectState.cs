@@ -53,7 +53,7 @@ namespace Opc.Ua.Server.FileSystem
             EventNotifier = EventNotifiers.None;
 
             OpenCount = PropertyState<ushort>.With<VariantBuilder>(this);
-            OpenCount.OnReadValue += OnOpenCount;
+            OpenCount.ValueSource = new CallbackValueSource(OnOpenCount);
             OpenCount.AccessLevel = AccessLevels.CurrentRead;
             OpenCount.UserAccessLevel = AccessLevels.CurrentRead;
             OpenCount.Create(context, VariableIds.FileType_OpenCount,
@@ -61,7 +61,7 @@ namespace Opc.Ua.Server.FileSystem
                 new LocalizedText(BrowseNames.OpenCount), true);
 
             Writable = PropertyState<bool>.With<VariantBuilder>(this);
-            Writable.OnReadValueAsync += OnReadMetadataAsync;
+            Writable.ValueSource = new CallbackValueSource(OnReadMetadataAsync);
             Writable.AccessLevel = AccessLevels.CurrentRead;
             Writable.UserAccessLevel = AccessLevels.CurrentRead;
             Writable.Create(context, VariableIds.FileType_Writable,
@@ -69,7 +69,7 @@ namespace Opc.Ua.Server.FileSystem
                 new LocalizedText(BrowseNames.Writable), true);
 
             UserWritable = PropertyState<bool>.With<VariantBuilder>(this);
-            UserWritable.OnReadValueAsync += OnReadMetadataAsync;
+            UserWritable.ValueSource = new CallbackValueSource(OnReadMetadataAsync);
             UserWritable.AccessLevel = AccessLevels.CurrentRead;
             UserWritable.UserAccessLevel = AccessLevels.CurrentRead;
             UserWritable.Create(context, VariableIds.FileType_UserWritable,
@@ -77,7 +77,7 @@ namespace Opc.Ua.Server.FileSystem
                 new LocalizedText(BrowseNames.UserWritable), true);
 
             Size = PropertyState<ulong>.With<VariantBuilder>(this);
-            Size.OnReadValueAsync += OnReadMetadataAsync;
+            Size.ValueSource = new CallbackValueSource(OnReadMetadataAsync);
             Size.AccessLevel = AccessLevels.CurrentRead;
             Size.UserAccessLevel = AccessLevels.CurrentRead;
             Size.Create(context, VariableIds.FileType_Size,
@@ -85,7 +85,7 @@ namespace Opc.Ua.Server.FileSystem
                 new LocalizedText(BrowseNames.Size), true);
 
             MimeType = PropertyState<string>.With<VariantBuilder>(this);
-            MimeType.OnReadValueAsync += OnReadMetadataAsync;
+            MimeType.ValueSource = new CallbackValueSource(OnReadMetadataAsync);
             MimeType.AccessLevel = AccessLevels.CurrentRead;
             MimeType.UserAccessLevel = AccessLevels.CurrentRead;
             MimeType.Create(context, VariableIds.FileType_MimeType,
@@ -93,7 +93,7 @@ namespace Opc.Ua.Server.FileSystem
                 new LocalizedText(BrowseNames.MimeType), true);
 
             LastModifiedTime = PropertyState<DateTimeUtc>.With<VariantBuilder>(this);
-            LastModifiedTime.OnReadValueAsync += OnReadMetadataAsync;
+            LastModifiedTime.ValueSource = new CallbackValueSource(OnReadMetadataAsync);
             LastModifiedTime.AccessLevel = AccessLevels.CurrentRead;
             LastModifiedTime.UserAccessLevel = AccessLevels.CurrentRead;
             LastModifiedTime.Create(context, VariableIds.FileType_LastModifiedTime,
@@ -110,8 +110,7 @@ namespace Opc.Ua.Server.FileSystem
 
             Open = new OpenMethodState(this)
             {
-                OnCall = OnOpen,
-                OnCallAsync = OnOpenAsync,
+                OnCall = (c, m, o, mode) => OnOpenAsync(c.SystemContext, m, o, mode, c.CancellationToken),
                 Executable = true,
                 UserExecutable = true
             };
@@ -122,8 +121,7 @@ namespace Opc.Ua.Server.FileSystem
 
             Write = new WriteMethodState(this)
             {
-                OnCall = OnWrite,
-                OnCallAsync = OnWriteAsync,
+                OnCall = (c, m, o, fileHandle, data) => OnWriteAsync(c.SystemContext, m, o, fileHandle, data, c.CancellationToken),
                 OnReadUserExecutable = OnReadWriteUserExecutable,
                 Executable = true,
                 UserExecutable = true
@@ -135,8 +133,7 @@ namespace Opc.Ua.Server.FileSystem
 
             Read = new ReadMethodState(this)
             {
-                OnCall = OnRead,
-                OnCallAsync = OnReadAsync,
+                OnCall = (c, m, o, fileHandle, length) => OnReadAsync(c.SystemContext, m, o, fileHandle, length, c.CancellationToken),
                 Executable = true,
                 UserExecutable = true
             };
@@ -147,8 +144,7 @@ namespace Opc.Ua.Server.FileSystem
 
             Close = new CloseMethodState(this)
             {
-                OnCall = OnClose,
-                OnCallAsync = OnCloseAsync,
+                OnCall = (c, m, o, fileHandle) => OnCloseAsync(c.SystemContext, m, o, fileHandle, c.CancellationToken),
                 Executable = true,
                 UserExecutable = true
             };
@@ -159,8 +155,7 @@ namespace Opc.Ua.Server.FileSystem
 
             GetPosition = new GetPositionMethodState(this)
             {
-                OnCall = OnGetPosition,
-                OnCallAsync = OnGetPositionAsync,
+                OnCall = (c, m, o, fileHandle) => OnGetPositionAsync(c.SystemContext, m, o, fileHandle, c.CancellationToken),
                 Executable = true,
                 UserExecutable = true
             };
@@ -171,8 +166,7 @@ namespace Opc.Ua.Server.FileSystem
 
             SetPosition = new SetPositionMethodState(this)
             {
-                OnCall = OnSetPosition,
-                OnCallAsync = OnSetPositionAsync,
+                OnCall = (c, m, o, fileHandle, position) => OnSetPositionAsync(c.SystemContext, m, o, fileHandle, position, c.CancellationToken),
                 Executable = true,
                 UserExecutable = true
             };
@@ -184,25 +178,22 @@ namespace Opc.Ua.Server.FileSystem
 
         public string ProviderPath { get; }
 
-        private async ValueTask<AttributeReadResult> OnReadMetadataAsync(
-            ISystemContext context,
-            NodeState node,
-            NumericRange indexRange,
-            QualifiedName dataEncoding,
-            CancellationToken cancellationToken)
+        private async ValueTask<ValueReadResult> OnReadMetadataAsync(
+            NodeCallbackContext callContext,
+            BaseVariableState node,
+            ValueReadRequest request)
         {
+            ISystemContext context = callContext.SystemContext;
             IFileSystemHost? host = ResolveHost(context);
             if (host == null)
             {
-                return new AttributeReadResult(
-                    StatusCodes.BadInvalidState, Variant.Null, StatusCodes.BadInvalidState, DateTimeUtc.Now);
+                return ValueReadResult.FromError(StatusCodes.BadInvalidState);
             }
-            FileSystemEntry? entry = await host.Provider.GetEntryAsync(ProviderPath, cancellationToken)
+            FileSystemEntry? entry = await host.Provider.GetEntryAsync(ProviderPath, callContext.CancellationToken)
                 .ConfigureAwait(false);
             if (!entry.HasValue || entry.Value.IsDirectory)
             {
-                return new AttributeReadResult(
-                    StatusCodes.BadNodeIdUnknown, Variant.Null, StatusCodes.BadNodeIdUnknown, DateTimeUtc.Now);
+                return ValueReadResult.FromError(StatusCodes.BadNodeIdUnknown);
             }
 
             Variant value = node.BrowseName.Name switch
@@ -216,83 +207,27 @@ namespace Opc.Ua.Server.FileSystem
                     new Variant(host.Provider.IsWritable && entry.Value.IsWritable && host.CanUserWrite(context)),
                 _ => throw new ServiceResultException(StatusCodes.BadAttributeIdInvalid)
             };
-            return new AttributeReadResult(ServiceResult.Good, value,
-                node == MimeType ? StatusCodes.Uncertain : StatusCodes.Good, DateTimeUtc.Now);
+            return new ValueReadResult(
+                value,
+                node == MimeType ? StatusCodes.Uncertain : StatusCodes.Good,
+                DateTimeUtc.Now);
         }
 
-        private ServiceResult OnOpenCount(ISystemContext context, NodeState node,
-            NumericRange indexRange, QualifiedName dataEncoding, ref Variant value,
-            ref StatusCode statusCode, ref DateTimeUtc timestamp)
+        private ValueTask<ValueReadResult> OnOpenCount(
+            NodeCallbackContext context,
+            BaseVariableState node,
+            ValueReadRequest request)
         {
-            IFileSystemHost? host = ResolveHost(context);
+            IFileSystemHost? host = ResolveHost(context.SystemContext);
             if (host == null)
             {
-                return ServiceResult.Create(StatusCodes.BadInvalidState, "Node manager unavailable.");
+                return new ValueTask<ValueReadResult>(ValueReadResult.FromError(
+                    ServiceResult.Create(StatusCodes.BadInvalidState, "Node manager unavailable.")));
             }
-            value = new Variant(host.FindHandle(ProviderPath)?.OpenCount ?? 0);
-            timestamp = DateTimeUtc.Now;
-            statusCode = StatusCodes.Good;
-            return ServiceResult.Good;
-        }
-
-        private ServiceResult OnOpen(ISystemContext context, MethodState method,
-            NodeId objectId, byte mode, ref uint fileHandle)
-        {
-            IFileSystemHost? host = ResolveHost(context);
-            if (host == null)
-            {
-                return ServiceResult.Create(StatusCodes.BadInvalidState, "Node manager unavailable.");
-            }
-            if (!FileSystemNodeManager.TryGetSessionId(
-                    context,
-                    out NodeId sessionId,
-                    out ServiceResult result))
-            {
-                return result;
-            }
-            if (!CanOpen(host, context, mode, out result))
-            {
-                return result;
-            }
-            while (TryGetHandle(context, out FileHandle? handle, out result, create: true))
-            {
-                try
-                {
-                    result = handle.Open(sessionId, mode, out fileHandle);
-                    if (result.StatusCode != StatusCodes.BadShutdown)
-                    {
-                        return result;
-                    }
-                }
-                finally
-                {
-                    host.ReleaseHandle(handle);
-                }
-            }
-            return result;
-        }
-
-        private ServiceResult OnClose(ISystemContext context, MethodState method,
-            NodeId objectId, uint fileHandle)
-        {
-            if (!FileSystemNodeManager.TryGetSessionId(
-                    context,
-                    out NodeId sessionId,
-                    out ServiceResult result) ||
-                !TryGetHandle(context, out FileHandle? handle, out result))
-            {
-                return result;
-            }
-            try
-            {
-                return handle.Close(sessionId, fileHandle)
-                    ? ServiceResult.Good
-                    : Rejected(handle, sessionId, fileHandle, 0);
-            }
-            finally
-            {
-                ResolveHost(context)!.ReleaseHandle(handle);
-            }
+            return new ValueTask<ValueReadResult>(new ValueReadResult(
+                new Variant(host.FindHandle(ProviderPath)?.OpenCount ?? 0),
+                StatusCodes.Good,
+                DateTimeUtc.Now));
         }
 
         /// <summary>
@@ -319,79 +254,6 @@ namespace Opc.Ua.Server.FileSystem
             (ServiceResult error, uint fileHandle) = await FileSystemDirectoryOperations.OpenFileAsync(
                 host, NodeId, ProviderPath, sessionId, mode, cancellationToken).ConfigureAwait(false);
             return new OpenMethodStateResult { ServiceResult = error, FileHandle = fileHandle };
-        }
-
-        /// <summary>
-        /// Sets the position of a session-owned stream without seeking past the current end of the file.
-        /// </summary>
-        private ServiceResult OnSetPosition(ISystemContext context, MethodState method,
-            NodeId objectId, uint fileHandle, ulong position)
-        {
-            if (!TryGetHandle(context, out FileHandle? handle, out ServiceResult result))
-            {
-                return result;
-            }
-            if (!FileSystemNodeManager.TryGetSessionId(
-                    context,
-                    out NodeId sessionId,
-                    out result))
-            {
-                return result;
-            }
-            using FileHandle.Operation? operation = handle.Acquire(sessionId, fileHandle, 0);
-            if (operation == null)
-            {
-                return Rejected(handle, sessionId, fileHandle, 0);
-            }
-            operation.Stream.Position = (long)Math.Min(position, (ulong)operation.Stream.Length);
-            return ServiceResult.Good;
-        }
-
-        private ServiceResult OnGetPosition(ISystemContext context, MethodState method,
-            NodeId objectId, uint fileHandle, ref ulong position)
-        {
-            if (!TryGetHandle(context, out FileHandle? handle, out ServiceResult result))
-            {
-                return result;
-            }
-            if (!FileSystemNodeManager.TryGetSessionId(
-                    context,
-                    out NodeId sessionId,
-                    out result))
-            {
-                return result;
-            }
-            using FileHandle.Operation? operation = handle.Acquire(sessionId, fileHandle, 0);
-            if (operation == null)
-            {
-                return Rejected(handle, sessionId, fileHandle, 0);
-            }
-            position = (ulong)operation.Stream.Position;
-            return ServiceResult.Good;
-        }
-
-        /// <summary>
-        /// Reads a bounded chunk from a session-owned readable stream for the synchronous FileType callback.
-        /// </summary>
-        private ServiceResult OnRead(ISystemContext context, MethodState method,
-            NodeId objectId, uint fileHandle, int length, ref ByteString data)
-        {
-            ServiceResult result = PrepareRead(
-                context, fileHandle, length, out FileHandle? handle, out NodeId session, out int count);
-            if (ServiceResult.IsBad(result))
-            {
-                return result;
-            }
-            using FileHandle.Operation? operation = handle!.Acquire(session, fileHandle, 1);
-            if (operation == null)
-            {
-                return Rejected(handle, session, fileHandle, 1);
-            }
-            count = ClampToRemaining(operation.Stream, count);
-            byte[] buffer = new byte[count];
-            int read = operation.Stream.Read(buffer, 0, count);
-            data = ByteString.From(read == count ? buffer : buffer.AsSpan(0, read).ToArray());
-            return ServiceResult.Good;
         }
 
         /// <summary>
@@ -489,33 +351,6 @@ namespace Opc.Ua.Server.FileSystem
         internal static int GetServerReadLimit(ISystemContext context)
         {
             return FileTypeTransferLimits.ServerReadLimit(context);
-        }
-
-        /// <summary>
-        /// Writes the supplied bytes only through a handle opened for writing by the calling session.
-        /// </summary>
-        private ServiceResult OnWrite(ISystemContext context, MethodState method,
-            NodeId objectId, uint fileHandle, ByteString data)
-        {
-            if (!TryGetHandle(context, out FileHandle? handle, out ServiceResult result))
-            {
-                return result;
-            }
-            if (!FileSystemNodeManager.TryGetSessionId(
-                    context,
-                    out NodeId sessionId,
-                    out result))
-            {
-                return result;
-            }
-            using FileHandle.Operation? operation = handle.Acquire(sessionId, fileHandle, 2);
-            if (operation == null)
-            {
-                return Rejected(handle, sessionId, fileHandle, 2);
-            }
-            byte[] bytes = data.ToArray();
-            operation.Stream.Write(bytes, 0, bytes.Length);
-            return ServiceResult.Good;
         }
 
         /// <summary>
@@ -687,41 +522,35 @@ namespace Opc.Ua.Server.FileSystem
         /// </summary>
         internal void DetachCallbacks()
         {
-            OpenCount?.OnReadValue -= OnOpenCount;
-            Writable?.OnReadValueAsync -= OnReadMetadataAsync;
-            UserWritable?.OnReadValueAsync -= OnReadMetadataAsync;
-            Size?.OnReadValueAsync -= OnReadMetadataAsync;
-            MimeType?.OnReadValueAsync -= OnReadMetadataAsync;
-            LastModifiedTime?.OnReadValueAsync -= OnReadMetadataAsync;
+            OpenCount?.ValueSource = VariableValueSource.Stored;
+            Writable?.ValueSource = VariableValueSource.Stored;
+            UserWritable?.ValueSource = VariableValueSource.Stored;
+            Size?.ValueSource = VariableValueSource.Stored;
+            MimeType?.ValueSource = VariableValueSource.Stored;
+            LastModifiedTime?.ValueSource = VariableValueSource.Stored;
             if (Open != null)
             {
                 Open.OnCall = null;
-                Open.OnCallAsync = null;
             }
             if (Write != null)
             {
                 Write.OnCall = null;
-                Write.OnCallAsync = null;
             }
             if (Read != null)
             {
                 Read.OnCall = null;
-                Read.OnCallAsync = null;
             }
             if (Close != null)
             {
                 Close.OnCall = null;
-                Close.OnCallAsync = null;
             }
             if (GetPosition != null)
             {
                 GetPosition.OnCall = null;
-                GetPosition.OnCallAsync = null;
             }
             if (SetPosition != null)
             {
                 SetPosition.OnCall = null;
-                SetPosition.OnCallAsync = null;
             }
         }
 

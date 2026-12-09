@@ -67,7 +67,7 @@ perf/ServerLoadHarness/bin/Release/net10.0/ServerLoadHarness.exe run --scenario 
 | `--connection-rate` | `off` | The server's connection rate limiter. `off`: disabled. `server`: the server defaults (500 connections per second, burst 1000). `N`: N per second, burst 2N. With the limiter on, `connect` and `channel` at 8 workers exceed the rate and the server answers every further socket with `Bad_TcpNotEnoughResources`; the client retries at once, so the run measures rejections instead of sessions. |
 | `--client` | `managed` | `managed`: `ManagedSession` with the V2 subscription engine (`DefaultSubscriptionEngineFactory`), used by `sub`, `events` and `counters`. `classic`: `Session` with the classic subscription engine. `shared`: classic sessions on secure channels shared through one `ClientChannelManager`, created one at a time (`--connect-parallel`). |
 | `--pool-notifications` | 0 | 1: the V2 subscription manager recycles notification objects after the handler returns (`ManagedSessionBuilder.WithPoolNotifications`). |
-| `--callback` | `fast` | Classic engine only: data changes through `Subscription.FastDataChangeCallback` (`fast`) or the per-item `MonitoredItem.Notification` event (`item`). |
+| `--callback` | `fast` | Classic engine only: data changes through a whole-message `Subscription.NotificationMessageHandler` (`fast`) or the per-item `MonitoredItem.Notification` event (`item`). |
 | `--subs`, `--pub`, `--write-interval` | 5, 100, 100 | Subscriptions per session, publishing interval and writer interval in ms (`sub`). `events` defaults to 15 subscriptions; `counters` to 1 subscription and a 1000 ms publishing interval. |
 | `--write-nodes` | all | Number of the monitored nodes the writer changes (`sub`), for large subscriptions in which few items change. |
 | `--writers` | 0 | Dedicated writer sessions in addition to `--sessions` (`sub`). 0: the first subscriber session writes. |
@@ -154,6 +154,8 @@ The time from the commit to `LifecycleResult.Retired` is tracked without blockin
 | Option | Default | Meaning |
 |---|---|---|
 | `--load` | 1 | 1: the write-driven subscription load of `sub` (`--sessions`, `--subs`, `--nodes`, `--pub`, `--write-interval`, `--writers`) runs as well. 0: no subscription load; `per-op` is then per lifecycle operation. |
+| `--write-interval` | 150 | The writer period of that load. It differs from `sub` (100) on purpose: with queue size 1 and a 100 ms publishing interval, two writes in one publishing cycle leave one notification, so equal periods alias by phase and delivery splits between about 70 % and 100 % from run to run. At 150 ms each cycle holds at most one write. |
+| `--meters` | 0 | 1: the server child listens to the node manager instruments and adds them to the `server:` line: `verdictSampledReused`/`Validated`/`Hit%` and `verdictReportedReused`/`Validated`/`Hit%` (cached exact-source read verdicts of sampled and reported monitored items: reused or computed again), and `lcMutationWaitMs.<op>`/`lcMutationHoldMs.<op>` (`count/p50/p99/max` of the wait for and hold of the lifecycle mutation by `prepare`, `commit`, `rebase`, `complete` and `migrate`). With it the server counts every verdict on a shared striped counter, so leave it off for cost measurements. Any scenario accepts it. |
 | `--readers` | 4 | Sessions reading `--read-nodes` (16) churned variables per Read in a closed loop. Node `k` belongs to manager `k % --read-managers` (default all managers), so one Read touches up to `--read-managers` managers. |
 | `--lc-monitor` | 1 | 1: one session monitors every churned variable with `--lc-sampling` (100) ms sampling. The runtime NodeSet managers have no sampling groups: their monitored items report on change only, so unchanged churned variables are never read again after the initial value. |
 | `--lc-polled` | 0 | N unchanged Int32 variables on a static manager with sampling groups (`LifecyclePolled.cs`), also monitored by the `--lc-monitor` session. A sampling group reads each of them every `--lc-sampling` ms and checks its cached read verdict (the sampled path). |
@@ -196,10 +198,12 @@ ServerLoadHarness.exe run --scenario lifecycle-reload --load 0 --readers 0 --lc-
 ServerLoadHarness.exe run --scenario lifecycle-reload --load 0 --readers 0 --lc-monitor 0 --lc-managers 16 --lc-interval 50 --lc-workers 4 --lc-abort-every 3 --lc-remove-every 0
 ```
 
-Lock waits during preparation (F3 in #4931) need a `--trace-profile contention` trace and the
-`frames` mode of the analyzer; the `contention=` count on the `server:` line counts every
-`Monitor`/`Lock` contention in the process. The baselines are in
-[results/lifecycle-baseline-2026-11-24.md](results/lifecycle-baseline-2026-11-24.md).
+How long each lifecycle operation waits for and holds the lifecycle mutation (F3 in #4931) is
+on the `server:` line with `--meters 1`. Lock waits inside preparation need a
+`--trace-profile contention` trace and the `frames` mode of the analyzer; the `contention=`
+count on the `server:` line counts every `Monitor`/`Lock` contention in the process. The baselines are in
+[results/lifecycle-baseline-2026-12-03.md](results/lifecycle-baseline-2026-12-03.md)
+(earlier: [2026-11-24](results/lifecycle-baseline-2026-11-24.md)).
 
 ## HistoryRead paging (`historyread-paging`)
 
@@ -238,7 +242,7 @@ scenarios, with the CPU time of the native workers in `client-per-op:`.
 | `--server-priority` | `Normal` | `ProcessPriorityClass` of the server process, for example `BelowNormal` so that co-located workers preempt server threads. |
 | `--thread-states` | 0 | 1: sample the scheduling state of the server threads (see below). |
 | `--security` | `none` | `encrypt`: Basic256Sha256 SignAndEncrypt with DER identities written to `{pki}` (`native-read` only; the subscription worker has no identity, so `native-counters` rejects it). |
-| `--async-node-manager`, `--counter-lock`, `--queue` | see below | Configuration of the harness child. |
+| `--counter-lock`, `--queue` | see below | Configuration of the harness child. |
 | `--threads` | 200 | `MaxRequestThreadCount` of the harness child. |
 | `--trace <file>`, `--trace-profile`, `--duration` | | Record the server for `--duration` seconds: `native-read` from the start of the measurement (default 20 s); `native-counters` from before the window is armed, by default long enough for the settle time, the warm-up and the window. |
 | `--verbose` | 0 | 1: echo the worker output. |
@@ -253,13 +257,12 @@ The harness child is configured like the benchmark's .NET worker for UA-.NETStan
 
 | Setting | Default | Override |
 |---|---|---|
-| Node managers (contract and counters) | `AsyncCustomNodeManager` | `--async-node-manager 0`: `CustomNodeManager2` |
+| Node managers (contract and counters) | `AsyncCustomNodeManager` | none |
 | Counter increment | under a lock owned by the counters | `--counter-lock 0`: interlocked |
 | Garbage collector | Server GC | `SERVER_DOTNET_gcServer=0` |
 | `MaxQueuedRequestCount` | clients × in flight + 3 (minimum 200): the whole worker pipeline plus the three reserved bootstrap, reconnect and control slots, as the benchmark runner sizes it for 2.0.1 (current builds add the reserved slots on top of the configured value, so the + 3 is headroom) | `--queue` |
 
-The `counters` scenario keeps `CustomNodeManager2` with interlocked increments unless
-`--async-node-manager 1` or `--counter-lock 1` is given.
+The `counters` scenario uses interlocked increments unless `--counter-lock 1` is given.
 
 ### Many sampled sessions with the managed client
 
@@ -270,7 +273,7 @@ holds sessions × subscriptions × nodes counters and one sample advances exactl
 Nothing is written: every notification comes from the server's sampling loop.
 
 ```bash
-ServerLoadHarness.exe run --scenario counters --sessions 48 --subs 5 --nodes 1000 --sampling 100 --pub 100 --async-node-manager 1 --duration 20 --warmup 15
+ServerLoadHarness.exe run --scenario counters --sessions 48 --subs 5 --nodes 1000 --sampling 100 --pub 100 --duration 20 --warmup 15
 ```
 
 The `client:` line adds `delivered`, the notifications received against one per item and

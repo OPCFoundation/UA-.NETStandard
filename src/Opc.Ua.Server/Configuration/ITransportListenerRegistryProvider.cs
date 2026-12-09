@@ -16,7 +16,7 @@ namespace Opc.Ua.Server
     /// remain binary-compatible.
     /// </summary>
     /// <remarks>
-    /// Primary consumer: <see cref="ConfigurationNodeManager"/> needs the
+    /// Primary consumer: <see cref="ServerConfigurationService"/> needs the
     /// listeners to fan-out post-response channel cuts as required by
     /// OPC UA Part 12 §7.10.9 (ApplyChanges → force renegotiate).
     /// </remarks>

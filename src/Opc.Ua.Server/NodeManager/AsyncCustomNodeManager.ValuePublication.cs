@@ -45,7 +45,7 @@ namespace Opc.Ua.Server
             CancellationToken ct = lifetime.Token;
             try
             {
-                var items = new List<(IDataChangeMonitoredItem2 Item, ISession Session)>();
+                var items = new List<(ISampledDataChangeMonitoredItem Item, ISession Session)>();
                 var monitoredNodes = new HashSet<MonitoredNode2>();
                 using (await AcquireSemaphoreAsync(m_monitoredItemSemaphore, ct).ConfigureAwait(false))
                 {
@@ -85,7 +85,7 @@ namespace Opc.Ua.Server
                         {
                             continue;
                         }
-                        if (item is not IDataChangeMonitoredItem2 dataItem)
+                        if (item.DataChangeItem is not { } dataItem)
                         {
                             throw new NotSupportedException("A data-change item does not expose its attribute.");
                         }
@@ -93,13 +93,8 @@ namespace Opc.Ua.Server
                         {
                             continue;
                         }
-                        if (item is not IMonitoredItemValuePublication)
-                        {
-                            throw new NotSupportedException(
-                                "A reporting item does not support final-value publication.");
-                        }
                         items.Add((dataItem, session));
-                        if (item.ManagerHandle is NodeHandle { MonitoredNode: not null } handle)
+                        if (item.ManagerHandle is { MonitoredNode: not null } handle)
                         {
                             monitoredNodes.Add(handle.MonitoredNode);
                         }
@@ -124,12 +119,12 @@ namespace Opc.Ua.Server
         }
 
         private async Task ObserveFinalValuesAsync(
-            List<(IDataChangeMonitoredItem2 Item, ISession Session)> items,
+            List<(ISampledDataChangeMonitoredItem Item, ISession Session)> items,
             TimeSpan timeout,
             CancellationTokenSource lifetime)
         {
             var observations = new List<Task>(items.Count);
-            foreach ((IDataChangeMonitoredItem2 item, ISession session) in items)
+            foreach ((ISampledDataChangeMonitoredItem item, ISession session) in items)
             {
                 observations.Add(ObserveFinalValueAsync(item, session, timeout, lifetime));
             }
@@ -137,7 +132,7 @@ namespace Opc.Ua.Server
         }
 
         private async Task ObserveFinalValueAsync(
-            IDataChangeMonitoredItem2 item,
+            ISampledDataChangeMonitoredItem item,
             ISession session,
             TimeSpan timeout,
             CancellationTokenSource lifetime)
@@ -161,15 +156,23 @@ namespace Opc.Ua.Server
                     ParsedIndexRange = item.IndexRange,
                     DataEncoding = item.DataEncoding
                 };
-                var values = new List<DataValue> { default };
-                var errors = new List<ServiceResult> { ServiceResult.Good };
-                await ReadAsync(context, 0, [read], values, errors, ct).ConfigureAwait(false);
+                DataValue[] values = [default];
+                // Unanswered (no handle, or an override that leaves the operation untouched)
+                // stays BadNodeIdUnknown like every routed operation, so only an answered
+                // read reaches publication.
+                ServiceResult[] errors = [new ServiceResult(StatusCodes.BadNodeIdUnknown)];
+                NodeHandle? handle = await GetManagerHandleAsync(item.NodeId, ct).ConfigureAwait(false);
+                if (handle != null)
+                {
+                    var batch = new OperationBatch<ReadValueId, DataValue>([read], [handle], null, values, errors);
+                    await ReadAsync(context, 0, new[] { new ReadOperation(batch, 0) }, ct).ConfigureAwait(false);
+                }
                 ct.ThrowIfCancellationRequested();
                 if (ServiceResult.IsBad(errors[0]))
                 {
                     throw new ServiceResultException(errors[0]);
                 }
-                await ((IMonitoredItemValuePublication)item).WaitForValuePublicationAsync(
+                await item.WaitForValuePublicationAsync(
                     session, values[0], timeout, ct).ConfigureAwait(false);
             }
             catch

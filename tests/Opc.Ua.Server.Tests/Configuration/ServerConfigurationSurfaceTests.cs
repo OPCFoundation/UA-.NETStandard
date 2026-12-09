@@ -19,13 +19,13 @@ namespace Opc.Ua.Server.Tests
 {
     /// <summary>
     /// Tests the Optional OPC 10000-12 §7.10.3 <c>ServerConfigurationType</c>
-    /// surface bound by <see cref="ConfigurationNodeManager"/>: identity
+    /// surface bound by <see cref="ServerConfigurationService"/>: identity
     /// Properties, <c>HasSecureElement</c>/<c>InApplicationSetup</c>, the
     /// <c>ResetToServerDefaults</c> Method security/transaction rules, and the
     /// <c>ConfigurationFile</c> read/update flow.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [NonParallelizable]
     [Parallelizable(ParallelScope.None)]
     public class ServerConfigurationSurfaceTests
@@ -83,23 +83,18 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Keeps explicit permissions separate from namespace defaults after either configuration path.
+        /// Keeps explicit permissions separate from namespace defaults after configuration.
         /// </summary>
-        [TestCase(false, false, false)]
-        [TestCase(true, false, false)]
-        [TestCase(false, true, false)]
-        [TestCase(true, true, false)]
-        [TestCase(false, false, true)]
-        [TestCase(true, false, true)]
-        [TestCase(false, true, true)]
-        [TestCase(true, true, true)]
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
         public async Task NamespacePermissionsPreservedAfterConfigurationAsync(
-            bool asyncConfiguration,
             bool restricted,
             bool explicitPermissions)
         {
             IServerInternal serverInternal = m_server.CurrentInstance;
-            NamespaceMetadataState? metadata = await serverInternal.ConfigurationNodeManager
+            NamespaceMetadataState? metadata = await serverInternal.NamespaceMetadata!
                 .GetNamespaceMetadataStateAsync(0).ConfigureAwait(false);
             Assert.That(metadata?.DefaultRolePermissions, Is.Not.Null);
             ArrayOf<RolePermissionType> original = metadata!.DefaultRolePermissions!.Value;
@@ -116,7 +111,6 @@ namespace Opc.Ua.Server.Tests
                     .ConfigureAwait(false);
                 Harness harness = await CreateHarnessAsync(
                     new ServerConfigurationOptions(),
-                    asyncConfiguration: asyncConfiguration,
                     beforeConfiguration: root =>
                     {
                         var pending = new Stack<NodeState>();
@@ -217,14 +211,13 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Revoking an inherited role removes its access after either startup path.
+        /// Revoking an inherited role removes its access after configuration.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task NamespacePermissionRevocationAppliesAfterConfigurationAsync(bool asyncConfiguration)
+        [Test]
+        public async Task NamespacePermissionRevocationAppliesAfterConfigurationAsync()
         {
             IServerInternal serverInternal = m_server.CurrentInstance;
-            NamespaceMetadataState? metadata = await serverInternal.ConfigurationNodeManager
+            NamespaceMetadataState? metadata = await serverInternal.NamespaceMetadata!
                 .GetNamespaceMetadataStateAsync(0).ConfigureAwait(false);
             Assert.That(metadata?.DefaultRolePermissions, Is.Not.Null);
             Assert.That(metadata?.DefaultUserRolePermissions, Is.Not.Null);
@@ -233,7 +226,7 @@ namespace Opc.Ua.Server.Tests
 
             // The optional GetCertificates method is allocated in the diagnostics namespace.
             const string diagnosticsUri = Ua.Namespaces.OpcUa + "Diagnostics";
-            NamespaceMetadataState diagnostics = await serverInternal.ConfigurationNodeManager
+            NamespaceMetadataState diagnostics = await serverInternal.NamespaceMetadata!
                 .CreateNamespaceMetadataStateAsync(diagnosticsUri).ConfigureAwait(false)
                 ?? throw new AssertionException("The diagnostics namespace metadata was not created.");
             Assert.That(diagnostics.DefaultRolePermissions, Is.Not.Null);
@@ -259,7 +252,6 @@ namespace Opc.Ua.Server.Tests
                     .ConfigureAwait(false);
                 Harness harness = await CreateHarnessAsync(
                     new ServerConfigurationOptions(),
-                    asyncConfiguration: asyncConfiguration,
                     beforeConfiguration: root =>
                     {
                         root.RolePermissions = ArrayOf<RolePermissionType>.Empty;
@@ -367,21 +359,19 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Reads explicit policies independently of failed defaults while authorization retains those failures.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task ExplicitPermissionAttributePreservesDefaultFailureIsolationAsync(bool asyncConfiguration)
+        [Test]
+        public async Task ExplicitPermissionAttributePreservesDefaultFailureIsolationAsync()
         {
             IServerInternal server = m_server.CurrentInstance;
-            NamespaceMetadataState? metadata = await server.ConfigurationNodeManager
+            NamespaceMetadataState? metadata = await server.NamespaceMetadata!
                 .GetNamespaceMetadataStateAsync(0).ConfigureAwait(false);
             Assert.That(metadata?.DefaultRolePermissions, Is.Not.Null);
             BaseVariableState property = metadata!.DefaultRolePermissions!;
-            NodeValueSimpleEventHandler? original = property.OnSimpleReadValue;
+            VariableValueSource original = property.ValueSource;
             try
             {
                 Harness harness = await CreateHarnessAsync(
                     new ServerConfigurationOptions(),
-                    asyncConfiguration: asyncConfiguration,
                     beforeConfiguration: root =>
                     {
                         root.RolePermissions =
@@ -395,8 +385,8 @@ namespace Opc.Ua.Server.Tests
                     }).ConfigureAwait(false);
                 using (harness.Manager)
                 {
-                    property.OnSimpleReadValue =
-                        (ISystemContext _, NodeState _, ref Variant _) => StatusCodes.BadInternalError;
+                    property.ValueSource =
+                        VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant _) => StatusCodes.BadInternalError);
                     NamespaceDefaultPermissionReader.Invalidate();
                     SessionSystemContext context = CreateContext(
                         UserTokenType.UserName, MessageSecurityMode.SignAndEncrypt,
@@ -410,7 +400,7 @@ namespace Opc.Ua.Server.Tests
                         out ArrayOf<RolePermissionType> permissions), Is.True);
                     Assert.That(permissions.ToList().Any(permission =>
                         permission.RoleId == ObjectIds.WellKnownRole_Observer), Is.True);
-                    object? handle = await harness.Manager.GetManagerHandleAsync(harness.Node.NodeId)
+                    NodeHandle? handle = await harness.Manager.GetManagerHandleAsync(harness.Node.NodeId)
                         .ConfigureAwait(false);
                     Assert.That(handle, Is.Not.Null);
                     (bool handled, ServiceResult? authorization) =
@@ -426,24 +416,15 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
 
                     ServiceResultException? configurationError = await Assert.ThrowsAsync<ServiceResultException>(
-                        async () =>
-                    {
-                        if (asyncConfiguration)
-                        {
-                            await harness.Manager.CreateServerConfigurationAsync(
-                                server.DefaultSystemContext, m_fixture.Config).ConfigureAwait(false);
-                        }
-                        else
-                        {
-                            harness.Manager.CreateServerConfiguration(server.DefaultSystemContext, m_fixture.Config);
-                        }
-                    }).ConfigureAwait(false);
+                        async () => await harness.Service.CreateServerConfigurationAsync(
+                            server.DefaultSystemContext, m_fixture.Config).ConfigureAwait(false))
+                        .ConfigureAwait(false);
                     Assert.That(configurationError?.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
                 }
             }
             finally
             {
-                property.OnSimpleReadValue = original;
+                property.ValueSource = original;
                 NamespaceDefaultPermissionReader.Invalidate();
             }
         }
@@ -451,21 +432,16 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Evaluates permission callbacks per caller and rejects returned errors and exceptions.
         /// </summary>
-        [TestCase(false, false, false)]
-        [TestCase(true, false, false)]
-        [TestCase(false, true, false)]
-        [TestCase(true, true, false)]
-        [TestCase(false, false, true)]
-        [TestCase(true, false, true)]
-        [TestCase(false, true, true)]
-        [TestCase(true, true, true)]
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
         public async Task ConfigurationPermissionCallbacksRemainDynamicAsync(
-            bool asyncConfiguration,
             bool namespaceCallback,
             bool userPermissions)
         {
             IServerInternal serverInternal = m_server.CurrentInstance;
-            NamespaceMetadataState? metadata = await serverInternal.ConfigurationNodeManager
+            NamespaceMetadataState? metadata = await serverInternal.NamespaceMetadata!
                 .GetNamespaceMetadataStateAsync(0).ConfigureAwait(false);
             Assert.That(metadata?.DefaultRolePermissions, Is.Not.Null);
             Assert.That(metadata?.DefaultUserRolePermissions, Is.Not.Null);
@@ -473,7 +449,7 @@ namespace Opc.Ua.Server.Tests
             ArrayOf<RolePermissionType> originalUserRoles = metadata.DefaultUserRolePermissions!.Value;
             BaseVariableState property = userPermissions
                 ? metadata.DefaultUserRolePermissions! : metadata.DefaultRolePermissions!;
-            NodeValueSimpleEventHandler? originalCallback = property.OnSimpleReadValue;
+            VariableValueSource originalCallback = property.ValueSource;
             NodeId allowedRole = ObjectIds.WellKnownRole_Observer;
             StatusCode callbackStatus = StatusCodes.Good;
             bool throwCallback = false;
@@ -485,18 +461,18 @@ namespace Opc.Ua.Server.Tests
                 metadata.DefaultUserRolePermissions.Value = ArrayOf<RolePermissionType>.Empty;
                 if (namespaceCallback)
                 {
-                    property.OnSimpleReadValue = (ISystemContext context, NodeState _, ref Variant value) =>
+                    property.ValueSource = VariableValueSource.Callback((NodeCallbackContext callbackContext, BaseVariableState _, ref Variant value) =>
                     {
+                        ISystemContext context = callbackContext.SystemContext;
                         ServiceResult result = ReadPermissions(context, out ArrayOf<RolePermissionType> permissions);
                         value = Variant.FromStructure(permissions);
                         return result;
-                    };
+                    });
                 }
                 await metadata.ClearChangeMasksAsync(serverInternal.DefaultSystemContext, true)
                     .ConfigureAwait(false);
                 Harness harness = await CreateHarnessAsync(
                     new ServerConfigurationOptions(),
-                    asyncConfiguration: asyncConfiguration,
                     beforeConfiguration: root =>
                     {
                         root.RolePermissions = ArrayOf<RolePermissionType>.Empty;
@@ -552,7 +528,7 @@ namespace Opc.Ua.Server.Tests
             }
             finally
             {
-                property.OnSimpleReadValue = originalCallback;
+                property.ValueSource = originalCallback;
                 metadata.DefaultRolePermissions.Value = originalRoles;
                 metadata.DefaultUserRolePermissions.Value = originalUserRoles;
                 await metadata.ClearChangeMasksAsync(serverInternal.DefaultSystemContext, true)
@@ -586,15 +562,13 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Retires advertised grants and cached authorization without replacing a newer binding's callback.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task ConfigurationPermissionGrantLifetimeMatchesBindingAsync(bool asyncConfiguration)
+        [Test]
+        public async Task ConfigurationPermissionGrantLifetimeMatchesBindingAsync()
         {
             NodeAttributeEventHandler<ArrayOf<RolePermissionType>> original =
                 static (ISystemContext _, NodeState _, ref ArrayOf<RolePermissionType> _) => ServiceResult.Good;
             Harness harness = await CreateHarnessAsync(
                 new ServerConfigurationOptions(),
-                asyncConfiguration: asyncConfiguration,
                 beforeConfiguration: root =>
                 {
                     root.RolePermissions =
@@ -683,13 +657,11 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Does not apply a cached grant to a replacement node that reuses a configuration NodeId.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task ConfigurationPermissionCacheDoesNotGrantReplacementNodeAsync(bool asyncConfiguration)
+        [Test]
+        public async Task ConfigurationPermissionCacheDoesNotGrantReplacementNodeAsync()
         {
             Harness harness = await CreateHarnessAsync(
                 new ServerConfigurationOptions(),
-                asyncConfiguration: asyncConfiguration,
                 beforeConfiguration: root =>
                 {
                     root.RolePermissions =
@@ -730,7 +702,7 @@ namespace Opc.Ua.Server.Tests
         [TestCase(true)]
         public async Task ReentrantGrantRetirementRejectsPermissionReadAsync(bool dispose)
         {
-            ConfigurationNodeManager? owner = null;
+            ServerNodeManager? owner = null;
             bool retireDuringRead = false;
             Harness harness = await CreateHarnessAsync(
                 new ServerConfigurationOptions(),
@@ -801,13 +773,13 @@ namespace Opc.Ua.Server.Tests
             bool inPlace)
         {
             IServerInternal server = m_server.CurrentInstance;
-            NamespaceMetadataState? metadata = await server.ConfigurationNodeManager
+            NamespaceMetadataState? metadata = await server.NamespaceMetadata!
                 .GetNamespaceMetadataStateAsync(0).ConfigureAwait(false);
             Assert.That(metadata?.DefaultRolePermissions, Is.Not.Null);
             ArrayOf<RolePermissionType> original = metadata!.DefaultRolePermissions!.Value;
             const string unrelatedUri = "urn:permission-invalidation-unrelated";
             server.NamespaceUris.GetIndexOrAppend(unrelatedUri);
-            NamespaceMetadataState unrelated = await server.ConfigurationNodeManager
+            NamespaceMetadataState unrelated = await server.NamespaceMetadata!
                 .CreateNamespaceMetadataStateAsync(unrelatedUri).ConfigureAwait(false)
                 ?? throw new AssertionException("The unrelated namespace metadata state was not created.");
             unrelated.AddDefaultRolePermissions(server.DefaultSystemContext);
@@ -864,7 +836,7 @@ namespace Opc.Ua.Server.Tests
                     SessionSystemContext context = CreateContext(
                         UserTokenType.UserName, MessageSecurityMode.SignAndEncrypt,
                         ObjectIds.WellKnownRole_Observer);
-                    object? handle = await harness.Manager.GetManagerHandleAsync(harness.Node.NodeId)
+                    NodeHandle? handle = await harness.Manager.GetManagerHandleAsync(harness.Node.NodeId)
                         .ConfigureAwait(false);
                     Assert.That(handle, Is.Not.Null);
                     if (attributeRead)
@@ -931,13 +903,13 @@ namespace Opc.Ua.Server.Tests
             using (queues)
             {
                 server.SetupGet(value => value.Telemetry).Returns(s_telemetry);
-                var configuration = new Mock<IConfigurationNodeManager>();
+                var configuration = new Mock<INamespaceMetadataService>();
                 var metadataReady = new TaskCompletionSource<NamespaceMetadataState?>(
                     TaskCreationOptions.RunContinuationsAsynchronously);
                 configuration.Setup(value => value.GetNamespaceMetadataStateAsync(
                     It.IsAny<ushort>(), It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<NamespaceMetadataState?>(metadataReady.Task));
-                Mock.Get(server.Object.NodeManager).SetupGet(value => value.ConfigurationNodeManager)
+                server.SetupGet(value => value.NamespaceMetadata)
                     .Returns(configuration.Object);
                 await using var owner = new PermissionTestNodeManager(server.Object);
                 var node = new BaseObjectState(null)
@@ -997,11 +969,11 @@ namespace Opc.Ua.Server.Tests
                 server.SetupGet(value => value.Telemetry).Returns(s_telemetry);
                 var metadata = new NamespaceMetadataState(null);
                 metadata.AddDefaultRolePermissions(server.Object.DefaultSystemContext);
-                var configuration = new Mock<IConfigurationNodeManager>();
+                var configuration = new Mock<INamespaceMetadataService>();
                 configuration.Setup(value => value.GetNamespaceMetadataStateAsync(
                     It.IsAny<ushort>(), It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<NamespaceMetadataState?>(metadata));
-                Mock.Get(server.Object.NodeManager).SetupGet(value => value.ConfigurationNodeManager)
+                server.SetupGet(value => value.NamespaceMetadata)
                     .Returns(configuration.Object);
                 await using var owner = new PermissionTestNodeManager(server.Object);
                 ArrayOf<RolePermissionType> explicitPermissions =
@@ -1223,27 +1195,31 @@ namespace Opc.Ua.Server.Tests
                     switch (operation)
                     {
                         case "csr":
-                            await node.CreateSigningRequest!.OnCallAsync!(
-                                context, node.CreateSigningRequest, node.NodeId, NodeId.Null,
+                            await node.CreateSigningRequest!.OnCall!(
+                                new NodeCallbackContext(context),
+                                node.CreateSigningRequest, node.NodeId, NodeId.Null,
                                 ObjectTypeIds.RsaSha256ApplicationCertificateType, string.Empty, true,
-                                ByteString.Empty, CancellationToken.None).ConfigureAwait(false);
+                                ByteString.Empty).ConfigureAwait(false);
                             break;
                         case "update":
-                            await node.UpdateCertificate!.OnCallAsync!(
-                                context, node.UpdateCertificate, node.NodeId, NodeId.Null,
+                            await node.UpdateCertificate!.OnCall!(
+                                new NodeCallbackContext(context),
+                                node.UpdateCertificate, node.NodeId, NodeId.Null,
                                 ObjectTypeIds.RsaSha256ApplicationCertificateType, ByteString.Empty,
-                                [], string.Empty, ByteString.Empty, CancellationToken.None).ConfigureAwait(false);
+                                [], string.Empty, ByteString.Empty).ConfigureAwait(false);
                             break;
                         case "selfSigned":
-                            await node.CreateSelfSignedCertificate!.OnCallAsync!(
-                                context, node.CreateSelfSignedCertificate, node.NodeId, NodeId.Null,
+                            await node.CreateSelfSignedCertificate!.OnCall!(
+                                new NodeCallbackContext(context),
+                                node.CreateSelfSignedCertificate, node.NodeId, NodeId.Null,
                                 ObjectTypeIds.RsaSha256ApplicationCertificateType, "CN=NotCreated", [], [],
-                                1, 2048, CancellationToken.None).ConfigureAwait(false);
+                                1, 2048).ConfigureAwait(false);
                             break;
                         case "delete":
-                            await node.DeleteCertificate!.OnCallAsync!(
-                                context, node.DeleteCertificate, node.NodeId, NodeId.Null,
-                                ObjectTypeIds.RsaSha256ApplicationCertificateType, CancellationToken.None)
+                            await node.DeleteCertificate!.OnCall!(
+                                new NodeCallbackContext(context),
+                                node.DeleteCertificate, node.NodeId, NodeId.Null,
+                                ObjectTypeIds.RsaSha256ApplicationCertificateType)
                                 .ConfigureAwait(false);
                             break;
                         default:
@@ -1253,8 +1229,8 @@ namespace Opc.Ua.Server.Tests
                                 "cancel" => node.CancelChanges!,
                                 _ => node.ResetToServerDefaults!
                             };
-                            await method.OnCallMethod2Async!(
-                                context, method, node.NodeId, [], [], CancellationToken.None).ConfigureAwait(false);
+                            await method.InvokeOnCallAsync(
+                                context, node.NodeId, [], []).ConfigureAwait(false);
                             break;
                     }
                 }
@@ -1278,10 +1254,11 @@ namespace Opc.Ua.Server.Tests
                     UserTokenType.Anonymous, MessageSecurityMode.SignAndEncrypt);
 
                 ServiceResultException? denied = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                    await harness.Node.CreateSigningRequest!.OnCallAsync!(
-                        context, harness.Node.CreateSigningRequest, harness.Node.NodeId, NodeId.Null,
+                    await harness.Node.CreateSigningRequest!.OnCall!(
+                        new NodeCallbackContext(context),
+                        harness.Node.CreateSigningRequest, harness.Node.NodeId, NodeId.Null,
                         ObjectTypeIds.RsaSha256ApplicationCertificateType, string.Empty, true,
-                        ByteString.Empty, CancellationToken.None).ConfigureAwait(false));
+                        ByteString.Empty).ConfigureAwait(false));
 
                 Assert.That(denied!.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
                 policy.VerifyNoOtherCalls();
@@ -1332,8 +1309,8 @@ namespace Opc.Ua.Server.Tests
                         return Task.CompletedTask;
                     }
                 });
-                ServiceResult result = await harness.Node.ApplyChanges!.OnCallMethod2Async!(
-                    context, harness.Node.ApplyChanges, harness.Node.NodeId, [], [], CancellationToken.None)
+                ServiceResult result = await harness.Node.ApplyChanges!.InvokeOnCallAsync(
+                    context, harness.Node.NodeId, [], [])
                     .ConfigureAwait(false);
 
                 Assert.That(result.StatusCode,
@@ -1352,7 +1329,7 @@ namespace Opc.Ua.Server.Tests
             using (withProvider.Manager)
             {
                 Assert.That(withProvider.Node.ResetToServerDefaults, Is.Not.Null);
-                Assert.That(withProvider.Node.ResetToServerDefaults!.OnCallMethod2Async, Is.Not.Null);
+                Assert.That(withProvider.Node.ResetToServerDefaults!.OnCall, Is.Not.Null);
             }
 
             Harness without = await CreateHarnessAsync(new ServerConfigurationOptions()).ConfigureAwait(false);
@@ -1380,8 +1357,8 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(file.Close, Is.Not.Null);
                     Assert.That(file.CloseAndUpdate, Is.Not.Null);
                     Assert.That(file.ConfirmUpdate, Is.Not.Null);
-                    Assert.That(file.Open!.OnCallAsync, Is.Not.Null);
-                    Assert.That(file.CloseAndUpdate!.OnCallAsync, Is.Not.Null);
+                    Assert.That(file.Open!.OnCall, Is.Not.Null);
+                    Assert.That(file.CloseAndUpdate!.OnCall, Is.Not.Null);
                 });
             }
         }
@@ -1423,13 +1400,15 @@ namespace Opc.Ua.Server.Tests
                 OpenMethodStateResult open = await OpenAsync(file, ctx, OpenFileMode.Read).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(open.ServiceResult), Is.True);
 
-                ReadMethodStateResult read = await file.Read!.OnCallAsync!(
-                    ctx, file.Read, file.NodeId, open.FileHandle, 1024, CancellationToken.None).ConfigureAwait(false);
+                ReadMethodStateResult read = await file.Read!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Read, file.NodeId, open.FileHandle, 1024).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(read.ServiceResult), Is.True);
                 Assert.That(read.Data.ToArray(), Is.EqualTo(s_initialConfig.ToArray()));
 
-                CloseMethodStateResult close = await file.Close!.OnCallAsync!(
-                    ctx, file.Close, file.NodeId, open.FileHandle, CancellationToken.None).ConfigureAwait(false);
+                CloseMethodStateResult close = await file.Close!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Close, file.NodeId, open.FileHandle).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(close.ServiceResult), Is.True);
                 Assert.That(provider.ApplyCount, Is.Zero);
             }
@@ -1455,8 +1434,9 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(harness.Coordinator.HasOpenTrustListWriter, Is.True,
                     "opening the ConfigurationFile for writing must block new transactions/ApplyChanges");
 
-                WriteMethodStateResult write = await file.Write!.OnCallAsync!(
-                    ctx, file.Write, file.NodeId, open.FileHandle, updated, CancellationToken.None).ConfigureAwait(false);
+                WriteMethodStateResult write = await file.Write!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Write, file.NodeId, open.FileHandle, updated).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(write.ServiceResult), Is.True);
 
                 ConfigurationFileCloseAndUpdateMethodStateResult result = await CloseAndUpdateAsync(
@@ -1497,8 +1477,8 @@ namespace Opc.Ua.Server.Tests
 
                 OpenMethodStateResult open = await OpenAsync(file, ctx, OpenFileMode.Read | OpenFileMode.Write)
                     .ConfigureAwait(false);
-                await file.Write!.OnCallAsync!(ctx, file.Write, file.NodeId, open.FileHandle,
-                    ByteString.From([0x01]), CancellationToken.None).ConfigureAwait(false);
+                await file.Write!.OnCall!(new NodeCallbackContext(ctx), file.Write, file.NodeId, open.FileHandle,
+                    ByteString.From([0x01])).ConfigureAwait(false);
                 ConfigurationFileCloseAndUpdateMethodStateResult result = await CloseAndUpdateAsync(
                     file, ctx, open.FileHandle, versionToUpdate: 1).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
@@ -1529,8 +1509,8 @@ namespace Opc.Ua.Server.Tests
 
                 OpenMethodStateResult open = await OpenAsync(file, ctx, OpenFileMode.Read | OpenFileMode.Write)
                     .ConfigureAwait(false);
-                await file.Write!.OnCallAsync!(ctx, file.Write, file.NodeId, open.FileHandle,
-                    ByteString.From([0x01]), CancellationToken.None).ConfigureAwait(false);
+                await file.Write!.OnCall!(new NodeCallbackContext(ctx), file.Write, file.NodeId, open.FileHandle,
+                    ByteString.From([0x01])).ConfigureAwait(false);
 
                 // §7.8.5.2: "There must be at least one target."
                 ConfigurationFileCloseAndUpdateMethodStateResult result = await CloseAndUpdateAsync(
@@ -1557,8 +1537,8 @@ namespace Opc.Ua.Server.Tests
 
                 OpenMethodStateResult open = await OpenAsync(file, ctx, OpenFileMode.Read | OpenFileMode.Write)
                     .ConfigureAwait(false);
-                await file.Write!.OnCallAsync!(ctx, file.Write, file.NodeId, open.FileHandle,
-                    ByteString.From([0x05]), CancellationToken.None).ConfigureAwait(false);
+                await file.Write!.OnCall!(new NodeCallbackContext(ctx), file.Write, file.NodeId, open.FileHandle,
+                    ByteString.From([0x05])).ConfigureAwait(false);
 
                 // §7.8.5.2 Targets: "Contents of the file which are not
                 // referenced by a target are ignored" - the provider needs them.
@@ -1594,8 +1574,8 @@ namespace Opc.Ua.Server.Tests
 
                 OpenMethodStateResult open = await OpenAsync(file, ctx, OpenFileMode.Read | OpenFileMode.Write)
                     .ConfigureAwait(false);
-                await file.Write!.OnCallAsync!(ctx, file.Write, file.NodeId, open.FileHandle,
-                    ByteString.From([0x06]), CancellationToken.None).ConfigureAwait(false);
+                await file.Write!.OnCall!(new NodeCallbackContext(ctx), file.Write, file.NodeId, open.FileHandle,
+                    ByteString.From([0x06])).ConfigureAwait(false);
 
                 ConfigurationFileCloseAndUpdateMethodStateResult result = await CloseAndUpdateAsync(
                     file, ctx, open.FileHandle, versionToUpdate: 1).ConfigureAwait(false);
@@ -1647,8 +1627,8 @@ namespace Opc.Ua.Server.Tests
 
                 OpenMethodStateResult open = await OpenAsync(file, ctx, OpenFileMode.Read | OpenFileMode.Write)
                     .ConfigureAwait(false);
-                await file.Write!.OnCallAsync!(ctx, file.Write, file.NodeId, open.FileHandle,
-                    ByteString.From([0x07]), CancellationToken.None).ConfigureAwait(false);
+                await file.Write!.OnCall!(new NodeCallbackContext(ctx), file.Write, file.NodeId, open.FileHandle,
+                    ByteString.From([0x07])).ConfigureAwait(false);
 
                 // §7.8.5.2 RestartDelayTime: "How long the Server should wait
                 // before applying the configuration changes if applying the
@@ -1720,11 +1700,12 @@ namespace Opc.Ua.Server.Tests
 
                 OpenMethodStateResult open = await OpenAsync(file, ctx, OpenFileMode.Read | OpenFileMode.Write)
                     .ConfigureAwait(false);
-                await file.Write!.OnCallAsync!(ctx, file.Write, file.NodeId, open.FileHandle,
-                    ByteString.From([0x01]), CancellationToken.None).ConfigureAwait(false);
+                await file.Write!.OnCall!(new NodeCallbackContext(ctx), file.Write, file.NodeId, open.FileHandle,
+                    ByteString.From([0x01])).ConfigureAwait(false);
 
-                CloseMethodStateResult close = await file.Close!.OnCallAsync!(
-                    ctx, file.Close, file.NodeId, open.FileHandle, CancellationToken.None).ConfigureAwait(false);
+                CloseMethodStateResult close = await file.Close!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Close, file.NodeId, open.FileHandle).ConfigureAwait(false);
 
                 Assert.That(ServiceResult.IsGood(close.ServiceResult), Is.True);
                 Assert.That(provider.ApplyCount, Is.Zero);
@@ -1745,8 +1726,8 @@ namespace Opc.Ua.Server.Tests
 
                 OpenMethodStateResult open = await OpenAsync(file, ctx, OpenFileMode.Read | OpenFileMode.Write)
                     .ConfigureAwait(false);
-                await file.Write!.OnCallAsync!(ctx, file.Write, file.NodeId, open.FileHandle,
-                    ByteString.From([0x99]), CancellationToken.None).ConfigureAwait(false);
+                await file.Write!.OnCall!(new NodeCallbackContext(ctx), file.Write, file.NodeId, open.FileHandle,
+                    ByteString.From([0x99])).ConfigureAwait(false);
 
                 ConfigurationFileCloseAndUpdateMethodStateResult result = await CloseAndUpdateAsync(
                     file, ctx, open.FileHandle, versionToUpdate: 1).ConfigureAwait(false);
@@ -1910,8 +1891,8 @@ namespace Opc.Ua.Server.Tests
 
                 OpenMethodStateResult open = await OpenAsync(file, ctx, OpenFileMode.Read | OpenFileMode.Write)
                     .ConfigureAwait(false);
-                await file.Write!.OnCallAsync!(ctx, file.Write, file.NodeId, open.FileHandle,
-                    ByteString.From([0x77]), CancellationToken.None).ConfigureAwait(false);
+                await file.Write!.OnCall!(new NodeCallbackContext(ctx), file.Write, file.NodeId, open.FileHandle,
+                    ByteString.From([0x77])).ConfigureAwait(false);
 
                 ConfigurationFileCloseAndUpdateMethodStateResult result = await CloseAndUpdateAsync(
                     file, ctx, open.FileHandle, versionToUpdate: 1).ConfigureAwait(false);
@@ -1942,8 +1923,8 @@ namespace Opc.Ua.Server.Tests
                 SessionSystemContext ctx = CreateAdminContextForSession(new NodeId(6, 1));
                 OpenMethodStateResult open = await OpenAsync(file, ctx, OpenFileMode.Read | OpenFileMode.Write)
                     .ConfigureAwait(false);
-                await file.Write!.OnCallAsync!(ctx, file.Write, file.NodeId, open.FileHandle,
-                    ByteString.From([0x78]), CancellationToken.None).ConfigureAwait(false);
+                await file.Write!.OnCall!(new NodeCallbackContext(ctx), file.Write, file.NodeId, open.FileHandle,
+                    ByteString.From([0x78])).ConfigureAwait(false);
 
                 ConfigurationFileCloseAndUpdateMethodStateResult result = await CloseAndUpdateAsync(
                     file, ctx, open.FileHandle, versionToUpdate: 1, revertAfterTime: 60_000)
@@ -2010,8 +1991,9 @@ namespace Opc.Ua.Server.Tests
                 SessionSystemContext ctx = CreateAdminContextForSession(new NodeId(8, 1));
 
                 await OpenAsync(file, ctx, OpenFileMode.Read).ConfigureAwait(false);
-                ReadMethodStateResult read = await file.Read!.OnCallAsync!(
-                    ctx, file.Read, file.NodeId, 987654u, 16, CancellationToken.None).ConfigureAwait(false);
+                ReadMethodStateResult read = await file.Read!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Read, file.NodeId, 987654u, 16).ConfigureAwait(false);
                 Assert.That(read.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
             }
         }
@@ -2050,8 +2032,9 @@ namespace Opc.Ua.Server.Tests
                     var existing = new List<byte>();
                     while (true)
                     {
-                        ReadMethodStateResult read = await file.Read!.OnCallAsync!(
-                            ctx, file.Read, file.NodeId, open.FileHandle, int.MaxValue, CancellationToken.None)
+                        ReadMethodStateResult read = await file.Read!.OnCall!(
+                            new NodeCallbackContext(ctx),
+                            file.Read, file.NodeId, open.FileHandle, int.MaxValue)
                             .ConfigureAwait(false);
                         Assert.That(read.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                         Assert.That(read.Data.Length, Is.LessThanOrEqualTo(2));
@@ -2063,30 +2046,33 @@ namespace Opc.Ua.Server.Tests
                         Assert.That(existing, Has.Count.LessThanOrEqualTo(s_initialConfig.Length));
                     }
                     Assert.That(existing.ToArray(), Is.EqualTo(s_initialConfig.ToArray()));
-                    GetPositionMethodStateResult position = await file.GetPosition!.OnCallAsync!(
-                        ctx, file.GetPosition, file.NodeId, open.FileHandle, CancellationToken.None)
+                    GetPositionMethodStateResult position = await file.GetPosition!.OnCall!(
+                        new NodeCallbackContext(ctx),
+                        file.GetPosition, file.NodeId, open.FileHandle)
                         .ConfigureAwait(false);
                     Assert.That(position.Position, Is.EqualTo((ulong)s_initialConfig.Length));
-                    SetPositionMethodStateResult rewind = await file.SetPosition!.OnCallAsync!(
-                        ctx, file.SetPosition, file.NodeId, open.FileHandle, 0, CancellationToken.None)
+                    SetPositionMethodStateResult rewind = await file.SetPosition!.OnCall!(
+                        new NodeCallbackContext(ctx),
+                        file.SetPosition, file.NodeId, open.FileHandle, 0)
                         .ConfigureAwait(false);
                     Assert.That(rewind.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
-                    WriteMethodStateResult tooLarge = await file.Write!.OnCallAsync!(
-                        ctx, file.Write, file.NodeId, open.FileHandle, ByteString.From(new byte[] { 1, 2, 3 }),
-                        CancellationToken.None).ConfigureAwait(false);
+                    WriteMethodStateResult tooLarge = await file.Write!.OnCall!(
+                        new NodeCallbackContext(ctx),
+                        file.Write, file.NodeId, open.FileHandle, ByteString.From(new byte[] { 1, 2, 3 })).ConfigureAwait(false);
                     Assert.That(tooLarge.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
-                    position = await file.GetPosition.OnCallAsync!(
-                        ctx, file.GetPosition, file.NodeId, open.FileHandle, CancellationToken.None)
+                    position = await file.GetPosition.OnCall!(
+                        new NodeCallbackContext(ctx),
+                        file.GetPosition, file.NodeId, open.FileHandle)
                         .ConfigureAwait(false);
                     Assert.That(position.Position, Is.Zero);
                     byte[] replacement = s_initialConfig.Span.ToArray();
                     for (int offset = 0; offset < replacement.Length; offset += 2)
                     {
                         replacement[offset] = 0x55;
-                        WriteMethodStateResult write = await file.Write.OnCallAsync!(
-                            ctx, file.Write, file.NodeId, open.FileHandle,
-                            ByteString.From(replacement.AsSpan(offset, Math.Min(2, replacement.Length - offset))),
-                            CancellationToken.None).ConfigureAwait(false);
+                        WriteMethodStateResult write = await file.Write.OnCall!(
+                            new NodeCallbackContext(ctx),
+                            file.Write, file.NodeId, open.FileHandle,
+                            ByteString.From(replacement.AsSpan(offset, Math.Min(2, replacement.Length - offset)))).ConfigureAwait(false);
                         Assert.That(write.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                     }
                     ConfigurationFileCloseAndUpdateMethodStateResult update = await CloseAndUpdateAsync(
@@ -2120,8 +2106,9 @@ namespace Opc.Ua.Server.Tests
                 long total = 0;
                 while (true)
                 {
-                    ReadMethodStateResult read = await file.Read!.OnCallAsync!(
-                        ctx, file.Read, file.NodeId, open.FileHandle, 4096, CancellationToken.None)
+                    ReadMethodStateResult read = await file.Read!.OnCall!(
+                        new NodeCallbackContext(ctx),
+                        file.Read, file.NodeId, open.FileHandle, 4096)
                         .ConfigureAwait(false);
                     Assert.That(read.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                     if (read.Data.IsEmpty)
@@ -2132,8 +2119,9 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(total, Is.LessThanOrEqualTo(s_maxConfigurationFileSize));
                 }
                 Assert.That(total, Is.EqualTo(s_maxConfigurationFileSize));
-                SetPositionMethodStateResult rewind = await file.SetPosition!.OnCallAsync!(
-                    ctx, file.SetPosition, file.NodeId, open.FileHandle, 0, CancellationToken.None)
+                SetPositionMethodStateResult rewind = await file.SetPosition!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.SetPosition, file.NodeId, open.FileHandle, 0)
                     .ConfigureAwait(false);
                 Assert.That(rewind.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 byte[] buffer = new byte[4096];
@@ -2141,14 +2129,15 @@ namespace Opc.Ua.Server.Tests
                 ByteString chunk = ByteString.From(buffer.AsSpan());
                 for (long written = 0; written < s_maxConfigurationFileSize; written += chunk.Length)
                 {
-                    WriteMethodStateResult write = await file.Write!.OnCallAsync!(
-                        ctx, file.Write, file.NodeId, open.FileHandle, chunk, CancellationToken.None)
+                    WriteMethodStateResult write = await file.Write!.OnCall!(
+                        new NodeCallbackContext(ctx),
+                        file.Write, file.NodeId, open.FileHandle, chunk)
                         .ConfigureAwait(false);
                     Assert.That(write.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 }
-                WriteMethodStateResult overflow = await file.Write!.OnCallAsync!(
-                    ctx, file.Write, file.NodeId, open.FileHandle, ByteString.From(new byte[] { 0x66 }),
-                    CancellationToken.None).ConfigureAwait(false);
+                WriteMethodStateResult overflow = await file.Write!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Write, file.NodeId, open.FileHandle, ByteString.From(new byte[] { 0x66 })).ConfigureAwait(false);
                 Assert.That(overflow.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
                 ConfigurationFileCloseAndUpdateMethodStateResult update = await CloseAndUpdateAsync(
                     file, ctx, open.FileHandle, 1, 0, 0).ConfigureAwait(false);
@@ -2197,9 +2186,9 @@ namespace Opc.Ua.Server.Tests
 
                 // Requesting exactly the maximum is allowed: length == remaining
                 // must not be rejected.
-                ReadMethodStateResult read = await file.Read!.OnCallAsync!(
-                    ctx, file.Read, file.NodeId, open.FileHandle, (int)s_maxConfigurationFileSize,
-                    CancellationToken.None).ConfigureAwait(false);
+                ReadMethodStateResult read = await file.Read!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Read, file.NodeId, open.FileHandle, (int)s_maxConfigurationFileSize).ConfigureAwait(false);
 
                 Assert.That(ServiceResult.IsGood(read.ServiceResult), Is.True);
                 Assert.That(read.Data.ToArray(), Is.EqualTo(s_initialConfig.ToArray()));
@@ -2220,9 +2209,9 @@ namespace Opc.Ua.Server.Tests
                 OpenMethodStateResult open = await OpenAsync(file, ctx, OpenFileMode.Read).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(open.ServiceResult), Is.True);
 
-                ReadMethodStateResult read = await file.Read!.OnCallAsync!(
-                    ctx, file.Read, file.NodeId, open.FileHandle, (int)s_maxConfigurationFileSize + 1,
-                    CancellationToken.None).ConfigureAwait(false);
+                ReadMethodStateResult read = await file.Read!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Read, file.NodeId, open.FileHandle, (int)s_maxConfigurationFileSize + 1).ConfigureAwait(false);
 
                 Assert.That(read.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(read.Data, Is.EqualTo(s_initialConfig));
@@ -2246,20 +2235,24 @@ namespace Opc.Ua.Server.Tests
                 SessionSystemContext ctx = CreateAdminContextForSession(new NodeId(8103, 1));
                 OpenMethodStateResult open = await OpenAsync(file, ctx, OpenFileMode.Read).ConfigureAwait(false);
                 Assert.That(open.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
-                ReadMethodStateResult rejected = await file.Read!.OnCallAsync!(
-                    ctx, file.Read, file.NodeId, open.FileHandle, length, CancellationToken.None).ConfigureAwait(false);
+                ReadMethodStateResult rejected = await file.Read!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Read, file.NodeId, open.FileHandle, length).ConfigureAwait(false);
                 Assert.That(rejected.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
                 Assert.That(rejected.Data.IsNull, Is.True);
-                GetPositionMethodStateResult position = await file.GetPosition!.OnCallAsync!(
-                    ctx, file.GetPosition, file.NodeId, open.FileHandle, CancellationToken.None).ConfigureAwait(false);
+                GetPositionMethodStateResult position = await file.GetPosition!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.GetPosition, file.NodeId, open.FileHandle).ConfigureAwait(false);
                 Assert.That(position.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(position.Position, Is.Zero);
-                ReadMethodStateResult valid = await file.Read.OnCallAsync!(
-                    ctx, file.Read, file.NodeId, open.FileHandle, 1, CancellationToken.None).ConfigureAwait(false);
+                ReadMethodStateResult valid = await file.Read.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Read, file.NodeId, open.FileHandle, 1).ConfigureAwait(false);
                 Assert.That(valid.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(valid.Data, Is.EqualTo(ByteString.From(s_initialConfig.Span[..1])));
-                CloseMethodStateResult close = await file.Close!.OnCallAsync!(
-                    ctx, file.Close, file.NodeId, open.FileHandle, CancellationToken.None).ConfigureAwait(false);
+                CloseMethodStateResult close = await file.Close!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Close, file.NodeId, open.FileHandle).ConfigureAwait(false);
                 Assert.That(close.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
             }
         }
@@ -2278,9 +2271,9 @@ namespace Opc.Ua.Server.Tests
                 OpenMethodStateResult open = await OpenAsync(file, ctx, OpenFileMode.Read).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(open.ServiceResult), Is.True);
 
-                ReadMethodStateResult read = await file.Read!.OnCallAsync!(
-                    ctx, file.Read, file.NodeId, open.FileHandle, int.MaxValue,
-                    CancellationToken.None).ConfigureAwait(false);
+                ReadMethodStateResult read = await file.Read!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Read, file.NodeId, open.FileHandle, int.MaxValue).ConfigureAwait(false);
 
                 Assert.That(read.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(read.Data, Is.EqualTo(s_initialConfig));
@@ -2305,14 +2298,15 @@ namespace Opc.Ua.Server.Tests
                 // consumes part of the quota; a second Read that fits inside
                 // what is left must still succeed and return the rest of the
                 // content.
-                ReadMethodStateResult first = await file.Read!.OnCallAsync!(
-                    ctx, file.Read, file.NodeId, open.FileHandle, 2, CancellationToken.None).ConfigureAwait(false);
+                ReadMethodStateResult first = await file.Read!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Read, file.NodeId, open.FileHandle, 2).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(first.ServiceResult), Is.True);
                 Assert.That(first.Data.ToArray(), Is.EqualTo(new byte[] { 0x10, 0x20 }));
 
-                ReadMethodStateResult second = await file.Read.OnCallAsync!(
-                    ctx, file.Read, file.NodeId, open.FileHandle, (int)s_maxConfigurationFileSize - 2,
-                    CancellationToken.None).ConfigureAwait(false);
+                ReadMethodStateResult second = await file.Read.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Read, file.NodeId, open.FileHandle, (int)s_maxConfigurationFileSize - 2).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(second.ServiceResult), Is.True);
                 Assert.That(second.Data.ToArray(), Is.EqualTo(new byte[] { 0x30, 0x40 }));
             }
@@ -2339,36 +2333,41 @@ namespace Opc.Ua.Server.Tests
                         BrowseName = new QualifiedName(Opc.Ua.BrowseNames.MaxByteStringLength)
                     };
                 file.MaxByteStringLength.Value = (uint)s_maxConfigurationFileSize;
-                ReadMethodStateResult first = await file.Read!.OnCallAsync!(
-                    ctx, file.Read, file.NodeId, open.FileHandle, (int)s_maxConfigurationFileSize - 5,
-                    CancellationToken.None).ConfigureAwait(false);
+                ReadMethodStateResult first = await file.Read!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Read, file.NodeId, open.FileHandle, (int)s_maxConfigurationFileSize - 5).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(first.ServiceResult), Is.True);
                 long total = first.Data.Length;
                 while (total < s_maxConfigurationFileSize - 5)
                 {
-                    ReadMethodStateResult chunk = await file.Read.OnCallAsync!(
-                        ctx, file.Read, file.NodeId, open.FileHandle,
-                        (int)(s_maxConfigurationFileSize - 5 - total), CancellationToken.None).ConfigureAwait(false);
+                    ReadMethodStateResult chunk = await file.Read.OnCall!(
+                        new NodeCallbackContext(ctx),
+                        file.Read, file.NodeId, open.FileHandle,
+                        (int)(s_maxConfigurationFileSize - 5 - total)).ConfigureAwait(false);
                     Assert.That(chunk.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                     Assert.That(chunk.Data.Length, Is.Positive);
                     total += chunk.Data.Length;
                 }
 
-                ReadMethodStateResult second = await file.Read.OnCallAsync!(
-                    ctx, file.Read, file.NodeId, open.FileHandle, 6, CancellationToken.None).ConfigureAwait(false);
+                ReadMethodStateResult second = await file.Read.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Read, file.NodeId, open.FileHandle, 6).ConfigureAwait(false);
                 Assert.That(second.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(second.Data.Length, Is.EqualTo(5));
 
-                ReadMethodStateResult third = await file.Read.OnCallAsync!(
-                    ctx, file.Read, file.NodeId, open.FileHandle, 5, CancellationToken.None).ConfigureAwait(false);
+                ReadMethodStateResult third = await file.Read.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Read, file.NodeId, open.FileHandle, 5).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(third.ServiceResult), Is.True);
                 Assert.That(third.Data.IsEmpty, Is.True);
-                SetPositionMethodStateResult rewind = await file.SetPosition!.OnCallAsync!(
-                    ctx, file.SetPosition, file.NodeId, open.FileHandle, 0, CancellationToken.None)
+                SetPositionMethodStateResult rewind = await file.SetPosition!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.SetPosition, file.NodeId, open.FileHandle, 0)
                     .ConfigureAwait(false);
                 Assert.That(rewind.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
-                ReadMethodStateResult reread = await file.Read.OnCallAsync!(
-                    ctx, file.Read, file.NodeId, open.FileHandle, 5, CancellationToken.None).ConfigureAwait(false);
+                ReadMethodStateResult reread = await file.Read.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Read, file.NodeId, open.FileHandle, 5).ConfigureAwait(false);
                 Assert.That(reread.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(reread.Data.Length, Is.EqualTo(5));
             }
@@ -2387,8 +2386,8 @@ namespace Opc.Ua.Server.Tests
 
                 OpenMethodStateResult open = await OpenAsync(file, ctx, OpenFileMode.Read | OpenFileMode.Write)
                     .ConfigureAwait(false);
-                await file.Write!.OnCallAsync!(ctx, file.Write, file.NodeId, open.FileHandle,
-                    ByteString.From([0x42]), CancellationToken.None).ConfigureAwait(false);
+                await file.Write!.OnCall!(new NodeCallbackContext(ctx), file.Write, file.NodeId, open.FileHandle,
+                    ByteString.From([0x42])).ConfigureAwait(false);
 
                 ConfigurationFileCloseAndUpdateMethodStateResult update = await CloseAndUpdateAsync(
                     file, ctx, open.FileHandle, versionToUpdate: 1, revertAfterTime: 0, restartDelayTime: 0)
@@ -2397,12 +2396,14 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(update.UpdateId.Guid, Is.Not.EqualTo(Guid.Empty),
                     "a confirmation-required update returns a non-empty UpdateId");
 
-                ConfigurationFileConfirmUpdateMethodStateResult wrong = await file.ConfirmUpdate!.OnCallAsync!(
-                    ctx, file.ConfirmUpdate, file.NodeId, Uuid.NewUuid(), CancellationToken.None).ConfigureAwait(false);
+                ConfigurationFileConfirmUpdateMethodStateResult wrong = await file.ConfirmUpdate!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.ConfirmUpdate, file.NodeId, Uuid.NewUuid()).ConfigureAwait(false);
                 Assert.That(wrong.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
 
-                ConfigurationFileConfirmUpdateMethodStateResult confirm = await file.ConfirmUpdate.OnCallAsync!(
-                    ctx, file.ConfirmUpdate, file.NodeId, update.UpdateId, CancellationToken.None).ConfigureAwait(false);
+                ConfigurationFileConfirmUpdateMethodStateResult confirm = await file.ConfirmUpdate.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.ConfirmUpdate, file.NodeId, update.UpdateId).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(confirm.ServiceResult), Is.True);
                 Assert.That(provider.ConfirmCount, Is.EqualTo(1));
             }
@@ -2420,8 +2421,8 @@ namespace Opc.Ua.Server.Tests
                 SessionSystemContext ctx = CreateAdminContextForSession(new NodeId(901, 1));
                 OpenMethodStateResult open = await OpenAsync(file, ctx, OpenFileMode.Read | OpenFileMode.Write)
                     .ConfigureAwait(false);
-                await file.Write!.OnCallAsync!(ctx, file.Write, file.NodeId, open.FileHandle,
-                    ByteString.From([0x42]), CancellationToken.None).ConfigureAwait(false);
+                await file.Write!.OnCall!(new NodeCallbackContext(ctx), file.Write, file.NodeId, open.FileHandle,
+                    ByteString.From([0x42])).ConfigureAwait(false);
 
                 ConfigurationFileCloseAndUpdateMethodStateResult result = await CloseAndUpdateAsync(
                     file, ctx, open.FileHandle, versionToUpdate: 1, revertAfterTime: 1000, restartDelayTime: 0)
@@ -2449,8 +2450,8 @@ namespace Opc.Ua.Server.Tests
                     SessionSystemContext ctx = CreateAdminContextForSession(new NodeId(902, 1));
                     OpenMethodStateResult open = await OpenAsync(
                         file, ctx, OpenFileMode.Read | OpenFileMode.Write).ConfigureAwait(false);
-                    await file.Write!.OnCallAsync!(ctx, file.Write, file.NodeId, open.FileHandle,
-                        ByteString.From([0x42]), CancellationToken.None).ConfigureAwait(false);
+                    await file.Write!.OnCall!(new NodeCallbackContext(ctx), file.Write, file.NodeId, open.FileHandle,
+                        ByteString.From([0x42])).ConfigureAwait(false);
                     update = await CloseAndUpdateAsync(
                         file, ctx, open.FileHandle, 1, 60_000, 0).ConfigureAwait(false);
                 }
@@ -2466,12 +2467,11 @@ namespace Opc.Ua.Server.Tests
             {
                 ApplicationConfigurationFileState file = restarted.Node.ConfigurationFile!;
                 SessionSystemContext ctx = CreateAdminContextForSession(new NodeId(903, 1));
-                ConfigurationFileConfirmUpdateMethodStateResult confirm = await file.ConfirmUpdate!.OnCallAsync!(
-                    ctx,
+                ConfigurationFileConfirmUpdateMethodStateResult confirm = await file.ConfirmUpdate!.OnCall!(
+                    new NodeCallbackContext(ctx),
                     file.ConfirmUpdate,
                     file.NodeId,
-                    update.UpdateId,
-                    CancellationToken.None).ConfigureAwait(false);
+                    update.UpdateId).ConfigureAwait(false);
 
                 Assert.That(ServiceResult.IsGood(confirm.ServiceResult), Is.True);
                 Assert.That(restartedProvider.ApplyCount, Is.EqualTo(1));
@@ -2496,8 +2496,8 @@ namespace Opc.Ua.Server.Tests
                     SessionSystemContext ctx = CreateAdminContextForSession(new NodeId(904, 1));
                     OpenMethodStateResult open = await OpenAsync(
                         file, ctx, OpenFileMode.Read | OpenFileMode.Write).ConfigureAwait(false);
-                    await file.Write!.OnCallAsync!(ctx, file.Write, file.NodeId, open.FileHandle,
-                        ByteString.From([0x42]), CancellationToken.None).ConfigureAwait(false);
+                    await file.Write!.OnCall!(new NodeCallbackContext(ctx), file.Write, file.NodeId, open.FileHandle,
+                        ByteString.From([0x42])).ConfigureAwait(false);
                     ConfigurationFileCloseAndUpdateMethodStateResult update = await CloseAndUpdateAsync(
                         file, ctx, open.FileHandle, 1, 1000, 0).ConfigureAwait(false);
                     Assert.That(ServiceResult.IsGood(update.ServiceResult), Is.True);
@@ -2570,8 +2570,8 @@ namespace Opc.Ua.Server.Tests
                 SessionSystemContext ctx = CreateContext(UserTokenType.Anonymous, MessageSecurityMode.SignAndEncrypt);
 
                 ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                    await reset.OnCallMethod2Async!(ctx, reset, harness.Node.NodeId, ArrayOf<Variant>.Empty,
-                        new List<Variant>(), CancellationToken.None).ConfigureAwait(false)))!;
+                    await reset.InvokeOnCallAsync(ctx, harness.Node.NodeId, ArrayOf<Variant>.Empty,
+                        new List<Variant>()).ConfigureAwait(false)))!;
                 Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             }
         }
@@ -2588,8 +2588,8 @@ namespace Opc.Ua.Server.Tests
                     UserTokenType.UserName, MessageSecurityMode.None, ObjectIds.WellKnownRole_SecurityAdmin);
 
                 ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                    await reset.OnCallMethod2Async!(ctx, reset, harness.Node.NodeId, ArrayOf<Variant>.Empty,
-                        new List<Variant>(), CancellationToken.None).ConfigureAwait(false)))!;
+                    await reset.InvokeOnCallAsync(ctx, harness.Node.NodeId, ArrayOf<Variant>.Empty,
+                        new List<Variant>()).ConfigureAwait(false)))!;
                 Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadSecurityModeInsufficient));
             }
         }
@@ -2611,9 +2611,8 @@ namespace Opc.Ua.Server.Tests
                 MethodState reset = harness.Node.ResetToServerDefaults!;
                 SessionSystemContext ctx = CreateAdminContextForSession(new NodeId(1, 1));
 
-                ServiceResult result = await reset.OnCallMethod2Async!(
-                    ctx, reset, harness.Node.NodeId, ArrayOf<Variant>.Empty, new List<Variant>(),
-                    CancellationToken.None).ConfigureAwait(false);
+                ServiceResult result = await reset.InvokeOnCallAsync(
+                    ctx, harness.Node.NodeId, ArrayOf<Variant>.Empty, new List<Variant>()).ConfigureAwait(false);
 
                 Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadTransactionPending));
                 Assert.That(resetProvider.InvocationCount, Is.Zero);
@@ -2649,8 +2648,9 @@ namespace Opc.Ua.Server.Tests
                 ControllableTimer t1 = armed[0];
 
                 // Activity supersedes T1 and arms T2.
-                GetPositionMethodStateResult pos = await file.GetPosition!.OnCallAsync!(
-                    ctx, file.GetPosition, file.NodeId, open.FileHandle, CancellationToken.None)
+                GetPositionMethodStateResult pos = await file.GetPosition!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.GetPosition, file.NodeId, open.FileHandle)
                     .ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(pos.ServiceResult), Is.True);
                 Assert.That(t1.IsDisposed, Is.True, "activity must dispose the superseded timer");
@@ -2713,11 +2713,13 @@ namespace Opc.Ua.Server.Tests
                 // A superseded timer callback must not close either reader.
                 t1.Fire();
 
-                ReadMethodStateResult readA = await file.Read!.OnCallAsync!(
-                    sessionA, file.Read, file.NodeId, openA.FileHandle, 4, CancellationToken.None)
+                ReadMethodStateResult readA = await file.Read!.OnCall!(
+                    new NodeCallbackContext(sessionA),
+                    file.Read, file.NodeId, openA.FileHandle, 4)
                     .ConfigureAwait(false);
-                ReadMethodStateResult readB = await file.Read!.OnCallAsync!(
-                    sessionB, file.Read, file.NodeId, openB.FileHandle, 4, CancellationToken.None)
+                ReadMethodStateResult readB = await file.Read!.OnCall!(
+                    new NodeCallbackContext(sessionB),
+                    file.Read, file.NodeId, openB.FileHandle, 4)
                     .ConfigureAwait(false);
 
                 Assert.Multiple(() =>
@@ -2763,8 +2765,9 @@ namespace Opc.Ua.Server.Tests
                 });
 
                 // The handle is gone: a Read with the old handle now fails.
-                ReadMethodStateResult read = await file.Read!.OnCallAsync!(
-                    ctx, file.Read, file.NodeId, open.FileHandle, 4, CancellationToken.None)
+                ReadMethodStateResult read = await file.Read!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Read, file.NodeId, open.FileHandle, 4)
                     .ConfigureAwait(false);
                 Assert.That(read.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
             }
@@ -2791,8 +2794,9 @@ namespace Opc.Ua.Server.Tests
                     .ConfigureAwait(false);
                 ControllableTimer t1 = ActivityTimers(timeProvider)[^1];
 
-                CloseMethodStateResult close = await file.Close!.OnCallAsync!(
-                    ctx, file.Close, file.NodeId, open.FileHandle, CancellationToken.None)
+                CloseMethodStateResult close = await file.Close!.OnCall!(
+                    new NodeCallbackContext(ctx),
+                    file.Close, file.NodeId, open.FileHandle)
                     .ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(close.ServiceResult), Is.True);
                 Assert.That(t1.IsDisposed, Is.True);
@@ -2865,8 +2869,9 @@ namespace Opc.Ua.Server.Tests
 
                 for (int i = 0; i < 5; i++)
                 {
-                    GetPositionMethodStateResult pos = await file.GetPosition!.OnCallAsync!(
-                        ctx, file.GetPosition, file.NodeId, open.FileHandle, CancellationToken.None)
+                    GetPositionMethodStateResult pos = await file.GetPosition!.OnCall!(
+                        new NodeCallbackContext(ctx),
+                        file.GetPosition, file.NodeId, open.FileHandle)
                         .ConfigureAwait(false);
                     Assert.That(ServiceResult.IsGood(pos.ServiceResult), Is.True);
                 }
@@ -2907,15 +2912,17 @@ namespace Opc.Ua.Server.Tests
                     file, third, OpenFileMode.Read | OpenFileMode.Write).ConfigureAwait(false);
                 Assert.That(rejectedWriter.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadNotWritable));
 
-                CloseMethodStateResult firstClose = await file.Close!.OnCallAsync!(
-                    first, file.Close, file.NodeId, firstRead.FileHandle, CancellationToken.None).ConfigureAwait(false);
+                CloseMethodStateResult firstClose = await file.Close!.OnCall!(
+                    new NodeCallbackContext(first),
+                    file.Close, file.NodeId, firstRead.FileHandle).ConfigureAwait(false);
                 Assert.That(firstClose.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 rejectedWriter = await OpenAsync(file, third, OpenFileMode.Read | OpenFileMode.Write)
                     .ConfigureAwait(false);
                 Assert.That(rejectedWriter.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadNotWritable));
 
-                CloseMethodStateResult secondClose = await file.Close.OnCallAsync!(
-                    second, file.Close, file.NodeId, secondRead.FileHandle, CancellationToken.None).ConfigureAwait(false);
+                CloseMethodStateResult secondClose = await file.Close.OnCall!(
+                    new NodeCallbackContext(second),
+                    file.Close, file.NodeId, secondRead.FileHandle).ConfigureAwait(false);
                 Assert.That(secondClose.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 OpenMethodStateResult writer = await OpenAsync(
                     file, third, OpenFileMode.Read | OpenFileMode.Write).ConfigureAwait(false);
@@ -2924,8 +2931,9 @@ namespace Opc.Ua.Server.Tests
                     .ConfigureAwait(false);
                 Assert.That(rejectedReader.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadNotReadable));
 
-                CloseMethodStateResult writerClose = await file.Close.OnCallAsync!(
-                    third, file.Close, file.NodeId, writer.FileHandle, CancellationToken.None).ConfigureAwait(false);
+                CloseMethodStateResult writerClose = await file.Close.OnCall!(
+                    new NodeCallbackContext(third),
+                    file.Close, file.NodeId, writer.FileHandle).ConfigureAwait(false);
                 Assert.That(writerClose.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(file.OpenCount!.Value, Is.Zero);
                 Assert.That(harness.Coordinator.HasOpenTrustListWriter, Is.False);
@@ -2974,8 +2982,9 @@ namespace Opc.Ua.Server.Tests
                 }
 
                 Assert.That(opened.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
-                CloseMethodStateResult close = await file.Close!.OnCallAsync!(
-                    context, file.Close, file.NodeId, opened.FileHandle, CancellationToken.None).ConfigureAwait(false);
+                CloseMethodStateResult close = await file.Close!.OnCall!(
+                    new NodeCallbackContext(context),
+                    file.Close, file.NodeId, opened.FileHandle).ConfigureAwait(false);
                 Assert.That(close.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(harness.Coordinator.HasOpenTrustListWriter, Is.False);
             }
@@ -3018,8 +3027,9 @@ namespace Opc.Ua.Server.Tests
                 }
 
                 Assert.That(opened.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
-                CloseMethodStateResult close = await file.Close!.OnCallAsync!(
-                    context, file.Close, file.NodeId, opened.FileHandle, CancellationToken.None).ConfigureAwait(false);
+                CloseMethodStateResult close = await file.Close!.OnCall!(
+                    new NodeCallbackContext(context),
+                    file.Close, file.NodeId, opened.FileHandle).ConfigureAwait(false);
                 Assert.That(close.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(file.OpenCount!.Value, Is.Zero);
             }
@@ -3045,10 +3055,10 @@ namespace Opc.Ua.Server.Tests
                 provider.ReadRelease = new TaskCompletionSource<bool>(
                     TaskCreationOptions.RunContinuationsAsynchronously);
                 provider.IgnoreReadCancellation = true;
-                Task<OpenMethodStateResult> pending = file.Open!.OnCallAsync!(
-                    context, file.Open, file.NodeId,
-                    (byte)(writer ? OpenFileMode.Read | OpenFileMode.Write : OpenFileMode.Read),
-                    cancellation.Token).AsTask();
+                Task<OpenMethodStateResult> pending = file.Open!.OnCall!(
+                    new NodeCallbackContext(context, cancellation.Token),
+                    file.Open, file.NodeId,
+                    (byte)(writer ? OpenFileMode.Read | OpenFileMode.Write : OpenFileMode.Read)).AsTask();
                 try
                 {
                     await provider.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
@@ -3066,8 +3076,9 @@ namespace Opc.Ua.Server.Tests
                 OpenMethodStateResult next = await OpenAsync(
                     file, context, OpenFileMode.Read | OpenFileMode.Write).ConfigureAwait(false);
                 Assert.That(next.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
-                CloseMethodStateResult closed = await file.Close!.OnCallAsync!(
-                    context, file.Close, file.NodeId, next.FileHandle, CancellationToken.None).ConfigureAwait(false);
+                CloseMethodStateResult closed = await file.Close!.OnCall!(
+                    new NodeCallbackContext(context),
+                    file.Close, file.NodeId, next.FileHandle).ConfigureAwait(false);
                 Assert.That(closed.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(file.OpenCount!.Value, Is.Zero);
                 Assert.That(harness.Coordinator.HasOpenTrustListWriter, Is.False);
@@ -3091,9 +3102,9 @@ namespace Opc.Ua.Server.Tests
                 NodeId otherSessionId = new(8112, 1);
                 OpenMethodStateResult open = await OpenAsync(
                     file, owner, OpenFileMode.Read | OpenFileMode.Write).ConfigureAwait(false);
-                await file.Write!.OnCallAsync!(
-                    owner, file.Write, file.NodeId, open.FileHandle, ByteString.From([1, 2, 3, 4]),
-                    CancellationToken.None).ConfigureAwait(false);
+                await file.Write!.OnCall!(
+                    new NodeCallbackContext(owner),
+                    file.Write, file.NodeId, open.FileHandle, ByteString.From([1, 2, 3, 4])).ConfigureAwait(false);
 
                 Task<ConfigurationFileCloseAndUpdateMethodStateResult> update = CloseAndUpdateAsync(
                     file, owner, open.FileHandle, versionToUpdate: 1).AsTask();
@@ -3161,8 +3172,9 @@ namespace Opc.Ua.Server.Tests
                 OpenMethodStateResult nextWriter = await OpenAsync(
                     file, next, OpenFileMode.Read | OpenFileMode.Write).ConfigureAwait(false);
                 Assert.That(nextWriter.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
-                CloseMethodStateResult close = await file.Close!.OnCallAsync!(
-                    next, file.Close, file.NodeId, nextWriter.FileHandle, CancellationToken.None).ConfigureAwait(false);
+                CloseMethodStateResult close = await file.Close!.OnCall!(
+                    new NodeCallbackContext(next),
+                    file.Close, file.NodeId, nextWriter.FileHandle).ConfigureAwait(false);
                 Assert.That(close.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
             }
         }
@@ -3236,9 +3248,9 @@ namespace Opc.Ua.Server.Tests
                 SessionSystemContext context = CreateAdminContextForSession(new NodeId(8115, 1));
                 OpenMethodStateResult open = await OpenAsync(
                     file, context, OpenFileMode.Read | OpenFileMode.Write).ConfigureAwait(false);
-                await file.Write!.OnCallAsync!(
-                    context, file.Write, file.NodeId, open.FileHandle, ByteString.From([1, 2, 3, 4]),
-                    CancellationToken.None).ConfigureAwait(false);
+                await file.Write!.OnCall!(
+                    new NodeCallbackContext(context),
+                    file.Write, file.NodeId, open.FileHandle, ByteString.From([1, 2, 3, 4])).ConfigureAwait(false);
 
                 Task<ConfigurationFileCloseAndUpdateMethodStateResult> update = CloseAndUpdateAsync(
                     file, context, open.FileHandle, versionToUpdate: 1).AsTask();
@@ -3293,8 +3305,9 @@ namespace Opc.Ua.Server.Tests
                 ConfigurationFileCloseAndUpdateMethodStateResult update = await CloseAndUpdateAsync(
                     file, context, open.FileHandle, 1).ConfigureAwait(false);
                 Assert.That(update.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadServerHalted));
-                ConfigurationFileConfirmUpdateMethodStateResult confirm = await file.ConfirmUpdate!.OnCallAsync!(
-                    context, file.ConfirmUpdate, file.NodeId, Uuid.NewUuid(), CancellationToken.None)
+                ConfigurationFileConfirmUpdateMethodStateResult confirm = await file.ConfirmUpdate!.OnCall!(
+                    new NodeCallbackContext(context),
+                    file.ConfirmUpdate, file.NodeId, Uuid.NewUuid())
                     .ConfigureAwait(false);
                 Assert.That(confirm.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadServerHalted));
 
@@ -3303,8 +3316,9 @@ namespace Opc.Ua.Server.Tests
                     async () => await CloseAndUpdateAsync(file, context, open.FileHandle, 1).ConfigureAwait(false));
                 Assert.That(deniedUpdate!.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
                 ServiceResultException? deniedConfirm = await Assert.ThrowsAsync<ServiceResultException>(
-                    async () => await file.ConfirmUpdate!.OnCallAsync!(
-                        context, file.ConfirmUpdate, file.NodeId, Uuid.NewUuid(), CancellationToken.None)
+                    async () => await file.ConfirmUpdate!.OnCall!(
+                        new NodeCallbackContext(context),
+                        file.ConfirmUpdate, file.NodeId, Uuid.NewUuid())
                         .ConfigureAwait(false));
                 Assert.That(deniedConfirm!.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
                 Assert.That(provider.ValidateCount, Is.Zero);
@@ -3325,7 +3339,7 @@ namespace Opc.Ua.Server.Tests
         private static ValueTask<OpenMethodStateResult> OpenAsync(
             ApplicationConfigurationFileState file, ISystemContext ctx, OpenFileMode mode)
         {
-            return file.Open!.OnCallAsync!(ctx, file.Open, file.NodeId, (byte)mode, CancellationToken.None);
+            return file.Open!.OnCall!(new NodeCallbackContext(ctx), file.Open, file.NodeId, (byte)mode);
         }
 
         private static long GetMaxConfigurationFileSize()
@@ -3353,16 +3367,15 @@ namespace Opc.Ua.Server.Tests
                     Path = "ApplicationIdentity",
                     UpdateType = ConfigurationUpdateType.InsertOrReplace
                 }];
-            return file.CloseAndUpdate!.OnCallAsync!(
-                ctx,
+            return file.CloseAndUpdate!.OnCall!(
+                new NodeCallbackContext(ctx),
                 file.CloseAndUpdate,
                 file.NodeId,
                 fileHandle,
                 versionToUpdate,
                 targets,
                 revertAfterTime,
-                restartDelayTime,
-                CancellationToken.None);
+                restartDelayTime);
         }
 
         /// <summary>
@@ -3376,7 +3389,7 @@ namespace Opc.Ua.Server.Tests
             StatusCode expectedStatus,
             Dictionary<NodeId, Variant[]>? sharedCache = null)
         {
-            object? handle = await harness.Manager.GetManagerHandleAsync(node.NodeId).ConfigureAwait(false);
+            NodeHandle? handle = await harness.Manager.GetManagerHandleAsync(node.NodeId).ConfigureAwait(false);
             Assert.That(handle, Is.Not.Null);
             for (int path = 0; path < 5; path++)
             {
@@ -3408,7 +3421,7 @@ namespace Opc.Ua.Server.Tests
                             : await harness.Manager.GetNodeMetadataAsync(operation, handle, BrowseResultMask.NodeClass)
                                 .ConfigureAwait(false);
                         Assert.That(permissions, Is.Not.Null);
-                        result = MasterNodeManager.ValidateRolePermissions(operation, permissions!, permission);
+                        result = NodeManagerRequestValidation.ValidateRolePermissions(operation, permissions!, permission);
                     }
                     else
                     {
@@ -3441,7 +3454,7 @@ namespace Opc.Ua.Server.Tests
                                 server, ToServerContext(server, context), node.NodeId.NamespaceIndex)
                                 .ConfigureAwait(false);
                             Assert.That(defaults.Status, Is.EqualTo(StatusCodes.Good));
-                            var advertised = new NodeMetadata(node, node.NodeId)
+                            var advertised = new NodeMetadata(new NodeHandle(node.NodeId, node), node.NodeId)
                             {
                                 DefaultRolePermissions = defaults.DefaultRolePermissions,
                                 DefaultUserRolePermissions = defaults.DefaultUserRolePermissions
@@ -3454,7 +3467,7 @@ namespace Opc.Ua.Server.Tests
                             {
                                 advertised.UserRolePermissions = userPermissions;
                             }
-                            result = MasterNodeManager.ValidateRolePermissions(operation, advertised, permission);
+                            result = NodeManagerRequestValidation.ValidateRolePermissions(operation, advertised, permission);
                         }
                     }
                 }
@@ -3470,38 +3483,33 @@ namespace Opc.Ua.Server.Tests
         private async Task<Harness> CreateHarnessAsync(
             ServerConfigurationOptions options,
             TimeProvider? timeProvider = null,
-            bool asyncConfiguration = false,
             Action<ServerConfigurationState>? beforeConfiguration = null)
         {
             IServerInternal serverInternal = m_server.CurrentInstance;
             var coordinator = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
-            var manager = new ConfigurationNodeManager(
+            var manager = new ServerNodeManager(
                 serverInternal,
                 m_fixture.Config,
-                serverInternal.Telemetry.CreateLogger<ConfigurationNodeManager>(),
+                serverInternal.Telemetry.CreateLogger<ServerConfigurationService>(),
                 timeProvider: timeProvider,
-                coordinator,
-                pendingKeyStore: null,
-                keyGenerator: null,
-                trustListEffectHandler: null,
-                serverConfigurationOptions: options);
+                aliasNameOptions: null,
+                pushConfiguration: new PushConfigurationDependencies
+                {
+                    Coordinator = coordinator,
+                    Options = options
+                });
 
             IDictionary<NodeId, IList<IReference>> externalReferences =
                 new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalReferences, CancellationToken.None).ConfigureAwait(false);
+            ServerConfigurationService service = manager.ServerConfiguration
+                ?? throw new AssertionException("The server configuration service was not hosted.");
             var node = manager.FindPredefinedNode<ServerConfigurationState>(ObjectIds.ServerConfiguration);
             Assert.That(node, Is.Not.Null, "ServerConfiguration node not materialised");
             beforeConfiguration?.Invoke(node);
-            if (asyncConfiguration)
-            {
-                await manager.CreateServerConfigurationAsync(serverInternal.DefaultSystemContext, m_fixture.Config)
-                    .ConfigureAwait(false);
-            }
-            else
-            {
-                manager.CreateServerConfiguration(serverInternal.DefaultSystemContext, m_fixture.Config);
-            }
-            await manager.RecoverConfigurationFileUpdateAsync(CancellationToken.None).ConfigureAwait(false);
+            await service.CreateServerConfigurationAsync(serverInternal.DefaultSystemContext, m_fixture.Config)
+                .ConfigureAwait(false);
+            await service.RecoverConfigurationFileUpdateAsync(CancellationToken.None).ConfigureAwait(false);
 
             return new Harness(manager, node, coordinator);
         }
@@ -3566,11 +3574,12 @@ namespace Opc.Ua.Server.Tests
         }
 
         private sealed class Harness(
-            ConfigurationNodeManager manager,
+            ServerNodeManager manager,
             ServerConfigurationState node,
             PushConfigurationTransactionCoordinator coordinator)
         {
-            public ConfigurationNodeManager Manager { get; } = manager;
+            public ServerNodeManager Manager { get; } = manager;
+            public ServerConfigurationService Service { get; } = manager.ServerConfiguration!;
             public ServerConfigurationState Node { get; } = node;
             public PushConfigurationTransactionCoordinator Coordinator { get; } = coordinator;
         }

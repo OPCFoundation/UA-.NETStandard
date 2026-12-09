@@ -157,10 +157,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Verifies that creating a monitored item with an event filter creates an exception-based item.
+        /// Verifies that the sampling groups refuse an event filter: event items are created by
+        /// the event manager and never sampled.
         /// </summary>
         [Test]
-        public void CreateMonitoredItemWithEventFilterCreatesExceptionBasedItem()
+        public void CreateMonitoredItemWithEventFilterIsRejected()
         {
             using SamplingGroupManager manager = CreateManager(out _);
             var filter = new EventFilter();
@@ -178,32 +179,30 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Filter = new ExtensionObject(filter)
                 }
             };
-            ISampledDataChangeMonitoredItem item = manager.CreateMonitoredItem(
-                SessionlessContext(),
-                1,
-                1000.0,
-                TimestampsToReturn.Both,
-                7,
-                null!,
-                itemToCreate,
-                filter,
-                new Range(),
-                0,
-                false);
-
-            Assert.That(item, Is.Not.Null);
-            Assert.That(item, Is.InstanceOf<MonitoredItem>());
-            Assert.That(item.SamplingInterval, Is.Zero);
+            Assert.That(
+                () => manager.CreateMonitoredItem(
+                    SessionlessContext(),
+                    1,
+                    1000.0,
+                    TimestampsToReturn.Both,
+                    7,
+                    null!,
+                    itemToCreate,
+                    filter,
+                    new Range(),
+                    0,
+                    false),
+                Throws.ArgumentException);
         }
 
         /// <summary>
-        /// Verifies that stopping monitoring removes an exception-based item.
+        /// Verifies that stopping monitoring removes the item, so a second stop is a no-op.
         /// </summary>
         [Test]
-        public void StopMonitoringRemovesExceptionBasedItem()
+        public void StopMonitoringTwiceIsANoOp()
         {
             using SamplingGroupManager manager = CreateManager(out _);
-            var filter = new EventFilter();
+            var filter = new DataChangeFilter { Trigger = DataChangeTrigger.StatusValue };
 
             var itemToCreate = new MonitoredItemCreateRequest
             {

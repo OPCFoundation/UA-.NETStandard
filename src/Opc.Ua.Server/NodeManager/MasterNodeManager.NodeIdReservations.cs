@@ -24,7 +24,7 @@ namespace Opc.Ua.Server
                 Generations.TryGet(facade, out NodeManagerGeneration? staged) &&
                 staged is { Gate.State: NodeManagerGenerationState.Prepared }
                     ? staged
-                    : GetSourceGeneration(owner.Server, owner);
+                    : NodeManagerEventSources.GetSourceGeneration(owner.Server, owner);
             NodeManagerGeneration? predecessor = generation.Gate.State == NodeManagerGenerationState.Prepared
                 ? generation.Slot.Current
                 : null;
@@ -58,7 +58,7 @@ namespace Opc.Ua.Server
                             {
                                 continue;
                             }
-                            object? handle = await routing.NodeManagers[ownerIndex].GetManagerHandleAsync(
+                            NodeHandle? handle = await routing.NodeManagers[ownerIndex].GetManagerHandleAsync(
                                 servingId, cancellationToken).ConfigureAwait(false);
                             if (handle is not null)
                             {
@@ -86,14 +86,15 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Indexes an in-memory node without displacing a foreign reservation.
         /// </summary>
-        internal void IndexManagedNode(
+        /// <returns>The other instance the node displaced from the dictionary, if any.</returns>
+        internal NodeState? IndexManagedNode(
             IAsyncNodeManager owner,
             NamespaceTable namespaces,
             PredefinedNodeDictionary dictionary,
             NodeState node,
             NodeId serviceReservation = default)
         {
-            m_nodeIdReservations.Index(owner, namespaces, dictionary, node, serviceReservation);
+            return m_nodeIdReservations.Index(owner, namespaces, dictionary, node, serviceReservation);
         }
 
         /// <summary>

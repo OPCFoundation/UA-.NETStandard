@@ -197,7 +197,7 @@ namespace Opc.Ua.Server.Hosting
         {
             // A custom coordinator (if any) is honored as-is. When none is
             // registered (the default), this resolves to null so each server's
-            // ConfigurationNodeManager creates and owns its own per-server
+            // server configuration creates and owns its own per-server
             // coordinator - the coordinator holds mutable per-transaction state
             // and must never be shared across servers built from one container.
             IPushConfigurationTransactionCoordinator? coordinator =
@@ -227,11 +227,14 @@ namespace Opc.Ua.Server.Hosting
                 ? new MainNodeManagerFactory(
                     configuration,
                     server,
-                    coordinator,
-                    pendingKeyStore,
-                    keyGenerator,
-                    trustListEffectHandler,
-                    serverConfigurationOptions,
+                    new PushConfigurationDependencies
+                    {
+                        Coordinator = coordinator,
+                        PendingKeyStore = pendingKeyStore,
+                        KeyGenerator = keyGenerator,
+                        TrustListEffectHandler = trustListEffectHandler,
+                        Options = serverConfigurationOptions
+                    },
                     aliasNameOptions)
                 : base.CreateMainNodeManagerFactory(server, configuration);
         }

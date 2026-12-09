@@ -73,11 +73,11 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
                         async () => await host.AddAsync(projection).ConfigureAwait(false));
                     Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
-                    Assert.That(error.Message, Does.Contain("invocation handler"));
+                    Assert.That(error.Message, Does.Contain("already has a OnCall handler"));
                     Assert.That(conditions.Condition, Is.Not.Null);
                     MethodState retained = action == "Enable"
                         ? conditions.Condition!.Enable! : conditions.Condition!.Disable!;
-                    Assert.That(retained.OnCallMethod?.Target, Is.SameAs(conditions));
+                    Assert.That(retained.OnCall?.Target, Is.SameAs(conditions));
                     Assert.That(conditions.ApplicationCalls, Is.Zero);
                     Assert.That(channel.InvokeCount, Is.Zero);
                     return;
@@ -243,10 +243,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 if (applicationHandler)
                 {
                     var method = (MethodState)Condition.FindChild(builder.Context, QualifiedName.From(action))!;
-                    method.OnCallMethod = (_, _, _, _) =>
+                    method.OnCall = (_, _) =>
                     {
                         ApplicationCalls++;
-                        return ServiceResult.Bad;
+                        return new ValueTask<ServiceResult>(ServiceResult.Bad);
                     };
                 }
                 return Condition;
