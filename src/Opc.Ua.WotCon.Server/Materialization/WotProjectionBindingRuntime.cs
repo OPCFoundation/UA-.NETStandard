@@ -114,7 +114,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     {
                         continue;
                     }
-                    BaseVariableState variable = m_resolver.Resolve(m_builder, target);
+                    BaseVariableState variable = await m_resolver
+                        .ResolveAsync(m_builder, target, cancellationToken)
+                        .ConfigureAwait(false);
                     if (!groups.TryGetValue(variable.NodeId, out VariableGroup? group))
                     {
                         group = new VariableGroup(variable);

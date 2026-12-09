@@ -5405,6 +5405,7 @@ namespace Opc.Ua.Server
             {
                 ReadOperation operation = operations.Span[ii];
                 ReadValueId nodeToRead = operation.Request;
+                NumericRange indexRange = operation.IndexRange;
 
                 // create an initial value (default ctor already sets
                 // WrappedValue = Variant.Null, ServerTimestamp /
@@ -5435,7 +5436,7 @@ namespace Opc.Ua.Server
 
                     // the value of a validated node is read without stamping its timestamps.
                     (error, value) = await ReadNodeAttributeAsync(
-                        systemContext, middleware, source, nodeToRead, value, cancellationToken)
+                        systemContext, middleware, source, nodeToRead, indexRange, value, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 else
@@ -5455,7 +5456,7 @@ namespace Opc.Ua.Server
                             new NodeCallbackContext(systemContext, cancellationToken),
                             variable,
                             Attributes.Value,
-                            nodeToRead.ParsedIndexRange,
+                            indexRange,
                             nodeToRead.DataEncoding);
                         ServiceResult? denied = middleware != null
                             ? AttributeMiddlewarePipeline.OnReading(middleware, access)
@@ -5468,7 +5469,7 @@ namespace Opc.Ua.Server
                                 readTime,
                                 external,
                                 variable.CreateValueReadRequest(
-                                    nodeToRead.ParsedIndexRange, nodeToRead.DataEncoding),
+                                    indexRange, nodeToRead.DataEncoding),
                                 access));
                             continue;
                         }
@@ -5481,7 +5482,7 @@ namespace Opc.Ua.Server
                     {
                         // read the attribute value.
                         (error, value) = await ReadNodeAttributeAsync(
-                            systemContext, middleware, node, nodeToRead, value, cancellationToken)
+                            systemContext, middleware, node, nodeToRead, indexRange, value, cancellationToken)
                             .ConfigureAwait(false);
                     }
 
@@ -5526,6 +5527,7 @@ namespace Opc.Ua.Server
             AttributeMiddleware[]? middleware,
             NodeState node,
             ReadValueId nodeToRead,
+            NumericRange indexRange,
             DataValue value,
             CancellationToken cancellationToken)
         {
@@ -5536,13 +5538,13 @@ namespace Opc.Ua.Server
                     node,
                     systemContext,
                     nodeToRead.AttributeId,
-                    nodeToRead.ParsedIndexRange,
+                    indexRange,
                     nodeToRead.DataEncoding,
                     value,
                     cancellationToken);
             }
             return ReadNodeAttributeWithMiddlewareAsync(
-                systemContext, middleware, node, nodeToRead, value, cancellationToken);
+                systemContext, middleware, node, nodeToRead, indexRange, value, cancellationToken);
         }
 
         /// <summary>
@@ -5553,6 +5555,7 @@ namespace Opc.Ua.Server
             AttributeMiddleware[] middleware,
             NodeState node,
             ReadValueId nodeToRead,
+            NumericRange indexRange,
             DataValue value,
             CancellationToken cancellationToken)
         {
@@ -5560,7 +5563,7 @@ namespace Opc.Ua.Server
                 new NodeCallbackContext(systemContext, cancellationToken),
                 node,
                 nodeToRead.AttributeId,
-                nodeToRead.ParsedIndexRange,
+                indexRange,
                 nodeToRead.DataEncoding);
             ServiceResult? result = AttributeMiddlewarePipeline.OnReading(middleware, access);
             if (result != null)
@@ -5574,7 +5577,7 @@ namespace Opc.Ua.Server
                     node,
                     systemContext,
                     nodeToRead.AttributeId,
-                    nodeToRead.ParsedIndexRange,
+                    indexRange,
                     nodeToRead.DataEncoding,
                     value,
                     cancellationToken).ConfigureAwait(false);
@@ -5980,6 +5983,7 @@ namespace Opc.Ua.Server
                 {
                     WriteOperation operation = operations.Span[ii];
                     WriteValue nodeToWrite = operation.Request;
+                    NumericRange indexRange = operation.IndexRange;
 
                     // index range is not supported.
                     if (nodeToWrite.AttributeId != Attributes.Value &&
@@ -6022,7 +6026,7 @@ namespace Opc.Ua.Server
                             new NodeCallbackContext(systemContext, cancellationToken),
                             node,
                             nodeToWrite.AttributeId,
-                            nodeToWrite.ParsedIndexRange,
+                            indexRange,
                             QualifiedName.Null);
                         ServiceResult? rejected = AttributeMiddlewarePipeline.OnWriting(
                             middleware, access, ref valueToWrite);
@@ -6037,7 +6041,7 @@ namespace Opc.Ua.Server
                     ServiceResult? result;
                     if (inMemory)
                     {
-                        result = await WriteNodeAsync(systemContext, nodeToWrite, valueToWrite, node, cancellationToken)
+                        result = await WriteNodeAsync(systemContext, nodeToWrite, indexRange, valueToWrite, node, cancellationToken)
                             .ConfigureAwait(false);
                     }
                     else
@@ -6046,7 +6050,7 @@ namespace Opc.Ua.Server
                         result = await node.WriteAttributeAsync(
                             systemContext,
                             nodeToWrite.AttributeId,
-                            nodeToWrite.ParsedIndexRange,
+                            indexRange,
                             valueToWrite,
                             cancellationToken).ConfigureAwait(false);
 
@@ -6070,6 +6074,7 @@ namespace Opc.Ua.Server
         private async ValueTask<ServiceResult?> WriteNodeAsync(
             ServerSystemContext systemContext,
             WriteValue nodeToWrite,
+            NumericRange indexRange,
             DataValue valueToWrite,
             NodeState node,
             CancellationToken cancellationToken)
@@ -6081,7 +6086,7 @@ namespace Opc.Ua.Server
                 ServiceResult? optionSetResult = OptionSetWriteMerge.Apply(
                     systemContext,
                     variableToWrite,
-                    nodeToWrite.ParsedIndexRange,
+                    indexRange,
                     ref valueToWrite);
 
                 if (optionSetResult != null)
@@ -6105,7 +6110,7 @@ namespace Opc.Ua.Server
                 (_, oldDataValue) = await node.ReadAttributeAsync(
                     systemContext,
                     nodeToWrite.AttributeId,
-                    nodeToWrite.ParsedIndexRange,
+                    indexRange,
                     QualifiedName.Null,
                     oldDataValue,
                     cancellationToken).ConfigureAwait(false);
@@ -6116,7 +6121,7 @@ namespace Opc.Ua.Server
             ServiceResult? error = await node.WriteAttributeAsync(
                 systemContext,
                 nodeToWrite.AttributeId,
-                nodeToWrite.ParsedIndexRange,
+                indexRange,
                 valueToWrite,
                 cancellationToken).ConfigureAwait(false);
 

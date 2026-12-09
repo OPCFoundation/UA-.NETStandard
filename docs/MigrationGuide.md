@@ -22,6 +22,7 @@ migrations, is
   - [Session callbacks of a published node manager generation](#session-callbacks-of-a-published-node-manager-generation)
   - [Server monitored items](#server-monitored-items)
   - [NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21)
+  - [Value-type ReadValueId and WriteValue in 2.1](#value-type-readvalueid-and-writevalue-in-21)
 - [Per-version migration index](#per-version-migration-index)
 - [2.0 topics on release/2.0](#20-topics-on-release20)
 - [Support](#support)
@@ -86,6 +87,9 @@ through `NodeManager.AddressSpace`; `LoadPredefinedNodesAsync`,
 `AddBehaviourToPredefinedNodeAsync`, `CreateAddressSpaceAsync` overrides and
 the `AddPredefinedNodeAsync` / `DeleteNodeAsync` family are removed. See
 [Declarative address space build and the address space editor](migrate/2.1/node-managers.md#declarative-address-space-build-and-the-address-space-editor).
+`ReadValueId` and `WriteValue` become value types, and node managers take
+the parsed index range from the operation; see
+[Value-type ReadValueId and WriteValue in 2.1](#value-type-readvalueid-and-writevalue-in-21).
 The other breaking changes on `master` so far are the removal of the obsolete
 API and the replacement of the built-in system node managers, below.
 
@@ -543,6 +547,41 @@ failed to dispose. Restart the server process to clear it.
 | `INodeManagerReloadParticipant` | NodeManager extension interface for reload. |
 | `NodeManagerSlot`, `NodeManagerSlotSnapshot` | The stable handle and its live generation (outside `Lifecycle/`). |
 | `PredefinedNodeRegistration`, `IAllEventsSubscriptionAsyncNodeManager`, `AllEventsBinding`, `AsyncCustomNodeManager.AllEventsRootChange` (protected) | Parameters of overridable `AsyncCustomNodeManager` members and of the all-events NodeManager interface. |
+
+## Value-type ReadValueId and WriteValue in 2.1
+
+`ReadValueId` and `WriteValue` are generated as `struct`s, like
+`MonitoredItemNotification` and `EventFieldList` before them, so that
+decoding a Read or Write request no longer allocates one object per
+operation. The encodings on the wire are unchanged.
+
+**Client code** that builds requests with object initializers
+(`new ReadValueId { NodeId = ..., AttributeId = ... }`) keeps compiling.
+Change code that relied on reference semantics:
+
+- An element cannot be `null`. A `default` element has a null
+  `NodeId` and fails validation with `Bad_NodeIdInvalid` (it was
+  `Bad_StructureMissing` for a `null` element).
+- Elements are copied. `request.ItemToMonitor.NodeId = id` no longer
+  compiles: assign a new `ReadValueId`. `var item = list[i]; item.X = y;`
+  changes only the copy: write it back, or build the element completely
+  before adding it.
+- A captured `ReadValueId?` needs `.Value` to reach the members. On a
+  `WriteValue?` that is `captured.Value.Value` for the `DataValue`.
+
+**Server code**: the hand-written `ParsedIndexRange` member (and the
+`Handle` of `WriteValue`) is gone from both types; route-once dispatch
+already removed `Processed` and `ReadValueId.Handle`. A node manager takes
+the parsed range from the operation it is passed:
+
+| Before | After |
+| --- | --- |
+| `operation.Request.ParsedIndexRange` | `operation.IndexRange` (`ReadOperation` and `WriteOperation`) |
+| `ReadValueId.Validate(valueId)` setting `ParsedIndexRange` | `ReadValueId.Validate(valueId, out NumericRange range)` (same for `WriteValue`) |
+| `readValueId.ParsedIndexRange` of a monitored item | `IDataChangeMonitoredItem.IndexRange` |
+
+`GetReadValueId()` of a monitored item returns only the wire fields; the
+handle is `IMonitoredItem.ManagerHandle`.
 
 ## Per-version migration index
 

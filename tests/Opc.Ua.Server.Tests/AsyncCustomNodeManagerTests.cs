@@ -3908,9 +3908,6 @@ namespace Opc.Ua.Server.Tests
                         NodeId = variable.NodeId,
                         AttributeId = Attributes.Value,
                         IndexRange = indexRange,
-                        ParsedIndexRange = indexRange == null
-                            ? NumericRange.Null
-                            : NumericRange.Parse(indexRange),
                         Value = new DataValue(value)
                     }
                 },
