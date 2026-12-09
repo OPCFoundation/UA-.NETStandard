@@ -378,7 +378,9 @@ A few notes:
   fails with `BadNotConnected`.
 * The WSS-JSON client (`opcua+uajson`) reuses one WebSocket for session
   establishment and subsequent requests on the channel. The client waits
-  for each response before sending the next request.
+  for each response before sending the next request, so a pending `Publish`
+  can delay other services on that channel. If the socket is lost, the client
+  must open a new transport channel rather than reuse the old one.
 * The HTTPS client (binary or JSON) reuses a single `HttpClient` per
   channel; the encoding is selected from
   `EndpointDescription.TransportProfileUri` at request time.

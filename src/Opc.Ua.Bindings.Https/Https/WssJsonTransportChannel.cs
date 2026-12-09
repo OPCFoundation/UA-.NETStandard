@@ -52,7 +52,11 @@ namespace Opc.Ua.Bindings
                     return;
                 }
                 m_disposed = true;
-                ReleaseSocket();
+                m_url = null;
+                m_socket?.Dispose();
+                m_socket = null;
+                m_tlsClientCertificate?.Dispose();
+                m_tlsClientCertificate = null;
                 m_settings?.ServerCertificate?.Dispose();
                 m_settings?.ClientCertificate?.Dispose();
                 m_settings?.ClientCertificateChain?.Dispose();
@@ -113,9 +117,9 @@ namespace Opc.Ua.Bindings
                 {
                     throw BadNotConnected();
                 }
-                if (m_url != null)
+                if (m_settings != null)
                 {
-                    throw new InvalidOperationException("The WSS+JSON channel is already open.");
+                    throw new InvalidOperationException("The WSS+JSON channel has already been opened.");
                 }
                 SaveSettings(url, settings);
             }
@@ -206,7 +210,7 @@ namespace Opc.Ua.Bindings
                 Uri wsUrl;
                 lock (m_socketLock)
                 {
-                    if (m_url == null || !ReferenceEquals(m_messageContext, messageContext))
+                    if (m_url == null)
                     {
                         throw BadNotConnected();
                     }
@@ -271,7 +275,7 @@ namespace Opc.Ua.Bindings
             {
                 m_logger.WssJsonRequestFailed(ex);
                 throw ServiceResultException.Create(
-                    StatusCodes.BadUnknownResponse,
+                    ex is WebSocketException ? StatusCodes.BadConnectionClosed : StatusCodes.BadUnknownResponse,
                     ex,
                     "Error sending WSS+JSON request: {0}",
                     ex.Message);
@@ -526,8 +530,10 @@ namespace Opc.Ua.Bindings
         private readonly ITelemetryContext m_telemetry;
         private readonly ILogger m_logger;
         private readonly Lock m_socketLock = new();
-        // Do not dispose the gate while requests may still be unwinding.
+        // WaitAsync never allocates a wait handle. Requests can still be releasing the gate after Dispose.
+#pragma warning disable CA2213 // TODO: Dispose the gate if the channel gains a shutdown path that drains all waiters.
         private readonly SemaphoreSlim m_requestGate = new(1, 1);
+#pragma warning restore CA2213
         private ClientWebSocket? m_socket;
         private X509Certificate2? m_tlsClientCertificate;
         private bool m_disposed;
