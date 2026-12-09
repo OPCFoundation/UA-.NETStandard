@@ -1395,11 +1395,13 @@ namespace Opc.Ua
         /// certificate is used (including SecurityPolicy None). If the transport does not
         /// provide a peer address, the lockout is scoped to the server-created session.
         /// Application URIs are not used.
-        /// Invalid application signatures are tracked separately per client application.
-        /// Issued tokens share a separate lockout per origin. Anonymous and unverified X.509
-        /// tokens do not participate. Tracking is bounded per origin and globally. At capacity,
-        /// existing entries are retained and new keys are rejected until space is available.
-        /// A failure that races with saturation blocks new keys globally for five minutes.
+        /// Application-signature and user-token validation failures each have a separate
+        /// per-origin counter. Anonymous activation does not clear these counters.
+        /// Issued tokens share a lockout per origin. Anonymous and unverified X.509 tokens
+        /// do not have account counters. Each table has its own global limit, and the
+        /// account table also has a per-origin limit. At capacity, existing entries are
+        /// retained and new keys are rejected until space is available. A failure that
+        /// races with saturation blocks new keys in that table for five minutes.
         /// With auditing enabled, blocked attempts produce a failed AuditActivateSessionEvent
         /// without invoking user token authenticators. A value of zero or less disables lockout.
         /// </summary>
