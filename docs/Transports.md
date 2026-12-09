@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Transport Profiles
 
 This document is the practical companion to [`Profiles.md`](Profiles.md) and
@@ -239,7 +242,8 @@ maximum, avoiding unnecessary retained capacity for small chunks.
     `WssTransportChannel`, `WssTransportChannelFactory`,
     `OpcWssTransportChannelFactory` — client-side WSS+uacp.
   - `WssJsonTransportChannel`, `WssJsonTransportChannelFactory` —
-    client-side WSS+uajson (per-request `ClientWebSocket`).
+    client-side WSS+uajson (one WebSocket per transport channel, with
+    serialized request/response exchanges).
   - `JsonRequestMapper` — shared JSON encode / decode helper used by
     both server handlers.
 
@@ -372,9 +376,14 @@ A few notes:
 * The WSS client requires the server to select the requested WebSocket
   sub-protocol. If the server returns anything else the connection
   fails with `BadNotConnected`.
-* The WSS-JSON client (`opcua+uajson`) opens a fresh `ClientWebSocket` per request
-  (simplest correct behaviour). A pooled / persistent-WebSocket
-  variant can be added without changing the public shape.
+* The WSS-JSON client (`opcua+uajson`) reuses one WebSocket for session
+  establishment and subsequent requests on the channel. The client waits
+  for each response before sending the next request, so a pending `Publish`
+  can delay other services on that channel. The server's `opcua+uajson` loop
+  also processes one request at a time; full-duplex service multiplexing
+  requires both a client response dispatcher and concurrent server dispatch
+  with serialized response writes. If the socket is lost, the client
+  must open a new transport channel rather than reuse the old one.
 * The HTTPS client (binary or JSON) reuses a single `HttpClient` per
   channel; the encoding is selected from
   `EndpointDescription.TransportProfileUri` at request time.
