@@ -366,6 +366,75 @@ namespace Opc.Ua.Server.Tests.Hosting
         }
 
         /// <summary>
+        /// An owned resource manager that fails to dispose does not keep the owned
+        /// components or the managers alive.
+        /// </summary>
+        [Test]
+        public async Task OwnedComponentsAreDisposedWhenTheResourceManagerDisposalFailsAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
+            var configuration = new ApplicationConfiguration
+            {
+                ApplicationUri = "urn:owned-components-resource-failure",
+                ApplicationName = "Owned components resource failure",
+                ServerConfiguration = new ServerConfiguration(),
+                SecurityConfiguration = new SecurityConfiguration(),
+                TransportQuotas = new TransportQuotas()
+            };
+            var resources = new CountingResourceManager(configuration) { ThrowOnDispose = true };
+            var sessions = new Mock<ISessionManager>();
+            var subscriptions = new Mock<ISubscriptionManager>();
+            var owned = new Mock<IDisposable>();
+            var data = new ServerInternalData(
+                new ServerProperties(), configuration, ServiceMessageContext.Create(telemetry));
+            data.BindRequestManagers(resources, new RequestManager(data), ownsResourceManager: true);
+            data.SetSessionManager(sessions.Object, subscriptions.Object);
+            data.AddOwnedComponent(owned.Object);
+
+            AggregateException? failure = await Assert.ThrowsAsync<AggregateException>(
+                async () => await data.DisposeAsync().ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(failure!.InnerExceptions, Has.Some.Message.EqualTo("resources"));
+            sessions.Verify(manager => manager.Dispose(), Times.Once);
+            subscriptions.Verify(manager => manager.Dispose(), Times.Once);
+            owned.Verify(component => component.Dispose(), Times.Once);
+        }
+
+        /// <summary>
+        /// A registered session manager loses the session count handlers of the
+        /// disposed internals, so a later start does not keep them.
+        /// </summary>
+        [Test]
+        public async Task RegisteredSessionManagerHandlersAreDetachedOnDisposalAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
+            var configuration = new ApplicationConfiguration
+            {
+                ApplicationUri = "urn:registered-session-handlers",
+                ApplicationName = "Registered session handlers",
+                ServerConfiguration = new ServerConfiguration(),
+                SecurityConfiguration = new SecurityConfiguration(),
+                TransportQuotas = new TransportQuotas()
+            };
+            var sessions = new Mock<ISessionManager>();
+            sessions.SetupAdd(manager => manager.SessionCreated += It.IsAny<SessionEventHandler>());
+            sessions.SetupRemove(manager => manager.SessionCreated -= It.IsAny<SessionEventHandler>());
+            sessions.SetupAdd(manager => manager.SessionClosing += It.IsAny<SessionEventHandler>());
+            sessions.SetupRemove(manager => manager.SessionClosing -= It.IsAny<SessionEventHandler>());
+            var data = new ServerInternalData(
+                new ServerProperties(), configuration, ServiceMessageContext.Create(telemetry));
+            data.BindSessionManager(sessions.Object, ownsSessionManager: false);
+
+            await data.DisposeAsync().ConfigureAwait(false);
+
+            sessions.VerifyRemove(
+                manager => manager.SessionCreated -= It.IsAny<SessionEventHandler>(), Times.Once);
+            sessions.VerifyRemove(
+                manager => manager.SessionClosing -= It.IsAny<SessionEventHandler>(), Times.Once);
+            sessions.Verify(manager => manager.Dispose(), Times.Never);
+        }
+
+        /// <summary>
         /// A registered session manager is not owned; one a factory creates is.
         /// </summary>
         [Test]
@@ -457,10 +526,16 @@ namespace Opc.Ua.Server.Tests.Hosting
 
             public int DisposeCount { get; private set; }
 
+            public bool ThrowOnDispose { get; set; }
+
             protected override void Dispose(bool disposing)
             {
                 DisposeCount++;
                 base.Dispose(disposing);
+                if (ThrowOnDispose)
+                {
+                    throw new InvalidOperationException("resources");
+                }
             }
         }
 

@@ -279,9 +279,18 @@ namespace Opc.Ua.Server
                 disposalErrors.Add(exception);
             }
             RoleManager = null!;
-            if (m_ownsResourceManager)
+            // a factory-created resource manager may throw; the cleanup below still runs.
+            try
             {
-                m_resourceManager?.Dispose();
+                if (m_ownsResourceManager)
+                {
+                    m_resourceManager?.Dispose();
+                }
+            }
+            catch (Exception exception)
+            {
+                disposalErrors ??= [];
+                disposalErrors.Add(exception);
             }
             m_resourceManager = null;
             m_requestManager?.Dispose();
@@ -300,6 +309,13 @@ namespace Opc.Ua.Server
             NamespaceMetadata = null;
             // each consumer is disposed on its own, so a failure of one still disposes
             // the others and the owned components below; disposal runs once.
+            // The session count handlers are detached in any case, so a registered
+            // session manager reused by a later start does not keep these internals.
+            if (m_sessionManager != null)
+            {
+                m_sessionManager.SessionCreated -= OnSessionCountChanged;
+                m_sessionManager.SessionClosing -= OnSessionCountChanged;
+            }
             try
             {
                 if (m_ownsSessionManager)

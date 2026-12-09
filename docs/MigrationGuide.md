@@ -392,6 +392,8 @@ drained. It never disposes a registered instance, including a session,
 subscription or role manager; the caller keeps those. This is a change: before,
 the server disposed every session, subscription and role manager on shutdown.
 A registered session or subscription manager is still shut down with the server.
+A registered subscription manager whose `StartupAsync` throws is neither shut
+down nor disposed, so it must stop any work it started before it throws.
 
 Reverse connect is a component, `StandardServer.ReverseConnect`
 (`IReverseConnectService`), and no longer a server subclass. It is created
