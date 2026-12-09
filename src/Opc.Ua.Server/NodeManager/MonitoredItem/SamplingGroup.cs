@@ -706,6 +706,7 @@ namespace Opc.Ua.Server
             int count = items.Count;
             var itemsToRead = new ReadValueId[count];
             var handles = new NodeHandle?[count];
+            var indexRanges = new NumericRange[count];
             var values = new DataValue[count];
             var errors = new ServiceResult[count];
 
@@ -714,9 +715,13 @@ namespace Opc.Ua.Server
             {
                 itemsToRead[ii] = items[ii].GetReadValueId();
                 handles[ii] = items[ii].ManagerHandle;
+                indexRanges[ii] = items[ii].IndexRange;
             }
 
-            var batch = new OperationBatch<ReadValueId, DataValue>(itemsToRead, handles, null, values, errors);
+            var batch = new OperationBatch<ReadValueId, DataValue>(itemsToRead, handles, null, values, errors)
+            {
+                IndexRanges = indexRanges
+            };
             var operations = new ReadOperation[count];
             for (int ii = 0; ii < count; ii++)
             {
@@ -1327,7 +1332,15 @@ namespace Opc.Ua.Server
                 m_values = new DataValue[items.Length];
                 m_errors = new ServiceResult[items.Length];
                 m_handles = new NodeHandle?[items.Length];
-                m_batch = new OperationBatch<ReadValueId, DataValue>(m_readValueIds, m_handles, null, m_values, m_errors);
+                var indexRanges = new NumericRange[items.Length];
+                for (int ii = 0; ii < items.Length; ii++)
+                {
+                    indexRanges[ii] = items[ii].IndexRange;
+                }
+                m_batch = new OperationBatch<ReadValueId, DataValue>(m_readValueIds, m_handles, null, m_values, m_errors)
+                {
+                    IndexRanges = indexRanges
+                };
                 m_operations = new ReadOperation[items.Length];
                 m_enabled = new bool[items.Length];
                 m_verdicts = verdicts ?? new PermissionVerdict[items.Length];

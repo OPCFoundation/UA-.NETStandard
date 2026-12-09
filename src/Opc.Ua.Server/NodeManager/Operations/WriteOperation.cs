@@ -44,6 +44,12 @@ namespace Opc.Ua.Server
         public WriteValue Request => m_batch.Requests[m_index];
 
         /// <summary>
+        /// The parsed <see cref="WriteValue.IndexRange"/> of the request; the empty range
+        /// when the request has none.
+        /// </summary>
+        public NumericRange IndexRange => m_batch.GetIndexRange(m_index, Request.IndexRange);
+
+        /// <summary>
         /// The handle the owning node manager returned from
         /// <see cref="IAsyncNodeManager.GetManagerHandleAsync"/> for the node of the operation;
         /// <c>null</c> when the routing resolved the in-memory node directly (see <see cref="Node"/>).

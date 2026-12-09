@@ -50,9 +50,9 @@ namespace Opc.Ua.WotCon.Bindings.Tests
 
             Assert.That(result.Status, Is.EqualTo(StatusCodes.Good));
             Assert.That(captured, Is.Not.Null);
-            Assert.That(captured!.NodeId, Is.EqualTo(new NodeId("Value", 1)));
-            Assert.That(captured.IndexRange, Is.EqualTo("1"));
-            Assert.That(captured.DataEncoding, Is.EqualTo(new QualifiedName("Custom", sourceEncoding)));
+            Assert.That(captured!.Value.NodeId, Is.EqualTo(new NodeId("Value", 1)));
+            Assert.That(captured!.Value.IndexRange, Is.EqualTo("1"));
+            Assert.That(captured!.Value.DataEncoding, Is.EqualTo(new QualifiedName("Custom", sourceEncoding)));
             Assert.That(source.NamespaceUris.Count, Is.EqualTo(3));
             Assert.That(caller.NamespaceUris.Count, Is.EqualTo(4));
         }
@@ -164,10 +164,10 @@ namespace Opc.Ua.WotCon.Bindings.Tests
 
             Assert.That(result.Status, Is.EqualTo(StatusCodes.Good));
             Assert.That(captured, Is.Not.Null);
-            Assert.That(captured!.NodeId, Is.EqualTo(new NodeId("Value", 1)));
-            Assert.That(captured.AttributeId, Is.EqualTo(Attributes.Value));
-            Assert.That(captured.Value.WrappedValue.TypeInfo.BuiltInType, Is.EqualTo(BuiltInType.UInt16));
-            Assert.That(captured.Value.WrappedValue.TryGetValue(out ushort written), Is.True);
+            Assert.That(captured!.Value.NodeId, Is.EqualTo(new NodeId("Value", 1)));
+            Assert.That(captured!.Value.AttributeId, Is.EqualTo(Attributes.Value));
+            Assert.That(captured!.Value.Value.WrappedValue.TypeInfo.BuiltInType, Is.EqualTo(BuiltInType.UInt16));
+            Assert.That(captured!.Value.Value.WrappedValue.TryGetValue(out ushort written), Is.True);
             Assert.That(written, Is.EqualTo((ushort)513));
             session.Verify(value => value.WriteAsync(
                 It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<WriteValue>>(), It.IsAny<CancellationToken>()),
