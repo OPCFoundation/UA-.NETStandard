@@ -32,10 +32,7 @@ namespace Opc.Ua.Sessions.Tests
         private ArrayOf<EndpointDescription> m_endpoints;
         private ITelemetryContext m_telemetry;
 
-        // Leave margin for internal ActivateSession retries in reset-counter tests.
         private const int LockoutThreshold = 10;
-        private const int PreResetFailedAttempts = 3;
-        private const int PostResetFailedAttempts = 4;
 
         [SetUp]
         public async Task SetUpAsync()
@@ -179,28 +176,29 @@ namespace Opc.Ua.Sessions.Tests
             var endpointConfiguration = EndpointConfiguration.Create(m_clientFixture.Config);
             var configuredEndpoint = new ConfiguredEndpoint(null, endpoint, endpointConfiguration);
 
-            for (int attempt = 0; attempt < PreResetFailedAttempts; attempt++)
+            async Task AssertFailedBatchAsync(int attempts, string sessionPrefix)
             {
-                try
+                for (int attempt = 0; attempt < attempts; attempt++)
                 {
-                    var identity = new UserIdentity("user1", "wrongpassword"u8.ToArray());
-                    using ISession session = await m_clientFixture.SessionFactory.CreateAsync(
-                        m_clientFixture.Config,
-                        configuredEndpoint,
-                        false,
-                        false,
-                        $"ResetTestSession_{attempt}",
-                        60000,
-                        identity,
-                        default).ConfigureAwait(false);
-                }
-                catch (ServiceResultException)
-                {
+                    ServiceResultException rejection = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    {
+                        using ISession session = await m_clientFixture.SessionFactory.CreateAsync(
+                            m_clientFixture.Config,
+                            configuredEndpoint,
+                            false,
+                            false,
+                            $"{sessionPrefix}_{attempt}",
+                            60000,
+                            new UserIdentity("user1", "wrongpassword"u8.ToArray()),
+                            default).ConfigureAwait(false);
+                    });
+                    Assert.That(rejection.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
                 }
             }
 
-            // A successful non-anonymous login resets the lockout counter.
-            // Anonymous logins do not reset the counter to prevent lockout bypass.
+            const int firstBatch = LockoutThreshold / 2;
+            await AssertFailedBatchAsync(firstBatch, "ResetTestSession").ConfigureAwait(false);
+
             {
                 var successIdentity = new UserIdentity("user1", System.Text.Encoding.UTF8.GetBytes("password"));
                 using ISession successSession = await m_clientFixture.SessionFactory.CreateAsync(
@@ -216,25 +214,7 @@ namespace Opc.Ua.Sessions.Tests
                 Assert.That(successSession.Connected, Is.True);
             }
 
-            for (int attempt = 0; attempt < PostResetFailedAttempts; attempt++)
-            {
-                try
-                {
-                    var identity = new UserIdentity("user1", "wrongpassword"u8.ToArray());
-                    using ISession session = await m_clientFixture.SessionFactory.CreateAsync(
-                        m_clientFixture.Config,
-                        configuredEndpoint,
-                        false,
-                        false,
-                        $"PostResetTestSession_{attempt}",
-                        60000,
-                        identity,
-                        default).ConfigureAwait(false);
-                }
-                catch (ServiceResultException)
-                {
-                }
-            }
+            await AssertFailedBatchAsync(LockoutThreshold - firstBatch, "PostResetTestSession").ConfigureAwait(false);
 
             // Login still succeeds after the second batch of failures.
             {

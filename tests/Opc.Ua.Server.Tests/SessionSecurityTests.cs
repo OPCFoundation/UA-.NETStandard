@@ -1576,15 +1576,19 @@ namespace Opc.Ua.Server.Tests
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
         }
 
-        [Test]
-        public async Task VerifiedUserCertificateLockoutDoesNotBlockAnotherCertificateAsync()
+        [TestCase(SecurityPolicies.Basic256Sha256, true)]
+        [TestCase(SecurityPolicies.None, false)]
+        [TestCase("None", false)]
+        public async Task UserCertificateLockoutUsesCertificateOnlyWithProofOfPossessionAsync(
+            string userTokenSecurityPolicyUri,
+            bool verifiesPossession)
         {
-            EndpointDescription endpoint = CreateEndpoint(MessageSecurityMode.SignAndEncrypt);
+            EndpointDescription endpoint = CreateEndpoint(MessageSecurityMode.SignAndEncrypt, includeUserName: true);
             endpoint.UserIdentityTokens = endpoint.UserIdentityTokens.AddItem(new UserTokenPolicy
             {
                 PolicyId = "certificate",
                 TokenType = UserTokenType.Certificate,
-                SecurityPolicyUri = SecurityPolicies.Basic256Sha256
+                SecurityPolicyUri = userTokenSecurityPolicyUri
             });
             using SecuritySessionManager manager = CreateManager(maxFailedAuthenticationAttempts: 1);
             CreatedSession created = await CreateSessionAsync(
@@ -1605,8 +1609,10 @@ namespace Opc.Ua.Server.Tests
 
             async Task ActivateAsync(Certificate userCertificate)
             {
-                SignatureData userSignature = await SecurityPolicies.Default.CreateSignatureDataAsync(
-                    policy, userCertificate, dataToSign, CancellationToken.None).ConfigureAwait(false);
+                SignatureData? userSignature = verifiesPossession
+                    ? await SecurityPolicies.Default.CreateSignatureDataAsync(
+                        policy, userCertificate, dataToSign, CancellationToken.None).ConfigureAwait(false)
+                    : null;
                 var identity = new ExtensionObject(new X509IdentityToken
                 {
                     PolicyId = "certificate",
@@ -1625,7 +1631,21 @@ namespace Opc.Ua.Server.Tests
                 () => ActivateAsync(m_clientCertificate)))!;
             Assert.That(locked.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
 
-            await ActivateAsync(m_otherClientCertificate).ConfigureAwait(false);
+            if (verifiesPossession)
+            {
+                await ActivateAsync(m_otherClientCertificate).ConfigureAwait(false);
+            }
+            else
+            {
+                locked = (await Assert.ThrowsAsync<ServiceResultException>(
+                    () => ActivateAsync(m_otherClientCertificate)))!;
+                Assert.That(locked.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(locked.Message, Does.Contain("Too many failed authentication attempts"));
+
+                await manager.ActivateSessionAsync(
+                    created.Context, created.Result.AuthenticationToken, clientSignature,
+                    CreateUserNameToken("alice"), null, [], default).ConfigureAwait(false);
+            }
             Assert.That(created.Result.Session.Activated, Is.True);
         }
 

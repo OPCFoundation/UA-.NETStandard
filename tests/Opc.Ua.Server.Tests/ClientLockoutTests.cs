@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 using Opc.Ua.Server.Tests.Diagnostics;
 using Opc.Ua.Server.TestFramework;
@@ -860,7 +861,8 @@ namespace Opc.Ua.Server.Tests
 
         private sealed class LockoutTestSessionManager(
             IServerInternal server,
-            ApplicationConfiguration configuration) : SessionManager(server, configuration)
+            ApplicationConfiguration configuration)
+            : SessionManager(server, configuration, new FakeTimeProvider(DateTimeOffset.UtcNow))
         {
             public bool PauseAuthentication { get; set; }
             public TaskCompletionSource<bool> AuthenticationPaused { get; } =

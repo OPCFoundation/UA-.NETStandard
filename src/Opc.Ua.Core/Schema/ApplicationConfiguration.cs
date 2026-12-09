@@ -1397,9 +1397,10 @@ namespace Opc.Ua
         /// Application URIs are not used.
         /// Application-signature and user-token validation failures each have a separate
         /// per-origin counter. Anonymous activation does not clear these counters.
-        /// Issued tokens share a lockout per origin. Anonymous and unverified X.509 tokens
-        /// do not have account counters. Each table has its own global limit, and the
-        /// account table also has a per-origin limit. At capacity, existing entries are
+        /// Issued tokens and X.509 tokens without proof of possession each share a lockout
+        /// per token type and origin. Anonymous tokens have no account counter.
+        /// Each table has its own global limit, and the account table also has a
+        /// per-origin limit. At capacity, existing entries are
         /// retained and new keys are rejected until space is available. A failure that
         /// races with saturation blocks new keys for five minutes, scoped to the origin
         /// for per-origin saturation or to the table for global saturation.

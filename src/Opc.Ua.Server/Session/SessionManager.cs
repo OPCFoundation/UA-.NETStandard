@@ -860,55 +860,46 @@ namespace Opc.Ua.Server
                                 currentEndpoint,
                                 cancellationToken)
                             .ConfigureAwait(false);
-
-                        if (ServiceResult.IsBad(error))
-                        {
-                            throw new ServiceResultException(error!);
-                        }
-
-                        // parse the token manually if the identity is not provided.
-                        if (identity == null)
-                        {
-                            if (newIdentity == null ||
-                                newIdentity.TokenType != UserTokenType.Anonymous)
-                            {
-                                throw new ServiceResultException(
-                                    StatusCodes.BadIdentityTokenRejected);
-                            }
-
-                            tempIdentity = new UserIdentity(newIdentity);
-                            identity = tempIdentity;
-                        }
-
-                        // use the identity as the effectiveIdentity if not provided.
-                        effectiveIdentity ??= identity;
                     }
-                    catch (OperationCanceledException)
+                    catch (ServiceResultException e)
                     {
-                        throw;
-                    }
-                    catch (Exception e)
-                    {
-                        if (e is ServiceResultException sre)
+                        if (lockoutKey is { } failedKey &&
+                            (e.StatusCode == StatusCodes.BadUserAccessDenied ||
+                                e.StatusCode == StatusCodes.BadIdentityTokenRejected ||
+                                e.StatusCode == StatusCodes.BadIdentityTokenInvalid))
                         {
-                            if (lockoutKey is { } failedKey &&
-                                (sre.StatusCode == StatusCodes.BadUserAccessDenied ||
-                                    sre.StatusCode == StatusCodes.BadIdentityTokenRejected ||
-                                    sre.StatusCode == StatusCodes.BadIdentityTokenInvalid))
-                            {
-                                RecordFailedAuthentication(failedKey);
-                            }
-                        }
-                        else
-                        {
-                            throw ServiceResultException.Create(
-                                StatusCodes.BadIdentityTokenInvalid,
-                                e,
-                                "Could not validate user identity token: {0}",
-                                newIdentity!);
+                            RecordFailedAuthentication(failedKey);
                         }
                         throw;
                     }
+                    catch (Exception e) when (e is not OperationCanceledException)
+                    {
+                        throw ServiceResultException.Create(
+                            StatusCodes.BadIdentityTokenInvalid,
+                            e,
+                            "Could not validate user identity token: {0}",
+                            newIdentity!);
+                    }
+
+                    bool rejected = ServiceResult.IsBad(error);
+                    if (rejected ||
+                        (identity == null && newIdentity?.TokenType != UserTokenType.Anonymous))
+                    {
+                        if (lockoutKey is { } failedKey)
+                        {
+                            RecordFailedAuthentication(failedKey);
+                        }
+                        throw rejected
+                            ? new ServiceResultException(error!)
+                            : new ServiceResultException(StatusCodes.BadIdentityTokenRejected);
+                    }
+
+                    if (identity == null)
+                    {
+                        tempIdentity = new UserIdentity(newIdentity!);
+                        identity = tempIdentity;
+                    }
+                    effectiveIdentity ??= identity;
 
                     // Compare the continuity key rather than the diagnostic
                     // ClientUserId so neither a different issuer/subject split nor
@@ -2272,6 +2263,9 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Validates an inbound user token through the identity registry.
         /// </summary>
+        /// <remarks>
+        /// Return a bad result for a token rejection. Do not report provider faults as token rejections.
+        /// </remarks>
         /// <exception cref="ArgumentNullException">
         /// Thrown when <paramref name="session"/>, <paramref name="newIdentity"/>, or
         /// <paramref name="endpointDescription"/> is <c>null</c>.
@@ -3583,7 +3577,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Separates accounts and token types without retaining user-controlled key material.
         /// </summary>
-        private static AuthenticationLockoutKey? GetAuthenticationLockoutKey(
+        private AuthenticationLockoutKey? GetAuthenticationLockoutKey(
             ISession session,
             SecureChannelContext channelContext,
             IUserIdentityTokenHandler identity,
@@ -3595,13 +3589,10 @@ namespace Opc.Ua.Server
                 case UserNameIdentityToken { UserName: { Length: > 0 } userName }:
                     account = Encoding.UTF8.GetBytes(userName);
                     break;
-                case X509IdentityToken token when !token.CertificateData.IsEmpty &&
-                    ServerBase.RequireEncryption(session.EndpointDescription) &&
-                    (string.IsNullOrEmpty(policy?.SecurityPolicyUri)
-                        ? session.EndpointDescription.SecurityPolicyUri
-                        : policy.SecurityPolicyUri) != SecurityPolicies.None:
-                    using (Certificate certificate = Certificate.FromRawData(token.CertificateData))
+                case X509IdentityToken token:
+                    if (!token.CertificateData.IsEmpty && RequiresUserCertificateSignature(session, policy))
                     {
+                        using Certificate certificate = Certificate.FromRawData(token.CertificateData);
                         account = certificate.RawData;
                     }
                     break;
@@ -3615,17 +3606,25 @@ namespace Opc.Ua.Server
             return new AuthenticationLockoutKey(
                 GetClientLockoutKey(session, channelContext),
                 identity.TokenType,
-                account == null ? null : HashLockoutAccount(account));
+                account == null ? null : CoreUtils.ToHexString(SHA256.HashData(account)));
         }
 
-        private static string HashLockoutAccount(ReadOnlySpan<byte> account)
+        private bool RequiresUserCertificateSignature(ISession session, UserTokenPolicy? policy)
         {
-#if NET6_0_OR_GREATER
-            return CoreUtils.ToHexString(SHA256.HashData(account));
-#else
-            using SHA256 sha256 = SHA256.Create();
-            return CoreUtils.ToHexString(sha256.ComputeHash(account.ToArray()));
-#endif
+            EndpointDescription endpoint = session.EndpointDescription;
+            string? securityPolicyUri = string.IsNullOrEmpty(policy?.SecurityPolicyUri)
+                ? endpoint.SecurityPolicyUri
+                : policy.SecurityPolicyUri;
+            if (securityPolicyUri == null || securityPolicyUri == SecurityPolicies.None ||
+                !ServerBase.RequireEncryption(endpoint))
+            {
+                return false;
+            }
+
+            ISecurityPolicyRegistry policies =
+                (m_server as ISecurityPolicyRegistryProvider)?.SecurityPolicyRegistry ?? SecurityPolicies.Default;
+            return policies.GetInfo(securityPolicyUri) is
+                { AsymmetricSignatureAlgorithm: not AsymmetricSignatureAlgorithm.None };
         }
 
         private AuthenticationLockoutTable GetAuthenticationLockoutTable(AuthenticationLockoutKey key)
