@@ -90,8 +90,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
         {
             DirectoryObjectState state = CreateRootDirectory();
 
-            CreateDirectoryMethodStateResult result = await state.CreateDirectory!.OnCallAsync!(
-                m_context, state.CreateDirectory, state.NodeId, "newdir", CancellationToken.None).ConfigureAwait(false);
+            CreateDirectoryMethodStateResult result = await state.CreateDirectory!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.CreateDirectory, state.NodeId, "newdir").ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
             Assert.That(result.DirectoryNodeId, Is.Not.EqualTo(NodeId.Null));
@@ -103,8 +104,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
         {
             DirectoryObjectState state = CreateRootDirectory();
 
-            CreateDirectoryMethodStateResult result = await state.CreateDirectory!.OnCallAsync!(
-                m_context, state.CreateDirectory, state.NodeId, string.Empty, CancellationToken.None).ConfigureAwait(false);
+            CreateDirectoryMethodStateResult result = await state.CreateDirectory!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.CreateDirectory, state.NodeId, string.Empty).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
@@ -114,8 +116,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
         {
             DirectoryObjectState state = CreateRootDirectory();
 
-            CreateDirectoryMethodStateResult result = await state.CreateDirectory!.OnCallAsync!(
-                OrphanContext(), state.CreateDirectory, state.NodeId, "x", CancellationToken.None).ConfigureAwait(false);
+            CreateDirectoryMethodStateResult result = await state.CreateDirectory!.OnCall!(
+                new NodeCallbackContext(OrphanContext()),
+                state.CreateDirectory, state.NodeId, "x").ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
         }
@@ -125,8 +128,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
         {
             DirectoryObjectState state = CreateRootDirectory();
 
-            CreateFileMethodStateResult result = await state.CreateFile!.OnCallAsync!(
-                m_context, state.CreateFile, state.NodeId, "new.txt", false, CancellationToken.None).ConfigureAwait(false);
+            CreateFileMethodStateResult result = await state.CreateFile!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.CreateFile, state.NodeId, "new.txt", false).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
             Assert.That(result.FileNodeId, Is.Not.EqualTo(NodeId.Null));
@@ -139,8 +143,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
         {
             DirectoryObjectState state = CreateRootDirectory();
 
-            CreateFileMethodStateResult result = await state.CreateFile!.OnCallAsync!(
-                m_context, state.CreateFile, state.NodeId, "opened.txt", true, CancellationToken.None).ConfigureAwait(false);
+            CreateFileMethodStateResult result = await state.CreateFile!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.CreateFile, state.NodeId, "opened.txt", true).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
             Assert.That(result.FileHandle, Is.GreaterThan(0u));
@@ -152,13 +157,12 @@ namespace Opc.Ua.Server.Tests.FileSystem
             DirectoryObjectState state = CreateRootDirectory();
             ISystemContext contextWithoutSession = m_manager.SystemContext.Copy();
 
-            CreateFileMethodStateResult result = await state.CreateFile!.OnCallAsync!(
-                contextWithoutSession,
+            CreateFileMethodStateResult result = await state.CreateFile!.OnCall!(
+                new NodeCallbackContext(contextWithoutSession),
                 state.CreateFile,
                 state.NodeId,
                 "opened.txt",
-                true,
-                CancellationToken.None).ConfigureAwait(false);
+                true).ConfigureAwait(false);
 
             Assert.That(
                 result.ServiceResult.StatusCode.Code,
@@ -172,8 +176,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
         {
             DirectoryObjectState state = CreateRootDirectory();
 
-            CreateFileMethodStateResult result = await state.CreateFile!.OnCallAsync!(
-                m_context, state.CreateFile, state.NodeId, "scoped.txt", true, CancellationToken.None)
+            CreateFileMethodStateResult result = await state.CreateFile!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.CreateFile, state.NodeId, "scoped.txt", true)
                 .ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
 
@@ -192,8 +197,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
         {
             DirectoryObjectState state = CreateRootDirectory();
 
-            CreateFileMethodStateResult result = await state.CreateFile!.OnCallAsync!(
-                m_context, state.CreateFile, state.NodeId, string.Empty, false, CancellationToken.None).ConfigureAwait(false);
+            CreateFileMethodStateResult result = await state.CreateFile!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.CreateFile, state.NodeId, string.Empty, false).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
@@ -203,8 +209,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
         {
             DirectoryObjectState state = CreateRootDirectory();
 
-            CreateFileMethodStateResult result = await state.CreateFile!.OnCallAsync!(
-                OrphanContext(), state.CreateFile, state.NodeId, "x.txt", false, CancellationToken.None).ConfigureAwait(false);
+            CreateFileMethodStateResult result = await state.CreateFile!.OnCall!(
+                new NodeCallbackContext(OrphanContext()),
+                state.CreateFile, state.NodeId, "x.txt", false).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
         }
@@ -216,8 +223,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             File.WriteAllText(Path.Combine(m_root, "del.txt"), "x");
             NodeId target = FileSystemNodeId.BuildFile("del.txt", m_manager.NamespaceIndex);
 
-            DeleteFileMethodStateResult result = await state.DeleteFileSystemObject!.OnCallAsync!(
-                m_context, state.DeleteFileSystemObject, state.NodeId, target, CancellationToken.None).ConfigureAwait(false);
+            DeleteFileMethodStateResult result = await state.DeleteFileSystemObject!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.DeleteFileSystemObject, state.NodeId, target).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
             Assert.That(File.Exists(Path.Combine(m_root, "del.txt")), Is.False);
@@ -229,8 +237,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             DirectoryObjectState state = CreateRootDirectory();
             NodeId target = FileSystemNodeId.BuildRoot(m_manager.NamespaceIndex);
 
-            DeleteFileMethodStateResult result = await state.DeleteFileSystemObject!.OnCallAsync!(
-                m_context, state.DeleteFileSystemObject, state.NodeId, target, CancellationToken.None).ConfigureAwait(false);
+            DeleteFileMethodStateResult result = await state.DeleteFileSystemObject!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.DeleteFileSystemObject, state.NodeId, target).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadUserAccessDenied));
         }
@@ -241,8 +250,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             DirectoryObjectState state = CreateRootDirectory();
             var target = new NodeId(42);
 
-            DeleteFileMethodStateResult result = await state.DeleteFileSystemObject!.OnCallAsync!(
-                m_context, state.DeleteFileSystemObject, state.NodeId, target, CancellationToken.None).ConfigureAwait(false);
+            DeleteFileMethodStateResult result = await state.DeleteFileSystemObject!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.DeleteFileSystemObject, state.NodeId, target).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadNotFound));
         }
@@ -253,8 +263,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             DirectoryObjectState state = CreateRootDirectory();
             NodeId target = FileSystemNodeId.BuildFile("missing.txt", m_manager.NamespaceIndex);
 
-            DeleteFileMethodStateResult result = await state.DeleteFileSystemObject!.OnCallAsync!(
-                m_context, state.DeleteFileSystemObject, state.NodeId, target, CancellationToken.None).ConfigureAwait(false);
+            DeleteFileMethodStateResult result = await state.DeleteFileSystemObject!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.DeleteFileSystemObject, state.NodeId, target).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadNotFound));
         }
@@ -265,8 +276,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             DirectoryObjectState state = CreateRootDirectory();
             NodeId target = FileSystemNodeId.BuildFile("del.txt", m_manager.NamespaceIndex);
 
-            DeleteFileMethodStateResult result = await state.DeleteFileSystemObject!.OnCallAsync!(
-                OrphanContext(), state.DeleteFileSystemObject, state.NodeId, target, CancellationToken.None).ConfigureAwait(false);
+            DeleteFileMethodStateResult result = await state.DeleteFileSystemObject!.OnCall!(
+                new NodeCallbackContext(OrphanContext()),
+                state.DeleteFileSystemObject, state.NodeId, target).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
         }
@@ -279,9 +291,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             NodeId source = FileSystemNodeId.BuildFile("src.txt", m_manager.NamespaceIndex);
             NodeId targetDir = FileSystemNodeId.BuildRoot(m_manager.NamespaceIndex);
 
-            MoveOrCopyMethodStateResult result = await state.MoveOrCopy!.OnCallAsync!(
-                m_context, state.MoveOrCopy, state.NodeId, source, targetDir, false, "moved.txt",
-                CancellationToken.None).ConfigureAwait(false);
+            MoveOrCopyMethodStateResult result = await state.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.MoveOrCopy, state.NodeId, source, targetDir, false, "moved.txt").ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
             Assert.That(result.NewNodeId, Is.Not.EqualTo(NodeId.Null));
@@ -297,9 +309,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             NodeId source = FileSystemNodeId.BuildFile("orig.txt", m_manager.NamespaceIndex);
             NodeId targetDir = FileSystemNodeId.BuildRoot(m_manager.NamespaceIndex);
 
-            MoveOrCopyMethodStateResult result = await state.MoveOrCopy!.OnCallAsync!(
-                m_context, state.MoveOrCopy, state.NodeId, source, targetDir, true, "copy.txt",
-                CancellationToken.None).ConfigureAwait(false);
+            MoveOrCopyMethodStateResult result = await state.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.MoveOrCopy, state.NodeId, source, targetDir, true, "copy.txt").ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
             Assert.That(File.Exists(Path.Combine(m_root, "copy.txt")), Is.True);
@@ -317,9 +329,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             NodeId source = FileSystemNodeId.BuildFile("sub/keep.txt", m_manager.NamespaceIndex);
             NodeId targetDir = FileSystemNodeId.BuildRoot(m_manager.NamespaceIndex);
 
-            MoveOrCopyMethodStateResult result = await state.MoveOrCopy!.OnCallAsync!(
-                m_context, state.MoveOrCopy, state.NodeId, source, targetDir, true, string.Empty,
-                CancellationToken.None).ConfigureAwait(false);
+            MoveOrCopyMethodStateResult result = await state.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.MoveOrCopy, state.NodeId, source, targetDir, true, string.Empty).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
             Assert.That(File.Exists(Path.Combine(m_root, "keep.txt")), Is.True);
@@ -332,9 +344,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             NodeId source = FileSystemNodeId.BuildRoot(m_manager.NamespaceIndex);
             NodeId targetDir = FileSystemNodeId.BuildRoot(m_manager.NamespaceIndex);
 
-            MoveOrCopyMethodStateResult result = await state.MoveOrCopy!.OnCallAsync!(
-                m_context, state.MoveOrCopy, state.NodeId, source, targetDir, false, "x",
-                CancellationToken.None).ConfigureAwait(false);
+            MoveOrCopyMethodStateResult result = await state.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.MoveOrCopy, state.NodeId, source, targetDir, false, "x").ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
@@ -347,9 +359,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             NodeId source = FileSystemNodeId.BuildFile("src.txt", m_manager.NamespaceIndex);
             NodeId targetDir = FileSystemNodeId.BuildFile("target.txt", m_manager.NamespaceIndex);
 
-            MoveOrCopyMethodStateResult result = await state.MoveOrCopy!.OnCallAsync!(
-                m_context, state.MoveOrCopy, state.NodeId, source, targetDir, false, "x",
-                CancellationToken.None).ConfigureAwait(false);
+            MoveOrCopyMethodStateResult result = await state.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.MoveOrCopy, state.NodeId, source, targetDir, false, "x").ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
@@ -361,9 +373,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             NodeId source = FileSystemNodeId.BuildFile("src.txt", m_manager.NamespaceIndex);
             NodeId targetDir = FileSystemNodeId.BuildRoot(m_manager.NamespaceIndex);
 
-            MoveOrCopyMethodStateResult result = await state.MoveOrCopy!.OnCallAsync!(
-                OrphanContext(), state.MoveOrCopy, state.NodeId, source, targetDir, false, "x",
-                CancellationToken.None).ConfigureAwait(false);
+            MoveOrCopyMethodStateResult result = await state.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(OrphanContext()),
+                state.MoveOrCopy, state.NodeId, source, targetDir, false, "x").ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
         }
@@ -374,8 +386,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             DirectoryObjectState state = CreateRootDirectory();
             File.WriteAllText(Path.Combine(m_root, "clash"), "x");
 
-            CreateDirectoryMethodStateResult result = await state.CreateDirectory!.OnCallAsync!(
-                m_context, state.CreateDirectory, state.NodeId, "clash", CancellationToken.None).ConfigureAwait(false);
+            CreateDirectoryMethodStateResult result = await state.CreateDirectory!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.CreateDirectory, state.NodeId, "clash").ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code,
                 Is.EqualTo(StatusCodes.BadBrowseNameDuplicated));
@@ -387,8 +400,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             DirectoryObjectState state = CreateRootDirectory();
             Directory.CreateDirectory(Path.Combine(m_root, "clashdir"));
 
-            CreateFileMethodStateResult result = await state.CreateFile!.OnCallAsync!(
-                m_context, state.CreateFile, state.NodeId, "clashdir", false, CancellationToken.None).ConfigureAwait(false);
+            CreateFileMethodStateResult result = await state.CreateFile!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.CreateFile, state.NodeId, "clashdir", false).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code,
                 Is.EqualTo(StatusCodes.BadBrowseNameDuplicated));
@@ -411,8 +425,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
 
             DirectoryObjectState state = CreateRootDirectory();
             NodeId target = FileSystemNodeId.BuildFile("locked.txt", m_manager.NamespaceIndex);
-            DeleteFileMethodStateResult result = await state.DeleteFileSystemObject!.OnCallAsync!(
-                m_context, state.DeleteFileSystemObject, state.NodeId, target, CancellationToken.None).ConfigureAwait(false);
+            DeleteFileMethodStateResult result = await state.DeleteFileSystemObject!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.DeleteFileSystemObject, state.NodeId, target).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code,
                 Is.EqualTo(StatusCodes.BadUserAccessDenied));
@@ -428,9 +443,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             NodeId source = FileSystemNodeId.BuildFile("ghost.txt", m_manager.NamespaceIndex);
             NodeId targetDir = FileSystemNodeId.BuildRoot(m_manager.NamespaceIndex);
 
-            MoveOrCopyMethodStateResult result = await state.MoveOrCopy!.OnCallAsync!(
-                m_context, state.MoveOrCopy, state.NodeId, source, targetDir, false, "x.txt",
-                CancellationToken.None).ConfigureAwait(false);
+            MoveOrCopyMethodStateResult result = await state.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.MoveOrCopy, state.NodeId, source, targetDir, false, "x.txt").ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadNotFound));
         }
@@ -444,9 +459,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             NodeId source = FileSystemNodeId.BuildFile("src.txt", m_manager.NamespaceIndex);
             NodeId targetDir = FileSystemNodeId.BuildRoot(m_manager.NamespaceIndex);
 
-            MoveOrCopyMethodStateResult result = await state.MoveOrCopy!.OnCallAsync!(
-                m_context, state.MoveOrCopy, state.NodeId, source, targetDir, false, "dest.txt",
-                CancellationToken.None).ConfigureAwait(false);
+            MoveOrCopyMethodStateResult result = await state.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(m_context),
+                state.MoveOrCopy, state.NodeId, source, targetDir, false, "dest.txt").ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code,
                 Is.EqualTo(StatusCodes.BadBrowseNameDuplicated));

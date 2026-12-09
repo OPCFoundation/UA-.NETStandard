@@ -38,8 +38,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 })
                 {
                     OpenWithMasksMethodState method = node.OpenWithMasks!;
-                    OpenWithMasksMethodStateResult result = await method.OnCallAsync!(
-                        harness.Context, method, node.NodeId, 0, CancellationToken.None).ConfigureAwait(false);
+                    OpenWithMasksMethodStateResult result = await method.OnCall!(
+                        new NodeCallbackContext(harness.Context), method, node.NodeId, 0).ConfigureAwait(false);
                     Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
                     Assert.That(result.FileHandle, Is.Not.Zero);
                     Assert.That(node.Writable!.Value, Is.True);
@@ -76,9 +76,13 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 : harness.Administration.TicketAuthorities!;
             AddCertificateMethodState method = node.AddCertificate!;
 
-            AddCertificateMethodStateResult result = await method.OnCallAsync!(
-                harness.Context, method, node.NodeId, ByteString.From(certificate.RawData.AsSpan()),
-                true, CancellationToken.None).ConfigureAwait(false);
+            AddCertificateMethodStateResult result = await method.OnCall!(
+                new NodeCallbackContext(harness.Context),
+                method,
+                node.NodeId,
+                ByteString.From(certificate.RawData.AsSpan()),
+
+                true).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
             TrustListIdentifier expected = identityAuthorities
@@ -108,8 +112,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             OpenWithMasksMethodState method = node.OpenWithMasks!;
 
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                await method.OnCallAsync!(
-                    harness.Context, method, node.NodeId, 0, CancellationToken.None).ConfigureAwait(false));
+                await method.OnCall!(
+                    new NodeCallbackContext(harness.Context), method, node.NodeId, 0).ConfigureAwait(false));
 
             Assert.That(error!.StatusCode, Is.EqualTo(expected));
             harness.Resolver.Verify(r => r.OpenCertificateStore(
@@ -145,12 +149,12 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var harness = new Harness();
             using var binding = harness.Bind();
             TrustListState node = harness.Administration.TicketAuthorities!;
-            OpenWithMasksMethodStateMethodAsyncCallHandler original = node.OpenWithMasks!.OnCallAsync!;
+            OpenWithMasksMethodStateMethodCallHandler original = node.OpenWithMasks!.OnCall!;
 
             ServiceResultException? error = Assert.Throws<ServiceResultException>(() => harness.Bind());
 
             Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
-            Assert.That(node.OpenWithMasks.OnCallAsync, Is.SameAs(original));
+            Assert.That(node.OpenWithMasks.OnCall, Is.SameAs(original));
         }
 
         /// <summary>

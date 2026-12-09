@@ -34,21 +34,21 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NodeManagerGeneration generation = master.Generations.GetOrCreate(source);
                 NodeManagerGeneration serverGeneration =
                     master.Generations.GetOrCreate(master.ServerNodeManager!);
-                Assert.That(MasterNodeManager.TryCaptureSourceEmission(
-                    server.Object, source, out MasterNodeManager.SourceEmissionAdmission? admission), Is.True);
-                using MasterNodeManager.SourceEmissionOrigin? origin = admission?.TransferToOrigin();
+                Assert.That(NodeManagerEventSources.TryCaptureSourceEmission(
+                    server.Object, source, out NodeManagerEventSources.SourceEmissionAdmission? admission), Is.True);
+                using NodeManagerEventSources.SourceEmissionOrigin? origin = admission?.TransferToOrigin();
                 ISystemContext context = origin!.CreateContext(server.Object.DefaultSystemContext);
                 generation.Gate.Retire();
 
                 ExecutionContext.Run(ExecutionContext.Capture()!, _ =>
                 {
-                    bool explicitSource = MasterNodeManager.TryCaptureSourceEmission(
+                    bool explicitSource = NodeManagerEventSources.TryCaptureSourceEmission(
                         server.Object, master.ServerNodeManager,
-                        out MasterNodeManager.SourceEmissionAdmission? explicitAdmission,
+                        out NodeManagerEventSources.SourceEmissionAdmission? explicitAdmission,
                         isGlobalServerEventSink: true, context: context);
-                    bool implicitSource = MasterNodeManager.TryCaptureSourceEmission(
+                    bool implicitSource = NodeManagerEventSources.TryCaptureSourceEmission(
                         server.Object, master.ServerNodeManager,
-                        out MasterNodeManager.SourceEmissionAdmission? implicitAdmission,
+                        out NodeManagerEventSources.SourceEmissionAdmission? implicitAdmission,
                         isGlobalServerEventSink: true);
                     try
                     {
@@ -88,10 +88,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [source]);
                 NodeManagerGeneration generation = master.Generations.GetOrCreate(source);
                 generation.ReadinessPending = true;
-                Assert.That(MasterNodeManager.TryCaptureSourceEmission(
-                    server.Object, source, out MasterNodeManager.SourceEmissionAdmission? parent), Is.True);
+                Assert.That(NodeManagerEventSources.TryCaptureSourceEmission(
+                    server.Object, source, out NodeManagerEventSources.SourceEmissionAdmission? parent), Is.True);
                 long eventId = parent!.Value.ReadinessEventId;
-                using MasterNodeManager.SourceEmissionOrigin origin = parent.Value.TransferToOrigin();
+                using NodeManagerEventSources.SourceEmissionOrigin origin = parent.Value.TransferToOrigin();
                 int deliveries = 0;
                 Assert.That(generation.TryDeferEvent(eventId, () =>
                 {
@@ -116,11 +116,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     generation.Gate.Retire();
                 }
 
-                Task<(bool Accepted, MasterNodeManager.SourceEmissionAdmission? Admission)> capture =
+                Task<(bool Accepted, NodeManagerEventSources.SourceEmissionAdmission? Admission)> capture =
                     Task.Factory.StartNew(() =>
                     {
                         bool accepted = origin.TryCaptureForItem(
-                            item.Object, out MasterNodeManager.SourceEmissionAdmission? child);
+                            item.Object, out NodeManagerEventSources.SourceEmissionAdmission? child);
                         return (accepted, child);
                     }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 Task? flush = null;
@@ -140,12 +140,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Assert.That(Volatile.Read(ref deliveries), Is.Zero);
                     }
                     Assert.That(origin.TryCaptureForItem(
-                        item.Object, out MasterNodeManager.SourceEmissionAdmission? rejected), Is.False);
+                        item.Object, out NodeManagerEventSources.SourceEmissionAdmission? rejected), Is.False);
                     Assert.That(rejected.HasValue, Is.False);
                     item.VerifyGet(value => value.NodeManager, Times.Once);
 
                     release.Set();
-                    (bool accepted, MasterNodeManager.SourceEmissionAdmission? child) =
+                    (bool accepted, NodeManagerEventSources.SourceEmissionAdmission? child) =
                         await capture.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                     Assert.That(accepted, Is.True);
                     Assert.That(child.HasValue, Is.True);
@@ -174,7 +174,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     release.Set();
                     try
                     {
-                        (bool Accepted, MasterNodeManager.SourceEmissionAdmission? Admission) result =
+                        (bool Accepted, NodeManagerEventSources.SourceEmissionAdmission? Admission) result =
                             await capture.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                         if (!childDisposed)
                         {
@@ -206,13 +206,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [source]);
                 NodeManagerGeneration generation = master.Generations.GetOrCreate(source);
                 generation.ReadinessPending = true;
-                Assert.That(MasterNodeManager.TryCaptureSourceEmission(
-                    server.Object, source, out MasterNodeManager.SourceEmissionAdmission? parent), Is.True);
-                using MasterNodeManager.SourceEmissionOrigin origin = parent!.Value.TransferToOrigin();
+                Assert.That(NodeManagerEventSources.TryCaptureSourceEmission(
+                    server.Object, source, out NodeManagerEventSources.SourceEmissionAdmission? parent), Is.True);
+                using NodeManagerEventSources.SourceEmissionOrigin origin = parent!.Value.TransferToOrigin();
                 IAsyncNodeManager other = Mock.Of<IAsyncNodeManager>();
 
                 Assert.That(origin.TryCapture(
-                    master, other, null, false, out MasterNodeManager.SourceEmissionAdmission? rejected), Is.False);
+                    master.EventSources, other, null, false, out NodeManagerEventSources.SourceEmissionAdmission? rejected), Is.False);
                 Assert.That(rejected, Is.Null);
                 Assert.That(generation.Gate.ActiveCount, Is.EqualTo(1));
                 origin.Dispose();
@@ -224,7 +224,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(generation.Gate.ActiveCount, Is.Zero);
                     Assert.That(generation.IsDeferringEvents, Is.False);
                 }
-                Assert.That(origin.TryCapture(master, source, null, false, out _), Is.False);
+                Assert.That(origin.TryCapture(master.EventSources, source, null, false, out _), Is.False);
             }
         }
 

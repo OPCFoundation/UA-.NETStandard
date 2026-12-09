@@ -180,8 +180,8 @@ namespace Opc.Ua.Server
                         if (generation is null &&
                             ((staging is { IsStaging: true } or { IsDetached: true } &&
                                 m_nodeManager is AsyncCustomNodeManager raw && ReferenceEquals(raw.Server, staging)) ||
-                                (!master.TryGetSourceGeneration(m_nodeManager, out generation) &&
-                                    !master.TryGetLegacySourceGeneration(m_nodeManager, out generation))))
+                                (!master.EventSources.TryGetSourceGeneration(m_nodeManager, out generation) &&
+                                    !master.EventSources.TryGetLegacySourceGeneration(m_nodeManager, out generation))))
                         {
                             return null;
                         }
@@ -533,10 +533,10 @@ namespace Opc.Ua.Server
             {
                 return;
             }
-            MasterNodeManager.SourceEmissionAdmission? emission = null;
+            NodeManagerEventSources.SourceEmissionAdmission? emission = null;
             try
             {
-                if (!MasterNodeManager.TryCaptureSourceEmission(
+                if (!NodeManagerEventSources.TryCaptureSourceEmission(
                     m_server,
                     NodeManager,
                     out emission,
@@ -635,10 +635,10 @@ namespace Opc.Ua.Server
             {
                 return;
             }
-            MasterNodeManager.SourceEmissionAdmission? emission = null;
+            NodeManagerEventSources.SourceEmissionAdmission? emission = null;
             try
             {
-                if (!MasterNodeManager.TryCaptureItemEmission(m_server, NodeManager, Generation, out emission))
+                if (!NodeManagerEventSources.TryCaptureItemEmission(m_server, NodeManager, Generation, out emission))
                 {
                     return;
                 }
@@ -736,7 +736,7 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Reads an attribute at enqueue time via the async entry point: ReadAttributeAsync honors an
-        /// asynchronous value read handler (OnReadValueAsync) when one is registered and otherwise
+        /// asynchronous value source when one is registered and otherwise
         /// completes synchronously. The value is therefore materialised for this change before it is
         /// enqueued (strict enqueue-time snapshot) without blocking.
         /// </summary>
@@ -925,7 +925,7 @@ namespace Opc.Ua.Server
             int collected = count;
             int events = 0;
             EventSnapshot? different = null;
-            List<MasterNodeManager.SourceEmissionAdmission?>? batchedEmissions = null;
+            List<NodeManagerEventSources.SourceEmissionAdmission?>? batchedEmissions = null;
             try
             {
                 if (count == 0)
@@ -1030,7 +1030,7 @@ namespace Opc.Ua.Server
             {
                 if (batchedEmissions is not null)
                 {
-                    foreach (MasterNodeManager.SourceEmissionAdmission? emission in batchedEmissions)
+                    foreach (NodeManagerEventSources.SourceEmissionAdmission? emission in batchedEmissions)
                     {
                         emission?.Dispose();
                     }
@@ -1193,7 +1193,7 @@ namespace Opc.Ua.Server
             IFilterTarget target,
             int offset,
             IEventMonitoredItem[] monitoredItems,
-            MasterNodeManager.SourceEmissionAdmission? sourceEmission)
+            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission)
         {
             bool isAuditEvent =
                 target is AuditEventState || (target is InstanceStateSnapshot sn && sn.Handle is AuditEventState);
@@ -2245,7 +2245,7 @@ namespace Opc.Ua.Server
             ISampledDataChangeMonitoredItem monitoredItem,
             ServiceResult error,
             ServerSystemContext? context = null,
-            MasterNodeManager.SourceEmissionAdmission? sourceEmission = null)
+            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission = null)
         {
             if (!IsInCurrentGeneration(monitoredItem))
             {
@@ -2444,7 +2444,7 @@ namespace Opc.Ua.Server
             {
                 return;
             }
-            bool admitted = MasterNodeManager.TryCaptureItemEmission(
+            bool admitted = NodeManagerEventSources.TryCaptureItemEmission(
                 m_server, NodeManager, Generation, out var emission);
             using var emissionLease = emission;
             if (!admitted)
@@ -2503,7 +2503,7 @@ namespace Opc.Ua.Server
             ServerSystemContext context,
             in DataValue value,
             ServiceResult? error,
-            MasterNodeManager.SourceEmissionAdmission? sourceEmission = null,
+            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission = null,
             bool ignoreFilters = false)
         {
             if (MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? concreteItem) && context.OperationContext is OperationContext operation)
@@ -2667,7 +2667,7 @@ namespace Opc.Ua.Server
                 currentGeneration.Gate.State != NodeManagerGenerationState.Live ||
                 (currentGeneration.ForwardingFacade is not null &&
                     (m_server.TryGetNodeManager() is not MasterNodeManager master ||
-                        !master.TryGetVisibleForwardingFacade(currentGeneration, out _))))
+                        !master.EventSources.TryGetVisibleForwardingFacade(currentGeneration, out _))))
             {
                 return false;
             }
@@ -3291,7 +3291,7 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Gets the source emission, which a drain fence never holds.
             /// </summary>
-            public MasterNodeManager.SourceEmissionAdmission? SourceEmission => null;
+            public NodeManagerEventSources.SourceEmissionAdmission? SourceEmission => null;
 
             public TaskCompletionSource<bool> Completion { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -100,7 +100,7 @@ namespace Opc.Ua.Server.Tests
 
             using var context = new OperationContext(monitoredItem.Object);
 
-            ServiceResult result = MasterNodeManager.ValidateRolePermissions(
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(
                 context,
                 metadata,
                 PermissionType.ReceiveEvents);

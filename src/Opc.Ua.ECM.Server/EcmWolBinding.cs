@@ -38,8 +38,10 @@ namespace Opc.Ua.ECM.Server
             m_exclusiveAccess = exclusiveAccess;
             m_logger = context.Telemetry.CreateLogger<EcmWolBinding>();
             ConfigureMetadata(powerOff, provider);
-            Required(PowerOff.SwitchOffWOL).OnCallAsync = async (caller, method, objectId, ct) =>
+            Required(PowerOff.SwitchOffWOL).OnCall = async (callContext, method, objectId) =>
             {
+                ISystemContext caller = callContext.SystemContext;
+                CancellationToken ct = callContext.CancellationToken;
                 EcmControlResult result = await m_operations.ExecuteAsync(
                     token => SwitchOffAsync(caller, token), ct).ConfigureAwait(false);
                 return new SwitchOffWOLMethodStateResult
@@ -73,7 +75,7 @@ namespace Opc.Ua.ECM.Server
             Interlocked.Exchange(ref m_disposed, 1);
             try
             {
-                await m_operations.StopAsync(() => Required(PowerOff.SwitchOffWOL).OnCallAsync = null)
+                await m_operations.StopAsync(() => Required(PowerOff.SwitchOffWOL).OnCall = null)
                     .ConfigureAwait(false);
             }
             finally

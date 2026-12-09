@@ -164,11 +164,14 @@ namespace Opc.Ua.Server.StateMachines
                     methodNode?.GetType().Name ?? "(not found)");
             }
 
-            if (method.OnCallMethod2 != null)
+            // A built-in binding (such as the default cause handler of a program state
+            // machine) may be replaced; an application handler may not.
+            if (!method.CanBindDefaultOnCall &&
+                !ProgramStateMachineState.IsDefaultCauseBinding(method.OnCall))
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadInvalidState,
-                    "Method '{0}' already has an OnCallMethod2 handler.",
+                    "Method '{0}' already has an OnCall handler.",
                     method.BrowseName);
             }
 

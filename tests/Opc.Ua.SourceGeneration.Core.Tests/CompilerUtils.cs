@@ -798,6 +798,7 @@ namespace Opc.Ua.SourceGeneration
                 {
                     public const uint Good = 0;
                     public const uint BadUnexpectedError = 0x80010000u;
+                    public static readonly StatusCode BadNotImplemented = new StatusCode(0x80400000u);
                 }
 
                 public static partial class DataTypes

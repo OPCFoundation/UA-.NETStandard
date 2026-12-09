@@ -387,8 +387,9 @@ namespace Opc.Ua.Server.Tests.FileType
             // handlers are called directly.
             public override async ValueTask<(StatusCode Status, uint Handle)> OpenAsync(int session, byte mode)
             {
-                OpenMethodStateResult result = await m_node.Open!.OnCallAsync!(
-                    Context(session), m_node.Open, m_node.NodeId, mode, CancellationToken.None).ConfigureAwait(false);
+                OpenMethodStateResult result = await m_node.Open!.OnCall!(
+                    new NodeCallbackContext(Context(session)),
+                    m_node.Open, m_node.NodeId, mode).ConfigureAwait(false);
                 return (result.ServiceResult.StatusCode, result.FileHandle);
             }
 
@@ -397,24 +398,27 @@ namespace Opc.Ua.Server.Tests.FileType
                 uint handle,
                 int length)
             {
-                ReadMethodStateResult result = await m_node.Read!.OnCallAsync!(
-                    Context(session), m_node.Read, m_node.NodeId, handle, length, CancellationToken.None)
+                ReadMethodStateResult result = await m_node.Read!.OnCall!(
+                    new NodeCallbackContext(Context(session)),
+                    m_node.Read, m_node.NodeId, handle, length)
                     .ConfigureAwait(false);
                 return (result.ServiceResult.StatusCode, result.Data);
             }
 
             public override async ValueTask<StatusCode> WriteAsync(int session, uint handle, ByteString data)
             {
-                WriteMethodStateResult result = await m_node.Write!.OnCallAsync!(
-                    Context(session), m_node.Write, m_node.NodeId, handle, data, CancellationToken.None)
+                WriteMethodStateResult result = await m_node.Write!.OnCall!(
+                    new NodeCallbackContext(Context(session)),
+                    m_node.Write, m_node.NodeId, handle, data)
                     .ConfigureAwait(false);
                 return result.ServiceResult.StatusCode;
             }
 
             public override async ValueTask<StatusCode> CloseAsync(int session, uint handle)
             {
-                CloseMethodStateResult result = await m_node.Close!.OnCallAsync!(
-                    Context(session), m_node.Close, m_node.NodeId, handle, CancellationToken.None)
+                CloseMethodStateResult result = await m_node.Close!.OnCall!(
+                    new NodeCallbackContext(Context(session)),
+                    m_node.Close, m_node.NodeId, handle)
                     .ConfigureAwait(false);
                 return result.ServiceResult.StatusCode;
             }

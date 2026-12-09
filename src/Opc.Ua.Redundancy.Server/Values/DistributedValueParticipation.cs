@@ -100,28 +100,24 @@ namespace Opc.Ua.Redundancy.Server
 
             NodeId nodeId = variable.NodeId;
 
-            variable.OnReadValueAsync = async (context, node, indexRange, dataEncoding, ct) =>
+            ValueReadCallback read = async (context, node, request) =>
             {
-                DataValue value = await ReadThroughAsync(cache, nodeId, maxAge, liveRead, ct).ConfigureAwait(false);
+                DataValue value = await ReadThroughAsync(cache, nodeId, maxAge, liveRead, context.CancellationToken)
+                    .ConfigureAwait(false);
 
                 // a full async read handler owns the index range and data encoding.
                 Variant valueToRead = value.WrappedValue;
                 ServiceResult rangeResult = BaseVariableState.ApplyIndexRangeAndDataEncoding(
-                    context, indexRange, dataEncoding, ref valueToRead);
+                    context.SystemContext, request.IndexRange, request.DataEncoding, ref valueToRead);
                 if (ServiceResult.IsBad(rangeResult))
                 {
-                    return new AttributeReadResult(
-                        rangeResult,
-                        Variant.Null,
-                        StatusCodes.Good,
-                        DateTimeUtc.MinValue);
+                    return ValueReadResult.FromError(rangeResult);
                 }
 
-                return new AttributeReadResult(
-                    ServiceResult.Good,
-                    valueToRead,
-                    value.StatusCode,
-                    value.SourceTimestamp);
+                return new ValueReadResult(valueToRead, value.StatusCode, value.SourceTimestamp)
+                {
+                    IndexRangeApplied = true
+                };
             };
 
             // An index-range write is a read-modify-write of the distributed value.
@@ -131,8 +127,11 @@ namespace Opc.Ua.Redundancy.Server
             var writeLock = new SemaphoreSlim(1, 1);
 #pragma warning restore CA2000
 
-            variable.OnWriteValueAsync = async (context, node, indexRange, value, ct) =>
+            ValueWriteCallback write = async (context, node, request) =>
             {
+                CancellationToken ct = context.CancellationToken;
+                NumericRange indexRange = request.IndexRange;
+                Variant value = request.Value;
                 await writeLock.WaitAsync(ct).ConfigureAwait(false);
                 try
                 {
@@ -161,6 +160,8 @@ namespace Opc.Ua.Redundancy.Server
                     writeLock.Release();
                 }
             };
+
+            variable.ValueSource = new CallbackValueSource(read, write) { SupportsIndexRangeWrites = true };
         }
     }
 }

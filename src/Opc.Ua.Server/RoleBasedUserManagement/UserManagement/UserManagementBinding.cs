@@ -19,7 +19,7 @@ namespace Opc.Ua.Server.UserManagement
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Every typed method state's <c>OnCallAsync</c> delegate is wired through
+    /// Every typed method state's <c>OnCall</c> delegate is wired through
     /// <see cref="RoleAuthorizationGate.CheckAdmin"/> for the admin methods
     /// (<c>AddUser</c>, <c>ModifyUser</c>, <c>RemoveUser</c>) and
     /// <see cref="RoleAuthorizationGate.CheckSelfUserName"/> for
@@ -52,7 +52,7 @@ namespace Opc.Ua.Server.UserManagement
         /// <summary>
         /// Resolves the typed <see cref="UserManagementState"/> in the
         /// <paramref name="nodeManager"/>'s predefined nodes, wires every
-        /// typed <c>OnCallAsync</c> delegate to <paramref name="userManagement"/>,
+        /// typed <c>OnCall</c> delegate to <paramref name="userManagement"/>,
         /// keeps the <c>Users</c> property in sync, and closes sessions on
         /// <see cref="IUserManagement.UserDeactivated"/>. Returns the binding
         /// instance so the caller can asynchronously dispose it on server shutdown, or
@@ -144,26 +144,22 @@ namespace Opc.Ua.Server.UserManagement
 
             if (state.AddUser != null)
             {
-                state.AddUser.OnCall = null;
-                state.AddUser.OnCallAsync = OnAuditedAddUserAsync;
+                state.AddUser.OnCall = OnAuditedAddUserAsync;
                 state.AddUser.OnCallValidationFailedAsync = OnUserManagementCallRejectedAsync;
             }
             if (state.ModifyUser != null)
             {
-                state.ModifyUser.OnCall = null;
-                state.ModifyUser.OnCallAsync = OnAuditedModifyUserAsync;
+                state.ModifyUser.OnCall = OnAuditedModifyUserAsync;
                 state.ModifyUser.OnCallValidationFailedAsync = OnUserManagementCallRejectedAsync;
             }
             if (state.RemoveUser != null)
             {
-                state.RemoveUser.OnCall = null;
-                state.RemoveUser.OnCallAsync = OnAuditedRemoveUserAsync;
+                state.RemoveUser.OnCall = OnAuditedRemoveUserAsync;
                 state.RemoveUser.OnCallValidationFailedAsync = OnUserManagementCallRejectedAsync;
             }
             if (state.ChangePassword != null)
             {
-                state.ChangePassword.OnCall = null;
-                state.ChangePassword.OnCallAsync = OnAuditedChangePasswordAsync;
+                state.ChangePassword.OnCall = OnAuditedChangePasswordAsync;
                 state.ChangePassword.OnCallValidationFailedAsync = OnUserManagementCallRejectedAsync;
             }
 
@@ -194,15 +190,17 @@ namespace Opc.Ua.Server.UserManagement
         // position of every other input argument. The ActionTimeStamp is when the call started.
 
         private async ValueTask<AddUserMethodStateResult> OnAuditedAddUserAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            AddUserMethodState method,
             NodeId objectId,
             string userName,
             string password,
             uint userConfiguration,
-            string description,
-            CancellationToken cancellationToken)
+            string description)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             DateTime started = DateTime.UtcNow;
             AddUserMethodStateResult result;
             try
@@ -230,8 +228,8 @@ namespace Opc.Ua.Server.UserManagement
         }
 
         private async ValueTask<ModifyUserMethodStateResult> OnAuditedModifyUserAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            ModifyUserMethodState method,
             NodeId objectId,
             string userName,
             bool modifyPassword,
@@ -239,9 +237,11 @@ namespace Opc.Ua.Server.UserManagement
             bool modifyUserConfiguration,
             uint userConfiguration,
             bool modifyDescription,
-            string description,
-            CancellationToken cancellationToken)
+            string description)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             DateTime started = DateTime.UtcNow;
             ModifyUserMethodStateResult result;
             try
@@ -271,12 +271,14 @@ namespace Opc.Ua.Server.UserManagement
         }
 
         private async ValueTask<RemoveUserMethodStateResult> OnAuditedRemoveUserAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            RemoveUserMethodState method,
             NodeId objectId,
-            string userName,
-            CancellationToken cancellationToken)
+            string userName)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             DateTime started = DateTime.UtcNow;
             RemoveUserMethodStateResult result;
             try
@@ -302,13 +304,15 @@ namespace Opc.Ua.Server.UserManagement
         }
 
         private async ValueTask<ChangePasswordMethodStateResult> OnAuditedChangePasswordAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            ChangePasswordMethodState method,
             NodeId objectId,
             string oldPassword,
-            string newPassword,
-            CancellationToken cancellationToken)
+            string newPassword)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             DateTime started = DateTime.UtcNow;
             ChangePasswordMethodStateResult result;
             try

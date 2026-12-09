@@ -27,7 +27,7 @@ namespace Opc.Ua.Server.Fluent
     /// The simple convenience overloads do not surface index range, data
     /// encoding, or per-call status code information; use the underlying
     /// <see cref="INodeBuilder"/> overloads (e.g.
-    /// <see cref="INodeBuilder.OnRead(NodeValueEventHandlerAsync)"/>) when
+    /// <see cref="FluentCallbackExtensions.OnRead(INodeBuilder, NodeValueEventHandlerAsync)"/>) when
     /// that level of control is needed.
     /// </para>
     /// </remarks>
@@ -72,7 +72,7 @@ namespace Opc.Ua.Server.Fluent
         /// Wires a synchronous typed setter. Index-range writes are not
         /// supported through this overload (use the
         /// <see cref="NodeValueEventHandler"/> overload on
-        /// <see cref="INodeBuilder.OnWrite(NodeValueEventHandler)"/>).
+        /// <see cref="FluentCallbackExtensions.OnWrite(INodeBuilder, NodeValueEventHandler)"/>).
         /// </summary>
         IVariableBuilder<TValue> OnWrite(Action<TValue> setter);
 

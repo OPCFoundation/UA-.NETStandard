@@ -709,7 +709,7 @@ namespace Opc.Ua.Server
             ServiceResult? error,
             bool ignoreFilters = false,
             bool initialValue = false,
-            MasterNodeManager.SourceEmissionAdmission? sourceEmission = null)
+            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission = null)
         {
             lock (m_lock)
             {
@@ -746,9 +746,9 @@ namespace Opc.Ua.Server
             ServiceResult? error,
             bool ignoreFilters,
             bool initialValue,
-            MasterNodeManager.SourceEmissionAdmission? sourceEmission)
+            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission)
         {
-            MasterNodeManager.SourceEmissionAdmission? previous = m_admittedSourceEmission;
+            NodeManagerEventSources.SourceEmissionAdmission? previous = m_admittedSourceEmission;
             bool previousInitialValue = m_admittedInitialValue;
             m_admittedSourceEmission = sourceEmission;
             m_admittedInitialValue = initialValue;
@@ -774,13 +774,13 @@ namespace Opc.Ua.Server
             return admitted;
         }
 
-        private MasterNodeManager.SourceEmissionAdmission? TakeAdmittedSourceEmission()
+        private NodeManagerEventSources.SourceEmissionAdmission? TakeAdmittedSourceEmission()
         {
             if (!m_lock.IsHeldByCurrentThread)
             {
                 return null;
             }
-            MasterNodeManager.SourceEmissionAdmission? admitted = m_admittedSourceEmission;
+            NodeManagerEventSources.SourceEmissionAdmission? admitted = m_admittedSourceEmission;
             m_admittedSourceEmission = null;
             return admitted;
         }
@@ -808,14 +808,14 @@ namespace Opc.Ua.Server
             ServiceResult? error,
             bool ignoreFilters,
             bool initialValue,
-            MasterNodeManager.SourceEmissionAdmission? sourceEmission = null)
+            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission = null)
         {
             bool capturedSourceEmission = sourceEmission.HasValue;
-            MasterNodeManager.SourceEmissionAdmission? emission = null;
+            NodeManagerEventSources.SourceEmissionAdmission? emission = null;
             bool admitted = capturedSourceEmission;
             if (!admitted)
             {
-                admitted = MasterNodeManager.TryCaptureItemEmission(
+                admitted = NodeManagerEventSources.TryCaptureItemEmission(
                     m_server,
                     NodeManager,
                     Generation,
@@ -870,7 +870,7 @@ namespace Opc.Ua.Server
                     initialValue: initialValue);
                 if (m_isDeleted &&
                     m_server.TryGetNodeManager() is MasterNodeManager master &&
-                    !master.IsSourceEmissionAllowed(NodeManager))
+                    !master.EventSources.IsSourceEmissionAllowed(NodeManager))
                 {
                     QueueNodeIdUnknown();
                 }
@@ -1328,7 +1328,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// This item's source-emission admission, carried through the value queue calls while its lock is held.
         /// </summary>
-        private MasterNodeManager.SourceEmissionAdmission? m_admittedSourceEmission;
+        private NodeManagerEventSources.SourceEmissionAdmission? m_admittedSourceEmission;
 
         /// <summary>
         /// Indicates that the current value queue call carries an initial value.

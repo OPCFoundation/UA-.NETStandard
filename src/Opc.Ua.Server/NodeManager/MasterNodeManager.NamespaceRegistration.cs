@@ -21,33 +21,7 @@ namespace Opc.Ua.Server
             IAsyncNodeManager nodeManager,
             CancellationToken cancellationToken = default)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (string.IsNullOrEmpty(namespaceUri))
-            {
-                throw new ArgumentNullException(nameof(namespaceUri));
-            }
-
-            if (nodeManager == null)
-            {
-                throw new ArgumentNullException(nameof(nodeManager));
-            }
-
-            IAsyncNodeManager? preparingNodeManager = GetPreparingNodeManager(nodeManager);
-            ChangePreparer.StagingServer? staging =
-                ChangePreparer.GetServer(preparingNodeManager ?? nodeManager);
-            if (staging is { IsStaging: true })
-            {
-                staging.NamespaceUris.GetIndexOrAppend(namespaceUri);
-                staging.StageNamespaceRegistration(namespaceUri);
-                return default;
-            }
-
-            ThrowIfNamespaceRegistrationFromGetter();
-            return RegisterNamespaceManagerCoreAsync(
-                namespaceUri,
-                preparingNodeManager ?? nodeManager,
-                preparingNodeManager is null,
-                cancellationToken);
+            return m_namespaces.RegisterNamespaceManagerAsync(namespaceUri, nodeManager, cancellationToken);
         }
 
         /// <summary>
@@ -62,56 +36,7 @@ namespace Opc.Ua.Server
             IAsyncNodeManager nodeManager,
             CancellationToken cancellationToken = default)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (string.IsNullOrEmpty(namespaceUri))
-            {
-                throw new ArgumentNullException(nameof(namespaceUri));
-            }
-
-            if (nodeManager == null)
-            {
-                throw new ArgumentNullException(nameof(nodeManager));
-            }
-
-            return UnregisterNamespaceManagerCoreAsync(
-                namespaceUri,
-                nodeManager,
-                cancellationToken);
-        }
-
-        /// <summary>
-        /// Applies a serving alias registration through the shared namespace reservation merge.
-        /// </summary>
-        private async ValueTask RegisterNamespaceManagerCoreAsync(
-            string namespaceUri,
-            IAsyncNodeManager nodeManager,
-            bool visible,
-            CancellationToken cancellationToken)
-        {
-            await ChangeNamespaceRegistrationAsync(
-                namespaceUri, nodeManager, register: true, visible, cancellationToken).ConfigureAwait(false);
-
-            ServerUrisVersion.Update(Server);
-        }
-
-        /// <summary>
-        /// Unstages private aliases or applies serving alias removal through the shared reservation merge.
-        /// </summary>
-        private async ValueTask<bool> UnregisterNamespaceManagerCoreAsync(
-            string namespaceUri,
-            IAsyncNodeManager candidate,
-            CancellationToken cancellationToken)
-        {
-            ChangePreparer.StagingServer? staging =
-                ChangePreparer.GetServer(GetPreparingNodeManager(candidate) ?? candidate);
-            if (staging is { IsStaging: true })
-            {
-                return staging.UnstageNamespaceRegistration(namespaceUri);
-            }
-
-            ThrowIfNamespaceRegistrationFromGetter();
-            return await ChangeNamespaceRegistrationAsync(
-                namespaceUri, candidate, register: false, visible: true, cancellationToken).ConfigureAwait(false);
+            return m_namespaces.UnregisterNamespaceManagerAsync(namespaceUri, nodeManager, cancellationToken);
         }
     }
 

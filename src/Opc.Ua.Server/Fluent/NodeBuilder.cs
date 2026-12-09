@@ -63,104 +63,50 @@ namespace Opc.Ua.Server.Fluent
         }
 
         /// <inheritdoc/>
-        public INodeBuilder OnRead(NodeValueEventHandler handler)
+        public INodeBuilder OnRead(ValueReadCallback handler)
         {
-            BaseVariableState v = RequireVariable("OnRead");
-            ThrowIfSlotOccupied(v.OnReadValue, "OnRead");
-            v.OnReadValue = handler ?? throw new ArgumentNullException(nameof(handler));
-            return this;
-        }
-
-        /// <inheritdoc/>
-        public INodeBuilder OnRead(NodeValueSimpleEventHandler handler)
-        {
-            BaseVariableState v = RequireVariable("OnSimpleRead");
-            ThrowIfSlotOccupied(v.OnSimpleReadValue, "OnSimpleRead");
-            v.OnSimpleReadValue = handler ?? throw new ArgumentNullException(nameof(handler));
-            return this;
-        }
-
-        /// <inheritdoc/>
-        public INodeBuilder OnWrite(NodeValueEventHandler handler)
-        {
-            BaseVariableState v = RequireVariable("OnWrite");
-            ThrowIfSlotOccupied(v.OnWriteValue, "OnWrite");
-            v.OnWriteValue = handler ?? throw new ArgumentNullException(nameof(handler));
-            return this;
-        }
-
-        /// <inheritdoc/>
-        public INodeBuilder OnWrite(NodeValueSimpleEventHandler handler)
-        {
-            BaseVariableState v = RequireVariable("OnSimpleWrite");
-            ThrowIfSlotOccupied(v.OnSimpleWriteValue, "OnSimpleWrite");
-            v.OnSimpleWriteValue = handler ?? throw new ArgumentNullException(nameof(handler));
-            return this;
-        }
-
-        /// <inheritdoc/>
-        public INodeBuilder OnRead(NodeValueEventHandlerAsync handler)
-        {
-            BaseVariableState v = RequireVariable("OnReadAsync");
-            ThrowIfSlotOccupied(v.OnReadValueAsync, "OnReadAsync");
-            v.OnReadValueAsync = handler ?? throw new ArgumentNullException(nameof(handler));
-            return this;
-        }
-
-        /// <inheritdoc/>
-        public INodeBuilder OnRead(NodeValueSimpleEventHandlerAsync handler)
-        {
-            BaseVariableState v = RequireVariable("OnSimpleReadAsync");
-            ThrowIfSlotOccupied(v.OnSimpleReadValueAsync, "OnSimpleReadAsync");
-            v.OnSimpleReadValueAsync = handler ?? throw new ArgumentNullException(nameof(handler));
-            return this;
-        }
-
-        /// <inheritdoc/>
-        public INodeBuilder OnWrite(NodeValueWriteEventHandlerAsync handler)
-        {
-            BaseVariableState v = RequireVariable("OnWriteAsync");
-            ThrowIfSlotOccupied(v.OnWriteValueAsync, "OnWriteAsync");
-            v.OnWriteValueAsync = handler ?? throw new ArgumentNullException(nameof(handler));
-            return this;
-        }
-
-        /// <inheritdoc/>
-        public INodeBuilder OnWrite(NodeValueSimpleWriteEventHandlerAsync handler)
-        {
-            BaseVariableState v = RequireVariable("OnSimpleWriteAsync");
-            ThrowIfSlotOccupied(v.OnSimpleWriteValueAsync, "OnSimpleWriteAsync");
-            v.OnSimpleWriteValueAsync = handler ?? throw new ArgumentNullException(nameof(handler));
-            return this;
-        }
-
-        /// <summary>
-        /// Registers a synchronous method handler without replacing a complete-result handler.
-        /// </summary>
-        /// <param name="handler">The method invocation handler.</param>
-        /// <exception cref="ArgumentNullException">The handler is null.</exception>
-        public INodeBuilder OnCall(GenericMethodCalledEventHandler2 handler)
-        {
-            MethodState m = RequireMethod("OnCall");
+            if (handler == null)
+            {
+                throw new ArgumentNullException(nameof(handler));
+            }
             m_parent.ThrowIfSealed();
-            m.ThrowIfCompleteHandlerRegistered();
-            ThrowIfSlotOccupied(m.OnCallMethod2, "OnCall");
-            m.OnCallMethod2 = handler ?? throw new ArgumentNullException(nameof(handler));
+            FluentValueSlots.AddCallback(Node, handler, null);
             return this;
         }
 
-        /// <summary>
-        /// Registers an asynchronous method handler without replacing a complete-result handler.
-        /// </summary>
-        /// <param name="handler">The asynchronous method invocation handler.</param>
-        /// <exception cref="ArgumentNullException">The handler is null.</exception>
-        public INodeBuilder OnCall(GenericMethodCalledEventHandler2Async handler)
+        /// <inheritdoc/>
+        public INodeBuilder OnWrite(ValueWriteCallback handler)
         {
-            MethodState m = RequireMethod("OnCallAsync");
+            if (handler == null)
+            {
+                throw new ArgumentNullException(nameof(handler));
+            }
             m_parent.ThrowIfSealed();
-            m.ThrowIfCompleteHandlerRegistered();
-            ThrowIfSlotOccupied(m.OnCallMethod2Async, "OnCallAsync");
-            m.OnCallMethod2Async = handler ?? throw new ArgumentNullException(nameof(handler));
+            FluentValueSlots.AddCallback(Node, null, handler);
+            return this;
+        }
+
+        /// <inheritdoc/>
+        public INodeBuilder WithValueSource(VariableValueSource source)
+        {
+            m_parent.ThrowIfSealed();
+            FluentValueSlots.SetSource(Node, source);
+            return this;
+        }
+
+        /// <inheritdoc/>
+        public INodeBuilder OnCall(MethodCallHandler handler)
+        {
+            m_parent.ThrowIfSealed();
+            FluentValueSlots.SetCall(Node, handler);
+            return this;
+        }
+
+        /// <inheritdoc/>
+        public INodeBuilder UseMiddleware(AttributeMiddleware middleware)
+        {
+            m_parent.ThrowIfSealed();
+            Node.UseMiddleware(middleware);
             return this;
         }
 
@@ -388,36 +334,6 @@ namespace Opc.Ua.Server.Fluent
                 browseName,
                 Node.BrowseName,
                 Node.NodeId);
-        }
-
-        private BaseVariableState RequireVariable(string what)
-        {
-            if (Node is not BaseVariableState v)
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadInvalidArgument,
-                    "Cannot wire {0} on node '{1}': not a BaseVariableState (actual: {2}).",
-                    what,
-                    Node.BrowseName,
-                    Node.GetType().Name);
-            }
-
-            return v;
-        }
-
-        private MethodState RequireMethod(string what)
-        {
-            if (Node is not MethodState m)
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadInvalidArgument,
-                    "Cannot wire {0} on node '{1}': not a MethodState (actual: {2}).",
-                    what,
-                    Node.BrowseName,
-                    Node.GetType().Name);
-            }
-
-            return m;
         }
 
         /// <summary>

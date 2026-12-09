@@ -691,8 +691,11 @@ namespace Opc.Ua.Server.Tests.Redundancy
             if (method == nameof(TrustListState.Open))
             {
                 ServiceResultException ex = await Assert.ThrowsAsync<ServiceResultException>(
-                    async () => await node.Open!.OnCallAsync!(context, node.Open, node.NodeId,
-                        (byte)(OpenFileMode.Write | OpenFileMode.EraseExisting), CancellationToken.None));
+                    async () => await node.Open!.OnCall!(
+                        new NodeCallbackContext(context),
+                        node.Open,
+                        node.NodeId,
+                        (byte)(OpenFileMode.Write | OpenFileMode.EraseExisting)));
                 status = ex.StatusCode;
             }
             else
@@ -701,13 +704,14 @@ namespace Opc.Ua.Server.Tests.Redundancy
                     .SetRSAKeySize(2048).CreateForRSA();
                 status = method switch
                 {
-                    nameof(TrustListState.CloseAndUpdate) => (await node.CloseAndUpdate!.OnCallAsync!(
-                        context, node.CloseAndUpdate, node.NodeId, 1, CancellationToken.None)).ServiceResult.StatusCode,
-                    nameof(TrustListState.AddCertificate) => (await node.AddCertificate!.OnCallAsync!(
-                        context, node.AddCertificate, node.NodeId, certificate.RawData.ToByteString(),
-                        true, CancellationToken.None)).ServiceResult.StatusCode,
-                    _ => (await node.RemoveCertificate!.OnCallAsync!(context, node.RemoveCertificate, node.NodeId,
-                        "fixture-thumbprint", true, CancellationToken.None)).ServiceResult.StatusCode
+                    nameof(TrustListState.CloseAndUpdate) => (await node.CloseAndUpdate!.OnCall!(
+                        new NodeCallbackContext(context), node.CloseAndUpdate, node.NodeId, 1)).ServiceResult.StatusCode,
+                    nameof(TrustListState.AddCertificate) => (await node.AddCertificate!.OnCall!(
+                        new NodeCallbackContext(context), node.AddCertificate, node.NodeId,
+                        certificate.RawData.ToByteString(), true)).ServiceResult.StatusCode,
+                    _ => (await node.RemoveCertificate!.OnCall!(
+                        new NodeCallbackContext(context), node.RemoveCertificate, node.NodeId,
+                        "fixture-thumbprint", true)).ServiceResult.StatusCode
                 };
             }
 
@@ -744,9 +748,11 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 (_, _) => { }, (_, _) => { }, m_telemetry, owner,
                 maxTrustListSize: 0, maxTrustListSizeSafetyCeiling: 1024, storeResolver: resolver.Object);
 
-            OpenWithMasksMethodStateResult result = await node.OpenWithMasks!.OnCallAsync!(
-                context, node.OpenWithMasks, node.NodeId, (uint)TrustListMasks.TrustedCertificates,
-                CancellationToken.None);
+            OpenWithMasksMethodStateResult result = await node.OpenWithMasks!.OnCall!(
+                new NodeCallbackContext(context),
+                node.OpenWithMasks,
+                node.NodeId,
+                (uint)TrustListMasks.TrustedCertificates);
 
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
             Assert.That(result.FileHandle, Is.Not.Zero);

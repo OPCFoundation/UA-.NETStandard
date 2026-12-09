@@ -5,17 +5,31 @@ SPDX-License-Identifier: MIT
 
 # OPC UA device onboarding
 
-See the [GDS developer guide](GDS.md) for directory and certificate management.
+Use the OPC UA GDS onboarding APIs to validate device identities and install a
+Device Configuration Application (DCA) certificate. See the [GDS developer
+guide](GDS.md) for directory and certificate management or the
+[onboarding sample](../samples/Gds/README.md) to run a registrar and device.
 
-## Contents
+## Configure onboarding
 
-- [OPC 10000-21 OnboardingClient](#opc-10000-21-onboardingclient)
-- [External authentication certificate handoff](#external-authentication-certificate-handoff)
-- [FDO onboarding for OPC UA GDS](#fdo-onboarding-for-opc-ua-gds)
-- [Part 21 requirements and implementation boundaries](#part-21-requirements-and-implementation-boundaries)
-- [Replace a provisionable device's node manager](#replace-a-provisionable-devices-node-manager)
+| Task | Section |
+| --- | --- |
+| Register, validate, persist, or sign onboarding tickets | [Onboarding tickets](#register-and-validate-onboarding-tickets) |
+| Set up the registrar runtime, identity providers, scheduler, or auditing | [Device registrar](#configure-a-device-registrar) |
+| Request a certificate from the registrar or recover an interrupted certificate request | [Pull DCA](#onboard-a-device-with-pull-dca) |
+| Enroll a device from the registrar and configure its managed applications | [Registrar push](#onboard-a-device-with-registrar-push) |
+| Host a provisionable device, install credentials, or reset security | [Provisionable device](#host-a-provisionable-device) |
+| Use an externally installed DCA certificate | [External authentication](#external-authentication-certificate-handoff) |
+| Enroll through the opt-in GDS FDO adapter | [FDO onboarding](#fdo-onboarding-for-opc-ua-gds) |
+| Review Part 21 support and host responsibilities | [Part 21 implementation boundaries](#part-21-requirements-and-implementation-boundaries) |
+| Replace a node manager without reinitializing the device runtime or its managed applications | [Node manager replacement](#replace-a-provisionable-devices-node-manager) |
 
 ## OPC 10000-21 OnboardingClient
+
+Start with [registering and validating tickets](#register-and-validate-onboarding-tickets)
+for the `OnboardingClient` API and its ticket format.
+
+### Register and validate onboarding tickets
 
 `Opc.Ua.Gds` ships the generated `Opc.Ua.Onboarding` model,
 including the well-known `DeviceRegistrar` instance and the typed
@@ -58,6 +72,8 @@ DeviceRegistrarState registrar =
 registrar.Administration!.BindToTicketStore(ticketStore, ticketValidator);
 ```
 
+#### Register ticket services
+
 Register ticket services with
 `.AddOnboardingTickets(trustedTicketStorePath, issuerStorePath)` on the
 server or GDS builder, using an injected `ICertificateManager`.
@@ -81,8 +97,10 @@ trusting its root CA is sufficient only for tickets supplied out of band.
 The handlers pass request cancellation to the validator and `ITicketStore`,
 retain validated ticket metadata, and return a status for each input.
 An invalid ticket returns `BadTicketInvalid` without entering the store.
-`BindToTicketStore` requires a validator. Removing a stored ticket does not revoke a device that was
-already accepted.
+`BindToTicketStore` requires a validator. Removing a stored ticket does not
+revoke a device that was already accepted.
+
+#### Persist tickets
 
 Select filesystem persistence before registering the runtime:
 
@@ -134,6 +152,8 @@ The fluent ticket and identity registrations initialize their authority
 providers before node managers load, including when those providers have not
 otherwise been resolved from the container.
 
+#### Create and sign tickets
+
 Create a signed ticket with a private key resolved from the certificate store:
 
 ```csharp
@@ -165,6 +185,15 @@ Retaining timestamp metadata does not verify its RFC 3161 timestamp.
 The writer and default reader share limits of 64 signatures, 16 certificates
 per signing chain, and 1,048,576 characters per encoded ticket. Appending a
 signature that would exceed either envelope limit returns `BadTicketInvalid`.
+
+Pass encoded tickets to `OnboardingClient` as `ArrayOf<string>`.
+See the runnable
+[`samples/Gds` onboarding demo](../samples/Gds/README.md) for a secure
+registrar/client round trip.
+
+## Configure a device registrar
+
+[Pull onboarding](#onboard-a-device-with-pull-dca) | [Push onboarding](#onboard-a-device-with-registrar-push)
 
 The registrar runtime binds `ProvideIdentities`, `UpdateSoftwareStatus`,
 `RegisterDeviceEndpoint`, `GetManagers`, and `RegisterManagedApplication`
@@ -211,6 +240,8 @@ available to direct hosts that already own the running server's namespace
 table. Both paths require one writer per secret-store scope and retain the
 host's responsibility for storage durability.
 
+### Configure auditing and software approval
+
 Select `services.AddHostedDeviceRegistrarAuditing()` before registering the
 runtime to route audit calls through the standard factory's restricted native
 event reporter. The adapter resolves without constructing server nodes; the
@@ -237,6 +268,8 @@ the role and grants it to the authorized software-update sessions. Direct
 construction uses `DeviceRegistrarRuntime.SoftwareUpdateAdminRoleId`.
 Without this selection, software status changes return `BadConfigurationError`;
 RegistrarAdmin does not substitute for SoftwareUpdateAdmin.
+
+### Choose a push scheduler
 
 For an in-memory supervised push queue, register
 `services.AddDeviceRegistrarPushScheduler<MyPushProcessor>(capacity: 32)` before
@@ -301,6 +334,8 @@ commit separately: an association can remain if the later metadata update fails,
 and a newly registered GDS entry can remain if recording its relation fails.
 Retries use the same shared application identifier.
 
+### Select and validate device identities
+
 `OnboardingIdentitySelector` searches validated out-of-band tickets before
 device-supplied tickets. It matches certificate subjectAltName URIs without
 interpreting unrelated URI names, follows nested composite membership to the
@@ -320,6 +355,8 @@ revocation status is permitted and the decision is logged.
 Provision issuer certificates and applicable CRLs in the managed stores.
 Ticket validation does not verify RFC 3161 signing timestamps; an expired
 signing authority is rejected rather than accepted on an unverified timestamp.
+
+### Bind push identity to the channel
 
 For push admission, `OnboardingPushIdentityValidator` reads the device's
 `RequestTickets` through a generation-bound encrypted session and passes only
@@ -371,6 +408,197 @@ The host still owns initial channel trust. This helper does
 not approve an application, install credentials, satisfy a software-update gate,
 or implement the supervised `IDeviceRegistrarPushScheduler`.
 
+### Persist registrar lifecycle state
+
+For a single-host registrar, `FileSystemDeviceRegistrarLifecycle` retains
+identity candidates, active and pending DCA certificate bindings, software approval and
+managed-application relations across restart. Register the same instance for
+the lifecycle contracts:
+
+```csharp
+services.AddFileSystemDeviceRegistrarLifecycle(
+    checkpointPath, server.NamespaceUris, fileSystem);
+```
+
+Select this provider before registering other lifecycle providers; conflicting
+registrations are rejected. Without an explicit `fileSystem`, registration uses
+the container's `IFileSystem`, or the local file system if none is registered.
+
+The provider uses `IFileSystem`, stages a complete checkpoint, and calls its
+indivisible `Replace` operation after writing and flushing the staged content.
+A failed publication leaves the preceding checkpoint authoritative; a corrupt
+checkpoint rejects reads and writes instead of becoming an empty database.
+Namespace URIs preserve application identifiers when namespace indexes change
+after restart. One provider instance must exclusively own the checkpoint path,
+and the host must protect it against unauthorized writes. Multiple writer
+processes and replicated registrars require a transactional lifecycle provider.
+This checkpoint does not implement device-side recovery, reset or certificate
+revocation.
+
+### Report identity acceptance
+
+`DeviceRegistrarAuditReporter` reports accepted identities with the exact
+signed ticket envelopes and software status with its revision. It restricts
+the onboarding event hierarchy, including installed subtypes, to `SecurityAdmin`
+receivers. Reporting awaits `IServerInternal.ReportEventAsync`; the native
+event dispatcher checks `ReceiveEvents` on the event type and source node for
+each monitored session before queuing the complete event. Unauthorized sessions
+receive no event, including when its fields contain signed tickets.
+Disabled auditing or broadened event permissions reject reporting;
+the error is returned to the caller. The lifecycle update may already be
+committed when reporting fails; a retry retains the shared application identifier.
+A custom identity selector using this reporter must retain the signed envelopes
+in `OnboardingIdentitySelection`.
+
+## Onboard a device with pull DCA
+
+[Registrar setup](#configure-a-device-registrar) | [Device setup](#host-a-provisionable-device)
+
+`PullDcaWorkflow` borrows a container-owned `ManagedSession` and uses generated
+registrar and certificate-directory proxies. Its identity and credential
+providers retain private keys, select the returned device identity, and install
+issued credentials through the existing certificate stores; the workflow does
+not close or dispose that session. A required software update invokes the
+configured software manager before certificate issuance.
+
+`RunAsync` copies the offered certificate bytes, tickets and managed-application
+records before borrowing a connection. Changes to the caller's input buffers or
+application records during an operation do not change its identity offer or
+application registrations.
+
+For candidates retained by `IProvisionableDeviceRegistrarStore`, use
+`PullDcaRegistrarSelection.SelectConfigured` with the operator-selected endpoint,
+expected registrar application URI and resolved registrar/directory node identifiers.
+It rejects missing or ambiguous matches before a connection is opened. Selection
+does not validate the remote certificate or grant trust; the managed session must
+still enforce the host's registrar certificate policy. The connected device sample
+can initiate this pull operation when its endpoint and expected registrar
+ApplicationUri are configured.
+
+### Poll for certificate issuance
+
+Certificate polling is bounded by `MaximumFinishAttempts`. When approval remains
+pending, `PullDcaCertificatePendingException` retains the application and request
+identifiers. Persist those identifiers with the original registrar, certificate
+profile and retained private key. `CompleteCertificateRequestAsync` polls that
+same request and installs its result without generating another key or starting
+another request. It does not reconnect the DCA or finish the remaining device
+lifecycle. Polling an already-consumed server request cannot recover a response
+that was never retained locally without the signing-recovery path below.
+
+Timeout, communication-loss and closed-connection/channel errors consume that
+same finish-attempt budget and retry the original request after `FinishRetryDelay`.
+The workflow does not regenerate the CSR, submit another signing request or
+change the selected channel identity. The borrowed managed session owns transport
+recovery. When the budget is exhausted, the final transport error propagates;
+authorization and certificate-validation failures are not retried. Cancellation
+also stops the retry delay. A retry that returns `BadInvalidArgument` still
+requires the explicit request-bound signing-recovery provider below; transport
+retry alone does not establish that a recovered assignment is fresh.
+
+### Retain signing receipts
+
+Register `IPullDcaCertificateReceiptStore` to retain received signing output
+before the workflow downloads trust or invokes the credential installer.
+`CompleteCertificateRequestAsync` then reuses that output without calling
+`FinishRequest` again. The installer remains responsible for validating the
+issued certificate against its retained key and for tolerating repeated
+installation after partial effects. The receipt contains public certificates,
+not the key, TrustList, or proof of installation.
+
+For a single-owner client using an explicitly selected `ISecretStore`, configure
+the receipt adapter on the GDS client builder:
+
+```csharp
+gdsBuilder.AddPullDcaCertificateReceipts(registrarNamespaceUris, "device-receipts")
+    .AddPullDcaWorkflow();
+```
+
+After restoring the original key and channel identity, resume the saved request:
+
+```csharp
+PullDcaWorkflow workflow = provider.GetRequiredService<PullDcaWorkflow>();
+PullDcaCredentials credentials = await workflow.CompleteCertificateRequestAsync(
+    registrar, savedApplicationId, savedRequestId, savedCertificateProfile,
+    cancellationToken: cancellationToken);
+```
+
+The namespace table must match the selected registrar session. The adapter binds
+each receipt to the endpoint, registrar and directory nodes, application,
+request, and certificate profile; namespace URIs preserve those bindings when
+indices change after restart. A profile mismatch, read failure or corrupt
+receipt stops recovery without repeating the network call. The adapter serializes
+one instance only, so one instance must exclusively own its scope across all
+processes. Its 16 MiB binary checkpoint limit supplements the standard codec
+quotas. Storage must publish complete values before returning; restart durability
+depends on the chosen store. A distributed provider must implement the
+interface's exclusive receive-and-publish operation across writers.
+The receipt adapter alone cannot recover an accepted response lost before
+local publication.
+
+### Recover interrupted requests
+
+[Part 12 §7.9.5](https://reference.opcfoundation.org/specs/OPC-10000-12/v1.05.07/7.9.5)
+defines recovery when a repeated `FinishRequest` returns `Bad_InvalidArgument`
+after a network failure. A client that used `StartSigningRequest` can read the
+currently assigned certificate through `GetCertificates`; a client that used
+`StartNewKeyPairRequest` must start a new key-pair request. `PullDcaWorkflow`
+supports both paths. Register an `IPullDcaSigningRecoveryProvider`
+to enable its `GetCertificates` recovery path. Direct construction accepts the
+same optional provider.
+
+Select `PullDcaCertificateRequestMode.NewKeyPairRequest` through
+`PullDcaRequest.DcaCertificateRequestMode` or each managed application's
+`CertificateRequestMode`. The default remains `SigningRequest`.
+Register an `IPullDcaNewKeyPairCredentialProvider` before selecting key-pair
+requests; unsupported requests are rejected before connection admission.
+The workflow requests PFX output over an encrypted SecureChannel and clears
+its private-key buffer after use. The installer validates that the private
+key matches the issued certificate and retains it in the selected certificate
+or secret store. The public signing receipt store does not hold private keys.
+
+For restart recovery, register the host's `IProtectedPullDcaRecoveryStore`
+with `AddPullDcaKeyPairRecovery`. The workflow checkpoints the received PFX
+before downloading trust or installing credentials. It can reuse a retained
+result without repeating `FinishRequest` and removes the checkpoint only after
+the installer verifies installation. See [Recover pull DCA key-pair
+requests](GDS.md#recover-pull-dca-key-pair-requests) for the store contract and operator reset
+procedure.
+
+`MaximumNewKeyPairRestarts` bounds replacement requests after
+`Bad_InvalidArgument`; the default permits one restart. Key-pair recovery never
+uses `GetCertificates` as a replacement for a lost private key. With a saved
+request ID, the workflow calls `FinishRequest` for that ID. If the registrar
+already accepted `FinishRequest` but the Client lost the response before
+retaining the private key, recovery requires a fresh key-pair request. If
+Start may have succeeded but its request ID is unknown, the protected
+checkpoint prevents automatic redispatch until the host reconciles the
+attempt and resets the checkpoint.
+
+For signing recovery, the workflow requests certificates for the original
+application and group, requires exactly one assignment for the original
+certificate type, downloads a complete TrustList, and invokes the provider
+before retaining or installing output. The provider must match the
+retained registrar/request binding, prove
+the original private key, and validate the application URI, certificate validity
+and trust. It must also reject stale assignments: an old certificate with a reused
+public key is not proof that the original request completed. Missing evidence
+must reject recovery. No provider is registered implicitly. The
+`OnboardingClient` sample opts in when `--signingJournal` and
+`--signingKeyStore` are both configured with `--pull true`; it registers its
+device credential provider for recovery and request observation. The journal
+retains the registrar, application, request, group, type, CSR and public key
+certificate, while the separate signing store retains the private key. The
+sample resumes a `Started` request after restart and validates a certificate
+read through `GetCertificates` against that binding and the retained key.
+Without the journal options, `Bad_InvalidArgument` remains visible; the
+separate `--resume*` path does not recover an accepted response whose completion
+reply was lost.
+
+## Onboard a device with registrar push
+
+[Registrar setup](#configure-a-device-registrar) | [Device setup](#host-a-provisionable-device)
+
 `DeviceRegistrarPushProcessor` supplies the registrar's generated-client
 operation sequence. It validates the actual device peer and tickets, records
 the policy-selected application in the shared GDS database, and checks persisted
@@ -393,6 +621,8 @@ initialization. Complete configuration initialization before resolving the push
 provider; resolution creates no session, and target selection still runs for
 each new connection. Both overloads reject automatic certificate acceptance.
 The connected push-registrar sample uses the factory overload.
+
+### Enforce singleton restrictions
 
 When the device reports `IsSingleton`, the processor records a restriction in
 the shared lifecycle before issuance or credential promotion. The restriction
@@ -432,6 +662,8 @@ identifiers through the explicitly selected `ISecretStore`. The provider uses
 the existing GDS authority, approval queue and immutable issuance receipt store;
 it does not create another authority or fabricate a device-authenticated pull
 request. Local certificate requests and deliveries use the GDS audit reporter.
+
+### Retain enrollment evidence
 
 The host must configure the shared lifecycle and issuance receipt store before
 starting the GDS. Exactly one provider instance may own a journal scope across
@@ -491,6 +723,8 @@ certificate. The processor confirms the credential only on a new connection,
 after that connection has read back the intended TrustList. A device that
 reports any other TrustList leaves the credential pending with
 `BadInvalidState`.
+
+### Provision managed applications
 
 After the processor confirms the installed DCA credential of a non-singleton
 device, it provisions managed applications through the same proven session.
@@ -562,6 +796,8 @@ The default channel verifier rejects an enabled reverse-connect target before
 session creation; copying those settings does not make its forward-session
 factory overload use reverse transport. Such a target requires a host-provided
 channel verifier using the existing reverse-connect session-factory overload.
+
+### Verify the selected channel
 
 The host also registers a channel verifier with an initialized client
 `ApplicationConfiguration`. The onboarding verifier supports UA-TCP and HTTPS.
@@ -644,6 +880,8 @@ validation when it runs, including its current policy, auto-accept settings and
 host callback. Application-certificate identity binding does not replace
 transport-certificate trust validation.
 
+### Apply and confirm changes
+
 After the processor applies the TrustList and issued certificate through the
 managed application's standard Part 12 methods, it opens another fresh session
 and verifies the issued OPC UA application certificate in the signed
@@ -706,6 +944,8 @@ to `CancelChanges` instead of activation. When `ApplyChanges` itself fails, the
 processor also calls `CancelChanges` and retires the lease before another
 application can use it.
 
+### Handle uncertain changes
+
 A failed reply does not prove that nothing was staged. Opening the TrustList
 for writing starts a transaction (Part 12 §7.8.2.2), and a device can stage
 `CloseAndUpdate` or `UpdateCertificate` and then lose or fail the reply. Any
@@ -766,6 +1006,8 @@ Even with it, the result shows what the application reports; the separate
 secure-channel check is required to prove the certificate actually presented
 by a managed Server.
 
+### Register push services
+
 `AddDeviceRegistrarPush` selects one processor and a host-owned queue backed by
 the explicitly registered work store; register both before
 `AddDeviceRegistrarRuntime`. Retained work distinguishes pending announcements
@@ -794,6 +1036,8 @@ ownership. Managed applications also require the stored protocol and current
 host permission; a known device's denial cannot fall back to a GDS administrator
 role. Applications outside the onboarding lifecycle retain the existing GDS
 authorization. Method-level admission does not grant a global GDS role.
+
+### Persist issuance receipts
 
 Onboarding `FinishRequest` requires an `ICertificateRequestIssuanceStore`;
 without one, completion returns `BadConfigurationError` before issuing a
@@ -845,6 +1089,8 @@ receipt. Recovery of a response lost after server acceptance remains incomplete.
 The client-side receipt described below can retain a response that reached the
 client before a later trust download or installation failure.
 
+### Activate issued credentials
+
 DCA delivery retains the issued certificate separately from the active one.
 Authorization compares the server's actual authenticated channel peer certificate
 with the pending certificate; a request-supplied identifier or an authenticated
@@ -869,140 +1115,9 @@ require host-configured connection and trust providers. Select
 persistence; `MemoryDeviceRegistrarLifecycle` retains state only within the
 current process.
 
-`PullDcaWorkflow` borrows a container-owned `ManagedSession` and uses generated
-registrar and certificate-directory proxies. Its identity and credential
-providers retain private keys, select the returned device identity, and install
-issued credentials through the existing certificate stores; the workflow does
-not close or dispose that session. A required software update invokes the
-configured software manager before certificate issuance.
+## Host a provisionable device
 
-`RunAsync` copies the offered certificate bytes, tickets and managed-application
-records before borrowing a connection. Changes to the caller's input buffers or
-application records during an operation do not change its identity offer or
-application registrations.
-
-For candidates retained by `IProvisionableDeviceRegistrarStore`, use
-`PullDcaRegistrarSelection.SelectConfigured` with the operator-selected endpoint,
-expected registrar application URI and resolved registrar/directory node identifiers.
-It rejects missing or ambiguous matches before a connection is opened. Selection
-does not validate the remote certificate or grant trust; the managed session must
-still enforce the host's registrar certificate policy. The connected device sample
-can initiate this pull operation when its endpoint and expected registrar
-ApplicationUri are configured.
-
-Certificate polling is bounded by `MaximumFinishAttempts`. When approval remains
-pending, `PullDcaCertificatePendingException` retains the application and request
-identifiers. Persist those identifiers with the original registrar, certificate
-profile and retained private key. `CompleteCertificateRequestAsync` polls that
-same request and installs its result without generating another key or starting
-another request. It does not reconnect the DCA or finish the remaining device
-lifecycle. Polling an already-consumed server request cannot recover a response
-that was never retained locally without the signing-recovery path below.
-
-Timeout, communication-loss and closed-connection/channel errors consume that
-same finish-attempt budget and retry the original request after `FinishRetryDelay`.
-The workflow does not regenerate the CSR, submit another signing request or
-change the selected channel identity. The borrowed managed session owns transport
-recovery. When the budget is exhausted, the final transport error propagates;
-authorization and certificate-validation failures are not retried. Cancellation
-also stops the retry delay. A retry that returns `BadInvalidArgument` still
-requires the explicit request-bound signing-recovery provider below; transport
-retry alone does not establish that a recovered assignment is fresh.
-
-Register `IPullDcaCertificateReceiptStore` to retain received signing output
-before the workflow downloads trust or invokes the credential installer.
-`CompleteCertificateRequestAsync` then reuses that output without calling
-`FinishRequest` again. The installer remains responsible for validating the
-issued certificate against its retained key and for tolerating repeated
-installation after partial effects. The receipt contains public certificates,
-not the key, TrustList, or proof of installation.
-
-For a single-owner client using an explicitly selected `ISecretStore`, configure
-the receipt adapter on the GDS client builder:
-
-```csharp
-gdsBuilder.AddPullDcaCertificateReceipts(registrarNamespaceUris, "device-receipts")
-    .AddPullDcaWorkflow();
-```
-
-After restoring the original key and channel identity, resume the saved request:
-
-```csharp
-PullDcaWorkflow workflow = provider.GetRequiredService<PullDcaWorkflow>();
-PullDcaCredentials credentials = await workflow.CompleteCertificateRequestAsync(
-    registrar, savedApplicationId, savedRequestId, savedCertificateProfile,
-    cancellationToken: cancellationToken);
-```
-
-The namespace table must match the selected registrar session. The adapter binds
-each receipt to the endpoint, registrar and directory nodes, application,
-request, and certificate profile; namespace URIs preserve those bindings when
-indices change after restart. A profile mismatch, read failure or corrupt
-receipt stops recovery without repeating the network call. The adapter serializes
-one instance only, so one instance must exclusively own its scope across all
-processes. Its 16 MiB binary checkpoint limit supplements the standard codec
-quotas. Storage must publish complete values before returning; restart durability
-depends on the chosen store. A distributed provider must implement the
-interface's exclusive receive-and-publish operation across writers.
-The receipt adapter alone cannot recover an accepted response lost before
-local publication.
-
-[Part 12 §7.9.5](https://reference.opcfoundation.org/specs/OPC-10000-12/v1.05.07/7.9.5)
-defines recovery when a repeated `FinishRequest` returns `Bad_InvalidArgument`
-after a network failure. A client that used `StartSigningRequest` can read the
-currently assigned certificate through `GetCertificates`; a client that used
-`StartNewKeyPairRequest` must start a new key-pair request. `PullDcaWorkflow`
-supports both paths. Register an `IPullDcaSigningRecoveryProvider`
-to enable its `GetCertificates` recovery path. Direct construction accepts the
-same optional provider.
-
-Select `PullDcaCertificateRequestMode.NewKeyPairRequest` through
-`PullDcaRequest.DcaCertificateRequestMode` or each managed application's
-`CertificateRequestMode`. The default remains `SigningRequest`.
-Register an `IPullDcaNewKeyPairCredentialProvider` before selecting key-pair
-requests; unsupported requests are rejected before connection admission.
-The workflow requests PFX output over an encrypted SecureChannel and clears
-its private-key buffer after use. The installer validates that the private
-key matches the issued certificate and retains it in the selected certificate
-or secret store. The public signing receipt store does not hold private keys.
-
-For restart recovery, register the host's `IProtectedPullDcaRecoveryStore`
-with `AddPullDcaKeyPairRecovery`. The workflow checkpoints the received PFX
-before downloading trust or installing credentials. It can reuse a retained
-result without repeating `FinishRequest` and removes the checkpoint only after
-the installer verifies installation. See [Recover pull DCA key-pair
-requests](GDS.md#recover-pull-dca-key-pair-requests) for the store contract and operator reset
-procedure.
-
-`MaximumNewKeyPairRestarts` bounds replacement requests after
-`Bad_InvalidArgument`; the default permits one restart. Key-pair recovery never
-uses `GetCertificates` as a replacement for a lost private key. With a saved
-request ID, the workflow calls `FinishRequest` for that ID. If the registrar
-already accepted `FinishRequest` but the Client lost the response before
-retaining the private key, recovery requires a fresh key-pair request. If
-Start may have succeeded but its request ID is unknown, the protected
-checkpoint prevents automatic redispatch until the host reconciles the
-attempt and resets the checkpoint.
-
-For signing recovery, the workflow requests certificates for the original
-application and group, requires exactly one assignment for the original
-certificate type, downloads a complete TrustList, and invokes the provider
-before retaining or installing output. The provider must match the
-retained registrar/request binding, prove
-the original private key, and validate the application URI, certificate validity
-and trust. It must also reject stale assignments: an old certificate with a reused
-public key is not proof that the original request completed. Missing evidence
-must reject recovery. No provider is registered implicitly. The
-`OnboardingClient` sample opts in when `--signingJournal` and
-`--signingKeyStore` are both configured with `--pull true`; it registers its
-device credential provider for recovery and request observation. The journal
-retains the registrar, application, request, group, type, CSR and public key
-certificate, while the separate signing store retains the private key. The
-sample resumes a `Started` request after restart and validates a certificate
-read through `GetCertificates` against that binding and the retained key.
-Without the journal options, `Bad_InvalidArgument` remains visible; the
-separate `--resume*` path does not recover an accepted response whose completion
-reply was lost.
+[Pull onboarding](#onboard-a-device-with-pull-dca) | [Push onboarding](#onboard-a-device-with-registrar-push)
 
 `ProvisionableDeviceRuntime` supplies the device-side ticket and registrar
 configuration methods without creating a Resources hierarchy. `RequestTickets`
@@ -1013,6 +1128,8 @@ device-supplied ticket policy. `SetRegistrarEndpoints` requires `SecurityAdmin`
 on an encrypted authenticated channel and publishes detached candidate
 descriptions through `IProvisionableDeviceRegistrarStore`. Storing a discovery
 candidate does not trust its certificate.
+
+### Persist registrar state
 
 For a single-host device, select `FileSystemProvisionableDeviceRegistrarStore`
 before registering the runtime:
@@ -1035,6 +1152,8 @@ across processes or guarantee survival of an unflushed operating-system cache
 after power loss. It stores no registrar approval, credential installation
 checkpoint or software state, and does not implement device reset.
 
+### Register the runtime and node manager
+
 Register these services with
 `.AddProvisionableDeviceRuntime(isSingleton, ticketIds)` after registering the
 ticket and persistent registrar-store providers. The owning node manager binds
@@ -1056,6 +1175,8 @@ configuration operation. A failed checkpoint write rejects the operation.
 Restart preserves that owner without invoking credential installation, and
 security reset releases the claim. Security checkpoints support versions 1
 through 3; the configuration-owner state requires version 2 or later.
+
+### Install pull credentials
 
 For device-initiated installation, `InstallFromPullAsync` borrows an encrypted
 stack session and checks the transport's actual registrar certificate against
@@ -1084,6 +1205,8 @@ await deviceSecurity.InstallFromPullAsync(
         downloaded.TrustList),
     cancellationToken);
 ```
+
+### Recover pending installation
 
 This API does not start outbound connections or retain unfinished certificate
 requests. The connected `OnboardingDevice` sample can initiate one explicitly
@@ -1130,6 +1253,8 @@ providers. Recreate the application bindings for the new deployment. This
 provider orders operations within one host; it neither authorizes a registrar
 nor persists deferred effects across process termination.
 
+### Store installation state
+
 The installation checkpoint retains complete credentials and the actual
 registrar channel certificate before invoking the installer. If installation
 fails, only
@@ -1164,6 +1289,8 @@ updates endpoint descriptions and transport listeners and propagates activation
 errors. The old application certificate is removed only after activation
 completes. This is a local activation acknowledgement, not evidence that a
 remote client has connected with the new certificate.
+
+### Configure software approval and security
 
 When a deployment requires software updates, register an
 `IProvisionableDeviceSoftwareUpdatePolicy` with
@@ -1234,6 +1361,8 @@ checks. TrustList write-open, chunk writes, `CloseAndUpdate`, certificate
 addition and removal use the same policy; a later denial does not consume an
 existing write handle. Closing a handle without applying it remains available.
 
+### Apply push credentials
+
 Direct hosts set `ServerConfigurationOptions.PushAuthorization` to the state
 owner and pass the options as `PushConfigurationDependencies.Options` when
 constructing their `ServerNodeManager` (or `MainNodeManagerFactory`), which
@@ -1279,6 +1408,8 @@ apply before committing anything. Direct installation still uses
 `IProvisionableDeviceSecurityInstaller`. The original identity and trust
 snapshot remain available for security reset.
 
+### Reset the device
+
 The same security instance is registered as `IServerConfigurationResetProvider`,
 so the existing configuration node manager retains ownership of network
 authorization, audit reporting and deferred shutdown. An application-controlled
@@ -1297,50 +1428,12 @@ establish successful endpoint switching, restart or reset over real
 connections. See the
 [device host procedure](../samples/Gds/README.md#host-the-connected-device).
 
-For a single-host registrar, `FileSystemDeviceRegistrarLifecycle` retains
-identity candidates, active and pending DCA certificate bindings, software approval and
-managed-application relations across restart. Register the same instance for
-the lifecycle contracts:
-
-```csharp
-services.AddFileSystemDeviceRegistrarLifecycle(
-    checkpointPath, server.NamespaceUris, fileSystem);
-```
-
-Select this provider before registering other lifecycle providers; conflicting
-registrations are rejected. Without an explicit `fileSystem`, registration uses
-the container's `IFileSystem`, or the local file system if none is registered.
-
-The provider uses `IFileSystem`, stages a complete checkpoint, and calls its
-indivisible `Replace` operation after writing and flushing the staged content.
-A failed publication leaves the preceding checkpoint authoritative; a corrupt
-checkpoint rejects reads and writes instead of becoming an empty database.
-Namespace URIs preserve application identifiers when namespace indexes change
-after restart. One provider instance must exclusively own the checkpoint path,
-and the host must protect it against unauthorized writes. Multiple writer
-processes and replicated registrars require a transactional lifecycle provider.
-This checkpoint does not implement device-side recovery, reset or certificate
-revocation.
-
-`DeviceRegistrarAuditReporter` reports accepted identities with the exact
-signed ticket envelopes and software status with its revision. It restricts
-the onboarding event hierarchy, including installed subtypes, to `SecurityAdmin`
-receivers. Reporting awaits `IServerInternal.ReportEventAsync`; the native
-event dispatcher checks `ReceiveEvents` on the event type and source node for
-each monitored session before queuing the complete event. Unauthorized sessions
-receive no event, including when its fields contain signed tickets.
-Disabled auditing or broadened event permissions reject reporting;
-the error is returned to the caller. The lifecycle update may already be
-committed when reporting fails; a retry retains the shared application identifier.
-A custom identity selector using this reporter must retain the signed envelopes
-in `OnboardingIdentitySelection`.
-
-Pass encoded tickets to `OnboardingClient` as `ArrayOf<string>`.
-See the runnable
-[`samples/Gds` onboarding demo](../samples/Gds/README.md) for a secure
-registrar/client round trip.
-
 ## External authentication certificate handoff
+
+Use this handoff when a service outside OPC UA authenticates the device and
+installs its DCA certificate.
+
+[FDO onboarding](#fdo-onboarding-for-opc-ua-gds)
 
 The registrar accepts a DCA certificate installed by an external authentication
 service under
@@ -1431,14 +1524,20 @@ issuer, URI and approval checks.
 
 ### FDO onboarding for OPC UA GDS
 
+Configure FDO 1.1 or 2.0 to enroll through the opt-in GDS adapter.
+
+[External authentication handoff](#external-authentication-certificate-handoff)
+
 [Part 21 §7.4.2](https://reference.opcfoundation.org/specs/OPC-10000-21/v1.05.04/7.4.2)
 describes an FDO Owner supplying the DCA credential through `fdo.csr`.
-The opt-in, preview-only `OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo` package
-(it stays on a `-preview` version while `Fdo` itself is a prerelease) connects the
+The opt-in `OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo` package connects the
 FDO Owner and Device enrollment callbacks to OPC UA onboarding on .NET 10 and
-.NET 11. The base GDS packages do not depend on FDO. The `Fdo` library handles
-TO0/TO1/TO2, ownership vouchers, service-info negotiation, protocol
-authentication, protected exchange and credential replacement.
+.NET 11. The adapter stays on the preview channel while it depends on a
+prerelease of `Fdo`, even when the base GDS packages ship a stable release.
+The base GDS packages, including their .NET Framework 4.8 targets, do not depend
+on FDO.
+
+#### Configure the Owner
 
 On the Owner, use `FdoRegistrarEnrollmentPolicy` as both the FDO enrollment
 handler and the GDS external-authentication policy. Configure the approved
@@ -1461,6 +1560,8 @@ For tests and single-process demonstrations, explicitly register
 and atomic replacement, but loses receipts on restart. Do not use it to
 authorize production devices or as a fallback when durable storage fails.
 
+#### Configure the Device
+
 On the Device, construct `FdoDeviceEnrollmentHandler` per session with the
 expected Device GUID and exact CSR. Supply a validation callback that checks
 the issued leaf against enrollment trust and the locally retained key without
@@ -1481,16 +1582,22 @@ For device-only enrollment against running FDO roles, see the
 
 #### Select the FDO protocol
 
-The opt-in adapter uses `Fdo` `0.2.0-preview`. FDO 2.0 (wire version 200)
-remains the default and uses the paired `fdo.csr` exchange described above.
-To use FDO 1.1 (wire version 101), provision a complete 1.1 Device credential
-and voucher and configure each FDO role for version 101. Do not retry under a
-different version when a role rejects a request. Keep 1.1 and 2.0 Rendezvous
+The adapter uses NuGet package `Fdo` version `0.2.1-preview`. In
+`OnboardingClient`, select the protocol with `--fdoVersion 1.1` or
+`--fdoVersion 2.0`.
+
+| FDO protocol | When to select it | ServiceInfo |
+| --- | --- | --- |
+| 1.1 (wire version 101) | The Device already has a complete FDO 1.1 credential and voucher, and all FDO roles are configured for 1.1. | `opcua.dca` |
+| 2.0 (wire version 200) | The Device and its FDO roles use 2.0. This is the default when no version is specified. | `fdo.csr` |
+
+Select the version that matches provisioning. If an FDO role rejects the request,
+do not retry with a different protocol version. Keep 1.1 and 2.0 Rendezvous
 records separate.
 
 For version 101, pair `Fdo11DeviceEnrollment` with `Fdo11OwnerEnrollment`
 over HTTP(S). Both peers must support the `opcua.dca` ServiceInfo module.
-It is a paired extension that uses the certificate handoff described in
+The paired extension uses the certificate handoff described in
 [OPC 10000-21 §7.4.2](https://reference.opcfoundation.org/specs/OPC-10000-21/7.4.2),
 not the `fdo.csr` module named by that clause. It supports initial
 certificate-backed enrollment with credential reuse and accepts a DER CSR
@@ -1501,12 +1608,24 @@ key and enrollment CA before confirming it. The Owner commits the exact
 receipt after authenticating `Done`, before returning `Done2` to the HTTP
 host. The Device installs the leaf only after authenticating `Done2`.
 
-The standalone sample client still uses version 200. Its GUID, manufacturer
-key hash and voucher secret inputs are not a complete version-101 Device
-credential. The 1.1 adapter takes the credential returned by Device
-Initialize or supported host-authorized credential recovery; it does not
-import initial credentials from those CLI fields. The 1.1 mode does not
-support credential replacement, EPID, or peers without `opcua.dca`.
+For an already provisioned Device, use `Fdo11InstalledDeviceEnrollment` with a
+host implementation of `IFdo11InitialProvisioningProvider`. The provider opens
+the authorized, still-installed initial record by ID and reopens its ECDSA
+attestation and opaque HMAC handles. Keep the lease on the record and key
+binding until enrollment finishes. Supply the original CBOR voucher-header tag and
+leaf-first certificate array, plus the independently provisioned wire-order
+Device GUID and encoded Manufacturer key digest. A GUID, key digest and secret
+alone cannot reconstruct a version-101 credential. See the [Fdo import
+contract](https://github.com/marcschier/fdo/blob/v0.2.1-preview/docs/Fdo11InitialCredentialImport.md).
+
+Before TO1, the Device imports its installed FDO credential unchanged, without
+rerunning Device Initialize. Connect only to a Rendezvous endpoint that both
+the host and an installed directive applicable to the Device allow. The host
+separately admits an Owner address matching a TO1 candidate. During TO2, the
+Device authenticates the redirect signature against the voucher-proven Owner
+before sending its proof or CSR. Keep the original HTTPS name for TLS and pin
+the connection to the admitted IP. This path does not use direct bypass and
+does not support credential replacement, EPID, or peers without `opcua.dca`.
 
 #### Configure a single-host deployment
 
@@ -1528,10 +1647,11 @@ writers, fence expired owners, and return success only after durable publication
 To qualify the deployment, run the Owner and Rendezvous separately from the
 Device, with HTTPS and provisioned credentials. Verify that the exact leaf
 persisted with the retained key opens a fresh encrypted OPC UA connection
-and that `GetManagers` succeeds. Repeat with a withheld `DoneAck20` and a
-restart between credential persistence and activation. Verify that neither
-case causes a new issuance automatically. The local demo does not qualify
-this deployment or establish independent FDO interoperability.
+and that `GetManagers` succeeds. In one run, withhold `Done2` (1.1) or
+`DoneAck20` (2.0). In another, restart between credential persistence and
+activation. Verify that neither case causes automatic
+reissuance. The local demo does not qualify this deployment or establish
+independent FDO interoperability.
 
 For provisioned credentials, resolve the attestation and DCA keys through the
 host's certificate management. Assign a protected, versioned voucher secret
@@ -1670,9 +1790,8 @@ These are coverage targets, not declarations of conformance. The catalog's
 including-profile queries currently return no entries for these six records,
 so they do not supply a released parent profile whose mandatory dependencies
 can be expanded. This does not waive any requirements in Part 21 or the Part 12
-certificate-management services it uses. Pending test execution is a validation
-status, not proof of a missing behavior; the source gaps identified above remain
-the reason for the Partial rating. The external certificate handoff does not
+certificate-management services it uses. The Full rating describes SDK support
+for the pull and push workflows. It does not certify a particular build or
 establish FDO protocol interoperability.
 
 ## Replace a provisionable device's node manager
@@ -1680,8 +1799,8 @@ establish FDO protocol interoperability.
 A host can replace the address-space manager for a running
 `ProvisionableDevice` without replacing its runtime or its managed
 applications. Use `ProvisionableDeviceNodeManagerFactory.QueueReplacement` from
-host control-plane code with the exact current `NodeManagerSlotSnapshot`, captured with
-`NodeManagerSlot.TryGetCurrent`.
+host control-plane code with the exact current `NodeManagerSlotSnapshot`,
+captured with `NodeManagerSlot.TryGetCurrent`.
 This applies to a single replacement on the standard server. Generic
 `PrepareAsync` and `ApplyAsync` are not the handoff entry points.
 

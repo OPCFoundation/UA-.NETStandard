@@ -175,6 +175,67 @@ Node manager handles are typed as `NodeHandle` instead of `object`.
 Managers that only override per-node hooks usually need no change. See
 [Node managers in 2.1](migrate/2.1/node-managers.md).
 
+### Custom handle lookup on the master node manager
+
+Service dispatch no longer detects a derived `MasterNodeManager` that
+overrides `GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`.
+A custom lookup, for example one that routes nodes to a proxy node manager
+that no namespace registers, is now an explicit opt-in:
+
+- Implement `INodeManagerHandleLookup` and install it with
+  `MasterNodeManager.SetHandleLookup(lookup)` before the server starts. The
+  lookup does not have to derive from `MasterNodeManager`; a derived master can
+  implement the interface and call `SetHandleLookup(this)` in its constructor.
+- For the nodes the lookup does not handle, call
+  `MasterNodeManager.ResolveManagerHandleAsync(context, nodeId, ct)`. It
+  resolves through the routing table, with the routing image and readiness
+  of the operation context, and never calls the installed lookup.
+- `GetManagerHandleAsync(OperationContext?, …)` is `[Obsolete]`. It now only
+  resolves through the routing table, like `ResolveManagerHandleAsync`, and
+  overriding it no longer changes service dispatch or the context-free
+  `IMasterNodeManager.GetManagerHandleAsync(NodeId, …)`. An override that is
+  not also installed through `SetHandleLookup` is ignored, and the compiler
+  reports `CS0672` on it.
+
+```csharp
+// 2.0
+public override ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+    OperationContext? context, NodeId nodeId, CancellationToken ct = default)
+{
+    return IsProxied(nodeId)
+        ? new((m_proxyHandle, m_proxy))
+        : base.GetManagerHandleAsync(context, nodeId, ct);
+}
+
+// 2.1
+public sealed class ProxyMaster : MasterNodeManager, INodeManagerHandleLookup
+{
+    public ProxyMaster(IServerInternal server, ApplicationConfiguration configuration)
+        : base(server, configuration)
+    {
+        SetHandleLookup(this);
+    }
+
+    ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> INodeManagerHandleLookup.GetManagerHandleAsync(
+        OperationContext? context, NodeId nodeId, CancellationToken ct)
+    {
+        return IsProxied(nodeId)
+            ? new((m_proxyHandle, m_proxy))
+            : ResolveManagerHandleAsync(context, nodeId, ct);
+    }
+}
+```
+
+The internal structure of `MasterNodeManager` changed as well: service
+dispatch, event-source emission, namespace registration and destroyed
+reference cleanup are separate internal collaborators, and the master
+delegates to them. The public and protected members of `MasterNodeManager`
+are unchanged apart from the lookup above; its protected static validation
+helpers (`ValidateRolePermissions`, `ValidateAccessRestrictions`,
+`ValidateMonitoringAttributes`, `ValidateMonitoringFilter`,
+`ValidateMonitoredItemModifyRequest`, `DetermineHistoryAccessPermission`,
+`GetHistoryPermissionType`) keep their signatures and behavior.
+
 ### Kept for now
 
 These members stay `[Obsolete]` in 2.1 because the runtime or a protocol

@@ -120,7 +120,7 @@ namespace Opc.Ua.Machinery.Tests
             Assert.That(control.Update, Is.Not.Null);
             Assert.That(control.RevokeStart, Is.Not.Null);
             Assert.That(
-                control.Store!.OnCallAsync,
+                ((MethodState)control.Store!).OnCall,
                 Is.Not.Null,
                 "The verbs must be bound to the ISA-95 provider.");
 
@@ -899,7 +899,7 @@ namespace Opc.Ua.Machinery.Tests
             Assert.That(management.AcknowledgeResults, Is.Not.Null);
             Assert.That(management.ResultTransfer, Is.Not.Null);
             Assert.That(
-                management.ResultTransfer!.GenerateFileForRead!.OnCallMethod2Async,
+                ((MethodState)management.ResultTransfer!.GenerateFileForRead!).OnCall,
                 Is.Not.Null,
                 "The download path must be wired.");
             Assert.That(machine.Results, Is.Not.Null);
@@ -1107,7 +1107,7 @@ namespace Opc.Ua.Machinery.Tests
             var file = (FileState)m_fixture.Manager.FindPredefinedNode(fileNodeId)!;
             Assert.That(file.Size!.Value, Is.EqualTo((ulong)payload.Length));
 
-            byte[] read = ReadWholeFile(file, fileHandle, payload.Length);
+            byte[] read = await ReadWholeFileAsync(file, fileHandle, payload.Length);
             Assert.That(read, Is.EqualTo(payload));
         }
 
@@ -1277,11 +1277,11 @@ namespace Opc.Ua.Machinery.Tests
         /// <c>GenerateFileForRead</c> returned. No <c>Open</c> call: OPC
         /// 10000-5 hands that handle back already open.
         /// </summary>
-        private byte[] ReadWholeFile(FileState file, uint fileHandle, int length)
+        private async Task<byte[]> ReadWholeFileAsync(FileState file, uint fileHandle, int length)
         {
             var readOutputs = new List<Variant>();
             var readErrors = new List<ServiceResult>();
-            ServiceResult readStatus = file.Read!.Call(
+            ServiceResult readStatus = await file.Read!.CallAsync(
                 m_fixture!.SessionContext,
                 file.NodeId,
                 new Variant[] { Variant.From(fileHandle), Variant.From(length) }.ToArrayOf(),

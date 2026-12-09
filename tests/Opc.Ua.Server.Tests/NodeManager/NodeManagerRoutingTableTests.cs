@@ -96,8 +96,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             bool failRetirement = true;
             bool registered = false;
             NodeManagerRoutingTable.PreparedRoutes? routes = null;
-            MasterNodeManager.SourceEmissionAdmission? beforeEmission = null;
-            MasterNodeManager.SourceEmissionAdmission? afterEmission = null;
+            NodeManagerEventSources.SourceEmissionAdmission? beforeEmission = null;
+            NodeManagerEventSources.SourceEmissionAdmission? afterEmission = null;
             AddressSpaceEpoch? beforeFailure = null;
             AddressSpaceEpoch? afterFailure = null;
             int beforeSlot = -1;
@@ -126,7 +126,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Is.True);
                 beforeFailure = serving.Epoch;
                 Assert.That(
-                    MasterNodeManager.TryCaptureSourceEmission(
+                    NodeManagerEventSources.TryCaptureSourceEmission(
                         server.Object, resource.Object, out beforeEmission, raw.Reference),
                     Is.True);
 
@@ -166,7 +166,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     table.Revision.TryPin(out afterSlot),
                     Is.True);
                 afterFailure = table.Revision.Epoch;
-                bool admittedAfterFailure = MasterNodeManager.TryCaptureSourceEmission(
+                bool admittedAfterFailure = NodeManagerEventSources.TryCaptureSourceEmission(
                     server.Object, resource.Object, out afterEmission, raw.Reference);
                 Assert.Multiple(() =>
                 {

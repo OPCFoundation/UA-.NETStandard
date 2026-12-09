@@ -1622,11 +1622,11 @@ namespace Opc.Ua.Server
                 {
                     throw new ServiceResultException(StatusCodes.BadNodeIdUnknown);
                 }
-                ServiceResult permission = MasterNodeManager.ValidateRolePermissions(
+                ServiceResult permission = NodeManagerRequestValidation.ValidateRolePermissions(
                     m_server, context, metadata, PermissionType.ReceiveEvents);
                 if (ServiceResult.IsGood(permission))
                 {
-                    permission = MasterNodeManager.ValidateAccessRestrictions(
+                    permission = NodeManagerRequestValidation.ValidateAccessRestrictions(
                         context, metadata, PermissionType.ReceiveEvents);
                 }
                 if (ServiceResult.IsBad(permission))

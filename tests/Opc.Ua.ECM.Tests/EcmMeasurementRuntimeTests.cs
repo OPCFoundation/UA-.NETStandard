@@ -380,9 +380,8 @@ namespace Opc.Ua.ECM.Tests
                 Assert.That(notificationToken.IsCancellationRequested, Is.False);
                 if (Interlocked.Increment(ref notifications) == 1)
                 {
-                    reentrantWrite = applicationTag.OnSimpleWriteValueAsync!(
+                    reentrantWrite = applicationTag.WriteThroughSourceAsync(
                         manager.SystemContext,
-                        applicationTag,
                         Variant.From("meter/reentrant"),
                         CancellationToken.None).AsTask();
                     entered.TrySetResult(true);
@@ -1712,18 +1711,16 @@ namespace Opc.Ua.ECM.Tests
             string? observedBeforePersist = null;
             provider.BeforePersist = _ => observedBeforePersist = applicationTag.Value;
 
-            AttributeWriteResult rejectedType = await applicationTag.OnSimpleWriteValueAsync!(
+            AttributeWriteResult rejectedType = await applicationTag.WriteThroughSourceAsync(
                 manager.SystemContext,
-                applicationTag,
                 Variant.From(123),
                 CancellationToken.None);
             Assert.That(rejectedType.Result.StatusCode, Is.EqualTo(StatusCodes.BadTypeMismatch));
             Assert.That(provider.WriteCount, Is.Zero);
             Assert.That(applicationTag.Value, Is.EqualTo("meter/original"));
 
-            AttributeWriteResult write = await applicationTag.OnSimpleWriteValueAsync!(
+            AttributeWriteResult write = await applicationTag.WriteThroughSourceAsync(
                 manager.SystemContext,
-                applicationTag,
                 Variant.From("meter/renamed"),
                 CancellationToken.None);
 
@@ -1734,9 +1731,8 @@ namespace Opc.Ua.ECM.Tests
             Assert.That(applicationTag.Value, Is.EqualTo("meter/renamed"));
 
             provider.WriteFailure = new InvalidOperationException("Persistence failed.");
-            AttributeWriteResult failedWrite = await applicationTag.OnSimpleWriteValueAsync!(
+            AttributeWriteResult failedWrite = await applicationTag.WriteThroughSourceAsync(
                 manager.SystemContext,
-                applicationTag,
                 Variant.From("meter/not-persisted"),
                 CancellationToken.None);
 
@@ -1794,9 +1790,8 @@ namespace Opc.Ua.ECM.Tests
 
             (bool returnedBeforeRelease, Task<AttributeWriteResult> writeTask) =
                 await CompleteAfterGatedNotificationAsync(
-                    () => applicationTag.OnSimpleWriteValueAsync!(
+                    () => applicationTag.WriteThroughSourceAsync(
                         manager.SystemContext,
-                        applicationTag,
                         Variant.From("meter/renamed"),
                         cancellation.Token).AsTask(),
                     entered,
@@ -1853,9 +1848,8 @@ namespace Opc.Ua.ECM.Tests
 
             (bool returnedBeforeRelease, Task<AttributeWriteResult> writeTask) =
                 await CompleteAfterGatedNotificationAsync(
-                    () => applicationTag.OnSimpleWriteValueAsync!(
+                    () => applicationTag.WriteThroughSourceAsync(
                         manager.SystemContext,
-                        applicationTag,
                         Variant.From("meter/committed"),
                         CancellationToken.None).AsTask(),
                     entered,
@@ -1894,16 +1888,15 @@ namespace Opc.Ua.ECM.Tests
                 parent,
                 authorize: static (_, _) => new ValueTask<bool>(false));
 
-            AttributeWriteResult write = await binding.MeasurementPoint.ApplicationTag!.OnSimpleWriteValueAsync!(
+            AttributeWriteResult write = await binding.MeasurementPoint.ApplicationTag!.WriteThroughSourceAsync(
                 manager.SystemContext,
-                binding.MeasurementPoint.ApplicationTag,
                 Variant.From("meter/denied"),
                 CancellationToken.None);
 
             Assert.That(write.Result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             Assert.That(provider.WriteCount, Is.Zero);
             Assert.That(provider.PersistedApplicationTag, Is.EqualTo("meter/authorized"));
-            Assert.That(binding.MeasurementPoint.ApplicationTag.Value, Is.EqualTo("meter/authorized"));
+            Assert.That(binding.MeasurementPoint.ApplicationTag!.Value, Is.EqualTo("meter/authorized"));
         }
 
         /// <summary>
@@ -1957,9 +1950,8 @@ namespace Opc.Ua.ECM.Tests
             Task refresh = binding.RefreshAsync().AsTask();
             await readStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
             PropertyState<string> applicationTag = binding.MeasurementPoint.ApplicationTag!;
-            Task<AttributeWriteResult> write = applicationTag.OnSimpleWriteValueAsync!(
+            Task<AttributeWriteResult> write = applicationTag.WriteThroughSourceAsync(
                 manager.SystemContext,
-                applicationTag,
                 Variant.From("meter/denied-after-queue"),
                 CancellationToken.None).AsTask();
             try
@@ -2080,11 +2072,11 @@ namespace Opc.Ua.ECM.Tests
                 provider,
                 parent);
             PropertyState<string> applicationTag = binding.MeasurementPoint.ApplicationTag!;
-            Assert.That(applicationTag.OnSimpleWriteValueAsync, Is.Not.Null);
+            Assert.That(applicationTag.ValueSource, Is.InstanceOf<CallbackValueSource>());
 
             await manager.DisposeAsync();
 
-            Assert.That(applicationTag.OnSimpleWriteValueAsync, Is.Null);
+            Assert.That(applicationTag.ValueSource, Is.SameAs(VariableValueSource.Stored));
             Assert.That(provider.Disposed, Is.False);
             await Assert.ThrowsAsync<ObjectDisposedException>(async () =>
                 await binding.RefreshAsync());

@@ -699,8 +699,8 @@ namespace Opc.Ua.Server.Tests
                 new QualifiedName("Condition", namespaceIndex));
 
             Assert.That(condition.IsCreated, Is.False);
-            Assert.That(condition.Enable!.OnCallMethod, Is.Null);
-            Assert.That(condition.Disable!.OnCallMethod, Is.Null);
+            Assert.That(condition.Enable!.OnCall, Is.Null);
+            Assert.That(condition.Disable!.OnCall, Is.Null);
             Assert.That(condition.AddComment!.OnCall, Is.Null);
 
             await manager
@@ -708,8 +708,8 @@ namespace Opc.Ua.Server.Tests
                 .ConfigureAwait(false);
 
             Assert.That(condition.IsCreated, Is.True);
-            Assert.That(condition.Enable.OnCallMethod, Is.Not.Null);
-            Assert.That(condition.Disable.OnCallMethod, Is.Not.Null);
+            Assert.That(condition.Enable.OnCall, Is.Not.Null);
+            Assert.That(condition.Disable.OnCall, Is.Not.Null);
             Assert.That(condition.AddComment.OnCall, Is.Not.Null);
         }
 
@@ -1669,17 +1669,11 @@ namespace Opc.Ua.Server.Tests
             int beforeReportCount = m_mockServer.Invocations.Count(i => i.Method.Name == "ReportEvent");
 
             // Simulate an external write
-            var newValue = new Variant("42");
-            StatusCode statusCode = StatusCodes.Good;
-            DateTimeUtc timestamp = DateTime.UtcNow;
-            ServiceResult result = nodeVersion.OnWriteValue!(
+            ServiceResult result = nodeVersion.WriteAttribute(
                 context,
-                nodeVersion,
+                Attributes.Value,
                 NumericRange.Null,
-                QualifiedName.Null,
-                ref newValue,
-                ref statusCode,
-                ref timestamp);
+                new DataValue(new Variant("42")));
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
 
@@ -2320,12 +2314,11 @@ namespace Opc.Ua.Server.Tests
             variable.ValueRank = ValueRanks.Scalar;
 
             bool asyncCallbackCalled = false;
-            variable.OnSimpleReadValueAsync = (_, _, _) =>
+            variable.ValueSource = new CallbackValueSource((_, _, _) =>
             {
                 asyncCallbackCalled = true;
-                return new ValueTask<AttributeSimpleReadResult>(
-                    new AttributeSimpleReadResult(ServiceResult.Good, new Variant(123)));
-            };
+                return new ValueTask<ValueReadResult>(new ValueReadResult(new Variant(123)));
+            });
 
             await manager.AddNodeAsync(context, default, variable).ConfigureAwait(false);
 
@@ -2935,12 +2928,12 @@ namespace Opc.Ua.Server.Tests
             variable.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
 
             bool asyncCallbackCalled = false;
-            variable.OnSimpleWriteValueAsync = (_, _, _, _) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 asyncCallbackCalled = true;
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(StatusCodes.BadNotWritable));
-            };
+            });
 
             await manager.AddNodeAsync(context, default, variable).ConfigureAwait(false);
 
@@ -4714,15 +4707,9 @@ namespace Opc.Ua.Server.Tests
                     HistorianNodeCapabilities.ReadOnly));
             Mock<IHistorianDataProvider> dataProvider =
                 provider.As<IHistorianDataProvider>();
-            variable.OnReadValue = (
-                context,
-                node,
-                indexRange,
-                dataEncoding,
-                ref value,
-                ref statusCode,
-                ref timestamp) =>
-                    StatusCodes.BadDataEncodingInvalid;
+            variable.ValueSource = new CallbackValueSource(
+                (_, _, _) => new ValueTask<ValueReadResult>(
+                    ValueReadResult.FromError(StatusCodes.BadDataEncodingInvalid)));
             dataProvider
                 .Setup(value => value.ReadRawAsync(
                     It.IsAny<HistorianOperationContext>(),
@@ -5165,15 +5152,9 @@ namespace Opc.Ua.Server.Tests
                     manager,
                     "InvalidModificationVariable").ConfigureAwait(false);
             IStoredMonitoredItem before = monitoredItem.ToStorableMonitoredItem();
-            variable.OnReadValue = (
-                context,
-                node,
-                indexRange,
-                dataEncoding,
-                ref value,
-                ref statusCode,
-                ref timestamp) =>
-                    StatusCodes.BadDataEncodingInvalid;
+            variable.ValueSource = new CallbackValueSource(
+                (_, _, _) => new ValueTask<ValueReadResult>(
+                    ValueReadResult.FromError(StatusCodes.BadDataEncodingInvalid)));
             DateTimeOffset now = new(2026, 9, 5, 8, 0, 0, TimeSpan.Zero);
             m_timeProvider.SetUtcNow(now);
             var provider = new Mock<IHistorianProvider>();
@@ -5743,11 +5724,13 @@ namespace Opc.Ua.Server.Tests
                 ]
             };
 
-            method.OnCallMethod = (systemContext, _, _, outputs) =>
+            method.OnCall = MethodCall.FromSync((callbackContext, call) =>
             {
+                ISystemContext systemContext = callbackContext.SystemContext;
+                Variant[] outputs = call.OutputArguments;
                 outputs[0] = new Variant(321);
                 return ServiceResult.Good;
-            };
+            });
 
             parent.AddChild(method);
 
@@ -5809,11 +5792,13 @@ namespace Opc.Ua.Server.Tests
                     new Argument { Name = "Result", DataType = DataTypeIds.Int32, ValueRank = ValueRanks.Scalar }
                 ]
             };
-            typeMethod.OnCallMethod = (systemContext, _, _, outputs) =>
+            typeMethod.OnCall = MethodCall.FromSync((callbackContext, call) =>
             {
+                ISystemContext systemContext = callbackContext.SystemContext;
+                Variant[] outputs = call.OutputArguments;
                 outputs[0] = new Variant(42);
                 return ServiceResult.Good;
-            };
+            });
             objectType.AddChild(typeMethod);
 
             // Create an Object instance whose TypeDefinitionId points to the ObjectType
@@ -5955,7 +5940,7 @@ namespace Opc.Ua.Server.Tests
             {
                 Value = []
             };
-            method.OnCallMethod = (_, _, _, _) => ServiceResult.Good;
+            method.OnCall = MethodCall.FromSync((_, _) => ServiceResult.Good);
             parent.AddChild(method);
 
             await manager.AddNodeAsync(context, default, parent).ConfigureAwait(false);
@@ -5987,11 +5972,11 @@ namespace Opc.Ua.Server.Tests
             (BaseObjectTypeState objectType, MethodState typeMethod) = CreateTypeWithMethod(context, nsIdx);
             objectType.IsPartOfTypeHierarchy = true;
             int typeCalls = 0;
-            typeMethod.OnCallMethod = (_, _, _, _) =>
+            typeMethod.OnCall = MethodCall.FromSync((_, _) =>
             {
                 typeCalls++;
                 return ServiceResult.Good;
-            };
+            });
 
             var instance = new BaseObjectState(null)
             {
@@ -6028,11 +6013,11 @@ namespace Opc.Ua.Server.Tests
                 Value = []
             };
             int instanceCalls = 0;
-            instanceMethod.OnCallMethod = (_, _, _, _) =>
+            instanceMethod.OnCall = MethodCall.FromSync((_, _) =>
             {
                 instanceCalls++;
                 return ServiceResult.Good;
-            };
+            });
             instance.AddChild(instanceMethod);
 
             await manager.AddPredefinedNodeAsync(context, objectType).ConfigureAwait(false);
@@ -6077,7 +6062,7 @@ namespace Opc.Ua.Server.Tests
             {
                 Value = []
             };
-            typeMethod.OnCallMethod = (_, _, _, _) => ServiceResult.Good;
+            typeMethod.OnCall = MethodCall.FromSync((_, _) => ServiceResult.Good);
             objectType.AddChild(typeMethod);
             return (objectType, typeMethod);
         }
@@ -6192,11 +6177,11 @@ namespace Opc.Ua.Server.Tests
             (BaseObjectTypeState objectType, MethodState typeMethod) = CreateTypeWithMethod(context, nsIdx);
             typeMethod.ModellingRuleId = ObjectIds.ModellingRule_Mandatory;
             int calls = 0;
-            typeMethod.OnCallMethod = (_, _, _, _) =>
+            typeMethod.OnCall = MethodCall.FromSync((_, _) =>
             {
                 calls++;
                 return ServiceResult.Good;
-            };
+            });
             await manager.AddPredefinedNodeAsync(context, objectType).ConfigureAwait(false);
             m_mockServer.Object.TypeTree.AddSubtype(objectType.NodeId, NodeId.Null);
 
@@ -6225,11 +6210,11 @@ namespace Opc.Ua.Server.Tests
 
             (BaseObjectTypeState objectType, MethodState typeMethod) = CreateTypeWithMethod(context, nsIdx);
             int calls = 0;
-            typeMethod.OnCallMethod = (_, _, _, _) =>
+            typeMethod.OnCall = MethodCall.FromSync((_, _) =>
             {
                 calls++;
                 return ServiceResult.Good;
-            };
+            });
             await manager.AddPredefinedNodeAsync(context, objectType).ConfigureAwait(false);
             m_mockServer.Object.TypeTree.AddSubtype(objectType.NodeId, NodeId.Null);
 
@@ -6358,11 +6343,11 @@ namespace Opc.Ua.Server.Tests
             {
                 Value = []
             };
-            method.OnCallMethod = (_, _, _, _) =>
+            method.OnCall = MethodCall.FromSync((_, _) =>
             {
                 onCall();
                 return ServiceResult.Good;
-            };
+            });
             return method;
         }
 
@@ -6474,11 +6459,13 @@ namespace Opc.Ua.Server.Tests
                     new Argument { Name = "Result", DataType = DataTypeIds.Int32, ValueRank = ValueRanks.Scalar }
                 ]
             };
-            baseMethod.OnCallMethod = (systemContext, _, _, outputs) =>
+            baseMethod.OnCall = MethodCall.FromSync((callbackContext, call) =>
             {
+                ISystemContext systemContext = callbackContext.SystemContext;
+                Variant[] outputs = call.OutputArguments;
                 outputs[0] = new Variant(99);
                 return ServiceResult.Good;
-            };
+            });
             baseType.AddChild(baseMethod);
 
             // Create a derived ObjectType that doesn't declare its own method
@@ -10831,32 +10818,21 @@ namespace Opc.Ua.Server.Tests
             public ChangingInitialReadVariableState()
                 : base(null)
             {
+                ValueSource = new CallbackValueSource((_, _, request) =>
+                {
+                    if (FailAfterFirstRead && ++ReadCount > 1)
+                    {
+                        return new ValueTask<ValueReadResult>(
+                            ValueReadResult.FromError(StatusCodes.BadDataEncodingInvalid));
+                    }
+                    return new ValueTask<ValueReadResult>(new ValueReadResult(
+                        request.CachedValue, request.CachedStatusCode, request.CachedTimestamp));
+                });
             }
 
             public bool FailAfterFirstRead { get; set; }
 
             public int ReadCount { get; private set; }
-
-            public override ServiceResult ReadAttribute(
-                ISystemContext context,
-                uint attributeId,
-                NumericRange indexRange,
-                QualifiedName dataEncoding,
-                ref DataValue value)
-            {
-                if (FailAfterFirstRead &&
-                    attributeId == Attributes.Value &&
-                    ++ReadCount > 1)
-                {
-                    return StatusCodes.BadDataEncodingInvalid;
-                }
-                return base.ReadAttribute(
-                    context,
-                    attributeId,
-                    indexRange,
-                    dataEncoding,
-                    ref value);
-            }
         }
 
         private sealed class ThrowingInitialReadVariableState :

@@ -632,34 +632,57 @@ namespace Opc.Ua.WotCon.Tests
 
             public ServiceResult Open(byte mode, ref uint fileHandle)
             {
-                return File.Open!.OnCall!.Invoke(Context, File.Open, _objectId, mode, ref fileHandle);
+                OpenMethodStateResult result = Completed(File.Open!.OnCall!.Invoke(
+                    new NodeCallbackContext(Context), File.Open, _objectId, mode));
+                fileHandle = result.FileHandle;
+                return result.ServiceResult ?? ServiceResult.Good;
             }
 
             public ServiceResult Close(uint fileHandle)
             {
-                return File.Close!.OnCall!.Invoke(Context, File.Close, _objectId, fileHandle);
+                return Completed(File.Close!.OnCall!.Invoke(
+                    new NodeCallbackContext(Context), File.Close, _objectId, fileHandle))
+                    .ServiceResult ?? ServiceResult.Good;
             }
 
             public ServiceResult Read(uint fileHandle, int length, ref ByteString data)
             {
-                return File.Read!.OnCall!.Invoke(Context, File.Read, _objectId, fileHandle, length, ref data);
+                ReadMethodStateResult result = Completed(File.Read!.OnCall!.Invoke(
+                    new NodeCallbackContext(Context), File.Read, _objectId, fileHandle, length));
+                data = result.Data;
+                return result.ServiceResult ?? ServiceResult.Good;
             }
 
             public ServiceResult Write(uint fileHandle, ByteString data)
             {
-                return File.Write!.OnCall!.Invoke(Context, File.Write, _objectId, fileHandle, data);
+                return Completed(File.Write!.OnCall!.Invoke(
+                    new NodeCallbackContext(Context), File.Write, _objectId, fileHandle, data))
+                    .ServiceResult ?? ServiceResult.Good;
             }
 
             public ServiceResult GetPosition(uint fileHandle, ref ulong position)
             {
-                return File.GetPosition!.OnCall!.Invoke(
-                                Context, File.GetPosition, _objectId, fileHandle, ref position);
+                GetPositionMethodStateResult result = Completed(File.GetPosition!.OnCall!.Invoke(
+                    new NodeCallbackContext(Context), File.GetPosition, _objectId, fileHandle));
+                position = result.Position;
+                return result.ServiceResult ?? ServiceResult.Good;
             }
 
             public ServiceResult SetPosition(uint fileHandle, ulong position)
             {
-                return File.SetPosition!.OnCall!.Invoke(
-                                Context, File.SetPosition, _objectId, fileHandle, position);
+                return Completed(File.SetPosition!.OnCall!.Invoke(
+                    new NodeCallbackContext(Context), File.SetPosition, _objectId, fileHandle, position))
+                    .ServiceResult ?? ServiceResult.Good;
+            }
+
+            /// <summary>
+            /// Returns the result of a file method handler that completes synchronously,
+            /// as the Thing Description file handlers do.
+            /// </summary>
+            private static T Completed<T>(ValueTask<T> pending)
+            {
+                Assert.That(pending.IsCompleted, Is.True, "The file method handler completes synchronously.");
+                return pending.Result;
             }
 
             /// <summary>
@@ -672,8 +695,11 @@ namespace Opc.Ua.WotCon.Tests
                 CancellationToken cancellationToken = default)
             {
                 CloseAndUpdateIWoTAssetTypeWoTFileMethodStateResult result =
-                    await File.CloseAndUpdate!.OnCallAsync!.Invoke(
-                        Context, File.CloseAndUpdate, _objectId, fileHandle, cancellationToken).ConfigureAwait(false);
+                    await File.CloseAndUpdate!.OnCall!.Invoke(
+                        new NodeCallbackContext(Context, cancellationToken),
+                        File.CloseAndUpdate,
+                        _objectId,
+                        fileHandle).ConfigureAwait(false);
                 return result.ServiceResult ?? ServiceResult.Good;
             }
 

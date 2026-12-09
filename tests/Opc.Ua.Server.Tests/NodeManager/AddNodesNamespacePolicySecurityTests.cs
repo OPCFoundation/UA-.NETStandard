@@ -32,21 +32,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
             BaseVariableState restrictions = harness.Metadata.DefaultAccessRestrictions!;
             if (simpleCallback)
             {
-                restrictions.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant value) =>
+                restrictions.ValueSource = VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
                 {
                     value = new Variant((ushort)AccessRestrictionType.EncryptionRequired);
                     return ServiceResult.Good;
-                };
+                });
             }
             else
             {
-                restrictions.OnReadValue =
-                    (ISystemContext _, NodeState _, NumericRange _, QualifiedName _,
-                        ref Variant value, ref StatusCode _, ref DateTimeUtc _) =>
-                    {
-                        value = new Variant((ushort)AccessRestrictionType.EncryptionRequired);
-                        return ServiceResult.Good;
-                    };
+                restrictions.ValueSource = new CallbackValueSource(
+                    (_, _, _) => new ValueTask<ValueReadResult>(
+                        new Variant((ushort)AccessRestrictionType.EncryptionRequired)));
             }
             EndpointDescription endpoint = harness.Context.ChannelContext!.EndpointDescription!;
             endpoint.SecurityMode = MessageSecurityMode.Sign;
@@ -86,18 +82,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 1 => harness.Metadata.DefaultRolePermissions!,
                 _ => harness.Metadata.DefaultUserRolePermissions!
             };
-            property.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant value) =>
+            property.ValueSource = VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
             {
                 value = new Variant("not-a-policy");
                 return wrongType ? ServiceResult.Good : StatusCodes.BadNotReadable;
-            };
+            });
             (ArrayOf<AddNodesResult> results, _) = await harness.Dispatcher.AddNodesAsync(
                 harness.Context, [harness.CreateItem("MalformedPolicy")]).ConfigureAwait(false);
             Assert.That(results[0].StatusCode,
                 Is.EqualTo(wrongType ? StatusCodes.BadTypeMismatch : StatusCodes.BadNotReadable));
             Assert.That(harness.Owner.Find(new NodeId("MalformedPolicy", harness.Owner.NamespaceIndex)), Is.Null);
             Assert.That(harness.Owner.RegistrationCalls, Is.Zero);
-            property.OnSimpleReadValue = null;
+            property.ValueSource = VariableValueSource.Stored;
             (results, _) = await harness.Dispatcher.AddNodesAsync(
                 harness.Context, [harness.CreateItem("RecoveredPolicy")]).ConfigureAwait(false);
             Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -130,21 +126,21 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IUserIdentity? observedCaller = null;
             if (simple)
             {
-                property.OnSimpleReadValue = (ISystemContext context, NodeState _, ref Variant _) =>
+                property.ValueSource = VariableValueSource.Callback((NodeCallbackContext callbackContext, BaseVariableState _, ref Variant _) =>
                 {
+                    ISystemContext context = callbackContext.SystemContext;
                     observedCaller = ((ServerSystemContext)context).OperationContext!.UserIdentity;
                     throw new InvalidOperationException("Namespace callback failed.");
-                };
+                });
             }
             else
             {
-                property.OnReadValue =
-                    (ISystemContext context, NodeState _, NumericRange _, QualifiedName _,
-                        ref Variant _, ref StatusCode _, ref DateTimeUtc _) =>
+                property.ValueSource = new CallbackValueSource(
+                    (callbackContext, _, _) =>
                     {
-                        observedCaller = ((ServerSystemContext)context).OperationContext!.UserIdentity;
+                        observedCaller = ((ServerSystemContext)callbackContext.SystemContext).OperationContext!.UserIdentity;
                         throw new InvalidOperationException("Namespace callback failed.");
-                    };
+                    });
             }
             AddNodesItem denied = harness.CreateItem("ThrowingPolicy");
             (ArrayOf<AddNodesResult> results, _) = await harness.Dispatcher.AddNodesAsync(harness.Context, [denied])
@@ -156,8 +152,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(harness.Owner.RegistrationCalls, Is.Zero);
             Assert.That(observedCaller, Is.SameAs(harness.Context.UserIdentity));
 
-            property.OnSimpleReadValue = null;
-            property.OnReadValue = null;
+            property.ValueSource = VariableValueSource.Stored;
             AddNodesItem recovered = harness.CreateItem("RecoveredAfterException");
             (results, _) = await harness.Dispatcher.AddNodesAsync(harness.Context, [recovered]).ConfigureAwait(false);
             Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -186,12 +181,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await harness.InitializeAsync().ConfigureAwait(false);
             harness.Metadata.DefaultUserRolePermissions!.Value =
                 Harness.Permissions(PermissionType.AddNode | PermissionType.AddReference);
-            harness.Metadata.DefaultAccessRestrictions!.OnSimpleReadValue =
-                (ISystemContext _, NodeState _, ref Variant value) =>
+            harness.Metadata.DefaultAccessRestrictions!.ValueSource =
+                VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
                 {
                     value = new Variant(bits);
                     return ServiceResult.Good;
-                };
+                });
             AddNodesItem item = harness.CreateItem("RestrictionBits");
             (ArrayOf<AddNodesResult> results, _) = await harness.Dispatcher.AddNodesAsync(harness.Context, [item])
                 .ConfigureAwait(false);
@@ -282,14 +277,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await using var harness = new Harness();
             await harness.InitializeAsync().ConfigureAwait(false);
             int reads = 0;
-            harness.Metadata.DefaultUserRolePermissions!.OnSimpleReadValue =
-                (ISystemContext _, NodeState _, ref Variant value) =>
+            harness.Metadata.DefaultUserRolePermissions!.ValueSource =
+                VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
                 {
                     reads++;
                     value = Variant.FromStructure(
                         Harness.Permissions(PermissionType.AddNode | PermissionType.AddReference));
                     return reads == 1 ? StatusCodes.BadUserAccessDenied : ServiceResult.Good;
-                };
+                });
             (ArrayOf<AddNodesResult> results, _) = await harness.Dispatcher.AddNodesAsync(
                 harness.Context, [harness.CreateItem("FailedRead"), harness.CreateItem("CurrentPolicy")])
                 .ConfigureAwait(false);
@@ -445,24 +440,23 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     allowed ? PermissionType.AddNode | PermissionType.AddReference : PermissionType.AddReference);
                 if (simple)
                 {
-                    Metadata.DefaultUserRolePermissions!.OnSimpleReadValue =
-                        (ISystemContext context, NodeState _, ref Variant value) =>
+                    Metadata.DefaultUserRolePermissions!.ValueSource =
+                        VariableValueSource.Callback((NodeCallbackContext callbackContext, BaseVariableState _, ref Variant value) =>
                         {
+                            ISystemContext context = callbackContext.SystemContext;
                             CallbackCaller = ((ServerSystemContext)context).OperationContext!.UserIdentity;
                             value = Variant.FromStructure(effective);
                             return ServiceResult.Good;
-                        };
+                        });
                 }
                 else
                 {
-                    Metadata.DefaultUserRolePermissions!.OnReadValue =
-                        (ISystemContext context, NodeState _, NumericRange _, QualifiedName _,
-                            ref Variant value, ref StatusCode _, ref DateTimeUtc _) =>
+                    Metadata.DefaultUserRolePermissions!.ValueSource = new CallbackValueSource(
+                        (callbackContext, _, _) =>
                         {
-                            CallbackCaller = ((ServerSystemContext)context).OperationContext!.UserIdentity;
-                            value = Variant.FromStructure(effective);
-                            return ServiceResult.Good;
-                        };
+                            CallbackCaller = ((ServerSystemContext)callbackContext.SystemContext).OperationContext!.UserIdentity;
+                            return new ValueTask<ValueReadResult>(Variant.FromStructure(effective));
+                        });
                 }
             }
 

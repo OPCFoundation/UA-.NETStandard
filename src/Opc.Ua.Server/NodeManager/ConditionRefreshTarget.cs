@@ -15,7 +15,7 @@ namespace Opc.Ua.Server
     /// <param name="authorization">The identity revision that authorized the refresh.</param>
     internal sealed class ConditionRefreshTarget(
         IEventMonitoredItem item,
-        MasterNodeManager.SourceEmissionOrigin origin,
+        NodeManagerEventSources.SourceEmissionOrigin origin,
         ISession? session,
         NotificationAuthorization? authorization) : IEventMonitoredItem
     {
@@ -214,7 +214,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private void QueueEventCore(IFilterTarget instance, bool? bypassFilter)
         {
-            if (!origin.TryCaptureForItem(item, out MasterNodeManager.SourceEmissionAdmission? emission))
+            if (!origin.TryCaptureForItem(item, out NodeManagerEventSources.SourceEmissionAdmission? emission))
             {
                 return;
             }

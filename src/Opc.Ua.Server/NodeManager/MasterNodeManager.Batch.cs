@@ -16,6 +16,36 @@ namespace Opc.Ua.Server
     public partial class MasterNodeManager : IDynamicNodeManagerBatchHost, INodeManagerReadImageSource
     {
         /// <summary>
+        /// Admits address-space mutations for collaborators while the semaphore stays private to the master.
+        /// </summary>
+        private sealed class AddressSpaceMutationAdmission : IAddressSpaceMutationAdmission
+        {
+            /// <summary>
+            /// Creates the admission over the master's private mutation semaphore.
+            /// </summary>
+            /// <param name="semaphore">The master's address-space mutation semaphore.</param>
+            internal AddressSpaceMutationAdmission(SemaphoreSlim semaphore)
+            {
+                m_semaphore = semaphore;
+            }
+
+            /// <inheritdoc/>
+            public async ValueTask WaitUntilIdleAsync(CancellationToken cancellationToken)
+            {
+                await m_semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+                m_semaphore.Release();
+            }
+
+            /// <inheritdoc/>
+            public IDisposable? TryAdmit(CancellationToken cancellationToken)
+            {
+                return m_semaphore.Wait(0, cancellationToken) ? new BatchAdmission(m_semaphore, null) : null;
+            }
+
+            private readonly SemaphoreSlim m_semaphore;
+        }
+
+        /// <summary>
         /// Holds host-private synchronization while exposing only lifecycle admission capabilities.
         /// </summary>
         private sealed class BatchAdmission : INodeManagerBatchAdmission
@@ -143,57 +173,7 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         void IDynamicNodeManagerBatchHost.ReleaseRetiringEventGeneration(NodeManagerGeneration generation)
         {
-            if (generation is null)
-            {
-                throw new ArgumentNullException(nameof(generation));
-            }
-
-            lock (m_retiringEventGenerationsLock)
-            {
-                NodeManagerGeneration[] current = m_retiringEventGenerations;
-                int index = Array.IndexOf(current, generation);
-                if (index < 0)
-                {
-                    return;
-                }
-                var next = new NodeManagerGeneration[current.Length - 1];
-                Array.Copy(current, 0, next, 0, index);
-                Array.Copy(current, index + 1, next, index, next.Length - index);
-                Volatile.Write(ref m_retiringEventGenerations, next);
-            }
-        }
-
-        /// <summary>
-        /// Gets the retired generations whose all-events binding records have not been released yet. Item deletion
-        /// releases its binding on these generations so a deleted item is never retained by a retired manager.
-        /// The array is empty unless a lifecycle change retired a generation.
-        /// </summary>
-        internal NodeManagerGeneration[] RetiringEventGenerations => Volatile.Read(ref m_retiringEventGenerations);
-
-        private void TrackRetiringEventGenerations(List<NodeManagerGeneration> generations)
-        {
-            if (generations.Count == 0)
-            {
-                return;
-            }
-            lock (m_retiringEventGenerationsLock)
-            {
-                NodeManagerGeneration[] current = m_retiringEventGenerations;
-                var next = new List<NodeManagerGeneration>(current);
-                foreach (NodeManagerGeneration generation in generations)
-                {
-                    AddIfMissing(generation);
-                }
-                Volatile.Write(ref m_retiringEventGenerations, [.. next]);
-
-                void AddIfMissing(NodeManagerGeneration generation)
-                {
-                    if (!next.Contains(generation))
-                    {
-                        next.Add(generation);
-                    }
-                }
-            }
+            EventSources.ReleaseRetiringEventGeneration(generation);
         }
 
         ValueTask<PreparedAddressSpaceReferences> IDynamicNodeManagerBatchHost.PrepareReferencesAsync(
@@ -543,15 +523,15 @@ namespace Opc.Ua.Server
             bool lifecycleDecisionWindowStarted = false;
             bool namespaceRegistrationAdmissionHeld = false;
             LifecycleWriter.Mutation.DecisionWindow? publicationScope = null;
-            NamespacePublication? namespaceReservation = null;
+            NodeManagerNamespaceRegistrar.NamespacePublication? namespaceReservation = null;
             NodeManagerRoutingTable.PreparedRoutes? routes = null;
             PublishedReferenceChanges? committedReferences = null;
             try
             {
-                await m_namespaceRegistrationSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+                await m_namespaces.EnterPublicationAsync(cancellationToken).ConfigureAwait(false);
                 namespaceRegistrationAdmissionHeld = true;
                 publicationScope = commit.EnterPublicationScope();
-                Volatile.Write(ref m_namespacePublicationOwner, publicationScope);
+                m_namespaces.SetPublicationOwner(publicationScope);
                 if (!dynamicMutationSemaphoreHeld)
                 {
                     throw new InvalidOperationException(
@@ -633,7 +613,7 @@ namespace Opc.Ua.Server
                             originalFactory.BeginPublication(originalFactory, factoryRevision);
                         using StringTable.Publication namespaces = Server.NamespaceUris.BeginPublication(
                             context.Preparation.NamespaceUris, context.Preparation.NamespaceRevision, context.Rebase);
-                        namespaceReservation = new NamespacePublication(
+                        namespaceReservation = NodeManagerNamespaceRegistrar.CreatePublication(
                             routes, namespaces,
                             context.Preparation.NamespaceUris.ToArray().Skip(Server.NamespaceUris.Count));
                         using StringTable.Publication serverUris = Server.ServerUris.BeginPublication(
@@ -663,11 +643,11 @@ namespace Opc.Ua.Server
                                     // Restarts a drain that stopped after a failed retry kept its removals queued.
                                     ScheduleDeferredReferenceDrain();
                                 }
-                                TrackRetiringEventGenerations(retiringGenerations);
+                                EventSources.TrackRetiringEventGenerations(retiringGenerations);
                                 foreach (PreparedNodeManager candidate in candidates)
                                 {
                                     candidate.Publish();
-                                    SetPreparing(candidate.NodeManager, preparing: false);
+                                    m_namespaces.SetPreparing(candidate.NodeManager, preparing: false);
                                 }
                             },
                             context.Progress);
@@ -700,8 +680,7 @@ namespace Opc.Ua.Server
                         }
                         else
                         {
-                            m_namespacePublication = namespaceReservation;
-                            m_namespaceRegistrationSemaphore.Release();
+                            m_namespaces.ReleaseForDecision(namespaceReservation);
                             namespaceRegistrationAdmissionHeld = false;
                             try
                             {
@@ -712,8 +691,7 @@ namespace Opc.Ua.Server
                             {
                                 // Reacquire before either publication or reservation disposal. A completed durable
                                 // decision cannot be cancelled while excluding an in-flight permitted alias mutation.
-                                await m_namespaceRegistrationSemaphore.WaitAsync(CancellationToken.None)
-                                    .ConfigureAwait(false);
+                                await m_namespaces.ReacquireAfterDecisionAsync().ConfigureAwait(false);
                                 namespaceRegistrationAdmissionHeld = true;
                             }
                         }
@@ -742,13 +720,7 @@ namespace Opc.Ua.Server
                         EndLifecycleDecisionWindow();
                         lifecycleDecisionWindowStarted = false;
                         publicationScope.Dispose();
-                        Volatile.Write(ref m_namespacePublicationOwner, null);
-                        if (ReferenceEquals(m_namespacePublication, namespaceReservation))
-                        {
-                            m_namespacePublication = null;
-                        }
-                        namespaceReservation.ReleaseWaiters();
-                        m_namespaceRegistrationSemaphore.Release();
+                        m_namespaces.ExitPublication(namespaceReservation);
                         namespaceRegistrationAdmissionHeld = false;
                     }
                     finally
@@ -795,13 +767,7 @@ namespace Opc.Ua.Server
                 if (namespaceRegistrationAdmissionHeld)
                 {
                     publicationScope?.Dispose();
-                    Volatile.Write(ref m_namespacePublicationOwner, null);
-                    if (ReferenceEquals(m_namespacePublication, namespaceReservation))
-                    {
-                        m_namespacePublication = null;
-                    }
-                    namespaceReservation?.ReleaseWaiters();
-                    m_namespaceRegistrationSemaphore.Release();
+                    m_namespaces.ExitPublication(namespaceReservation);
                 }
                 if (dynamicMutationSemaphoreHeld)
                 {

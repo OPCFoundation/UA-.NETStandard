@@ -182,8 +182,8 @@ namespace Opc.Ua.ECM.Tests
                     {
                         await disposing.WaitAsync(TimeSpan.FromSeconds(10));
                     }
-                    Assert.That(Required(binding.Standby.StartPause).OnCallAsync, Is.Null);
-                    Assert.That(Required(binding.Standby.PauseTime).OnSimpleWriteValueAsync, Is.Null);
+                    Assert.That(Required(binding.Standby.StartPause).OnCall, Is.Null);
+                    Assert.That(Required(binding.Standby.PauseTime).ValueSource, Is.SameAs(VariableValueSource.Stored));
                 }
                 if (disposing != null)
                 {
@@ -260,12 +260,12 @@ namespace Opc.Ua.ECM.Tests
             }
             await disposing.WaitAsync(TimeSpan.FromSeconds(10));
 
-            Assert.That(Required(firstBinding.Standby.StartPause).OnCallAsync, Is.Null);
-            Assert.That(Required(firstBinding.Standby.PauseTime).OnSimpleWriteValueAsync, Is.Null);
+            Assert.That(Required(firstBinding.Standby.StartPause).OnCall, Is.Null);
+            Assert.That(Required(firstBinding.Standby.PauseTime).ValueSource, Is.SameAs(VariableValueSource.Stored));
             if (secondBinding != null)
             {
-                Assert.That(Required(secondBinding.Standby.StartPause).OnCallAsync, Is.Null);
-                Assert.That(Required(secondBinding.Standby.PauseTime).OnSimpleWriteValueAsync, Is.Null);
+                Assert.That(Required(secondBinding.Standby.StartPause).OnCall, Is.Null);
+                Assert.That(Required(secondBinding.Standby.PauseTime).ValueSource, Is.SameAs(VariableValueSource.Stored));
             }
             provider.Verify(service => service.ReadAsync(It.IsAny<CancellationToken>()),
                 Times.Exactly(duplicateName ? 1 : 2));
@@ -421,14 +421,14 @@ namespace Opc.Ua.ECM.Tests
             Assert.That(binding.PowerOff.ReferenceTypeId, Is.EqualTo(Opc.Ua.ReferenceTypeIds.HasComponent));
             Assert.That(binding.PowerOff.TypeDefinitionId, Is.EqualTo(NodeId.Create(
                 ObjectTypes.EnergyDevicePowerOffType, Namespaces.ECM, manager.SystemContext.NamespaceUris)));
-            Assert.That(Required(binding.PowerOff.SwitchOffWOL).OnCallAsync, Is.Not.Null);
+            Assert.That(Required(binding.PowerOff.SwitchOffWOL).OnCall, Is.Not.Null);
             ServiceResultException duplicate = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await manager.CreateWolAsync(name, CreateProvider(), parent));
             Assert.That(duplicate.StatusCode, Is.EqualTo(StatusCodes.BadBrowseNameDuplicated));
 
             await manager.DisposeAsync();
 
-            Assert.That(Required(binding.PowerOff.SwitchOffWOL).OnCallAsync, Is.Null);
+            Assert.That(Required(binding.PowerOff.SwitchOffWOL).OnCall, Is.Null);
             await Assert.ThrowsAsync<ObjectDisposedException>(async () =>
                 await manager.CreateWolAsync(name, CreateProvider(), parent));
         }

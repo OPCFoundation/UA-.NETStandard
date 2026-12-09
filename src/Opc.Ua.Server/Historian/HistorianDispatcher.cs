@@ -2555,12 +2555,12 @@ namespace Opc.Ua.Server.Historian
                 BrowseResultMask.All,
                 cancellationToken).ConfigureAwait(false);
             return metadata != null &&
-                !ServiceResult.IsBad(MasterNodeManager.ValidateRolePermissions(
+                !ServiceResult.IsBad(NodeManagerRequestValidation.ValidateRolePermissions(
                     systemContext.Server,
                     operationContext,
                     metadata,
                     PermissionType.ReceiveEvents)) &&
-                !ServiceResult.IsBad(MasterNodeManager.ValidateAccessRestrictions(
+                !ServiceResult.IsBad(NodeManagerRequestValidation.ValidateAccessRestrictions(
                     operationContext,
                     metadata,
                     PermissionType.ReceiveEvents));

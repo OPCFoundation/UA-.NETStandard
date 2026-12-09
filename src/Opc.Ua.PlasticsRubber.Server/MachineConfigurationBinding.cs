@@ -122,7 +122,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                 }
                 return provider.SetTimeZoneAsync(request, timeZone, ct);
             });
-            node.SetMachineTime.OnCallAsync = async (call, method, target, time, zone, ct) =>
+            node.SetMachineTime.OnCall = async (call, method, target, time, zone) =>
                 new SetMachineTimeMethodStateResult
                 {
                     ServiceResult = await m_binding.ExecuteAsync(
@@ -141,12 +141,12 @@ namespace Opc.Ua.PlasticsRubber.Server
                                 node.TimeZoneOffset.ClearChangeMasks(context, false);
                             }
                         },
-                        ct).ConfigureAwait(false)
+                        call.CancellationToken).ConfigureAwait(false)
                 };
             m_binding.Track(node.SetMachineTime);
             if (node.GetPage != null)
             {
-                node.GetPage.OnCallAsync = async (call, method, target, id, ct) =>
+                node.GetPage.OnCall = async (call, method, target, id) =>
                 {
                     ByteString page = default;
                     ServiceResult result = await m_binding.ExecuteAsync(
@@ -162,14 +162,14 @@ namespace Opc.Ua.PlasticsRubber.Server
                                 await provider.GetPageAsync(request, id, token).ConfigureAwait(false),
                                 maximumPageBytes);
                         },
-                        ct).ConfigureAwait(false);
+                        call.CancellationToken).ConfigureAwait(false);
                     return new GetPageMethodStateResult { ServiceResult = result, Page = page };
                 };
                 m_binding.Track(node.GetPage);
             }
             if (node.GetCurrentPage != null)
             {
-                node.GetCurrentPage.OnCallAsync = async (call, method, target, unit, ct) =>
+                node.GetCurrentPage.OnCall = async (call, method, target, unit) =>
                 {
                     ByteString page = default;
                     ServiceResult result = await m_binding.ExecuteAsync(
@@ -180,7 +180,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                                 await provider.GetCurrentPageAsync(request, unit, token).ConfigureAwait(false),
                                 maximumPageBytes);
                         },
-                        ct).ConfigureAwait(false);
+                        call.CancellationToken).ConfigureAwait(false);
                     return new GetCurrentPageMethodStateResult { ServiceResult = result, Page = page };
                 };
                 m_binding.Track(node.GetCurrentPage);

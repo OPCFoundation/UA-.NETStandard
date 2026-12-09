@@ -86,7 +86,7 @@ namespace Opc.Ua.Server
         {
             // check if the node is already being monitored.
 
-            NodeManagerGeneration sourceGeneration = MasterNodeManager.GetSourceGeneration(
+            NodeManagerGeneration sourceGeneration = NodeManagerEventSources.GetSourceGeneration(
                 server, nodeManager, context.OperationContext);
             NodeState cachedNode = addNodeToComponentCache(context, handle, handle.Node);
 
@@ -325,11 +325,11 @@ namespace Opc.Ua.Server
                 return false;
             }
 
-            NodeManagerGeneration sourceGeneration = MasterNodeManager.GetSourceGeneration(
+            NodeManagerGeneration sourceGeneration = NodeManagerEventSources.GetSourceGeneration(
                 server, nodeManager, context.OperationContext);
             NodeManagerGeneration nativeGeneration = ReferenceEquals(nodeManager, m_nodeManager)
                 ? sourceGeneration
-                : MasterNodeManager.GetSourceGeneration(server, m_nodeManager, context.OperationContext);
+                : NodeManagerEventSources.GetSourceGeneration(server, m_nodeManager, context.OperationContext);
             NodeState cachedNode = addNodeToComponentCache(context, handle, handle.Node);
 
             // check if the node is already being monitored.

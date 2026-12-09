@@ -211,8 +211,10 @@ namespace Opc.Ua.PADIM.Server
             {
                 variable.AccessLevel = AccessLevels.CurrentReadOrWrite;
                 variable.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
-                variable.OnSimpleWriteValueAsync = async (caller, node, value, ct) =>
+                variable.OnWrite(async (callContext, node, request) =>
                 {
+                    ISystemContext caller = callContext.SystemContext;
+                    Variant value = request.Value;
                     StatusCode status = StatusCodes.BadUserAccessDenied;
                     await m_device.RunAsync(async token =>
                     {
@@ -257,9 +259,9 @@ namespace Opc.Ua.PADIM.Server
                             m_device.Context,
                             includeChildren: true,
                             cancellationToken: CancellationToken.None).ConfigureAwait(false);
-                    }, ct).ConfigureAwait(false);
+                    }, callContext.CancellationToken).ConfigureAwait(false);
                     return new AttributeWriteResult(new ServiceResult(status)) { SuppressCacheUpdate = true };
-                };
+                });
             }
         }
 
@@ -280,7 +282,8 @@ namespace Opc.Ua.PADIM.Server
             m_authorizer = authorizer;
             Variable.AccessLevel = AccessLevels.CurrentReadOrWrite;
             Variable.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
-            Variable.OnSimpleWriteValueAsync = WriteAsync;
+            // Keeps a read callback the application assigned to the signal.
+            Variable.OnWrite(WriteAsync);
             return this;
         }
 
@@ -626,11 +629,13 @@ namespace Opc.Ua.PADIM.Server
         /// Commits authorized writes before changing the address-space value.
         /// </summary>
         private async ValueTask<AttributeWriteResult> WriteAsync(
-            ISystemContext caller,
-            NodeState node,
-            Variant value,
-            CancellationToken cancellationToken)
+            NodeCallbackContext context,
+            BaseVariableState node,
+            ValueWriteRequest request)
         {
+            ISystemContext caller = context.SystemContext;
+            Variant value = request.Value;
+            CancellationToken cancellationToken = context.CancellationToken;
             StatusCode status = StatusCodes.BadNotWritable;
             await m_device.RunAsync(async ct =>
             {

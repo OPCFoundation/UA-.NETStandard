@@ -209,7 +209,7 @@ Every `StandardServer` creates a `MasterNodeManager`, which asks the server's `I
 
 `MasterNodeManager` is not an address-space model in the same sense as an application manager. The server stores this coordinator as `IServerInternal.NodeManager` and exposes it through `IMasterNodeManager`. Service implementations route through it for reads, writes, browsing, TranslateBrowsePaths, method calls, node management, monitored-item setup, history, and event-related operations.
 
-Internally, service-call dispatch and lifecycle coordination are separated. The session-service implementations live in the internal `NodeManagerServiceDispatcher`, which depends only on the lock-free routing-table snapshot and never acquires lifecycle semaphores; `MasterNodeManager` keeps the public service surface (every virtual entry point and protected helper delegates to the dispatcher, so derived classes are unaffected) together with NodeManager lifecycle coordination. The node-management services (AddNodes, DeleteNodes, AddReferences, DeleteReferences) sit between the two: they dispatch per item like other services but serialize address-space mutation with runtime NodeManager lifecycle operations.
+Internally, `MasterNodeManager` is a facade over focused collaborators. The session-service implementations live in the internal `NodeManagerServiceDispatcher`, which depends only on the lock-free routing-table snapshot and a narrow `IEventGenerationSource` (notification-dispatch leases and retiring event generations); it holds no reference to the master and never acquires lifecycle semaphores. Event-source emission (`NodeManagerEventSources`), namespace-manager registration (`NodeManagerNamespaceRegistrar`) and the reference cleanup of destroyed node managers (`NodeManagerReferenceCleanup`) are separate collaborators as well. `MasterNodeManager` keeps the public service surface (every virtual entry point and protected helper delegates to a collaborator, so derived classes are unaffected) together with NodeManager lifecycle coordination. A custom node handle lookup is installed explicitly with `MasterNodeManager.SetHandleLookup(INodeManagerHandleLookup)`; dispatch does not inspect the type of the master. The node-management services (AddNodes, DeleteNodes, AddReferences, DeleteReferences) sit between the two: they dispatch per item like other services but serialize address-space mutation with runtime NodeManager lifecycle operations.
 
 `AddNodes` rejects colliding identifiers whether supplied by the client,
 derived from a parent and browse name, or returned by a custom allocator.
@@ -242,10 +242,10 @@ the current view. Continuous overlap can extend this shared view and delay retir
 bounded-retirement guarantee for a context that never reaches quiescence. Independent contexts retain
 independent views, and callbacks receive the original context instance.
 
-A derived master's `GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`
-override receives the caller's context; delegating to the base lookup with that
-context resolves through the caller's routing view. A lookup with a null context,
-including the context-free `IMasterNodeManager.GetManagerHandleAsync`, reads live routes.
+A custom lookup installed with `MasterNodeManager.SetHandleLookup` receives the caller's
+context; falling back to `ResolveManagerHandleAsync` with that context resolves through the
+caller's routing view. A lookup with a null context, including the context-free
+`IMasterNodeManager.GetManagerHandleAsync`, reads live routes.
 
 An explicit internal `PinRouting` call transfers the current view to context ownership, even if a
 borrowed service scope acquired it first. Service return does not release that explicit pin.
@@ -266,9 +266,9 @@ Consumers that inspect immutable state on the owners themselves use
 `master.GetNodeManagers(operationContext)` rather than enumerating live `AsyncNodeManagers`.
 This preserves the captured owners across initial publication, replacement, and retirement.
 
-`MasterNodeManager.GetManagerHandleAsync` overrides remain effective during dispatch. An owner registered
+A lookup installed with `MasterNodeManager.SetHandleLookup` remains effective during dispatch. An owner registered
 only in a newer routing view cannot replace the request's pinned owner. Owners outside both the pinned and live
-managed routing tables are trusted as external proxy owners: the override must manage their lifetime and must
+managed routing tables are trusted as external proxy owners: the lookup must manage their lifetime and must
 not return stale instances already retired through the lifecycle API.
 
 A manager receives only the operations routed to it. A manager that serves nodes outside the namespaces it registers must register them with `RegisterNamespaceManager` to receive those operations.
@@ -277,7 +277,7 @@ A manager receives only the operations routed to it. A manager that serves nodes
 
 Read, Write, Call, HistoryRead, HistoryUpdate and CreateMonitoredItems (data items) are dispatched in four steps:
 
-1. **Validate and route.** Each request item is validated, then its node is resolved once: the lookup override, then the namespace's managers in order (skipping managers that are not ready). The result is the owning manager and the handle it returned from `GetManagerHandleAsync`. For an `AsyncCustomNodeManager` whose node is in memory the routing resolves the `NodeState` itself without allocating a `NodeHandle`: the operation then has `Node` set and `Handle` `null`. Call routes by `ObjectId`, HistoryUpdate by the details' `NodeId`, CreateMonitoredItems by `ItemToMonitor.NodeId`. An item no manager resolves is answered `Bad_NodeIdUnknown` and never reaches a manager.
+1. **Validate and route.** Each request item is validated, then its node is resolved once: the lookup installed with `SetHandleLookup`, if any, then the namespace's managers in order (skipping managers that are not ready). The result is the owning manager and the handle it returned from `GetManagerHandleAsync`. For an `AsyncCustomNodeManager` whose node is in memory the routing resolves the `NodeState` itself without allocating a `NodeHandle`: the operation then has `Node` set and `Handle` `null`. Call routes by `ObjectId`, HistoryUpdate by the details' `NodeId`, CreateMonitoredItems by `ItemToMonitor.NodeId`. An item no manager resolves is answered `Bad_NodeIdUnknown` and never reaches a manager.
 2. **Check permissions.** For client requests (a session, user identity or secure channel is present) the dispatcher checks RolePermissions, AccessRestrictions and the service's access level on the resolved owner and handle, fail-closed: no handle or no metadata is `Bad_NodeIdUnknown`. Denied items get their error (and audit event, for Write) and are never passed to a manager. Internal calls without a session, identity or channel are not checked.
 3. **Partition and run.** The routed items are grouped by owner into one pooled array, request order kept within an owner. Each owner receives one `ReadOnlyMemory<…Operation>` slice. A single owner is awaited directly; several owners run concurrently and the dispatcher waits for all of them. If a manager throws, the others still finish before the service faults; CreateMonitoredItems instead maps a manager's failure to an error on that manager's items.
 4. **Collate.** Managers write results straight into the response arrays by request index, so the response is already in request order. The dispatcher then applies timestamps, diagnostics and audit as before. For Read it charges the response budget once for all returned values and fails with `Bad_ResponseTooLarge` when the limit is exceeded.
@@ -467,7 +467,83 @@ Type/rank checks, access checks, audit reporting, and
 semantic-change notifications remain part of the manager service path; directly
 mutating a node value is not a replacement for a client Write service call.
 
-For `OnWriteValueAsync` and `OnSimpleWriteValueAsync`, successful results normally
+#### Value sources
+
+A variable's Value comes from exactly one `BaseVariableState.ValueSource`:
+
+| Source | Create with | Use for |
+| --- | --- | --- |
+| Stored (default) | `VariableValueSource.Stored` | the value cached on the node; writes update it |
+| Callback | `VariableValueSource.Callback(read, write)` or `new CallbackValueSource(read, write)` | a computed value or a write hook on one variable |
+| External | `VariableValueSource.External(provider, address)` | many variables backed by one device, PLC or database |
+
+Callbacks come in two shapes. The synchronous `ValueReadHandler` /
+`ValueWriteHandler` (`ServiceResult (NodeCallbackContext, BaseVariableState,
+ref Variant)`) cover the common case; the framework applies index ranges and
+data encodings. The asynchronous `ValueReadCallback` /
+`ValueWriteCallback` receive a `ValueReadRequest` / `ValueWriteRequest` and
+return a `ValueReadResult` / `AttributeWriteResult`. A null direction falls back
+to the stored value. Set `CallbackValueSource.SupportsIndexRangeWrites` when the
+write callback applies `request.IndexRange` itself; otherwise index-range writes
+are rejected with `Bad_WriteNotSupported`.
+
+`variable.OnRead(handler)` and `variable.OnWrite(handler)` set one direction and
+keep the other, so a read handler and a write handler combine into one callback
+source. They throw `InvalidOperationException` on a variable with an external
+source; assign `ValueSource` to replace it.
+
+```csharp
+temperature.OnRead((context, node, ref value) =>
+{
+    value = Variant.From(sensor.Read());
+    return ServiceResult.Good;
+});
+
+setpoint.ValueSource = new CallbackValueSource(
+    async (context, node, request) =>
+        new ValueReadResult(Variant.From(await plc.ReadAsync(context.CancellationToken))),
+    async (context, node, request) =>
+        new AttributeWriteResult(await plc.WriteAsync(request.Value, context.CancellationToken)));
+```
+
+An `IExternalValueProvider` receives every Value read of one Read request that
+targets it in a single `ReadAsync` batch, in request order, and
+`AsyncCustomNodeManager` charges the response byte budget per completed value.
+A node with node middleware is read on its own so the middleware sees it.
+Writes reach `IExternalValueProvider.WriteAsync` one at a time. With
+`ExternalValueSource.Writable = false` (or a `CallbackValueSource` without a
+`Write` callback) a write updates the stored value instead, as it did for a
+variable with only a read handler; restrict the access level, or reject the
+write in `ValidateValueWrite` or node middleware, to make the variable read-only.
+
+A synchronous `ReadValue` / `WriteValue` call on a variable whose source only
+completes asynchronously returns `Bad_NotSupported`. The services always use the
+asynchronous path. To validate a value before it is stored, override
+`BaseVariableState.ValidateValueWrite` or add node middleware.
+
+Callbacks receive a `NodeCallbackContext` instead of an `ISystemContext`. It
+carries the `SystemContext`, the request `CancellationToken`, the
+`OperationContext`, `UserId`, `SessionId` and `UserIdentity`; `Opc.Ua.Server`
+adds `ServerContext`, `Server`, `RequestContext` and `Session`. The fluent
+builders also accept the 2.0 `ISystemContext` callback shapes and adapt them to
+these callbacks (see [the 2.1 migration guide](migrate/2.1/node-managers.md#fluent-api)).
+
+#### Attribute middleware
+
+`AttributeMiddleware` observes or rejects attribute reads and writes. Attach it
+to a node (`node.UseMiddleware(m)`, fluent `.UseMiddleware(m)`) or to every node
+of a manager (`AsyncCustomNodeManager.UseMiddleware(m)`). The order is: manager
+`OnReading`/`OnWriting`, node `OnReading`/`OnWriting`, the access, node
+`OnRead`/`OnWritten`, manager `OnRead`/`OnWritten`. A rejected access still
+runs the `OnRead`/`OnWritten` callbacks with the error. Manager middleware runs
+on the Read and Write services, not on monitored-item sampling.
+Every manager starts with `InstrumentRangeMiddleware`, which rejects writes
+outside an AnalogItem's `InstrumentRange` with `Bad_OutOfRange`; remove it with
+`RemoveMiddleware(InstrumentRangeMiddleware.Instance)`.
+
+#### Write cache suppression
+
+For write callbacks and external sources, successful results normally
 copy the requested value, status and source timestamp into the node cache.
 An external committed-state publisher can opt out for that operation:
 
@@ -492,6 +568,40 @@ Use `CallAsync` and the asynchronous overrides for work that can suspend.
 The awaitable path completes only after that work finishes. It applies
 node ownership, method resolution, role-permission checks, and
 argument-result handling.
+
+A method has one binding, `MethodState.OnCall`, a `MethodCallHandler`:
+
+```csharp
+reset.OnCall = async (context, call) =>
+{
+    if (!call.InputArguments[0].TryGetValue(out uint channel))
+    {
+        return StatusCodes.BadInvalidArgument;
+    }
+    call.OutputArguments[0] = Variant.From(await device.ResetAsync(channel, context.CancellationToken));
+    return ServiceResult.Good;
+};
+```
+
+`call.OutputArguments` is pre-sized to the declared outputs. Use
+`MethodCall.FromSync(...)` to bind a synchronous handler (fluent builders take
+one directly: `.OnCall((context, call) => ...)`), and
+`call.Complete(MethodInvocationResult)` to return operation diagnostics and
+per-input results. Generated method states (`XMethodState`) expose a typed
+`OnCall` that receives the unpacked inputs and returns an `XMethodStateResult`.
+Subclasses override `CallAsync(NodeCallbackContext, MethodCall)`.
+
+A method without an `OutputArguments` property has no declared outputs; its
+handler returns outputs with `call.SetUndeclaredOutputArguments(...)`.
+
+Framework types bind some of their methods themselves: the condition methods
+(Enable, Disable, AddComment, Acknowledge, Confirm, Shelve, ...) and the
+program state machine causes. Such a built-in binding is marked with
+`MethodState.MarkOnCallAsDefault()` (`HasDefaultOnCall` is then `true`). An
+application binding, set directly or through the fluent `OnCall`, replaces it,
+and the type does not reinstall its default over an application binding when
+it initializes again. The fluent `OnCall` rejects a method that already has an
+application binding with `BadConfigurationError`.
 
 #### Browsing and path translation
 
@@ -609,7 +719,7 @@ its disposable registration for the binding's lifetime. The policy runs at
 monitored-item admission and each subscriber delivery, independently of cached
 role verdicts. It receives the subscriber's current identity and session context,
 not the context that reported a change. Endpoint access restrictions are also
-rechecked around awaited reads and authorization. An `OnReadValue` check alone
+rechecked around awaited reads and authorization. A value read callback check alone
 does not authorize a shared notification snapshot.
 
 The default session retains its original endpoint contract separately from the
@@ -1115,13 +1225,15 @@ task. A captured context may retain the expired marker, but that marker grants n
 authority. Application callbacks can still retain their own captured objects;
 scope expiration does not remove references from application closures.
 
-Derived `MasterNodeManager` instances override
-`GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`. The
-dispatcher passes the operation's context, so an override that calls the base
-implementation resolves against the caller's pinned routing image and readiness.
-The context-free `IMasterNodeManager.GetManagerHandleAsync(NodeId, CancellationToken)`
-is not an override point; it calls the context overload with a null context,
-which resolves on the live routing image.
+A custom node lookup implements `INodeManagerHandleLookup` and is installed with
+`MasterNodeManager.SetHandleLookup`. The dispatcher passes the operation's context,
+so a lookup that falls back to `ResolveManagerHandleAsync` resolves against the
+caller's pinned routing image and readiness. The context-free
+`IMasterNodeManager.GetManagerHandleAsync(NodeId, CancellationToken)` calls the
+installed lookup with a null context, or resolves on the live routing image when
+none is installed. Overriding the obsolete
+`MasterNodeManager.GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`
+does not change dispatch.
 
 The direct `NodeManagerReadinessScopeTests` controls verify exact-generation
 authority and collection of the completed initializer's server and generation.
@@ -1160,7 +1272,7 @@ This state is passed explicitly instead of through an ambient slot:
 | HistoryRead request, manager callback and resumed read | the `OperationContext` history flow; `SaveHistoryContinuationPoint[Async]`, `RestoreHistoryContinuationPoint[Async]` |
 | `AddPredefinedNodeAsync` registration scope, AddNodes NodeId, driving address-space operation | the `PredefinedNodeRegistration` overload of `AddPredefinedNodeAsync` |
 | All-events root change and dispatch binding | the `SubscribeToEventsAsync` overload with `AllEventsRootChange`; `IAllEventsSubscriptionAsyncNodeManager` with `AllEventsBinding` |
-| Virtual lookup context | `GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)` |
+| Custom lookup context | `INodeManagerHandleLookup.GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)` |
 | Session-close callback permit | the `OperationContext` passed to `SessionClosingAsync`; context-free re-entry does not borrow the closing admission |
 | Namespace getter decision window | a route-preparation thread marker (the getter is synchronous) |
 
@@ -2791,10 +2903,10 @@ The builder exposes:
 
 | Method | Wires |
 |--------|-------|
-| `OnRead` / `OnReadAsync` | `BaseVariableState.OnReadValue` |
-| `OnWrite` / `OnWriteAsync` | `BaseVariableState.OnWriteValue` |
-| `OnCall` / `OnCallAsync` | `MethodState.OnCallMethod*` |
-| `OnCallWithResult` | `MethodState.OnCallMethodWithResultAsync` — ordered outputs and resolved operation/input diagnostics |
+| `OnRead` / `OnWrite` (sync handler or async callback) | `BaseVariableState.ValueSource` — one `CallbackValueSource`; a second read, write or source throws `BadConfigurationError` |
+| `WithValueSource` | `BaseVariableState.ValueSource` (stored, callback or external) |
+| `OnCall` | `MethodState.OnCall` — return a `ServiceResult`, or `call.Complete(...)` for ordered outputs and operation/input diagnostics |
+| `UseMiddleware` | `NodeState.UseMiddleware` — attribute middleware on this node |
 | `OnReadRolePermissions` / `OnReadUserRolePermissions` | `NodeState.OnRead*RolePermissions` — compute the permission set per request (e.g. grant a caller a role on its own record) |
 | `OnNodeAdded` / `OnNodeRemoved` | Lifecycle dispatch from `NotifyNodeAdded` |
 | `OnEvent`, `OnConditionRefresh`, `OnHistoryRead`, `OnHistoryUpdate` | Node or manager-level dispatch keyed by `NodeId` |
@@ -2973,8 +3085,8 @@ Recoverable bad data values do not prevent creating the monitored item.
 `AsyncCustomNodeManager` acquires current values through
 `NodeState.ReadAttributeAsync`, including initial creation, aggregate-filter
 validation and current-value fallbacks, lifecycle compatibility checks,
-reattachment/recovery, and re-enabling monitoring. Async `OnReadValueAsync`
-bindings therefore supply the first sample rather than the node's stored
+reattachment/recovery, and re-enabling monitoring. Asynchronous value sources
+therefore supply the first sample rather than the node's stored
 placeholder (OPC UA Part 4 [5.13.1.3](https://reference.opcfoundation.org/Core/Part4/v105/docs/5.13.1.3)).
 Provider awaits run outside the monitored-item registry semaphore; registration
 and cleanup remain serialized, and the operation lifetime prevents disposal
@@ -3235,11 +3347,10 @@ the declared signature — none of which the user has to spell out.
 Two overloads are emitted per method, shaped by the declared arguments:
 
 - **Inputs and outputs** →
-  `OnCall(Func<TIn1, …, TResult> handler)` (synchronous dispatch through
-  `MethodState.OnCallMethod2`) and
-  `OnCall(Func<TIn1, …, CancellationToken, ValueTask<TResult>> handler)`
-  (async dispatch through `MethodState.OnCallMethod2Async`, awaited inside
-  `AsyncCustomNodeManager.CallAsync` so the lambda may freely `await`).
+  `OnCall(Func<TIn1, …, TResult> handler)` and
+  `OnCall(Func<TIn1, …, CancellationToken, ValueTask<TResult>> handler)`.
+  Both bind `MethodState.OnCall`; the async handler is awaited inside
+  `AsyncCustomNodeManager.CallAsync`, so the lambda may freely `await`.
 - **Inputs but no output** (a `void`-returning action) →
   `OnCall(Action<TIn1, …> handler)` and
   `OnCall(Func<TIn1, …, CancellationToken, ValueTask> handler)`. The inputs
@@ -3307,33 +3418,26 @@ each shape over a real `Session.CallAsync(...)`.
 
 #### Complete Method results and diagnostic forwarding
 
-Use `OnCallWithResult` when a Method handler must return operation diagnostics
-and ordered input-argument results as well as output values. The ordinary
-`OnCall` handlers remain available for methods that only need an operation result
-and output values.
-
-Configure a predefined method through the fluent node-manager builder:
+When a Method handler must return operation diagnostics and ordered
+input-argument results as well as output values, pass a
+`MethodInvocationResult` to `call.Complete`:
 
 ```csharp
 builder.Node<MethodState>(methodId)
-    .OnCallWithResult(async (context, method, objectId, inputs, ct) =>
+    .OnCall(async (context, call) =>
     {
-        MethodInvocationResult result =
-            await device.InvokeAsync(objectId, inputs, ct).ConfigureAwait(false);
-        return result;
+        MethodInvocationResult result = await device
+            .InvokeAsync(call.ObjectId, call.InputArguments, context.CancellationToken)
+            .ConfigureAwait(false);
+        return call.Complete(result);
     });
 ```
 
 The hook also works on the `IVirtualNodeBuilder` returned by `ResolveNodes`.
 Its handler is applied to each materialized method without replacing an existing
-handler. Typed method builders retain their concrete `INodeBuilder<TState>` type
-when chaining the extension. For direct configuration, assign the same delegate
-to `MethodState.OnCallMethodWithResultAsync`.
-
-Fluent registration rejects duplicate complete-result handlers and mixing
-complete-result and ordinary handlers with `BadConfigurationError`, in either
-registration order. A synchronous call returns `BadNotSupported` rather than
-blocking on a complete-result handler.
+handler. For direct configuration, assign the same delegate to
+`MethodState.OnCall`. Fluent registration rejects a second `OnCall` on the same
+method with `BadConfigurationError`.
 
 `MethodState.CallAsync` validates executability, access, input count, and input
 types before invoking the handler. The handler receives the actual receiver

@@ -19,17 +19,17 @@ namespace Opc.Ua.XRegistry.Tests
             (XRegistryRegistrationNodeManager nodeManager, RegistryState registry, _) =
                 await CreateAddressSpaceAsync().ConfigureAwait(false);
             using XRegistryRegistrationNodeManager manager = nodeManager;
-            CreateGroupMethodStateResult groupResult = await registry.CreateGroup!.OnCallAsync!(
-                manager.SystemContext, registry.CreateGroup, registry.NodeId,
-                "schemas", CancellationToken.None).ConfigureAwait(false);
+            CreateGroupMethodStateResult groupResult = await registry.CreateGroup!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext), registry.CreateGroup, registry.NodeId,
+                "schemas").ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(groupResult.ServiceResult), Is.True);
             var group = (GroupState)manager.Find(groupResult.GroupNodeId)!;
-            CreateResourceMethodStateResult first = await group.CreateResource!.OnCallAsync!(
-                manager.SystemContext, group.CreateResource, group.NodeId,
-                "pump", firstVersion, false, CancellationToken.None).ConfigureAwait(false);
-            CreateResourceMethodStateResult second = await group.CreateResource.OnCallAsync!(
-                manager.SystemContext, group.CreateResource, group.NodeId,
-                "pump", "v8", false, CancellationToken.None).ConfigureAwait(false);
+            CreateResourceMethodStateResult first = await group.CreateResource!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext), group.CreateResource, group.NodeId,
+                "pump", firstVersion, false).ConfigureAwait(false);
+            CreateResourceMethodStateResult second = await group.CreateResource.OnCall!(
+                new NodeCallbackContext(manager.SystemContext), group.CreateResource, group.NodeId,
+                "pump", "v8", false).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(first.ServiceResult), Is.True);
             Assert.That(ServiceResult.IsGood(second.ServiceResult), Is.True);
             Assert.That(first.ResourceNodeId, Is.Not.EqualTo(second.ResourceNodeId));
@@ -52,17 +52,17 @@ namespace Opc.Ua.XRegistry.Tests
             Assert.That(firstNode.VersionId!.Value, Is.EqualTo(firstVersion));
             Assert.That(secondNode.VersionId!.Value, Is.EqualTo("v8"));
 
-            DeleteMethodStateResult versionDeleted = await firstNode.Delete!.OnCallAsync!(
-                manager.SystemContext, firstNode.Delete, firstNode.NodeId,
-                firstNode.Epoch!.Value, CancellationToken.None).ConfigureAwait(false);
+            DeleteMethodStateResult versionDeleted = await firstNode.Delete!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext), firstNode.Delete, firstNode.NodeId,
+                firstNode.Epoch!.Value).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(versionDeleted.ServiceResult), Is.True);
             Assert.That(manager.Find(firstNode.NodeId), Is.Null);
             Assert.That(manager.Find(logical.NodeId), Is.SameAs(logical));
             Assert.That(manager.Find(secondNode.NodeId), Is.SameAs(secondNode));
 
-            DeleteMethodStateResult resourceDeleted = await logical.Delete!.OnCallAsync!(
-                manager.SystemContext, logical.Delete, logical.NodeId,
-                logical.MetaEpoch!.Value, CancellationToken.None).ConfigureAwait(false);
+            DeleteMethodStateResult resourceDeleted = await logical.Delete!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext), logical.Delete, logical.NodeId,
+                logical.MetaEpoch!.Value).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(resourceDeleted.ServiceResult), Is.True);
             Assert.That(manager.Find(logical.NodeId), Is.Null);
             Assert.That(manager.Find(secondNode.NodeId), Is.Null);
@@ -83,8 +83,8 @@ namespace Opc.Ua.XRegistry.Tests
                     events.Add(evt);
                 }
             };
-            CreateGroupMethodStateResult groupResult = await registry.CreateGroup!.OnCallAsync!(
-                manager.SystemContext, registry.CreateGroup, registry.NodeId, "schemas", CancellationToken.None)
+            CreateGroupMethodStateResult groupResult = await registry.CreateGroup!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext), registry.CreateGroup, registry.NodeId, "schemas")
                 .ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(groupResult.ServiceResult), Is.True);
             var group = (GroupState)manager.Find(groupResult.GroupNodeId)!;
@@ -199,9 +199,9 @@ namespace Opc.Ua.XRegistry.Tests
             GroupState group,
             string versionId)
         {
-            CreateResourceMethodStateResult created = await group.CreateResource!.OnCallAsync!(
-                manager.SystemContext, group.CreateResource, group.NodeId,
-                "pump", versionId, false, CancellationToken.None).ConfigureAwait(false);
+            CreateResourceMethodStateResult created = await group.CreateResource!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext), group.CreateResource, group.NodeId,
+                "pump", versionId, false).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(created.ServiceResult), Is.True);
             return (ResourceState)manager.Find(created.ResourceNodeId)!;
         }
@@ -213,8 +213,8 @@ namespace Opc.Ua.XRegistry.Tests
             string value,
             uint epoch)
         {
-            return labels.AddAttribute!.OnCallAsync!(
-                manager.SystemContext, labels.AddAttribute, labels.NodeId, key, value, epoch, CancellationToken.None);
+            return labels.AddAttribute!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext), labels.AddAttribute, labels.NodeId, key, value, epoch);
         }
 
         private static ValueTask<RemoveAttributeMethodStateResult> RemoveLabelAsync(
@@ -223,8 +223,8 @@ namespace Opc.Ua.XRegistry.Tests
             string key,
             uint epoch)
         {
-            return labels.RemoveAttribute!.OnCallAsync!(
-                manager.SystemContext, labels.RemoveAttribute, labels.NodeId, key, epoch, CancellationToken.None);
+            return labels.RemoveAttribute!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext), labels.RemoveAttribute, labels.NodeId, key, epoch);
         }
 
         private static ResourceState LogicalResourceOf(ResourceState version)

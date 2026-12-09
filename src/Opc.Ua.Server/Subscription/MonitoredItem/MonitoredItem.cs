@@ -262,7 +262,7 @@ namespace Opc.Ua.Server
                 if (storedMonitoredItem.IsDetached ||
                     storedMonitoredItem is IStoredMonitoredItemInvalidation { IsTerminal: true })
                 {
-                    m_slot = (sourceGeneration ?? MasterNodeManager.GetSourceGeneration(server, nodeManager)).Slot;
+                    m_slot = (sourceGeneration ?? NodeManagerEventSources.GetSourceGeneration(server, nodeManager)).Slot;
                 }
                 else
                 {
@@ -1592,7 +1592,7 @@ namespace Opc.Ua.Server
         {
             IAsyncNodeManager source = nodeManager ?? throw new ArgumentNullException(nameof(nodeManager));
             NodeManagerGeneration generation = sourceGeneration ??
-                MasterNodeManager.GetSourceGeneration(m_server, source);
+                NodeManagerEventSources.GetSourceGeneration(m_server, source);
             if (Generation?.TryGetGeneration(out NodeManagerGeneration? previous) == true)
             {
                 previous!.MonitoredItems.TryRemove(this, out _);

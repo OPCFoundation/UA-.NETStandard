@@ -123,12 +123,11 @@ namespace Opc.Ua.Server.Tests.Redundancy
             int liveCalls = 0;
             variable.EnableDistributedValueParticipation(cache, TimeSpan.FromMinutes(1), LiveRead);
 
-            AttributeWriteResult writeResult = await variable.OnWriteValueAsync!(
-                m_systemContext, variable, default, new Variant(8.0), default).ConfigureAwait(false);
+            AttributeWriteResult writeResult = await WriteThroughSourceAsync(variable, default, new Variant(8.0))
+                .ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(writeResult.Result), Is.True);
 
-            AttributeReadResult readResult = await variable.OnReadValueAsync!(
-                m_systemContext, variable, default, new QualifiedName(), default).ConfigureAwait(false);
+            ValueReadResult readResult = await ReadThroughSourceAsync(variable, default).ConfigureAwait(false);
 
             Assert.That(readResult.Value, Is.EqualTo(new Variant(8.0)), "the written value is served from the cache");
             Assert.That(liveCalls, Is.Zero, "a fresh written value must be served without a live read");
@@ -157,24 +156,20 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             variable.EnableDistributedValueParticipation(cache, TimeSpan.FromMinutes(1), LiveRead);
 
-            AttributeWriteResult writeResult = await variable.OnWriteValueAsync!(
-                m_systemContext, variable, NumericRange.Parse("1:2"), Variant.From(s_slice), default)
+            AttributeWriteResult writeResult = await WriteThroughSourceAsync(variable, NumericRange.Parse("1:2"), Variant.From(s_slice))
                 .ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(writeResult.Result), Is.True);
 
-            AttributeReadResult fullRead = await variable.OnReadValueAsync!(
-                m_systemContext, variable, default, new QualifiedName(), default).ConfigureAwait(false);
+            ValueReadResult fullRead = await ReadThroughSourceAsync(variable, default).ConfigureAwait(false);
             Assert.That(fullRead.Value.GetInt32Array(), Is.EqualTo(s_merged.ToArrayOf()),
                 "only the addressed elements may change; the slice must not become the whole value");
 
-            AttributeReadResult rangeRead = await variable.OnReadValueAsync!(
-                m_systemContext, variable, NumericRange.Parse("2"), new QualifiedName(), default)
+            ValueReadResult rangeRead = await ReadThroughSourceAsync(variable, NumericRange.Parse("2"))
                 .ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(rangeRead.Result), Is.True);
             Assert.That(rangeRead.Value.GetInt32Array(), Is.EqualTo(s_rangeRead.ToArrayOf()));
 
-            AttributeWriteResult outOfRange = await variable.OnWriteValueAsync!(
-                m_systemContext, variable, NumericRange.Parse("10:11"), Variant.From(s_slice), default)
+            AttributeWriteResult outOfRange = await WriteThroughSourceAsync(variable, NumericRange.Parse("10:11"), Variant.From(s_slice))
                 .ConfigureAwait(false);
             Assert.That(ServiceResult.IsBad(outOfRange.Result), Is.True);
 
@@ -206,16 +201,13 @@ namespace Opc.Ua.Server.Tests.Redundancy
             int liveReads = 0;
             variable.EnableDistributedValueParticipation(cache, TimeSpan.FromMinutes(1), LiveRead);
 
-            Task<AttributeWriteResult> first = variable.OnWriteValueAsync!(
-                m_systemContext, variable, NumericRange.Parse("1"), Variant.From(s_first), default).AsTask();
-            Task<AttributeWriteResult> second = variable.OnWriteValueAsync!(
-                m_systemContext, variable, NumericRange.Parse("2"), Variant.From(s_second), default).AsTask();
+            Task<AttributeWriteResult> first = WriteThroughSourceAsync(variable, NumericRange.Parse("1"), Variant.From(s_first)).AsTask();
+            Task<AttributeWriteResult> second = WriteThroughSourceAsync(variable, NumericRange.Parse("2"), Variant.From(s_second)).AsTask();
             firstReadGate.SetResult(true);
             AttributeWriteResult[] results = await Task.WhenAll(first, second);
 
             Assert.That(results.All(r => ServiceResult.IsGood(r.Result)), Is.True);
-            AttributeReadResult read = await variable.OnReadValueAsync!(
-                m_systemContext, variable, default, new QualifiedName(), default);
+            ValueReadResult read = await ReadThroughSourceAsync(variable, default);
             Assert.That(read.Value.GetInt32Array(), Is.EqualTo(s_bothSlices.ToArrayOf()));
 
             async ValueTask<DataValue> LiveRead(CancellationToken ct)
@@ -277,12 +269,10 @@ namespace Opc.Ua.Server.Tests.Redundancy
             int liveCalls = 0;
             variable.EnableDistributedValueParticipation(cache, TimeSpan.FromMinutes(1), LiveRead);
 
-            AttributeReadResult firstRead = await variable.OnReadValueAsync!(
-                m_systemContext, variable, default, new QualifiedName(), default).ConfigureAwait(false);
-            AttributeReadResult secondRead = await variable.OnReadValueAsync!(
-                m_systemContext, variable, default, new QualifiedName(), default).ConfigureAwait(false);
-            AttributeWriteResult writeResult = await variable.OnWriteValueAsync!(
-                m_systemContext, variable, default, new Variant(8.0), default).ConfigureAwait(false);
+            ValueReadResult firstRead = await ReadThroughSourceAsync(variable, default).ConfigureAwait(false);
+            ValueReadResult secondRead = await ReadThroughSourceAsync(variable, default).ConfigureAwait(false);
+            AttributeWriteResult writeResult = await WriteThroughSourceAsync(variable, default, new Variant(8.0))
+                .ConfigureAwait(false);
 
             Assert.That(firstRead.Value, Is.EqualTo(new Variant(5.0)));
             Assert.That(secondRead.Value, Is.EqualTo(new Variant(5.0)));
@@ -297,6 +287,27 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 liveCalls++;
                 return new ValueTask<DataValue>(new DataValue(new Variant(5.0), StatusCodes.Good, DateTimeUtc.Now));
             }
+        }
+
+        private ValueTask<ValueReadResult> ReadThroughSourceAsync(BaseVariableState variable, NumericRange indexRange)
+        {
+            var source = (CallbackValueSource)variable.ValueSource;
+            return source.Read!(
+                new NodeCallbackContext(m_systemContext),
+                variable,
+                new ValueReadRequest(indexRange, default, variable.Value, variable.StatusCode, variable.Timestamp));
+        }
+
+        private ValueTask<AttributeWriteResult> WriteThroughSourceAsync(
+            BaseVariableState variable,
+            NumericRange indexRange,
+            Variant value)
+        {
+            var source = (CallbackValueSource)variable.ValueSource;
+            return source.Write!(
+                new NodeCallbackContext(m_systemContext),
+                variable,
+                new ValueWriteRequest(value, indexRange, StatusCodes.Good, DateTimeUtc.MinValue));
         }
     }
 }

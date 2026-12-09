@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Opc.Ua
 {
@@ -151,16 +153,67 @@ namespace Opc.Ua
                 }
             }
 
-            static void Wire(
+            void Wire(
                 MethodState method,
-                GenericMethodCalledEventHandler onCall,
+                Func<ISystemContext, MethodState, ArrayOf<Variant>, List<Variant>, ServiceResult> onCall,
                 NodeAttributeEventHandler<bool> onReadExecutable,
                 NodeAttributeEventHandler<bool> onReadUserExecutable)
             {
-                method.OnCallMethod = onCall;
+                method.OnCall = new CauseBinding(this, onCall).InvokeAsync;
                 method.OnReadExecutable = onReadExecutable;
                 method.OnReadUserExecutable = onReadUserExecutable;
             }
+        }
+
+        /// <summary>
+        /// Whether <paramref name="handler"/> is a cause binding of this state machine,
+        /// as <see cref="WireCauseMethods"/> assigns it.
+        /// </summary>
+        internal bool IsCauseBinding(MethodCallHandler handler)
+        {
+            return handler.Target is CauseBinding binding && ReferenceEquals(binding.Owner, this);
+        }
+
+        /// <summary>
+        /// Whether <paramref name="handler"/> is the built-in cause handler of any program
+        /// state machine. An application binding may replace it.
+        /// </summary>
+        internal static bool IsDefaultCauseBinding(MethodCallHandler? handler)
+        {
+            return handler?.Target is CauseBinding;
+        }
+
+        /// <summary>
+        /// Binds a cause method to its handler, which fills a list of outputs.
+        /// </summary>
+        private sealed class CauseBinding
+        {
+            public CauseBinding(
+                ProgramStateMachineState owner,
+                Func<ISystemContext, MethodState, ArrayOf<Variant>, List<Variant>, ServiceResult> onCall)
+            {
+                Owner = owner;
+                m_onCall = onCall;
+            }
+
+            public ProgramStateMachineState Owner { get; }
+
+            public ValueTask<ServiceResult> InvokeAsync(NodeCallbackContext context, MethodCall call)
+            {
+                var outputs = new List<Variant>(call.OutputArguments);
+                ServiceResult result = m_onCall(
+                    context.SystemContext,
+                    call.Method,
+                    call.InputArguments,
+                    outputs);
+                for (int ii = 0; ii < outputs.Count && ii < call.OutputArguments.Length; ii++)
+                {
+                    call.OutputArguments[ii] = outputs[ii];
+                }
+                return new ValueTask<ServiceResult>(result);
+            }
+
+            private readonly Func<ISystemContext, MethodState, ArrayOf<Variant>, List<Variant>, ServiceResult> m_onCall;
         }
 
         /// <summary>

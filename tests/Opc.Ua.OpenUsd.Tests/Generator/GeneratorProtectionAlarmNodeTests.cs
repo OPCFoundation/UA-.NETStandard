@@ -66,15 +66,15 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
             GeneratorModel.GeneratorProtectionAlarmState alarm = CreateAlarm(context);
 
             Assert.That(alarm.IsCreated, Is.False);
-            Assert.That(alarm.Enable!.OnCallMethod, Is.Null);
-            Assert.That(alarm.Disable!.OnCallMethod, Is.Null);
+            Assert.That(alarm.Enable!.OnCall, Is.Null);
+            Assert.That(alarm.Disable!.OnCall, Is.Null);
             Assert.That(alarm.AddComment!.OnCall, Is.Null);
 
             alarm.CreateAsPredefinedNode(context);
 
             Assert.That(alarm.IsCreated, Is.True);
-            Assert.That(alarm.Enable.OnCallMethod, Is.Not.Null);
-            Assert.That(alarm.Disable.OnCallMethod, Is.Not.Null);
+            Assert.That(alarm.Enable.OnCall, Is.Not.Null);
+            Assert.That(alarm.Disable.OnCall, Is.Not.Null);
             Assert.That(alarm.AddComment.OnCall, Is.Not.Null);
         }
 

@@ -265,7 +265,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
                 manager.FindPredefinedNode<AliasNameCategoryState>(ObjectIds.TagVariables);
             Assert.That(category, Is.Not.Null);
             Assert.That(category.FindAlias, Is.Not.Null);
-            Assert.That(category.FindAlias.OnCallAsync, Is.Not.Null,
+            Assert.That(category.FindAlias.OnCall, Is.Not.Null,
                 "Alias query methods must remain available independently of materialization.");
 
             ushort namespaceIndex = m_server.NamespaceUris.GetIndexOrAppend(Ua.Namespaces.OpcUa + "Diagnostics");
@@ -285,9 +285,9 @@ namespace Opc.Ua.Server.Tests.AliasNames
                 Assert.That(references[0].ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.AliasFor));
                 Assert.That(references[0].IsInverse, Is.True);
                 Assert.That(references[0].TargetId, Is.EqualTo(new ExpandedNodeId(aliasId)));
-                Assert.That(category.FindAliasVerbose?.OnCallAsync, Is.Not.Null);
-                Assert.That(category.AddAliasesToCategory?.OnCallAsync, Is.Not.Null);
-                Assert.That(category.DeleteAliasesFromCategory?.OnCallAsync, Is.Not.Null);
+                Assert.That(category.FindAliasVerbose?.OnCall, Is.Not.Null);
+                Assert.That(category.AddAliasesToCategory?.OnCall, Is.Not.Null);
+                Assert.That(category.DeleteAliasesFromCategory?.OnCall, Is.Not.Null);
                 Assert.That(category.LastChange, Is.Not.Null);
             }
             else

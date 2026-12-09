@@ -192,13 +192,23 @@ namespace Opc.Ua.WotCon.Server.Registry
             m_file.OpenCount?.Value = 0;
             m_file.MaxByteStringLength?.Value = (uint)maxDocumentSize;
 
-            m_file.Open?.OnCall = new OpenMethodStateMethodCallHandler(OnOpen);
-            m_file.Open?.OnCallAsync = new OpenMethodStateMethodAsyncCallHandler(OnOpenAsync);
-            m_file.Close?.OnCallAsync = new CloseMethodStateMethodAsyncCallHandler(OnCloseAsync);
-            m_file.Read?.OnCallAsync = new ReadMethodStateMethodAsyncCallHandler(OnReadAsync);
-            m_file.Write?.OnCall = new WriteMethodStateMethodCallHandler(OnWrite);
-            m_file.GetPosition?.OnCall = new GetPositionMethodStateMethodCallHandler(OnGetPosition);
-            m_file.SetPosition?.OnCall = new SetPositionMethodStateMethodCallHandler(OnSetPosition);
+            m_file.Open?.OnCall = (c, m, o, mode) =>
+                OnOpenAsync(c.SystemContext, m, o, mode, c.CancellationToken);
+            m_file.Close?.OnCall = (c, m, o, fileHandle) =>
+                OnCloseAsync(c.SystemContext, m, o, fileHandle, c.CancellationToken);
+            m_file.Read?.OnCall = (c, m, o, fileHandle, length) =>
+                OnReadAsync(c.SystemContext, m, o, fileHandle, length, c.CancellationToken);
+            m_file.Write?.OnCall = (c, m, o, fileHandle, data) =>
+                new ValueTask<WriteMethodStateResult>(OnWrite(c.SystemContext, m, o, fileHandle, data));
+            m_file.GetPosition?.OnCall = (c, m, o, fileHandle) =>
+            {
+                ulong position = 0;
+                ServiceResult result = OnGetPosition(c.SystemContext, m, o, fileHandle, ref position);
+                return new ValueTask<GetPositionMethodStateResult>(
+                    new GetPositionMethodStateResult { ServiceResult = result, Position = position });
+            };
+            m_file.SetPosition?.OnCall = (c, m, o, fileHandle, position) =>
+                new ValueTask<SetPositionMethodStateResult>(OnSetPosition(c.SystemContext, m, o, fileHandle, position));
         }
 
         /// <summary>
