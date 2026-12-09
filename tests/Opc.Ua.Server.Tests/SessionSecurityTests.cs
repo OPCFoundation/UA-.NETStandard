@@ -662,12 +662,12 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task ActivateSessionWrapsUnexpectedAuthenticationFailuresAsync()
+        public async Task OnlyCredentialRejectionsCountTowardSessionLockoutAsync()
         {
             EndpointDescription endpoint = CreateEndpoint(
                 MessageSecurityMode.SignAndEncrypt,
                 includeUserName: true);
-            using SecuritySessionManager manager = CreateManager();
+            using SecuritySessionManager manager = CreateManager(maxFailedAuthenticationAttempts: 1);
             CreatedSession created = await CreateSessionAsync(
                 manager,
                 endpoint,
@@ -678,21 +678,22 @@ namespace Opc.Ua.Server.Tests
                 created.ClientNonce,
                 created.ServerNonce,
                 m_clientCertificate);
-            manager.FailNextAuthentication(
-                new InvalidOperationException("identity store unavailable"));
 
-            // A non-ServiceResultException from an identity provider must surface
-            // as Bad_IdentityTokenInvalid rather than escaping as an internal fault.
-            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
-                async () => await manager.ActivateSessionAsync(
-                    created.Context,
-                    created.Result.AuthenticationToken,
-                    signature,
-                    CreateUserNameToken("alice"),
-                    null,
-                    [],
-                    default).ConfigureAwait(false)))!;
+            async Task<ServiceResultException> RejectActivationAsync()
+            {
+                return (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await manager.ActivateSessionAsync(
+                        created.Context,
+                        created.Result.AuthenticationToken,
+                        signature,
+                        CreateUserNameToken("alice"),
+                        null,
+                        [],
+                        default).ConfigureAwait(false)))!;
+            }
 
+            manager.FailNextAuthentication(new InvalidOperationException("identity store unavailable"));
+            ServiceResultException exception = await RejectActivationAsync().ConfigureAwait(false);
             Assert.Multiple(() =>
             {
                 Assert.That(
@@ -702,6 +703,14 @@ namespace Opc.Ua.Server.Tests
                     exception.InnerException,
                     Is.TypeOf<InvalidOperationException>());
             });
+
+            manager.FailNextAuthentication(new ServiceResultException(StatusCodes.BadIdentityTokenInvalid));
+            exception = await RejectActivationAsync().ConfigureAwait(false);
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadIdentityTokenInvalid));
+
+            exception = await RejectActivationAsync().ConfigureAwait(false);
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(exception.Message, Does.Contain("Too many failed authentication attempts"));
         }
 
         [Test]

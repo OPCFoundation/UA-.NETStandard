@@ -357,9 +357,9 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task FailureRacingWithSaturationBlocksUntrackedAccountsAsync()
+        public async Task PerOriginSaturationRaceBlocksOnlyUntrackedAccountsFromThatOriginAsync()
         {
-            const string sessionName = nameof(FailureRacingWithSaturationBlocksUntrackedAccountsAsync);
+            const string sessionName = nameof(PerOriginSaturationRaceBlocksOnlyUntrackedAccountsFromThatOriginAsync);
             EndpointDescription endpoint = FindTcpEndpoint(m_server.GetEndpoints());
             UserTokenPolicy policy = endpoint.UserIdentityTokens.Find(
                 item => item.TokenType == UserTokenType.UserName)
@@ -445,6 +445,21 @@ namespace Opc.Ua.Server.Tests
                     second, secondHeader, secondSession.ServerSignature, [], [],
                     new ExtensionObject(token), null, RequestLifetime.None).ConfigureAwait(false));
             Assert.That(rejected.Message, Does.Contain("tracking is temporarily at capacity"));
+
+            SecureChannelContext otherOrigin = CreateSecureChannelContext(
+                sessionName + "3", endpoint, IPAddress.Parse("192.0.2.2"));
+            var otherHeader = new RequestHeader();
+            CreateSessionResponse otherSession = await m_server.CreateSessionAsync(
+                otherOrigin, otherHeader, null, null, null, sessionName + "3", default, default,
+                ServerFixtureUtils.DefaultSessionTimeout,
+                ServerFixtureUtils.DefaultMaxResponseMessageSize,
+                RequestLifetime.None).ConfigureAwait(false);
+            otherHeader.AuthenticationToken = otherSession.AuthenticationToken;
+            activated = await m_server.ActivateSessionAsync(
+                otherOrigin, otherHeader, otherSession.ServerSignature, [], [],
+                new ExtensionObject(token), null, RequestLifetime.None).ConfigureAwait(false);
+            ServerFixtureUtils.ValidateResponse(activated.ResponseHeader);
+            await m_server.CloseSessionAsync(otherOrigin, otherHeader, true, RequestLifetime.None).ConfigureAwait(false);
 
             m_server.CurrentInstance.SessionManager.ClearAuthenticationLockouts();
             activated = await m_server.ActivateSessionAsync(

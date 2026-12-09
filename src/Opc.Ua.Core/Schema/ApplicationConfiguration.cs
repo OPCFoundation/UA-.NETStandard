@@ -1401,7 +1401,8 @@ namespace Opc.Ua
         /// do not have account counters. Each table has its own global limit, and the
         /// account table also has a per-origin limit. At capacity, existing entries are
         /// retained and new keys are rejected until space is available. A failure that
-        /// races with saturation blocks new keys in that table for five minutes.
+        /// races with saturation blocks new keys for five minutes, scoped to the origin
+        /// for per-origin saturation or to the table for global saturation.
         /// With auditing enabled, blocked attempts produce a failed AuditActivateSessionEvent
         /// without invoking user token authenticators. A value of zero or less disables lockout.
         /// </summary>
