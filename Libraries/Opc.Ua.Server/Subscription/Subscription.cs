@@ -1630,6 +1630,15 @@ namespace Opc.Ua.Server
 
             // links that were not added with SetTriggering are not counted.
             m_triggeringLinkCount = Math.Max(0, m_triggeringLinkCount - removed);
+
+            // give back the memory of a list that lost most of its links. The list
+            // itself stays, an item with an empty list is handled as before.
+            if (removed > 0 &&
+                triggeredItems.Capacity > kMinTriggeringListCapacity &&
+                triggeredItems.Count < triggeredItems.Capacity / 4)
+            {
+                triggeredItems.TrimExcess();
+            }
         }
 
         /// <summary>
@@ -2896,6 +2905,11 @@ namespace Opc.Ua.Server
         /// The most triggering links a subscription takes.
         /// </summary>
         private const int kMaxTriggeringLinks = 262144;
+
+        /// <summary>
+        /// A list of triggering links up to this capacity is not made smaller.
+        /// </summary>
+        private const int kMinTriggeringListCapacity = 16;
         private readonly bool m_supportsDurable;
         private readonly ILogger m_logger;
     }

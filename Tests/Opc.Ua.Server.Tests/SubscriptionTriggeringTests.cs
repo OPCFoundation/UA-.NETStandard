@@ -285,6 +285,37 @@ namespace Opc.Ua.Server.Tests
             Assert.That(links[2].Select(l => l.Id), Is.EqualTo(new uint[] { 3 }));
         }
 
+        [Test]
+        public async Task ListsGiveBackTheirMemoryWhenLinksAreRemovedAsync()
+        {
+            using Subscription subscription = CreateSubscription();
+            AddItems(subscription, 1, 2002);
+            AssertAllGood(Link(subscription, 1, Ids(3, 1000)));
+            AssertAllGood(Link(subscription, 2, Ids(1003, 1000)));
+
+            Dictionary<uint, List<ITriggeredMonitoredItem>> links = GetLinks(subscription);
+            Assert.That(links[1].Capacity, Is.GreaterThanOrEqualTo(1000));
+
+            // all links but one are removed with SetTriggering.
+            AssertAllGood(Unlink(subscription, 1, Ids(4, 999)));
+            Assert.That(links[1].Select(l => l.Id), Is.EqualTo(new uint[] { 3 }));
+            Assert.That(links[1].Capacity, Is.LessThanOrEqualTo(16));
+
+            // all targets of an item are deleted, the empty list stays.
+            DeleteMonitoredItemsResponse response = await subscription
+                .DeleteMonitoredItemsAsync(m_context, Ids(1003, 1000))
+                .ConfigureAwait(false);
+            AssertAllGood(response.Results);
+            Assert.That(links[2], Is.Empty);
+            Assert.That(links[2].Capacity, Is.LessThanOrEqualTo(16));
+
+            // the lists are used as before.
+            AssertAllGood(Link(subscription, 1, [4, 5]));
+            AssertAllGood(Link(subscription, 2, [1, 3]));
+            Assert.That(links[1].Select(l => l.Id), Is.EqualTo(new uint[] { 3, 4, 5 }));
+            Assert.That(links[2].Select(l => l.Id), Is.EqualTo(new uint[] { 1, 3 }));
+        }
+
         private Subscription CreateSubscription()
         {
             return new Subscription(
