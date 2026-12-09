@@ -8,9 +8,10 @@ namespace Opc.Ua
     /// </summary>
     /// <remarks>
     /// <see cref="WriteValue"/> is a value type: it holds only the fields
-    /// sent on the wire. A server keeps the per-operation processing state
-    /// (node handle, processed flag, parsed index range) in a separate array
-    /// (see <c>Opc.Ua.Server.NodeOperationState</c>). Pass it by
+    /// sent on the wire. A server node manager gets the per-operation state
+    /// from the operation it is handed: <c>Opc.Ua.Server.WriteOperation.Handle</c>
+    /// for the node handle and <c>Opc.Ua.Server.WriteOperation.IndexRange</c> for
+    /// the parsed index range. Pass it by
     /// <see langword="in"/> or <see langword="ref"/> on hot paths: it
     /// carries a <see cref="DataValue"/>.
     /// </remarks>

@@ -10,9 +10,10 @@ namespace Opc.Ua
     /// </summary>
     /// <remarks>
     /// <see cref="ReadValueId"/> is a value type: it holds only the fields
-    /// sent on the wire. A server keeps the per-operation processing state
-    /// (node handle, processed flag, parsed index range) in a separate array
-    /// (see <c>Opc.Ua.Server.NodeOperationState</c>).
+    /// sent on the wire. A server node manager gets the per-operation state
+    /// from the operation it is handed: <c>Opc.Ua.Server.ReadOperation.Handle</c>
+    /// for the node handle and <c>Opc.Ua.Server.ReadOperation.IndexRange</c> for
+    /// the parsed index range.
     /// </remarks>
     public partial struct ReadValueId
     {
