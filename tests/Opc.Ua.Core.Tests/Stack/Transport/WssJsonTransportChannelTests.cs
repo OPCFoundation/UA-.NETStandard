@@ -491,6 +491,51 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 Assert.That(server.AcceptedConnections, Is.EqualTo(1));
             });
         }
+
+        /// <summary>
+        /// Shutdown interrupts the active exchange and drains queued requests without disposing
+        /// the gate while they can still wait on or release it.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ShutdownWithActiveAndQueuedRequestsAsync(bool dispose)
+        {
+            await using var server = new StalledWssJsonServer(holdFirstResponse: true);
+            using var channel = new WssJsonTransportChannel(m_telemetry);
+            await OpenChannelAsync(channel, server.EndpointUrl, operationTimeout: 0).ConfigureAwait(false);
+
+            Task<IServiceResponse> active = channel.SendRequestAsync(new ReadRequest()).AsTask();
+            await server.WaitForRequestAsync(1).ConfigureAwait(false);
+            Task<IServiceResponse> queued = channel.SendRequestAsync(new ReadRequest()).AsTask();
+            Assert.That(queued.IsCompleted, Is.False);
+
+            if (dispose)
+            {
+                channel.Dispose();
+            }
+            else
+            {
+                await channel.CloseAsync().AsTask().WaitAsync(s_clientWaitTimeout).ConfigureAwait(false);
+                channel.Dispose();
+            }
+
+            await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await WaitForClientAsync(active).ConfigureAwait(false));
+            ServiceResultException failure = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await WaitForClientAsync(queued).ConfigureAwait(false)))!;
+            ServiceResultException subsequent = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await WaitForClientAsync(channel.SendRequestAsync(new ReadRequest()).AsTask())
+                    .ConfigureAwait(false)))!;
+
+            await channel.CloseAsync().ConfigureAwait(false);
+            channel.Dispose();
+            Assert.Multiple(() =>
+            {
+                Assert.That(failure.StatusCode, Is.EqualTo((uint)StatusCodes.BadNotConnected));
+                Assert.That(subsequent.StatusCode, Is.EqualTo((uint)StatusCodes.BadNotConnected));
+                Assert.That(server.AcceptedConnections, Is.EqualTo(1));
+            });
+        }
 #endif
 
 #if NET5_0_OR_GREATER
@@ -734,7 +779,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             private static async Task<bool> ReceiveRequestAsync(WebSocket socket)
             {
                 byte[] buffer = new byte[8192];
-                ValueWebSocketReceiveResult result;
+                System.Net.WebSockets.ValueWebSocketReceiveResult result;
                 do
                 {
                     result = await socket.ReceiveAsync(

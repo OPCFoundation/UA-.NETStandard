@@ -60,6 +60,10 @@ namespace Opc.Ua.Bindings
                 m_settings?.ServerCertificate?.Dispose();
                 m_settings?.ClientCertificate?.Dispose();
                 m_settings?.ClientCertificateChain?.Dispose();
+                if (m_gateUsers == 0)
+                {
+                    m_requestGate.Dispose();
+                }
             }
         }
 
@@ -141,12 +145,19 @@ namespace Opc.Ua.Bindings
         /// <inheritdoc/>
         public async ValueTask CloseAsync(CancellationToken ct = default)
         {
+            if (!TryBeginGateOperation())
+            {
+                return;
+            }
             // If an exchange is in flight, disposing the socket interrupts it.
             // Only send a Close frame when no request is using the socket.
-            bool idle = await m_requestGate.WaitAsync(0, CancellationToken.None).ConfigureAwait(false);
-            (ClientWebSocket? ws, X509Certificate2? clientCertificate) = DetachSocket();
+            bool idle = false;
+            ClientWebSocket? ws = null;
+            X509Certificate2? clientCertificate = null;
             try
             {
+                idle = await m_requestGate.WaitAsync(0, CancellationToken.None).ConfigureAwait(false);
+                (ws, clientCertificate) = DetachSocket();
                 if (idle && ws?.State == WebSocketState.Open)
                 {
                     await CloseNormalAsync(ws, ct).ConfigureAwait(false);
@@ -160,6 +171,7 @@ namespace Opc.Ua.Bindings
                 {
                     m_requestGate.Release();
                 }
+                CompleteGateOperation();
             }
         }
 
@@ -188,6 +200,10 @@ namespace Opc.Ua.Bindings
             bool entered = false;
             ClientWebSocket? ws = null;
             bool completed = false;
+            if (!TryBeginGateOperation())
+            {
+                throw BadNotConnected();
+            }
             try
             {
                 await m_requestGate.WaitAsync(cts.Token).ConfigureAwait(false);
@@ -297,6 +313,38 @@ namespace Opc.Ua.Bindings
                 if (entered)
                 {
                     m_requestGate.Release();
+                }
+                CompleteGateOperation();
+            }
+        }
+
+        /// <summary>
+        /// Tracks both gate holders and waiters before they can race with disposal.
+        /// </summary>
+        private bool TryBeginGateOperation()
+        {
+            lock (m_socketLock)
+            {
+                if (m_disposed)
+                {
+                    return false;
+                }
+                m_gateUsers++;
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Disposes the gate after shutdown once every holder and waiter has left it.
+        /// </summary>
+        private void CompleteGateOperation()
+        {
+            lock (m_socketLock)
+            {
+                m_gateUsers--;
+                if (m_disposed && m_gateUsers == 0)
+                {
+                    m_requestGate.Dispose();
                 }
             }
         }
@@ -530,10 +578,8 @@ namespace Opc.Ua.Bindings
         private readonly ITelemetryContext m_telemetry;
         private readonly ILogger m_logger;
         private readonly Lock m_socketLock = new();
-        // WaitAsync never allocates a wait handle. Requests can still be releasing the gate after Dispose.
-#pragma warning disable CA2213 // TODO: Dispose the gate if the channel gains a shutdown path that drains all waiters.
         private readonly SemaphoreSlim m_requestGate = new(1, 1);
-#pragma warning restore CA2213
+        private int m_gateUsers;
         private ClientWebSocket? m_socket;
         private X509Certificate2? m_tlsClientCertificate;
         private bool m_disposed;
