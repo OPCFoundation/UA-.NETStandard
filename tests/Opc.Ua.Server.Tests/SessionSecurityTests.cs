@@ -1341,6 +1341,68 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        public async Task SecuredSaturatedTrackingAllowsTrackedAccountAndStillLimitsInvalidSignaturesAsync()
+        {
+            EndpointDescription endpoint = CreateEndpoint(MessageSecurityMode.SignAndEncrypt, includeUserName: true);
+            using SecuritySessionManager manager = CreateManager(maxFailedAuthenticationAttempts: 5);
+            CreatedSession created = await CreateSessionAsync(
+                manager, endpoint, "client-channel", m_clientCertificate).ConfigureAwait(false);
+            SignatureData valid = CreateClientSignature(
+                created.Context, created.ClientNonce, created.ServerNonce, m_clientCertificate);
+            SignatureData invalid = CreateClientSignature(
+                created.Context, created.ClientNonce, created.ServerNonce, m_otherClientCertificate);
+
+            for (int i = 0; i < 256; i++)
+            {
+                manager.FailNextAuthentication(new ServiceResultException(StatusCodes.BadIdentityTokenRejected));
+                ServiceResultException failure = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await manager.ActivateSessionAsync(
+                        created.Context, created.Result.AuthenticationToken, valid,
+                        CreateUserNameToken($"user-{i}"), null!, [], default).ConfigureAwait(false)))!;
+                Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadIdentityTokenRejected));
+            }
+
+            ServiceResultException rejected = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                await manager.ActivateSessionAsync(
+                    created.Context, created.Result.AuthenticationToken, invalid,
+                    CreateUserNameToken("user-0"), null!, [], default).ConfigureAwait(false)))!;
+            Assert.That(rejected.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(rejected.Message, Does.Contain("tracking is temporarily at capacity"));
+
+            rejected = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                await manager.ActivateSessionAsync(
+                    created.Context, created.Result.AuthenticationToken, valid,
+                    CreateUserNameToken("untracked"), null!, [], default).ConfigureAwait(false)))!;
+            Assert.That(rejected.Message, Does.Contain("tracking is temporarily at capacity"));
+
+            (_, ByteString serverNonce, ServiceResult result) = await manager.ActivateSessionAsync(
+                created.Context, created.Result.AuthenticationToken, valid,
+                CreateUserNameToken("user-0"), null!, [], default).ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(created.Result.Session.Activated, Is.True);
+
+            invalid = CreateClientSignature(
+                created.Context, created.ClientNonce, serverNonce, m_otherClientCertificate);
+            for (int i = 0; i < 5; i++)
+            {
+                rejected = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await manager.ActivateSessionAsync(
+                        created.Context, created.Result.AuthenticationToken, invalid,
+                        CreateUserNameToken("user-0"), null!, [], default).ConfigureAwait(false)))!;
+                Assert.That(rejected.StatusCode, Is.EqualTo(StatusCodes.BadApplicationSignatureInvalid));
+            }
+
+            valid = CreateClientSignature(
+                created.Context, created.ClientNonce, serverNonce, m_clientCertificate);
+            rejected = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                await manager.ActivateSessionAsync(
+                    created.Context, created.Result.AuthenticationToken, valid,
+                    CreateUserNameToken("user-0"), null!, [], default).ConfigureAwait(false)))!;
+            Assert.That(rejected.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(rejected.Message, Does.Contain("Too many failed authentication attempts"));
+        }
+
+        [Test]
         public async Task VerifiedUserCertificateLockoutDoesNotBlockAnotherCertificateAsync()
         {
             EndpointDescription endpoint = CreateEndpoint(MessageSecurityMode.SignAndEncrypt);

@@ -786,7 +786,7 @@ namespace Opc.Ua.Server
                         requiresClientCertificate
                         ? new AuthenticationLockoutKey(GetClientLockoutKey(session, channelContext), null, null)
                         : null;
-                    ThrowIfAuthenticationLockedOut(applicationKey);
+                    ThrowIfAuthenticationLockedOut(applicationKey, checkCapacity: false);
 
                     UserTokenPolicy? userTokenPolicy;
                     try
@@ -806,6 +806,7 @@ namespace Opc.Ua.Server
                     catch (ServiceResultException e) when (
                         applicationKey.HasValue && e.StatusCode == StatusCodes.BadApplicationSignatureInvalid)
                     {
+                        ThrowIfAuthenticationLockedOut(applicationKey);
                         RecordFailedAuthentication(applicationKey.Value);
                         throw;
                     }
@@ -3608,7 +3609,9 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Rejects activation if the application or account is locked out.
         /// </summary>
-        private void ThrowIfAuthenticationLockedOut(AuthenticationLockoutKey? lockoutKey)
+        private void ThrowIfAuthenticationLockedOut(
+            AuthenticationLockoutKey? lockoutKey,
+            bool checkCapacity = true)
         {
             if (lockoutKey is not { } key)
             {
@@ -3621,6 +3624,10 @@ namespace Opc.Ua.Server
                 long now = m_timeProvider.GetTimestamp();
                 if (!m_clientLockouts.TryGetValue(key, out ClientLockoutInfo? lockoutInfo))
                 {
+                    if (!checkCapacity)
+                    {
+                        return;
+                    }
                     if (m_authenticationLockoutOverflowEndTicks > now)
                     {
                         throw new ServiceResultException(
