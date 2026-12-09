@@ -6,30 +6,42 @@ namespace Opc.Ua
     /// <summary>
     /// The description of a value to write.
     /// </summary>
-    public partial class WriteValue
+    /// <remarks>
+    /// <see cref="WriteValue"/> is a value type: it holds only the fields
+    /// sent on the wire. A server node manager gets the per-operation state
+    /// from the operation it is handed: <c>Opc.Ua.Server.WriteOperation.Handle</c>
+    /// for the node handle and <c>Opc.Ua.Server.WriteOperation.IndexRange</c> for
+    /// the parsed index range. Pass it by
+    /// <see langword="in"/> or <see langword="ref"/> on hot paths: it
+    /// carries a <see cref="DataValue"/>.
+    /// </remarks>
+    public partial struct WriteValue
     {
-        /// <summary>
-        /// A handle assigned to the item during processing.
-        /// </summary>
-        public object Handle { get; set; }
-
-        /// <summary>
-        /// Stores the parsed form of the index range parameter.
-        /// </summary>
-        public NumericRange ParsedIndexRange { get; set; }
-
         /// <summary>
         /// Validates a write value parameter.
         /// </summary>
-        public static ServiceResult? Validate(WriteValue value)
+        /// <param name="value">The value to validate.</param>
+        /// <returns><c>null</c> if the value is valid, otherwise the error.</returns>
+        public static ServiceResult? Validate(in WriteValue value)
         {
-            // check for null structure.
-            if (value == null)
-            {
-                return StatusCodes.BadStructureMissing;
-            }
+            return Validate(value, out _);
+        }
 
-            // null node ids are always invalid.
+        /// <summary>
+        /// Validates a write value parameter and parses its index range.
+        /// </summary>
+        /// <param name="value">The value to validate.</param>
+        /// <param name="parsedIndexRange">The parsed index range, or the
+        /// empty range when none is specified or the value is invalid.</param>
+        /// <returns><c>null</c> if the value is valid, otherwise the error.</returns>
+        public static ServiceResult? Validate(
+            in WriteValue value,
+            out NumericRange parsedIndexRange)
+        {
+            parsedIndexRange = default;
+
+            // null node ids are always invalid. A default (missing) element
+            // has a null node id too.
             if (value.NodeId.IsNull)
             {
                 return StatusCodes.BadNodeIdInvalid;
@@ -42,22 +54,19 @@ namespace Opc.Ua
             }
 
             // parse the index range if specified.
-            if (!string.IsNullOrEmpty(value.IndexRange))
+            string? indexRange = value.IndexRange;
+            if (!string.IsNullOrEmpty(indexRange))
             {
                 ServiceResult result = NumericRange.Validate(
-                    value.IndexRange!, // IndexRange property re-read after IsNullOrEmpty
+                    indexRange!,
                     out NumericRange range);
                 if (ServiceResult.IsBad(result))
                 {
                     return result;
                 }
-                value.ParsedIndexRange = range;
+                parsedIndexRange = range;
             }
-            else
-            {
-                // initialize as empty.
-                value.ParsedIndexRange = default;
-            }
+
             // passed basic validation.
             return null;
         }

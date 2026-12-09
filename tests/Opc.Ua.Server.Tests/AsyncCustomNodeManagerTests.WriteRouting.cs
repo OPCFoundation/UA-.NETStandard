@@ -107,7 +107,6 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
                 Assert.That(results[1], Is.EqualTo(StatusCodes.BadUserAccessDenied));
                 Assert.That(single[0], Is.EqualTo(StatusCodes.BadUserAccessDenied));
-                Assert.That(writeValue.Handle, Is.Null);
                 Assert.That(ReadInt32(manager, nodeId), Is.EqualTo(5));
                 Assert.That(ReadInt32(manager, denied), Is.EqualTo(2));
                 Assert.That((int)value.WrappedValue, Is.EqualTo(5));
@@ -150,7 +149,6 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(manager.FindNodeWithDefaultLookup(nodeId), Is.Null);
                 Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
                 Assert.That(ReadInt32(manager, nodeId), Is.EqualTo(7));
-                Assert.That(writeValue.Handle, Is.Null);
                 Assert.That(writeLookups, Is.EqualTo(1));
                 Assert.That((int)value.WrappedValue, Is.EqualTo(7));
                 Assert.That(readLookups, Is.EqualTo(1));

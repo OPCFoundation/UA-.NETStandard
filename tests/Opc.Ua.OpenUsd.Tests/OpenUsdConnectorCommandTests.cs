@@ -248,7 +248,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
 
             Assert.That(issued, Is.True);
             Assert.That(written, Is.Not.Null);
-            Assert.That(written!.Value.WrappedValue.TryGetValue(out double actual), Is.True);
+            Assert.That(written!.Value.Value.WrappedValue.TryGetValue(out double actual), Is.True);
             Assert.That(actual, Is.EqualTo(2.0).Within(1e-9));
         }
 

@@ -195,11 +195,6 @@ namespace Opc.Ua.Server
             NodeManagerGeneration? sourceGeneration,
             int monitoredItemType)
         {
-            if (itemToMonitor == null)
-            {
-                throw new ArgumentNullException(nameof(itemToMonitor));
-            }
-
             m_logger = GetSharedLogger(server);
             m_timeProvider = timeProvider
                 ?? (server as ITimeProviderProvider)?.TimeProvider

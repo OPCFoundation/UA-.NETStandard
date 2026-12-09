@@ -153,7 +153,6 @@ namespace Opc.Ua.Server
                     NodeId = item.NodeId,
                     AttributeId = Attributes.Value,
                     IndexRange = item.IndexRange.ToString(),
-                    ParsedIndexRange = item.IndexRange,
                     DataEncoding = item.DataEncoding
                 };
                 DataValue[] values = [default];
@@ -164,7 +163,10 @@ namespace Opc.Ua.Server
                 NodeHandle? handle = await GetManagerHandleAsync(item.NodeId, ct).ConfigureAwait(false);
                 if (handle != null)
                 {
-                    var batch = new OperationBatch<ReadValueId, DataValue>([read], [handle], null, values, errors);
+                    var batch = new OperationBatch<ReadValueId, DataValue>([read], [handle], null, values, errors)
+                    {
+                        IndexRanges = [item.IndexRange]
+                    };
                     await ReadAsync(context, 0, new[] { new ReadOperation(batch, 0) }, ct).ConfigureAwait(false);
                 }
                 ct.ThrowIfCancellationRequested();

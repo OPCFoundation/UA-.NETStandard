@@ -357,7 +357,7 @@ namespace Opc.Ua.Server
                     (ServiceResult error, DataValue value) = await node.ReadAttributeAsync(
                         context,
                         monitoredItem.AttributeId,
-                        read.ParsedIndexRange,
+                        monitoredItem.IndexRange,
                         read.DataEncoding,
                         initialValue,
                         cancellationToken).ConfigureAwait(false);
