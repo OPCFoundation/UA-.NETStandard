@@ -26,6 +26,9 @@
     <InternalsVisibleTo Include="Opc.Ua.Server.Tests" />
     <InternalsVisibleTo Include="Opc.Ua.Core.Diagnostics" />
     <InternalsVisibleTo Include="Opc.Ua.Core.Diagnostics.Tests" />
+    <!-- The 2.0 to 2.1 migration shim restores Utils.SetTraceLog / SetTraceMask /
+         SetTraceOutput, which configure the internal default trace logger provider. -->
+    <InternalsVisibleTo Include="Opc.Ua.MigrationAnalyzer.Core" />
   </ItemGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
     <PackageId>$(PackageId).Debug</PackageId>

@@ -252,6 +252,24 @@ fixes, the `<Type>Collection` generator or the 1.5.378 shim. Migrate 1.x code
 with a 2.0.x version of the package first. Rules for 2.0 → 2.1 start at
 `UA0032`; `UA0031` stays retired.
 
+The package contains a 2.0.3 compatibility shim instead
+(`Opc.Ua.MigrationAnalyzer.Core.dll`). It restores much of the
+[removed obsolete API](#removed-obsolete-api) as `[Obsolete]` C# 14
+extension members that call the 2.1 replacements, so code that builds against
+2.0.3 with obsolete warnings builds against 2.1 with the same warnings. This
+includes the generated synchronous service calls, the static `Utils` logging
+surface, `HiResClock`, and the sync configuration, certificate and discovery
+helpers. Constructors, virtual hooks, interfaces and the server API cannot be
+shimmed. The shim is a compile asset of a development dependency, so the
+`PackageReference` must include `compile` in `IncludeAssets`. Members that
+2.0.3 ran without telemetry use `MigrationShim.Telemetry`. The
+[package readme](../tools/Opc.Ua.MigrationAnalyzer/NugetREADME.md) lists what
+is restored and what is not.
+
+`dataValue.GetValue(typeof(T))` still compiles against 2.1 but binds to
+`GetValue<T>(T defaultValue)` and returns its argument; replace it before you
+upgrade.
+
 ### Migrating code that used the core, diagnostics and configuration node managers
 
 The built-in address space is no longer split across three system node
