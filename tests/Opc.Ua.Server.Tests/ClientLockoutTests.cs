@@ -310,6 +310,53 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        public async Task SaturatedValidationTrackingRejectsUntrackedOriginsBeforeValidationAsync()
+        {
+            const string sessionName = nameof(SaturatedValidationTrackingRejectsUntrackedOriginsBeforeValidationAsync);
+            EndpointDescription endpoint = FindTcpEndpoint(m_server.GetEndpoints());
+            SecureChannelContext context = CreateSecureChannelContext(
+                sessionName, endpoint, IPAddress.Parse("10.0.0.1"));
+            var header = new RequestHeader
+            {
+                ReturnDiagnostics = (uint)DiagnosticsMasks.ServiceLocalizedText
+            };
+            CreateSessionResponse session = await m_server.CreateSessionAsync(
+                context, header, null, null, null, sessionName, default, default,
+                ServerFixtureUtils.DefaultSessionTimeout,
+                ServerFixtureUtils.DefaultMaxResponseMessageSize,
+                RequestLifetime.None).ConfigureAwait(false);
+            header.AuthenticationToken = session.AuthenticationToken;
+            var invalidToken = new ExtensionObject(new UserNameIdentityToken { PolicyId = "unknown" });
+
+            for (int i = 0; i < 16384; i++)
+            {
+                context = CreateSecureChannelContext(
+                    sessionName, endpoint, IPAddress.Parse($"10.0.{i / 256}.{i % 256}"));
+                ServiceResultException failure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await m_server.ActivateSessionAsync(
+                        context, header, session.ServerSignature, [], [],
+                        invalidToken, null, RequestLifetime.None).ConfigureAwait(false));
+                Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadIdentityTokenInvalid));
+            }
+
+            context = CreateSecureChannelContext(sessionName, endpoint, IPAddress.Parse("10.1.0.1"));
+            ServiceResultException rejected = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                await m_server.ActivateSessionAsync(
+                    context, header, session.ServerSignature, [], [],
+                    invalidToken, null, RequestLifetime.None).ConfigureAwait(false));
+            Assert.That(rejected.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(rejected.Message, Does.Contain("tracking is temporarily at capacity"));
+
+            m_server.CurrentInstance.SessionManager.ClearAuthenticationLockouts();
+            rejected = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                await m_server.ActivateSessionAsync(
+                    context, header, session.ServerSignature, [], [],
+                    invalidToken, null, RequestLifetime.None).ConfigureAwait(false));
+            Assert.That(rejected.StatusCode, Is.EqualTo(StatusCodes.BadIdentityTokenInvalid));
+            await m_server.CloseSessionAsync(context, header, true, RequestLifetime.None).ConfigureAwait(false);
+        }
+
+        [Test]
         public async Task FailureRacingWithSaturationBlocksUntrackedAccountsAsync()
         {
             const string sessionName = nameof(FailureRacingWithSaturationBlocksUntrackedAccountsAsync);

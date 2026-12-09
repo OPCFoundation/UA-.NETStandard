@@ -786,7 +786,12 @@ namespace Opc.Ua.Server
                         requiresClientCertificate
                         ? new AuthenticationLockoutKey(GetClientLockoutKey(session, channelContext), null, null)
                         : null;
+                    AuthenticationLockoutKey? validationKey = m_maxFailedAuthenticationAttempts > 0
+                        ? new AuthenticationLockoutKey(
+                            GetClientLockoutKey(session, channelContext), null, null, IsTokenValidation: true)
+                        : null;
                     ThrowIfAuthenticationLockedOut(applicationKey, checkCapacity: false);
+                    ThrowIfAuthenticationLockedOut(validationKey);
 
                     UserTokenPolicy? userTokenPolicy;
                     try
@@ -808,6 +813,15 @@ namespace Opc.Ua.Server
                     {
                         ThrowIfAuthenticationLockedOut(applicationKey);
                         RecordFailedAuthentication(applicationKey.Value);
+                        throw;
+                    }
+                    catch (ServiceResultException e) when (
+                        validationKey.HasValue &&
+                        (e.StatusCode == StatusCodes.BadUserSignatureInvalid ||
+                            e.StatusCode == StatusCodes.BadIdentityTokenInvalid))
+                    {
+                        ThrowIfAuthenticationLockedOut(validationKey);
+                        RecordFailedAuthentication(validationKey.Value);
                         throw;
                     }
 
@@ -1029,6 +1043,10 @@ namespace Opc.Ua.Server
                     if (applicationKey is { } successfulApplicationKey)
                     {
                         ClearFailedAuthentication(successfulApplicationKey);
+                    }
+                    if (validationKey is { } successfulValidationKey)
+                    {
+                        ClearFailedAuthentication(successfulValidationKey);
                     }
                     if (lockoutKey is { } successfulKey)
                     {
@@ -3114,9 +3132,11 @@ namespace Opc.Ua.Server
         private const int MaxAuthenticationLockoutEntriesPerOrigin = 256;
         private readonly Lock m_authenticationLockoutLock = new();
         private readonly Dictionary<AuthenticationLockoutKey, ClientLockoutInfo> m_clientLockouts = [];
+        private readonly Dictionary<AuthenticationLockoutKey, ClientLockoutInfo> m_validationLockouts = [];
         private readonly Dictionary<string, int> m_authenticationLockoutCounts = new(StringComparer.Ordinal);
         private long m_lastAuthenticationLockoutSweep;
         private long m_authenticationLockoutOverflowEndTicks;
+        private long m_validationLockoutOverflowEndTicks;
         private readonly int m_maxFailedAuthenticationAttempts;
         private readonly long m_lockoutDurationTicks;
         private readonly long m_failureExpirationTicks;
@@ -3622,21 +3642,28 @@ namespace Opc.Ua.Server
             lock (m_authenticationLockoutLock)
             {
                 long now = m_timeProvider.GetTimestamp();
-                if (!m_clientLockouts.TryGetValue(key, out ClientLockoutInfo? lockoutInfo))
+                Dictionary<AuthenticationLockoutKey, ClientLockoutInfo> lockouts = key.IsTokenValidation
+                    ? m_validationLockouts : m_clientLockouts;
+                if (!lockouts.TryGetValue(key, out ClientLockoutInfo? lockoutInfo))
                 {
                     if (!checkCapacity)
                     {
                         return;
                     }
-                    if (m_authenticationLockoutOverflowEndTicks > now)
+                    if ((key.IsTokenValidation
+                        ? m_validationLockoutOverflowEndTicks : m_authenticationLockoutOverflowEndTicks) > now)
                     {
                         throw new ServiceResultException(
                             StatusCodes.BadUserAccessDenied,
                             "Authentication lockout tracking is temporarily at capacity.");
                     }
 
-                    m_authenticationLockoutCounts.TryGetValue(key.Origin, out int originCount);
-                    if (m_clientLockouts.Count >= MaxAuthenticationLockoutEntries ||
+                    int originCount = 0;
+                    if (!key.IsTokenValidation)
+                    {
+                        m_authenticationLockoutCounts.TryGetValue(key.Origin, out originCount);
+                    }
+                    if (lockouts.Count >= MaxAuthenticationLockoutEntries ||
                         originCount >= MaxAuthenticationLockoutEntriesPerOrigin)
                     {
                         if (now - m_lastAuthenticationLockoutSweep >= m_timeProvider.TimestampFrequency)
@@ -3644,8 +3671,11 @@ namespace Opc.Ua.Server
                             m_lastAuthenticationLockoutSweep = now;
                             PruneExpiredAuthenticationLockoutsLocked(now);
                         }
-                        m_authenticationLockoutCounts.TryGetValue(key.Origin, out originCount);
-                        if (m_clientLockouts.Count >= MaxAuthenticationLockoutEntries ||
+                        if (!key.IsTokenValidation)
+                        {
+                            m_authenticationLockoutCounts.TryGetValue(key.Origin, out originCount);
+                        }
+                        if (lockouts.Count >= MaxAuthenticationLockoutEntries ||
                             originCount >= MaxAuthenticationLockoutEntriesPerOrigin)
                         {
                             throw new ServiceResultException(
@@ -3698,6 +3728,13 @@ namespace Opc.Ua.Server
                     (expired ??= []).Add(entry.Key);
                 }
             }
+            foreach (KeyValuePair<AuthenticationLockoutKey, ClientLockoutInfo> entry in m_validationLockouts)
+            {
+                if (entry.Value.IsExpired(now, m_failureExpirationTicks))
+                {
+                    (expired ??= []).Add(entry.Key);
+                }
+            }
             if (expired != null)
             {
                 foreach (AuthenticationLockoutKey key in expired)
@@ -3709,6 +3746,11 @@ namespace Opc.Ua.Server
 
         private void RemoveAuthenticationLockoutLocked(AuthenticationLockoutKey key)
         {
+            if (key.IsTokenValidation)
+            {
+                m_validationLockouts.Remove(key);
+                return;
+            }
             m_clientLockouts.Remove(key);
             int count = m_authenticationLockoutCounts[key.Origin] - 1;
             if (count == 0)
@@ -3731,7 +3773,9 @@ namespace Opc.Ua.Server
             lock (m_authenticationLockoutLock)
             {
                 currentTicks = m_timeProvider.GetTimestamp();
-                if (m_clientLockouts.TryGetValue(key, out ClientLockoutInfo? existing))
+                Dictionary<AuthenticationLockoutKey, ClientLockoutInfo> lockouts = key.IsTokenValidation
+                    ? m_validationLockouts : m_clientLockouts;
+                if (lockouts.TryGetValue(key, out ClientLockoutInfo? existing))
                 {
                     if (existing.IsLockedOut(currentTicks))
                     {
@@ -3743,19 +3787,33 @@ namespace Opc.Ua.Server
                 }
                 else
                 {
-                    m_authenticationLockoutCounts.TryGetValue(key.Origin, out int originCount);
-                    if (m_clientLockouts.Count >= MaxAuthenticationLockoutEntries ||
+                    int originCount = 0;
+                    if (!key.IsTokenValidation)
+                    {
+                        m_authenticationLockoutCounts.TryGetValue(key.Origin, out originCount);
+                    }
+                    if (lockouts.Count >= MaxAuthenticationLockoutEntries ||
                         originCount >= MaxAuthenticationLockoutEntriesPerOrigin)
                     {
                         // Another authentication may have consumed the last slot while this one was in flight.
-                        m_authenticationLockoutOverflowEndTicks = currentTicks + m_lockoutDurationTicks;
+                        if (key.IsTokenValidation)
+                        {
+                            m_validationLockoutOverflowEndTicks = currentTicks + m_lockoutDurationTicks;
+                        }
+                        else
+                        {
+                            m_authenticationLockoutOverflowEndTicks = currentTicks + m_lockoutDurationTicks;
+                        }
                         return;
                     }
                     lockoutInfo = new ClientLockoutInfo(
                         1, currentTicks, m_lockoutDurationTicks, m_maxFailedAuthenticationAttempts);
-                    m_authenticationLockoutCounts[key.Origin] = originCount + 1;
+                    if (!key.IsTokenValidation)
+                    {
+                        m_authenticationLockoutCounts[key.Origin] = originCount + 1;
+                    }
                 }
-                m_clientLockouts[key] = lockoutInfo;
+                lockouts[key] = lockoutInfo;
             }
 
             if (lockoutInfo.IsLockedOut(currentTicks))
@@ -3772,7 +3830,9 @@ namespace Opc.Ua.Server
         {
             lock (m_authenticationLockoutLock)
             {
-                if (m_clientLockouts.TryGetValue(key, out ClientLockoutInfo? entry) &&
+                Dictionary<AuthenticationLockoutKey, ClientLockoutInfo> lockouts = key.IsTokenValidation
+                    ? m_validationLockouts : m_clientLockouts;
+                if (lockouts.TryGetValue(key, out ClientLockoutInfo? entry) &&
                     !entry.IsLockedOut(m_timeProvider.GetTimestamp()))
                 {
                     RemoveAuthenticationLockoutLocked(key);
@@ -3786,15 +3846,18 @@ namespace Opc.Ua.Server
             lock (m_authenticationLockoutLock)
             {
                 m_clientLockouts.Clear();
+                m_validationLockouts.Clear();
                 m_authenticationLockoutCounts.Clear();
                 m_authenticationLockoutOverflowEndTicks = 0;
+                m_validationLockoutOverflowEndTicks = 0;
             }
         }
 
         private readonly record struct AuthenticationLockoutKey(
             string Origin,
             UserTokenType? TokenType,
-            string? Account);
+            string? Account,
+            bool IsTokenValidation = false);
 
         /// <summary>
         /// Tracks failed authentication attempts and lockout state for a client.
