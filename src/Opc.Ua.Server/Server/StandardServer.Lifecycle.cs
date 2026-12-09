@@ -70,6 +70,9 @@ namespace Opc.Ua.Server
                 // startup still has to shut it down.
                 ISessionManager? boundSessionManager = null;
                 ISubscriptionManager? unregisteredSubscriptionManager = null;
+                // bound and started: a startup that fails later (e.g. in the discovery
+                // setup) still has to shut it down before the datastore is disposed.
+                ISubscriptionManager? boundSubscriptionManager = null;
                 // a registered instance stays with its owner and is only shut down.
                 bool ownsSessionManager = true;
                 bool ownsSubscriptionManager = true;
@@ -325,7 +328,7 @@ namespace Opc.Ua.Server
 
                     // add the subscription manager to the datastore, next to the session manager.
                     m_server.m_serverInternal.SetSessionManager(sessionManager, subscriptionManager, ownsSubscriptionManager);
-                    boundSessionManager = null;
+                    boundSubscriptionManager = subscriptionManager;
                     unregisteredSubscriptionManager = null;
 
                     // every subsystem is bound; refuse any further binding so nothing can
@@ -350,6 +353,7 @@ namespace Opc.Ua.Server
                         unregisteredSessionManager,
                         boundSessionManager,
                         unregisteredSubscriptionManager,
+                        boundSubscriptionManager,
                         ownsSessionManager,
                         ownsSubscriptionManager).ConfigureAwait(false);
                     if (publicationFailure is not null)
@@ -368,6 +372,7 @@ namespace Opc.Ua.Server
                         unregisteredSessionManager,
                         boundSessionManager,
                         unregisteredSubscriptionManager,
+                        boundSubscriptionManager,
                         ownsSessionManager,
                         ownsSubscriptionManager).ConfigureAwait(false);
                     Exception failure = publicationFailure is null
@@ -535,6 +540,7 @@ namespace Opc.Ua.Server
                 ISessionManager? sessionManager,
                 ISessionManager? boundSessionManager,
                 ISubscriptionManager? subscriptionManager,
+                ISubscriptionManager? boundSubscriptionManager,
                 bool ownsSessionManager,
                 bool ownsSubscriptionManager)
             {
@@ -549,10 +555,24 @@ namespace Opc.Ua.Server
                     ownsSessionManager ? sessionManager : null,
                     ownsSubscriptionManager ? subscriptionManager : null,
                     failures).ConfigureAwait(false);
+                if (boundSubscriptionManager is not null)
+                {
+                    // started and bound, but a later step failed: stop it before its session
+                    // manager and the datastore it depends on; the datastore disposes it if owned.
+                    try
+                    {
+                        await boundSubscriptionManager.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception e) when (e is not OutOfMemoryException)
+                    {
+                        m_server.m_logger.ReleasingManagerOfFailedStartupFailed(e);
+                        failures.Add(e);
+                    }
+                }
                 if (boundSessionManager is not null)
                 {
-                    // bound before the node managers started, but the startup failed before the
-                    // subscription manager joined it: the datastore disposes it, the startup stops it.
+                    // bound before the node managers started: the datastore disposes it if
+                    // owned, the startup stops it.
                     boundSessionManager.SessionChannelKeepAlive -= m_server.SessionChannelKeepAliveEvent;
                     try
                     {

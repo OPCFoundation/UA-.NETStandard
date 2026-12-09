@@ -89,11 +89,52 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
+        /// <summary>
+        /// A startup that fails after both managers started and were bound (here in the
+        /// discovery setup) still shuts them down before the datastore is disposed.
+        /// </summary>
+        [Test]
+        public async Task FailureAfterBindingShutsDownTheStartedManagersAsync()
+        {
+            var state = new StartupState { FailDiscoveryAfterStartup = true };
+            state.Store
+                .Setup(value => value.RestoreSubscriptionsAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => new RestoreSubscriptionResult(true, []));
+            var fixture = new ServerFixture<RestoreRetryServer>(t => state.CreateServer(t))
+            {
+                DurableSubscriptionsEnabled = true
+            };
+            try
+            {
+                await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await fixture.StartAsync().ConfigureAwait(false));
+
+                Assert.That(state.SessionManagers, Has.Count.EqualTo(1));
+                Assert.That(state.SubscriptionManagers, Has.Count.EqualTo(1));
+                Assert.Multiple(() =>
+                {
+                    Assert.That(state.SubscriptionManagers[0].ShutDown, Is.True,
+                        "the started subscription manager is stopped");
+                    Assert.That(state.SessionManagers[0].ShutDown, Is.True,
+                        "the started session manager is stopped");
+                    Assert.That(state.SubscriptionManagers[0].Disposed, Is.True);
+                    Assert.That(state.SessionManagers[0].Disposed, Is.True);
+                });
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
+                state.Servers[0].Dispose();
+            }
+        }
+
         private sealed class StartupState
         {
             public Mock<ISubscriptionStore> Store { get; } = new Mock<ISubscriptionStore>();
 
             public bool FailRestoreOf41 { get; set; } = true;
+
+            public bool FailDiscoveryAfterStartup { get; set; }
 
             public List<RestoreRetryServer> Servers { get; } = [];
 
@@ -173,6 +214,7 @@ namespace Opc.Ua.Server.Tests
         private sealed class TrackingSubscriptionManager : SubscriptionManager
         {
             private readonly StartupState m_state;
+            private readonly ApplicationConfiguration m_configuration;
 
             public TrackingSubscriptionManager(
                 IServerInternal server,
@@ -181,9 +223,29 @@ namespace Opc.Ua.Server.Tests
                 : base(server, configuration)
             {
                 m_state = state;
+                m_configuration = configuration;
             }
 
             public bool Disposed { get; private set; }
+
+            public bool ShutDown { get; private set; }
+
+            public override async ValueTask StartupAsync(CancellationToken cancellationToken = default)
+            {
+                await base.StartupAsync(cancellationToken).ConfigureAwait(false);
+                if (m_state.FailDiscoveryAfterStartup)
+                {
+                    // the discovery setup after the binding rejects an endpoint without a URL.
+                    m_configuration.ServerConfiguration!.RegistrationEndpoint =
+                        new EndpointDescription { EndpointUrl = string.Empty };
+                }
+            }
+
+            public override ValueTask ShutdownAsync(CancellationToken cancellationToken = default)
+            {
+                ShutDown = true;
+                return base.ShutdownAsync(cancellationToken);
+            }
 
             protected override ValueTask<ISubscription> RestoreSubscriptionAsync(
                 IStoredSubscription storedSubscription,
