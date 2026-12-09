@@ -303,6 +303,94 @@ namespace Opc.Ua.Server.Tests.Hosting
         }
 
         /// <summary>
+        /// A role manager that fails to dispose does not keep the owned components alive.
+        /// </summary>
+        [Test]
+        public async Task OwnedComponentsAreDisposedWhenTheRoleManagerDisposalFailsAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
+            var configuration = new ApplicationConfiguration
+            {
+                ApplicationUri = "urn:owned-components-role-failure",
+                ApplicationName = "Owned components role failure",
+                ServerConfiguration = new ServerConfiguration(),
+                SecurityConfiguration = new SecurityConfiguration(),
+                TransportQuotas = new TransportQuotas()
+            };
+            var roles = new Mock<IRoleManager>();
+            roles.As<IDisposable>().Setup(manager => manager.Dispose()).Throws(new InvalidOperationException("roles"));
+            var owned = new Mock<IDisposable>();
+            var data = new ServerInternalData(
+                new ServerProperties(), configuration, ServiceMessageContext.Create(telemetry));
+            data.SetRoleManager(roles.Object);
+            data.AddOwnedComponent(owned.Object);
+
+            AggregateException? failure = await Assert.ThrowsAsync<AggregateException>(
+                async () => await data.DisposeAsync().ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(failure!.InnerExceptions, Has.Some.Message.EqualTo("roles"));
+            owned.Verify(component => component.Dispose(), Times.Once);
+        }
+
+        /// <summary>
+        /// Registered session, subscription and role managers stay with their owner:
+        /// the server internals do not dispose them.
+        /// </summary>
+        [Test]
+        public async Task RegisteredManagersAreNotDisposedAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
+            var configuration = new ApplicationConfiguration
+            {
+                ApplicationUri = "urn:registered-managers",
+                ApplicationName = "Registered managers",
+                ServerConfiguration = new ServerConfiguration(),
+                SecurityConfiguration = new SecurityConfiguration(),
+                TransportQuotas = new TransportQuotas()
+            };
+            var sessions = new Mock<ISessionManager>();
+            var subscriptions = new Mock<ISubscriptionManager>();
+            var roles = new Mock<IRoleManager>();
+            Mock<IDisposable> disposableRoles = roles.As<IDisposable>();
+            var data = new ServerInternalData(
+                new ServerProperties(), configuration, ServiceMessageContext.Create(telemetry));
+            data.BindSessionManager(sessions.Object, ownsSessionManager: false);
+            data.SetSessionManager(sessions.Object, subscriptions.Object, ownsSubscriptionManager: false);
+            data.SetRoleManager(roles.Object, ownsRoleManager: false);
+
+            await data.DisposeAsync().ConfigureAwait(false);
+
+            sessions.Verify(manager => manager.Dispose(), Times.Never);
+            subscriptions.Verify(manager => manager.Dispose(), Times.Never);
+            disposableRoles.Verify(manager => manager.Dispose(), Times.Never);
+        }
+
+        /// <summary>
+        /// A registered session manager is not owned; one a factory creates is.
+        /// </summary>
+        [Test]
+        public void RegisteredSessionManagerIsNotOwnedByTheServer()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
+            ISessionManager registered = Mock.Of<ISessionManager>();
+            ISessionManager created = Mock.Of<ISessionManager>();
+            using var registeringServer = new StandardServer(telemetry, TimeProvider.System);
+            registeringServer.Services.AddSingleton(registered);
+            using var factoryServer = new StandardServer(telemetry, TimeProvider.System);
+            factoryServer.Services.AddComponent<ISessionManager>((_, _) => created);
+
+            ISessionManager fromInstance = registeringServer.CreateSessionManager(
+                Mock.Of<IServerInternal>(), new ApplicationConfiguration(), out bool instanceOwned);
+            ISessionManager fromFactory = factoryServer.CreateSessionManager(
+                Mock.Of<IServerInternal>(), new ApplicationConfiguration(), out bool factoryOwned);
+
+            Assert.That(fromInstance, Is.SameAs(registered));
+            Assert.That(instanceOwned, Is.False);
+            Assert.That(fromFactory, Is.SameAs(created));
+            Assert.That(factoryOwned, Is.True);
+        }
+
+        /// <summary>
         /// A reverse connect component first used after the server stopped starts
         /// stopped: adding a connection starts no timer.
         /// </summary>

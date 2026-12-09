@@ -70,6 +70,9 @@ namespace Opc.Ua.Server
                 // startup still has to shut it down.
                 ISessionManager? boundSessionManager = null;
                 ISubscriptionManager? unregisteredSubscriptionManager = null;
+                // a registered instance stays with its owner and is only shut down.
+                bool ownsSessionManager = true;
+                bool ownsSubscriptionManager = true;
                 NodeManagerLifecycle.InitialPublication? initialPublication = null;
                 try
                 {
@@ -134,7 +137,10 @@ namespace Opc.Ua.Server
                             cancellationToken).ConfigureAwait(false);
                     }
 
-                    m_server.m_serverInternal.SetRoleManager(m_server.CreateRoleManager(m_server.m_serverInternal, configuration));
+                    if (m_server.CreateRoleManager(m_server.m_serverInternal, configuration, out bool ownsRoleManager) is { } roleManager)
+                    {
+                        m_server.m_serverInternal.SetRoleManager(roleManager, ownsRoleManager);
+                    }
 
                     if (m_server.CreateUserManagement(m_server.m_serverInternal, configuration) is { } userManagement)
                     {
@@ -159,14 +165,15 @@ namespace Opc.Ua.Server
                     m_server.m_logger.ServerCreateSessionManager();
                     ISessionManager sessionManager = m_server.CreateSessionManager(
                         m_server.m_serverInternal,
-                        configuration);
+                        configuration,
+                        out ownsSessionManager);
                     unregisteredSessionManager = sessionManager;
                     await sessionManager.StartupAsync(cancellationToken)
                         .ConfigureAwait(false);
 
                     // use event to trigger channel that should not be closed.
                     sessionManager.SessionChannelKeepAlive += m_server.SessionChannelKeepAliveEvent;
-                    m_server.m_serverInternal.BindSessionManager(sessionManager);
+                    m_server.m_serverInternal.BindSessionManager(sessionManager, ownsSessionManager);
                     boundSessionManager = sessionManager;
                     unregisteredSessionManager = null;
 
@@ -310,13 +317,14 @@ namespace Opc.Ua.Server
                     m_server.m_logger.ServerCreateSubscriptionManager();
                     ISubscriptionManager subscriptionManager = m_server.CreateSubscriptionManager(
                         m_server.m_serverInternal,
-                        configuration);
+                        configuration,
+                        out ownsSubscriptionManager);
                     unregisteredSubscriptionManager = subscriptionManager;
                     await subscriptionManager.StartupAsync(cancellationToken)
                         .ConfigureAwait(false);
 
                     // add the subscription manager to the datastore, next to the session manager.
-                    m_server.m_serverInternal.SetSessionManager(sessionManager, subscriptionManager);
+                    m_server.m_serverInternal.SetSessionManager(sessionManager, subscriptionManager, ownsSubscriptionManager);
                     boundSessionManager = null;
                     unregisteredSubscriptionManager = null;
 
@@ -341,7 +349,9 @@ namespace Opc.Ua.Server
                         initialPublication,
                         unregisteredSessionManager,
                         boundSessionManager,
-                        unregisteredSubscriptionManager).ConfigureAwait(false);
+                        unregisteredSubscriptionManager,
+                        ownsSessionManager,
+                        ownsSubscriptionManager).ConfigureAwait(false);
                     if (publicationFailure is not null)
                     {
                         throw new AggregateException(
@@ -357,7 +367,9 @@ namespace Opc.Ua.Server
                         initialPublication,
                         unregisteredSessionManager,
                         boundSessionManager,
-                        unregisteredSubscriptionManager).ConfigureAwait(false);
+                        unregisteredSubscriptionManager,
+                        ownsSessionManager,
+                        ownsSubscriptionManager).ConfigureAwait(false);
                     Exception failure = publicationFailure is null
                         ? e
                         : new AggregateException("Startup and initial-publication cleanup failed.", e, publicationFailure);
@@ -470,6 +482,7 @@ namespace Opc.Ua.Server
             /// </summary>
             private async ValueTask DisposeUnregisteredManagersAsync(
                 ISessionManager? sessionManager,
+                ISessionManager? ownedSessionManager,
                 ISubscriptionManager? subscriptionManager,
                 List<Exception> failures)
             {
@@ -486,7 +499,7 @@ namespace Opc.Ua.Server
                     }
                     try
                     {
-                        sessionManager.Dispose();
+                        ownedSessionManager?.Dispose();
                     }
                     catch (Exception e) when (e is not OutOfMemoryException)
                     {
@@ -521,7 +534,9 @@ namespace Opc.Ua.Server
                 NodeManagerLifecycle.InitialPublication? initialPublication,
                 ISessionManager? sessionManager,
                 ISessionManager? boundSessionManager,
-                ISubscriptionManager? subscriptionManager)
+                ISubscriptionManager? subscriptionManager,
+                bool ownsSessionManager,
+                bool ownsSubscriptionManager)
             {
                 var failures = new List<Exception>();
                 if (initialPublication is not null &&
@@ -529,7 +544,11 @@ namespace Opc.Ua.Server
                 {
                     failures.Add(publicationFailure);
                 }
-                await DisposeUnregisteredManagersAsync(sessionManager, subscriptionManager, failures).ConfigureAwait(false);
+                await DisposeUnregisteredManagersAsync(
+                    sessionManager,
+                    ownsSessionManager ? sessionManager : null,
+                    ownsSubscriptionManager ? subscriptionManager : null,
+                    failures).ConfigureAwait(false);
                 if (boundSessionManager is not null)
                 {
                     // bound before the node managers started, but the startup failed before the

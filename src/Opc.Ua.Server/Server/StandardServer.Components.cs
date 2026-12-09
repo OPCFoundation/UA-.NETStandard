@@ -321,19 +321,6 @@ namespace Opc.Ua.Server
             return component;
         }
 
-        /// <summary>
-        /// Resolves a component the server internals dispose themselves (the session,
-        /// subscription and role managers): ownership is not tracked.
-        /// </summary>
-        /// <typeparam name="TComponent">The component type.</typeparam>
-        private TComponent? ResolveDisposedComponent<TComponent>(
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-            where TComponent : class
-        {
-            return ResolveComponent<TComponent>(server, configuration, out _);
-        }
-
         private static RequestManager CreateRequestManager(IServerInternal server)
         {
             return new RequestManager(server);
@@ -491,11 +478,19 @@ namespace Opc.Ua.Server
                 : new MainNodeManagerFactory(configuration, server);
         }
 
-        private IRoleManager CreateRoleManager(
+        /// <summary>
+        /// Resolves the role manager: <c>null</c> keeps the default of the server internals.
+        /// </summary>
+        /// <param name="server">The server internals.</param>
+        /// <param name="configuration">The configuration.</param>
+        /// <param name="owned"><c>false</c> for a registered instance, which the
+        /// caller keeps and the server never disposes.</param>
+        private IRoleManager? CreateRoleManager(
             IServerInternal server,
-            ApplicationConfiguration configuration)
+            ApplicationConfiguration configuration,
+            out bool owned)
         {
-            return ResolveDisposedComponent<IRoleManager>(server, configuration) ?? server.RoleManager;
+            return ResolveComponent<IRoleManager>(server, configuration, out owned);
         }
 
         private UserManagement.IUserManagement? CreateUserManagement(
@@ -531,12 +526,30 @@ namespace Opc.Ua.Server
             IServerInternal server,
             ApplicationConfiguration configuration)
         {
+            return CreateSessionManager(server, configuration, out _);
+        }
+
+        /// <summary>
+        /// Creates the session manager.
+        /// </summary>
+        /// <param name="server">The server internals.</param>
+        /// <param name="configuration">The configuration.</param>
+        /// <param name="owned"><c>false</c> for a registered instance, which the
+        /// caller keeps and the server never disposes; <c>true</c> for one a
+        /// factory or the default created.</param>
+        internal ISessionManager CreateSessionManager(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            out bool owned)
+        {
             // each level (the server's own registrations, then the host's) is tried in
             // full before the next: a component factory, an instance, a session manager factory.
             ISessionManager? manager = null;
+            owned = true;
             foreach (bool host in s_levels)
             {
-                manager = ResolveComponentAtLevel<ISessionManager>(server, configuration, host, out _);
+                manager = ResolveComponentAtLevel<ISessionManager>(server, configuration, host, out bool created);
+                owned = manager is null || created;
                 if (manager is null &&
                     m_services.GetLevelService<ISessionManagerFactory>(host) is { } levelFactory)
                 {
@@ -584,12 +597,24 @@ namespace Opc.Ua.Server
             return entry?.Certificate?.AddRef();
         }
 
+        /// <summary>
+        /// Creates the subscription manager.
+        /// </summary>
+        /// <param name="server">The server internals.</param>
+        /// <param name="configuration">The configuration.</param>
+        /// <param name="owned"><c>false</c> for a registered instance, which the
+        /// caller keeps and the server never disposes.</param>
         private ISubscriptionManager CreateSubscriptionManager(
             IServerInternal server,
-            ApplicationConfiguration configuration)
+            ApplicationConfiguration configuration,
+            out bool owned)
         {
-            return ResolveDisposedComponent<ISubscriptionManager>(server, configuration) ??
-                new SubscriptionManager(server, configuration);
+            if (ResolveComponent<ISubscriptionManager>(server, configuration, out owned) is { } manager)
+            {
+                return manager;
+            }
+            owned = true;
+            return new SubscriptionManager(server, configuration);
         }
 
         /// <summary>

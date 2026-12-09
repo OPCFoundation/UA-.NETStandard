@@ -1125,15 +1125,22 @@ namespace Opc.Ua.Server.Tests.Hosting
             string methodName,
             IServerInternal? serverInternal = null)
         {
-            MethodInfo method = typeof(StandardServer).GetMethod(
-                methodName,
-                BindingFlags.Instance | BindingFlags.NonPublic) ??
+            // the overload with the fewest parameters; a trailing out parameter
+            // (the ownership of the created component) is passed a placeholder.
+            MethodInfo method = typeof(StandardServer)
+                .GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
+                .Where(candidate => candidate.Name == methodName)
+                .OrderBy(candidate => candidate.GetParameters().Length)
+                .FirstOrDefault() ??
                 throw new InvalidOperationException("Protected method not found.");
-            return method.Invoke(
-                server,
-                methodName == "OnNodeManagerStarted"
-                    ? [serverInternal]
-                    : [serverInternal ?? Mock.Of<IServerInternal>(), new ApplicationConfiguration()]);
+            if (methodName == "OnNodeManagerStarted")
+            {
+                return method.Invoke(server, [serverInternal]);
+            }
+            object?[] arguments = method.GetParameters().Length == 3
+                ? [serverInternal ?? Mock.Of<IServerInternal>(), new ApplicationConfiguration(), false]
+                : [serverInternal ?? Mock.Of<IServerInternal>(), new ApplicationConfiguration()];
+            return method.Invoke(server, arguments);
         }
 
         /// <summary>

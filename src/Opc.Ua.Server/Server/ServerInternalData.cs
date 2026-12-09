@@ -264,7 +264,20 @@ namespace Opc.Ua.Server
                 disposalErrors.Add(exception);
             }
 
-            (RoleManager as IDisposable)?.Dispose();
+            // a failing role manager must not skip the cleanup below; a registered
+            // role manager stays with its owner.
+            try
+            {
+                if (m_ownsRoleManager)
+                {
+                    (RoleManager as IDisposable)?.Dispose();
+                }
+            }
+            catch (Exception exception)
+            {
+                disposalErrors ??= [];
+                disposalErrors.Add(exception);
+            }
             RoleManager = null!;
             if (m_ownsResourceManager)
             {
@@ -289,7 +302,10 @@ namespace Opc.Ua.Server
             // the others and the owned components below; disposal runs once.
             try
             {
-                m_sessionManager?.Dispose();
+                if (m_ownsSessionManager)
+                {
+                    m_sessionManager?.Dispose();
+                }
             }
             catch (Exception exception)
             {
@@ -299,13 +315,15 @@ namespace Opc.Ua.Server
             m_sessionManager = null;
             try
             {
-                if (m_subscriptionManager is IAsyncDisposable asyncSubscriptionManager)
+                ISubscriptionManager? ownedSubscriptionManager =
+                    m_ownsSubscriptionManager ? m_subscriptionManager : null;
+                if (ownedSubscriptionManager is IAsyncDisposable asyncSubscriptionManager)
                 {
                     await asyncSubscriptionManager.DisposeAsync().ConfigureAwait(false);
                 }
                 else
                 {
-                    m_subscriptionManager?.Dispose();
+                    ownedSubscriptionManager?.Dispose();
                 }
             }
             catch (Exception exception)
@@ -650,9 +668,29 @@ namespace Opc.Ua.Server
             ISessionManager sessionManager,
             ISubscriptionManager subscriptionManager)
         {
+            SetSessionManager(sessionManager, subscriptionManager, ownsSubscriptionManager: true);
+        }
+
+        /// <summary>
+        /// Stores the session and subscription managers, with the ownership of the
+        /// subscription manager. A session manager bound before keeps its ownership.
+        /// </summary>
+        /// <param name="sessionManager">The session manager.</param>
+        /// <param name="subscriptionManager">The subscription manager.</param>
+        /// <param name="ownsSubscriptionManager"><c>true</c> to dispose the subscription
+        /// manager with the datastore; <c>false</c> when the caller owns it.</param>
+        [MemberNotNull(nameof(m_sessionManager), nameof(m_subscriptionManager))]
+        internal void SetSessionManager(
+            ISessionManager sessionManager,
+            ISubscriptionManager subscriptionManager,
+            bool ownsSubscriptionManager)
+        {
             ThrowIfBindPhaseComplete();
-            BindSessionManagerCore(sessionManager ?? throw new ArgumentNullException(nameof(sessionManager)));
+            BindSessionManagerCore(
+                sessionManager ?? throw new ArgumentNullException(nameof(sessionManager)),
+                ownsSessionManager: true);
             m_subscriptionManager = subscriptionManager ?? throw new ArgumentNullException(nameof(subscriptionManager));
+            m_ownsSubscriptionManager = ownsSubscriptionManager;
             UpdateServerServiceLevel();
         }
 
@@ -663,24 +701,33 @@ namespace Opc.Ua.Server
         /// The node managers start before the subscription manager exists, because a
         /// subscription manager restores durable subscriptions into their address
         /// space. Their startup callbacks still see the session manager, which has no
-        /// such dependency. <see cref="SetSessionManager"/> later binds the same
+        /// such dependency. <see cref="SetSessionManager(ISessionManager, ISubscriptionManager)"/> later binds the same
         /// session manager together with the subscription manager.
         /// </remarks>
         /// <param name="sessionManager">The started session manager.</param>
+        /// <param name="ownsSessionManager"><c>true</c> to dispose the session manager
+        /// with the datastore; <c>false</c> when the caller owns it.</param>
         [MemberNotNull(nameof(m_sessionManager))]
-        internal void BindSessionManager(ISessionManager sessionManager)
+        internal void BindSessionManager(ISessionManager sessionManager, bool ownsSessionManager = true)
         {
             ThrowIfBindPhaseComplete();
-            BindSessionManagerCore(sessionManager ?? throw new ArgumentNullException(nameof(sessionManager)));
+            BindSessionManagerCore(
+                sessionManager ?? throw new ArgumentNullException(nameof(sessionManager)),
+                ownsSessionManager);
         }
 
+        /// <summary>
+        /// Binds a session manager; rebinding the bound one keeps its ownership.
+        /// </summary>
         [MemberNotNull(nameof(m_sessionManager))]
-        private void BindSessionManagerCore(ISessionManager sessionManager)
+        private void BindSessionManagerCore(ISessionManager sessionManager, bool ownsSessionManager)
         {
             if (ReferenceEquals(m_sessionManager, sessionManager))
             {
                 return;
             }
+
+            m_ownsSessionManager = ownsSessionManager;
 
             if (m_sessionManager != null)
             {
@@ -746,8 +793,20 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public void SetRoleManager(IRoleManager roleManager)
         {
+            SetRoleManager(roleManager, ownsRoleManager: true);
+        }
+
+        /// <summary>
+        /// Sets the role manager with its ownership.
+        /// </summary>
+        /// <param name="roleManager">The role manager.</param>
+        /// <param name="ownsRoleManager"><c>true</c> to dispose the role manager with
+        /// the datastore; <c>false</c> when the caller owns it.</param>
+        internal void SetRoleManager(IRoleManager roleManager, bool ownsRoleManager)
+        {
             ThrowIfBindPhaseComplete();
             RoleManager = roleManager ?? throw new ArgumentNullException(nameof(roleManager));
+            m_ownsRoleManager = ownsRoleManager;
         }
 
         /// <inheritdoc/>
@@ -2411,6 +2470,9 @@ namespace Opc.Ua.Server
         private ArrayOf<EndpointDescription> m_serverEndpoints;
         private int m_disposed;
         private bool m_ownsResourceManager = true;
+        private bool m_ownsSessionManager = true;
+        private bool m_ownsSubscriptionManager = true;
+        private bool m_ownsRoleManager = true;
         private readonly List<object> m_ownedComponents = [];
         private ISessionManager? m_sessionManager;
         private ResourceManager? m_resourceManager;

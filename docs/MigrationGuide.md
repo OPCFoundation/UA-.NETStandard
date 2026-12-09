@@ -388,8 +388,10 @@ container.
 The server owns what a component factory creates (for example a
 subscription store or a resource manager) and disposes it on shutdown and
 after a failed start, once the session and subscription managers have
-drained. It never disposes a registered instance of a store, a resource
-manager or a queue factory; the caller keeps those.
+drained. It never disposes a registered instance, including a session,
+subscription or role manager; the caller keeps those. This is a change: before,
+the server disposed every session, subscription and role manager on shutdown.
+A registered session or subscription manager is still shut down with the server.
 
 Reverse connect is a component, `StandardServer.ReverseConnect`
 (`IReverseConnectService`), and no longer a server subclass. It is created
