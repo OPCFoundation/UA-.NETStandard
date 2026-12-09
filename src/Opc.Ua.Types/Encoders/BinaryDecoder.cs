@@ -631,6 +631,44 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Lends the decoder of the thread, or a new one while it is lent, to a body
+        /// in <paramref name="buffer"/>. Give it back with
+        /// <see cref="ReturnThreadDecoder"/>, or after a failure with
+        /// <see cref="DropThreadDecoder"/>.
+        /// </summary>
+        internal static BinaryDecoder RentThreadDecoder(
+            ArraySegment<byte> buffer,
+            IServiceMessageContext context)
+        {
+            BinaryDecoder? decoder = t_messageDecoder;
+            if (decoder == null)
+            {
+                return new BinaryDecoder(buffer, context);
+            }
+            t_messageDecoder = null;
+            decoder.BeginMessage(buffer, context);
+            return decoder;
+        }
+
+        /// <summary>
+        /// Gives a decoder from <see cref="RentThreadDecoder"/> back to the thread.
+        /// </summary>
+        internal static void ReturnThreadDecoder(BinaryDecoder decoder)
+        {
+            decoder.EndMessage();
+            t_messageDecoder = decoder;
+        }
+
+        /// <summary>
+        /// Drops a decoder from <see cref="RentThreadDecoder"/> that failed: it may be
+        /// left in any state.
+        /// </summary>
+        internal static void DropThreadDecoder(BinaryDecoder decoder)
+        {
+            decoder.Dispose();
+        }
+
+        /// <summary>
         /// Lends the decoder of the thread to a message in a buffer.
         /// </summary>
         private void BeginMessage(ArraySegment<byte> buffer, IServiceMessageContext context)
@@ -710,6 +748,7 @@ namespace Opc.Ua
             m_encodeablesLeft = kEncodeableAllowance;
             m_preallocatedBytes = 0;
             m_baseStreamExposed = false;
+            RentedArrays = null;
 #if DEBUG
             m_lentToThread = 0;
 #endif
@@ -731,6 +770,7 @@ namespace Opc.Ua
 
         [ThreadStatic]
         private static BinaryDecoder? t_messageDecoder;
+        private uint m_rentedArraysNestingLevel;
 #if DEBUG
         private int m_lentToThread;
 #endif
@@ -1955,6 +1995,110 @@ namespace Opc.Ua
             return encodeable;
         }
 
+        /// <summary>
+        /// Reads a structure field into <paramref name="existing"/> instead of a new
+        /// instance, when it is exactly a <typeparamref name="T"/>. The generated
+        /// <c>Decode</c> of a structure passes the instance that its own initialization
+        /// created for the field, which no other object references, so decoding a
+        /// structure does not allocate the default value of the field only to replace it.
+        /// The limits are checked as for <see cref="ReadEncodeable{T}(string)"/>.
+        /// </summary>
+        /// <typeparam name="T">The type of the field.</typeparam>
+        /// <param name="fieldName">The name of the field.</param>
+        /// <param name="existing">The current value of the field, or null.</param>
+        public T ReadEncodeableInto<T>(string? fieldName, T? existing)
+            where T : class, IEncodeable, new()
+        {
+            if (existing == null || existing.GetType() != typeof(T))
+            {
+                return ReadEncodeable<T>(fieldName);
+            }
+            CountEncodeable();
+            CheckAndIncrementNestingLevel();
+            try
+            {
+                existing.Decode(this);
+            }
+            finally
+            {
+                m_nestingLevel--;
+            }
+            return existing;
+        }
+
+        /// <summary>
+        /// When set, the arrays of structures that the decoder reads at the nesting
+        /// level of <see cref="RentStructureArrays"/> are rented from
+        /// <see cref="ArrayPool{T}.Shared"/> and recorded here, so that their owner can
+        /// return them once nothing reads the decoded value any more. Arrays nested
+        /// deeper, such as those in the value of a Variant, are allocated as usual: a
+        /// copy of a notification by value keeps them. Used for the deferred bodies of
+        /// Publish notifications only.
+        /// </summary>
+        internal RentedArrays? RentedArrays { get; private set; }
+
+        /// <summary>
+        /// Rents the arrays of structures read at the current nesting level into
+        /// <paramref name="rentedArrays"/> until the message ends.
+        /// </summary>
+        internal void RentStructureArrays(RentedArrays rentedArrays)
+        {
+            RentedArrays = rentedArrays;
+            m_rentedArraysNestingLevel = m_nestingLevel;
+        }
+
+        /// <summary>
+        /// Reads an array of structures into a rented array, when the array may be
+        /// allocated at its full length. The limits that apply to an allocated array
+        /// apply unchanged: the length is validated before, and an array that would
+        /// exceed the preallocation budget is read as usual.
+        /// </summary>
+        /// <typeparam name="T">The element type.</typeparam>
+        /// <typeparam name="TReader">Reads a single element.</typeparam>
+        private ArrayOf<T> ReadRentedArray<T, TReader>(
+            RentedArrays rentedArrays,
+            TReader reader,
+            [CallerMemberName] string callerMemberName = "")
+            where TReader : struct, IElementReader<T>
+        {
+            int length = ReadArrayLength(reader.MinElementSize, callerMemberName);
+            if (length == -1)
+            {
+                return default;
+            }
+            if (length == 0)
+            {
+                return ArrayOf.Empty<T>();
+            }
+            long bytes = (long)length * Unsafe.SizeOf<T>();
+            if (GetInitialArrayCapacity<T>(length) < length)
+            {
+                long remaining = GetRemainingLength();
+                if (remaining < 0 ||
+                    m_preallocatedBytes + bytes > kMaxPreallocatedBytesPerRemainingByte * remaining)
+                {
+                    return ReadArrayElements<T, TReader>(length, reader);
+                }
+            }
+
+            T[] values = ArrayPool<T>.Shared.Rent(length);
+            rentedArrays.Add(values);
+            long preallocatedBytes = m_preallocatedBytes;
+            m_preallocatedBytes = preallocatedBytes + bytes;
+            try
+            {
+                for (int ii = 0; ii < length; ii++)
+                {
+                    values[ii] = reader.Read(this);
+                }
+            }
+            finally
+            {
+                m_preallocatedBytes = preallocatedBytes;
+            }
+            return new ArrayOf<T>(values.AsMemory(0, length));
+        }
+
         /// <inheritdoc/>
         public T ReadEncodeableAsExtensionObject<T>(string? fieldName)
             where T : IEncodeable
@@ -2169,6 +2313,11 @@ namespace Opc.Ua
         public ArrayOf<T> ReadEncodeableArray<T>(string? fieldName)
             where T : IEncodeable, new()
         {
+            RentedArrays? rentedArrays = RentedArrays;
+            if (rentedArrays != null && m_nestingLevel == m_rentedArraysNestingLevel)
+            {
+                return ReadRentedArray<T, EncodeableElementReader<T>>(rentedArrays, default);
+            }
             return ReadArray<T, EncodeableElementReader<T>>(default);
         }
 

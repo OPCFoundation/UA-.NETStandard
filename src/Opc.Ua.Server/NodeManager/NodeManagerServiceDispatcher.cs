@@ -4957,7 +4957,7 @@ namespace Opc.Ua.Server
 
             AsyncCustomNodeManager? evaluator =
                 objectOwner as AsyncCustomNodeManager ??
-                Server.CoreNodeManager as AsyncCustomNodeManager;
+                Server.TryGetCoreNodeManager() as AsyncCustomNodeManager;
             if (evaluator == null)
             {
                 // a legacy owner without an asynchronous evaluator keeps the 2.0 behaviour.

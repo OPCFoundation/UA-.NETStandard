@@ -240,7 +240,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(response.Parameters.IsEmpty, Is.True);
                 Assert.That(s_nonceField.GetValue(harness.Session), Is.SameAs(original));
                 Assert.That(
-                    StandardServer.AppendUnsentEphemeralKey(harness.Session, null),
+                    SessionEstablishment.AppendUnsentEphemeralKey(harness.Session, null),
                     Is.Null);
             }
             finally
@@ -287,7 +287,7 @@ namespace Opc.Ua.Server.Tests
                     Key = new QualifiedName("Other"),
                     Value = Variant.From(1)
                 };
-                AdditionalParametersType? response = StandardServer.AppendUnsentEphemeralKey(
+                AdditionalParametersType? response = SessionEstablishment.AppendUnsentEphemeralKey(
                     harness.Session,
                     new AdditionalParametersType { Parameters = [existing] });
 
@@ -301,7 +301,7 @@ namespace Opc.Ua.Server.Tests
                     Is.True);
                 Assert.That(returned!.PublicKey, Is.EqualTo(current.Data.ToByteString()));
                 Assert.That(
-                    StandardServer.AppendUnsentEphemeralKey(harness.Session, null),
+                    SessionEstablishment.AppendUnsentEphemeralKey(harness.Session, null),
                     Is.Null,
                     "The installed key is returned once.");
             }
@@ -423,7 +423,7 @@ namespace Opc.Ua.Server.Tests
                         }
                     ]
                 };
-                AdditionalParametersType? response = StandardServer.AppendUnsentEphemeralKey(
+                AdditionalParametersType? response = SessionEstablishment.AppendUnsentEphemeralKey(
                     harness.Session,
                     SessionSecurityPolicyHelper.ProcessActivateSessionAdditionalParameters(
                         harness.Session, request));

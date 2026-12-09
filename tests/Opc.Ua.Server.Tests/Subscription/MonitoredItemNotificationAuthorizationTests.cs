@@ -127,24 +127,31 @@ namespace Opc.Ua.Server.Tests
         /// The writer queues increasing values under a gate. Each grant change takes the gate,
         /// so it records the last value queued under the old grants as its boundary. A publish
         /// that starts after change k may only return values above boundary k.
+        /// The writer and publisher spin on dedicated threads, and the test thread blocks on
+        /// events that the writer and publisher set, so no step waits for a thread pool thread.
+        /// Under a busy pool, a wait that resumed on the pool per change starved the test.
         /// </remarks>
         [Test]
         [CancelAfter(30_000)]
-        public async Task GrantChangesDuringConcurrentQueueAndPublishDiscardOlderValuesAsync(
+        public void GrantChangesDuringConcurrentQueueAndPublishDiscardOlderValues(
             CancellationToken ct)
         {
             const int changes = 200;
             using var harness = new Harness();
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            object gate = new();
+            using var boundaryPassed = new ManualResetEventSlim(false);
+            using var firstPublished = new ManualResetEventSlim(false);
+            Lock gate = new();
+            // both guarded by the gate. The writer sets boundaryPassed once it queues a value
+            // above the awaited boundary.
             int lastQueued = 0;
+            int awaitedBoundary = int.MaxValue;
             int completedChanges = 0;
             int[] boundaries = new int[changes];
             var published = new List<int>();
-            int publishedCount = 0;
             var violations = new List<string>();
 
-            Task writer = Task.Run(() =>
+            Task writer = StartDedicated(() =>
             {
                 int next = 0;
                 while (!stop.IsCancellationRequested)
@@ -152,11 +159,16 @@ namespace Opc.Ua.Server.Tests
                     lock (gate)
                     {
                         harness.Item.QueueValue(new DataValue(++next), ServiceResult.Good);
-                        Volatile.Write(ref lastQueued, next);
+                        lastQueued = next;
+                        if (next > awaitedBoundary)
+                        {
+                            awaitedBoundary = int.MaxValue;
+                            boundaryPassed.Set();
+                        }
                     }
                 }
-            }, ct);
-            Task publisher = Task.Run(() =>
+            });
+            Task publisher = StartDedicated(() =>
             {
                 while (!stop.IsCancellationRequested)
                 {
@@ -167,50 +179,46 @@ namespace Opc.Ua.Server.Tests
                     {
                         int value = (int)variant;
                         published.Add(value);
-                        Interlocked.Increment(ref publishedCount);
                         if (value <= boundary)
                         {
                             violations.Add(
                                 $"value {value} queued before change {completed} (boundary {boundary})");
                         }
                     }
+                    if (published.Count > 0 && !firstPublished.IsSet)
+                    {
+                        firstPublished.Set();
+                    }
                 }
-            }, ct);
+            });
 
             bool operatorRole = false;
-            for (int i = 0; i < changes && !ct.IsCancellationRequested; i++)
-            {
-                int boundary;
-                lock (gate)
-                {
-                    boundary = Volatile.Read(ref lastQueued);
-                    operatorRole = !operatorRole;
-                    harness.SetOperator(operatorRole);
-                    Volatile.Write(ref boundaries[i], boundary);
-                    Volatile.Write(ref completedChanges, i + 1);
-                }
-                // let the item observe these grants before the next change. The writer stops
-                // on cancellation, so the wait must stop then too.
-                while (Volatile.Read(ref lastQueued) <= boundary && !ct.IsCancellationRequested)
-                {
-                    await Task.Yield();
-                }
-            }
-            // the grants no longer change, so the publisher gets the writer's next values.
-            while (Volatile.Read(ref publishedCount) == 0 && !ct.IsCancellationRequested)
-            {
-                await Task.Yield();
-            }
-            stop.Cancel();
             try
             {
-                await Task.WhenAll(writer, publisher).ConfigureAwait(false);
+                for (int i = 0; i < changes; i++)
+                {
+                    lock (gate)
+                    {
+                        int boundary = lastQueued;
+                        operatorRole = !operatorRole;
+                        harness.SetOperator(operatorRole);
+                        Volatile.Write(ref boundaries[i], boundary);
+                        Volatile.Write(ref completedChanges, i + 1);
+                        boundaryPassed.Reset();
+                        awaitedBoundary = boundary;
+                    }
+                    // let the item observe these grants before the next change.
+                    boundaryPassed.Wait(ct);
+                }
+                // the grants no longer change, so the publisher gets the writer's next values.
+                firstPublished.Wait(ct);
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            finally
             {
-                // a worker that never started; the timeout is reported below.
+                stop.Cancel();
+                // the workers end on stop, which this cancels, so the join must not stop on ct.
+                Task.WaitAll([writer, publisher], CancellationToken.None);
             }
-            ct.ThrowIfCancellationRequested();
 
             Assert.That(violations, Is.Empty);
             Assert.That(published, Is.Not.Empty);
@@ -218,6 +226,15 @@ namespace Opc.Ua.Server.Tests
             // the writer has stopped, so everything still queued predates this change.
             harness.SetOperator(!operatorRole);
             Assert.That(harness.Publish(), Is.Empty);
+        }
+
+        private static Task StartDedicated(Action action)
+        {
+            return Task.Factory.StartNew(
+                action,
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
         }
 
         private sealed class Harness : IDisposable

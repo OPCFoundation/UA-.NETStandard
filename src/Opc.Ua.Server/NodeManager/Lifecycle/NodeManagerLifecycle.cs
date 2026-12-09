@@ -2398,7 +2398,7 @@ namespace Opc.Ua.Server
             ArrayOf<INodeManagerReadImage> readImages = batch.ReadImages;
             if (batch.Entries.Count != 0 && stagedConformance is not null &&
                 batch.Server is IConformanceUnitsManagerProvider { ConformanceUnitsManager: { } catalog } &&
-                batch.Server.DiagnosticsNodeManager is DiagnosticsNodeManager diagnostics &&
+                batch.Server.TryGetDiagnosticsNodeManager() is DiagnosticsNodeManager diagnostics &&
                 batch.RoutingRevision.TryGetGeneration(diagnostics, out NodeManagerGeneration? diagnosticsOwner))
             {
                 var retiringGenerations = new HashSet<NodeManagerGeneration>(RefEqualityComparer.Default);

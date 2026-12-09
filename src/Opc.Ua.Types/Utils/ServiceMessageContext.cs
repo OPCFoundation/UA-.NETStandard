@@ -67,6 +67,7 @@ namespace Opc.Ua
             MaxEncodingNestingLevels = context.MaxEncodingNestingLevels;
             MaxDecoderRecoveries = context.MaxDecoderRecoveries;
             DeferNotificationBodies = context is ServiceMessageContext { DeferNotificationBodies: true };
+            RecycleNotificationBodies = context is ServiceMessageContext { RecycleNotificationBodies: true };
             NamespaceUris = new NamespaceTable(context.NamespaceUris);
             ServerUris = new StringTable(context.ServerUris);
         }
@@ -128,6 +129,17 @@ namespace Opc.Ua
         /// finds no value, and the failure is logged.
         /// </summary>
         public bool DeferNotificationBodies { get; set; }
+
+        /// <summary>
+        /// Rent the arrays of structures of a deferred notification body, such as
+        /// its monitored item notifications, from a pool when the body is decoded.
+        /// A consumer that releases the body with recycle, after its handlers
+        /// returned, gives them back; otherwise the garbage collector takes them.
+        /// Only useful with <see cref="DeferNotificationBodies"/> and a consumer that
+        /// recycles, such as the client subscription manager with pooled
+        /// notifications.
+        /// </summary>
+        public bool RecycleNotificationBodies { get; set; }
 
         /// <inheritdoc/>
         /// <remarks>

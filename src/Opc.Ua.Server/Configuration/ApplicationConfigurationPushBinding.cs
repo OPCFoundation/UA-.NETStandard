@@ -108,7 +108,7 @@ namespace Opc.Ua.Server
             BindingRegistry registry = s_registries.GetValue(servingServer, static _ => new BindingRegistry());
             TargetReservation reservation = registry.Reserve(
                 configuration, managementConfiguration, pendingKeys, configurationFileProvider,
-                servingServer.ConfigurationNodeManager as ConfigurationNodeManager);
+                servingServer.TryGetConfigurationNodeManager() as ConfigurationNodeManager);
             PushPermissionOwner? grantOwner = null;
             try
             {

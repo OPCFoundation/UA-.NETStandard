@@ -172,7 +172,7 @@ namespace Opc.Ua.Server
                         return m_generation;
                     }
                     NodeManagerGeneration? generation;
-                    if (m_server.NodeManager is MasterNodeManager master)
+                    if (m_server.TryGetNodeManager() is MasterNodeManager master)
                     {
                         var staging = m_server as ChangePreparer.StagingServer;
                         generation = staging?.GetForwardedSource(m_nodeManager);
@@ -185,7 +185,7 @@ namespace Opc.Ua.Server
                             return null;
                         }
                     }
-                    else if (m_server.NodeManager is null)
+                    else if (m_server.TryGetNodeManager() is null)
                     {
                         return null;
                     }
@@ -546,12 +546,12 @@ namespace Opc.Ua.Server
                     return;
                 }
                 IFilterTarget eventTarget = e;
-                m_server.EventManager?.AdmitEvent(context, e);
+                m_server.TryGetEventManager()?.AdmitEvent(context, e);
                 // Build snapshot so the original event state is preserved when the consumer processes it.
                 if (e is NodeState eventState)
                 {
                     eventTarget = (IFilterTarget)eventState.Clone();
-                    m_server.EventManager?.TransferEventIdentity(context, e, eventTarget);
+                    m_server.TryGetEventManager()?.TransferEventIdentity(context, e, eventTarget);
                 }
 
                 var notification = new EventSnapshot
@@ -2716,7 +2716,7 @@ namespace Opc.Ua.Server
                 currentGeneration is null ||
                 currentGeneration.Gate.State != NodeManagerGenerationState.Live ||
                 (currentGeneration.ForwardingFacade is not null &&
-                    (m_server.NodeManager is not MasterNodeManager master ||
+                    (m_server.TryGetNodeManager() is not MasterNodeManager master ||
                         !master.TryGetVisibleForwardingFacade(currentGeneration, out _))))
             {
                 return false;
@@ -2765,7 +2765,7 @@ namespace Opc.Ua.Server
 
             NodeManagerGenerationReference? generation = Generation;
             return generation is null
-                ? m_server.NodeManager is not MasterNodeManager
+                ? m_server.TryGetNodeManager() is not MasterNodeManager
                 : ReferenceEquals(itemGeneration.RoutingOwner, generation.RoutingOwner);
         }
 

@@ -352,7 +352,7 @@ namespace Opc.Ua.Robotics.Tests
         {
             FieldInfo? field = server
                 .GetType()
-                .GetField("<ServerObject>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic);
+                .GetField("m_serverObject", BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.That(field, Is.Not.Null);
             field!.SetValue(server, serverObject);
         }
