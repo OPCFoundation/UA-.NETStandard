@@ -27,6 +27,7 @@ has the complete list of changes.
 | `CS0672` or `CS0618` on `MasterNodeManager.GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`, or a derived master's lookup override that service dispatch no longer calls | [Custom handle lookup](../../MigrationGuide.md#custom-handle-lookup-on-the-master-node-manager) |
 | `new MonitoredItem(...)` fails; `IDataChangeMonitoredItem2`, `IInitialValueMonitoredItem` not found; `QueueValue` / `QueueEvent` not found on `MonitoredItem` | [Server monitored items](../../MigrationGuide.md#server-monitored-items) |
 | `NodeManagerRegistration`, `INodeManagerCallbackLifecycle`, `NodeManagerDecisionContext` or a `NodeManagerCleanup…` type is inaccessible | [NodeManager lifecycle public surface](../../MigrationGuide.md#nodemanager-lifecycle-public-surface-in-21) |
+| `ParsedIndexRange` not found on `ReadValueId` / `WriteValue`; `CS1612` or `CS0037` on a `ReadValueId` / `WriteValue` element or `null` | [Value-type ReadValueId and WriteValue](../../MigrationGuide.md#value-type-readvalueid-and-writevalue-in-21) |
 
 ## All sub-documents
 

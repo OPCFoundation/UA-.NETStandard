@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 using Opc.Ua.Server.Fluent;
 using Opc.Ua.WotCon.Bindings;
 
@@ -27,6 +29,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// is resolved against.
         /// </param>
         /// <param name="mapping">The target-mapping descriptor to resolve.</param>
+        /// <param name="cancellationToken">The token that cancels resolution.</param>
         /// <returns>The resolved target variable.</returns>
         /// <exception cref="ServiceResultException">
         /// The mapping is missing, malformed, ambiguous, resolves to a node
@@ -34,7 +37,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// that declares both terms) resolves to a variable whose
         /// <c>DataType</c> does not equal the declared target type.
         /// </exception>
-        BaseVariableState Resolve(INodeManagerBuilder builder, WotTargetMappingDescriptor mapping);
+        public ValueTask<BaseVariableState> ResolveAsync(
+            INodeManagerBuilder builder,
+            WotTargetMappingDescriptor mapping,
+            CancellationToken cancellationToken = default);
     }
 
     /// <summary>
@@ -62,8 +68,12 @@ namespace Opc.Ua.WotCon.Server.Materialization
     public sealed class WotTargetVariableResolver : IWotTargetVariableResolver
     {
         /// <inheritdoc/>
-        public BaseVariableState Resolve(INodeManagerBuilder builder, WotTargetMappingDescriptor mapping)
+        public ValueTask<BaseVariableState> ResolveAsync(
+            INodeManagerBuilder builder,
+            WotTargetMappingDescriptor mapping,
+            CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (builder is null)
             {
                 throw new ArgumentNullException(nameof(builder));
@@ -102,11 +112,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
                             targetTypeId);
                     }
                 }
-                return variable;
+                return new ValueTask<BaseVariableState>(variable);
             }
 
             NodeId dataTypeId = ParsePortableNodeId(builder, mapping.TargetTypeNodeId!, "uav:mapToType");
-            return builder.VariableFromDataTypeId<Variant>(dataTypeId).Node;
+            return new ValueTask<BaseVariableState>(builder.VariableFromDataTypeId<Variant>(dataTypeId).Node);
         }
 
         /// <summary>
