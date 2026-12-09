@@ -164,7 +164,7 @@ namespace Opc.Ua.Sessions.Tests
             Assert.That(values[0].StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(values[1].StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(values[0].GetValue<int>(-1), Is.EqualTo((int)ServerState.Running));
-            Assert.That(values[1].GetValue<DateTime>(default), Is.Not.EqualTo(default(DateTime)));
+            Assert.That(values[1].GetValue<DateTime>(default), Is.Not.Default);
             StatusCode closeStatus = await session.CloseAsync().ConfigureAwait(false);
             Assert.That(closeStatus, Is.EqualTo(StatusCodes.Good));
         }
