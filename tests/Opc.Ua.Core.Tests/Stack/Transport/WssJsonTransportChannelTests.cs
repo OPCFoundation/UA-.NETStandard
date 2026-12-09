@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Net;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,6 +26,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
     [Parallelizable]
     public class WssJsonTransportChannelTests
     {
+#if NET5_0_OR_GREATER
+        private static readonly TimeSpan s_clientWaitTimeout = TimeSpan.FromSeconds(10);
+#endif
+
         private ITelemetryContext m_telemetry = null!;
 
         [SetUp]
@@ -378,6 +384,141 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             Assert.That(message, Has.Length.EqualTo(3 * 8192));
         }
 
+#if NET5_0_OR_GREATER
+        /// <summary>
+        /// Cancelling an in-flight exchange invalidates its socket and prevents a later request
+        /// from opening a replacement connection.
+        /// </summary>
+        [Test]
+        public async Task CancellingInFlightExchangePreventsSubsequentConnectionAsync()
+        {
+            await using var server = new StalledWssJsonServer(holdFirstResponse: true);
+            using var channel = new WssJsonTransportChannel(m_telemetry);
+            await OpenChannelAsync(channel, server.EndpointUrl, operationTimeout: 0).ConfigureAwait(false);
+            using var cancellation = new CancellationTokenSource();
+
+            Task<IServiceResponse> exchange = channel
+                .SendRequestAsync(new ReadRequest(), cancellation.Token)
+                .AsTask();
+            await server.WaitForRequestAsync(1).ConfigureAwait(false);
+            cancellation.Cancel();
+            await Assert.CatchAsync<OperationCanceledException>(
+                async () => await WaitForClientAsync(exchange).ConfigureAwait(false));
+            server.ReleaseFirstResponse();
+
+            ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await WaitForClientAsync(channel
+                    .SendRequestAsync(new ReadRequest(), CancellationToken.None)
+                    .AsTask()).ConfigureAwait(false)))!;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ex.StatusCode, Is.EqualTo((uint)StatusCodes.BadNotConnected));
+                Assert.That(server.AcceptedConnections, Is.EqualTo(1));
+            });
+        }
+
+        /// <summary>
+        /// Timing out an in-flight exchange invalidates its socket and prevents a later request
+        /// from opening a replacement connection.
+        /// </summary>
+        [Test]
+        public async Task TimingOutInFlightExchangePreventsSubsequentConnectionAsync()
+        {
+            await using var server = new StalledWssJsonServer(holdFirstResponse: true);
+            using var channel = new WssJsonTransportChannel(m_telemetry);
+            await OpenChannelAsync(channel, server.EndpointUrl, operationTimeout: 3000).ConfigureAwait(false);
+
+            Task<IServiceResponse> exchange = channel
+                .SendRequestAsync(new ReadRequest(), CancellationToken.None)
+                .AsTask();
+            await server.WaitForRequestAsync(1).ConfigureAwait(false);
+
+            ServiceResultException timeout = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await WaitForClientAsync(exchange).ConfigureAwait(false)))!;
+            server.ReleaseFirstResponse();
+            ServiceResultException subsequent = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await WaitForClientAsync(channel
+                    .SendRequestAsync(new ReadRequest(), CancellationToken.None)
+                    .AsTask()).ConfigureAwait(false)))!;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(timeout.StatusCode, Is.EqualTo((uint)StatusCodes.BadRequestTimeout));
+                Assert.That(subsequent.StatusCode, Is.EqualTo((uint)StatusCodes.BadNotConnected));
+                Assert.That(server.AcceptedConnections, Is.EqualTo(1));
+            });
+        }
+
+        /// <summary>
+        /// Cancelling a request queued behind an active exchange leaves the active exchange and
+        /// its socket usable for both the active response and a subsequent request.
+        /// </summary>
+        [Test]
+        public async Task CancellingRequestWaitingAtGateLeavesActiveSocketUsableAsync()
+        {
+            await using var server = new StalledWssJsonServer(holdFirstResponse: true);
+            using var channel = new WssJsonTransportChannel(m_telemetry);
+            await OpenChannelAsync(channel, server.EndpointUrl, operationTimeout: 0).ConfigureAwait(false);
+
+            Task<IServiceResponse> exchange = channel
+                .SendRequestAsync(new ReadRequest(), CancellationToken.None)
+                .AsTask();
+            await server.WaitForRequestAsync(1).ConfigureAwait(false);
+
+            using var cancellation = new CancellationTokenSource();
+            Task<IServiceResponse> waitingRequest = channel
+                .SendRequestAsync(new ReadRequest(), cancellation.Token)
+                .AsTask();
+            cancellation.Cancel();
+            await Assert.CatchAsync<OperationCanceledException>(
+                async () => await WaitForClientAsync(waitingRequest).ConfigureAwait(false));
+
+            Assert.That(exchange.IsCompleted, Is.False);
+            server.ReleaseFirstResponse();
+            IServiceResponse response = await WaitForClientAsync(exchange).ConfigureAwait(false);
+            Task<IServiceResponse> subsequentRequest = channel
+                .SendRequestAsync(new ReadRequest(), CancellationToken.None)
+                .AsTask();
+            await server.WaitForRequestAsync(2).ConfigureAwait(false);
+            IServiceResponse subsequentResponse = await WaitForClientAsync(subsequentRequest)
+                .ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(response, Is.InstanceOf<ReadResponse>());
+                Assert.That(subsequentResponse, Is.InstanceOf<ReadResponse>());
+                Assert.That(server.AcceptedConnections, Is.EqualTo(1));
+            });
+        }
+#endif
+
+#if NET5_0_OR_GREATER
+        private async Task OpenChannelAsync(
+            WssJsonTransportChannel channel,
+            Uri url,
+            int operationTimeout)
+        {
+            var configuration = EndpointConfiguration.Create();
+            configuration.OperationTimeout = operationTimeout;
+            var settings = new TransportChannelSettings
+            {
+                Description = new EndpointDescription { EndpointUrl = url.ToString() },
+                Configuration = configuration,
+                Factory = ServiceMessageContext.CreateEmpty(m_telemetry).Factory,
+                NamespaceUris = new NamespaceTable()
+            };
+
+            await WaitForClientAsync(channel.OpenAsync(url, settings, CancellationToken.None).AsTask())
+                .ConfigureAwait(false);
+        }
+
+        private static Task<T> WaitForClientAsync<T>(Task<T> task)
+        {
+            return task.WaitAsync(s_clientWaitTimeout);
+        }
+#endif
+
         /// <summary>
         /// WebSocket that returns full text frames and ends the message after
         /// a given number of receives.
@@ -456,6 +597,205 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 return Task.CompletedTask;
             }
         }
+
+#if NET5_0_OR_GREATER
+        /// <summary>
+        /// Local WebSocket peer that can hold its first response to make request lifecycle races
+        /// deterministic without relying on a remote server or timing delays.
+        /// </summary>
+        private sealed class StalledWssJsonServer : IAsyncDisposable
+        {
+            private static readonly TimeSpan s_waitTimeout = TimeSpan.FromSeconds(10);
+
+            private readonly HttpListener m_listener;
+            private readonly TaskCompletionSource<bool>[] m_requestsReceived =
+            [
+                NewSignal(),
+                NewSignal()
+            ];
+            private readonly TaskCompletionSource<bool> m_releaseFirstResponse = NewSignal();
+            private readonly bool m_holdFirstResponse;
+            private readonly byte[] m_response;
+            private readonly Task m_serverTask;
+            private WebSocket? m_socket;
+            private int m_acceptedConnections;
+            private int m_requestCount;
+            private int m_stopping;
+
+            internal StalledWssJsonServer(bool holdFirstResponse)
+            {
+                m_holdFirstResponse = holdFirstResponse;
+                (HttpListener listener, int port) = StartListener();
+                m_listener = listener;
+                EndpointUrl = new Uri($"ws://127.0.0.1:{port}/UA");
+                m_response = CreateReadResponse();
+                m_serverTask = HandleConnectionAsync();
+            }
+
+            internal Uri EndpointUrl { get; }
+
+            internal int AcceptedConnections => Volatile.Read(ref m_acceptedConnections);
+
+            internal void ReleaseFirstResponse()
+            {
+                m_releaseFirstResponse.TrySetResult(true);
+            }
+
+            internal async Task WaitForRequestAsync(int requestCount)
+            {
+                Assert.That(requestCount, Is.InRange(1, m_requestsReceived.Length));
+                await m_requestsReceived[requestCount - 1].Task
+                    .WaitAsync(s_waitTimeout)
+                    .ConfigureAwait(false);
+            }
+
+            public async ValueTask DisposeAsync()
+            {
+                Interlocked.Exchange(ref m_stopping, 1);
+                ReleaseFirstResponse();
+                m_socket?.Abort();
+                m_listener.Stop();
+                m_listener.Close();
+                await m_serverTask.WaitAsync(s_clientWaitTimeout).ConfigureAwait(false);
+                m_socket?.Dispose();
+            }
+
+            private async Task HandleConnectionAsync()
+            {
+                try
+                {
+                    while (Volatile.Read(ref m_stopping) == 0)
+                    {
+                        HttpListenerContext context = await m_listener.GetContextAsync().ConfigureAwait(false);
+                        HttpListenerWebSocketContext webSocketContext = await context
+                            .AcceptWebSocketAsync(Profiles.OpcUaWsSubProtocolUaJson)
+                            .ConfigureAwait(false);
+                        using WebSocket socket = webSocketContext.WebSocket;
+                        m_socket = socket;
+                        Interlocked.Increment(ref m_acceptedConnections);
+                        try
+                        {
+                            await HandleSocketAsync(socket).ConfigureAwait(false);
+                        }
+                        catch (Exception ex) when (
+                            ex is WebSocketException or System.IO.IOException or ObjectDisposedException)
+                        {
+                            _ = ex;
+                        }
+                        finally
+                        {
+                            if (ReferenceEquals(m_socket, socket))
+                            {
+                                m_socket = null;
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex) when (Volatile.Read(ref m_stopping) != 0)
+                {
+                    _ = ex;
+                }
+                catch (Exception ex)
+                {
+                    foreach (TaskCompletionSource<bool> requestReceived in m_requestsReceived)
+                    {
+                        requestReceived.TrySetException(ex);
+                    }
+                }
+            }
+
+            private async Task HandleSocketAsync(WebSocket socket)
+            {
+                while (socket.State == WebSocketState.Open)
+                {
+                    if (!await ReceiveRequestAsync(socket).ConfigureAwait(false))
+                    {
+                        return;
+                    }
+
+                    int requestCount = Interlocked.Increment(ref m_requestCount);
+                    if (requestCount <= m_requestsReceived.Length)
+                    {
+                        m_requestsReceived[requestCount - 1].TrySetResult(true);
+                    }
+                    if (requestCount == 1 && m_holdFirstResponse)
+                    {
+                        await m_releaseFirstResponse.Task.ConfigureAwait(false);
+                    }
+
+                    await socket.SendAsync(
+                        new ArraySegment<byte>(m_response),
+                        WebSocketMessageType.Text,
+                        endOfMessage: true,
+                        CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+
+            private static async Task<bool> ReceiveRequestAsync(WebSocket socket)
+            {
+                byte[] buffer = new byte[8192];
+                ValueWebSocketReceiveResult result;
+                do
+                {
+                    result = await socket.ReceiveAsync(
+                        new Memory<byte>(buffer),
+                        CancellationToken.None).ConfigureAwait(false);
+                    if (result.MessageType == WebSocketMessageType.Close)
+                    {
+                        return false;
+                    }
+                }
+                while (!result.EndOfMessage);
+
+                return true;
+            }
+
+            private static (HttpListener Listener, int Port) StartListener()
+            {
+                for (int attempt = 0; attempt < 5; attempt++)
+                {
+                    using var portListener = new TcpListener(IPAddress.Loopback, 0);
+                    portListener.Start();
+                    int port = ((IPEndPoint)portListener.LocalEndpoint).Port;
+                    portListener.Stop();
+
+                    var listener = new HttpListener();
+                    listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+                    try
+                    {
+                        listener.Start();
+                        return (listener, port);
+                    }
+                    catch (HttpListenerException) when (attempt < 4)
+                    {
+                        listener.Close();
+                    }
+                }
+
+                throw new InvalidOperationException("Could not start the local WebSocket test listener.");
+            }
+
+            private static byte[] CreateReadResponse()
+            {
+                using var stream = new System.IO.MemoryStream();
+                IServiceMessageContext messageContext = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+                using (var encoder = new JsonEncoder(stream, messageContext, JsonEncoderOptions.Compact))
+                {
+                    var response = new ReadResponse
+                    {
+                        ResponseHeader = new ResponseHeader { RequestHandle = 1 }
+                    };
+                    encoder.EncodeMessage(response, response.TypeId);
+                }
+                return stream.ToArray();
+            }
+
+            private static TaskCompletionSource<bool> NewSignal()
+            {
+                return new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        }
+#endif
 
         /// <summary>
         /// Minimal stub for <see cref="ITransportWaitingConnection"/> used by
