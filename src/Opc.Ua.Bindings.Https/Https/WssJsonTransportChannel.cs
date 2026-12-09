@@ -579,6 +579,7 @@ namespace Opc.Ua.Bindings
         private readonly ILogger m_logger;
         private readonly Lock m_socketLock = new();
         private readonly SemaphoreSlim m_requestGate = new(1, 1);
+        /// <summary>Gate holders and waiters, protected by <see cref="m_socketLock"/>.</summary>
         private int m_gateUsers;
         private ClientWebSocket? m_socket;
         private X509Certificate2? m_tlsClientCertificate;
