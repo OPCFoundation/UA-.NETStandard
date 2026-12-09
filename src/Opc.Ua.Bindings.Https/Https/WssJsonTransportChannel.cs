@@ -5,6 +5,7 @@ using System;
 using System.IO;
 using System.Net.Security;
 using System.Net.WebSockets;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -14,13 +15,9 @@ namespace Opc.Ua.Bindings
 {
     /// <summary>
     /// Client-side transport channel for the WSS <c>opcua+uajson</c>
-    /// sub-protocol (OPC UA Part 6 §7.5.2). Each
-    /// <see cref="SendRequestAsync"/> opens a fresh
-    /// <see cref="ClientWebSocket"/>, sends one JSON-encoded request as a
-    /// single text frame, receives the JSON-encoded response, and closes
-    /// the WebSocket. This is the simplest correct implementation —
-    /// reusing the WebSocket across requests can be added in a follow-up
-    /// without changing the public shape.
+    /// sub-protocol (OPC UA Part 6 §7.5.2). Requests share a WebSocket so
+    /// that session establishment and subsequent services use the same
+    /// server-side channel identity.
     /// </summary>
     /// <remarks>
     /// The JSON sub-protocol does not use UA Secure Conversation, so this
@@ -48,13 +45,14 @@ namespace Opc.Ua.Bindings
         /// <inheritdoc/>
         public void Dispose()
         {
-            Dispose(true);
-        }
-
-        private void Dispose(bool disposing)
-        {
-            if (disposing)
+            lock (m_socketLock)
             {
+                if (m_disposed)
+                {
+                    return;
+                }
+                m_disposed = true;
+                ReleaseSocket();
                 m_settings?.ServerCertificate?.Dispose();
                 m_settings?.ClientCertificate?.Dispose();
                 m_settings?.ClientCertificateChain?.Dispose();
@@ -107,7 +105,20 @@ namespace Opc.Ua.Bindings
             TransportChannelSettings settings,
             CancellationToken ct)
         {
-            SaveSettings(url, settings);
+            _ = url ?? throw new ArgumentNullException(nameof(url));
+            _ = settings ?? throw new ArgumentNullException(nameof(settings));
+            lock (m_socketLock)
+            {
+                if (m_disposed)
+                {
+                    throw BadNotConnected();
+                }
+                if (m_url != null)
+                {
+                    throw new InvalidOperationException("The WSS+JSON channel is already open.");
+                }
+                SaveSettings(url, settings);
+            }
             return default;
         }
 
@@ -117,14 +128,35 @@ namespace Opc.Ua.Bindings
             TransportChannelSettings settings,
             CancellationToken ct)
         {
-            SaveSettings(connection.EndpointUrl, settings);
-            return default;
+            return OpenAsync(
+                (connection ?? throw new ArgumentNullException(nameof(connection))).EndpointUrl,
+                settings,
+                ct);
         }
 
         /// <inheritdoc/>
-        public ValueTask CloseAsync(CancellationToken ct = default)
+        public async ValueTask CloseAsync(CancellationToken ct = default)
         {
-            return default;
+            // If an exchange is in flight, disposing the socket interrupts it.
+            // Only send a Close frame when no request is using the socket.
+            bool idle = await m_requestGate.WaitAsync(0, CancellationToken.None).ConfigureAwait(false);
+            (ClientWebSocket? ws, X509Certificate2? clientCertificate) = DetachSocket();
+            try
+            {
+                if (idle && ws?.State == WebSocketState.Open)
+                {
+                    await CloseNormalAsync(ws, ct).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                ws?.Dispose();
+                clientCertificate?.Dispose();
+                if (idle)
+                {
+                    m_requestGate.Release();
+                }
+            }
         }
 
         /// <inheritdoc/>
@@ -132,7 +164,7 @@ namespace Opc.Ua.Bindings
             ITransportWaitingConnection? connection = null,
             CancellationToken ct = default)
         {
-            // Each request opens its own WebSocket; nothing persistent to reconnect.
+            // This channel does not support in-place reconnect.
             return default;
         }
 
@@ -141,48 +173,68 @@ namespace Opc.Ua.Bindings
             IServiceRequest request,
             CancellationToken ct = default)
         {
-            if (m_url == null || m_messageContext == null)
-            {
-                throw BadNotConnected();
-            }
-
+            _ = request ?? throw new ArgumentNullException(nameof(request));
+            ServiceMessageContext messageContext = m_messageContext ?? throw BadNotConnected();
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             if (OperationTimeout > 0)
             {
                 cts.CancelAfter(OperationTimeout);
             }
 
-            var ws = new ClientWebSocket();
-            System.Security.Cryptography.X509Certificates.X509Certificate2? clientCertificate = null;
+            bool entered = false;
+            ClientWebSocket? ws = null;
+            bool completed = false;
             try
             {
-                ws.Options.AddSubProtocol(Profiles.OpcUaWsSubProtocolUaJson);
-                clientCertificate = ConfigureClientTls(ws);
-                Uri wsUrl = NormalizeUrl(m_url);
-                await ws.ConnectAsync(wsUrl, cts.Token).ConfigureAwait(false);
-
-                if (!string.Equals(
-                        ws.SubProtocol,
-                        Profiles.OpcUaWsSubProtocolUaJson,
-                        StringComparison.Ordinal))
-                {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadNotConnected,
-                        "Server did not select the opcua+uajson WebSocket sub-protocol (got '{0}').",
-                        ws.SubProtocol ?? "<none>");
-                }
+                await m_requestGate.WaitAsync(cts.Token).ConfigureAwait(false);
+                entered = true;
 
                 byte[] payload;
                 using (var memory = new MemoryStream())
                 {
                     using (var encoder = new JsonEncoder(
                         memory,
-                        m_messageContext,
+                        messageContext,
                         JsonEncoderOptions.Compact))
                     {
                         encoder.EncodeMessage(request, request.TypeId);
                     }
                     payload = memory.ToArray();
+                }
+
+                cts.Token.ThrowIfCancellationRequested();
+                Uri wsUrl;
+                lock (m_socketLock)
+                {
+                    if (m_url == null || !ReferenceEquals(m_messageContext, messageContext))
+                    {
+                        throw BadNotConnected();
+                    }
+                    wsUrl = m_url;
+                    if (m_socket == null)
+                    {
+                        ws = m_socket = new ClientWebSocket();
+                        ws.Options.AddSubProtocol(Profiles.OpcUaWsSubProtocolUaJson);
+                        m_tlsClientCertificate = ConfigureClientTls(ws);
+                    }
+                    else
+                    {
+                        ws = m_socket;
+                    }
+                }
+                if (ws.State == WebSocketState.None)
+                {
+                    await ws.ConnectAsync(wsUrl, cts.Token).ConfigureAwait(false);
+                    if (!string.Equals(
+                            ws.SubProtocol,
+                            Profiles.OpcUaWsSubProtocolUaJson,
+                            StringComparison.Ordinal))
+                    {
+                        throw ServiceResultException.Create(
+                            StatusCodes.BadNotConnected,
+                            "Server did not select the opcua+uajson WebSocket sub-protocol (got '{0}').",
+                            ws.SubProtocol ?? "<none>");
+                    }
                 }
 
 #if NET5_0_OR_GREATER
@@ -201,10 +253,12 @@ namespace Opc.Ua.Bindings
 
                 byte[] responseBytes = await ReceiveMessageAsync(
                     ws,
-                    m_messageContext.MaxMessageSize,
+                    messageContext.MaxMessageSize,
                     cts.Token).ConfigureAwait(false);
 
-                return JsonDecoder.DecodeMessage<IServiceResponse>(responseBytes, m_messageContext);
+                IServiceResponse response = JsonDecoder.DecodeMessage<IServiceResponse>(responseBytes, messageContext);
+                completed = true;
+                return response;
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
@@ -213,7 +267,7 @@ namespace Opc.Ua.Bindings
                     "WSS+JSON request timed out after {0} ms.",
                     OperationTimeout);
             }
-            catch (Exception ex) when (ex is not ServiceResultException)
+            catch (Exception ex) when (ex is not (ServiceResultException or OperationCanceledException))
             {
                 m_logger.WssJsonRequestFailed(ex);
                 throw ServiceResultException.Create(
@@ -224,27 +278,46 @@ namespace Opc.Ua.Bindings
             }
             finally
             {
-                try
+                if (ws != null && !completed)
                 {
-                    if (ws.State == WebSocketState.Open)
+                    // A late response cannot be allowed to satisfy a different
+                    // request, and a new socket would have a different channel id.
+                    lock (m_socketLock)
                     {
-                        await CloseNormalAsync(ws, ct).ConfigureAwait(false);
+                        if (ReferenceEquals(ws, m_socket))
+                        {
+                            ReleaseSocket();
+                        }
                     }
                 }
-                finally
+                if (entered)
                 {
-                    ws.Dispose();
+                    m_requestGate.Release();
                 }
+            }
+        }
 
-                // The TLS client certificate must outlive the handshake and
-                // the connection; release it only after the socket is gone.
-                clientCertificate?.Dispose();
+        private void ReleaseSocket()
+        {
+            (ClientWebSocket? ws, X509Certificate2? clientCertificate) = DetachSocket();
+            ws?.Dispose();
+            clientCertificate?.Dispose();
+        }
+
+        private (ClientWebSocket?, X509Certificate2?) DetachSocket()
+        {
+            lock (m_socketLock)
+            {
+                m_url = null;
+                var connection = (m_socket, m_tlsClientCertificate);
+                m_socket = null;
+                m_tlsClientCertificate = null;
+                return connection;
             }
         }
 
         private void SaveSettings(Uri url, TransportChannelSettings settings)
         {
-            m_url = url;
             m_settings = settings;
             OperationTimeout = settings.Configuration!.OperationTimeout;
             m_messageContext = new ServiceMessageContext(m_telemetry, settings.Factory!)
@@ -258,6 +331,7 @@ namespace Opc.Ua.Bindings
                 NamespaceUris = settings.NamespaceUris!,
                 ServerUris = settings.ServerUris ?? new StringTable()
             };
+            m_url = NormalizeUrl(url);
         }
 
         /// <summary>
@@ -334,11 +408,9 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
-        /// Sends a normal Close frame without waiting for the peer's Close
-        /// (one message per connection, OPC 10000-6 7.5.2), bounded by
+        /// Sends a normal Close frame without waiting for the peer's Close, bounded by
         /// <see cref="kMessageTooBigCloseTimeout"/> and the caller's token,
-        /// then aborts the socket. A peer that never answers the close
-        /// handshake must not hang a request whose response already arrived.
+        /// then aborts the socket.
         /// </summary>
         private static async Task CloseNormalAsync(WebSocket ws, CancellationToken ct)
         {
@@ -377,7 +449,7 @@ namespace Opc.Ua.Bindings
         /// client certificate. Returns the caller-owned client certificate
         /// copy, which must stay alive until the WebSocket is disposed.
         /// </summary>
-        private System.Security.Cryptography.X509Certificates.X509Certificate2? ConfigureClientTls(ClientWebSocket ws)
+        private X509Certificate2? ConfigureClientTls(ClientWebSocket ws)
         {
 #if NET5_0_OR_GREATER
             ICertificateValidatorEx? validator = m_settings?.CertificateValidator;
@@ -386,7 +458,7 @@ namespace Opc.Ua.Bindings
                 ws.Options.RemoteCertificateValidationCallback =
                     (sender, cert, chain, errors) => ValidateRemoteCertificate(
                         validator,
-                        cert as System.Security.Cryptography.X509Certificates.X509Certificate2,
+                        cert as X509Certificate2,
                         chain,
                         errors);
             }
@@ -394,8 +466,7 @@ namespace Opc.Ua.Bindings
             Certificate? clientCert = m_settings?.ClientCertificate;
             if (clientCert != null)
             {
-                System.Security.Cryptography.X509Certificates.X509Certificate2 x509 =
-                    clientCert.AsX509Certificate2();
+                X509Certificate2 x509 = clientCert.AsX509Certificate2();
                 ws.Options.ClientCertificates ??=
                     [];
                 ws.Options.ClientCertificates.Add(x509);
@@ -454,6 +525,12 @@ namespace Opc.Ua.Bindings
         private const int kMessageTooBigCloseTimeout = 1000;
         private readonly ITelemetryContext m_telemetry;
         private readonly ILogger m_logger;
+        private readonly Lock m_socketLock = new();
+        // Do not dispose the gate while requests may still be unwinding.
+        private readonly SemaphoreSlim m_requestGate = new(1, 1);
+        private ClientWebSocket? m_socket;
+        private X509Certificate2? m_tlsClientCertificate;
+        private bool m_disposed;
         private Uri? m_url;
         private TransportChannelSettings? m_settings;
         private ServiceMessageContext? m_messageContext;

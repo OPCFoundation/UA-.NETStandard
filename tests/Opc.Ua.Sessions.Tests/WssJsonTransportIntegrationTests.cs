@@ -141,6 +141,34 @@ namespace Opc.Ua.Sessions.Tests
         }
 
         [Test]
+        public async Task AnonymousSessionOverWssJsonOpensAndReadsAsync()
+        {
+            EndpointDescription jsonEndpoint = m_server.GetEndpoints()
+                .ToArray()!
+                .First(ep =>
+                    string.Equals(ep.TransportProfileUri, Profiles.UaWssJsonTransport, StringComparison.Ordinal) &&
+                    ep.SecurityMode == MessageSecurityMode.None);
+            var configuration = EndpointConfiguration.Create(m_clientFixture.Config);
+            configuration.OperationTimeout = kMaxTimeout;
+            var endpoint = new ConfiguredEndpoint(null!, jsonEndpoint, configuration);
+
+            using ISession session = await m_clientFixture.ConnectAsync(endpoint).ConfigureAwait(false);
+            Assert.That(session.Connected, Is.True);
+            Assert.That(
+                session.ConfiguredEndpoint.Description.TransportProfileUri,
+                Is.EqualTo(Profiles.UaWssJsonTransport));
+
+            Task<DataValue> state = session.ReadValueAsync(VariableIds.Server_ServerStatus_State);
+            Task<DataValue> time = session.ReadValueAsync(VariableIds.Server_ServerStatus_CurrentTime);
+            DataValue[] values = await Task.WhenAll(state, time).ConfigureAwait(false);
+            Assert.That(values[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(values[1].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(values[0].GetValue<int>(-1), Is.EqualTo((int)ServerState.Running));
+            Assert.That(values[1].GetValue<DateTime>(default), Is.Not.EqualTo(default(DateTime)));
+            await session.CloseAsync().ConfigureAwait(false);
+        }
+
+        [Test]
         public async Task GetEndpointsOverWssJsonReturnsServerEndpointsAsync()
         {
             // Discovery does not yet advertise the JSON sub-protocol explicitly
