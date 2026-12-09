@@ -480,6 +480,85 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
         }
 
         /// <summary>
+        /// The longest Like pattern that is still matched (FilterEvaluator.kMaxLikePatternLength).
+        /// </summary>
+        private const int kMaxLikePatternLength = 4096;
+
+        /// <summary>
+        /// A pattern over the length limit is not handed to the engine: the element
+        /// is NULL.
+        /// </summary>
+        [Test]
+        public void LikeWithPatternOverTheLengthLimitIsNullAndNotMatched()
+        {
+            // without the limit this pattern matches its target.
+            string text = new string('a', kMaxLikePatternLength + 1);
+            int calls = 0;
+
+            // The result of a filter does not tell NULL from false, so the Like
+            // element is the operand of IsNull: only NULL makes the filter true.
+            var whereClause = new Ua.ContentFilter();
+            ContentFilterElement like = whereClause.Push(
+                FilterOperator.Like,
+                new LiteralOperand { Value = new Variant(text) },
+                new LiteralOperand { Value = new Variant(text) });
+            whereClause.Push(FilterOperator.IsNull, like);
+            var evaluator = new FilterEvaluator(whereClause, FilterContext, TestFilterTarget)
+            {
+                RegexIsMatch = (input, expression, timeout) =>
+                {
+                    calls++;
+                    return Regex.IsMatch(input, expression, RegexOptions.None, timeout);
+                }
+            };
+
+            Assert.IsTrue(evaluator.Result);
+            Assert.AreEqual(0, calls);
+        }
+
+        /// <summary>
+        /// A pattern of exactly the length limit is matched as before.
+        /// </summary>
+        [Test]
+        public void LikeWithPatternAtTheLengthLimitIsMatched()
+        {
+            string text = new string('a', kMaxLikePatternLength);
+            int calls = 0;
+            FilterEvaluator evaluator = CreateLikeEvaluator(
+                [(text, text)],
+                (input, expression, timeout) =>
+                {
+                    calls++;
+                    return true;
+                });
+
+            Assert.IsTrue(evaluator.Result);
+            Assert.AreEqual(1, calls);
+        }
+
+        /// <summary>
+        /// A pattern over the length limit costs no time, so unlike a match that timed
+        /// out it does not end the time of the other Like elements in the evaluation.
+        /// </summary>
+        [Test]
+        public void LikeWithPatternOverTheLengthLimitLeavesOtherLikesAlone()
+        {
+            string text = new string('a', kMaxLikePatternLength + 1);
+            var patterns = new List<string>();
+            FilterEvaluator evaluator = CreateLikeEvaluator(
+                [("mainstation", "main%"), (text, text), ("mainstation", "name%")],
+                (input, expression, timeout) =>
+                {
+                    patterns.Add(expression);
+                    return expression == "main.*";
+                });
+
+            // Or(false, Or(NULL, true)) is true.
+            Assert.IsTrue(evaluator.Result);
+            Assert.That(patterns, Is.EquivalentTo(new[] { "name.*", "main.*" }));
+        }
+
+        /// <summary>
         /// Creates an evaluator for Or("mainstation" Like "main%", Or(...)) with the
         /// given number of Like elements and regular expression engine.
         /// </summary>
@@ -487,15 +566,32 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
             int likeCount,
             Func<string, string, TimeSpan, bool> regexIsMatch)
         {
+            var likes = new (string Target, string Pattern)[likeCount];
+            for (int ii = 0; ii < likeCount; ii++)
+            {
+                likes[ii] = ("mainstation", "main%");
+            }
+            return CreateLikeEvaluator(likes, regexIsMatch);
+        }
+
+        /// <summary>
+        /// Creates an evaluator for Or(target Like pattern, Or(...)) with one Like
+        /// element per pair and the given regular expression engine. The last pair
+        /// is the first operand of the root.
+        /// </summary>
+        private FilterEvaluator CreateLikeEvaluator(
+            (string Target, string Pattern)[] likes,
+            Func<string, string, TimeSpan, bool> regexIsMatch)
+        {
             // Push inserts each element at the front, so the last one is the root.
             var whereClause = new Ua.ContentFilter();
             ContentFilterElement root = null;
-            for (int ii = 0; ii < likeCount; ii++)
+            foreach ((string target, string pattern) in likes)
             {
                 ContentFilterElement like = whereClause.Push(
                     FilterOperator.Like,
-                    new LiteralOperand { Value = new Variant("mainstation") },
-                    new LiteralOperand { Value = new Variant("main%") });
+                    new LiteralOperand { Value = new Variant(target) },
+                    new LiteralOperand { Value = new Variant(pattern) });
                 root = root == null ? like : whereClause.Push(FilterOperator.Or, like, root);
             }
 
