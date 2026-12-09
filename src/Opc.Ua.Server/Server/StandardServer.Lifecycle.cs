@@ -174,14 +174,15 @@ namespace Opc.Ua.Server
                     m_server.m_logger.ServerCreateResourceManager();
                     ResourceManager resourceManager = m_server.CreateResourceManager(
                         m_server.m_serverInternal,
-                        configuration);
+                        configuration,
+                        out bool ownsResourceManager);
 
                     // create the manager responsible for incoming requests.
                     m_server.m_logger.ServerCreateRequestManager();
                     RequestManager requestManager = CreateRequestManager(m_server.m_serverInternal);
 
                     // bound before the node managers are created, like the session manager.
-                    m_server.m_serverInternal.BindRequestManagers(resourceManager, requestManager);
+                    m_server.m_serverInternal.BindRequestManagers(resourceManager, requestManager, ownsResourceManager);
 
                     //create the main node manager factory
                     IMainNodeManagerFactory mainNodeManagerFactory = m_server.CreateMainNodeManagerFactory(m_server.m_serverInternal, configuration);

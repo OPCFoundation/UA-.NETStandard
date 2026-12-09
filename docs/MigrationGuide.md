@@ -379,8 +379,17 @@ component the server uses, in this order:
 
 Registrations the server makes itself (`server.Services.AddSingleton` /
 `AddComponent`) win over the host container (`server.UseServices(provider)`,
-which the hosting layer calls for every server type). A plain
-`new StandardServer()` uses the same path with an empty container.
+which the hosting layer calls for every server type). Steps 1 and 2 are
+tried on the server's own registrations first, then on the host's: a
+session manager the server registers wins over a component factory in the
+container. A plain `new StandardServer()` uses the same path with an empty
+container.
+
+The server owns what a component factory creates (for example a
+subscription store or a resource manager) and disposes it on shutdown and
+after a failed start, once the session and subscription managers have
+drained. It never disposes a registered instance of a store, a resource
+manager or a queue factory; the caller keeps those.
 
 Reverse connect is a component, `StandardServer.ReverseConnect`
 (`IReverseConnectService`), and no longer a server subclass. It is created

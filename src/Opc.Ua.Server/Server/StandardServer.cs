@@ -374,6 +374,9 @@ namespace Opc.Ua.Server
         /// </summary>
         private async Task DisposeCoreAsync()
         {
+            // the flag first: a reverse connect component created from now on is disposed
+            // by its creator (see GetOrCreateReverseConnect).
+            Interlocked.Exchange(ref m_reverseConnectClosed, 1);
             Volatile.Read(ref m_reverseConnect)?.Dispose();
             var failures = new List<Exception>();
             await RunShutdownStageAsync(failures, () => new ValueTask(LifecycleWaitDiagnostics.WaitAsync(

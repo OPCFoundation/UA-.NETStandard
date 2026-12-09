@@ -201,6 +201,10 @@ namespace Opc.Ua.Server
         {
             lock (m_connectionsLock)
             {
+                if (m_disposed)
+                {
+                    return;
+                }
                 m_reverseConnectStopped = false;
                 UpdateConfiguration(configuration);
                 StartTimer(true);
@@ -231,7 +235,11 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public void Dispose()
         {
-            DisposeTimer(stopping: true);
+            lock (m_connectionsLock)
+            {
+                m_disposed = true;
+                DisposeTimer(stopping: true);
+            }
         }
 
         /// <inheritdoc/>
@@ -569,6 +577,7 @@ namespace Opc.Ua.Server
         private ITimer? m_reverseConnectTimer;
         private long m_reverseConnectTimerVersion;
         private bool m_reverseConnectStopped;
+        private bool m_disposed;
         private int m_connectInterval;
         private int m_connectTimeout;
         private int m_rejectTimeout;

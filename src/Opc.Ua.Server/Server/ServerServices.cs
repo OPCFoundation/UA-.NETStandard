@@ -101,6 +101,29 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Gets the last registration of <typeparamref name="TService"/> from one level:
+        /// the server's own registrations, or the host's service provider.
+        /// </summary>
+        /// <typeparam name="TService">The service type.</typeparam>
+        /// <param name="host"><c>true</c> for the host's service provider,
+        /// <c>false</c> for the server's own registrations.</param>
+        /// <returns>The registration, or <c>null</c>.</returns>
+        internal TService? GetLevelService<TService>(bool host)
+            where TService : class
+        {
+            if (host)
+            {
+                return Parent?.GetService(typeof(TService)) as TService;
+            }
+            lock (m_lock)
+            {
+                return m_local.TryGetValue(typeof(TService), out List<object>? registrations)
+                    ? (TService)registrations[^1]
+                    : null;
+            }
+        }
+
+        /// <summary>
         /// Gets every registration of <typeparamref name="TService"/>: the server's own,
         /// in registration order, then the host's.
         /// </summary>

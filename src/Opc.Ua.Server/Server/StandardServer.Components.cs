@@ -26,6 +26,9 @@ namespace Opc.Ua.Server
         /// component is resolved when the server starts, in this order (see
         /// <see cref="IServerComponentFactory{TComponent}"/>): a factory, an instance,
         /// the legacy property of the server where one exists, the built-in default.
+        /// The server's own factory and instance are tried before the host's. The server
+        /// owns and disposes what a factory creates; it never disposes a registered
+        /// instance.
         /// </para>
         /// <list type="table">
         /// <listheader><term>Component</term><description>Built-in default</description></listheader>
@@ -263,8 +266,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Resolves a component: a registered <see cref="IServerComponentFactory{TComponent}"/>,
-        /// then a registered instance.
+        /// Resolves a component: the server's own <see cref="IServerComponentFactory{TComponent}"/>
+        /// and instance, then the host's factory and instance.
         /// </summary>
         /// <typeparam name="TComponent">The component type.</typeparam>
         /// <param name="server">The server internals.</param>
@@ -278,17 +281,52 @@ namespace Opc.Ua.Server
             out bool created)
             where TComponent : class
         {
-            if (m_services.GetService<IServerComponentFactory<TComponent>>() is { } factory &&
+            return ResolveComponentAtLevel<TComponent>(server, configuration, host: false, out created) ??
+                ResolveComponentAtLevel<TComponent>(server, configuration, host: true, out created);
+        }
+
+        private TComponent? ResolveComponentAtLevel<TComponent>(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            bool host,
+            out bool created)
+            where TComponent : class
+        {
+            if (m_services.GetLevelService<IServerComponentFactory<TComponent>>(host) is { } factory &&
                 factory.Create(server, configuration) is { } component)
             {
                 created = true;
                 return component;
             }
             created = false;
-            return m_services.GetService<TComponent>();
+            return m_services.GetLevelService<TComponent>(host);
         }
 
+        /// <summary>
+        /// Resolves a component whose consumer does not dispose it: the server internals
+        /// take ownership of what a factory creates, so it is disposed on shutdown and
+        /// on a failed start.
+        /// </summary>
+        /// <typeparam name="TComponent">The component type.</typeparam>
         private TComponent? ResolveComponent<TComponent>(
+            IServerInternal server,
+            ApplicationConfiguration configuration)
+            where TComponent : class
+        {
+            TComponent? component = ResolveComponent<TComponent>(server, configuration, out bool created);
+            if (created && server is ServerInternalData serverInternal)
+            {
+                serverInternal.AddOwnedComponent(component!);
+            }
+            return component;
+        }
+
+        /// <summary>
+        /// Resolves a component the server internals dispose themselves (the session,
+        /// subscription and role managers): ownership is not tracked.
+        /// </summary>
+        /// <typeparam name="TComponent">The component type.</typeparam>
+        private TComponent? ResolveDisposedComponent<TComponent>(
             IServerInternal server,
             ApplicationConfiguration configuration)
             where TComponent : class
@@ -362,9 +400,25 @@ namespace Opc.Ua.Server
             IServerInternal server,
             ApplicationConfiguration configuration)
         {
-            ResourceManager? resources = ResolveComponent<ResourceManager>(server, configuration);
+            return CreateResourceManager(server, configuration, out _);
+        }
+
+        /// <summary>
+        /// Creates the resource manager.
+        /// </summary>
+        /// <param name="server">The server internals.</param>
+        /// <param name="configuration">The configuration.</param>
+        /// <param name="owned"><c>false</c> for a registered instance, which the
+        /// caller keeps and the server never disposes.</param>
+        internal ResourceManager CreateResourceManager(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            out bool owned)
+        {
+            ResourceManager? resources = ResolveComponent<ResourceManager>(server, configuration, out owned);
             if (resources is null)
             {
+                owned = true;
                 resources = new ResourceManager(configuration);
                 // load default text for all status codes.
                 resources.LoadDefaultText();
@@ -380,7 +434,10 @@ namespace Opc.Ua.Server
             }
             catch
             {
-                resources.Dispose();
+                if (owned)
+                {
+                    resources.Dispose();
+                }
                 throw;
             }
         }
@@ -438,7 +495,7 @@ namespace Opc.Ua.Server
             IServerInternal server,
             ApplicationConfiguration configuration)
         {
-            return ResolveComponent<IRoleManager>(server, configuration) ?? server.RoleManager;
+            return ResolveDisposedComponent<IRoleManager>(server, configuration) ?? server.RoleManager;
         }
 
         private UserManagement.IUserManagement? CreateUserManagement(
@@ -474,15 +531,25 @@ namespace Opc.Ua.Server
             IServerInternal server,
             ApplicationConfiguration configuration)
         {
-            ISessionManager? manager = ResolveComponent<ISessionManager>(server, configuration);
-            if (manager is null)
+            // each level (the server's own registrations, then the host's) is tried in
+            // full before the next: a component factory, an instance, a session manager factory.
+            ISessionManager? manager = null;
+            foreach (bool host in s_levels)
             {
-                ISessionManagerFactory? factory =
-                    m_services.GetService<ISessionManagerFactory>() ?? SessionManagerFactory;
-                manager = factory != null
-                    ? factory.Create(server, configuration, TimeProvider, GetInstanceCertificateForPolicy)
-                    : new SessionManager(server, configuration, TimeProvider);
+                manager = ResolveComponentAtLevel<ISessionManager>(server, configuration, host, out _);
+                if (manager is null &&
+                    m_services.GetLevelService<ISessionManagerFactory>(host) is { } levelFactory)
+                {
+                    manager = levelFactory.Create(server, configuration, TimeProvider, GetInstanceCertificateForPolicy);
+                }
+                if (manager is not null)
+                {
+                    break;
+                }
             }
+            manager ??= SessionManagerFactory is { } factory
+                ? factory.Create(server, configuration, TimeProvider, GetInstanceCertificateForPolicy)
+                : new SessionManager(server, configuration, TimeProvider);
 
             // AddSessionlessInvocation(...) enables OPC 10000-4 §6.3 on whichever session
             // manager is in use, unless it was configured already.
@@ -521,7 +588,7 @@ namespace Opc.Ua.Server
             IServerInternal server,
             ApplicationConfiguration configuration)
         {
-            return ResolveComponent<ISubscriptionManager>(server, configuration) ??
+            return ResolveDisposedComponent<ISubscriptionManager>(server, configuration) ??
                 new SubscriptionManager(server, configuration);
         }
 
@@ -592,6 +659,15 @@ namespace Opc.Ua.Server
                 created.Dispose();
                 return reverseConnect;
             }
+
+            // Disposal sets the closed flag before it reads the component, and both the
+            // flag write and the publication above are full fences: either disposal sees
+            // this component and disposes it, or this check sees the flag. A disposed
+            // component never starts a timer.
+            if (Volatile.Read(ref m_reverseConnectClosed) != 0)
+            {
+                created.Dispose();
+            }
             return created;
         }
 
@@ -629,7 +705,9 @@ namespace Opc.Ua.Server
             base.OnConnectionStatusChanged(sender, e);
         }
 
+        private static readonly bool[] s_levels = [false, true];
         private ReverseConnectService? m_reverseConnect;
+        private int m_reverseConnectClosed;
         private readonly ServerServices m_services = new();
     }
 }

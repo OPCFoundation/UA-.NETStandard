@@ -227,9 +227,11 @@ namespace Opc.Ua.Server.Hosting
             // provider, chunk reassembly budget, session binding, resource isolation and
             // complex types) are resolved by the server from the container when it
             // starts (StandardServer.Services). Only the host options are applied here.
-            if (m_options.ConfigureRateLimits != null)
+            if (m_options.ConfigureRateLimits != null &&
+                m_server.Services.GetService(typeof(IServerRateLimiterProvider)) is null)
             {
-                // Used when no IServerRateLimiterProvider is registered.
+                // Only used when no IServerRateLimiterProvider is registered, on the
+                // server or in the container.
                 var rateLimitOptions = new ServerRateLimitOptions();
                 m_options.ConfigureRateLimits(rateLimitOptions);
                 m_server.RateLimitOptions = rateLimitOptions;

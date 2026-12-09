@@ -500,6 +500,39 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(budget.MaxBytesWithoutSession, Is.EqualTo(maxBytes / (explicitShare ? 4 : 2)));
         }
 
+        /// <summary>
+        /// The host's rate-limit callback is not run when a rate limiter provider is
+        /// registered: the registered provider is the one the server uses.
+        /// </summary>
+        [Test]
+        public async Task ConfigureRateLimitsIsSkippedWhenAProviderIsRegisteredAsync()
+        {
+            RegistryCaptureServer.Reset();
+            using var configured = new DefaultServerRateLimiterProvider(new ServerRateLimitOptions());
+            bool rateLimitsConfigured = false;
+            await using HostedServerFixture fixture = await HostedServerFixture.StartAsync(
+                services =>
+                {
+                    services.AddLogging();
+                    services.AddSingleton<IServerRateLimiterProvider>(configured);
+                    services.AddSingleton<ITransportBindingRegistry>(TestTransportBindings.WithAllSchemes());
+                    services.AddSingleton(new ServerComplexTypeOptions { Enabled = false });
+                    services.AddOpcUa().AddServer<RegistryCaptureServer>(options =>
+                    {
+                        ConfigureHostedOptions(options, "RegisteredRateLimiter");
+                        options.ConfigureRateLimits = _ => rateLimitsConfigured = true;
+                    });
+                }).ConfigureAwait(false);
+
+            Assert.That(
+                await WaitForAsync(
+                    () => RegistryCaptureServer.StartedServer != null,
+                    TimeSpan.FromSeconds(60)).ConfigureAwait(false),
+                Is.True);
+            Assert.That(rateLimitsConfigured, Is.False);
+            Assert.That(RegistryCaptureServer.StartedInstance!.RateLimiterProvider, Is.SameAs(configured));
+        }
+
         [Test]
         public async Task HostedServiceAppliesTheRegisteredSessionBindingProviderAsync()
         {

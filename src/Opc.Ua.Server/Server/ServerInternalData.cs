@@ -266,7 +266,10 @@ namespace Opc.Ua.Server
 
             (RoleManager as IDisposable)?.Dispose();
             RoleManager = null!;
-            m_resourceManager?.Dispose();
+            if (m_ownsResourceManager)
+            {
+                m_resourceManager?.Dispose();
+            }
             m_resourceManager = null;
             m_requestManager?.Dispose();
             m_requestManager = null;
@@ -298,6 +301,34 @@ namespace Opc.Ua.Server
                 m_monitoredItemQueueFactory?.Dispose();
             }
             m_monitoredItemQueueFactory = null;
+
+            // components a factory created for this start, disposed after their
+            // consumers (the session and subscription managers) have drained.
+            object[] ownedComponents;
+            lock (m_ownedComponents)
+            {
+                ownedComponents = [.. m_ownedComponents];
+                m_ownedComponents.Clear();
+            }
+            for (int ii = ownedComponents.Length - 1; ii >= 0; ii--)
+            {
+                try
+                {
+                    if (ownedComponents[ii] is IAsyncDisposable asyncComponent)
+                    {
+                        await asyncComponent.DisposeAsync().ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        (ownedComponents[ii] as IDisposable)?.Dispose();
+                    }
+                }
+                catch (Exception exception)
+                {
+                    disposalErrors ??= [];
+                    disposalErrors.Add(exception);
+                }
+            }
             (AliasNameStoreRegistry as IDisposable)?.Dispose();
             (HistorianRegistry as IDisposable)?.Dispose();
             if (disposalErrors != null)
@@ -1044,6 +1075,31 @@ namespace Opc.Ua.Server
         internal RequestManager? BoundRequestManager => m_requestManager;
 
         /// <summary>
+        /// Takes ownership of a component a factory created for this start: it is
+        /// disposed when these internals are, after the session and subscription
+        /// managers have drained. A component added twice is disposed once.
+        /// </summary>
+        /// <param name="component">The component.</param>
+        internal void AddOwnedComponent(object component)
+        {
+            if (component is not IDisposable and not IAsyncDisposable)
+            {
+                return;
+            }
+            lock (m_ownedComponents)
+            {
+                foreach (object owned in m_ownedComponents)
+                {
+                    if (ReferenceEquals(owned, component))
+                    {
+                        return;
+                    }
+                }
+                m_ownedComponents.Add(component);
+            }
+        }
+
+        /// <summary>
         /// Binds the resource and request managers as soon as they are created, before
         /// any node manager is created. <see cref="CreateServerObjectAsync(EventManager, ResourceManager, RequestManager, CancellationToken)"/>
         /// binds the same instances again.
@@ -1053,7 +1109,24 @@ namespace Opc.Ua.Server
         [MemberNotNull(nameof(m_resourceManager), nameof(m_requestManager))]
         internal void BindRequestManagers(ResourceManager resourceManager, RequestManager requestManager)
         {
+            BindRequestManagers(resourceManager, requestManager, ownsResourceManager: true);
+        }
+
+        /// <summary>
+        /// Binds the resource and request managers.
+        /// </summary>
+        /// <param name="resourceManager">The resource manager.</param>
+        /// <param name="requestManager">The request manager.</param>
+        /// <param name="ownsResourceManager"><c>false</c> when the caller owns the
+        /// resource manager, so shutdown does not dispose it.</param>
+        [MemberNotNull(nameof(m_resourceManager), nameof(m_requestManager))]
+        internal void BindRequestManagers(
+            ResourceManager resourceManager,
+            RequestManager requestManager,
+            bool ownsResourceManager)
+        {
             ThrowIfBindPhaseComplete();
+            m_ownsResourceManager = ownsResourceManager;
             m_resourceManager = resourceManager ?? throw new ArgumentNullException(nameof(resourceManager));
             m_requestManager = requestManager ?? throw new ArgumentNullException(nameof(requestManager));
         }
@@ -2311,6 +2384,8 @@ namespace Opc.Ua.Server
         private volatile IReadOnlyList<ITransportListener>? m_transportListeners;
         private ArrayOf<EndpointDescription> m_serverEndpoints;
         private int m_disposed;
+        private bool m_ownsResourceManager = true;
+        private readonly List<object> m_ownedComponents = [];
         private ISessionManager? m_sessionManager;
         private ResourceManager? m_resourceManager;
         private RequestManager? m_requestManager;
