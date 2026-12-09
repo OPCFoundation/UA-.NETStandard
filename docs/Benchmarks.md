@@ -5,8 +5,8 @@ SPDX-License-Identifier: MIT
 
 # Performance Benchmarks
 
-This document explains how to run the **2.0** stack's BenchmarkDotNet
-harnesses and summarizes its performance against **1.5.378**. It covers
+This document explains how to run the stack's BenchmarkDotNet harnesses and
+summarizes the performance of **2.0** against **1.5.378**. It covers
 improvements, remaining slowdowns, and planned future work. It also reports
 the pooled encodeable micro-benchmarks, server request throughput measured with
 the out-of-process [server load harness](../perf/README.md), and server
@@ -209,6 +209,7 @@ broadly.
 
 `UtilsIsEqual*` and `HiResClock*` are faster on 2.0 (e.g. byte-array compares
 ~25% faster), reflecting span-based and modern-API implementations.
+`HiResClock` was later removed in 2.1; use `TimeProvider` instead.
 
 ---
 

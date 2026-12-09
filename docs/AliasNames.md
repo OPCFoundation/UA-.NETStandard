@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # OPC UA Part 17 — Alias Names
 
 OPC UA Part 17 defines a hierarchy of human-readable **alias names**.

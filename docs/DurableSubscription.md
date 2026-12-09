@@ -14,11 +14,10 @@ TransferSubscriptions service to retrieve missed notifications.
 
 ## Contents
 
-- [Durable Subscription](#durable-subscription)
-  - [Overview](#overview)
-  - [Fix an existing server with minimal changes](#fix-an-existing-server-with-minimal-changes)
-  - [Enabling durable subscriptions on an existing server](#enabling-durable-subscriptions-on-an-existing-server)
-  - [Known limitations and issues](#known-limitations-and-issues)
+- [Overview](#overview)
+- [Fix an existing server with minimal changes](#fix-an-existing-server-with-minimal-changes)
+- [Enabling durable subscriptions on an existing server](#enabling-durable-subscriptions-on-an-existing-server)
+- [Known limitations and issues](#known-limitations-and-issues)
 
 ## Fix an existing server with minimal changes
 
@@ -93,16 +92,16 @@ Typically the following porting steps are necessary:
   well.
   Only the base `SubscriptionManager.RestoreSubscriptionsAsync` stages queues:
   a monitored item restored outside of it, e.g. by calling
-  `Subscription.RestoreAsync` or the restoring `MonitoredItem` constructor
+  `Subscription.RestoreAsync` or `MonitoredItem.Restore(...)`
   directly, writes its queue to storage at once, as before.
 - If you implement a custom `IAsyncNodeManager` or override
   `CreateMonitoredItemsAsync`, add the `createDurable` parameter and pass it to
-  the `MonitoredItem` constructor. When you check queue length for a durable
+  `MonitoredItem.Create(...)`. When you check queue length for a durable
   subscription, compare it with the durable queue limit in
   `ServerConfiguration`.
 - If you implement a custom `IMonitoredItem`, add the `createDurable`
   constructor parameter, implement `IsDurable`, and implement `Dispose`.
-- In a custom `MonitoredItem`, use
+- In a custom `IMonitoredItem` implementation, use
   `IServerInternal.MonitoredItemQueueFactory` to get the registered durable
   queues for events and value changes instead of using internal queues.
 - To test custom queues, adapt the monitored-item tests in the server test

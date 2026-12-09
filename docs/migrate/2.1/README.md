@@ -3,23 +3,37 @@
 
 # Migrating to 2.1
 
-Version **2.1** removes APIs deprecated in 2.0.3 and changes the node manager
-service contract. Migrate to the latest 2.0.x first and clear its `UA0031`
-warnings ([`../2.0.3/`](../2.0.3/README.md)), then follow these documents.
+Version **2.1** removes the API that 2.0.x marks `[Obsolete]`, changes the
+node manager service contract and gives each variable one value source and
+each method one call binding. Migrate to the latest 2.0.x first and clear its
+obsolete warnings, including `UA0031` ([`../2.0.3/`](../2.0.3/README.md)).
+Then use the index below to go from a compiler error to the section that
+fixes it. The [Migration Guide](../../MigrationGuide.md#migrating-from-20-to-21)
+has the complete list of changes.
 
 ## Migration sub-doc index
 
 | When you hit… | Read |
 | --- | --- |
+| A member that 2.0.x marked `[Obsolete]` is not found (`NodeId(string)`, `Variant(object)`, `DataValue.Value`, `Utils.Trace`, `HiResClock`, `ApplicationConfiguration.Load`, `DefaultSubscription`, …) | [Removed obsolete API](../../MigrationGuide.md#removed-obsolete-api) |
 | `CustomNodeManager2`, `INodeManager`, `INodeManagerFactory`, `AddSyncNodeManager`, `SyncNodeManager` not found | [`node-managers.md`](node-managers.md#removed-synchronous-api) |
 | `CS0115` on an override of `ReadAsync`, `WriteAsync`, `CallAsync`, `HistoryReadAsync`, `HistoryUpdateAsync` or a monitored-item method of a node manager | [`node-managers.md`](node-managers.md#new-service-method-signatures) |
 | `Processed` not found on `ReadValueId`, `WriteValue`, `CallMethodRequest`, `HistoryReadValueId`, `HistoryUpdateDetails`, `MonitoredItemCreateRequest`, `MonitoredItemModifyRequest`; `ReadValueId.Handle` not found | [`node-managers.md`](node-managers.md#removed-claim-protocol) |
 | `CS0508` or `CS1503` on `object` vs `NodeHandle`: an override of `GetManagerHandleAsync`, `GetNodeMetadataAsync`, `IsHandleInNamespace` or another method that takes a node manager handle | [`node-managers.md`](node-managers.md#handles-are-typed) |
-| `CS0672` or `CS0618` on `MasterNodeManager.GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`, or a derived master's lookup override that service dispatch no longer calls | [`MigrationGuide.md`](../../MigrationGuide.md#custom-handle-lookup-on-the-master-node-manager) |
+| `OnSimpleReadValue`, `OnSimpleWriteValue`, `OnReadValue`, `OnWriteValue` (or `…Async`), `NodeValueSimpleEventHandler` not found on a variable | [`node-managers.md`](node-managers.md#old-slot-to-new-source) |
+| `OnCallMethod`, `OnCallMethod2`, `OnCallMethod2Async`, `OnCallMethodWithResultAsync` not found; `CS1593` or `CS1661` on the generated `OnCall` of a method state; `OnCallAsync` not found | [`node-managers.md`](node-managers.md#old-method-slot-to-new-binding) |
+| `CS1503` from `NodeCallbackContext` to `ISystemContext` in a value or method callback | [`node-managers.md`](node-managers.md#typed-callback-context) |
+| `CoreNodeManager`, `DiagnosticsNodeManager`, `ConfigurationNodeManager` or their interfaces not found; `CreateCoreNodeManager` not found | [One ServerNodeManager](../../MigrationGuide.md#one-servernodemanager-replaces-the-system-node-managers) |
+| `CS0672` or `CS0618` on `MasterNodeManager.GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`, or a derived master's lookup override that service dispatch no longer calls | [Custom handle lookup](../../MigrationGuide.md#custom-handle-lookup-on-the-master-node-manager) |
+| `new MonitoredItem(...)` fails; `IDataChangeMonitoredItem2`, `IInitialValueMonitoredItem` not found; `QueueValue` / `QueueEvent` not found on `MonitoredItem` | [Server monitored items](../../MigrationGuide.md#server-monitored-items) |
+| `NodeManagerRegistration`, `INodeManagerCallbackLifecycle`, `NodeManagerDecisionContext` or a `NodeManagerCleanup…` type is inaccessible | [NodeManager lifecycle public surface](../../MigrationGuide.md#nodemanager-lifecycle-public-surface-in-21) |
 
 ## All sub-documents
 
-- [`node-managers.md`](node-managers.md) — The synchronous node manager API is removed and node managers receive only their own routed operations (issue #4735)
+- [`node-managers.md`](node-managers.md) — The synchronous node manager API
+  is removed, node managers receive only their own routed operations, and
+  variables and methods have one value source and one call binding (issue
+  #4735)
 
 ## See also
 

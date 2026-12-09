@@ -197,9 +197,9 @@ for the full description.
 
 | 2.0 | 2.1 |
 | --- | --- |
-| `OnSimpleReadValue = H` (`ISystemContext, NodeState, ref Variant`) | `x.OnRead(H)` (or `ValueSource = VariableValueSource.Callback(H)`) with `ServiceResult H(NodeCallbackContext, BaseVariableState, ref Variant)` (`ValueReadHandler`) |
-| `OnSimpleWriteValue = H` | `x.OnWrite(H)` (or `ValueSource = VariableValueSource.Callback(null, H)`) (`ValueWriteHandler`; a changed `value` is stored) |
-| read and write slots on one variable | `x.OnRead(read)` and `x.OnWrite(write)`, which combine, or one `VariableValueSource.Callback(read, write)` (assigning `ValueSource` twice replaces the first) |
+| `OnSimpleReadValue = H` (`ISystemContext, NodeState, ref Variant`) | `x.ValueSource = VariableValueSource.Callback(H)` with `ServiceResult H(NodeCallbackContext, BaseVariableState, ref Variant)` (`ValueReadHandler`); on a fluent node builder, `.OnRead(H)` |
+| `OnSimpleWriteValue = H` | `x.ValueSource = VariableValueSource.Callback(null, H)` (`ValueWriteHandler`; a changed `value` is stored); on a fluent node builder, `.OnWrite(H)` |
+| read and write slots on one variable | one `x.ValueSource = VariableValueSource.Callback(read, write)` (assigning `ValueSource` twice replaces the first); on a fluent node builder, `.OnRead(read)` and `.OnWrite(write)` combine |
 | `OnReadValue` / `OnReadValueAsync` (index range, encoding, status, timestamp) | `new CallbackValueSource(ValueReadCallback)`: `ValueTask<ValueReadResult>(NodeCallbackContext, BaseVariableState, ValueReadRequest)`; set `IndexRangeApplied` when the callback applied the range |
 | `OnSimpleReadValueAsync` | `ValueReadCallback` returning `new ValueReadResult(value)` |
 | `OnWriteValue` / `OnWriteValueAsync` | `new CallbackValueSource(read, ValueWriteCallback) { SupportsIndexRangeWrites = true }`: `ValueTask<AttributeWriteResult>(NodeCallbackContext, BaseVariableState, ValueWriteRequest)` |
@@ -211,7 +211,7 @@ for the full description.
 | overriding `ReadValueAttribute` / `WriteValueAttribute` (now sealed), `ValidateAsyncValueWrite` | override `ValidateValueWrite(ISystemContext, NumericRange, Variant)`, or node middleware |
 | `NodeValueEventHandler`, `NodeValueSimpleEventHandler`, `NodeValue*EventHandlerAsync` | `ValueReadHandler`, `ValueWriteHandler`, `ValueReadCallback`, `ValueWriteCallback` |
 | `BaseVariableTypeState.OnSimpleReadValue` / `OnSimpleWriteValue` | the stored value only |
-| `IDiagnosticsNodeManager` callbacks typed `NodeValueSimpleEventHandler` | `DiagnosticsUpdateHandler` (same shape) |
+| `IDiagnosticsNodeManager` callbacks typed `NodeValueSimpleEventHandler` | `IServerDiagnostics` callbacks typed `DiagnosticsUpdateHandler` (same shape); see [One ServerNodeManager](../../MigrationGuide.md#one-servernodemanager-replaces-the-system-node-managers) |
 
 A synchronous `ReadValue` / `WriteValue` call on a variable whose source
 completes asynchronously returns `Bad_NotSupported` instead of blocking or
@@ -286,7 +286,7 @@ same node throws `Bad_ConfigurationError`, as before.
 - Permissions are checked by the dispatcher after routing and before any
   manager is called. Denied operations never reach the manager. Client
   requests stay fail-closed as described in
-  [Changes in 2.1](../2.0.3/node-managers.md#changes-in-21); internal calls
+  [Behaviour changes for asynchronous node managers](../2.0.3/node-managers.md#behaviour-changes-for-asynchronous-node-managers); internal calls
   without a session, identity or channel are not checked.
 - A Call is routed by its `ObjectId`. A manager no longer sees calls on
   objects owned by another manager (for example namespace 0 objects such as

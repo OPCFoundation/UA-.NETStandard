@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # OPC UA for Weighing Technology (OPC 40200)
 
 The `Opc.Ua.Scales*` packages implement
@@ -561,9 +566,8 @@ The methods and the local API share the same rules.
   change the product. The creating/owning session is distinct even when another
   session has the same username. Unlocked products retain ordinary access
   checks, and trusted equipment updates remain available through the local API.
-  Stock writable variables use a native async cache-write policy with these
-  same access checks. Custom synchronous-only write handlers are not called by
-  the async path; provide a native async implementation for those handlers.
+  Asynchronous Value writes, through the variable's `ValueSource` or its stored
+  value, apply these same access checks.
 - **Catchweigher zones.** Zones come from `AddZone`.
 - **Vehicle information.** `VehicleInformationProvider` answers
   `GetVehicleInformation` from the application's vehicle database.
@@ -910,36 +914,23 @@ awaited publisher. A synchronous runtime call that returns `ServiceResult` rejec
 rejected. Ordinary synchronous operations retain their existing synchronization
 when no asynchronous operation is active.
 
-Executor-bound asynchronous Value writes never invoke the synchronous write
-implementation. Stock writable Scales variables receive a native async
-cache-write policy: `BaseVariableState` performs access, type, status/timestamp
-and index validation, then commits the correlated cache fields inside admission.
-Existing custom async handlers remain in place. A synchronous-only custom
-handler requires a native async implementation; the policy returns
-`BadNotSupported` rather than bypassing or calling it. Rejection leaves the
-value, status and timestamp unchanged. The synchronous `WriteAttribute`
-entrypoint remains supported through its own admission, including synchronous
-callbacks and their ordinary reentry.
+An executor-bound asynchronous Value write runs the variable's asynchronous
+write path inside admission: `BaseVariableState` performs access, type,
+status/timestamp and index validation, then writes through the variable's
+`ValueSource` (the stored value by default) and commits the correlated cache
+fields before admission is released. Rejection leaves the value, status and
+timestamp unchanged. The synchronous `WriteAttribute` entrypoint remains
+supported through its own admission, including synchronous callbacks and their
+ordinary reentry.
 
-Automatic cache policy installation uses exact runtime types:
-`BaseDataVariableState`, `PropertyState`, `DataItemState`, `AnalogItemState`,
-`AnalogUnitRangeState`, `TwoStateDiscreteState`, `TargetItemState`,
-`MeasuredItemState` and `WeightItemState`, plus the exact generic
-`Implementation<TBuilder>` classes for all except `TwoStateDiscreteState` and
-`WeightItemState`. It requires `CurrentWrite` and no existing write hooks.
-Derived and unknown types do not receive the policy.
-
-Exact stock `MultiStateValueDiscreteState` notification settings use a separate
-native async policy. It validates sparse `EnumValues`, commits the numeric value
-through the native cache path and updates `ValueAsText` before admission is
-released. Service notification delivery still uses the existing awaited
-`ClearChangeMasksAsync` traversal; it is not part of this cache-write admission.
-The native path checks access and value type before enum membership, unlike the
-synchronous path's enum-first ordering. A `UInt64` value above `Int64.MaxValue`
-returns `BadOutOfRange` before the application hook or either cache value changes.
-The legacy synchronous writer retains its ordinary-cache fallback for this
-overflow case. Native async writes use the rejection recommended, rather than
-required, by [OPC UA Part 8 section 5.3.3.4](https://reference.opcfoundation.org/specs/OPC-10000-8/v1.05.07/5.3.3.4).
+Notification settings typed `MultiStateValueDiscreteState` validate sparse
+`EnumValues`, commit the numeric value and update `ValueAsText` before
+admission is released. Service notification delivery still uses the awaited
+`ClearChangeMasksAsync` traversal; it is not part of the write admission.
+Access and value type are checked before enum membership. A `UInt64` value
+above `Int64.MaxValue` returns `BadOutOfRange` before the application hook or
+either cache value changes, the rejection recommended, rather than required,
+by [OPC UA Part 8 section 5.3.3.4](https://reference.opcfoundation.org/specs/OPC-10000-8/v1.05.07/5.3.3.4).
 [EnumValueType.Value](https://reference.opcfoundation.org/specs/OPC-10000-3/v1.05.06/8.39)
 is represented as `Int64`. Accepted-sample validation also rejects an
 overflowing cached value and leaves `ValueAsText` unchanged; it does not roll
@@ -978,17 +969,17 @@ also retain inline notification delivery and exception propagation.
 
 This retains the NodeSet `CurrentWrite` behavior of `NotificationCategory`
 (`i=328`, `i=325`) and `NotificationId` (`i=353`, `i=134`).
-`SelectionListState`, `MultiStateDiscreteState`, custom subclasses and
-synchronous-only custom handlers still require explicit native async behavior;
-neither stock policy invokes their synchronous write semantics.
 If the dependent-state update throws after the numeric cache commit, the write
 reports `BadUnexpectedError` without rolling back that commit. The two nodes
 are not an atomic read snapshot.
 
-On other executor-bound nodes, configure `OnWriteValueAsync` or
-`OnSimpleWriteValueAsync`, or implement a native asynchronous
-`WriteAttributeCoreAsync` override. Without one, the write returns
-`BadNotSupported`, including variables with no write handlers.
+To customize a Value write on an executor-bound variable, set its
+`ValueSource` (for example `VariableValueSource.Callback(null, write)` or a
+`CallbackValueSource`)
+or override `ValidateValueWrite`; see
+[Value sources](NodeManagers.md#value-sources). An executor-bound node that is
+not a `BaseVariableState` and does not override `WriteAttributeCoreAsync`
+returns `BadNotSupported` for an asynchronous Value write.
 
 This rule applies to nodes bound to the Scales executor. Unbound nodes retain
 their existing synchronous fallback, and non-Value attributes retain their
@@ -1011,7 +1002,8 @@ not join admission.
 
 The native `NodeState.WriteAttribute` and `NodeState.WriteAttributeAsync`
 paths execute the complete Value write through an internal operation executor.
-The synchronous path preserves protected `WriteValueAttribute` overrides.
+`WriteValueAttribute` is sealed on `BaseVariableState`; variables customize
+validation by overriding `ValidateValueWrite`, which runs on both paths.
 
 Custom asynchronous writes use the protected virtual `WriteAttributeCoreAsync`
 hook. The native public entrypoint takes admission before invoking that hook,
@@ -1174,8 +1166,8 @@ they must identify the same source. The controller does not browse arbitrary
 nodes or establish remote connections. Applications feed local observations
 from their existing equipment/provider path.
 
-Stock condition settings remain client-writable through the native async
-cache-write policy. This preserves the `CurrentWrite` access declared in the
+Stock condition settings remain client-writable through the asynchronous
+Value-write path. This preserves the `CurrentWrite` access declared in the
 Scales NodeSet for `ThresholdValueId`, `ThresholdValueNodeId`,
 `TargetThresholdValue` and `ConditionMode`.
 OPC 40200 [§7.35](https://reference.opcfoundation.org/specs/OPC-40200/7.35),
@@ -1541,7 +1533,7 @@ Two defects this work found passed every in-process assertion:
 | `SetZero`/`SetTare`/`RegisterWeight` return `BadInvalidState` | The weight is unstable, overloaded or underloaded | Publish a stable load inside the range |
 | `SetPresetTare` returns `BadInvalidArgument` | The unit is not in `AllowedEngineeringUnits` (or not SI with `RequireSiUnits`) | Pass an allowed unit |
 | A product change returns `BadUserAccessDenied` | The preset is built `WithLocking` and the client holds no lock | Call the product's `Lock/InitLock` first |
-| A service Value write returns `BadNotSupported` | A bound custom node lacks a native async handler/core, or its cache policy encounters a synchronous-only custom handler | Supply a native `OnWriteValueAsync`, `OnSimpleWriteValueAsync` or core implementation; do not wrap the synchronous write |
+| A service Value write returns `BadNotSupported` | A bound custom node that is not a `BaseVariableState` lacks a `WriteAttributeCoreAsync` override, or a synchronous write reached a variable whose `ValueSource` completes asynchronously | Use the asynchronous write path; override `WriteAttributeCoreAsync`, or model the value as a variable with a `ValueSource`; do not wrap the synchronous write |
 | `SwitchProduct` returns `BadInvalidState` | More than one product is in processing | Deselect down to one product |
 | PackML method returns `BadNotExecutable` / `BadStateNotActive` | Command not valid in the current state / sub-machine not active | Read `ReadPackMLStateAsync` first |
 | Weights arrive as `ExtensionObject` | Client not created through `session.Scales(...)` | Use the extension |

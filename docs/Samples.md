@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Sample applications
 
 This repository contains a large collection of platform-independent samples
@@ -8,12 +13,11 @@ instructions. If you are new to the SDK, start with the
 
 ## Contents
 
-- [Sample applications](#sample-applications)
-  - [Minimal samples](#minimal-samples)
-  - [Reference applications](#reference-applications)
-  - [PubSub samples](#pubsub-samples)
-  - [Companion-model samples](#companion-model-samples)
-  - [OpenUSD site composition](#openusd-site-composition)
+- [Minimal samples](#minimal-samples)
+- [Reference applications](#reference-applications)
+- [PubSub samples](#pubsub-samples)
+- [Companion-model samples](#companion-model-samples)
+- [OpenUSD site composition](#openusd-site-composition)
 
 ## Minimal samples
 

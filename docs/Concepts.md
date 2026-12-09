@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # OPC UA concepts for SDK users
 
 This guide explains the ideas the rest of the documentation assumes. Read it
@@ -108,7 +111,8 @@ a string, a GUID, or an opaque byte string. The index refers to an entry in the
 server's namespace table (`NamespaceArray`), which lists namespace URIs:
 
 - Index 0 is always the OPC UA namespace, `http://opcfoundation.org/UA/`.
-- Index 1 is the server's own local namespace.
+- Index 1 is the server's own local namespace (its `ApplicationUri`). This SDK
+  serves no nodes there unless an application node manager registers it.
 - Other indexes are assigned by the server and can differ between servers.
 
 Store and exchange the namespace *URI*, not the index. Resolve the index from

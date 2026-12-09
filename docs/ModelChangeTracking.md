@@ -14,17 +14,17 @@ tracker. It consumes these events, removes affected entries from the
 client's `INodeCache`, and surfaces the changes through a strongly typed
 event. Application code can then browse the affected subtrees again.
 
-The server-side counterpart lives in `Opc.Ua.Server.Alarms`.
-`ModelChangeAggregator` batches per-call changes. `CustomNodeManager` and
-`AsyncCustomNodeManager` automatically emit `GeneralModelChangeEvent` from
-`CreateNode` and `DeleteNode`. Set a flag to opt out when you need manual
-control.
+The server-side counterpart is `ModelChangeAggregator`
+(`Opc.Ua.Server.NodeManager`), which batches per-call changes.
+`AsyncCustomNodeManager` automatically emits `GeneralModelChangeEvent` from
+`CreateNodeAsync` and `DeleteNodeAsync`. Set a flag to opt out when you need
+manual control.
 
 ## Contents
 
 - [Quick reference](#quick-reference)
 - [Server side: emitting model changes](#server-side-emitting-model-changes)
-  - [Auto-emit from `CreateNode` and `DeleteNode`](#auto-emit-from-createnode-and-deletenode)
+  - [Auto-emit from `CreateNodeAsync` and `DeleteNodeAsync`](#auto-emit-from-createnodeasync-and-deletenodeasync)
   - [Manual aggregation across a transaction](#manual-aggregation-across-a-transaction)
   - [Semantic change events](#semantic-change-events)
 - [Client side: tracking model changes](#client-side-tracking-model-changes)
@@ -46,9 +46,9 @@ control.
 
 | Concern | Server entry point | Client entry point |
 |---|---|---|
-| Emit a model change | `CustomNodeManager.RaiseGeneralModelChangeEvent(...)` (auto from `CreateNode`/`DeleteNode`) | n/a |
+| Emit a model change | `AsyncCustomNodeManager.RaiseGeneralModelChangeEvent(...)` (auto from `CreateNodeAsync`/`DeleteNodeAsync`) | n/a |
 | Aggregate before emit | `ModelChangeAggregator.RecordNodeAdded/Deleted/...` | n/a |
-| Opt out of auto-emit | `node manager.ModelChangeEmissionEnabled = false` | n/a |
+| Opt out of auto-emit | `nodeManager.ModelChangeEmissionEnabled = false` | n/a |
 | Subscribe to changes | n/a | `ManagedSession.EnableModelChangeTrackingAsync()` |
 | Inspect changes | n/a | `IModelChangeTracker.ModelChanged` event |
 | Invalidate one node | n/a | `INodeCache.InvalidateNode(nodeId)` |
@@ -57,11 +57,10 @@ control.
 
 ## Server side: emitting model changes
 
-### Auto-emit from `CreateNode` and `DeleteNode`
+### Auto-emit from `CreateNodeAsync` and `DeleteNodeAsync`
 
 `AsyncCustomNodeManager.CreateNodeAsync(...)` and `DeleteNodeAsync(...)`
-(and the sync-compat overloads on `CustomNodeManager`) automatically
-record the change in a per-instance `ModelChangeAggregator` and emit a
+automatically record the change in a per-instance `ModelChangeAggregator` and emit a
 `GeneralModelChangeEvent` at the end of the call.
 
 ```csharp
@@ -113,7 +112,7 @@ in-memory `NodeStateCollection`), you can either:
    ```
 
 2. **Leave auto-emit on and call the aggregator + `EmitModelChange`
-   from custom mutation paths.** Every `CreateNode` / `DeleteNode`
+   from custom mutation paths.** Every `CreateNodeAsync` / `DeleteNodeAsync`
    continues to emit its own event for the change it made.
 
 `EmitModelChange` is a no-op when the aggregator has no pending
@@ -432,13 +431,14 @@ The framework enforces both halves:
    Every Affected node that survives the filter has its `NodeVersion`
    incremented as a decimal `ulong` string (`"1"` → `"2"` → …) before
    the `GeneralModelChangeEvent` is reported. The increment is wrapped
-   in an `AsyncLocal` guard so the OnWriteValue handler installed by
+   in an `AsyncLocal` guard so the write callback installed by
    `EnableModelChangeTrackingFor` does not echo the framework bump as
    a `BaseModelChangeEvent`.
 
 3. **External writes.** When `EnableModelChangeTrackingFor` (or the
    underlying `NodeState.EnableModelChangeTracking` extension)
-   attaches a `NodeVersion` it also wires `OnWriteValue` so a write
+   attaches a `NodeVersion` it also sets the property's `ValueSource` to a
+   write callback (`VariableValueSource.Callback(null, write)`) so a write
    from an external client (or a `Write` service call) raises a
    `BaseModelChangeEvent` (Part 5 §9.32.5) with the owning node as
    the SourceNode.
@@ -461,7 +461,7 @@ public class MyNodeManager : AsyncCustomNodeManager
             BrowseName = new QualifiedName("Dynamic", NamespaceIndex)
         };
 
-        // Attaches a NodeVersion property and wires its OnWriteValue
+        // Attaches a NodeVersion property and gives it a write callback
         // so any external write raises a BaseModelChangeEvent on this
         // folder. Idempotent — calling it twice returns the same
         // PropertyState and does not attach a second copy.
@@ -605,9 +605,8 @@ entire manager out of auto-emit if you want full manual control.
 ## Reference
 
 - Server source: `src/Opc.Ua.Server/NodeManager/ModelChangeAggregator.cs`
-- Server events: `CustomNodeManager.RaiseGeneralModelChangeEvent`,
-  `RaiseSemanticChangeEvent` (and the async equivalents in
-  `AsyncCustomNodeManager`)
+- Server events: `AsyncCustomNodeManager.RaiseGeneralModelChangeEvent`,
+  `RaiseSemanticChangeEvent`, `EmitModelChange`
 - Client source: `src/Opc.Ua.Client/ModelChange/`
 - Cache: `src/Opc.Ua.Client/NodeCache/NodeCache.cs` —
   `InvalidateNode`

@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # OPC UA Relative Spatial Location and Global Positioning
 
 The Positioning libraries implement two OPC UA companion specifications:

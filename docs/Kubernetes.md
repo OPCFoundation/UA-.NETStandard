@@ -40,6 +40,7 @@ sample.
 - [RBAC](#rbac)
 - [Services](#services)
 - [StatefulSet or Deployment](#statefulset-or-deployment)
+  - [Replica transport NetworkPolicy](#replica-transport-networkpolicy)
 - [Readiness and ServiceLevel](#readiness-and-servicelevel)
 - [Kubernetes Lease leader election](#kubernetes-lease-leader-election)
 - [EndpointSlice peer discovery](#endpointslice-peer-discovery)
