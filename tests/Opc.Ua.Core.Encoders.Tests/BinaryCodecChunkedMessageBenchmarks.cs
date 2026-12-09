@@ -24,6 +24,8 @@ namespace Opc.Ua.Core.Encoders.Tests
         Int32Array100k,
         /// <summary>One Double array of 100 000 elements.</summary>
         DoubleArray100k,
+        /// <summary>100 Double arrays of 1 000 elements.</summary>
+        DoubleArray100x1k,
         /// <summary>100 ByteStrings of 1 KB.</summary>
         ByteString1k,
         /// <summary>16 ByteStrings of 64 KB.</summary>
@@ -122,13 +124,80 @@ namespace Opc.Ua.Core.Encoders.Tests
         }
 
         /// <summary>
-        /// The decoding from the chunks as the channels do it.
+        /// Gathering the chunks into one pooled buffer and decoding from it.
+        /// </summary>
+        [Benchmark]
+        public int DecodeGathered()
+        {
+            int length = 0;
+            foreach (ArraySegment<byte> chunk in m_chunks)
+            {
+                length += chunk.Count;
+            }
+            byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(length);
+            try
+            {
+                int offset = 0;
+                foreach (ArraySegment<byte> chunk in m_chunks)
+                {
+                    Buffer.BlockCopy(chunk.Array!, chunk.Offset, buffer, offset, chunk.Count);
+                    offset += chunk.Count;
+                }
+                using var decoder = new BinaryDecoder(buffer, 0, length, m_context);
+                ReadResponse response = decoder.DecodeMessage<ReadResponse>();
+                return m_sink = response.Results.Count;
+            }
+            finally
+            {
+                System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
+
+        /// <summary>
+        /// The decoding from the chunks as the channels do it: across the
+        /// chunk boundaries, without gathering them.
         /// </summary>
         [Benchmark]
         public int DecodeChunks()
         {
             ReadResponse response = BinaryDecoder.DecodeMessage<ReadResponse>(m_chunks, m_context);
             return m_sink = response.Results.Count;
+        }
+
+        /// <summary>
+        /// The decoding from the chunks with ByteStrings and numeric arrays
+        /// that lie in one chunk read as views into it instead of copies.
+        /// </summary>
+        [Benchmark]
+        public int DecodeChunksBorrowed()
+        {
+            using var decoder = new BinaryDecoder(m_chunks, m_context) { BorrowInputBuffers = true };
+            ReadResponse response = decoder.DecodeMessage<ReadResponse>();
+            return m_sink = response.Results.Count;
+        }
+
+        /// <summary>
+        /// The borrowed decoding from the chunks, with the values that span
+        /// chunks decoded into buffers rented from a lease, which returns them
+        /// once the response is no longer used.
+        /// </summary>
+        [Benchmark]
+        public int DecodeChunksRented()
+        {
+            try
+            {
+                using var decoder = new BinaryDecoder(m_chunks, m_context)
+                {
+                    BorrowInputBuffers = true,
+                    BufferLease = m_lease
+                };
+                ReadResponse response = decoder.DecodeMessage<ReadResponse>();
+                return m_sink = response.Results.Count;
+            }
+            finally
+            {
+                m_lease.ReturnAll();
+            }
         }
 
         /// <summary>
@@ -157,6 +226,9 @@ namespace Opc.Ua.Core.Encoders.Tests
 
                 Assert.That(DecodeStream(), Is.EqualTo(m_response.Results.Count));
                 Assert.That(DecodeChunks(), Is.EqualTo(m_response.Results.Count));
+                Assert.That(DecodeChunksBorrowed(), Is.EqualTo(m_response.Results.Count));
+                Assert.That(DecodeChunksRented(), Is.EqualTo(m_response.Results.Count));
+                Assert.That(m_lease.Count, Is.Zero);
                 Assert.That(EncodeIntoBuffers(), Is.EqualTo(m_encodedLength));
                 Assert.That(EncodeBinaryWriter(), Is.EqualTo(m_encodedLength));
             }
@@ -204,6 +276,7 @@ namespace Opc.Ua.Core.Encoders.Tests
                 ChunkedPayloadKind.Int32Array1k => Create(1, _ => Variant.From(new ArrayOf<int>(CreateInt32s(1000)))),
                 ChunkedPayloadKind.Int32Array100k => Create(1, _ => Variant.From(new ArrayOf<int>(CreateInt32s(100_000)))),
                 ChunkedPayloadKind.DoubleArray100k => Create(1, _ => Variant.From(new ArrayOf<double>(CreateDoubles(100_000)))),
+                ChunkedPayloadKind.DoubleArray100x1k => Create(100, _ => Variant.From(new ArrayOf<double>(CreateDoubles(1000)))),
                 ChunkedPayloadKind.ByteString1k => Create(100, ii => Variant.From(ByteString.From(CreateBytes(ii, 1024)))),
                 ChunkedPayloadKind.ByteString64k => Create(16, ii => Variant.From(ByteString.From(CreateBytes(ii, 64 * 1024)))),
                 ChunkedPayloadKind.String100 => Create(100, ii => new Variant(CreateString(ii, 100))),
@@ -273,5 +346,6 @@ namespace Opc.Ua.Core.Encoders.Tests
         private BinaryWriter m_sendWriter = null!;
         private BufferCollection m_chunks = null!;
         private int m_encodedLength;
+        private readonly DecoderBufferLease m_lease = new();
     }
 }
