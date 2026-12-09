@@ -254,15 +254,7 @@ namespace Opc.Ua.Server
                     writeValue.IndexRange!,
                     false);
 
-                Variant newValue;
-                if (!writeValue.ParsedIndexRange.IsNull)
-                {
-                    newValue = writeValue.Value.WrappedValue;
-                }
-                else
-                {
-                    newValue = writeValue.Value.WrappedValue;
-                }
+                Variant newValue = writeValue.Value.WrappedValue;
 
                 e.SetChildValue(systemContext, BrowseNames.NewValue, newValue, false);
                 e.SetChildValue(systemContext, BrowseNames.OldValue, oldValue, false);

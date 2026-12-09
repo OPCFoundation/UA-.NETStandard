@@ -55,6 +55,42 @@ namespace Opc.Ua.Server
         public ArrayOf<TRequest> Requests { get; }
 
         /// <summary>
+        /// The parsed index ranges of the request items, by request index, or <c>null</c>
+        /// when the creator of the batch did not parse them; the operation then parses the
+        /// index range of its request when it is asked for it.
+        /// </summary>
+        public NumericRange[]? IndexRanges { get; init; }
+
+        /// <summary>
+        /// Returns the parsed index range of the request item at <paramref name="index"/>.
+        /// </summary>
+        /// <param name="index">The index of the operation in the request.</param>
+        /// <param name="indexRange">The index range string of the request item.</param>
+        public NumericRange GetIndexRange(int index, string? indexRange)
+        {
+            if (IndexRanges is { } indexRanges)
+            {
+                return indexRanges[index];
+            }
+            return ParseIndexRange(indexRange);
+        }
+
+        /// <summary>
+        /// Parses an index range that was validated before; an invalid or empty range
+        /// yields the empty range.
+        /// </summary>
+        /// <param name="indexRange">The index range string.</param>
+        public static NumericRange ParseIndexRange(string? indexRange)
+        {
+            if (string.IsNullOrEmpty(indexRange) ||
+                ServiceResult.IsBad(NumericRange.Validate(indexRange!, out NumericRange range)))
+            {
+                return default;
+            }
+            return range;
+        }
+
+        /// <summary>
         /// The handles the owners returned for the routed nodes, by request index; a
         /// <c>null</c> entry where the routing resolved the in-memory node instead.
         /// </summary>

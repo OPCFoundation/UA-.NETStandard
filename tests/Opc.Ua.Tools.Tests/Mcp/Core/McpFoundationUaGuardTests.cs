@@ -1241,14 +1241,12 @@ namespace Opc.Ua.Tools.Tests.McpAuthorization
             m_policy.VerifyNoOtherCalls();
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
-        public async Task NullBatchRequestIsRejectedBeforeModelAsync(bool calls)
+        [Test]
+        public async Task NullBatchRequestIsRejectedBeforeModelAsync()
         {
+            // a write request element is a value type and cannot be null.
             await AssertArgumentNullAsync(
-                () => calls
-                    ? m_guard.AuthorizeCallsAsync(m_model.SessionInfo, [null!], m_cancellation.Token)
-                    : m_guard.AuthorizeWritesAsync(m_model.SessionInfo, [null!], m_cancellation.Token),
+                () => m_guard.AuthorizeCallsAsync(m_model.SessionInfo, [null!], m_cancellation.Token),
                 "request").ConfigureAwait(false);
 
             AssertNoModelAccess();
