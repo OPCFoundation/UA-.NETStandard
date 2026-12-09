@@ -1197,7 +1197,7 @@
     <opc:Value Name="Invalid" Value="4" />
   </opc:EnumeratedType>
 
-  <opc:ComplexType Name="ReadValueId" AllowArrays="true" NotInAddressSpace="true" PartNo="4" Purpose="ServicesOnly">
+  <opc:ComplexType Name="ReadValueId" AllowArrays="true" NotInAddressSpace="true" PartNo="4" Purpose="ServicesOnly" IsValueType="true">
     <opc:Field Name="NodeId" DataType="s0:NodeId" />
     <opc:Field Name="AttributeId" DataType="IntegerId" />
     <opc:Field Name="IndexRange" DataType="NumericRange" />
@@ -1320,7 +1320,7 @@
     </opc:Response>
   </opc:ServiceType>
 
-  <opc:ComplexType Name="WriteValue" AllowArrays="true" NotInAddressSpace="true" PartNo="4" Purpose="ServicesOnly">
+  <opc:ComplexType Name="WriteValue" AllowArrays="true" NotInAddressSpace="true" PartNo="4" Purpose="ServicesOnly" IsValueType="true">
     <opc:Field Name="NodeId" DataType="s0:NodeId" />
     <opc:Field Name="AttributeId" DataType="IntegerId" />
     <opc:Field Name="IndexRange" DataType="NumericRange" />

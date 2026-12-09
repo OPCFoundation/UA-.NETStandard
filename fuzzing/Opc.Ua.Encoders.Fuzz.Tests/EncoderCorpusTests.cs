@@ -80,7 +80,9 @@ namespace Opc.Ua.Fuzzing
             switch (first)
             {
                 case ReadRequest read:
-                    read.NodesToRead[2].IndexRange = "4:5";
+                    // a value type: change the element in the array, which must not be shared.
+                    System.Runtime.InteropServices.MemoryMarshal.GetReference(
+                        read.NodesToRead.Span[2..]).IndexRange = "4:5";
                     break;
                 case ReadResponse read:
                     read.ResponseHeader.ServiceDiagnostics!.AdditionalInfo = "changed";
@@ -95,7 +97,8 @@ namespace Opc.Ua.Fuzzing
                         notification!.MonitoredItems.Span).ClientHandle = 999;
                     break;
                 case WriteRequest write:
-                    write.NodesToWrite[0].IndexRange = "4:5";
+                    System.Runtime.InteropServices.MemoryMarshal.GetReference(
+                        write.NodesToWrite.Span).IndexRange = "4:5";
                     break;
                 default:
                     throw new ArgumentException("Unknown rich message.", nameof(messageName));
