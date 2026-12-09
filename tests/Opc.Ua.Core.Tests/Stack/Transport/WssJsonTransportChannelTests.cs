@@ -509,8 +509,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 NamespaceUris = new NamespaceTable()
             };
 
-            await WaitForClientAsync(channel.OpenAsync(url, settings, CancellationToken.None).AsTask())
-                .ConfigureAwait(false);
+            await channel.OpenAsync(url, settings, CancellationToken.None).AsTask()
+                .WaitAsync(s_clientWaitTimeout).ConfigureAwait(false);
         }
 
         private static Task<T> WaitForClientAsync<T>(Task<T> task)
