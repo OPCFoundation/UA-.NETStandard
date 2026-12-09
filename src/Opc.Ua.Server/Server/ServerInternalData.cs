@@ -285,20 +285,46 @@ namespace Opc.Ua.Server
             m_capabilities = null;
             ServerConfiguration = null;
             NamespaceMetadata = null;
-            m_sessionManager?.Dispose();
-            m_sessionManager = null;
-            if (m_subscriptionManager is IAsyncDisposable asyncSubscriptionManager)
+            // each consumer is disposed on its own, so a failure of one still disposes
+            // the others and the owned components below; disposal runs once.
+            try
             {
-                await asyncSubscriptionManager.DisposeAsync().ConfigureAwait(false);
+                m_sessionManager?.Dispose();
             }
-            else
+            catch (Exception exception)
             {
-                m_subscriptionManager?.Dispose();
+                disposalErrors ??= [];
+                disposalErrors.Add(exception);
+            }
+            m_sessionManager = null;
+            try
+            {
+                if (m_subscriptionManager is IAsyncDisposable asyncSubscriptionManager)
+                {
+                    await asyncSubscriptionManager.DisposeAsync().ConfigureAwait(false);
+                }
+                else
+                {
+                    m_subscriptionManager?.Dispose();
+                }
+            }
+            catch (Exception exception)
+            {
+                disposalErrors ??= [];
+                disposalErrors.Add(exception);
             }
             m_subscriptionManager = null;
-            if (m_ownsMonitoredItemQueueFactory)
+            try
             {
-                m_monitoredItemQueueFactory?.Dispose();
+                if (m_ownsMonitoredItemQueueFactory)
+                {
+                    m_monitoredItemQueueFactory?.Dispose();
+                }
+            }
+            catch (Exception exception)
+            {
+                disposalErrors ??= [];
+                disposalErrors.Add(exception);
             }
             m_monitoredItemQueueFactory = null;
 

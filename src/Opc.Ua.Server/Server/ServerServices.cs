@@ -24,7 +24,7 @@ namespace Opc.Ua.Server
     /// when it is hosted.
     /// </para>
     /// </remarks>
-    public sealed class ServerServices : IServiceProvider
+    public sealed class ServerServices : IServiceProvider, IKeyedServiceProvider
     {
         /// <summary>
         /// Creates the services of a server.
@@ -98,6 +98,46 @@ namespace Opc.Ua.Server
                 }
             }
             return Parent?.GetService(serviceType);
+        }
+
+        /// <summary>
+        /// Gets a keyed service from the host's service provider. The server's own
+        /// registrations are not keyed.
+        /// </summary>
+        /// <param name="serviceType">The service type.</param>
+        /// <param name="serviceKey">The service key.</param>
+        /// <returns>The service, or <c>null</c> when the host has none or does not
+        /// support keyed services.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="serviceType"/> is <c>null</c>.</exception>
+        public object? GetKeyedService(Type serviceType, object? serviceKey)
+        {
+            if (serviceType is null)
+            {
+                throw new ArgumentNullException(nameof(serviceType));
+            }
+            return (Parent as IKeyedServiceProvider)?.GetKeyedService(serviceType, serviceKey);
+        }
+
+        /// <summary>
+        /// Gets a keyed service from the host's service provider.
+        /// </summary>
+        /// <param name="serviceType">The service type.</param>
+        /// <param name="serviceKey">The service key.</param>
+        /// <returns>The service.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="serviceType"/> is <c>null</c>.</exception>
+        /// <exception cref="InvalidOperationException">The host has no such service.</exception>
+        public object GetRequiredKeyedService(Type serviceType, object? serviceKey)
+        {
+            if (serviceType is null)
+            {
+                throw new ArgumentNullException(nameof(serviceType));
+            }
+            if (Parent is IKeyedServiceProvider keyed)
+            {
+                return keyed.GetRequiredKeyedService(serviceType, serviceKey);
+            }
+            throw new InvalidOperationException(
+                $"No keyed service for type '{serviceType}' with key '{serviceKey}' is registered.");
         }
 
         /// <summary>

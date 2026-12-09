@@ -648,27 +648,33 @@ namespace Opc.Ua.Server
             {
                 return reverseConnect;
             }
-            var created = new ReverseConnectService(
-                () => IsAcceptingConnections,
-                CreateConnection,
-                TimeProvider,
-                m_logger);
-            reverseConnect = Interlocked.CompareExchange(ref m_reverseConnect, created, null);
-            if (reverseConnect is not null)
+            // Start, stop and disposal change the state under the same lock, so a
+            // component created while the server is stopped is stopped, and one created
+            // during or after disposal is disposed: neither starts a timer.
+            lock (m_reverseConnectLock)
             {
-                created.Dispose();
-                return reverseConnect;
+                reverseConnect = m_reverseConnect;
+                if (reverseConnect is not null)
+                {
+                    return reverseConnect;
+                }
+                // the component is complete before it is published; the lock release
+                // orders the publication after its construction.
+                m_reverseConnect = new ReverseConnectService(
+                    () => IsAcceptingConnections,
+                    CreateConnection,
+                    TimeProvider,
+                    m_logger);
+                if (m_reverseConnectClosed)
+                {
+                    m_reverseConnect.Dispose();
+                }
+                else if (m_reverseConnectStopped)
+                {
+                    m_reverseConnect.Stop();
+                }
+                return m_reverseConnect;
             }
-
-            // Disposal sets the closed flag before it reads the component, and both the
-            // flag write and the publication above are full fences: either disposal sees
-            // this component and disposes it, or this check sees the flag. A disposed
-            // component never starts a timer.
-            if (Volatile.Read(ref m_reverseConnectClosed) != 0)
-            {
-                created.Dispose();
-            }
-            return created;
         }
 
         /// <summary>
@@ -677,10 +683,40 @@ namespace Opc.Ua.Server
         /// </summary>
         private void StartReverseConnect(ApplicationConfiguration configuration)
         {
-            ReverseConnectService? reverseConnect = configuration.ServerConfiguration?.ReverseConnect != null
-                ? GetOrCreateReverseConnect()
-                : Volatile.Read(ref m_reverseConnect);
-            reverseConnect?.Start(configuration);
+            lock (m_reverseConnectLock)
+            {
+                m_reverseConnectStopped = false;
+                ReverseConnectService? reverseConnect = configuration.ServerConfiguration?.ReverseConnect != null
+                    ? GetOrCreateReverseConnect()
+                    : m_reverseConnect;
+                reverseConnect?.Start(configuration);
+            }
+        }
+
+        /// <summary>
+        /// Stops reverse connect when the server stops; a component created later
+        /// starts stopped, until the server starts again.
+        /// </summary>
+        private void StopReverseConnect()
+        {
+            lock (m_reverseConnectLock)
+            {
+                m_reverseConnectStopped = true;
+                m_reverseConnect?.Stop();
+            }
+        }
+
+        /// <summary>
+        /// Disposes reverse connect when the server is disposed; a component created
+        /// later is disposed too.
+        /// </summary>
+        private void CloseReverseConnect()
+        {
+            lock (m_reverseConnectLock)
+            {
+                m_reverseConnectClosed = true;
+                m_reverseConnect?.Dispose();
+            }
         }
 
         /// <summary>
@@ -707,7 +743,9 @@ namespace Opc.Ua.Server
 
         private static readonly bool[] s_levels = [false, true];
         private ReverseConnectService? m_reverseConnect;
-        private int m_reverseConnectClosed;
+        private readonly Lock m_reverseConnectLock = new();
+        private bool m_reverseConnectStopped;
+        private bool m_reverseConnectClosed;
         private readonly ServerServices m_services = new();
     }
 }

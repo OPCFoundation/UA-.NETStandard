@@ -269,6 +269,97 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(timeProvider.TimerCount, Is.EqualTo(timersBefore));
         }
 
+        /// <summary>
+        /// A manager that fails to dispose does not keep the owned components alive:
+        /// they are still disposed and the failure is reported.
+        /// </summary>
+        [Test]
+        public async Task OwnedComponentsAreDisposedWhenAManagerDisposalFailsAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
+            var configuration = new ApplicationConfiguration
+            {
+                ApplicationUri = "urn:owned-components-failure",
+                ApplicationName = "Owned components failure",
+                ServerConfiguration = new ServerConfiguration(),
+                SecurityConfiguration = new SecurityConfiguration(),
+                TransportQuotas = new TransportQuotas()
+            };
+            var sessions = new Mock<ISessionManager>();
+            sessions.Setup(manager => manager.Dispose()).Throws(new InvalidOperationException("session"));
+            var subscriptions = new Mock<ISubscriptionManager>();
+            var owned = new Mock<IDisposable>();
+            var data = new ServerInternalData(
+                new ServerProperties(), configuration, ServiceMessageContext.Create(telemetry));
+            data.SetSessionManager(sessions.Object, subscriptions.Object);
+            data.AddOwnedComponent(owned.Object);
+
+            AggregateException? failure = await Assert.ThrowsAsync<AggregateException>(
+                async () => await data.DisposeAsync().ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(failure!.InnerExceptions, Has.Some.Message.EqualTo("session"));
+            subscriptions.Verify(manager => manager.Dispose(), Times.Once);
+            owned.Verify(component => component.Dispose(), Times.Once);
+        }
+
+        /// <summary>
+        /// A reverse connect component first used after the server stopped starts
+        /// stopped: adding a connection starts no timer.
+        /// </summary>
+        [Test]
+        public async Task ReverseConnectFirstUsedAfterStopStartsNoTimerAsync()
+        {
+            var timeProvider = new CountingTimeProvider();
+            await using var server = new StoppableServer(timeProvider);
+            await server.SignalStoppingAsync().ConfigureAwait(false);
+            int timersBefore = timeProvider.TimerCount;
+
+            server.ReverseConnect.AddReverseConnection(new Uri("opc.tcp://localhost:4840"));
+
+            Assert.That(timeProvider.TimerCount, Is.EqualTo(timersBefore));
+        }
+
+        /// <summary>
+        /// Keyed services resolve from the host, so resource callbacks that use them keep
+        /// working with the server's services.
+        /// </summary>
+        [Test]
+        public void KeyedServicesResolveFromTheHost()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
+            var keyed = new object();
+            var services = new ServiceCollection();
+            services.AddKeyedSingleton("texts", keyed);
+            using ServiceProvider provider = services.BuildServiceProvider();
+            using var hosted = new StandardServer(telemetry, TimeProvider.System);
+            hosted.UseServices(provider);
+            using var standalone = new StandardServer(telemetry, TimeProvider.System);
+
+            Assert.That(hosted.Services.GetRequiredKeyedService<object>("texts"), Is.SameAs(keyed));
+            Assert.That(hosted.Services.GetKeyedService<object>("other"), Is.Null);
+            Assert.That(standalone.Services.GetKeyedService<object>("texts"), Is.Null);
+            Assert.That(
+                () => standalone.Services.GetRequiredKeyedService<object>("texts"),
+                Throws.InvalidOperationException);
+            Assert.That(() => hosted.Services.GetKeyedService(null!, "texts"), Throws.ArgumentNullException);
+            Assert.That(
+                () => hosted.Services.GetRequiredKeyedService(null!, "texts"),
+                Throws.ArgumentNullException);
+        }
+
+        private sealed class StoppableServer : StandardServer
+        {
+            public StoppableServer(TimeProvider timeProvider)
+                : base(NUnitTelemetryContext.Create(isServer: true), timeProvider)
+            {
+            }
+
+            public ValueTask SignalStoppingAsync()
+            {
+                return OnServerStoppingAsync(CancellationToken.None);
+            }
+        }
+
         private sealed class CountingResourceManager : ResourceManager
         {
             public CountingResourceManager(ApplicationConfiguration configuration)
