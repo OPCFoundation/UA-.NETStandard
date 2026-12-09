@@ -505,7 +505,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             {
                 Description = new EndpointDescription { EndpointUrl = url.ToString() },
                 Configuration = configuration,
-                Factory = ServiceMessageContext.CreateEmpty(m_telemetry).Factory,
+                Factory = ServiceMessageContext.Create(m_telemetry).Factory,
                 NamespaceUris = new NamespaceTable()
             };
 
