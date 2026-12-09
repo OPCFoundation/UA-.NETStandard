@@ -2836,6 +2836,7 @@ namespace Opc.Ua.Server
         /// </summary>
         internal sealed override void SealStartupBindings()
         {
+            ApplyServiceSettings();
             m_nodeManagerLifecycle.SealCleanupAuthority();
         }
 

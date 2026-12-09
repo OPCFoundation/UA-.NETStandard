@@ -6,6 +6,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Opc.Ua.Bindings;
+using Opc.Ua.Schema;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server.AliasNames;
 using Opc.Ua.Server.Hosting;
@@ -101,6 +103,89 @@ namespace Opc.Ua.Server
         /// neither has no reverse connect component.
         /// </remarks>
         public IReverseConnectService ReverseConnect => GetOrCreateReverseConnect();
+
+        /// <summary>
+        /// Applies the settings registered in <see cref="Services"/> to the server when it
+        /// starts, before any startup callback runs. A registration wins over the value of
+        /// the property; without one the property keeps its value.
+        /// </summary>
+        /// <remarks>
+        /// Covers <see cref="IRedundantServerSetProvider"/>, <see cref="IGetEndpointsDirector"/>,
+        /// <see cref="IRequestParkingPolicy"/>, <see cref="ITransportBindingRegistry"/>,
+        /// <see cref="IServerRateLimiterProvider"/>, <see cref="ChunkReassemblyBudget"/>,
+        /// <see cref="IServerSessionBindingProvider"/>, the resource isolation options,
+        /// classifier and provider, and the complex type settings.
+        /// </remarks>
+        internal void ApplyServiceSettings()
+        {
+            if (m_services.GetService<IRedundantServerSetProvider>() is { } redundantServerSet)
+            {
+                RedundantServerSetProvider = redundantServerSet;
+            }
+            if (m_services.GetService<IGetEndpointsDirector>() is { } getEndpointsDirector)
+            {
+                GetEndpointsDirector = getEndpointsDirector;
+            }
+            if (m_services.GetService<IRequestParkingPolicy>() is { } parkingPolicy)
+            {
+                RequestParkingPolicy = parkingPolicy;
+            }
+            if (m_services.GetService<ITransportBindingRegistry>() is { } transportBindings &&
+                !ReferenceEquals(TransportBindings, transportBindings))
+            {
+                TransportBindings = transportBindings;
+            }
+            if (m_services.GetService<IServerRateLimiterProvider>() is { } rateLimiterProvider)
+            {
+                RateLimiterProvider = rateLimiterProvider;
+            }
+            if (m_services.GetService<global::Opc.Ua.Bindings.ChunkReassemblyBudget>() is { } chunkReassemblyBudget)
+            {
+                ChunkReassemblyBudget = chunkReassemblyBudget;
+            }
+            if (m_services.GetService<IServerSessionBindingProvider>() is { } sessionBindingProvider)
+            {
+                SessionBindingProvider = sessionBindingProvider;
+            }
+
+            // Resource isolation: a registered options instance, or the options-pattern
+            // value when something configures it.
+            ServerResourceIsolationOptions? isolation = m_services.GetService<ServerResourceIsolationOptions>();
+            if (isolation is null &&
+                (m_services.GetAll<IConfigureOptions<ServerResourceIsolationOptions>>().Count > 0 ||
+                 m_services.GetAll<IPostConfigureOptions<ServerResourceIsolationOptions>>().Count > 0))
+            {
+                isolation = m_services.GetService<IOptions<ServerResourceIsolationOptions>>()?.Value;
+            }
+            if (isolation is not null)
+            {
+                ResourceIsolationOptions = isolation;
+            }
+            if (m_services.GetService<IResourceIsolationClassifier>() is { } classifier)
+            {
+                ResourceIsolationClassifier = classifier;
+            }
+            if (m_services.GetService<IServerResourceIsolationProvider>() is { } isolationProvider)
+            {
+                ResourceIsolationProvider = isolationProvider;
+            }
+
+            // Complex types: loading is on by default; registered options can tune or
+            // disable it.
+            if (m_services.GetService<ServerComplexTypeOptions>() is { } complexTypeOptions)
+            {
+                ComplexTypeOptions = complexTypeOptions;
+                LoadComplexTypes = complexTypeOptions.Enabled;
+            }
+            if (m_services.GetService<DataTypeDefinitionRegistry>() is { } complexTypeRegistry)
+            {
+                ComplexTypeRegistry = complexTypeRegistry;
+            }
+            if (m_services.GetService<ServerDataTypeDefinitionResolver>() is { } complexTypeResolver)
+            {
+                ComplexTypeResolverHolder = complexTypeResolver;
+            }
+        }
 
         /// <inheritdoc/>
         protected override ServerProperties LoadServerProperties()

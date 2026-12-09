@@ -420,6 +420,19 @@ Behaviour changes:
   uses a different provider or has started.
 - `AddSessionManager` and `AddSubscriptionManager` registered more than once
   keep the first registration, as before.
+- The server itself, not the hosting layer, now applies the registered
+  settings when it starts: `IRedundantServerSetProvider`,
+  `IGetEndpointsDirector`, `IRequestParkingPolicy`,
+  `ITransportBindingRegistry`, `IServerRateLimiterProvider`,
+  `ChunkReassemblyBudget`, `IServerSessionBindingProvider`,
+  `ServerResourceIsolationOptions` (an instance or `Configure<...>`),
+  `IResourceIsolationClassifier`, `IServerResourceIsolationProvider` and
+  `ServerComplexTypeOptions`. They take effect for a server created outside
+  the host too, when they are registered on `server.Services` or the provider
+  passed to `UseServices`. A registration wins over the matching property; a
+  property set by a server factory is kept when nothing is registered. Before,
+  the hosted service set `RedundantServerSetProvider`, `GetEndpointsDirector`
+  and `ResourceIsolationClassifier` to `null` when nothing was registered.
 
 ```csharp
 // 2.0

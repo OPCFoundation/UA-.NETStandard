@@ -131,29 +131,6 @@ namespace Opc.Ua.Server.Hosting
         }
 
         /// <summary>
-        /// Applies DI isolation overrides before startup, leaving externally supplied providers host-owned.
-        /// </summary>
-        internal static void ApplyResourceIsolation(
-            StandardServer server,
-            IServiceProvider services,
-            OpcUaServerOptions options)
-        {
-            ServerResourceIsolationOptions? isolation = services.GetService<ServerResourceIsolationOptions>();
-            if (isolation == null &&
-                (services.GetServices<IConfigureOptions<ServerResourceIsolationOptions>>().Any() ||
-                 services.GetServices<IPostConfigureOptions<ServerResourceIsolationOptions>>().Any()))
-            {
-                isolation = services.GetRequiredService<IOptions<ServerResourceIsolationOptions>>().Value;
-            }
-            server.ResourceIsolationOptions = isolation ?? options.ResourceIsolation;
-            server.ResourceIsolationClassifier = services.GetService<IResourceIsolationClassifier>();
-            if (services.GetService<IServerResourceIsolationProvider>() is { } provider)
-            {
-                server.ResourceIsolationProvider = provider;
-            }
-        }
-
-        /// <summary>
         /// Applies the anonymous access default unless the server factory already set its own
         /// namespace default role permissions.
         /// </summary>
@@ -163,17 +140,6 @@ namespace Opc.Ua.Server.Hosting
                 server.NamespaceDefaultRolePermissions.IsEmpty)
             {
                 server.NamespaceDefaultRolePermissions = ServerDefaultRolePermissions.AnonymousReadOnly;
-            }
-        }
-
-        /// <summary>
-        /// Applies an optional DI policy while preserving a policy supplied by the server factory when absent.
-        /// </summary>
-        internal static void ApplyRequestParking(ServerBase server, IServiceProvider services)
-        {
-            if (services.GetService<IRequestParkingPolicy>() is { } policy)
-            {
-                server.RequestParkingPolicy = policy;
             }
         }
 
@@ -247,9 +213,6 @@ namespace Opc.Ua.Server.Hosting
                     "Application instance certificate invalid.");
             }
 
-            ServerComplexTypeOptions? complexTypeOptions =
-                m_services.GetService<ServerComplexTypeOptions>();
-
             m_server = m_serverFactory.CreateServer(m_telemetry, m_timeProvider);
             m_services.GetService<ServerApplicationCertificateActivator>()?.Attach(m_server);
             StandardServer server = m_server;
@@ -259,59 +222,20 @@ namespace Opc.Ua.Server.Hosting
             // that already did this leaves it unchanged.
             m_server.UseServices(m_services);
 
-            // Complex-type loading is on by default (StandardServer.LoadComplexTypes);
-            // build and register stand-in encodeables for runtime-loaded custom
-            // DataTypes once the address space is available, and expose the primed
-            // factory as the schema resolver. An explicitly registered
-            // ServerComplexTypeOptions can tune or opt out (Enabled = false).
-            m_server.ComplexTypeOptions = complexTypeOptions;
-            m_server.ComplexTypeRegistry = m_services.GetService<DataTypeDefinitionRegistry>();
-            m_server.ComplexTypeResolverHolder =
-                m_services.GetService<ServerDataTypeDefinitionResolver>();
-            if (complexTypeOptions != null)
+            // The components and the registered settings (redundant server set,
+            // GetEndpoints director, request parking, transport bindings, rate limiter
+            // provider, chunk reassembly budget, session binding, resource isolation and
+            // complex types) are resolved by the server from the container when it
+            // starts (StandardServer.Services). Only the host options are applied here.
+            if (m_options.ConfigureRateLimits != null)
             {
-                m_server.LoadComplexTypes = complexTypeOptions.Enabled;
-            }
-
-            // The session manager, subscription store, monitored item queue factory,
-            // continuation point store and event identity options are server components:
-            // the server resolves them from the container itself (StandardServer.Services).
-            m_server.RedundantServerSetProvider = m_services.GetService<IRedundantServerSetProvider>();
-            m_server.GetEndpointsDirector = m_services.GetService<IGetEndpointsDirector>();
-            ApplyRequestParking(m_server, m_services);
-            if (m_services.GetService<ITransportBindingRegistry>() is { } transportBindings)
-            {
-                m_server.TransportBindings = transportBindings;
-            }
-
-            // Apply admission-control (rate limiting) configuration: a DI-registered
-            // provider wins; otherwise apply the options callback (rate limiting is
-            // on by default with conservative limits when neither is supplied).
-            IServerRateLimiterProvider? rateLimiterProvider =
-                m_services.GetService<IServerRateLimiterProvider>();
-            if (rateLimiterProvider != null)
-            {
-                m_server.RateLimiterProvider = rateLimiterProvider;
-            }
-            else if (m_options.ConfigureRateLimits != null)
-            {
+                // Used when no IServerRateLimiterProvider is registered.
                 var rateLimitOptions = new ServerRateLimitOptions();
                 m_options.ConfigureRateLimits(rateLimitOptions);
                 m_server.RateLimitOptions = rateLimitOptions;
             }
-
-            // A registered budget bounds what incomplete messages may hold across
-            // all the listeners; without one the server sizes it from the
-            // maximum message size.
-            if (m_services.GetService<ChunkReassemblyBudget>() is { } chunkReassemblyBudget)
-            {
-                m_server.ChunkReassemblyBudget = chunkReassemblyBudget;
-            }
-            if (m_services.GetService<IServerSessionBindingProvider>() is { } sessionBindingProvider)
-            {
-                m_server.SessionBindingProvider = sessionBindingProvider;
-            }
-            ApplyResourceIsolation(m_server, m_services, m_options);
+            // A registered ServerResourceIsolationOptions wins over the host option.
+            m_server.ResourceIsolationOptions = m_options.ResourceIsolation;
             ApplyAnonymousAccess(m_server, m_options);
 
             foreach (OpcUaServerNodeManagerRegistration reg in
