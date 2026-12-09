@@ -128,6 +128,57 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
+        /// <summary>
+        /// A subscription manager that fails to shut down after a post-bind startup failure
+        /// keeps its dependencies: nothing is disposed, and a later stop retries only the
+        /// failed stage and then releases everything.
+        /// </summary>
+        [Test]
+        public async Task FailedShutdownAfterBindingKeepsTheDependenciesForAStopRetryAsync()
+        {
+            var state = new StartupState { FailDiscoveryAfterStartup = true, FailFirstSubscriptionShutdown = true };
+            state.Store
+                .Setup(value => value.RestoreSubscriptionsAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => new RestoreSubscriptionResult(true, []));
+            var fixture = new ServerFixture<RestoreRetryServer>(t => state.CreateServer(t))
+            {
+                DurableSubscriptionsEnabled = true
+            };
+            try
+            {
+                await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await fixture.StartAsync().ConfigureAwait(false));
+
+                TrackingSubscriptionManager subscriptions = state.SubscriptionManagers[0];
+                TrackingSessionManager sessions = state.SessionManagers[0];
+                Assert.Multiple(() =>
+                {
+                    Assert.That(subscriptions.ShutdownCount, Is.EqualTo(1));
+                    Assert.That(subscriptions.Disposed, Is.False,
+                        "the manager that failed to stop keeps its datastore");
+                    Assert.That(sessions.ShutDown, Is.True);
+                    Assert.That(sessions.Disposed, Is.False,
+                        "the datastore is retained for the stop retry");
+                });
+
+                await state.Servers[0].StopAsync().ConfigureAwait(false);
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That(subscriptions.ShutdownCount, Is.EqualTo(2));
+                    Assert.That(subscriptions.Disposed, Is.True);
+                    Assert.That(sessions.ShutdownCount, Is.EqualTo(1),
+                        "the session stage completed during the failed startup");
+                    Assert.That(sessions.Disposed, Is.True);
+                });
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
+                state.Servers[0].Dispose();
+            }
+        }
+
         private sealed class StartupState
         {
             public Mock<ISubscriptionStore> Store { get; } = new Mock<ISubscriptionStore>();
@@ -135,6 +186,8 @@ namespace Opc.Ua.Server.Tests
             public bool FailRestoreOf41 { get; set; } = true;
 
             public bool FailDiscoveryAfterStartup { get; set; }
+
+            public bool FailFirstSubscriptionShutdown { get; set; }
 
             public List<RestoreRetryServer> Servers { get; } = [];
 
@@ -196,11 +249,13 @@ namespace Opc.Ua.Server.Tests
 
             public bool Disposed { get; private set; }
 
-            public bool ShutDown { get; private set; }
+            public bool ShutDown => ShutdownCount > 0;
+
+            public int ShutdownCount { get; private set; }
 
             public override ValueTask ShutdownAsync(CancellationToken cancellationToken = default)
             {
-                ShutDown = true;
+                ShutdownCount++;
                 return base.ShutdownAsync(cancellationToken);
             }
 
@@ -228,7 +283,9 @@ namespace Opc.Ua.Server.Tests
 
             public bool Disposed { get; private set; }
 
-            public bool ShutDown { get; private set; }
+            public bool ShutDown => ShutdownCount > 0;
+
+            public int ShutdownCount { get; private set; }
 
             public override async ValueTask StartupAsync(CancellationToken cancellationToken = default)
             {
@@ -243,7 +300,11 @@ namespace Opc.Ua.Server.Tests
 
             public override ValueTask ShutdownAsync(CancellationToken cancellationToken = default)
             {
-                ShutDown = true;
+                ShutdownCount++;
+                if (m_state.FailFirstSubscriptionShutdown && ShutdownCount == 1)
+                {
+                    throw new ServiceResultException(StatusCodes.BadInternalError);
+                }
                 return base.ShutdownAsync(cancellationToken);
             }
 

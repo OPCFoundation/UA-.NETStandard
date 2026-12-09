@@ -555,6 +555,10 @@ namespace Opc.Ua.Server
                     ownsSessionManager ? sessionManager : null,
                     ownsSubscriptionManager ? subscriptionManager : null,
                     failures).ConfigureAwait(false);
+                // the consumer stages this cleanup completed; a failed one retains the
+                // datastore and its dependencies for StopAsync to retry, as a failed stop does.
+                ShutdownStage stoppedConsumers = ShutdownStage.None;
+                bool consumerFailed = false;
                 if (boundSubscriptionManager is not null)
                 {
                     // started and bound, but a later step failed: stop it before its session
@@ -562,11 +566,13 @@ namespace Opc.Ua.Server
                     try
                     {
                         await boundSubscriptionManager.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
+                        stoppedConsumers |= ShutdownStage.Subscriptions;
                     }
                     catch (Exception e) when (e is not OutOfMemoryException)
                     {
                         m_server.m_logger.ReleasingManagerOfFailedStartupFailed(e);
                         failures.Add(e);
+                        consumerFailed = true;
                     }
                 }
                 if (boundSessionManager is not null)
@@ -577,15 +583,25 @@ namespace Opc.Ua.Server
                     try
                     {
                         await boundSessionManager.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
+                        stoppedConsumers |= ShutdownStage.Sessions;
                     }
                     catch (Exception e) when (e is not OutOfMemoryException)
                     {
                         m_server.m_logger.ReleasingManagerOfFailedStartupFailed(e);
                         failures.Add(e);
+                        consumerFailed = true;
                     }
                 }
                 ServerInternalData? serverInternal = m_server.m_serverInternal;
-                if (serverInternal is not null)
+                if (serverInternal is not null && consumerFailed)
+                {
+                    // a manager may still use the address space and the stores: keep them,
+                    // and let StopAsync retry only the consumer stages that failed.
+                    m_shutdownProgress
+                        .GetValue(serverInternal, static _ => new ShutdownProgress())
+                        .CompletedStages |= stoppedConsumers;
+                }
+                else if (serverInternal is not null)
                 {
                     await RunShutdownStageAsync(failures, serverInternal.DrainRoleStateBindingAsync).ConfigureAwait(false);
                     if (serverInternal.BoundNodeManager is not null)
