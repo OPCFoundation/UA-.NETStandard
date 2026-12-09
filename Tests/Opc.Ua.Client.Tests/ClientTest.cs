@@ -186,6 +186,111 @@ namespace Opc.Ua.Client.Tests
             }
         }
 
+        [TestCase(false, TestName = "CreateMonitoredItemsReportsOversizedLiteralLikePatternAsync")]
+        [TestCase(true, TestName = "ModifyMonitoredItemsReportsOversizedLiteralLikePatternAsync")]
+        public async Task MonitoredItemsReportOversizedLiteralLikePatternAsync(bool modify)
+        {
+            if (ReferenceServer == null)
+            {
+                Assert.Ignore("This test exercises the reference server's Like pattern limit.");
+            }
+
+            string sourceName = new string('a', 4096);
+            var pattern = new LiteralOperand { Value = new Variant(modify ? sourceName : sourceName + "a") };
+            var filter = new EventFilter();
+            filter.AddSelectClause(ObjectTypeIds.BaseEventType, BrowseNames.EventId);
+            filter.WhereClause.Push(
+                FilterOperator.Like,
+                new SimpleAttributeOperand
+                {
+                    TypeDefinitionId = ObjectTypeIds.BaseEventType,
+                    BrowsePath = [BrowseNames.SourceName],
+                    AttributeId = Attributes.Value
+                },
+                pattern);
+
+            var item = new MonitoredItemCreateRequest
+            {
+                ItemToMonitor = new ReadValueId
+                {
+                    NodeId = ObjectIds.Server,
+                    AttributeId = Attributes.EventNotifier
+                },
+                MonitoringMode = MonitoringMode.Reporting,
+                RequestedParameters = new MonitoringParameters
+                {
+                    ClientHandle = 1,
+                    Filter = new ExtensionObject(filter),
+                    QueueSize = 10
+                }
+            };
+            CreateSubscriptionResponse subscription = await Session.CreateSubscriptionAsync(
+                null, 100, 100, 1, 0, true, 0, CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                CreateMonitoredItemsResponse response = await Session.CreateMonitoredItemsAsync(
+                    null, subscription.SubscriptionId, TimestampsToReturn.Both, [item],
+                    CancellationToken.None).ConfigureAwait(false);
+                MonitoredItemCreateResult result = response.Results.Single();
+                StatusCode status = result.StatusCode;
+                ExtensionObject filterResult = result.FilterResult;
+                if (modify)
+                {
+                    Assert.That(status, Is.EqualTo((StatusCode)StatusCodes.Good));
+                    pattern.Value = new Variant(sourceName + "a");
+                    var update = new MonitoredItemModifyRequest
+                    {
+                        MonitoredItemId = result.MonitoredItemId,
+                        RequestedParameters = item.RequestedParameters
+                    };
+                    ModifyMonitoredItemsResponse modified = await Session.ModifyMonitoredItemsAsync(
+                        null, subscription.SubscriptionId, TimestampsToReturn.Both, [update],
+                        CancellationToken.None).ConfigureAwait(false);
+                    MonitoredItemModifyResult modifiedItem = modified.Results.Single();
+                    status = modifiedItem.StatusCode;
+                    filterResult = modifiedItem.FilterResult;
+                }
+                Assert.That(StatusCode.IsBad(status), Is.True,
+                    $"Expected the oversized literal to be rejected, received {status}.");
+                var details = ExtensionObject.ToEncodeable(filterResult) as EventFilterResult;
+                Assert.That(details, Is.Not.Null);
+                ContentFilterElementResult like = details.WhereClauseResult.ElementResults.Single();
+                Assert.That(StatusCode.IsBad(like.StatusCode), Is.True);
+                Assert.That(like.OperandStatusCodes, Has.Count.EqualTo(2));
+                Assert.That(StatusCode.IsGood(like.OperandStatusCodes[0]), Is.True);
+                Assert.That(like.OperandStatusCodes[1], Is.EqualTo((StatusCode)StatusCodes.BadFilterOperandInvalid));
+                if (modify)
+                {
+                    var server = ReferenceServer.CurrentInstance;
+                    var reported = new BaseEventState(null);
+                    reported.Initialize(server.DefaultSystemContext, server.ServerObject, EventSeverity.Low, "test");
+                    reported.SourceName.Value = sourceName;
+                    server.ReportEvent(reported);
+
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    while (true)
+                    {
+                        PublishResponse publish = await Session.PublishAsync(null, [], timeout.Token)
+                            .ConfigureAwait(false);
+                        if (publish.SubscriptionId == subscription.SubscriptionId &&
+                            publish.NotificationMessage.NotificationData
+                                .Select(n => n.Body).OfType<EventNotificationList>()
+                                .SelectMany(n => n.Events)
+                                .Any(e => e.ClientHandle == item.RequestedParameters.ClientHandle &&
+                                    e.EventFields[0].Value is byte[] id && id.SequenceEqual(reported.EventId.Value)))
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                await Session.DeleteSubscriptionsAsync(
+                    null, [subscription.SubscriptionId], CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+
         [Test]
         [Order(101)]
         public async Task PublishWithUInt32MaxTimeoutHintAsync()

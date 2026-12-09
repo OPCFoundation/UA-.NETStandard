@@ -589,6 +589,19 @@ namespace Opc.Ua
                 // validate the operand.
                 filterOperand.Parent = this;
                 operandResult = filterOperand.Validate(context, index);
+                if (m_filterOperator == FilterOperator.Like && ii == 1 &&
+                    filterOperand is LiteralOperand literal)
+                {
+                    object value = literal.Value.Value;
+                    string pattern = value is LocalizedText localized ? localized.Text : value as string;
+                    if (pattern?.Length > FilterEvaluator.kMaxLikePatternLength)
+                    {
+                        operandResult = ServiceResult.Create(
+                            StatusCodes.BadFilterOperandInvalid,
+                            "The literal Like pattern exceeds the limit of {0} UTF-16 code units.",
+                            FilterEvaluator.kMaxLikePatternLength);
+                    }
+                }
 
                 if (ServiceResult.IsBad(operandResult))
                 {
