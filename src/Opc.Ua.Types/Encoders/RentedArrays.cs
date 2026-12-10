@@ -18,11 +18,6 @@ namespace Opc.Ua
     internal class RentedArrays
     {
         /// <summary>
-        /// The number of arrays recorded and not yet returned or forgotten.
-        /// </summary>
-        public int Count => m_first == null ? 0 : 1 + (m_more?.Count ?? 0);
-
-        /// <summary>
         /// Records an array rented from <see cref="ArrayPool{T}.Shared"/>, of which
         /// the decoder wrote the first <paramref name="length"/> elements: those are
         /// cleared when it is returned, so that a pooled array keeps nothing of the
