@@ -7,6 +7,8 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -604,7 +606,6 @@ namespace Opc.Ua.Server
             ISession? admittedRestore = null;
             bool activated = false;
             IUserIdentityTokenHandler? newIdentity = null;
-            string? clientKey = null;
             SemaphoreSlim? activationLock = null;
             ByteString serverNonce = default;
             ServiceResult activationStatus = ServiceResult.Good;
@@ -684,19 +685,6 @@ namespace Opc.Ua.Server
                             admittedRestore = restoredSession;
                             m_server.UpdateServerDiagnostics(diagnostics => diagnostics.CurrentSessionCount++);
                         }
-                    }
-
-                    // get client lockout key.
-                    clientKey = GetClientLockoutKey(session, context.ChannelContext);
-
-                    // check if client is locked out due to too many failed authentication attempts.
-                    if (IsClientLockedOut(clientKey, out long remainingLockoutTicks))
-                    {
-                        long remainingSeconds = remainingLockoutTicks / m_timeProvider.TimestampFrequency;
-                        m_logger.ClientClientKeyIsLockedOutRemainingLockout(clientKey, remainingSeconds);
-                        throw new ServiceResultException(
-                            StatusCodes.BadUserAccessDenied,
-                            $"Too many failed authentication attempts. Try again in {remainingSeconds} seconds.");
                     }
 
                     sessionExpired = session.HasExpired;
@@ -794,19 +782,23 @@ namespace Opc.Ua.Server
                             "The SecureChannel client certificate does not match the original channel.");
                     }
 
-                    UserTokenPolicy? userTokenPolicy;
-                    // Note: session lookup, lockout and expiry failures above are not
-                    // authentication failures and deliberately do NOT record a
-                    // brute-force attempt - only a failed client-signature or user
-                    // identity validation below does, so a timed-out or unknown session
-                    // cannot lock out a legitimate client.
+                    AuthenticationLockoutKey? applicationKey = m_maxFailedAuthenticationAttempts > 0 &&
+                        requiresClientCertificate
+                        ? new AuthenticationLockoutKey(GetClientLockoutKey(session, channelContext), null, null)
+                        : null;
+                    AuthenticationLockoutKey? validationKey = m_maxFailedAuthenticationAttempts > 0
+                        ? new AuthenticationLockoutKey(
+                            GetClientLockoutKey(session, channelContext), null, null, IsTokenValidation: true)
+                        : null;
+                    ThrowIfAuthenticationLockedOut(applicationKey);
+                    ThrowIfAuthenticationLockedOut(validationKey);
 
+                    UserTokenPolicy? userTokenPolicy;
                     try
                     {
                         // Session nonces are application nonces, independent of
                         // SecureChannel policy nonce or ephemeral-key sizes.
                         serverNonceObject = Nonce.CreateNonce(m_sessionNonceLength, enforceMinimumLength: false);
-
                         (newIdentity, userTokenPolicy) = await session
                             .ValidateBeforeActivateAsync(
                                 context,
@@ -815,24 +807,41 @@ namespace Opc.Ua.Server
                                 userTokenSignature!,
                                 cancellationToken)
                             .ConfigureAwait(false);
-
-                        if (isNewChannel &&
-                            currentEndpoint.SecurityMode ==
-                                MessageSecurityMode.Sign &&
-                            newIdentity is AnonymousIdentityTokenHandler)
-                        {
-                            throw new ServiceResultException(
-                                StatusCodes.BadIdentityChangeNotSupported,
-                                "Anonymous sessions cannot move to a Sign-only SecureChannel.");
-                        }
-
-                        serverNonce = serverNonceObject.Data.ToByteString();
                     }
-                    catch (ServiceResultException)
+                    catch (ServiceResultException e) when (
+                        applicationKey.HasValue && e.StatusCode == StatusCodes.BadApplicationSignatureInvalid)
                     {
-                        RecordFailedAuthentication(clientKey!);
+                        ThrowIfAuthenticationLockedOut(applicationKey);
+                        RecordFailedAuthentication(applicationKey.Value);
                         throw;
                     }
+                    catch (ServiceResultException e) when (
+                        validationKey.HasValue &&
+                        (e.StatusCode == StatusCodes.BadUserSignatureInvalid ||
+                            e.StatusCode == StatusCodes.BadIdentityTokenInvalid))
+                    {
+                        ThrowIfAuthenticationLockedOut(validationKey);
+                        RecordFailedAuthentication(validationKey.Value);
+                        throw;
+                    }
+
+                    if (isNewChannel &&
+                        currentEndpoint.SecurityMode == MessageSecurityMode.Sign &&
+                        newIdentity is AnonymousIdentityTokenHandler)
+                    {
+                        throw new ServiceResultException(
+                            StatusCodes.BadIdentityChangeNotSupported,
+                            "Anonymous sessions cannot move to a Sign-only SecureChannel.");
+                    }
+
+                    serverNonce = serverNonceObject.Data.ToByteString();
+                    // Derive the key only after channel and token validation. A malformed
+                    // request, in particular one without proof of certificate ownership,
+                    // must not charge the account named by that request.
+                    AuthenticationLockoutKey? lockoutKey = m_maxFailedAuthenticationAttempts > 0
+                        ? GetAuthenticationLockoutKey(session, channelContext, newIdentity, userTokenPolicy)
+                        : null;
+                    ThrowIfAuthenticationLockedOut(lockoutKey);
 
                     IUserIdentity? identity = null;
                     IUserIdentity? effectiveIdentity = null;
@@ -851,47 +860,46 @@ namespace Opc.Ua.Server
                                 currentEndpoint,
                                 cancellationToken)
                             .ConfigureAwait(false);
-
-                        if (ServiceResult.IsBad(error))
-                        {
-                            throw new ServiceResultException(error!);
-                        }
-
-                        // parse the token manually if the identity is not provided.
-                        if (identity == null)
-                        {
-                            if (newIdentity == null ||
-                                newIdentity.TokenType != UserTokenType.Anonymous)
-                            {
-                                throw new ServiceResultException(
-                                    StatusCodes.BadIdentityTokenRejected);
-                            }
-
-                            tempIdentity = new UserIdentity(newIdentity);
-                            identity = tempIdentity;
-                        }
-
-                        // use the identity as the effectiveIdentity if not provided.
-                        effectiveIdentity ??= identity;
                     }
-                    catch (OperationCanceledException)
+                    catch (ServiceResultException e)
                     {
-                        throw;
-                    }
-                    catch (Exception e)
-                    {
-                        RecordFailedAuthentication(clientKey);
-
-                        if (e is not ServiceResultException)
+                        if (lockoutKey is { } failedKey &&
+                            (e.StatusCode == StatusCodes.BadUserAccessDenied ||
+                                e.StatusCode == StatusCodes.BadIdentityTokenRejected ||
+                                e.StatusCode == StatusCodes.BadIdentityTokenInvalid))
                         {
-                            throw ServiceResultException.Create(
-                                StatusCodes.BadIdentityTokenInvalid,
-                                e,
-                                "Could not validate user identity token: {0}",
-                                newIdentity!);
+                            RecordFailedAuthentication(failedKey);
                         }
                         throw;
                     }
+                    catch (Exception e) when (e is not OperationCanceledException)
+                    {
+                        throw ServiceResultException.Create(
+                            StatusCodes.BadIdentityTokenInvalid,
+                            e,
+                            "Could not validate user identity token: {0}",
+                            newIdentity!);
+                    }
+
+                    bool rejected = ServiceResult.IsBad(error);
+                    if (rejected ||
+                        (identity == null && newIdentity?.TokenType != UserTokenType.Anonymous))
+                    {
+                        if (lockoutKey is { } failedKey)
+                        {
+                            RecordFailedAuthentication(failedKey);
+                        }
+                        throw rejected
+                            ? new ServiceResultException(error!)
+                            : new ServiceResultException(StatusCodes.BadIdentityTokenRejected);
+                    }
+
+                    if (identity == null)
+                    {
+                        tempIdentity = new UserIdentity(newIdentity!);
+                        identity = tempIdentity;
+                    }
+                    effectiveIdentity ??= identity;
 
                     // Compare the continuity key rather than the diagnostic
                     // ClientUserId so neither a different issuer/subject split nor
@@ -911,16 +919,6 @@ namespace Opc.Ua.Server
                         throw new ServiceResultException(
                             StatusCodes.BadIdentityChangeNotSupported,
                             "The user identity does not match the identity associated with the Session.");
-                    }
-
-                    // Clear failed authentication attempts on successful activation,
-                    // but only for non-anonymous identities. An anonymous login must not
-                    // reset the lockout counter that was accumulated from failed
-                    // username/certificate attempts — otherwise an attacker can reset the
-                    // counter by interleaving anonymous logins between password guesses.
-                    if (newIdentity is not (null or AnonymousIdentityTokenHandler))
-                    {
-                        ClearFailedAuthentication(clientKey);
                     }
 
                     // Remember what the identity was mapped to, so live role re-evaluation
@@ -1033,6 +1031,21 @@ namespace Opc.Ua.Server
                     activationSequence = ++activationState.ActivationSequence;
                     CommitSessionBinding(authenticationToken, session, activationState);
                     activated = true;
+                    if (clientUserTokenType != UserTokenType.Anonymous)
+                    {
+                        if (applicationKey is { } successfulApplicationKey)
+                        {
+                            ClearFailedAuthentication(successfulApplicationKey);
+                        }
+                        if (validationKey is { } successfulValidationKey)
+                        {
+                            ClearFailedAuthentication(successfulValidationKey);
+                        }
+                        if (lockoutKey is { } successfulKey)
+                        {
+                            ClearFailedAuthentication(successfulKey);
+                        }
+                    }
                 }
                 finally
                 {
@@ -2250,6 +2263,9 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Validates an inbound user token through the identity registry.
         /// </summary>
+        /// <remarks>
+        /// Return a bad result for a token rejection. Do not report provider faults as token rejections.
+        /// </remarks>
         /// <exception cref="ArgumentNullException">
         /// Thrown when <paramref name="session"/>, <paramref name="newIdentity"/>, or
         /// <paramref name="endpointDescription"/> is <c>null</c>.
@@ -3017,6 +3033,8 @@ namespace Opc.Ua.Server
 
                 while (true)
                 {
+                    PruneExpiredAuthenticationLockouts();
+
                     // enumerator is thread safe
                     foreach (KeyValuePair<NodeId, ISession> sessionKeyValue in m_sessions)
                     {
@@ -3107,7 +3125,14 @@ namespace Opc.Ua.Server
         private readonly int m_maxHistoryContinuationPoints;
         private readonly int m_maxHistoryContinuationPointValues;
 
-        private readonly ConcurrentDictionary<string, ClientLockoutInfo> m_clientLockouts = new();
+        private const int MaxAuthenticationLockoutEntries = 16384;
+        private const int MaxAuthenticationLockoutEntriesPerOrigin = 256;
+        private readonly Lock m_authenticationLockoutLock = new();
+        private readonly AuthenticationLockoutTable m_accountLockouts = new();
+        private readonly AuthenticationLockoutTable m_applicationLockouts = new();
+        private readonly AuthenticationLockoutTable m_validationLockouts = new();
+        private readonly Dictionary<string, AccountLockoutOrigin> m_accountLockoutOrigins = new(StringComparer.Ordinal);
+        private long m_lastAuthenticationLockoutSweep;
         private readonly int m_maxFailedAuthenticationAttempts;
         private readonly long m_lockoutDurationTicks;
         private readonly long m_failureExpirationTicks;
@@ -3550,76 +3575,328 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Checks if a client is currently locked out due to too many failed authentication attempts.
+        /// Separates accounts and token types without retaining user-controlled key material.
         /// </summary>
-        private bool IsClientLockedOut(string clientKey, out long remainingLockoutTicks)
+        private AuthenticationLockoutKey? GetAuthenticationLockoutKey(
+            ISession session,
+            SecureChannelContext channelContext,
+            IUserIdentityTokenHandler identity,
+            UserTokenPolicy? policy)
         {
-            remainingLockoutTicks = 0;
-
-            if (m_maxFailedAuthenticationAttempts <= 0 || string.IsNullOrEmpty(clientKey))
+            byte[]? account = null;
+            switch (identity.Token)
             {
-                // Lockout disabled (MaxFailedAuthenticationAttempts <= 0) or no key.
+                case UserNameIdentityToken { UserName: { Length: > 0 } userName }:
+                    account = Encoding.UTF8.GetBytes(userName);
+                    break;
+                case X509IdentityToken token:
+                    if (!token.CertificateData.IsEmpty && RequiresUserCertificateSignature(session, policy))
+                    {
+                        using Certificate certificate = Certificate.FromRawData(token.CertificateData);
+                        account = certificate.RawData;
+                    }
+                    break;
+                case IssuedIdentityToken:
+                    // The authenticator, not the raw issued token, establishes the account.
+                    break;
+                default:
+                    return null;
+            }
+
+            return new AuthenticationLockoutKey(
+                GetClientLockoutKey(session, channelContext),
+                identity.TokenType,
+                account == null ? null : CoreUtils.ToHexString(SHA256.HashData(account)));
+        }
+
+        private bool RequiresUserCertificateSignature(ISession session, UserTokenPolicy? policy)
+        {
+            EndpointDescription endpoint = session.EndpointDescription;
+            string? securityPolicyUri = string.IsNullOrEmpty(policy?.SecurityPolicyUri)
+                ? endpoint.SecurityPolicyUri
+                : policy.SecurityPolicyUri;
+            if (securityPolicyUri == null || securityPolicyUri == SecurityPolicies.None ||
+                !ServerBase.RequireEncryption(endpoint))
+            {
                 return false;
             }
 
-            if (m_clientLockouts.TryGetValue(clientKey, out ClientLockoutInfo? lockoutInfo))
-            {
-                long currentTicks = m_timeProvider.GetTimestamp();
-                if (lockoutInfo.IsLockedOut(currentTicks))
-                {
-                    remainingLockoutTicks = lockoutInfo.LockoutEndTicks - currentTicks;
-                    return true;
-                }
+            ISecurityPolicyRegistry policies =
+                (m_server as ISecurityPolicyRegistryProvider)?.SecurityPolicyRegistry ?? SecurityPolicies.Default;
+            return policies.GetInfo(securityPolicyUri) is
+                { AsymmetricSignatureAlgorithm: not AsymmetricSignatureAlgorithm.None };
+        }
 
-                if (lockoutInfo.IsExpired(currentTicks, m_failureExpirationTicks))
-                {
-                    m_clientLockouts.TryRemove(clientKey, out _);
-                }
+        private AuthenticationLockoutTable GetAuthenticationLockoutTable(AuthenticationLockoutKey key)
+        {
+            if (key.TokenType.HasValue)
+            {
+                return m_accountLockouts;
+            }
+            return key.IsTokenValidation ? m_validationLockouts : m_applicationLockouts;
+        }
+
+        /// <summary>
+        /// Rejects activation if the origin or account is locked out, or its table has no room for a new key.
+        /// </summary>
+        private void ThrowIfAuthenticationLockedOut(AuthenticationLockoutKey? lockoutKey)
+        {
+            if (lockoutKey is not { } key)
+            {
+                return;
             }
 
-            return false;
+            long remainingSeconds;
+            lock (m_authenticationLockoutLock)
+            {
+                long now = m_timeProvider.GetTimestamp();
+                AuthenticationLockoutTable table = GetAuthenticationLockoutTable(key);
+                if (!table.Entries.TryGetValue(key, out ClientLockoutInfo? lockoutInfo))
+                {
+                    AccountLockoutOrigin origin = GetAccountLockoutOriginLocked(key);
+                    if (table.OverflowEndTicks > now || origin.OverflowEndTicks > now)
+                    {
+                        throw new ServiceResultException(
+                            StatusCodes.BadUserAccessDenied,
+                            "Authentication lockout tracking is temporarily at capacity.");
+                    }
+
+                    if (origin.Count >= MaxAuthenticationLockoutEntriesPerOrigin ||
+                        IsGlobalAuthenticationLockoutCapacityExhaustedLocked(table, key))
+                    {
+                        if (now - m_lastAuthenticationLockoutSweep >= m_timeProvider.TimestampFrequency)
+                        {
+                            m_lastAuthenticationLockoutSweep = now;
+                            PruneExpiredAuthenticationLockoutsLocked(now);
+                        }
+                        if (GetAccountLockoutOriginLocked(key).Count >= MaxAuthenticationLockoutEntriesPerOrigin ||
+                            IsGlobalAuthenticationLockoutCapacityExhaustedLocked(table, key))
+                        {
+                            throw new ServiceResultException(
+                                StatusCodes.BadUserAccessDenied,
+                                "Authentication lockout tracking is temporarily at capacity.");
+                        }
+                    }
+                    return;
+                }
+                if (!lockoutInfo.IsLockedOut(now))
+                {
+                    return;
+                }
+                remainingSeconds = (lockoutInfo.LockoutEndTicks - now) / m_timeProvider.TimestampFrequency;
+            }
+
+            m_logger.ClientClientKeyIsLockedOutRemainingLockout(key.Origin, remainingSeconds);
+            throw new ServiceResultException(
+                StatusCodes.BadUserAccessDenied,
+                $"Too many failed authentication attempts. Try again in {remainingSeconds} seconds.");
+        }
+
+        private void PruneExpiredAuthenticationLockouts()
+        {
+            if (m_maxFailedAuthenticationAttempts <= 0)
+            {
+                return;
+            }
+
+            lock (m_authenticationLockoutLock)
+            {
+                long now = m_timeProvider.GetTimestamp();
+                if (now - m_lastAuthenticationLockoutSweep < m_failureExpirationTicks)
+                {
+                    return;
+                }
+                m_lastAuthenticationLockoutSweep = now;
+
+                PruneExpiredAuthenticationLockoutsLocked(now);
+            }
+        }
+
+        private void PruneExpiredAuthenticationLockoutsLocked(long now)
+        {
+            PruneExpiredAuthenticationLockoutsLocked(m_accountLockouts, now);
+            PruneExpiredAuthenticationLockoutsLocked(m_applicationLockouts, now);
+            PruneExpiredAuthenticationLockoutsLocked(m_validationLockouts, now);
+
+            List<string>? expired = null;
+            foreach ((string origin, AccountLockoutOrigin state) in m_accountLockoutOrigins)
+            {
+                if (state.Count == 0 && state.OverflowEndTicks <= now)
+                {
+                    (expired ??= []).Add(origin);
+                }
+            }
+            if (expired != null)
+            {
+                foreach (string origin in expired)
+                {
+                    m_accountLockoutOrigins.Remove(origin);
+                }
+            }
+        }
+
+        private void PruneExpiredAuthenticationLockoutsLocked(AuthenticationLockoutTable table, long now)
+        {
+            List<AuthenticationLockoutKey>? expired = null;
+            foreach (KeyValuePair<AuthenticationLockoutKey, ClientLockoutInfo> entry in table.Entries)
+            {
+                if (entry.Value.IsExpired(now, m_failureExpirationTicks))
+                {
+                    (expired ??= []).Add(entry.Key);
+                }
+            }
+            if (expired != null)
+            {
+                foreach (AuthenticationLockoutKey key in expired)
+                {
+                    RemoveAuthenticationLockoutLocked(table, key, now);
+                }
+            }
+        }
+
+        private void RemoveAuthenticationLockoutLocked(
+            AuthenticationLockoutTable table,
+            AuthenticationLockoutKey key,
+            long now)
+        {
+            table.Entries.Remove(key);
+            if (!key.TokenType.HasValue)
+            {
+                return;
+            }
+            AccountLockoutOrigin origin = m_accountLockoutOrigins[key.Origin];
+            int count = origin.Count - 1;
+            if (count == 0 && origin.OverflowEndTicks <= now)
+            {
+                m_accountLockoutOrigins.Remove(key.Origin);
+            }
+            else
+            {
+                m_accountLockoutOrigins[key.Origin] = origin with { Count = count };
+            }
+        }
+
+        private AccountLockoutOrigin GetAccountLockoutOriginLocked(AuthenticationLockoutKey key)
+        {
+            return key.TokenType.HasValue && m_accountLockoutOrigins.TryGetValue(key.Origin, out AccountLockoutOrigin state)
+                ? state
+                : default;
+        }
+
+        private bool IsGlobalAuthenticationLockoutCapacityExhaustedLocked(
+            AuthenticationLockoutTable table,
+            AuthenticationLockoutKey key)
+        {
+            // An origin can retain its overflow timer after its last account entry is removed.
+            return table.Entries.Count >= MaxAuthenticationLockoutEntries ||
+                (key.TokenType.HasValue &&
+                    m_accountLockoutOrigins.Count >= MaxAuthenticationLockoutEntries &&
+                    !m_accountLockoutOrigins.ContainsKey(key.Origin));
         }
 
         /// <summary>
         /// Records a failed authentication attempt for a client.
         /// </summary>
-        private void RecordFailedAuthentication(string clientKey)
+        private void RecordFailedAuthentication(AuthenticationLockoutKey key)
         {
-            if (m_maxFailedAuthenticationAttempts <= 0 || string.IsNullOrEmpty(clientKey))
+            ClientLockoutInfo lockoutInfo;
+            long currentTicks;
+            lock (m_authenticationLockoutLock)
             {
-                // Lockout disabled (MaxFailedAuthenticationAttempts <= 0) or no key.
-                return;
+                currentTicks = m_timeProvider.GetTimestamp();
+                AuthenticationLockoutTable table = GetAuthenticationLockoutTable(key);
+                if (table.Entries.TryGetValue(key, out ClientLockoutInfo? existing))
+                {
+                    if (existing.IsLockedOut(currentTicks))
+                    {
+                        return;
+                    }
+                    lockoutInfo = existing.IncrementFailures(
+                        currentTicks, m_lockoutDurationTicks, m_failureExpirationTicks,
+                        m_maxFailedAuthenticationAttempts);
+                }
+                else
+                {
+                    AccountLockoutOrigin origin = GetAccountLockoutOriginLocked(key);
+                    if (origin.Count >= MaxAuthenticationLockoutEntriesPerOrigin)
+                    {
+                        m_accountLockoutOrigins[key.Origin] =
+                            origin with { OverflowEndTicks = currentTicks + m_lockoutDurationTicks };
+                        return;
+                    }
+                    if (IsGlobalAuthenticationLockoutCapacityExhaustedLocked(table, key))
+                    {
+                        // Another authentication may have consumed the last slot while this one was in flight.
+                        table.OverflowEndTicks = currentTicks + m_lockoutDurationTicks;
+                        return;
+                    }
+                    lockoutInfo = new ClientLockoutInfo(
+                        1, currentTicks, m_lockoutDurationTicks, m_maxFailedAuthenticationAttempts);
+                    if (key.TokenType.HasValue)
+                    {
+                        m_accountLockoutOrigins[key.Origin] = origin with { Count = origin.Count + 1 };
+                    }
+                }
+                table.Entries[key] = lockoutInfo;
             }
-
-            long currentTicks = m_timeProvider.GetTimestamp();
-            ClientLockoutInfo lockoutInfo = m_clientLockouts.AddOrUpdate(
-                clientKey,
-                _ => new ClientLockoutInfo(1, currentTicks, m_lockoutDurationTicks, m_maxFailedAuthenticationAttempts),
-                (_, existing) => existing.IncrementFailures(
-                    currentTicks, m_lockoutDurationTicks, m_failureExpirationTicks, m_maxFailedAuthenticationAttempts));
 
             if (lockoutInfo.IsLockedOut(currentTicks))
             {
                 long remainingSeconds = (lockoutInfo.LockoutEndTicks - currentTicks) / m_timeProvider.TimestampFrequency;
-                m_logger.ClientClientKeyHasBeenLockedOutAfter(clientKey, lockoutInfo.FailedAttempts, remainingSeconds);
+                m_logger.ClientClientKeyHasBeenLockedOutAfter(key.Origin, lockoutInfo.FailedAttempts, remainingSeconds);
             }
         }
 
         /// <summary>
         /// Clears the failed authentication attempts for a client after successful authentication.
         /// </summary>
-        private void ClearFailedAuthentication(string clientKey)
+        private void ClearFailedAuthentication(AuthenticationLockoutKey key)
         {
-            if (!string.IsNullOrEmpty(clientKey))
+            lock (m_authenticationLockoutLock)
             {
-                m_clientLockouts.TryRemove(clientKey, out _);
+                AuthenticationLockoutTable table = GetAuthenticationLockoutTable(key);
+                long now = m_timeProvider.GetTimestamp();
+                if (table.Entries.TryGetValue(key, out ClientLockoutInfo? entry) &&
+                    !entry.IsLockedOut(now))
+                {
+                    RemoveAuthenticationLockoutLocked(table, key, now);
+                }
             }
         }
 
         /// <inheritdoc/>
         public void ClearAuthenticationLockouts()
         {
-            m_clientLockouts.Clear();
+            lock (m_authenticationLockoutLock)
+            {
+                m_accountLockouts.Clear();
+                m_applicationLockouts.Clear();
+                m_validationLockouts.Clear();
+                m_accountLockoutOrigins.Clear();
+            }
+        }
+
+        private readonly record struct AuthenticationLockoutKey(
+            string Origin,
+            UserTokenType? TokenType,
+            string? Account,
+            bool IsTokenValidation = false);
+
+        private readonly record struct AccountLockoutOrigin(int Count, long OverflowEndTicks);
+
+        /// <summary>
+        /// Holds failure entries and the capacity backstop for a single type of lockout.
+        /// </summary>
+        private sealed class AuthenticationLockoutTable
+        {
+            public Dictionary<AuthenticationLockoutKey, ClientLockoutInfo> Entries { get; } = [];
+            public long OverflowEndTicks { get; set; }
+
+            public void Clear()
+            {
+                Entries.Clear();
+                OverflowEndTicks = 0;
+            }
         }
 
         /// <summary>
@@ -3660,11 +3937,6 @@ namespace Opc.Ua.Server
                 long expirationTicks,
                 int maxAttempts)
             {
-                if (IsLockedOut(currentTicks))
-                {
-                    return this;
-                }
-
                 if (IsExpired(currentTicks, expirationTicks))
                 {
                     return new ClientLockoutInfo(1, currentTicks, lockoutDurationTicks, maxAttempts);

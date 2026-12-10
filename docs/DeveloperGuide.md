@@ -843,7 +843,8 @@ ReportGenerator identifies a partial type's files by basename, so two distinct
 Temporary file-qualified class names keep those files separate across shards.
 The merged Cobertura and HTML reports restore the original class names before
 publication and gate evaluation. Source paths, method data and branch evidence
-are not rewritten.
+are not rewritten. The gate maps absolute Windows and Unix source paths from
+other runners to this checkout before comparing them with the Git diff.
 
 Coverage is collected only on .NET 8.0 and newer hosts. `coverlet.collector` 10.x ships build assets for net8.0+ only, so a .NET Framework test host cannot load the `XPlat Code Coverage` collector at all — VSTest merely warns and writes nothing. The expander therefore never requests coverage on a `net4*` profile, and `CiMatrixScriptTests` asserts that. The long-running and durable tiers also opt out: they re-run projects the filtered legs already covered, so folding their numbers in would double-count them.
 

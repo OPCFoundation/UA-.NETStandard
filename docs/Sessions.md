@@ -1722,9 +1722,13 @@ Pick the entry point that best matches your call site:
 
 Channel and security-policy association failures are rejected before
 authentication-failure accounting. A request from a different channel cannot
-lock out the application that owns an unactivated session; genuine invalid
-signatures and identity credentials still count toward that application's
-lockout threshold.
+lock out the application that owns an unactivated session. Rejected usernames
+and user certificates with proof of possession count per account and client
+origin: the client application certificate, the observed peer IP if no
+certificate is used, or the session if neither is available. Issued tokens and
+user certificates without proof of possession count per token type and origin,
+without using the claimed identity as a key. Application-signature and
+user-token validation failures have separate origin-level counters.
 
 Certificate user tokens require proof of possession when their token policy
 requires signing, even on a `None` SecureChannel. A missing, empty or incorrect
