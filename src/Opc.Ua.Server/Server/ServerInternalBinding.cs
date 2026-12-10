@@ -72,6 +72,87 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The capabilities of the server's bound master node manager, or <see langword="null"/>.
+        /// </summary>
+        /// <remarks>
+        /// The stack's master node manager binds its <see cref="IMasterNodeManagerServices"/> to its server when it
+        /// is created, so they resolve without depending on the master's class. They resolve only while that
+        /// master is the server's bound <see cref="IServerInternal.NodeManager"/>. A server whose master is a
+        /// custom <see cref="IMasterNodeManager"/> gets <see langword="null"/>, and callers fall back to the public
+        /// <see cref="IMasterNodeManager"/> members: such a server has no managed-node reservation table, no
+        /// root-notifier routing, no source-generation routing and no history continuation admission.
+        /// </remarks>
+        public static IMasterNodeManagerServices? TryGetMasterServices(this IServerInternal server)
+        {
+            IServerInternal serving = Serving(server);
+            if (serving is ServerInternalData data)
+            {
+                return data.BoundMasterServices;
+            }
+            IMasterNodeManager? bound = serving.NodeManager;
+            IMasterNodeManagerServices? services = bound is null
+                ? null
+                : NodeManagerGenerationRegistry.Of(serving).MasterServices;
+            return ReferenceEquals(services, bound) ? services : null;
+        }
+
+        /// <summary>
+        /// The server-wide NodeId reservation table and managed-node index, or <see langword="null"/>.
+        /// </summary>
+        public static IManagedNodeHost? TryGetManagedNodeHost(this IServerInternal server)
+        {
+            return server.TryGetMasterServices();
+        }
+
+        /// <summary>
+        /// The Server object's root-notifier routing, or <see langword="null"/>.
+        /// </summary>
+        public static IRootNotifierHost? TryGetRootNotifierHost(this IServerInternal server)
+        {
+            return server.TryGetMasterServices();
+        }
+
+        /// <summary>
+        /// The history continuation admission of the serving routing view, or <see langword="null"/>.
+        /// </summary>
+        public static IHistoryContinuationAdmission? TryGetHistoryContinuationAdmission(this IServerInternal server)
+        {
+            return server.TryGetMasterServices();
+        }
+
+        /// <summary>
+        /// The source-generation routing of monitored items and events, or <see langword="null"/>.
+        /// </summary>
+        public static ISourceGenerationRouting? TryGetSourceGenerationRouting(this IServerInternal server)
+        {
+            return server.TryGetMasterServices();
+        }
+
+        /// <summary>
+        /// The pooled Read path, or <see langword="null"/>.
+        /// </summary>
+        public static IPooledReadHost? TryGetPooledReadHost(this IServerInternal server)
+        {
+            return server.TryGetMasterServices();
+        }
+
+        /// <summary>
+        /// The per-generation session activation callbacks, or <see langword="null"/>.
+        /// </summary>
+        public static ISessionActivationHost? TryGetSessionActivationHost(this IServerInternal server)
+        {
+            return server.TryGetMasterServices();
+        }
+
+        /// <summary>
+        /// The node materialization query, or <see langword="null"/>.
+        /// </summary>
+        public static INodeMaterializationQuery? TryGetNodeMaterializationQuery(this IServerInternal server)
+        {
+            return server.TryGetMasterServices();
+        }
+
+        /// <summary>
         /// The server node manager, or <see langword="null"/> when it is not bound.
         /// </summary>
         public static IServerNodeManager? TryGetServerNodeManager(this IServerInternal server)

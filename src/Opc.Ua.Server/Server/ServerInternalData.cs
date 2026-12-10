@@ -302,6 +302,7 @@ namespace Opc.Ua.Server
             m_conformanceUnitsManager?.Dispose();
             m_conformanceUnitsManager = null;
             m_nodeManager = null;
+            Volatile.Write(ref m_master, null);
             m_serverNodeManager = null;
             m_diagnostics = null;
             m_capabilities = null;
@@ -625,6 +626,10 @@ namespace Opc.Ua.Server
         public void SetNodeManager(IMasterNodeManager nodeManager)
         {
             ThrowIfBindPhaseComplete();
+            // The stack's master binds itself to the server's registry when it is created; a custom
+            // IMasterNodeManager, or a master created for another server, leaves BoundMasterServices null.
+            IMasterNodeManagerServices? master = NodeManagerGenerationRegistry.Of(this).MasterServices;
+            Volatile.Write(ref m_master, ReferenceEquals(master, nodeManager) ? master : null);
             m_nodeManager = nodeManager;
             m_serverNodeManager = nodeManager.ServerNodeManager!;
             m_diagnostics = nodeManager.ServerNodeManager?.Diagnostics!;
@@ -1067,6 +1072,13 @@ namespace Opc.Ua.Server
         /// <see cref="NodeManager"/>, or <see langword="null"/> while it is not bound.
         /// </summary>
         internal IMasterNodeManager? BoundNodeManager => m_nodeManager;
+
+        /// <summary>
+        /// The capabilities of the bound <see cref="NodeManager"/> when it is the stack's master node manager,
+        /// otherwise <see langword="null"/>, also when the server was given a custom <see cref="IMasterNodeManager"/>.
+        /// </summary>
+        internal IMasterNodeManagerServices? BoundMasterServices =>
+            Volatile.Read(ref m_master) is { } master && ReferenceEquals(master, m_nodeManager) ? master : null;
 
         /// <inheritdoc/>
         /// <exception cref="InvalidOperationException">
@@ -2492,6 +2504,7 @@ namespace Opc.Ua.Server
         private RequestManager? m_requestManager;
         private ISubscriptionManager? m_subscriptionManager;
         private IMasterNodeManager? m_nodeManager;
+        private IMasterNodeManagerServices? m_master;
         private IMainNodeManagerFactory? m_mainNodeManagerFactory;
         private IServerNodeManager? m_serverNodeManager;
         private IServerDiagnostics? m_diagnostics;

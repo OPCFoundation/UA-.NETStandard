@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -385,7 +386,9 @@ namespace Opc.Ua.Server
                 int state = Volatile.Read(ref m_poolsReadResults);
                 if (state == 0)
                 {
-                    state = IsReadAsyncOverridden() ? 2 : 1;
+                    Func<OperationContext, double, TimestampsToReturn, ArrayOf<ReadValueId>, CancellationToken,
+                        ValueTask<(ArrayOf<DataValue> values, ArrayOf<DiagnosticInfo> diagnosticInfos)>> read = ReadAsync;
+                    state = IsOverridden(read) ? 2 : 1;
                     Volatile.Write(ref m_poolsReadResults, state);
                 }
                 return state == 1;
@@ -417,17 +420,36 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Whether the runtime type overrides <see cref="ReadAsync"/>. A delegate to the
-        /// virtual method binds the most derived override. When the method cannot be
-        /// inspected, the read is treated as overridden and not pooled.
+        /// Whether ActivateSession may notify the node managers through
+        /// <see cref="NotifyRegisteredSessionActivatedAsync"/>: only when <see cref="SessionActivatedAsync"/> is
+        /// not overridden, so an override still sees every activation.
         /// </summary>
-        private bool IsReadAsyncOverridden()
+        internal bool NotifiesRegisteredSessions
+        {
+            get
+            {
+                int state = Volatile.Read(ref m_notifiesRegisteredSessions);
+                if (state == 0)
+                {
+                    Func<OperationContext, NodeId, CancellationToken, ValueTask> activated = SessionActivatedAsync;
+                    state = IsOverridden(activated) ? 2 : 1;
+                    Volatile.Write(ref m_notifiesRegisteredSessions, state);
+                }
+                return state == 1;
+            }
+        }
+
+        /// <summary>
+        /// Whether a delegate to one of this class's virtual methods binds an override. A delegate to a virtual
+        /// method binds the most derived override, which is declared on another type than the method's base
+        /// definition. When the method cannot be inspected, it is treated as overridden.
+        /// </summary>
+        private static bool IsOverridden(Delegate method)
         {
             try
             {
-                Func<OperationContext, double, TimestampsToReturn, ArrayOf<ReadValueId>, CancellationToken,
-                    ValueTask<(ArrayOf<DataValue> values, ArrayOf<DiagnosticInfo> diagnosticInfos)>> read = ReadAsync;
-                return read.Method.DeclaringType != typeof(MasterNodeManager);
+                MethodInfo bound = method.Method;
+                return bound.DeclaringType != bound.GetBaseDefinition().DeclaringType;
             }
             catch (Exception)
             {
@@ -437,6 +459,9 @@ namespace Opc.Ua.Server
 
         // 0 = not determined, 1 = pooled, 2 = overridden.
         private int m_poolsReadResults;
+
+        // 0 = not determined, 1 = notifies registered sessions, 2 = overridden.
+        private int m_notifiesRegisteredSessions;
 
         /// <inheritdoc/>
         public virtual ValueTask<(ArrayOf<HistoryReadResult> values, ArrayOf<DiagnosticInfo> diagnosticInfos)> HistoryReadAsync(

@@ -318,3 +318,18 @@ same node throws `Bad_ConfigurationError`, as before.
   handler calls `MethodCall.SetUndeclaredOutputArguments`.
 - A value read whose source reports a Bad result keeps the source timestamp
   the source returned.
+- `IMasterNodeManager` declares `RegisterNamespaceManagerAsync` and
+  `UnregisterNamespaceManagerAsync`. They were extension methods that called
+  the stack's `MasterNodeManager` and fell back to the synchronous methods for
+  any other implementation. A custom `IMasterNodeManager` implements them; one
+  without lifecycle publications can call `RegisterNamespaceManager` /
+  `UnregisterNamespaceManager` and complete synchronously.
+- A server whose master is a custom `IMasterNodeManager` (not the stack's
+  `MasterNodeManager` or a class derived from it) has no managed-node
+  reservation table, no source-generation routing for monitored items and
+  events, and no history continuation admission. Node managers fall back to
+  the public `IMasterNodeManager` members (`AddReferencesAsync`,
+  `RemoveReferencesAsync`, `GetManagerHandleAsync`, `SessionActivatedAsync`).
+- A class derived from `MasterNodeManager` that does not override
+  `SessionActivatedAsync` gets the same per-generation session activation
+  callbacks as `MasterNodeManager` itself.

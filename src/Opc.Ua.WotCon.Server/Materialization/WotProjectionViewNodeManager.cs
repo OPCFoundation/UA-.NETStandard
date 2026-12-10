@@ -307,9 +307,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
             foreach (NodeId candidate in candidates)
             {
                 bool materialized;
-                if (Server.TryGetNodeManager() is MasterNodeManager master)
+                if (Server.TryGetNodeMaterializationQuery() is { } materializationQuery)
                 {
-                    materialized = await master.IsNodeMaterializedAsync(candidate, cancellationToken)
+                    materialized = await materializationQuery.IsNodeMaterializedAsync(candidate, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 else

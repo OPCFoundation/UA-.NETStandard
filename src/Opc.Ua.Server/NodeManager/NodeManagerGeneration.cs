@@ -2209,10 +2209,6 @@ namespace Opc.Ua.Server
             {
                 return bound;
             }
-            if (server.TryGetNodeManager() is MasterNodeManager master)
-            {
-                return master.Generations;
-            }
             lock (s_servers)
             {
                 if (!s_servers.TryGetValue(server, out bound))
@@ -2260,7 +2256,8 @@ namespace Opc.Ua.Server
         /// </remarks>
         /// <param name="server">The server.</param>
         /// <param name="routing">The routing table owned by the server's master node manager.</param>
-        internal static void BindHost(IServerInternal server, NodeManagerRoutingTable routing)
+        /// <param name="master">The master node manager that owns the routing table.</param>
+        internal static void BindHost(IServerInternal server, NodeManagerRoutingTable routing, IMasterNodeManagerServices master)
         {
             lock (s_servers)
             {
@@ -2274,6 +2271,25 @@ namespace Opc.Ua.Server
                 }
                 s_servers.Add(server, routing.Generations);
             }
+            routing.Generations.BindMasterServices(master);
+        }
+
+        /// <summary>
+        /// Gets the capabilities of the master node manager that last bound this registry to its server, or <c>null</c> when
+        /// none did or it was collected.
+        /// </summary>
+        /// <remarks>
+        /// The reference is weak, so the registry, which outlives the master during shutdown, never keeps it alive.
+        /// Callers compare it with the server's bound master node manager before using it.
+        /// </remarks>
+        internal IMasterNodeManagerServices? MasterServices =>
+            Volatile.Read(ref m_master) is { } master && master.TryGetTarget(out IMasterNodeManagerServices? target)
+                ? target
+                : null;
+
+        private void BindMasterServices(IMasterNodeManagerServices master)
+        {
+            Volatile.Write(ref m_master, new WeakReference<IMasterNodeManagerServices>(master));
         }
 
         /// <summary>
@@ -3217,6 +3233,9 @@ namespace Opc.Ua.Server
 
         /// <summary>Records whether any generation, resource or ownerless slot was handed out.</summary>
         private bool m_used;
+
+        /// <summary>Weakly references the master node manager that bound this registry to its server.</summary>
+        private WeakReference<IMasterNodeManagerServices>? m_master;
 
         /// <summary>Serializes the cleanup of generations that no server registry associates.</summary>
         private static readonly Lock s_isolatedCleanupLock = new();

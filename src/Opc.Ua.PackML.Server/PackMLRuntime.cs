@@ -330,9 +330,9 @@ namespace Opc.Ua.PackML.Server
             async ValueTask AdmitNodesAsync(NodeState root, NodeState modeType, CancellationToken token)
             {
                 Dictionary<NodeId, NodeState> nodes = CheckLocalNodeIds(root, modeType);
-                if (m_manager.Server.TryGetNodeManager() is MasterNodeManager master)
+                if (m_manager.Server.TryGetManagedNodeHost() is { } managedNodes)
                 {
-                    reservation = await master.ReserveManagedNodeIdsAsync(m_manager, [.. nodes.Keys], nodes, token)
+                    reservation = await managedNodes.ReserveManagedNodeIdsAsync(m_manager, [.. nodes.Keys], nodes, token)
                         .ConfigureAwait(false);
                     reservedNodes = nodes;
                 }
