@@ -509,11 +509,14 @@ namespace Opc.Ua.PubSub.Adapter.Session
 
             IUserIdentity? identity = ResolveUserIdentity();
 
+            // The adapter's handlers copy each value out of the notification before
+            // they return, so the session can recycle the Publish responses.
             ManagedSessionBuilder builder = new ManagedSessionBuilder(configuration, m_telemetry)
                 .UseEndpoint(endpoint)
                 .WithCheckDomain()
                 .WithSessionName(m_options.SessionName)
-                .WithSessionTimeout(TimeSpan.FromMilliseconds(m_options.SessionTimeout));
+                .WithSessionTimeout(TimeSpan.FromMilliseconds(m_options.SessionTimeout))
+                .WithPoolNotifications();
             if (m_securityPolicies != null)
             {
                 builder = builder.UseSecurityPolicies(m_securityPolicies);

@@ -1681,7 +1681,7 @@ namespace Opc.Ua
             }
 
             T[] values = ArrayPool<T>.Shared.Rent(length);
-            rentedArrays.Add(values);
+            rentedArrays.Add(values, length);
             long preallocatedBytes = m_preallocatedBytes;
             m_preallocatedBytes = preallocatedBytes + bytes;
             try
@@ -1695,7 +1695,9 @@ namespace Opc.Ua
             {
                 m_preallocatedBytes = preallocatedBytes;
             }
-            return new ArrayOf<T>(values.AsMemory(0, length));
+            // not AsMemory: its Memory to ReadOnlyMemory conversion can be
+            // miscompiled by the optimizing .NET Framework JIT, see ArrayOf(T[]).
+            return new ArrayOf<T>(new ReadOnlyMemory<T>(values, 0, length));
         }
 
         /// <inheritdoc/>
