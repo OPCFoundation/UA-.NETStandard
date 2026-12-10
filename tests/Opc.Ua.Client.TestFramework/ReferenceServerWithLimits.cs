@@ -34,6 +34,9 @@ namespace Opc.Ua.Client.TestFramework
         public ReferenceServerWithLimits(ITelemetryContext telemetry)
             : base(telemetry)
         {
+            Services.AddComponent<ISessionManager>(
+                (server, configuration) => SessionManagerForTest =
+                    new SessionManagerWithLimits(server, configuration));
         }
 
         public uint TestMaxBrowseReferencesPerNode { get; set; } = 10u;
@@ -90,13 +93,6 @@ namespace Opc.Ua.Client.TestFramework
             return new ValueTask<IMasterNodeManager>(MasterNodeManagerReference);
         }
 
-        protected override ISessionManager CreateSessionManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-        {
-            SessionManagerForTest = new SessionManagerWithLimits(server, configuration);
-            return SessionManagerForTest;
-        }
     }
 
     /// <summary>

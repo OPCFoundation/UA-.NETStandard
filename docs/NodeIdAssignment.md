@@ -386,7 +386,7 @@ Through dependency injection, once for the whole server:
 builder.AddNodeIdFactory(NodeIdAssignmentMode.Guid);
 ```
 
-`DependencyInjectionStandardServer` resolves the registered
+`StandardServer.UseServices` resolves the registered
 `IRebasableNodeIdFactory`, `StandardServer` threads it into
 `ServerInternalData`, and every `AsyncCustomNodeManager` picks it up
 through `INodeIdFactoryProvider`, rebased onto its own namespace.

@@ -81,7 +81,7 @@ namespace Opc.Ua.Sessions.Tests
                     "opc.tcp://localhost:" +
                     ServerFixture.Port.ToString(CultureInfo.InvariantCulture)));
             // start reverse connection
-            ReferenceServer.AddReverseConnection(
+            ReferenceServer.ReverseConnect.AddReverseConnection(
                 new Uri(ClientFixture.ReverseConnectUri),
                 MaxTimeout);
         }

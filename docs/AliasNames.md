@@ -232,10 +232,9 @@ For the standard DI server, `ConfigureAliasNames(options =>
 options.MaterializeAliasNodes = true)` makes the normal
 `ServerNodeManager` invoke that helper. Its default is `false`,
 independent of the custom `AliasNameNodeManagerOptions` default of
-`true`. Metadata, resource, and alias configuration use the
-`DependencyInjectionStandardServer` hooks; a non-DI custom
-`AddServer<TServer>()` rejects these DI-only settings rather than
-silently ignoring them.
+`true`. Every server reads the metadata, resource, and alias
+configuration from its services (`StandardServer.Services`), so a
+custom `AddServer<TServer>()` type honours these settings too.
 
 `ServerNodeManager.MaterializeRegisteredAliasNameNodesAsync`
 materializes every registered store. For each alias, it creates an

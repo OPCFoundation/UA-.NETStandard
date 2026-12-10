@@ -327,14 +327,15 @@ namespace Opc.Ua.Di.Tests
             return condition();
         }
 
-        public sealed class CaptureServer : DependencyInjectionStandardServer
+        public sealed class CaptureServer : StandardServer
         {
             public CaptureServer(
                 IServiceProvider services,
                 ITelemetryContext telemetry,
                 TimeProvider timeProvider)
-                : base(services, telemetry, timeProvider)
+                : base(telemetry, timeProvider)
             {
+                UseServices(services);
             }
 
             public static IServerInternal? StartedInstance => Volatile.Read(ref s_startedInstance);

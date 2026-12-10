@@ -490,6 +490,8 @@ namespace Opc.Ua.Server.Tests
             public AdmissionServer(ITelemetryContext telemetry)
                 : base(telemetry)
             {
+                Services.AddComponent<ISessionManager>(
+                    (server, configuration) => new ClosingWindowSessionManager(server, configuration));
             }
 
             public bool RejectCreateSession { get; set; }
@@ -509,12 +511,6 @@ namespace Opc.Ua.Server.Tests
             /// </summary>
             internal OperationContext? AdmittedPublishContext { get; private set; }
 
-            protected override ISessionManager CreateSessionManager(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                return new ClosingWindowSessionManager(server, configuration);
-            }
 
             protected override ValueTask OnRequestValidatedAsync(OperationContext context)
             {

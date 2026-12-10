@@ -10,7 +10,7 @@ namespace Opc.Ua.Server.Tests
 {
     /// <summary>
     /// Additional coverage for <see cref="ReverseConnectProperty"/> and
-    /// <see cref="ReverseConnectServer.AddReverseConnection"/> option handling.
+    /// <see cref="IReverseConnectService.AddReverseConnection"/> option handling.
     /// </summary>
     [TestFixture]
     [Category("ReverseConnect")]
@@ -52,7 +52,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(
                 property.Timeout,
-                Is.EqualTo(ReverseConnectServer.DefaultReverseConnectTimeout));
+                Is.EqualTo(ReverseConnectService.DefaultReverseConnectTimeout));
         }
 
         [Test]
@@ -115,15 +115,15 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void AddReverseConnectionUsesDefaultTimeoutWhenZero()
         {
-            using var server = new ReverseConnectServer(NUnitTelemetryContext.Create());
+            using var server = new StandardServer(NUnitTelemetryContext.Create());
 
-            server.AddReverseConnection(s_clientUrl);
+            server.ReverseConnect.AddReverseConnection(s_clientUrl);
 
-            ReadOnlyDictionary<Uri, ReverseConnectProperty> connections = server.GetReverseConnections();
+            ReadOnlyDictionary<Uri, ReverseConnectProperty> connections = server.ReverseConnect.GetReverseConnections();
             ReverseConnectProperty property = connections[s_clientUrl];
             Assert.Multiple(() =>
             {
-                Assert.That(property.Timeout, Is.EqualTo(ReverseConnectServer.DefaultReverseConnectTimeout));
+                Assert.That(property.Timeout, Is.EqualTo(ReverseConnectService.DefaultReverseConnectTimeout));
                 Assert.That(property.Enabled, Is.True);
                 Assert.That(property.ConfigEntry, Is.False);
             });
@@ -132,14 +132,14 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void AddReverseConnectionReflectsProvidedOptions()
         {
-            using var server = new ReverseConnectServer(NUnitTelemetryContext.Create());
+            using var server = new StandardServer(NUnitTelemetryContext.Create());
 
-            server.AddReverseConnection(
+            server.ReverseConnect.AddReverseConnection(
                 s_clientUrl,
                 timeout: 2500,
                 enabled: false);
 
-            ReverseConnectProperty property = server.GetReverseConnections()[s_clientUrl];
+            ReverseConnectProperty property = server.ReverseConnect.GetReverseConnections()[s_clientUrl];
             Assert.Multiple(() =>
             {
                 Assert.That(property.Timeout, Is.EqualTo(2500));

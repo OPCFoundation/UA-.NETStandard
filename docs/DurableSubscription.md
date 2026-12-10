@@ -41,12 +41,13 @@ Typically the following porting steps are necessary:
   shared enqueue/dequeue batch. This keeps empty restored queues writable and
   prevents drained queues from replaying a duplicated batch; the stored binary
   format is unchanged.
-- Register the queue factory by overriding
-  `StandardServer.CreateMonitoredItemQueueFactory`.
+- Register the queue factory with `AddDurableSubscriptions(...)` on the
+  server builder, or on the server with
+  `server.Services.AddComponent<IMonitoredItemQueueFactory>(...)`.
 - Implement `ISubscriptionStore` to persist and restore subscriptions across
   server restarts. After restoring a subscription, the store must also provide
-  persistent queues to its monitored items. Register the store by overriding
-  `StandardServer.CreateSubscriptionStore`.
+  persistent queues to its monitored items. Register the store the same way,
+  as an `ISubscriptionStore`.
 - `RestoreSubscriptionsAsync` must report a failure to read stored subscriptions
   by throwing or returning
   `RestoreSubscriptionResult.Success = false`; return `Success = true` with no
@@ -59,8 +60,9 @@ Typically the following porting steps are necessary:
   with it the server startup: a store failure surfaces as a
   `ServiceResultException` (`BadInternalError`), stored subscriptions that
   cannot be recreated as an `AggregateException`. To start anyway, set
-  `SubscriptionManager.ContinueOnRestoreFailure` to `true` in an override of
-  `StandardServer.CreateSubscriptionManager`; failures are then logged as
+  `SubscriptionManager.ContinueOnRestoreFailure` to `true` on the subscription
+  manager you register with `AddSubscriptionManager(...)` or
+  `server.Services.AddComponent<ISubscriptionManager>(...)`; failures are then logged as
   errors and warnings, and the subscriptions concerned are lost. A restore that
   fails or is cancelled deletes the subscriptions it already recreated without
   storing them; it keeps the stored contents of their monitored item queues and

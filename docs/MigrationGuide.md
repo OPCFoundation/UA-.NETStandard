@@ -30,6 +30,7 @@ migrations, is
   - [One ServerNodeManager replaces the system node managers](#one-servernodemanager-replaces-the-system-node-managers)
   - [Custom handle lookup on the master node manager](#custom-handle-lookup-on-the-master-node-manager)
   - [Server monitored items](#server-monitored-items)
+  - [Server components and reverse connect](#server-components-and-reverse-connect)
   - [Session callbacks of a published node manager generation](#session-callbacks-of-a-published-node-manager-generation)
   - [NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21)
   - [Value-type ReadValueId and WriteValue in 2.1](#value-type-readvalueid-and-writevalue-in-21)
@@ -107,6 +108,7 @@ Every other row concerns servers.
 | One `ServerNodeManager` replaces `CoreNodeManager`, `DiagnosticsNodeManager` and `ConfigurationNodeManager` | subclasses or calls those managers, serves nodes in namespace 1 without registering it, or mocks `IServerInternal` | [One ServerNodeManager](#one-servernodemanager-replaces-the-system-node-managers) |
 | A custom master handle lookup is an explicit opt-in | overrides `MasterNodeManager.GetManagerHandleAsync` | [Custom handle lookup](#custom-handle-lookup-on-the-master-node-manager) |
 | The server `MonitoredItem` is split into data-change and event items | creates, subclasses, implements or mocks server monitored items, or overrides `OnMonitoredItemAttachedAsync` / `OnMonitoredItemDetachedAsync` | [Server monitored items](#server-monitored-items) |
+| Server components resolve through `StandardServer.Services`; reverse connect is a component | overrides a `StandardServer.Create…` factory method, derives from `DependencyInjectionStandardServer` or `ReverseConnectServer`, or relies on the server disposing a session, subscription or role manager you registered | [Server components and reverse connect](#server-components-and-reverse-connect) |
 | Session callbacks are bound per node manager generation | sets up per-session state in `SessionActivatedAsync` of a node manager that is added or reloaded at run time | [Session callbacks](#session-callbacks-of-a-published-node-manager-generation) |
 | Most NodeManager lifecycle types are internal | uses `NodeManagerRegistration`, `INodeManagerCallbackLifecycle`, `NodeManagerDecisionContext` or the cleanup recovery types | [NodeManager lifecycle public surface](#nodemanager-lifecycle-public-surface-in-21) |
 | `ReadValueId` and `WriteValue` are value types | treats them as references (`null` elements, mutating a list element or `ItemToMonitor.NodeId` in place), or reads `ParsedIndexRange` / `WriteValue.Handle` | [Value-type ReadValueId and WriteValue](#value-type-readvalueid-and-writevalue-in-21) |
@@ -354,13 +356,10 @@ public sealed class MyMainNodeManagerFactory(ApplicationConfiguration configurat
     }
 }
 
-// In the StandardServer subclass
-protected override IMainNodeManagerFactory CreateMainNodeManagerFactory(
-    IServerInternal server,
-    ApplicationConfiguration configuration)
-{
-    return new MyMainNodeManagerFactory(configuration, server);
-}
+// Register the factory on the server before it starts (see
+// "Server components and reverse connect" below)
+server.Services.AddComponent<IMainNodeManagerFactory>(
+    (serverInternal, configuration) => new MyMainNodeManagerFactory(configuration, serverInternal));
 ```
 
 Pass a non-null `PushConfigurationDependencies` to host the Part 12
@@ -496,6 +495,113 @@ protected override ValueTask OnMonitoredItemAttachedAsync(
         // connect dataItem to the source
     }
     return default;
+}
+```
+
+### Server components and reverse connect
+
+A `StandardServer` resolves each of its components in one place,
+`StandardServer.Services`, instead of a `protected virtual Create*` method
+plus a separate precedence in a dependency-injection subclass. For each
+component the server uses, in this order:
+
+1. an `IServerComponentFactory<T>`; a factory that returns `null` falls
+   through to the next step;
+2. a registered `T` instance;
+3. the legacy property of the server, where one exists
+   (`SessionManagerFactory`, `SubscriptionStore`, `MonitoredItemQueueFactory`,
+   `HistoryContinuationPointStore`, `EventIdentityAdmissionOptions`);
+4. the built-in default.
+
+Registrations the server makes itself (`server.Services.AddSingleton` /
+`AddComponent`) win over the host container (`server.UseServices(provider)`,
+which the hosting layer calls for every server type). Steps 1 and 2 are
+tried on the server's own registrations first, then on the host's: a
+session manager the server registers wins over a component factory in the
+container. A plain `new StandardServer()` uses the same path with an empty
+container.
+
+The server owns what a component factory creates (for example a
+subscription store or a resource manager) and disposes it on shutdown and
+after a failed start, once the session and subscription managers have
+drained. It never disposes a registered instance, including a session,
+subscription or role manager; the caller keeps those. This is a change: before,
+the server disposed every session, subscription and role manager on shutdown.
+A registered session or subscription manager is still shut down with the server.
+A registered subscription manager whose `StartupAsync` throws is neither shut
+down nor disposed, so it must stop any work it started before it throws.
+
+Reverse connect is a component, `StandardServer.ReverseConnect`
+(`IReverseConnectService`), and no longer a server subclass. It is created
+only when `ServerConfiguration.ReverseConnect` is set or the application
+calls it, so a server without reverse connect pays nothing for it.
+
+| Before (2.0) | After (2.1) |
+| --- | --- |
+| `override CreateSessionManager(server, configuration)` | `Services.AddComponent<ISessionManager>((server, configuration) => ...)`, or `AddSessionManager(...)` on the server builder. |
+| `override CreateSubscriptionManager(...)` | `Services.AddComponent<ISubscriptionManager>(...)`, or `AddSubscriptionManager(...)`. |
+| `override CreateMonitoredItemQueueFactory(...)`, `override OwnsMonitoredItemQueueFactory(...)` | `Services.AddComponent<IMonitoredItemQueueFactory>(...)` (the server owns and disposes what a factory creates) or `Services.AddSingleton<IMonitoredItemQueueFactory>(...)` (the caller keeps ownership). `AddDurableSubscriptions(...)` on the builder. |
+| `override CreateSubscriptionStore(...)` | `Services.AddComponent<ISubscriptionStore>(...)` or `AddSingleton`. |
+| `override CreateRoleManager(...)` | `Services.AddComponent<IRoleManager>(...)` or `AddSingleton`; `AddRoleManager(...)` on the builder. |
+| `override CreateUserManagement(...)` | `Services.AddSingleton<IUserManagement>(...)` or `AddComponent`. |
+| `override CreateAuthorizationPolicy(...)` | `Services.AddComponent<IServerAuthorizationPolicy>(...)` or `AddSingleton`. |
+| `override CreateAuditEventSink(...)` | `Services.AddSingleton<IAuditEventSink>(...)`. Sinks are additive: every registered sink receives the audit events together with the address-space sink. A sink can no longer replace the address-space sink. |
+| `override CreateMainNodeManagerFactory(...)` | `Services.AddComponent<IMainNodeManagerFactory>(...)`. |
+| `override CreateResourceManager(...)` | `Services.AddComponent<ResourceManager>(...)`; `ConfigureResources(...)` registrations still apply to the result. |
+| `override CreateRequestManager`, `CreateEventManager`, `CreateAggregateManagerAsync`, `CreateModellingRulesManagerAsync`, `CreateConformanceUnitsManagerAsync` | Removed; they had no extension point beyond the default. |
+| `DependencyInjectionStandardServer` (and deriving a custom server from it) | Removed. Derive from `StandardServer`; the hosting layer calls `UseServices(provider)` on every server type. A server created outside the host calls `server.UseServices(provider)` before it starts. |
+| `AddServer<TServer>()` with a `TServer` that does not derive from `DependencyInjectionStandardServer` threw when session, subscription, role, metadata, resource or alias registrations were present | Allowed; the custom server honours those registrations. |
+| `ReverseConnectServer` | Removed. Use `StandardServer`; call `server.ReverseConnect.AddReverseConnection(...)`, `RemoveReverseConnection(...)` and `GetReverseConnections()`. |
+| `ReverseConnectServer.DefaultReverseConnectInterval`, `DefaultReverseConnectTimeout`, `DefaultReverseConnectRejectTimeout` | `ReverseConnectService.DefaultReverseConnectInterval`, `DefaultReverseConnectTimeout`, `DefaultReverseConnectRejectTimeout`. |
+| Overriding `ReverseConnectServer.OnReverseConnect`, `OnConnectionStatusChanged` or `OnUpdateConfigurationAsync` for reverse-connect handling | Not supported; the component handles them. `OnConnectionStatusChanged` on `StandardServer` stays overridable. |
+
+Still `protected virtual`: `CreateMasterNodeManagerAsync` (address-space
+startup) and the session-establishment hooks
+(`CreateSessionServerSignature`, `CreateSessionProcessAdditionalParameters`).
+
+Behaviour changes:
+
+- A plain `StandardServer` now starts the reverse connections listed in
+  `ServerConfiguration.ReverseConnect`. Before, only `ReverseConnectServer`
+  did; remove the section from the configuration of a server that must not
+  dial out.
+- `UseServices` throws `InvalidOperationException` when the server already
+  uses a different provider or has started.
+- `AddSessionManager` and `AddSubscriptionManager` registered more than once
+  keep the first registration, as before.
+- The server itself, not the hosting layer, now applies the registered
+  settings when it starts: `IRedundantServerSetProvider`,
+  `IGetEndpointsDirector`, `IRequestParkingPolicy`,
+  `ITransportBindingRegistry`, `IServerRateLimiterProvider`,
+  `ChunkReassemblyBudget`, `IServerSessionBindingProvider`,
+  `ServerResourceIsolationOptions` (an instance or `Configure<...>`),
+  `IResourceIsolationClassifier`, `IServerResourceIsolationProvider` and
+  `ServerComplexTypeOptions`. They take effect for a server created outside
+  the host too, when they are registered on `server.Services` or the provider
+  passed to `UseServices`. A registration wins over the matching property; a
+  property set by a server factory is kept when nothing is registered. Before,
+  the hosted service set `RedundantServerSetProvider`, `GetEndpointsDirector`
+  and `ResourceIsolationClassifier` to `null` when nothing was registered.
+
+```csharp
+// 2.0
+public sealed class MyServer : ReverseConnectServer
+{
+    protected override ISessionManager CreateSessionManager(
+        IServerInternal server, ApplicationConfiguration configuration)
+    {
+        return new MySessionManager(server, configuration);
+    }
+}
+
+// 2.1
+public sealed class MyServer : StandardServer
+{
+    public MyServer(ITelemetryContext telemetry) : base(telemetry)
+    {
+        Services.AddComponent<ISessionManager>(
+            (server, configuration) => new MySessionManager(server, configuration));
+    }
 }
 ```
 
