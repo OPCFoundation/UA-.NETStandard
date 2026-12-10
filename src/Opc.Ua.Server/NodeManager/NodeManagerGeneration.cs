@@ -2263,14 +2263,18 @@ namespace Opc.Ua.Server
             {
                 if (s_servers.TryGetValue(server, out NodeManagerGenerationRegistry? existing))
                 {
-                    if (ReferenceEquals(existing, routing.Generations) || routing.TryAdoptGenerations(existing))
+                    if (!ReferenceEquals(existing, routing.Generations) && !routing.TryAdoptGenerations(existing))
                     {
-                        return;
+                        s_servers.Remove(server);
+                        s_servers.Add(server, routing.Generations);
                     }
-                    s_servers.Remove(server);
                 }
-                s_servers.Add(server, routing.Generations);
+                else
+                {
+                    s_servers.Add(server, routing.Generations);
+                }
             }
+            // An adopted registry is now the routing table's, so the master binds whichever one serves the server.
             routing.Generations.BindMasterServices(master);
         }
 
