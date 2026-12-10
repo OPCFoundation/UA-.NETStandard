@@ -139,6 +139,78 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
             Assert.That(method.OnCallMethod2, Is.Null);
         }
 
+        [Test]
+        public async Task DeclaredOutputsAreSetByIndexAsync()
+        {
+            MethodState method = CreateMethod();
+            method.OutputArguments = new PropertyState<ArrayOf<Argument>>.Implementation<StructureBuilder<Argument>>(method)
+            {
+                Value =
+                [
+                    new Argument { Name = "Result", DataType = DataTypeIds.Int32, ValueRank = ValueRanks.Scalar }
+                ]
+            };
+            method.OnCallMethod = (context, m, inputs, outputs) =>
+            {
+                outputs[0] = Variant.From(11);
+                return ServiceResult.Good;
+            };
+
+            (ServiceResult result, List<Variant> outputs) =
+                await CallAsync(method, new NodeId(2000)).ConfigureAwait(false);
+
+            Assert.That(ServiceResult.IsGood(result), Is.True, result.ToString());
+            Assert.That(outputs, Is.EqualTo(new[] { Variant.From(11) }));
+        }
+
+        [Test]
+        public async Task BadResultIsReturnedWithoutOutputsAsync()
+        {
+            MethodState method = CreateMethod();
+            method.OnCallMethod2 = (context, m, objectId, inputs, outputs) =>
+            {
+                outputs.Add(Variant.From(1));
+                return StatusCodes.BadInvalidState;
+            };
+
+            (ServiceResult result, List<Variant> outputs) =
+                await CallAsync(method, new NodeId(2000)).ConfigureAwait(false);
+
+            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
+            Assert.That(outputs, Is.Empty);
+        }
+
+        [Test]
+        public void EverySlotReturnsTheAssignedHandler()
+        {
+            MethodState method = CreateMethod();
+            GenericMethodCalledEventHandler call = (context, m, inputs, outputs) => ServiceResult.Good;
+            GenericMethodCalledEventHandler2Async call2Async = (context, m, objectId, inputs, outputs, ct) =>
+                new ValueTask<ServiceResult>(ServiceResult.Good);
+            MethodCalledWithResultEventHandlerAsync withResult = (context, m, objectId, inputs, ct) =>
+                new ValueTask<MethodInvocationResult>(new MethodInvocationResult(ServiceResult.Good));
+
+            method.OnCallMethod = call;
+            method.OnCallMethod2Async = call2Async;
+            method.OnCallMethodWithResultAsync = withResult;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(method.OnCallMethod, Is.SameAs(call));
+                Assert.That(method.OnCallMethod2Async, Is.SameAs(call2Async));
+                Assert.That(method.OnCallMethodWithResultAsync, Is.SameAs(withResult));
+            });
+        }
+
+        [Test]
+        public void NullMethodThrows()
+        {
+            MethodState method = null!;
+
+            Assert.Throws<System.ArgumentNullException>(() => _ = method.OnCallMethod);
+            Assert.Throws<System.ArgumentNullException>(() => method.OnCallMethod = null);
+        }
+
         private static MethodState CreateMethod()
         {
             return new MethodState(null)
