@@ -81,7 +81,10 @@ namespace Opc.Ua.Wot.Exporter
                     {
                         if (schemas[i] is JsonObject schema)
                         {
-                            ApplySchema(schema, pointer + "/" + member + "/" +
+                            ApplySchema(schema, pointer +
+                                "/" +
+                                member +
+                                "/" +
                                 i.ToString(CultureInfo.InvariantCulture), false, href, diagnostics);
                         }
                     }
@@ -110,7 +113,8 @@ namespace Opc.Ua.Wot.Exporter
             VisitSchemas(schema, pointer, href, diagnostics);
             JsonObject canonical = ValueSchema(identity, rank, pointer, href, diagnostics, []);
             ApplyDimensions(canonical, schema["uav:arrayDimensions"] as JsonArray);
-            (decimal Minimum, decimal Maximum)? storageBounds = integerProperty ? PropertyIntegerBounds(identity) : null;
+            (decimal Minimum, decimal Maximum)? storageBounds =
+                integerProperty ? PropertyIntegerBounds(identity) : null;
             if (storageBounds is { } nativeBounds)
             {
                 AddStorageBounds(canonical, nativeBounds, pointer);
@@ -124,9 +128,12 @@ namespace Opc.Ua.Wot.Exporter
 
         /// <summary>
         /// Expands native values recursively with bounded depth and node count.
+        /// Direct occurrences use the canonical type schema; Structure fields supply a subtype policy.
         /// </summary>
+        /// <exception cref="FormatException">The native model is invalid or schema expansion is excessive.</exception>
         private JsonObject ValueSchema(
-            string identity, int rank, string pointer, string href, List<string> diagnostics, HashSet<string> path)
+            string identity, int rank, string pointer, string href, List<string> diagnostics, HashSet<string> path,
+            bool? allowSubtypes = null)
         {
             if (++m_schemaNodes > 100_000)
             {
@@ -136,8 +143,9 @@ namespace Opc.Ua.Wot.Exporter
             if (rank is -3 or -2)
             {
                 schema["oneOf"] = new JsonArray(
-                    ValueSchema(identity, -1, pointer + "/oneOf/0", href, diagnostics, path),
-                    ValueSchema(identity, rank == -3 ? 1 : 0, pointer + "/oneOf/1", href, diagnostics, path));
+                    ValueSchema(identity, -1, pointer + "/oneOf/0", href, diagnostics, path, allowSubtypes),
+                    ValueSchema(identity, rank == -3 ? 1 : 0, pointer + "/oneOf/1", href, diagnostics,
+                        path, allowSubtypes));
                 return schema;
             }
             if (rank >= 0)
@@ -150,7 +158,7 @@ namespace Opc.Ua.Wot.Exporter
                     return schema;
                 }
                 schema["items"] = ValueSchema(
-                    identity, rank == 1 ? -1 : rank - 1, pointer + "/items", href, diagnostics, path);
+                    identity, rank == 1 ? -1 : rank - 1, pointer + "/items", href, diagnostics, path, allowSubtypes);
                 return schema;
             }
             if (path.Count >= 64 || !path.Add(identity))
@@ -164,10 +172,12 @@ namespace Opc.Ua.Wot.Exporter
                 string terminal = Terminal(identity, []);
                 if (terminal == "i=12755")
                 {
-                    Incomplete(
-                        "The structured OptionSet Value/ValidBits representation is outside the binding; " +
-                        "its native DataType is preserved, not mapped to an integer bitmask.",
-                        pointer, href, diagnostics);
+                    JsonObject? options = StructuredOptionSetSchema(
+                        identity, pointer, href, diagnostics, allowSubtypes);
+                    if (options is not null)
+                    {
+                        MergeSchema(schema, options);
+                    }
                     return schema;
                 }
                 JsonObject? definition = ValueDefinition(identity, []);
@@ -239,7 +249,8 @@ namespace Opc.Ua.Wot.Exporter
                         {
                             fieldType = CanonicalIdentity(fieldType);
                             child = ValueSchema(fieldType, field["uav:valueRank"]?.GetValue<int>() ?? -1,
-                                location, href, diagnostics, path);
+                                location, href, diagnostics, path,
+                                field["uav:allowSubtypes"]?.GetValue<bool>() == true);
                             child["uav:mapToType"] = fieldType;
                         }
                         foreach (string member in s_fieldMetadata)
@@ -250,7 +261,8 @@ namespace Opc.Ua.Wot.Exporter
                             }
                         }
                         ApplyDimensions(child, field["uav:arrayDimensions"] as JsonArray);
-                        if (field["uav:allowSubtypes"]?.GetValue<bool>() == true)
+                        if (field["uav:allowSubtypes"]?.GetValue<bool>() == true &&
+                            (fieldType is null || Terminal(fieldType, []) != "i=12755"))
                         {
                             Incomplete("Subtyped Structure field values require dynamic type information.",
                                 location, href, diagnostics);
@@ -384,6 +396,7 @@ namespace Opc.Ua.Wot.Exporter
         /// <summary>
         /// Completes inherited Structure prefixes when their definitions came from separate files.
         /// </summary>
+        /// <exception cref="FormatException">Structure inheritance is cyclic, excessive or conflicting.</exception>
         private List<JsonObject> EffectiveFields(
             string identity, JsonArray declared, HashSet<string> path,
             string pointer, string href, List<string> diagnostics)
@@ -411,8 +424,9 @@ namespace Opc.Ua.Wot.Exporter
                 }
             }
             List<JsonObject> fields = [.. declared.OfType<JsonObject>()];
-            if (fields.Count >= inherited.Count && inherited.Select(field => String(field, "uav:fieldName"))
-                .SequenceEqual(fields.Take(inherited.Count).Select(field => String(field, "uav:fieldName"))))
+            if (fields.Count >= inherited.Count &&
+                inherited.Select(field => String(field, "uav:fieldName"))
+                    .SequenceEqual(fields.Take(inherited.Count).Select(field => String(field, "uav:fieldName"))))
             {
                 return fields;
             }
@@ -458,7 +472,8 @@ namespace Opc.Ua.Wot.Exporter
                 }
                 if (member == "maxItems" &&
                     IntegerLimits(target, member) is { } authoredLimit &&
-                    IntegerLimits(canonical, member) is { } nativeLimit && authoredLimit.Floor <= nativeLimit.Floor)
+                    IntegerLimits(canonical, member) is { } nativeLimit &&
+                    authoredLimit.Floor <= nativeLimit.Floor)
                 {
                     continue;
                 }
@@ -470,7 +485,8 @@ namespace Opc.Ua.Wot.Exporter
                 {
                     MergeSchema(existing, child);
                 }
-                else if (member == "required" && value is JsonArray mandatory &&
+                else if (member == "required" &&
+                    value is JsonArray mandatory &&
                     target[member] is JsonArray authored)
                 {
                     var names = authored.Select(name => name!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
@@ -611,6 +627,7 @@ namespace Opc.Ua.Wot.Exporter
         /// <summary>
         /// Intersects integer leaf constraints with storage bounds and rejects empty domains.
         /// </summary>
+        /// <exception cref="FormatException">The integer constraints have an empty intersection.</exception>
         private static void AddStorageBounds(
             JsonObject schema, (decimal Minimum, decimal Maximum) bounds, string pointer)
         {
@@ -663,6 +680,7 @@ namespace Opc.Ua.Wot.Exporter
         /// <summary>
         /// Computes exact integer limits from decimal JSON notation, clipped outside every storage domain.
         /// </summary>
+        /// <exception cref="FormatException">A supplied integer constraint is not numeric.</exception>
         private static (decimal Floor, decimal Ceiling)? IntegerLimits(JsonObject node, string member)
         {
             if (node[member] is not { } value)

@@ -38,7 +38,8 @@ namespace Opc.Ua.Wot.Exporter
             foreach (string identity in Enumerable.Range(1, 29).Select(value => "i=" +
                 value.ToString(CultureInfo.InvariantCulture)).Concat(s_standardTypeIds))
             {
-                if (!m_nodes.ContainsKey(identity) && DeriveName(identity, []) is { } standardName &&
+                if (!m_nodes.ContainsKey(identity) &&
+                    DeriveName(identity, []) is { } standardName &&
                     !m_nameOwners.TryAdd(standardName, identity))
                 {
                     m_collisions.Add(standardName);
@@ -66,7 +67,24 @@ namespace Opc.Ua.Wot.Exporter
             foreach (NativeNode node in m_nodes.Values)
             {
                 var browseName = QualifiedName.Parse(node.Node.BrowseName ?? string.Empty);
-                if (node.Node is UAVariable && browseName.NamespaceIndex == 0 && browseName.Name == "EURange" &&
+                if (node.Node is UAVariable &&
+                    browseName.NamespaceIndex == 0 &&
+                    browseName.Name == "OptionSetLength" &&
+                    m_parents.TryGetValue(node.Identity, out HashSet<string>? lengthOwners))
+                {
+                    foreach (string lengthOwner in lengthOwners)
+                    {
+                        if (!m_optionSetLengths.TryGetValue(lengthOwner, out List<NativeNode>? lengths))
+                        {
+                            lengths = [];
+                            m_optionSetLengths.Add(lengthOwner, lengths);
+                        }
+                        lengths.Add(node);
+                    }
+                }
+                if (node.Node is UAVariable &&
+                    browseName.NamespaceIndex == 0 &&
+                    browseName.Name == "EURange" &&
                     m_parents.TryGetValue(node.Identity, out HashSet<string>? owners))
                 {
                     foreach (string variableIdentity in owners)
@@ -121,6 +139,7 @@ namespace Opc.Ua.Wot.Exporter
         /// <summary>
         /// Applies revision 1.1 export rules without walking native payloads or literal values.
         /// </summary>
+        /// <exception cref="FormatException">Metadata is invalid or the document exceeds its limit.</exception>
         public ReadOnlyMemory<byte> Apply(
             ReadOnlyMemory<byte> json, string href, List<string> diagnostics)
         {
@@ -156,7 +175,8 @@ namespace Opc.Ua.Wot.Exporter
                 }
             }
             if (root["uav:isStandalone"] is { } declaredStandalone &&
-                (rootNode?.Node is not UAObjectType || HasType(root, "uav:eventType") ||
+                (rootNode?.Node is not UAObjectType ||
+                    HasType(root, "uav:eventType") ||
                     declaredStandalone.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False)))
             {
                 throw new FormatException("uav:isStandalone requires a Boolean on a non-event ObjectType TM root.");
@@ -210,6 +230,7 @@ namespace Opc.Ua.Wot.Exporter
                 }
             }
             VisitRootSchemas(root, href, diagnostics);
+            ApplyOptionSetDefinitionLengths(root);
             ApplyUnits(root, href, diagnostics);
             if (m_identifierSafeKeys)
             {
@@ -226,10 +247,12 @@ namespace Opc.Ua.Wot.Exporter
         /// <summary>
         /// Uses one canonical NamespaceUri-based spelling for metadata, identity ordering and lookup.
         /// </summary>
+        /// <exception cref="FormatException">The identity is not a portable, local-server NodeId.</exception>
         public static string CanonicalIdentity(string identity)
         {
             if (!ExpandedNodeId.TryParse(identity, out ExpandedNodeId parsed) ||
-                parsed.ServerIndex != 0 || parsed.InnerNodeId.NamespaceIndex != 0)
+                parsed.ServerIndex != 0 ||
+                parsed.InnerNodeId.NamespaceIndex != 0)
             {
                 throw new FormatException($"A portable native NodeId is required: '{identity}'.");
             }
@@ -242,6 +265,7 @@ namespace Opc.Ua.Wot.Exporter
         /// <summary>
         /// Resolves aliases and namespace indexes through the owning NodeSet.
         /// </summary>
+        /// <exception cref="FormatException">The native identity has no corresponding namespace URI.</exception>
         private static string Portable(string? value, UANodeSet source)
         {
             string identity = value ?? "i=0";
@@ -272,6 +296,7 @@ namespace Opc.Ua.Wot.Exporter
         /// <summary>
         /// Requires an unambiguous publisher or derived name for a native identity.
         /// </summary>
+        /// <exception cref="FormatException">No unambiguous publisher or derived name is available.</exception>
         private string Name(string identity)
         {
             identity = CanonicalIdentity(identity);
@@ -326,7 +351,8 @@ namespace Opc.Ua.Wot.Exporter
                     return standard is null ? null : "org.opcfoundation.UA." + standard;
                 }
                 string? local = QualifiedName.Parse(node.Node.BrowseName ?? string.Empty).Name;
-                if (string.IsNullOrEmpty(local) || !ExportMetadata.IsName(local) ||
+                if (string.IsNullOrEmpty(local) ||
+                    !ExportMetadata.IsName(local) ||
                     local.Contains('.', StringComparison.Ordinal))
                 {
                     return null;
@@ -342,8 +368,11 @@ namespace Opc.Ua.Wot.Exporter
                 }
                 string namespaceUri = ExpandedNodeId.Parse(identity).NamespaceUri ?? Types.Namespaces.OpcUa;
                 if (!Uri.TryCreate(namespaceUri, UriKind.Absolute, out Uri? uri) ||
-                    uri.Scheme is not ("http" or "https") || uri.HostNameType != UriHostNameType.Dns ||
-                    uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0 ||
+                    uri.Scheme is not ("http" or "https") ||
+                    uri.HostNameType != UriHostNameType.Dns ||
+                    uri.UserInfo.Length != 0 ||
+                    uri.Query.Length != 0 ||
+                    uri.Fragment.Length != 0 ||
                     namespaceUri.Split('/')[2].Contains(':', StringComparison.Ordinal) ||
                     uri.Host.AsSpan().EndsWith(".", StringComparison.Ordinal) ||
                     uri.Host.Any(character => character > 127))
@@ -351,7 +380,8 @@ namespace Opc.Ua.Wot.Exporter
                     return null;
                 }
                 string name = string.Join('.', uri.Host.ToLowerInvariant().Split('.').Reverse()) +
-                    "." + string.Join('.', uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries)
+                    "." +
+                    string.Join('.', uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries)
                         .Append(local));
                 return ExportMetadata.IsName(name) ? name : null;
             }
@@ -370,13 +400,15 @@ namespace Opc.Ua.Wot.Exporter
             {
                 return true;
             }
-            if (!visited.Add(identity) || visited.Count > 128 ||
+            if (!visited.Add(identity) ||
+                visited.Count > 128 ||
                 !m_nodes.TryGetValue(identity, out NativeNode? node))
             {
                 return false;
             }
             return node.Node.References?.Any(reference =>
-                !reference.IsForward && Portable(reference.ReferenceType, node.Source) == "i=45" &&
+                !reference.IsForward &&
+                Portable(reference.ReferenceType, node.Source) == "i=45" &&
                 IsOwnership(Portable(reference.Value, node.Source), visited)) == true;
         }
 
@@ -422,9 +454,12 @@ namespace Opc.Ua.Wot.Exporter
                 "i=884" => "Range",
                 "i=887" => "EUInformation",
                 "i=296" => "Argument",
+                "i=12755" => "OptionSet",
                 "i=12756" => "Union",
-                _ => NodeId.TryParse(identity, out NodeId id) && id.NamespaceIndex == 0 &&
-                    id.TryGetValue(out uint numeric) && numeric is > 0 and <= 25
+                _ => NodeId.TryParse(identity, out NodeId id) &&
+                    id.NamespaceIndex == 0 &&
+                    id.TryGetValue(out uint numeric) &&
+                    numeric is > 0 and <= 25
                     ? TypeInfo.GetBuiltInType(id).ToString() : null
             };
         }
@@ -487,7 +522,7 @@ namespace Opc.Ua.Wot.Exporter
         /// <summary>Names standard types whose numeric identifiers are outside the built-in type range.</summary>
         private static readonly string[] s_standardTypeIds =
             ["i=50", "i=58", "i=62", "i=63", "i=68", "i=2041", "i=2782", "i=2915",
-                "i=884", "i=887", "i=296", "i=12756"];
+                "i=884", "i=887", "i=296", "i=12755", "i=12756"];
 
         /// <summary>
         /// Writes JSON without reflection-based type metadata using the shared converter's depth budget.
