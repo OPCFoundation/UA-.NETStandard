@@ -59,9 +59,13 @@ namespace Opc.Ua.Wot.Exporter.Tests
         /// <summary>
         /// Retains Structure field subtype policies when visiting converter and previously enriched schemas.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task OptionSetStructureFieldPolicySurvivesRepeatedEnrichmentAsync(bool allowSubtypes)
+        [TestCase(false, -1)]
+        [TestCase(true, -1)]
+        [TestCase(false, 1)]
+        [TestCase(true, 1)]
+        [TestCase(false, 2)]
+        [TestCase(true, 2)]
+        public async Task OptionSetStructureFieldPolicySurvivesRepeatedEnrichmentAsync(bool allowSubtypes, int rank)
         {
             UANodeSet source = OptionSetSource("i=12755", -1, false);
             source.Items!.OfType<UADataType>().Single(node => node.NodeId == "ns=1;i=3002").Definition =
@@ -82,6 +86,7 @@ namespace Opc.Ua.Wot.Exporter.Tests
                 """);
             source.Items = [.. source.Items!, .. structure.Items!.OfType<UADataType>()];
             source.Items.OfType<UAVariable>().Single().DataType = "ns=1;i=3003";
+            source.Items.OfType<UAVariable>().Single().ValueRank = rank;
             WotConversionResult<WotDocumentSet> result = await WotNodeSetConverter
                 .FromNodeSetDocumentsAsync(source, "model").ConfigureAwait(false);
             Assert.That(result.Success, Is.True, string.Join(Environment.NewLine, result.Diagnostics));
@@ -100,16 +105,63 @@ namespace Opc.Ua.Wot.Exporter.Tests
                 """);
             using var unrelated = JsonDocument.Parse(forbiddenIdentity.RootElement.GetRawText().Replace(
                 ";i=3002", ";i=9999", StringComparison.Ordinal));
+            string prefix = new string('[', Math.Max(rank, 0)) + "{\"Bits\":";
+            string suffix = "}" + new string(']', Math.Max(rank, 0));
+            using var derivedValue = JsonDocument.Parse(prefix + derived.RootElement.GetRawText() + suffix);
+            using var forbiddenValue = JsonDocument.Parse(prefix + forbiddenIdentity.RootElement.GetRawText() + suffix);
+            using var unrelatedValue = JsonDocument.Parse(prefix + unrelated.RootElement.GetRawText() + suffix);
             for (int pass = 0; pass < 2; pass++)
             {
                 json = mapping.Apply(json, "model", []);
                 using var enriched = JsonDocument.Parse(json);
-                JsonElement schema = enriched.RootElement.GetProperty("properties").GetProperty("Flags")
-                    .GetProperty("properties").GetProperty("Bits");
-                Assert.That(MatchesSchema(schema, derived.RootElement), Is.EqualTo(allowSubtypes), $"Pass {pass}");
-                Assert.That(MatchesSchema(schema, forbiddenIdentity.RootElement), Is.EqualTo(allowSubtypes),
+                JsonElement schema = enriched.RootElement.GetProperty("properties").GetProperty("Flags");
+                Assert.That(MatchesSchema(schema, derivedValue.RootElement), Is.EqualTo(allowSubtypes), $"Pass {pass}");
+                Assert.That(MatchesSchema(schema, forbiddenValue.RootElement), Is.EqualTo(allowSubtypes),
                     $"Pass {pass}");
-                Assert.That(MatchesSchema(schema, unrelated.RootElement), Is.False, $"Pass {pass}");
+                Assert.That(MatchesSchema(schema, unrelatedValue.RootElement), Is.False, $"Pass {pass}");
+            }
+        }
+
+        /// <summary>
+        /// Keeps scalar and array alternatives disjoint while retaining authored scalar bit constraints.
+        /// </summary>
+        [TestCase(-3)]
+        [TestCase(-2)]
+        public async Task OptionSetScalarOrArraySchemasKeepExclusiveBranchesAsync(int rank)
+        {
+            UANodeSet source = OptionSetSource("i=12755", rank, true);
+            source.Items!.OfType<UAVariable>().Single().DataType = "i=12755";
+            WotConversionResult<WotDocumentSet> result = await WotNodeSetConverter
+                .FromNodeSetDocumentsAsync(source, "model").ConfigureAwait(false);
+            Assert.That(result.Success, Is.True, string.Join(Environment.NewLine, result.Diagnostics));
+            using WotDocumentSet documents = result.Value!;
+            Assert.That(documents.TryGetDocument(documents.RootHref, out WotDocument root), Is.True);
+            JsonObject authored = JsonNode.Parse(root.Utf8Json.Span)!.AsObject();
+            JsonObject scalar = authored["properties"]!["Flags"]!["oneOf"]!.AsArray()
+                .OfType<JsonObject>().Single(branch => branch["type"]?.GetValue<string>() == "object");
+            scalar["properties"]!["Active"] = new JsonObject { ["const"] = false };
+            var mapping = new ExportModelMapping([source], new ExportMetadata(), false);
+            mapping.AddDefinitions(documents);
+            ReadOnlyMemory<byte> json = Encoding.UTF8.GetBytes(authored.ToJsonString());
+            using var emptyArray = JsonDocument.Parse("[]");
+            using var nullValue = JsonDocument.Parse("null");
+            using var acceptedScalar = JsonDocument.Parse(/*lang=json,strict*/ """
+                {"Active":false,"uav:optionSetNativeValue":{
+                  "dataTypeId":"nsu=https://models.example.com/pump;i=3002","value":"AA==","validBits":"AQ=="}}
+                """);
+            using var rejectedScalar = JsonDocument.Parse(acceptedScalar.RootElement.GetRawText().Replace(
+                "\"Active\":false", "\"Active\":true", StringComparison.Ordinal));
+            using var acceptedArray = JsonDocument.Parse("[" + rejectedScalar.RootElement.GetRawText() + "]");
+            for (int pass = 0; pass < 2; pass++)
+            {
+                json = mapping.Apply(json, "model", []);
+                using var enriched = JsonDocument.Parse(json);
+                JsonElement schema = enriched.RootElement.GetProperty("properties").GetProperty("Flags");
+                Assert.That(MatchesSchema(schema, emptyArray.RootElement), Is.True, $"Pass {pass}");
+                Assert.That(MatchesSchema(schema, nullValue.RootElement), Is.True, $"Pass {pass}");
+                Assert.That(MatchesSchema(schema, acceptedScalar.RootElement), Is.True, $"Pass {pass}");
+                Assert.That(MatchesSchema(schema, rejectedScalar.RootElement), Is.False, $"Pass {pass}");
+                Assert.That(MatchesSchema(schema, acceptedArray.RootElement), Is.True, $"Pass {pass}");
             }
         }
 

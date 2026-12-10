@@ -42,9 +42,9 @@ namespace Opc.Ua.Wot.Exporter
         /// <summary>
         /// Follows ordinary schema positions and retains exact diagnostic locations.
         /// </summary>
-        private void VisitSchemas(JsonObject parent, string pointer, string href, List<string> diagnostics)
+        private void VisitSchemas(
+            JsonObject parent, string pointer, string href, List<string> diagnostics, List<JsonObject>? fields = null)
         {
-            List<JsonObject>? fields = null;
             if (String(parent, "uav:mapToType") is { } identity &&
                 ValueDefinition(CanonicalIdentity(identity), []) is { } definition &&
                 definition["uav:fields"] is JsonArray declared)
@@ -56,7 +56,8 @@ namespace Opc.Ua.Wot.Exporter
             {
                 if (parent[member] is JsonObject schema)
                 {
-                    ApplySchema(schema, pointer + "/" + member, false, href, diagnostics);
+                    ApplySchema(schema, pointer + "/" + member, false, href, diagnostics,
+                        member == "items" ? fields : null);
                 }
             }
             foreach (string map in s_schemaMaps.Prepend("properties"))
@@ -79,13 +80,14 @@ namespace Opc.Ua.Wot.Exporter
                     }
                 }
             }
-            VisitSchemaArrays(parent, pointer, href, diagnostics);
+            VisitSchemaArrays(parent, pointer, href, diagnostics, fields);
         }
 
         /// <summary>
         /// Enriches schema alternatives and schemas carried by forms or responses.
         /// </summary>
-        private void VisitSchemaArrays(JsonObject parent, string pointer, string href, List<string> diagnostics)
+        private void VisitSchemaArrays(
+            JsonObject parent, string pointer, string href, List<string> diagnostics, List<JsonObject>? fields = null)
         {
             foreach (string member in s_schemaArrays)
             {
@@ -99,7 +101,8 @@ namespace Opc.Ua.Wot.Exporter
                                 "/" +
                                 member +
                                 "/" +
-                                i.ToString(CultureInfo.InvariantCulture), false, href, diagnostics);
+                                i.ToString(CultureInfo.InvariantCulture), false, href, diagnostics,
+                                member is "oneOf" or "anyOf" or "allOf" ? fields : null);
                         }
                     }
                 }
@@ -110,7 +113,8 @@ namespace Opc.Ua.Wot.Exporter
         /// Adds a native type's ordinary shape and, for concrete integer properties, storage bounds.
         /// </summary>
         private void ApplySchema(
-            JsonObject schema, string pointer, bool integerProperty, string href, List<string> diagnostics)
+            JsonObject schema, string pointer, bool integerProperty, string href, List<string> diagnostics,
+            List<JsonObject>? fields = null)
         {
             if (schema.ContainsKey("uav:engineeringUnits"))
             {
@@ -119,7 +123,7 @@ namespace Opc.Ua.Wot.Exporter
             }
             if (String(schema, "uav:mapToType") is not { } identity)
             {
-                VisitSchemas(schema, pointer, href, diagnostics);
+                VisitSchemas(schema, pointer, href, diagnostics, fields);
                 return;
             }
             identity = CanonicalIdentity(identity);
@@ -178,6 +182,12 @@ namespace Opc.Ua.Wot.Exporter
             properties.Remove("ValidBits");
             schema.Remove("type");
             schema.Remove("additionalProperties");
+            MergeSchema(schema, new JsonObject
+            {
+                ["oneOf"] = new JsonArray(
+                    new JsonObject { ["type"] = "object" },
+                    new JsonObject { ["type"] = "null" })
+            });
             if (schema["required"] is JsonArray required)
             {
                 for (int i = required.Count - 1; i >= 0; i--)
