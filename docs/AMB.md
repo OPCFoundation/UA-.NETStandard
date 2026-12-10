@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # OPC UA Asset Management Basics (OPC 10000-110)
 
 The `Opc.Ua.AMB*` packages implement
@@ -252,7 +257,7 @@ assets registered later as well.
 | `RelatesTo(referenceType, target)` | a sub-asset (hierarchical) or a relation (non-hierarchical) | 14 |
 
 Properties the asset publishes already are used rather than duplicated, and an
-existing write handler of the `AssetId` keeps running.
+existing write callback in the `AssetId`'s `ValueSource` keeps running.
 
 ## Discovery
 

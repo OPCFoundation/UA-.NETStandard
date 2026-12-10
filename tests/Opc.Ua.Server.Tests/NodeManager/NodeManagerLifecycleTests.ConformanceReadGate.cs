@@ -1,10 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * Licensed under the OPC Foundation MIT License 1.00.
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Threading;
@@ -41,6 +36,34 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Gets whether the gated getter is currently waiting for release.
             /// </summary>
             public bool IsReadPending => Volatile.Read(ref m_pending) != 0;
+
+            /// <summary>
+            /// Gets the address-space deletions of the gated manager. Kept on the gate,
+            /// which the test holds, so the count can be read after the manager is collected.
+            /// </summary>
+            public int CleanupDeleteCount => Volatile.Read(ref m_cleanupDeletes);
+
+            /// <summary>
+            /// Gets the disposals of the gated manager. Kept on the gate, which the test
+            /// holds, so the count can be read after the manager is collected.
+            /// </summary>
+            public int CleanupDisposeCount => Volatile.Read(ref m_cleanupDisposals);
+
+            /// <summary>
+            /// Records an address-space deletion of the gated manager.
+            /// </summary>
+            public void RecordDelete()
+            {
+                Interlocked.Increment(ref m_cleanupDeletes);
+            }
+
+            /// <summary>
+            /// Records a disposal of the gated manager.
+            /// </summary>
+            public void RecordDispose()
+            {
+                Interlocked.Increment(ref m_cleanupDisposals);
+            }
 
             /// <summary>
             /// Arms exactly one subsequent getter invocation.
@@ -170,6 +193,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             /// <summary>Whether the gated read is pending.</summary>
             private int m_pending;
+
+            /// <summary>The address-space deletions of the gated manager.</summary>
+            private int m_cleanupDeletes;
+
+            /// <summary>The disposals of the gated manager.</summary>
+            private int m_cleanupDisposals;
         }
     }
 }

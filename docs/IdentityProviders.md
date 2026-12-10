@@ -56,6 +56,7 @@ servers register `IUserTokenAuthenticator` instances directly.
   - [Encrypted token secret size limits](#encrypted-token-secret-size-limits)
 - [How-to: server-side authentication](#how-to-server-side-authentication)
 - [How-to: client-side provider selection](#how-to-client-side-provider-selection)
+  - [Allowing unencrypted UserName tokens](#allowing-unencrypted-username-tokens)
 - [How-to: validate a user token type](#how-to-validate-a-user-token-type)
   - [1. Implement an authenticator for that token type](#1-implement-an-authenticator-for-that-token-type)
   - [2. Register via dependency injection or the server registry](#2-register-via-dependency-injection-or-the-server-registry)

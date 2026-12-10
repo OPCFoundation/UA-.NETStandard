@@ -32,7 +32,7 @@ namespace Quickstarts.ReferenceServer
     /// the EmptyNodeManager which provides access to the data exposed by the Server.
     /// </para>
     /// </remarks>
-    public class ReferenceServer : ReverseConnectServer
+    public class ReferenceServer : StandardServer
     {
         /// <summary>
         /// Create reference server
@@ -59,6 +59,15 @@ namespace Quickstarts.ReferenceServer
             // shared, so later user changes stay private to this instance.
             m_userDatabase = new LinqUserDatabase { Users = s_demoUsers.Value };
             m_userManagement = new UserManagement(m_userDatabase, new Opc.Ua.Range(256, 1));
+
+            // The components of the reference server. They are registered with the server's
+            // own services, so they win over a host container the server may also use.
+            Services
+                .AddSingleton<IUserManagement>(m_userManagement)
+                .AddComponent<IMainNodeManagerFactory>(CreateReferenceMainNodeManagerFactory)
+                .AddComponent<IMonitoredItemQueueFactory>(CreateDurableMonitoredItemQueueFactory)
+                .AddComponent<ISubscriptionStore>(CreateDurableSubscriptionStore)
+                .AddComponent<ResourceManager>(CreateReferenceResourceManager);
         }
 
         /// <summary>
@@ -216,13 +225,6 @@ namespace Quickstarts.ReferenceServer
             return factories.ToArrayOf();
         }
 
-        /// <inheritdoc/>
-        protected override IUserManagement CreateUserManagement(
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-        {
-            return m_userManagement;
-        }
 
         private void ConfigureAliasNameStore(IServerInternal server)
         {
@@ -378,14 +380,14 @@ namespace Quickstarts.ReferenceServer
         internal const string DiagnosticsNamespaceUri = Opc.Ua.Namespaces.OpcUa + "Diagnostics";
 
         /// <summary>
-        /// Overrides the SDK default factory to plug in a
+        /// Replaces the SDK default factory to plug in a
         /// reference-server-specific <see cref="ServerNodeManager"/>
         /// that applies a few CTT-only address-space tweaks (Server-node
         /// RolePermissions, HasAddIn instance, optional EngineeringUnits
         /// on AnalogItemType). Keeping these out of the SDK avoids
         /// polluting the standard nodeset for non-CTT hosts.
         /// </summary>
-        protected override IMainNodeManagerFactory CreateMainNodeManagerFactory(
+        private IMainNodeManagerFactory CreateReferenceMainNodeManagerFactory(
             IServerInternal server,
             ApplicationConfiguration configuration)
         {
@@ -435,7 +437,11 @@ namespace Quickstarts.ReferenceServer
                 mountName: "Temp");
         }
 
-        protected override IMonitoredItemQueueFactory CreateMonitoredItemQueueFactory(
+        /// <summary>
+        /// Creates the durable monitored item queue factory when durable subscriptions
+        /// are enabled; otherwise the server uses its default factory.
+        /// </summary>
+        private static IMonitoredItemQueueFactory? CreateDurableMonitoredItemQueueFactory(
             IServerInternal server,
             ApplicationConfiguration configuration)
         {
@@ -443,16 +449,13 @@ namespace Quickstarts.ReferenceServer
             {
                 return new DurableMonitoredItemQueueFactory(server.Telemetry, server.MessageContext);
             }
-            return new MonitoredItemQueueFactory(server.Telemetry);
+            return null;
         }
 
         /// <summary>
-        /// Creates the subscriptionStore for the server.
+        /// Creates the subscription store when durable subscriptions are enabled.
         /// </summary>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The configuration.</param>
-        /// <returns>Returns a subscriptionStore for a server, the return type is <seealso cref="ISubscriptionStore"/>.</returns>
-        protected override ISubscriptionStore? CreateSubscriptionStore(
+        private static ISubscriptionStore? CreateDurableSubscriptionStore(
             IServerInternal server,
             ApplicationConfiguration configuration)
         {
@@ -485,7 +488,7 @@ namespace Quickstarts.ReferenceServer
         /// <summary>
         /// Creates the resource manager for the server.
         /// </summary>
-        protected override ResourceManager CreateResourceManager(
+        private static ResourceManager CreateReferenceResourceManager(
             IServerInternal server,
             ApplicationConfiguration configuration)
         {

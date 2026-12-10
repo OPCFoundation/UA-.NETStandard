@@ -227,7 +227,7 @@ namespace Quickstarts.ReferenceServer
                         {
                             Console.WriteLine($"Adding reverse connection to {reverseConnectUrlString}.");
                             var reverseConnectUrl = new Uri(reverseConnectUrlString);
-                            server.Server!.AddReverseConnection(reverseConnectUrl);
+                            server.Server!.ReverseConnect.AddReverseConnection(reverseConnectUrl);
                         }
                         catch (UriFormatException ex)
                         {

@@ -66,6 +66,12 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Starts up the manager makes it ready to create subscriptions.
         /// </summary>
+        /// <remarks>
+        /// When it throws, the manager must leave no work running: the server does not
+        /// shut down a registered subscription manager whose startup failed, because
+        /// <see cref="ShutdownAsync"/> would store an incomplete restore. The server
+        /// disposes a manager it created.
+        /// </remarks>
         ValueTask StartupAsync(CancellationToken cancellationToken = default);
 
         /// <summary>

@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Production readiness checklist
 
 The samples and [Getting started](GettingStarted.md) use shortcuts that are
@@ -59,8 +62,9 @@ review of your deployment.
   anonymous sessions cannot write, call methods or change nodes that carry no
   role permissions. See [Anonymous access](DependencyInjection.md#anonymous-access).
 - [ ] Register an authenticator for each user-token policy that the server
-  advertises, for example with `AddDefaultIdentityAuthenticators`. A policy
-  without an authenticator does not authenticate users. See
+  advertises, for example with `AddDefaultIdentityAuthenticators`. The server
+  rejects a user identity token that no authenticator handles; only anonymous
+  tokens are accepted without one. See
   [Identity providers](IdentityProviders.md).
 - [ ] Map identities to roles and restrict node permissions. See
   [Role-based user management](RoleBasedUserManagement.md).

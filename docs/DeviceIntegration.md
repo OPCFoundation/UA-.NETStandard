@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # OPC UA Device Integration (DI)
 
 > **Glossary:** In this document, **DI** refers to **OPC UA Device
@@ -42,7 +47,7 @@ plugs it together.
   - [Status codes](#status-codes)
   - [Default lock service](#default-lock-service)
   - [Binding to a `LockingServicesState`](#binding-to-a-lockingservicesstate)
-  - [End-to-end flow](#end-to-end-flow)
+  - [Authorization and scope](#authorization-and-scope)
   - [Hosting](#hosting)
 - [Software update](#software-update)
   - [Server-side: package store](#server-side-package-store)

@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Replica-consistent NodeIds
 
 OPC UA Part 4, 6.6.2.2 requires a `RedundantServerSet` to expose the same
