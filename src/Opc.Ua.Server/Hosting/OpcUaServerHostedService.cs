@@ -3,7 +3,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -149,11 +148,6 @@ namespace Opc.Ua.Server.Hosting
         /// </summary>
         private async Task RunServerAsync(CancellationToken stoppingToken)
         {
-            // [DEBUG-a4f2] Temporary phase timings collected by the NativeAOT test runner.
-            ActivitySource? diagnostics = Environment.GetEnvironmentVariable("AOT_STARTUP_DIAGNOSTICS") == "true"
-                ? m_telemetry.GetActivitySource(typeof(OpcUaServerHostedService).Assembly)
-                : null;
-            using Activity? configurationActivity = diagnostics?.StartActivity("[DEBUG-a4f2]HostedServer.Configuration");
             ICertificateManager? certificateManager =
                 m_services.GetService<ICertificateManager>();
             if (HasSuppliedConfiguration)
@@ -194,7 +188,6 @@ namespace Opc.Ua.Server.Hosting
                     certificateManager,
                     stoppingToken).ConfigureAwait(false);
             }
-            configurationActivity?.Stop();
 
             IApplicationInstance application = m_application ??
                 throw new InvalidOperationException(
@@ -203,7 +196,6 @@ namespace Opc.Ua.Server.Hosting
                 application.ApplicationConfiguration ??
                 throw new InvalidOperationException(
                     "The application configuration was not assigned.");
-            using Activity? certificateActivity = diagnostics?.StartActivity("[DEBUG-a4f2]HostedServer.Certificates");
             bool haveCert = certificateManager is null or CertificateManager
                 ? await application
                     .CheckApplicationInstanceCertificatesAsync(
@@ -215,7 +207,6 @@ namespace Opc.Ua.Server.Hosting
                     certificateManager,
                     configuration,
                     stoppingToken).ConfigureAwait(false);
-            certificateActivity?.Stop();
             if (!haveCert)
             {
                 throw new InvalidOperationException(
@@ -267,15 +258,12 @@ namespace Opc.Ua.Server.Hosting
             // The endpoints are bound by StartAsync but serve clients only
             // once the startup tasks below have run.
             m_server.AcceptConnectionsOnStart = m_options.ServeClientsDuringStartupTasks;
-            using Activity? startActivity = diagnostics?.StartActivity("[DEBUG-a4f2]HostedServer.Start");
             await application.StartAsync(m_server, stoppingToken).ConfigureAwait(false);
-            startActivity?.Stop();
             await BindKeyCredentialPushAsync(stoppingToken).ConfigureAwait(false);
 
             // Run post-start tasks (e.g. distributed address-space wiring)
             // now that the server is fully initialized and CurrentInstance is
             // available. Features register these without subclassing the server.
-            using Activity? startupTasksActivity = diagnostics?.StartActivity("[DEBUG-a4f2]HostedServer.StartupTasks");
             foreach (IServerStartupTask startupTask in m_services.GetServices<IServerStartupTask>())
             {
                 try
@@ -298,7 +286,6 @@ namespace Opc.Ua.Server.Hosting
                     throw;
                 }
             }
-            startupTasksActivity?.Stop();
 
             await m_server.StartAcceptingConnectionsAsync(stoppingToken).ConfigureAwait(false);
 
