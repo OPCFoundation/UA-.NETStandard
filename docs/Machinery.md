@@ -1,16 +1,22 @@
-# OPC UA for Machinery (OPC 40001)
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
 
-Released [Machine Vision (OPC 40100-1/-2)](Vision.md) composes into this
-manager through `AddVisionToMachinery()` and `ConfigureVisionFor<MachineryNodeManager>()`.
-This reuses the existing DI/Machinery owner; do not register a second asset-owning Vision manager.
-[AutoID readers (OPC 30010)](AutoID.md#coexisting-with-a-server-that-already-owns-di) compose
-the same way through `AddAutoIdModel()` and `ConfigureAutoIdFor<MachineryNodeManager>()`.
-[LADS devices (OPC 30500-1)](LADS.md#coexisting-with-a-server-that-already-owns-machinery)
-join an existing Machinery owner through `AddLadsToMachinery()`.
+# OPC UA for Machinery (OPC 40001)
 
 The `Opc.Ua.Machinery*` packages implement the OPC 40001 specification series —
 the building blocks every machine shares, plus the four specialised parts that
 production equipment adds depending on its use case.
+
+Other companion libraries compose into the same Machinery manager rather than
+registering a second asset owner:
+[Machine Vision (OPC 40100-1/-2)](Vision.md) through `AddVisionToMachinery()`
+and `ConfigureVisionFor<MachineryNodeManager>()`,
+[AutoID readers (OPC 30010)](AutoID.md#coexisting-with-a-server-that-already-owns-di)
+through `AddAutoIdModel()` and `ConfigureAutoIdFor<MachineryNodeManager>()`, and
+[LADS devices (OPC 30500-1)](LADS.md#coexisting-with-a-server-that-already-owns-machinery)
+through `AddLadsToMachinery()`.
 
 ## Contents
 

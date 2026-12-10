@@ -15,6 +15,7 @@ to integrate with web-based tooling.
 - [Transport profile matrix](#transport-profile-matrix)
   - [Committed session bindings](#committed-session-bindings)
   - [Incomplete-message resource limits](#incomplete-message-resource-limits)
+  - [Responses to a peer that stops reading](#responses-to-a-peer-that-stops-reading)
 - [Assembly layout](#assembly-layout)
 - [Server-side configuration](#server-side-configuration)
   - [Security configuration](#security-configuration)
@@ -725,8 +726,8 @@ to dial the wire.
 
 * [`Profiles.md`](Profiles.md) — supported profiles, security policies,
   message encodings.
-* [`MigrationGuide.md`](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/MigrationGuide.md) — note on the breaking
-  removal of `IMessageSocket` and the new `IUaSCByteTransport`
-  contract.
+* [2.0 migration guide on `release/2.0`](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/MigrationGuide.md) —
+  note on the 2.0 removal of `IMessageSocket` and the new
+  `IUaSCByteTransport` contract.
 * OPC UA Part 6 §7.4 (HTTPS) / §7.5 (WebSockets) for the wire-format
   specification.

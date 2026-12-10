@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Provisioning Mode
 
 ## Overview
@@ -148,14 +153,14 @@ When `ProvisioningMode` is true:
 To enable provisioning mode programmatically:
 
 ```csharp
-var server = new ReferenceServer();
+var server = new ReferenceServer(telemetry);
 Quickstarts.Servers.Utils.EnableProvisioningMode(server);
 ```
 
 Or directly:
 
 ```csharp
-var server = new ReferenceServer
+var server = new ReferenceServer(telemetry)
 {
     ProvisioningMode = true
 };

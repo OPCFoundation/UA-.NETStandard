@@ -150,7 +150,7 @@ using Opc.Ua.Client;
 using Opc.Ua.Client.ComplexTypes; // client Create(...) helpers + NodeCacheResolver
 
 // Create and connect session
-var session = await Session.Create(...);
+ISession session = await new DefaultSessionFactory(telemetry).CreateAsync(...);
 
 // Uses the default NativeAOT-friendly builder.
 using var complexTypeSystem = ComplexTypeSystem.Create(
@@ -181,7 +181,8 @@ DataValue dataValue = await session.ReadValueAsync(nodeId);
 if (dataValue.WrappedValue.TryGetValue(out ExtensionObject extensionObject))
 {
     // Access the structured data
-    if (extensionObject.Body is IStructure complexType)
+    if (extensionObject.TryGetValue(out IEncodeable? body) &&
+        body is IStructure complexType)
     {
         // Access properties by name
         Variant temperatureValue = complexType["Temperature"];
@@ -207,7 +208,8 @@ To write complex type values, modify the properties and write back:
 // Read current value
 DataValue dataValue = await session.ReadValueAsync(nodeId);
 dataValue.WrappedValue.TryGetValue(out ExtensionObject extensionObject);
-var complexType = (IStructure)extensionObject.Body;
+extensionObject.TryGetValue(out IEncodeable? body);
+var complexType = (IStructure)body!;
 
 // Modify properties
 complexType["Temperature"] = 25.5;
@@ -270,13 +272,13 @@ public class UDT_SemVer : IEncodeable
     // The "DT_" prefix is a Siemens S7 OPC UA convention for data type nodes;
     // the quoted name is the Siemens-specific identifier format.
     public ExpandedNodeId TypeId =>
-        new ExpandedNodeId(
+        ExpandedNodeId.Parse(
             "nsu=http://www.siemens.com/simatic-s7-opcua;s=DT_\"UDT_SemVer\"");
 
     // BinaryEncodingId must match the Binary Encoding NodeId on the server.
     // The "TE_" prefix is the Siemens S7 OPC UA convention for type encoding nodes.
     public ExpandedNodeId BinaryEncodingId =>
-        new ExpandedNodeId(
+        ExpandedNodeId.Parse(
             "nsu=http://www.siemens.com/simatic-s7-opcua;s=TE_\"UDT_SemVer\"");
 
     public ExpandedNodeId XmlEncodingId => ExpandedNodeId.Null;
@@ -315,7 +317,7 @@ Register the type with the session's factory **before** reading any values that 
 
 ```csharp
 // Create and connect the session
-var session = await Session.Create(...);
+ISession session = await new DefaultSessionFactory(telemetry).CreateAsync(...);
 
 // Register the custom type with the session's encodeable factory
 session.Factory.Builder
@@ -324,10 +326,10 @@ session.Factory.Builder
 
 // Now read – the stack decodes the ExtensionObject automatically
 DataValue result = await session.ReadValueAsync(
-    "ns=3;s=\"H35dispenser\".\"ID\".\"ElectricalVersion\"");
+    NodeId.Parse("ns=3;s=\"H35dispenser\".\"ID\".\"ElectricalVersion\""));
 
 if (result.WrappedValue.TryGetValue(out ExtensionObject extObject) &&
-    extObject.Body is UDT_SemVer semVer)
+    extObject.TryGetValue(out UDT_SemVer? semVer))
 {
     Console.WriteLine($"Major={semVer.Major} Minor={semVer.Minor} Patch={semVer.Patch}");
 }
@@ -412,7 +414,7 @@ Instead of loading all types, you can load specific types or namespaces:
 using var complexTypeSystem = ComplexTypeSystem.Create(session, session.MessageContext.Telemetry);
 
 // Load a specific type by NodeId
-ExpandedNodeId typeNodeId = new ExpandedNodeId("ns=2;i=3001");
+ExpandedNodeId typeNodeId = ExpandedNodeId.Parse("ns=2;i=3001");
 IType? systemType = await complexTypeSystem.LoadTypeAsync(typeNodeId);
 
 if (systemType != null)
@@ -425,7 +427,7 @@ if (systemType != null)
 
 ```csharp
 // Load a type and all its subtypes
-ExpandedNodeId typeNodeId = new ExpandedNodeId("ns=2;i=3001");
+ExpandedNodeId typeNodeId = ExpandedNodeId.Parse("ns=2;i=3001");
 IType? systemType = await complexTypeSystem.LoadTypeAsync(typeNodeId, subTypes: true);
 ```
 
@@ -446,12 +448,17 @@ if (success)
 
 ### Working with Complex Type Properties
 
-The `IStructure` interface provides flexible access to complex type fields:
+The `IStructure` interface provides flexible access to complex type fields.
+The examples below assume the decoded body of an `ExtensionObject`:
+
+```csharp
+extensionObject.TryGetValue(out IEncodeable? body);
+```
 
 #### Access by Name
 
 ```csharp
-if (extensionObject.Body is IStructure complexType)
+if (body is IStructure complexType)
 {
     // Get property value by name
     Variant value = complexType["PropertyName"];
@@ -464,7 +471,7 @@ if (extensionObject.Body is IStructure complexType)
 #### Access by Index
 
 ```csharp
-if (extensionObject.Body is IStructure complexType)
+if (body is IStructure complexType)
 {
     // Get property value by index
     Variant value = complexType[0];
@@ -477,7 +484,7 @@ if (extensionObject.Body is IStructure complexType)
 #### Enumerate Properties
 
 ```csharp
-if (extensionObject.Body is IStructure complexType)
+if (body is IStructure complexType)
 {
     // Enumerate with detailed information
     foreach (IStructureField property in complexType.GetFields())
@@ -533,7 +540,7 @@ foreach (XmlQualifiedName type in definedTypes)
 
 ```csharp
 // Get the DataTypeDefinition for a specific type
-ExpandedNodeId dataTypeId = new ExpandedNodeId("ns=2;i=3001");
+ExpandedNodeId dataTypeId = ExpandedNodeId.Parse("ns=2;i=3001");
 var definitions = complexTypeSystem.GetDataTypeDefinitionsForDataType(dataTypeId);
 
 foreach (var kvp in definitions)
@@ -630,17 +637,17 @@ public async Task ReadMultipleComplexValuesAsync(IList<NodeId> nodeIds)
     await complexTypeSystem.LoadAsync();
 
     // Read all values
-    var nodesToRead = nodeIds.Select(id => new ReadValueId
+    ArrayOf<ReadValueId> nodesToRead = nodeIds.Select(id => new ReadValueId
     {
         NodeId = id,
         AttributeId = Attributes.Value
-    }).ToList();
+    }).ToArray();
 
     var response = await session.ReadAsync(
         null,
         0,
         TimestampsToReturn.Both,
-        new ReadValueIdCollection(nodesToRead),
+        nodesToRead,
         CancellationToken.None
     );
 
@@ -649,7 +656,8 @@ public async Task ReadMultipleComplexValuesAsync(IList<NodeId> nodeIds)
     {
         var dataValue = response.Results[i];
         if (dataValue.WrappedValue.TryGetValue(out ExtensionObject extensionObject) &&
-            extensionObject.Body is IStructure complexType)
+            extensionObject.TryGetValue(out IEncodeable? body) &&
+            body is IStructure complexType)
         {
             Console.WriteLine($"NodeId: {nodeIds[i]}");
             foreach (IStructureField property in complexType.GetFields())
@@ -725,12 +733,12 @@ await complexTypeSystem.LoadNamespaceAsync("http://mycompany.com/MyTypes");
 When reading multiple values with complex types, read them in batches to minimize round-trips:
 
 ```csharp
-// Read multiple values in one call
+// Read multiple values in one call (nodesToRead is an ArrayOf<ReadValueId>)
 var response = await session.ReadAsync(
     null,
     0,
     TimestampsToReturn.Both,
-    new ReadValueIdCollection(nodesToRead),
+    nodesToRead,
     CancellationToken.None
 );
 ```

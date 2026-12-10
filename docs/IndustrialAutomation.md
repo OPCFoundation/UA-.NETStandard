@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Industrial Automation
 
 The Industrial Automation packages compose the three information-model concepts
@@ -17,6 +22,17 @@ Physical light drivers, alarm-to-light policies, analytics quantities, and physi
 calibration remain application responsibilities. Loading declarations does not
 establish conformance to an IA profile. The bindings do not advertise profiles
 from their presence in the address space.
+
+## Contents
+
+- [Host IA on an existing companion](#host-ia-on-an-existing-companion)
+- [Stacklight observations](#stacklight-observations)
+- [Application-owned statistics](#application-owned-statistics)
+  - [Publish companion readings with statistics](#publish-companion-readings-with-statistics)
+- [Calibration-target information](#calibration-target-information)
+- [Typed clients and subscriptions](#typed-clients-and-subscriptions)
+- [Optional capability coverage](#optional-capability-coverage)
+- [Ownership and support evidence](#ownership-and-support-evidence)
 
 ## Host IA on an existing companion
 

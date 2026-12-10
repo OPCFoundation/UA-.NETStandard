@@ -1,12 +1,12 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Cross-Assembly Model Dependencies
 
-## Contents
-
-- [Attribute shape](#attribute-shape)
-- [Payload wire format (`ModelDependencyV1`)](#payload-wire-format-modeldependencyv1)
-  - [Nested instance declarations](#nested-instance-declarations)
-- [Diagnostics](#diagnostics)
-- [Implementation](#implementation)
+This page is for developers who generate models in one assembly and use them
+from another. It describes the metadata the source generator writes so that a
+downstream project can reuse upstream models without adding their NodeSet
+files again.
 
 The OPC UA source generator emits `[assembly: Opc.Ua.ModelDependencyAttribute(...)]`
 metadata on every assembly that has nodesets or design files in `<AdditionalFiles>`.
@@ -62,6 +62,14 @@ attributes on referenced assemblies and uses them to:
    `BaseType` / `TypeDefinition` / `DataType` references in the consumer's
    own models then resolve against the imported types without needing the
    upstream NodeSet2/ModelDesign XML in `AdditionalFiles`.
+
+## Contents
+
+- [Attribute shape](#attribute-shape)
+- [Payload wire format (`ModelDependencyV1`)](#payload-wire-format-modeldependencyv1)
+  - [Nested instance declarations](#nested-instance-declarations)
+- [Diagnostics](#diagnostics)
+- [Implementation](#implementation)
 
 ## Attribute shape
 

@@ -5,9 +5,11 @@ SPDX-License-Identifier: MIT
 
 # Migration Guide
 
-Use this guide to migrate an application from the 2.0 line of the OPC UA
-.NET Standard Stack to 2.1, which is in development on `master`.
-Version-specific instructions live in the [`migrate/`](migrate/) subfolder.
+Use this guide to upgrade an application from the 2.0 line of the OPC UA
+.NET Standard Stack to 2.1, which is in development on `master`. It lists
+each breaking change of 2.1, who it affects and what replaces the old API.
+The detailed, version-specific notes live in the [`migrate/`](migrate/)
+subfolder.
 
 The 2.0 line is maintained on `master20` and released from `release/2.0`.
 Its complete migration guide, with every 2.0.x note and the older 1.x
@@ -18,12 +20,21 @@ migrations, is
 
 - [General principles](#general-principles)
 - [Migrating from 2.0 to 2.1](#migrating-from-20-to-21)
-  - [Migrating code that used the core, diagnostics and configuration node managers](#migrating-code-that-used-the-core-diagnostics-and-configuration-node-managers)
-  - [Session callbacks of a published node manager generation](#session-callbacks-of-a-published-node-manager-generation)
+  - [Before you start](#before-you-start)
+  - [Breaking changes at a glance](#breaking-changes-at-a-glance)
+  - [Removed obsolete API](#removed-obsolete-api)
+  - [Kept for now](#kept-for-now)
+  - [Behaviour changes in 2.1](#behaviour-changes-in-21)
+  - [Node manager service contract](#node-manager-service-contract)
+  - [Variable value sources and method binding](#variable-value-sources-and-method-binding)
+  - [One ServerNodeManager replaces the system node managers](#one-servernodemanager-replaces-the-system-node-managers)
+  - [Custom handle lookup on the master node manager](#custom-handle-lookup-on-the-master-node-manager)
   - [Server monitored items](#server-monitored-items)
   - [Server components and reverse connect](#server-components-and-reverse-connect)
+  - [Session callbacks of a published node manager generation](#session-callbacks-of-a-published-node-manager-generation)
   - [NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21)
   - [Value-type ReadValueId and WriteValue in 2.1](#value-type-readvalueid-and-writevalue-in-21)
+  - [Migration analyzer](#migration-analyzer)
 - [Per-version migration index](#per-version-migration-index)
 - [2.0 topics on release/2.0](#20-topics-on-release20)
 - [Support](#support)
@@ -55,37 +66,53 @@ copilot plugin install opcua-v20-migration@opcua-dotnet
 
 ## Migrating from 2.0 to 2.1
 
-Start from the latest 2.0.x release and fix its `[Obsolete]` warnings first,
-including the node manager deprecations of 2.0.3 (diagnostic `UA0031`, see
-[`migrate/2.0.3/`](migrate/2.0.3/README.md)). 2.1 removes that API; see
-[Removed obsolete API](#removed-obsolete-api).
+### Before you start
 
-Custom node managers need these changes. They are described in
-[Changes in 2.1](migrate/2.0.3/node-managers.md#changes-in-21) and
-[Changed factories](migrate/2.0.3/node-managers.md#changed-factories), and
-they already ship in 2.0.3, so code that builds and runs against 2.0.3 is
-ready for them:
+1. Upgrade to the latest 2.0.x release and fix its `[Obsolete]` warnings,
+   including the node manager deprecations of 2.0.3 (diagnostic `UA0031`, see
+   [`migrate/2.0.3/`](migrate/2.0.3/README.md)). 2.1 removes that API; see
+   [Removed obsolete API](#removed-obsolete-api).
+2. Make sure your custom node managers run on 2.0.3. These node manager
+   changes already ship in 2.0.3, so code that builds and runs against 2.0.3
+   is ready for them. They are described in
+   [Behaviour changes for asynchronous node managers](migrate/2.0.3/node-managers.md#behaviour-changes-for-asynchronous-node-managers) and
+   [Changed factories](migrate/2.0.3/node-managers.md#changed-factories):
+   - **Permission checks fail closed for client requests.** A node manager
+     that returns a handle but no node or permission metadata for a node it
+     serves must return metadata, or clients get `Bad_NodeIdUnknown` for that
+     node.
+   - **Nullable lookups.** `IAsyncNodeManager.GetManagerHandleAsync` and
+     `GetNodeMetadataAsync` return nullable results; overrides change their
+     return types.
+   - **`AddNode` registers like `AddPredefinedNodeAsync`.** It assigns NodeIds
+     and calls the new `OnPredefinedNodeAdded` hook; move work that must
+     follow every registration into that hook.
+   - **Sample factories.** `MemoryBufferNodeManagerFactory` is asynchronous
+     only, and `Quickstarts.Servers.Utils.NodeManagerFactories` was removed;
+     use `Utils.AsyncNodeManagerFactories`.
+3. Use the [table below](#breaking-changes-at-a-glance) to find the 2.1
+   changes that apply to your code, and work through those sections.
 
-- **Permission checks fail closed for client requests.** A node manager that
-  returns a handle but no node or permission metadata for a node it serves
-  must return metadata, or clients get `Bad_NodeIdUnknown` for that node.
-- **Nullable lookups.** `IAsyncNodeManager.GetManagerHandleAsync` and
-  `GetNodeMetadataAsync` return nullable results; overrides change their
-  return types.
-- **`AddNode` registers like `AddPredefinedNodeAsync`.** It assigns NodeIds
-  and calls the new `OnPredefinedNodeAdded` hook; move work that must follow
-  every registration into that hook.
-- **Sample factories.** `MemoryBufferNodeManagerFactory` is asynchronous only,
-  and `Quickstarts.Servers.Utils.NodeManagerFactories` was removed; use
-  `Utils.AsyncNodeManagerFactories`.
+### Breaking changes at a glance
 
-2.1 also makes most NodeManager lifecycle types internal; see
-[NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21).
-`ReadValueId` and `WriteValue` become value types, and node managers take
-the parsed index range from the operation; see
-[Value-type ReadValueId and WriteValue in 2.1](#value-type-readvalueid-and-writevalue-in-21).
-The other breaking changes on `master` so far are the removal of the obsolete
-API and the replacement of the built-in system node managers, below.
+Client-only applications are affected by the removal of the obsolete API, by
+the classic-subscription [behaviour changes](#behaviour-changes-in-21) and by
+the [value-type `ReadValueId` and `WriteValue`](#value-type-readvalueid-and-writevalue-in-21).
+Every other row concerns servers.
+
+| Change | You are affected if your code… | Read |
+| --- | --- | --- |
+| The API that 2.0.x marks `[Obsolete]` is removed | still has obsolete warnings against the latest 2.0.x | [Removed obsolete API](#removed-obsolete-api), [Behaviour changes](#behaviour-changes-in-21) |
+| Node managers receive only their own operations, with typed `NodeHandle` handles | overrides `ReadAsync`, `WriteAsync`, `CallAsync`, the history or monitored-item service methods, implements `IAsyncNodeManager` directly, or uses `Processed` / `ReadValueId.Handle` | [Node manager service contract](#node-manager-service-contract) |
+| A variable has one value source, a method one call binding | sets `OnSimpleReadValue`, `OnReadValue`, `OnWriteValue` (or their `…Async` forms), `OnCallMethod`, `OnCallMethod2[Async]`, or the generated `OnCall` / `OnCallAsync` of a method state | [Variable value sources and method binding](#variable-value-sources-and-method-binding) |
+| One `ServerNodeManager` replaces `CoreNodeManager`, `DiagnosticsNodeManager` and `ConfigurationNodeManager` | subclasses or calls those managers, serves nodes in namespace 1 without registering it, or mocks `IServerInternal` | [One ServerNodeManager](#one-servernodemanager-replaces-the-system-node-managers) |
+| A custom master handle lookup is an explicit opt-in | overrides `MasterNodeManager.GetManagerHandleAsync` | [Custom handle lookup](#custom-handle-lookup-on-the-master-node-manager) |
+| The server `MonitoredItem` is split into data-change and event items | creates, subclasses, implements or mocks server monitored items, or overrides `OnMonitoredItemAttachedAsync` / `OnMonitoredItemDetachedAsync` | [Server monitored items](#server-monitored-items) |
+| Server components resolve through `StandardServer.Services`; reverse connect is a component | overrides a `StandardServer.Create…` factory method, derives from `DependencyInjectionStandardServer` or `ReverseConnectServer`, or relies on the server disposing a session, subscription or role manager you registered | [Server components and reverse connect](#server-components-and-reverse-connect) |
+| Session callbacks are bound per node manager generation | sets up per-session state in `SessionActivatedAsync` of a node manager that is added or reloaded at run time | [Session callbacks](#session-callbacks-of-a-published-node-manager-generation) |
+| Most NodeManager lifecycle types are internal | uses `NodeManagerRegistration`, `INodeManagerCallbackLifecycle`, `NodeManagerDecisionContext` or the cleanup recovery types | [NodeManager lifecycle public surface](#nodemanager-lifecycle-public-surface-in-21) |
+| `ReadValueId` and `WriteValue` are value types | treats them as references (`null` elements, mutating a list element or `ItemToMonitor.NodeId` in place), or reads `ParsedIndexRange` / `WriteValue.Handle` | [Value-type ReadValueId and WriteValue](#value-type-readvalueid-and-writevalue-in-21) |
+| The migration analyzer drops the 1.x rules | still migrates 1.x code | [Migration analyzer](#migration-analyzer) |
 
 ### Removed obsolete API
 
@@ -125,6 +152,18 @@ below.
 | GDS | `CertificateGroup()`, `GlobalDiscoverySampleServer` without telemetry, `BindToTicketStore` (2 arguments), client `RequestAccessTokenAsync`, `OnboardingClient` `ByteString` ticket overloads | Telemetry constructors, the validator overload, `StartRequestTokenAsync` + `FinishRequestTokenAsync`, the `ArrayOf<string>` overloads | [GDS client](migrate/2.0.x/sessions-subscriptions.md#removal-of-obsolete-gds-apis), [onboarding tickets](#correcting-preview-onboarding-ticket-apis) |
 | PubSub | `IUaPubSubDataStore`, `DataStoreBackedPublishedDataSetSource`, `WithDataStore`, `JsonActionNetworkMessage` `Action` / `Parameters` / `RequestId` / `ResponseId` / `IsResponse` | `IPublishedDataSetSource`, `NetworkMessage.Messages` / `CorrelationData` | [PubSub](migrate/2.0.x/pubsub.md) |
 | AutoID, generator | `AddAutoIdToMachinery`, generated `…Endpoint()` constructors, generated companion `StandardFields` | `AddAutoIdModel`, the telemetry constructors, `GetStandardFields(NamespaceTable)` | [source generation](migrate/2.0.x/source-generation.md) |
+
+### Kept for now
+
+These members stay `[Obsolete]` in 2.1 because the runtime or a protocol
+still needs them:
+
+| Member | Why it stays |
+| --- | --- |
+| `ISessionContinuationPoints.SaveHistory` / `RestoreHistory` without a context (and `…Async`) | A custom store created through `SessionManager.CreateSession` has no other way to persist history continuation points yet. |
+| GDS server `RequestAccessTokenAsync` (`IAccessTokenProvider`, `AuthorizationServiceManager`, `InMemoryAccessTokenProvider`) | The GDS serves the Part 12 `RequestAccessToken` method through it. |
+| `CertificateStoreType.RegisterCertificateStoreType` | It fills the store-type registry that `CertificateStoreIdentifier.OpenStore` uses. |
+| `Lock.EnterScope` in the pre-.NET 5 `System.Threading.Lock` polyfill | It warns about thread aborts on .NET Framework; it has no replacement. |
 
 ### Behaviour changes in 2.1
 
@@ -176,88 +215,77 @@ Node manager handles are typed as `NodeHandle` instead of `object`.
 Managers that only override per-node hooks usually need no change. See
 [Node managers in 2.1](migrate/2.1/node-managers.md).
 
-### Custom handle lookup on the master node manager
+The dispatcher now checks permissions before it calls a manager, routes a
+Call by its `ObjectId` (a manager no longer sees calls on objects that another
+manager owns, such as `Server`), and runs the managers of one request
+concurrently. See
+[Behaviour changes](migrate/2.1/node-managers.md#behaviour-changes).
 
-Service dispatch no longer detects a derived `MasterNodeManager` that
-overrides `GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`.
-A custom lookup, for example one that routes nodes to a proxy node manager
-that no namespace registers, is now an explicit opt-in:
+### Variable value sources and method binding
 
-- Implement `INodeManagerHandleLookup` and install it with
-  `MasterNodeManager.SetHandleLookup(lookup)` before the server starts. The
-  lookup does not have to derive from `MasterNodeManager`; a derived master can
-  implement the interface and call `SetHandleLookup(this)` in its constructor.
-- For the nodes the lookup does not handle, call
-  `MasterNodeManager.ResolveManagerHandleAsync(context, nodeId, ct)`. It
-  resolves through the routing table, with the routing image and readiness
-  of the operation context, and never calls the installed lookup.
-- `GetManagerHandleAsync(OperationContext?, …)` is `[Obsolete]`. It now only
-  resolves through the routing table, like `ResolveManagerHandleAsync`, and
-  overriding it no longer changes service dispatch or the context-free
-  `IMasterNodeManager.GetManagerHandleAsync(NodeId, …)`. An override that is
-  not also installed through `SetHandleLookup` is ignored, and the compiler
-  reports `CS0672` on it.
+A variable has exactly one value source, and a method exactly one call
+binding. The overlapping 2.0 callback slots are removed without shims:
+
+- **Values.** `OnSimpleReadValue`, `OnSimpleWriteValue`, `OnReadValue`,
+  `OnWriteValue` and their `…Async` forms are replaced by
+  `BaseVariableState.ValueSource`: `VariableValueSource.Stored` (the
+  default), `VariableValueSource.Callback(read, write)` /
+  `CallbackValueSource`, or `VariableValueSource.External(provider, address)`,
+  which batches all reads of a request for one device or PLC.
+- **Methods.** `OnCallMethod`, `OnCallMethod2`, `OnCallMethod2Async` and
+  `OnCallMethodWithResultAsync` are replaced by `MethodState.OnCall`, a
+  `MethodCallHandler`. Bind synchronous code with `MethodCall.FromSync`.
+- **Generated method states.** The synchronous `OnCall` with `ref` outputs
+  and `OnCallAsync` are replaced by one typed asynchronous `OnCall` that
+  returns its outputs in an `XMethodStateResult`. This affects every server
+  that binds methods of a source-generated model.
+- **Callback context.** Value and method callbacks receive a
+  `NodeCallbackContext` instead of an `ISystemContext`. It carries the
+  cancellation token, the session, the user identity and the server.
+- **Attribute middleware.** Cross-cutting checks no longer need a value slot
+  or an override: add an `AttributeMiddleware` to a node or a node manager
+  with `UseMiddleware`. The AnalogItem InstrumentRange check is now
+  `InstrumentRangeMiddleware`.
+
+Fluent API code (`OnRead`, `OnWrite`, `OnCall`, `OnCallWithResult` on the
+node builders) compiles unchanged.
 
 ```csharp
 // 2.0
-public override ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
-    OperationContext? context, NodeId nodeId, CancellationToken ct = default)
+temperature.OnSimpleReadValue = (ISystemContext context, NodeState node, ref Variant value) =>
 {
-    return IsProxied(nodeId)
-        ? new((m_proxyHandle, m_proxy))
-        : base.GetManagerHandleAsync(context, nodeId, ct);
-}
+    value = Variant.From(m_sensor.Temperature);
+    return ServiceResult.Good;
+};
+reset.OnCallMethod2Async = async (context, method, objectId, inputs, outputs, ct) =>
+{
+    await m_device.ResetAsync(ct);
+    return ServiceResult.Good;
+};
 
 // 2.1
-public sealed class ProxyMaster : MasterNodeManager, INodeManagerHandleLookup
+temperature.ValueSource = VariableValueSource.Callback(
+    (NodeCallbackContext context, BaseVariableState variable, ref Variant value) =>
+    {
+        value = Variant.From(m_sensor.Temperature);
+        return ServiceResult.Good;
+    });
+reset.OnCall = async (context, call) =>
 {
-    public ProxyMaster(IServerInternal server, ApplicationConfiguration configuration)
-        : base(server, configuration)
-    {
-        SetHandleLookup(this);
-    }
-
-    ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> INodeManagerHandleLookup.GetManagerHandleAsync(
-        OperationContext? context, NodeId nodeId, CancellationToken ct)
-    {
-        return IsProxied(nodeId)
-            ? new((m_proxyHandle, m_proxy))
-            : ResolveManagerHandleAsync(context, nodeId, ct);
-    }
-}
+    await m_device.ResetAsync(context.CancellationToken);
+    return ServiceResult.Good;
+};
 ```
 
-The internal structure of `MasterNodeManager` changed as well: service
-dispatch, event-source emission, namespace registration and destroyed
-reference cleanup are separate internal collaborators, and the master
-delegates to them. The public and protected members of `MasterNodeManager`
-are unchanged apart from the lookup above; its protected static validation
-helpers (`ValidateRolePermissions`, `ValidateAccessRestrictions`,
-`ValidateMonitoringAttributes`, `ValidateMonitoringFilter`,
-`ValidateMonitoredItemModifyRequest`, `DetermineHistoryAccessPermission`,
-`GetHistoryPermissionType`) keep their signatures and behavior.
+The full slot-by-slot mapping, the generated `OnCall` shape and the behaviour
+changes (Call routing by `ObjectId`, replaceable built-in condition and
+program bindings, undeclared output arguments) are in
+[Value sources and method binding](migrate/2.1/node-managers.md#value-sources-and-method-binding)
+and [Behaviour changes](migrate/2.1/node-managers.md#behaviour-changes).
 
-### Kept for now
+<a id="migrating-code-that-used-the-core-diagnostics-and-configuration-node-managers"></a>
 
-These members stay `[Obsolete]` in 2.1 because the runtime or a protocol
-still needs them:
-
-| Member | Why it stays |
-| --- | --- |
-| `ISessionContinuationPoints.SaveHistory` / `RestoreHistory` without a context (and `…Async`) | A custom store created through `SessionManager.CreateSession` has no other way to persist history continuation points yet. |
-| GDS server `RequestAccessTokenAsync` (`IAccessTokenProvider`, `AuthorizationServiceManager`, `InMemoryAccessTokenProvider`) | The GDS serves the Part 12 `RequestAccessToken` method through it. |
-| `CertificateStoreType.RegisterCertificateStoreType` | It fills the store-type registry that `CertificateStoreIdentifier.OpenStore` uses. |
-| `Lock.EnterScope` in the pre-.NET 5 `System.Threading.Lock` polyfill | It warns about thread aborts on .NET Framework; it has no replacement. |
-
-### Migration analyzer
-
-The 2.1 `OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer` package no
-longer contains the 1.5.378 → 2.0 rules (`UA0001`–`UA0030`), their code
-fixes, the `<Type>Collection` generator or the 1.5.378 shim. Migrate 1.x code
-with a 2.0.x version of the package first. Rules for 2.0 → 2.1 start at
-`UA0032`; `UA0031` stays retired.
-
-### Migrating code that used the core, diagnostics and configuration node managers
+### One ServerNodeManager replaces the system node managers
 
 The built-in address space is no longer split across three system node
 managers. `CoreNodeManager`, `DiagnosticsNodeManager` and
@@ -346,23 +374,66 @@ Tests that mock `IServerInternal` must set up `ServerNodeManager`,
 aggregate and modelling-rule code now calls the typed accessors, and a loose
 mock returns `null` for them at run time.
 
-Changes on `master` since 2.0.3:
+### Custom handle lookup on the master node manager
 
-### Session callbacks of a published node manager generation
+Service dispatch no longer detects a derived `MasterNodeManager` that
+overrides `GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`.
+A custom lookup, for example one that routes nodes to a proxy node manager
+that no namespace registers, is now an explicit opt-in:
 
-Publishing a node manager (an Add, or the replacement of a Reload) no longer
-calls `SessionActivatedAsync` for every session that is already open. A
-generation binds a session when that session activates or reactivates while
-the generation is live or while the commit that publishes it is in progress.
-When the generation retires, `SessionClosingAsync` is called only for those
-bound sessions. Closing a session still calls
-`SessionClosingAsync` on every live node manager, whether or not it was bound.
+- Implement `INodeManagerHandleLookup` and install it with
+  `MasterNodeManager.SetHandleLookup(lookup)` before the server starts. The
+  lookup does not have to derive from `MasterNodeManager`; a derived master can
+  implement the interface and call `SetHandleLookup(this)` in its constructor.
+- For the nodes the lookup does not handle, call
+  `MasterNodeManager.ResolveManagerHandleAsync(context, nodeId, ct)`. It
+  resolves through the routing table, with the routing image and readiness
+  of the operation context, and never calls the installed lookup.
+- `GetManagerHandleAsync(OperationContext?, …)` is `[Obsolete]`. It now only
+  resolves through the routing table, like `ResolveManagerHandleAsync`, and
+  overriding it no longer changes service dispatch or the context-free
+  `IMasterNodeManager.GetManagerHandleAsync(NodeId, …)`. An override that is
+  not also installed through `SetHandleLookup` is ignored, and the compiler
+  reports `CS0672` on it.
 
-A node manager that set up per-session state in `SessionActivatedAsync` now
-sets it up on the session's first request instead. A node manager that relied on
-retirement to call `SessionClosingAsync` for every open session releases its
-remaining per-session state in `DeleteAddressSpaceAsync`. This keeps publication
-and retirement cost independent of the number of idle sessions.
+```csharp
+// 2.0
+public override ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+    OperationContext? context, NodeId nodeId, CancellationToken ct = default)
+{
+    return IsProxied(nodeId)
+        ? new((m_proxyHandle, m_proxy))
+        : base.GetManagerHandleAsync(context, nodeId, ct);
+}
+
+// 2.1
+public sealed class ProxyMaster : MasterNodeManager, INodeManagerHandleLookup
+{
+    public ProxyMaster(IServerInternal server, ApplicationConfiguration configuration)
+        : base(server, configuration)
+    {
+        SetHandleLookup(this);
+    }
+
+    ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> INodeManagerHandleLookup.GetManagerHandleAsync(
+        OperationContext? context, NodeId nodeId, CancellationToken ct)
+    {
+        return IsProxied(nodeId)
+            ? new((m_proxyHandle, m_proxy))
+            : ResolveManagerHandleAsync(context, nodeId, ct);
+    }
+}
+```
+
+The internal structure of `MasterNodeManager` changed as well: service
+dispatch, event-source emission, namespace registration and destroyed
+reference cleanup are separate internal collaborators, and the master
+delegates to them. The public and protected members of `MasterNodeManager`
+are unchanged apart from the lookup above; its protected static validation
+helpers (`ValidateRolePermissions`, `ValidateAccessRestrictions`,
+`ValidateMonitoringAttributes`, `ValidateMonitoringFilter`,
+`ValidateMonitoredItemModifyRequest`, `DetermineHistoryAccessPermission`,
+`GetHistoryPermissionType`) keep their signatures and behavior.
 
 ### Server monitored items
 
@@ -534,11 +605,23 @@ public sealed class MyServer : StandardServer
 }
 ```
 
-When a change on `master` needs action from 2.0 users, add a section here
-(or a sub-doc under `migrate/2.1/` once there are several) that names the
-old API, the replacement, and the minimal code change.
+### Session callbacks of a published node manager generation
 
-## NodeManager lifecycle public surface in 2.1
+Publishing a node manager (an Add, or the replacement of a Reload) no longer
+calls `SessionActivatedAsync` for every session that is already open. A
+generation binds a session when that session activates or reactivates while
+the generation is live or while the commit that publishes it is in progress.
+When the generation retires, `SessionClosingAsync` is called only for those
+bound sessions. Closing a session still calls
+`SessionClosingAsync` on every live node manager, whether or not it was bound.
+
+A node manager that set up per-session state in `SessionActivatedAsync` now
+sets it up on the session's first request instead. A node manager that relied on
+retirement to call `SessionClosingAsync` for every open session releases its
+remaining per-session state in `DeleteAddressSpaceAsync`. This keeps publication
+and retirement cost independent of the number of idle sessions.
+
+### NodeManager lifecycle public surface in 2.1
 
 2.1 shrinks the public NodeManager lifecycle API (`Opc.Ua.Server`,
 `NodeManager/Lifecycle/`) from 53 public types to 17. The types listed
@@ -548,7 +631,7 @@ through `InternalsVisibleTo`. Application code moves to the replacement in
 the right-hand column. No `[Obsolete]` shim is provided because 2.1 is a
 breaking release.
 
-### Registration handles
+#### Registration handles
 
 `NodeManagerSlot` is now the only public handle for a lifecycle-managed
 NodeManager. Use `slot.TryGetCurrent(out NodeManagerSlotSnapshot current)`
@@ -566,15 +649,15 @@ exact publication-time snapshot of a generation.
 | `NodeManagerRetirementStatus`, `LifecycleResult.RetirementStatus` | `LifecycleResult.Retired.Status` (`RanToCompletion`, `Faulted`, `Canceled` or still running). |
 | `IRegistrationBoundNodeManagerFactory` | No replacement. Capture the predecessor's state when you prepare the reload of its slot. |
 
-### Lifecycle provider and callbacks
+#### Lifecycle provider and callbacks
 
 | Removed from the public API | Use instead |
 | --- | --- |
 | `NodeManagerLifecycle` (the class) | `INodeManagerLifecycle`, from `StandardServer.NodeManagerLifecycle` or dependency injection. The class constructors were already internal. |
-| `INodeManagerCallbackLifecycle` | `INodeManagerLifecycle.CaptureChanges` and `PrepareAsync`. Service, Method, event-source, session and hosted-service callbacks already use these context-free members. They are not a drop-in replacement for `PrepareFromCallbackAsync` inside `AddNodeAsync`, `DeleteNodeAsync` or session-closing callbacks: `PrepareAsync` carries no callback permit, so a commit awaited inline waits for the admission that the callback itself holds. Schedule the lifecycle change to run after the callback returns (see [NodeManagers.md](NodeManagers.md)). Readiness initializers use `NodeManagerReadinessContext.PublishAsync`. |
+| `INodeManagerCallbackLifecycle` | `INodeManagerLifecycle.CaptureChanges` and `PrepareAsync`. Service, Method, event-source, session and hosted-service callbacks already use these context-free members. They are not a drop-in replacement for `PrepareFromCallbackAsync` inside `AddNodeAsync`, `DeleteNodeAsync` or session-closing callbacks: `PrepareAsync` carries no callback permit, so a commit awaited inline waits for the admission that the callback itself holds. Schedule the lifecycle change to run after the callback returns (see [Execution-context scopes](NodeManagers.md#execution-context-scopes)). Readiness initializers use `NodeManagerReadinessContext.PublishAsync`. |
 | `NodeManagerDecisionContext`, `IPreparedChanges.CommitWithDecisionAsync`, `CommitInMemoryAsync`, `DisposeAsync(NodeManagerDecisionContext)`, `OperationContext.PublicationDecision`, the four `MasterNodeManagerNamespaceRegistrationExtensions` overloads that take a `NodeManagerDecisionContext` | `IPreparedChanges.CommitAsync(decideAsync, ...)`. A durable decision delegate persists the decision only; it must not call back into the host or lifecycle that is publishing. |
 
-### Read images
+#### Read images
 
 `INodeManagerReadImage` stays public because the public WoT Connectivity
 extension interfaces (`IWotRegistryReadImageProjection`,
@@ -586,7 +669,7 @@ them through `InternalsVisibleTo`. Read the application state of a custom
 NodeManager from the NodeManager itself. `MasterNodeManager` now implements
 `INodeManagerReadImageSource` explicitly.
 
-### GDS and WoT Connectivity signatures
+#### GDS and WoT Connectivity signatures
 
 | Changed member | Use instead |
 | --- | --- |
@@ -594,12 +677,12 @@ NodeManager from the NodeManager itself. `MasterNodeManager` now implements
 | `WotProjectionViewBuilder.CreateCanonicalNodeManagerFactory(WotCanonicalViewState, NodeManagerRegistration?)` | `CreateCanonicalNodeManagerFactory(WotCanonicalViewState)` for an addition. Replacing an exact View registration is internal to the WoT View projection host. |
 | `IWotPreparedViewPublication.BindPreparedRegistrations` | Implement `IWotPreparedViewSlotBinding.BindPreparedSlots` on a custom prepared View publication. Each `NodeManagerSlotSnapshot` carries the slot, the generation the candidate publishes as, and the prepared NodeManager, which is what the registration supplied. |
 
-### Node override capabilities
+#### Node override capabilities
 
 `INodeManagerNodeOverrides` and `INodeManagerOverrideBrowseCapability` are
 internal. Only the GDS server, a friend assembly, declared overrides.
 
-### Cleanup recovery
+#### Cleanup recovery
 
 NodeManager cleanup recovery is an internal host service. The server still
 retains NodeManager cleanup that failed, but applications no longer plug
@@ -629,7 +712,7 @@ cleanup failure lives only in process memory and survives an in-process
 server stop and start, because the hosted lifecycle keeps the owners that
 failed to dispose. Restart the server process to clear it.
 
-### What stays public
+#### What stays public
 
 | Type | Why it is public |
 | --- | --- |
@@ -646,7 +729,7 @@ failed to dispose. Restart the server process to clear it.
 | `NodeManagerSlot`, `NodeManagerSlotSnapshot` | The stable handle and its live generation (outside `Lifecycle/`). |
 | `PredefinedNodeRegistration`, `IAllEventsSubscriptionAsyncNodeManager`, `AllEventsBinding`, `AsyncCustomNodeManager.AllEventsRootChange` (protected) | Parameters of overridable `AsyncCustomNodeManager` members and of the all-events NodeManager interface. |
 
-## Value-type ReadValueId and WriteValue in 2.1
+### Value-type ReadValueId and WriteValue in 2.1
 
 `ReadValueId` and `WriteValue` are generated as `struct`s, like
 `MonitoredItemNotification` and `EventFieldList` before them, so that
@@ -681,11 +764,29 @@ the parsed range from the operation it is passed:
 `GetReadValueId()` of a monitored item returns only the wire fields; the
 handle is `IMonitoredItem.ManagerHandle`.
 
+### Migration analyzer
+
+The 2.1 `OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer` package no
+longer contains the 1.5.378 → 2.0 rules (`UA0001`–`UA0030`), their code
+fixes, the `<Type>Collection` generator or the 1.5.378 shim. Migrate 1.x code
+with a 2.0.x version of the package first. The package has no 2.0 → 2.1
+rules yet; they will start at `UA0032`, and `UA0031` stays retired. Until
+then, the compiler errors of the removed API are the checklist: the
+[`migrate/2.1/`](migrate/2.1/README.md) index maps them to the section that
+fixes them.
+
+<!--
+Maintainers: when a change on `master` needs action from 2.0 users, add a
+row to "Breaking changes at a glance" and a section in this chapter (or a
+sub-doc under `migrate/2.1/`) that names the old API, the replacement and
+the minimal code change.
+-->
+
 ## Per-version migration index
 
 | From | To | Where to read |
 | --- | --- | --- |
-| `2.0.x` | `2.1` | [§ above](#migrating-from-20-to-21) and [`migrate/2.1/`](migrate/2.1/README.md) — includes [§ NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21): 36 lifecycle types are internal; `NodeManagerSlot` is the only registration handle. The synchronous node manager API is removed, and node managers receive only their own routed operations (`ReadOnlyMemory<ReadOperation>` etc.) with typed `NodeHandle` handles; `Processed` is gone from the request types. |
+| `2.0.x` | `2.1` | [§ Migrating from 2.0 to 2.1](#migrating-from-20-to-21) (start with [Breaking changes at a glance](#breaking-changes-at-a-glance)) and the compiler-error index in [`migrate/2.1/`](migrate/2.1/README.md). |
 | `2.0.2` | `2.0.3` | [`migrate/2.0.3/`](migrate/2.0.3/README.md) — deprecations: `[Obsolete]` warnings (`UA0031`) point at the replacement APIs. The PubSub, WoT connectivity and Boiler sample factories are now asynchronous only, so direct `Create(...)` calls must move to `CreateAsync(...)`. |
 | `1.5.378` | `2.0.x` | [`migrate/2.0.x/`](migrate/2.0.x/README.md) — landing page and symptom-based thematic sub-doc index. The migration analyzer and the `opcua-v20-migration` skill use these documents. |
 | `1.05.377` | `1.05.378` | [2.0 guide on `release/2.0`](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/MigrationGuide.md#migrating-from-105377-to-105378). |

@@ -1,19 +1,24 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Support for Elliptic Curve Cryptography (ECC) Certificates in Server and Client Applications
 
 Server and client applications support encrypted communication with RSA
 and elliptic curve cryptography (ECC) certificates. This guide explains
-how to configure both certificate types.
+how to configure both certificate types in the application configuration
+file, for server, client and GDS developers.
 
 ## Contents
 
-- [Support for Elliptic Curve Cryptography (ECC) Certificates in Server and Client Applications](#support-for-elliptic-curve-cryptography-ecc-certificates-in-server-and-client-applications)
-  - [Previous Client and Server application configuration supports only RSA certificates](#previous-client-and-server-application-configuration-supports-only-rsa-certificates)
-  - [Previous Server application configuration supports only RSA certificates](#previous-server-application-configuration-supports-only-rsa-certificates)
-  - [New Client and Server application configuration support both RSA and ECC certificates](#new-client-and-server-application-configuration-support-both-rsa-and-ecc-certificates)
-  - [New Server application configuration related to ECC certificates](#new-server-application-configuration-related-to-ecc-certificates)
-  - ["Old" Client and Server application configuration format VS "New" Client and Server application configuration format](#old-client-and-server-application-configuration-format-vs-new-client-and-server-application-configuration-format)
-  - [Configure GDS for use with ECC Certificates](#configure-gds-for-use-with-ecc-certificates)
-  - [Known Limitations](#known-limitations)
+- [Previous Client and Server application configuration supports only RSA certificates](#previous-client-and-server-application-configuration-supports-only-rsa-certificates)
+- [Previous Server application configuration supports only RSA certificates](#previous-server-application-configuration-supports-only-rsa-certificates)
+- [New Client and Server application configuration support both RSA and ECC certificates](#new-client-and-server-application-configuration-support-both-rsa-and-ecc-certificates)
+- [New Server application configuration related to ECC certificates](#new-server-application-configuration-related-to-ecc-certificates)
+- ["Old" Client and Server application configuration format VS "New" Client and Server application configuration format](#old-client-and-server-application-configuration-format-vs-new-client-and-server-application-configuration-format)
+- [Configure GDS for use with ECC Certificates](#configure-gds-for-use-with-ecc-certificates)
+- [Known Limitations](#known-limitations)
 
 The [previous configuration](#previous-client-and-server-application-configuration-supports-only-rsa-certificates)
 supports RSA certificates. The
@@ -23,7 +28,7 @@ compatibility and ECC limitations.
 
 ## Previous Client and Server application configuration supports only RSA certificates
 
-Up to now, the configuration supported encrypted communication using only the RSA encryption algorithm. That means that the server and client certificates were RSA certificates and there was just one RSA certificate per application needed to be configured.
+Before ECC support, the configuration supported encrypted communication using only the RSA encryption algorithm. That means that the server and client certificates were RSA certificates and there was just one RSA certificate per application needed to be configured.
 The XML tag which contained the RSA certificate to be configured was `<ApplicationCertificate>`. This tag is still used for the RSA certificate configuration in backward compatibility mode as further described below:
 
 ```xml
@@ -179,7 +184,7 @@ The Server applications can configure the supported SecurityPolicies in the same
         </ServerSecurityPolicy>
         <ServerSecurityPolicy>
             <SecurityMode>SignAndEncrypt_3</SecurityMode>
-            <SecurityPolicyUri>http://opcfoundation.org/UA/SecurityPolicy#ECC_brainpoolP256r1<SecurityPolicyUri>
+            <SecurityPolicyUri>http://opcfoundation.org/UA/SecurityPolicy#ECC_brainpoolP256r1</SecurityPolicyUri>
         </ServerSecurityPolicy>
         <ServerSecurityPolicy>
             <SecurityMode>SignAndEncrypt_3</SecurityMode>
