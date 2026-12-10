@@ -169,30 +169,9 @@ namespace Opc.Ua.SourceGeneration
             context.Template.AddReplacement(Tokens.Namespace, Constants.CoreNamespace);
 
             context.Template.AddReplacement(
-                Tokens.ClientMethodSync,
-                [serviceType],
-                context => LoadTemplate_SyncParameters(
-                    context,
-                    isInterface));
-
-            context.Template.AddReplacement(
                 Tokens.ClientMethodAsync,
                 [serviceType],
                 context => LoadTemplate_AsyncParameters(
-                    context,
-                    isInterface));
-
-            context.Template.AddReplacement(
-                Tokens.ClientMethodBegin,
-                [serviceType],
-                context => LoadTemplate_BeginAsyncParameters(
-                    context,
-                    isInterface));
-
-            context.Template.AddReplacement(
-                Tokens.ClientMethodEnd,
-                [serviceType],
-                context => LoadTemplate_EndAsyncParameters(
                     context,
                     isInterface));
 
@@ -201,49 +180,7 @@ namespace Opc.Ua.SourceGeneration
                 [serviceType],
                 LoadTemplate_RequestParameters);
 
-            context.Template.AddReplacement(
-                Tokens.ResponseParameters,
-                [serviceType],
-                LoadTemplate_ResponseParameters);
-
             return context.Template.Render();
-        }
-
-        /// <summary>
-        /// Writes a synchronous method declaration.
-        /// </summary>
-        private TemplateString? LoadTemplate_SyncParameters(
-            ILoadContext context,
-            bool isInterface)
-        {
-            if (context.Target is not Service serviceType)
-            {
-                return null;
-            }
-
-            List<string> types = [];
-            List<string> names = [];
-
-            CollectParameters(serviceType.Request, false, types, names);
-            CollectParameters(serviceType.Response, true, types, names);
-
-            // write method type if not writing an interface declaration.
-            if (!isInterface)
-            {
-                context.Out.Write("public virtual ");
-            }
-
-            context.Out.WriteLine("{0} {1}(", GetReturnType(serviceType), serviceType.Name);
-
-            WriteParameters(context, types, names);
-
-            // write closing semicolon for interface.
-            if (isInterface)
-            {
-                context.Out.WriteLine(";");
-            }
-
-            return null;
         }
 
         /// <summary>
@@ -261,7 +198,7 @@ namespace Opc.Ua.SourceGeneration
             List<string> types = [];
             List<string> names = [];
 
-            CollectParameters(serviceType.Request, false, types, names);
+            CollectParameters(serviceType.Request, types, names);
 
             types.Add("global::System.Threading.CancellationToken");
             names.Add("ct");
@@ -276,84 +213,6 @@ namespace Opc.Ua.SourceGeneration
                 "global::System.Threading.Tasks.ValueTask<{0}Response> {1}Async(",
                 serviceType.Name,
                 serviceType.Name);
-
-            WriteParameters(context, types, names);
-
-            // write closing semicolon for interface.
-            if (isInterface)
-            {
-                context.Out.WriteLine(";");
-            }
-
-            return null;
-        }
-
-        /// <summary>
-        /// Writes a begin asynchronous method declaration.
-        /// </summary>
-        private TemplateString? LoadTemplate_BeginAsyncParameters(
-            ILoadContext context,
-            bool isInterface)
-        {
-            if (context.Target is not Service serviceType)
-            {
-                return null;
-            }
-
-            List<string> types = [];
-            List<string> names = [];
-
-            CollectParameters(serviceType.Request, false, types, names);
-
-            types.Add("AsyncCallback");
-            names.Add("callback");
-            types.Add("object");
-            names.Add("asyncState");
-
-            if (!isInterface)
-            {
-                context.Out.Write("public virtual ");
-            }
-
-            context.Out.WriteLine("IAsyncResult Begin{0}(", serviceType.Name);
-
-            WriteParameters(context, types, names);
-
-            // write closing semicolon for interface.
-            if (isInterface)
-            {
-                context.Out.WriteLine(";");
-            }
-
-            return null;
-        }
-
-        /// <summary>
-        /// Writes an end asynchronous method declaration.
-        /// </summary>
-        private TemplateString? LoadTemplate_EndAsyncParameters(
-            ILoadContext context,
-            bool isInterface)
-        {
-            if (context.Target is not Service serviceType)
-            {
-                return null;
-            }
-
-            List<string> types = [];
-            List<string> names = [];
-
-            types.Add("IAsyncResult");
-            names.Add("result");
-
-            CollectParameters(serviceType.Response, true, types, names);
-
-            if (!isInterface)
-            {
-                context.Out.Write("public virtual ");
-            }
-
-            context.Out.WriteLine("{0} End{1}(", GetReturnType(serviceType), serviceType.Name);
 
             WriteParameters(context, types, names);
 
@@ -392,59 +251,18 @@ namespace Opc.Ua.SourceGeneration
         }
 
         /// <summary>
-        /// Copies the response paramaters into the request object.
-        /// </summary>
-        private TemplateString? LoadTemplate_ResponseParameters(ILoadContext context)
-        {
-            if (context.Target is not Service serviceType)
-            {
-                return null;
-            }
-
-            if (serviceType.Response?.Fields != null)
-            {
-                bool first = true;
-
-                foreach (Parameter field in serviceType.Response.Fields)
-                {
-                    if (first)
-                    {
-                        first = false;
-                        continue;
-                    }
-                    context.Out.Write(field.Name.ToLowerCamelCase());
-                    context.Out.Write(" = response.");
-                    context.Out.Write(field.Name);
-                    context.Out.WriteLine(";");
-                }
-            }
-
-            return null;
-        }
-
-        /// <summary>
         /// Collects the parameters to write.
         /// </summary>
         private void CollectParameters(
             DataTypeDesign? dataType,
-            bool output,
             List<string> types,
             List<string> names)
         {
             Parameter[]? fields = dataType?.Fields;
             if (fields != null)
             {
-                bool first = true;
-
                 foreach (Parameter field in fields)
                 {
-                    // first parameter is the return parameter.
-                    if (first && output)
-                    {
-                        first = false;
-                        continue;
-                    }
-
                     DataTypeDesign? datatype = field.DataTypeNode;
                     string typeName = datatype!.GetDotNetTypeName(
                         field.ValueRank,
@@ -452,12 +270,6 @@ namespace Opc.Ua.SourceGeneration
                         m_context.ModelDesign.Namespaces,
                         nullable: NullableAnnotation.Nullable,
                         useMatrixTypeInsteadOfVariant: datatype!.SupportsMatrixOf());
-
-                    // prefix out parameters.
-                    if (output)
-                    {
-                        typeName = "out " + typeName;
-                    }
 
                     types.Add(typeName);
                     names.Add(field.Name.ToLowerCamelCase());
@@ -488,29 +300,6 @@ namespace Opc.Ua.SourceGeneration
                     context.Out.Write(")");
                 }
             }
-        }
-
-        /// <summary>
-        /// Gets the return type for the service.
-        /// </summary>
-        private string GetReturnType(Service serviceType)
-        {
-            string returnType = "void";
-
-            if (serviceType.Response?.Fields != null &&
-                serviceType.Response.Fields.Length > 0)
-            {
-                DataTypeDesign? datatype = serviceType.Response.Fields[0].DataTypeNode;
-                if (datatype != null)
-                {
-                    returnType = datatype.GetDotNetTypeName(
-                        m_context.ModelDesign.TargetNamespace.Value,
-                        m_context.ModelDesign.Namespaces,
-                        nullable: NullableAnnotation.Nullable,
-                        false); // Use raw types as return type.
-                }
-            }
-            return returnType;
         }
 
         /// <summary>

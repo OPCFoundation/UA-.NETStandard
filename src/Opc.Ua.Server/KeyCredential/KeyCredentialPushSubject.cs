@@ -102,8 +102,7 @@ namespace Opc.Ua.Server
 
             folder.AddCreateCredential(context, c =>
             {
-                c.OnCall = null;
-                c.OnCallAsync = OnAuditedCreateCredentialAsync;
+                c.OnCall = OnAuditedCreateCredentialAsync;
                 c.OnCallValidationFailedAsync = OnCreateCredentialRejectedAsync;
             });
 
@@ -496,8 +495,6 @@ namespace Opc.Ua.Server
             ISystemContext context,
             MethodState method,
             NodeId objectId,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments,
             CancellationToken ct = default)
         {
             ServiceResult authorization = await AuthorizeAsync(context, ct).ConfigureAwait(false);
@@ -563,19 +560,23 @@ namespace Opc.Ua.Server
             state
                 .AddGetEncryptingKey(context, c =>
                 {
-                    c.OnCall = null;
-                    c.OnCallAsync = OnGetEncryptingKeyAsync;
+                    c.OnCall = (call, m, o, credentialId, requestedSecurityPolicyUri) =>
+                        OnGetEncryptingKeyAsync(
+                            call.SystemContext,
+                            m,
+                            o,
+                            credentialId,
+                            requestedSecurityPolicyUri,
+                            call.CancellationToken);
                 })
                 .AddUpdateCredential(context, c =>
                 {
-                    c.OnCall = null;
-                    c.OnCallAsync = OnAuditedUpdateCredentialAsync;
+                    c.OnCall = OnAuditedUpdateCredentialAsync;
                     c.OnCallValidationFailedAsync = OnUpdateCredentialRejectedAsync;
                 })
                 .AddDeleteCredential(context, c =>
                 {
-                    c.OnCallMethod2 = null;
-                    c.OnCallMethod2Async = OnAuditedDeleteCredentialAsync;
+                    c.OnCall = OnAuditedDeleteCredentialAsync;
                     c.OnCallValidationFailedAsync = OnDeleteCredentialRejectedAsync;
                 });
         }

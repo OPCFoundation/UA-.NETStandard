@@ -17,7 +17,7 @@ namespace Opc.Ua.Server
     /// <remarks>
     /// Implemented by <see cref="AsyncCustomNodeManager"/>. Resolve it from a
     /// node manager (for example
-    /// <c>server.DiagnosticsNodeManager as IPredefinedNodeSubtypeReplacer</c>)
+    /// <c>server.ServerNodeManager as IPredefinedNodeSubtypeReplacer</c>)
     /// to materialize the correct generated subtype of a well-known instance
     /// node whose concrete type depends on runtime configuration.
     /// </remarks>

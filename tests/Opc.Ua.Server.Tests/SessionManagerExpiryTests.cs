@@ -186,23 +186,14 @@ namespace Opc.Ua.Server.Tests
                 : base(telemetry)
             {
                 m_clock = clock;
+                Services
+                    .AddComponent<ISessionManager>(
+                        (server, configuration) => new SessionManager(server, configuration, m_clock))
+                    .AddComponent<ISubscriptionManager>(
+                        (server, configuration) => new FailingCloseSubscriptionManager(this, server, configuration));
             }
 
             public int FailedCloses => Volatile.Read(ref m_failedCloses);
-
-            protected override ISessionManager CreateSessionManager(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                return new SessionManager(server, configuration, m_clock);
-            }
-
-            protected override ISubscriptionManager CreateSubscriptionManager(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                return new FailingCloseSubscriptionManager(this, server, configuration);
-            }
 
             private sealed class FailingCloseSubscriptionManager : SubscriptionManager
             {
@@ -243,13 +234,8 @@ namespace Opc.Ua.Server.Tests
                 : base(telemetry)
             {
                 m_clock = clock;
-            }
-
-            protected override ISessionManager CreateSessionManager(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                return new MonitorlessSessionManager(server, configuration, m_clock);
+                Services.AddComponent<ISessionManager>(
+                    (server, configuration) => new MonitorlessSessionManager(server, configuration, m_clock));
             }
         }
 

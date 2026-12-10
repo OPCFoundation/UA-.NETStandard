@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # OPC UA REST Binding (Part 6 §G.3 "OpenAPI Mapping")
 
 The OPC UA REST binding exposes the OPC UA service set as ASP.NET

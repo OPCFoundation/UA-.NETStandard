@@ -42,7 +42,7 @@ namespace Opc.Ua.Server.Tests
 
             // not disposed on failure: with the defect a deadlocked thread holds the item lock.
 #pragma warning disable CA2000 // Dispose objects before losing scope
-            MonitoredItem item = CreateUnresolvedItem(telemetry, subscriptionLock, publishingIntervalRead);
+            DataChangeMonitoredItem item = CreateUnresolvedItem(telemetry, subscriptionLock, publishingIntervalRead);
 #pragma warning restore CA2000
 
             var request = new MonitoredItemModifyRequest
@@ -241,136 +241,7 @@ namespace Opc.Ua.Server.Tests
                 "the candidates of deleted items are purged once they outnumber the live items");
         }
 
-        /// <summary>
-        /// The classic CustomNodeManager2.Write reported a write audit event per item while
-        /// it held <see cref="CustomNodeManager2.Lock"/>. The event consumers of the Server
-        /// object need that lock for their permission checks while the writer waits for
-        /// room in their bounded channel, so a multi-item Write deadlocked (#10).
-        /// </summary>
-        [Test]
-        public void ClassicWriteReportsAuditEventsOutsideTheNodeManagerLock()
-        {
-            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            using (queues)
-            {
-                server.Setup(s => s.Auditing).Returns(true);
-                const string ns = "http://test.org/UA/ClassicWriteAudit/";
-                using var nodeManager = new TestableCustomNodeManger2(server.Object, ns);
-                ushort index = (ushort)server.Object.NamespaceUris.GetIndex(ns);
-
-                const int count = 8;
-                var nodesToWrite = new WriteValue[count];
-                for (int ii = 0; ii < count; ii++)
-                {
-                    var variable = new BaseDataVariableState(null)
-                    {
-                        NodeId = new NodeId((uint)(ii + 1), index),
-                        BrowseName = new QualifiedName("V" + ii, index),
-                        DataType = DataTypeIds.Int32,
-                        ValueRank = ValueRanks.Scalar,
-                        AccessLevel = AccessLevels.CurrentReadOrWrite,
-                        UserAccessLevel = AccessLevels.CurrentReadOrWrite,
-                        Value = new Variant(0)
-                    };
-                    nodeManager.AddPredefinedNode(nodeManager.SystemContext, variable);
-                    nodesToWrite[ii] = new WriteValue
-                    {
-                        NodeId = variable.NodeId,
-                        AttributeId = Attributes.Value,
-                        Value = new DataValue(new Variant(ii + 1))
-                    };
-                }
-
-                var lockHeldWhileReporting = new List<bool>();
-                server
-                    .Setup(s => s.ReportAuditEvent(It.IsAny<ISystemContext>(), It.IsAny<AuditEventState>()))
-                    .Callback(() => lockHeldWhileReporting.Add(Monitor.IsEntered(nodeManager.Lock)));
-
-                var identity = new UserIdentity(new AnonymousIdentityToken());
-                using var context = new OperationContext(
-                    new RequestHeader(), null, RequestType.Write, RequestLifetime.None, identity);
-                var errors = new ServiceResult[count];
-
-                nodeManager.Write(context, [.. nodesToWrite], errors);
-
-                foreach (ServiceResult error in errors)
-                {
-                    Assert.That(error == null || ServiceResult.IsGood(error), Is.True, error?.ToString());
-                }
-                Assert.That(lockHeldWhileReporting, Has.Count.EqualTo(count));
-                Assert.That(lockHeldWhileReporting, Has.All.False,
-                    "audit events are reported after the node-manager lock is released");
-            }
-        }
-
-        /// <summary>
-        /// Audit #10 (review): deferring the audit report must not defer its action time.
-        /// A slow delivery of the first audit event must not move the ActionTimeStamp of
-        /// the later writes of the same request past that delay.
-        /// </summary>
-        [Test]
-        public void ClassicWriteAuditActionTimeIsTheTimeOfTheWrite()
-        {
-            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            using (queues)
-            {
-                server.Setup(s => s.Auditing).Returns(true);
-                const string ns = "http://test.org/UA/ClassicWriteAuditTime/";
-                using var nodeManager = new TestableCustomNodeManger2(server.Object, ns);
-                ushort index = (ushort)server.Object.NamespaceUris.GetIndex(ns);
-
-                const int count = 3;
-                var nodesToWrite = new WriteValue[count];
-                for (int ii = 0; ii < count; ii++)
-                {
-                    var variable = new BaseDataVariableState(null)
-                    {
-                        NodeId = new NodeId((uint)(ii + 1), index),
-                        BrowseName = new QualifiedName("V" + ii, index),
-                        DataType = DataTypeIds.Int32,
-                        ValueRank = ValueRanks.Scalar,
-                        AccessLevel = AccessLevels.CurrentReadOrWrite,
-                        UserAccessLevel = AccessLevels.CurrentReadOrWrite,
-                        Value = new Variant(0)
-                    };
-                    nodeManager.AddPredefinedNode(nodeManager.SystemContext, variable);
-                    nodesToWrite[ii] = new WriteValue
-                    {
-                        NodeId = variable.NodeId,
-                        AttributeId = Attributes.Value,
-                        Value = new DataValue(new Variant(ii + 1))
-                    };
-                }
-
-                var actionTimes = new List<DateTime>();
-                DateTime firstReportDone = DateTime.MaxValue;
-                server
-                    .Setup(s => s.ReportAuditEvent(It.IsAny<ISystemContext>(), It.IsAny<AuditEventState>()))
-                    .Callback<ISystemContext, AuditEventState>((_, e) =>
-                    {
-                        actionTimes.Add(e.ActionTimeStamp!.Value.ToDateTime());
-                        if (actionTimes.Count == 1)
-                        {
-                            // a slow delivery of the first audit event.
-                            Thread.Sleep(200);
-                            firstReportDone = DateTime.UtcNow;
-                        }
-                    });
-
-                var identity = new UserIdentity(new AnonymousIdentityToken());
-                using var context = new OperationContext(
-                    new RequestHeader(), null, RequestType.Write, RequestLifetime.None, identity);
-                var errors = new ServiceResult[count];
-
-                nodeManager.Write(context, [.. nodesToWrite], errors);
-
-                Assert.That(actionTimes, Has.Count.EqualTo(count));
-                Assert.That(actionTimes, Has.All.LessThan(firstReportDone),
-                    "the action time of every audit is taken at the write, before the reports");
-            }
-        }
-
-        private static MonitoredItem CreateUnresolvedItem(
+        private static DataChangeMonitoredItem CreateUnresolvedItem(
             ITelemetryContext telemetry,
             object subscriptionLock,
             ManualResetEventSlim publishingIntervalRead)
@@ -381,7 +252,7 @@ namespace Opc.Ua.Server.Tests
             server.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));
             server.Setup(s => s.MonitoredItemQueueFactory).Returns(new MonitoredItemQueueFactory(telemetry));
 
-            var item = new MonitoredItem(
+            var item = new DataChangeMonitoredItem(
                 server.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -432,10 +303,13 @@ namespace Opc.Ua.Server.Tests
                 m_server = new Mock<IServerInternal>();
                 m_session = new Mock<ISession>();
                 m_nodeManager = new Mock<IMasterNodeManager>();
-                var diagnostics = new Mock<IDiagnosticsNodeManager>();
+                var diagnostics = new Mock<IServerDiagnostics>();
+                var serverNodeManager = new Mock<IServerNodeManager>();
+                serverNodeManager.Setup(s => s.Diagnostics).Returns(diagnostics.Object);
 
                 m_server.Setup(s => s.Telemetry).Returns(m_telemetry);
-                m_server.Setup(s => s.DiagnosticsNodeManager).Returns(diagnostics.Object);
+                m_server.Setup(s => s.ServerNodeManager).Returns(serverNodeManager.Object);
+                m_server.Setup(s => s.Diagnostics).Returns(diagnostics.Object);
                 m_server.Setup(s => s.NodeManager).Returns(m_nodeManager.Object);
                 m_server.Setup(s => s.MonitoredItemQueueFactory).Returns(m_queueFactory);
                 var namespaceUris = new NamespaceTable();
@@ -453,7 +327,7 @@ namespace Opc.Ua.Server.Tests
                     .Setup(d => d.CreateSubscriptionDiagnosticsAsync(
                         It.IsAny<ServerSystemContext>(),
                         It.IsAny<SubscriptionDiagnosticsDataType>(),
-                        It.IsAny<NodeValueSimpleEventHandler>()))
+                        It.IsAny<DiagnosticsUpdateHandler>()))
                     .ReturnsAsync(new NodeId(1));
                 m_nodeManager
                     .Setup(n => n.DeleteMonitoredItemsAsync(
@@ -517,10 +391,10 @@ namespace Opc.Ua.Server.Tests
                 for (int ii = 0; ii < count; ii++)
                 {
                     uint id = m_nextId++;
-                    var item = new MonitoredItem(
+                    var item = new DataChangeMonitoredItem(
                         m_server.Object,
                         m_owner.Object,
-                        new object(),
+                        new NodeHandle(),
                         Subscription.Id,
                         id,
                         new ReadValueId { NodeId = new NodeId(id, 2), AttributeId = Attributes.Value },

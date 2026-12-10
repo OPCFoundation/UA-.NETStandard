@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Developer Guide
 
 This guide is the starting point for contributing to the OPC UA .NET Standard stack. It covers what to install, how to build and test, the coding standards ("dos and don'ts"), and task-oriented "how to" recipes (starting with how to add logging). It links out to the topic-specific documents in [docs/README.md](README.md) rather than repeating them.
@@ -161,11 +164,11 @@ Conventions and requirements:
 
 Wire compatibility with the released 1.5 stack is covered by
 [`tests/Opc.Ua.Interop.Tests`](../tests/Opc.Ua.Interop.Tests), in both
-directions (2.0 client to 1.5 server and 1.5 client to 2.0 server):
+directions (current client to 1.5 server and 1.5 client to current server):
 
 - sessions over None, the RSA policies and the ECC policies, with anonymous and
   user name logon, and the read, write, browse, call and subscription services;
-- the existing 2.0 `ClientTest` workers that do not depend on the in-process
+- the existing `ClientTest` workers that do not depend on the in-process
   server, run against the 1.5 Quickstarts reference server
   (`ClientTestFramework.ExternalServerUrl`);
 - custom data types (structures, unions, optional fields, enumerations) loaded,
@@ -484,7 +487,7 @@ All rules apply to new code and to existing code you touch. The `.editorconfig` 
 - **`INullable` types** must not be wrapped in `System.Nullable<T>` (`T?`); use `.IsNull` / `.Null` instead. On struct types prefer `TryGet`/`TryGetValue` over casting; never use `Variant.AsBoxedValue` or `IUnion.Value`.
 - Prefer `ArrayOf<T>` over read-only collection types / `IReadOnlyList<T>` / arrays in new public API; prefer `ByteString` over `byte[]`; prefer `Span<byte>`/`ReadOnlySpan<byte>` over `byte[]`.
 - Do not use `[Obsolete]` API (outside test code) and do not add API that is not NativeAOT-compatible.
-- Maintain backward compatibility with 1.5.378; mark replaced API `[Obsolete]` rather than removing it.
+- Maintain compatibility with 2.0 (`master20`): mark replaced API `[Obsolete]` rather than removing it. API already `[Obsolete]` in a released 2.0.x version may be removed on `master`. Describe each change or removal in the [Migration Guide](MigrationGuide.md) (the 2.0 to 2.1 guide); 1.5.378 to 2.0 notes belong in [`migrate/2.0.x/`](migrate/2.0.x/README.md) and on `master20`.
 
 **Concurrency**
 
@@ -617,7 +620,7 @@ The following NuGet packages are released on a monthly cadence (with hot fixes f
 
 For improved source-level debugging, symbol packages for non-`.Debug` package IDs are published on nuget.org in `snupkg` format. `Debug`-compiled packages are retained with a `.Debug` suffix on GitHub Packages but are not published to nuget.org.
 
-In-development builds from `master` (`2.0.0-preview.<N>.g<commit>`) are published **only** to the [GitHub Packages feed](https://nuget.pkg.github.com/OPCFoundation/index.json). nuget.org receives a version only through a manually dispatched `release.yml` run from a `release/<major>.<minor>` branch: an [approved promotion](ReleaseProcess.md#approved-promotion) of a stable release, or a numbered [preview release](ReleaseProcess.md#preview-release) such as `2.0.0-preview.6`. `2.0.0-preview.2` to `.5` came from the earlier, retired `release/2.0.0` line and are the last previews that also put `.Debug` packages on nuget.org; see [`.Debug` packages are no longer published to nuget.org](migrate/2.0.x/packages.md#debug-packages-are-no-longer-published-to-nugetorg). To consume the nuget.org previews, use `2.0.0-preview.*` to float to the latest published `2.0.0-preview.N` release, pass `--prerelease` to `dotnet add package`, or
+In-development builds from `master` (`2.1.0-preview.<N>.g<commit>`) are published **only** to the [GitHub Packages feed](https://nuget.pkg.github.com/OPCFoundation/index.json). nuget.org receives a version only through a manually dispatched `release.yml` run from a `release/<major>.<minor>` branch: an [approved promotion](ReleaseProcess.md#approved-promotion) of a stable release such as `2.0.3`, or a numbered [preview release](ReleaseProcess.md#preview-release) such as `2.0.0-preview.6`. `2.0.0-preview.2` to `.5` came from the earlier, retired `release/2.0.0` line and are the last previews that also put `.Debug` packages on nuget.org; see [`.Debug` packages are no longer published to nuget.org](migrate/2.0.x/packages.md#debug-packages-are-no-longer-published-to-nugetorg). To consume a numbered preview from nuget.org, use a floating version such as `2.1.0-preview.*` (once a numbered 2.1 preview is published), pass `--prerelease` to `dotnet add package`, or
 select *Include prerelease* in Visual Studio. No additional package source or
 credentials are required for nuget.org; the GitHub Packages feed needs a classic PAT with `read:packages`.
 
@@ -651,7 +654,7 @@ The version is declared once in `roslyn.props`.
 
 ### Versioning
 
-From **2.0** onward, package versions are produced by [Nerdbank.GitVersioning](https://github.com/dotnet/Nerdbank.GitVersioning) (nbgv) from the `version.json` file at the repository root. That file holds the base version (currently `2.0.0-preview.{height}` while `master` is developing the next release) and requests [SemVer 2.0](https://semver.org/) package versions (`nugetPackageVersion.semVer: 2`); nbgv derives the version height, prerelease tag, and build metadata from the git history, and `version.props` maps the computed values onto the assembly and package version properties.
+From **2.0** onward, package versions are produced by [Nerdbank.GitVersioning](https://github.com/dotnet/Nerdbank.GitVersioning) (nbgv) from the `version.json` file at the repository root. That file holds the base version (currently `2.1.0-preview.{height}` while `master` is developing 2.1; the 2.0 line is serviced on `master20` and released from `release/2.0`) and requests [SemVer 2.0](https://semver.org/) package versions (`nugetPackageVersion.semVer: 2`); nbgv derives the version height, prerelease tag, and build metadata from the git history, and `version.props` maps the computed values onto the assembly and package version properties.
 
 Stable (public-release) versions are produced **only** from a canonical `release/<major>.<minor>` branch (e.g. `release/2.0`, `release/2.1`) — never from `master`, a tag, or any other branch — and only at the exact commit whose `version.json` carries the plain `<major>.<minor>.<patch>` version with no prerelease label (e.g. `2.0.0`). Patch numbers increase by exactly one per release on their line (`2.0.0` → `2.0.1` → `2.0.2`); a new minor line resets the patch to zero (`2.1.0`). See **[Release process](ReleaseProcess.md)** for the full branch/version model and the step-by-step procedure for cutting a release, shipping a patch or minor version, backporting a fix, and promoting a stable candidate.
 
@@ -662,14 +665,15 @@ for example, a stable `2.0.0` root produces `2.0.0-preview.N` for these
 families (`N` a committed, manually curated number in `preview-version.props`
 that always sorts above every already-published preview — see
 [Release process](ReleaseProcess.md)) and `2.0.0` for the other packages. The
-same policy applies to the Robotics MCP extension, the Vision.OpenUsd renderer,
-and the OpenUSD connector tools. All CranesHoists model/server/client/MCP
-packages and their Debug variants use that preview policy. The Vision,
+same policy applies to the Robotics, CranesHoists, Positioning, WoT
+Connectivity and xRegistry MCP extensions, the Vision.OpenUsd renderer, the
+opt-in GDS FDO adapter (`Opc.Ua.Gds.Fdo`) and the OpenUSD connector tools;
+`_IsPreviewPackage` in `version.targets` is the authoritative list. The Vision,
 MachineVision, MachineTool (including bundled WMTP), and GMS model/client/server
 packages and their MCP packages follow the root version without a
-forced-preview override. The industrial MCP extensions (AMB, Machinery,
-Scales, Pumps, AutoID, Device Integration, ISA-95 and Positioning), plus the WoT and
-xRegistry MCP extensions, also follow the root release channel. Development
+forced-preview override. The other industrial MCP extensions (AMB, Machinery,
+Scales, Pumps, AutoID, Device Integration and ISA-95) also follow the root
+release channel. Development
 versions remain prereleases. The package validation manifest
 (`.azurepipelines/validate-nuget-package-set.ps1`) records the root package
 version, a `preview`/`stable` `channel`, and the distinct family versions so
@@ -696,7 +700,7 @@ One table describes the entire migrated workload: `$Profiles` and `$BuildProfile
 
 | | Pull request (`buildandtest.yml`) | Full scope (`nightly.yml`) |
 | --- | --- | --- |
-| Test profiles | Windows net48, Windows/Linux net11.0; macOS net11.0 only on pushes to `master`, `main`, `master378` and `release/*` (pull requests and other branches cover macOS through the Native AoT legs alone) | Windows net48, Windows/macOS net10.0, the net10.0 Debug legs, and the tiers that lift the category filter (on net10.0) |
+| Test profiles | Windows net48, Windows/Linux net11.0; macOS net11.0 only on pushes to `master`, `main`, `master378`, `master20` and `release/*` (pull requests and other branches cover macOS through the Native AoT legs alone) | Windows net48, Windows/macOS net10.0, the net10.0 Debug legs, and the tiers that lift the category filter (on net10.0) |
 | Solution builds | every `.slnx` on Windows for net48/net10.0/net11.0 × Debug/Release, `UA.slnx` on Linux for net10.0/net11.0 | every `.slnx` on Windows for net48/net10.0/net11.0 in Release and net48/net11.0 in Debug, plus the Linux legs (net10.0 and net11.0) |
 | Native AoT | linux-x64, osx-x64, osx-arm64, each on net10.0 and net11.0 | the above plus win-x64 |
 | Coverage | project floors and the graduated patch gate | project floors only |
@@ -839,7 +843,8 @@ ReportGenerator identifies a partial type's files by basename, so two distinct
 Temporary file-qualified class names keep those files separate across shards.
 The merged Cobertura and HTML reports restore the original class names before
 publication and gate evaluation. Source paths, method data and branch evidence
-are not rewritten.
+are not rewritten. The gate maps absolute Windows and Unix source paths from
+other runners to this checkout before comparing them with the Git diff.
 
 Coverage is collected only on .NET 8.0 and newer hosts. `coverlet.collector` 10.x ships build assets for net8.0+ only, so a .NET Framework test host cannot load the `XPlat Code Coverage` collector at all — VSTest merely warns and writes nothing. The expander therefore never requests coverage on a `net4*` profile, and `CiMatrixScriptTests` asserts that. The long-running and durable tiers also opt out: they re-run projects the filtered legs already covered, so folding their numbers in would double-count them.
 
@@ -955,7 +960,7 @@ GitHub Actions applies its "Approve and run workflows" gate to outside contribut
 
 - [Documentation index](README.md) — all topic guides.
 - [Diagnostics](Diagnostics.md) — telemetry context, logging runtime, metrics, audit events, server diagnostics nodes, and packet capture.
-- [Dependency Injection](DependencyInjection.md), [Certificates](Certificates.md) / [Certificate Manager](CertificateManager.md), [NativeAOT](NativeAoT.md), [Migration Guide](MigrationGuide.md), [What's New in 2.0](WhatsNewIn2.0.md).
+- [Dependency Injection](DependencyInjection.md), [Certificates](Certificates.md) / [Certificate Manager](CertificateManager.md), [NativeAOT](NativeAoT.md), [Migration Guide](MigrationGuide.md), [What's New in 2.0](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/WhatsNewIn2.0.md).
 - [Fuzz testing](../fuzzing/Fuzzing.md).
 
 Fuzz replay has a dedicated GitHub Actions matrix and a local

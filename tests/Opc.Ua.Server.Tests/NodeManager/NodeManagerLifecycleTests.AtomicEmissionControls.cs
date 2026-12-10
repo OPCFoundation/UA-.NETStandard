@@ -350,7 +350,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     [CreateEmissionEventRequest(ObjectIds.Server, 2)], timeout.Token).ConfigureAwait(false);
                 Assert.That(eventCreated.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
                 MonitoredNode2 source = manager.GetEmissionSource(valueId);
-                IDataChangeMonitoredItem2 item = source.DataChangeMonitoredItems[itemId];
+                ISampledDataChangeMonitoredItem item = source.DataChangeMonitoredItems[itemId];
                 await using ILifecycleWriter exactWriter2 = await Capture(
                     m_server.NodeManagerLifecycle, registration).BeginAsync(timeout.Token).ConfigureAwait(false);
                 await using IPreparedChanges prepared = await exactWriter2.PrepareAsync(
@@ -454,7 +454,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             MonitoredNode2 source = manager.GetEmissionSource(valueId);
             BaseVariableState variable = RequireLifecycleValue(manager.Find(valueId) as BaseVariableState);
             int failedReads = 0;
-            variable.OnReadValueAsync = (_, _, _, _, _) =>
+            variable.ValueSource = new CallbackValueSource((_, _, _) =>
             {
                 Interlocked.Increment(ref failedReads);
                 if (cancel)
@@ -463,7 +463,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     throw new OperationCanceledException(failureCancellation.Token);
                 }
                 throw new IOException("The device sample could not be captured.");
-            };
+            });
             try
             {
                 await source.QueueValueAsync(
@@ -477,7 +477,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     server.DefaultSystemContext, variable, NodeStateChangeMasks.Value, timeout.Token)
                     .ConfigureAwait(false);
                 Assert.That(failedReads, Is.EqualTo(2));
-                variable.OnReadValueAsync = null;
+                variable.ValueSource = VariableValueSource.Stored;
                 failureCancellation.Cancel();
                 var occurrence = new BaseEventState(null);
                 occurrence.Initialize(server.DefaultSystemContext, variable, EventSeverity.Medium,
@@ -500,7 +500,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
             finally
             {
-                variable.OnReadValueAsync = null;
+                variable.ValueSource = VariableValueSource.Stored;
                 await DeleteSubscriptionAsync(services, subscriptionId).ConfigureAwait(false);
             }
         }

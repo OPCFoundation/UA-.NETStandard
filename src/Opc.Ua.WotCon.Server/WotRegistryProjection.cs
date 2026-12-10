@@ -247,36 +247,39 @@ namespace Opc.Ua.WotCon.Server
             string versionId = concreteVersion
                 ? version?.VersionId ?? string.Empty
                 : string.Empty;
-            document.Validate?.OnCallMethod2Async =
-                (c, m, o, i, ot, t) => OnValidateAsync(
+            ((MethodState?)document.Validate)?.OnCall =
+                (c, call) => MethodCallListOutputs.CallAsync(call, ot => OnValidateAsync(
                     groupId,
                     resourceId,
                     versionId,
-                    c,
+                    c.SystemContext,
                     ot,
-                    t);
-            document.SetEnabled?.OnCallMethod2Async =
-                (c, m, o, i, ot, t) => OnSetEnabledAsync(groupId, resourceId, c, i, t);
-            document.SetDefaultVersion?.OnCallMethod2Async =
-                (c, m, o, i, ot, t) => OnSetDefaultVersionAsync(groupId, resourceId, c, i, t);
-            document.DependencySnapshot!.OnSimpleReadValueAsync =
-                (context, _, ct) => ReadDependencyObservationAsync(context, groupId, resourceId, versionId, false, ct);
-            document.LastDependencyAttempt!.OnSimpleReadValueAsync =
-                (context, _, ct) => ReadDependencyObservationAsync(context, groupId, resourceId, versionId, true, ct);
+                    c.CancellationToken));
+            ((MethodState?)document.SetEnabled)?.OnCall = (c, call) =>
+                OnSetEnabledAsync(groupId, resourceId, c.SystemContext, call.InputArguments, c.CancellationToken);
+            ((MethodState?)document.SetDefaultVersion)?.OnCall = (c, call) =>
+                OnSetDefaultVersionAsync(groupId, resourceId, c.SystemContext, call.InputArguments, c.CancellationToken);
+            document.DependencySnapshot!.ValueSource = new CallbackValueSource((context, _, _) =>
+                ReadDependencyObservationAsync(
+                    context.SystemContext, groupId, resourceId, versionId, false, context.CancellationToken));
+            document.LastDependencyAttempt!.ValueSource = new CallbackValueSource((context, _, _) =>
+                ReadDependencyObservationAsync(
+                    context.SystemContext, groupId, resourceId, versionId, true, context.CancellationToken));
             BindPublishedResourceProperties(document, resource, versionId);
 
             // The versioned strategy supplies a Version adapter for the logical Resource too.
             if (!concreteVersion || document.Versions is not null)
             {
                 document.AddProjectionMembershipDigest(m_manager.SystemContext);
-                document.ProjectionMembershipDigest!.OnSimpleReadValueAsync =
-                    (context, _, ct) => ReadProjectionMembershipDigestAsync(context, document.NodeId, resource.Xid, ct);
+                document.ProjectionMembershipDigest!.ValueSource = new CallbackValueSource((context, _, _) =>
+                    ReadProjectionMembershipDigestAsync(
+                        context.SystemContext, document.NodeId, resource.Xid, context.CancellationToken));
             }
 
             ApplyWotResourceProperties(document, resource, version, concreteVersion);
         }
 
-        private ValueTask<AttributeSimpleReadResult> ReadProjectionMembershipDigestAsync(
+        private ValueTask<ValueReadResult> ReadProjectionMembershipDigestAsync(
             ISystemContext context, NodeId resourceNodeId, string resourceXid, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -287,12 +290,12 @@ namespace Opc.Ua.WotCon.Server
                     if (manager is IWotCanonicalViewReadImage image &&
                         image.TryGetMembershipDigest(resourceNodeId, out ByteString capturedDigest))
                     {
-                        return new ValueTask<AttributeSimpleReadResult>(
-                            new AttributeSimpleReadResult(ServiceResult.Good, Variant.From(capturedDigest)));
+                        return new ValueTask<ValueReadResult>(
+                            new ValueReadResult(Variant.From(capturedDigest)));
                     }
                 }
-                return new ValueTask<AttributeSimpleReadResult>(
-                    new AttributeSimpleReadResult(StatusCodes.BadWaitingForInitialData, Variant.Null));
+                return new ValueTask<ValueReadResult>(
+                    new ValueReadResult(Variant.Null) { Result = StatusCodes.BadWaitingForInitialData });
             }
             WotRegistrySnapshot snapshot = m_registry.Current;
             ByteString payload = snapshot.CanonicalViewGraphState;
@@ -304,12 +307,12 @@ namespace Opc.Ua.WotCon.Server
                         LazyThreadSafetyMode.ExecutionAndPublication)).Value;
                 if (digests.TryGetValue(resourceXid, out ByteString digest))
                 {
-                    return new ValueTask<AttributeSimpleReadResult>(
-                        new AttributeSimpleReadResult(ServiceResult.Good, Variant.From(digest)));
+                    return new ValueTask<ValueReadResult>(
+                        new ValueReadResult(Variant.From(digest)));
                 }
             }
-            return new ValueTask<AttributeSimpleReadResult>(
-                new AttributeSimpleReadResult(StatusCodes.BadWaitingForInitialData, Variant.Null));
+            return new ValueTask<ValueReadResult>(
+                new ValueReadResult(Variant.Null) { Result = StatusCodes.BadWaitingForInitialData });
         }
 
         private static ImmutableDictionary<string, ByteString> CreateMembershipDigestLookup(ByteString payload)
@@ -325,7 +328,7 @@ namespace Opc.Ua.WotCon.Server
             return digests.ToImmutable();
         }
 
-        private async ValueTask<AttributeSimpleReadResult> ReadDependencyObservationAsync(
+        private async ValueTask<ValueReadResult> ReadDependencyObservationAsync(
             ISystemContext context,
             string groupId,
             string resourceId,
@@ -386,7 +389,7 @@ namespace Opc.Ua.WotCon.Server
                     }
                 }
             }
-            return new AttributeSimpleReadResult(status, value);
+            return new ValueReadResult(value) { Result = status };
         }
 
         /// <summary>

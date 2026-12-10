@@ -22,22 +22,13 @@ namespace Opc.Ua.Server
     /// </summary>
     public partial class MasterNodeManager
     {
-        /// <summary>
-        /// Adds the references to the target.
-        /// </summary>
-        [Obsolete("Use AddReferencesAsync instead.")]
-        public virtual void AddReferences(NodeId sourceId, IList<IReference> references)
-        {
-            AddReferencesAsync(sourceId, references).AsTask().GetAwaiter().GetResult();
-        }
-
         /// <inheritdoc/>
         public virtual async ValueTask AddReferencesAsync(NodeId sourceId,
             IList<IReference> references,
             CancellationToken cancellationToken = default)
         {
             // find source node.
-            (object? sourceHandle, IAsyncNodeManager? nodeManager) = await LookupManagerHandleAsync(sourceId, cancellationToken)
+            (NodeHandle? sourceHandle, IAsyncNodeManager? nodeManager) = await LookupManagerHandleAsync(sourceId, cancellationToken)
                 .ConfigureAwait(false);
             if (sourceHandle == null)
             {
@@ -47,15 +38,6 @@ namespace Opc.Ua.Server
             var map = new Dictionary<NodeId, IList<IReference>> { { sourceId, references } };
             await nodeManager!.AddReferencesAsync(map, cancellationToken)
                 .ConfigureAwait(false);
-        }
-
-        /// <summary>
-        /// Deletes the references to the target.
-        /// </summary>
-        [Obsolete("Use DeleteReferencesAsync")]
-        public virtual void DeleteReferences(NodeId targetId, IList<IReference> references)
-        {
-            DeleteReferencesAsync(targetId, references).AsTask().GetAwaiter().GetResult();
         }
 
         /// <inheritdoc/>
@@ -68,7 +50,7 @@ namespace Opc.Ua.Server
                 var sourceId = ExpandedNodeId.ToNodeId(reference.TargetId, Server.NamespaceUris);
 
                 // find source node.
-                (object? sourceHandle, IAsyncNodeManager? nodeManager) = await LookupManagerHandleAsync(sourceId, cancellationToken)
+                (NodeHandle? sourceHandle, IAsyncNodeManager? nodeManager) = await LookupManagerHandleAsync(sourceId, cancellationToken)
                 .ConfigureAwait(false);
 
                 if (sourceHandle == null)
@@ -89,13 +71,6 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        [Obsolete("Use RemoveReferencesAsync instead.")]
-        public void RemoveReferences(List<LocalReference> referencesToRemove)
-        {
-            RemoveReferencesAsync(referencesToRemove).AsTask().GetAwaiter().GetResult();
-        }
-
-        /// <inheritdoc/>
         public async ValueTask RemoveReferencesAsync(
             List<LocalReference> referencesToRemove,
             CancellationToken cancellationToken = default)
@@ -109,7 +84,7 @@ namespace Opc.Ua.Server
                 LocalReference reference = referencesToRemove[ii];
 
                 // find source node.
-                (object? sourceHandle, IAsyncNodeManager? nodeManager) = await m_serviceDispatch.GetManagerHandleAsync(
+                (NodeHandle? sourceHandle, IAsyncNodeManager? nodeManager) = await m_serviceDispatch.GetManagerHandleAsync(
                         context,
                         reference.SourceId,
                         cancellationToken)
@@ -659,7 +634,7 @@ namespace Opc.Ua.Server
                 targetNamespaceIndex = item.BrowseName.NamespaceIndex;
             }
 
-            (object? parentHandle, IAsyncNodeManager? parentOwner) =
+            (NodeHandle? parentHandle, IAsyncNodeManager? parentOwner) =
                 await m_serviceDispatch.GetManagerHandleAsync(context, parentNodeId, cancellationToken)
                     .ConfigureAwait(false);
             if (parentHandle == null || parentOwner == null)
@@ -783,7 +758,7 @@ namespace Opc.Ua.Server
                 return (new ServiceResult(StatusCodes.BadNodeIdInvalid), false);
             }
 
-            (object? handle, IAsyncNodeManager? owner) =
+            (NodeHandle? handle, IAsyncNodeManager? owner) =
                 await m_serviceDispatch.GetManagerHandleAsync(context, item.NodeId, cancellationToken)
                     .ConfigureAwait(false);
             if (handle == null || owner == null)
@@ -809,12 +784,7 @@ namespace Opc.Ua.Server
                 return (permissionResult, false);
             }
 
-            NodeState? node = handle switch
-            {
-                NodeHandle nodeHandle => nodeHandle.Node,
-                NodeState state => state,
-                _ => null
-            };
+            NodeState? node = handle.Node;
             ServiceResult result;
             try
             {
@@ -865,10 +835,7 @@ namespace Opc.Ua.Server
             {
                 return true;
             }
-#pragma warning disable CS0618, UA0031 // Legacy CustomNodeManager2 owners mark their removed nodes deleted.
-            return owner is not AsyncCustomNodeManager &&
-                owner is not AsyncNodeManagerAdapter { SyncNodeManager: CustomNodeManager2 };
-#pragma warning restore CS0618, UA0031
+            return owner is not AsyncCustomNodeManager;
         }
 
         /// <summary>
@@ -961,7 +928,7 @@ namespace Opc.Ua.Server
                 return new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid);
             }
 
-            (object? sourceHandle, IAsyncNodeManager? sourceOwner) =
+            (NodeHandle? sourceHandle, IAsyncNodeManager? sourceOwner) =
                 await m_serviceDispatch.GetManagerHandleAsync(context, item.SourceNodeId, cancellationToken)
                     .ConfigureAwait(false);
             if (sourceHandle == null || sourceOwner == null)
@@ -991,7 +958,7 @@ namespace Opc.Ua.Server
 
             IAsyncNodeManager? targetOwner = null;
             NodeMetadata? targetMetadata = null;
-            object? targetHandle = null;
+            NodeHandle? targetHandle = null;
 
             if (TryGetExplicitLocalTargetNodeId(
                 item.TargetServerUri,
@@ -1076,10 +1043,10 @@ namespace Opc.Ua.Server
             OperationContext context,
             AddReferencesItem item,
             IAsyncNodeManager sourceOwner,
-            object sourceHandle,
+            NodeHandle sourceHandle,
             NodeMetadata? sourceMetadata,
             IAsyncNodeManager? targetOwner,
-            object? targetHandle,
+            NodeHandle? targetHandle,
             NodeMetadata? targetMetadata,
             NodeId targetNodeId,
             CancellationToken cancellationToken)
@@ -1203,7 +1170,7 @@ namespace Opc.Ua.Server
                 return new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid);
             }
 
-            (object? sourceHandle, IAsyncNodeManager? sourceOwner) =
+            (NodeHandle? sourceHandle, IAsyncNodeManager? sourceOwner) =
                 await m_serviceDispatch.GetManagerHandleAsync(context, item.SourceNodeId, cancellationToken)
                     .ConfigureAwait(false);
             if (sourceHandle == null || sourceOwner == null)
@@ -1242,7 +1209,7 @@ namespace Opc.Ua.Server
                     out targetNodeId);
             if (explicitlyLocalTarget)
             {
-                object? targetHandle;
+                NodeHandle? targetHandle;
                 (targetHandle, targetOwner) = await m_serviceDispatch.GetManagerHandleAsync(
                     context,
                     targetNodeId,
@@ -1482,7 +1449,9 @@ namespace Opc.Ua.Server
             ushort namespaceIndex,
             CancellationToken cancellationToken)
         {
-            if (ConfigurationNodeManager == null ||
+            // the defaults apply without namespace metadata too: the reader then returns none and the
+            // server-wide NamespaceDefaultRolePermissions still decide.
+            if (ServerNodeManager is not { } serverNodeManager ||
                 (context.Session == null && context.UserIdentity == null && context.ChannelContext == null))
             {
                 return StatusCodes.Good;
@@ -1508,12 +1477,12 @@ namespace Opc.Ua.Server
                 if (!defaults.HasDefaultAccessRestrictions &&
                     !defaults.HasDefaultRolePermissions &&
                     !defaults.HasDefaultUserRolePermissions &&
-                    MasterNodeManager.GetNamespaceDefaultRolePermissions(Server).IsEmpty)
+                    NodeManagerRequestValidation.GetNamespaceDefaultRolePermissions(Server).IsEmpty)
                 {
                     return StatusCodes.Good;
                 }
 
-                var metadata = new NodeMetadata(ConfigurationNodeManager, new NodeId(0u, namespaceIndex))
+                var metadata = new NodeMetadata(null, new NodeId(0u, namespaceIndex))
                 {
                     DefaultAccessRestrictions = defaults.DefaultAccessRestrictions,
                     DefaultRolePermissions = defaults.DefaultRolePermissions,
@@ -1760,9 +1729,9 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Returns the in-memory node behind a NodeManager handle, if any.
         /// </summary>
-        private static NodeState? GetNodeState(object? handle)
+        private static NodeState? GetNodeState(NodeHandle? handle)
         {
-            return handle is NodeHandle { Node: { } node } ? node : null;
+            return handle is { Node: { } node } ? node : null;
         }
 
         /// <summary>

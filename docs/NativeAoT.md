@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Native AOT
 
 [Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/)

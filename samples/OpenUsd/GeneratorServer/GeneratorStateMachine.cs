@@ -169,15 +169,20 @@ namespace Generators
             {
                 return;
             }
-            method.OnCallMethod2 = (ctx, m, objectId, inputs, outputs) =>
+            method.OnCall = MethodCall.FromSync((ctx, call) =>
             {
+                var outputs = new List<Variant>();
                 bool accepted;
                 lock (m_simulationGate)
                 {
-                    accepted = handler(inputs, outputs);
+                    accepted = handler(call.InputArguments, outputs);
+                }
+                for (int ii = 0; ii < outputs.Count && ii < call.OutputArguments.Length; ii++)
+                {
+                    call.OutputArguments[ii] = outputs[ii];
                 }
                 return accepted ? ServiceResult.Good : StatusCodes.BadInvalidState;
-            };
+            });
         }
     }
 }

@@ -187,12 +187,14 @@ namespace Opc.Ua.Di.Tests
                 });
 
                 using var subscription = new Ua.Client.Subscription(
-                    session.DefaultSubscription)
+                    session.MessageContext.Telemetry)
                 {
                     DisplayName = "Pump simulation and events",
                     PublishingEnabled = true,
                     PublishingInterval = 250,
-                    KeepAliveCount = 10
+                    KeepAliveCount = 10,
+                    LifetimeCount = 1000,
+                    Priority = 255
                 };
                 session.AddSubscription(subscription);
                 await subscription.CreateAsync(CancellationToken.None)
@@ -604,14 +606,15 @@ namespace Opc.Ua.Di.Tests
         private static string s_endpointUrl = string.Empty;
         private string m_pkiRoot = string.Empty;
 
-        public sealed class CaptureServer : DependencyInjectionStandardServer
+        public sealed class CaptureServer : StandardServer
         {
             public CaptureServer(
                 IServiceProvider services,
                 ITelemetryContext telemetry,
                 TimeProvider timeProvider)
-                : base(services, telemetry, timeProvider)
+                : base(telemetry, timeProvider)
             {
+                UseServices(services);
             }
 
             public static IServerInternal? StartedInstance =>

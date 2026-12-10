@@ -318,14 +318,24 @@ namespace Opc.Ua.Gds.Server.Hosting
             // when the endpoints open; the server registers them after its
             // built-in authenticators, so they replace the built-ins.
             m_server.BuiltInAuthenticatorOptions = defaultAuthenticatorOptions;
-            m_server.ConfiguredRoleManager = useSharedRegistrations
-                ? m_services.GetService<IRoleManager>()
-                : null;
+            // The GDS does not use the container as its service provider: a regular server
+            // sharing it has its own components there. The GDS registers its components
+            // with its own services instead.
+            if (useSharedRegistrations && m_services.GetService<IRoleManager>() is { } roleManager)
+            {
+                m_server.Services.AddSingleton(roleManager);
+            }
 
             // The authorization policy and audit sinks are host-wide: they apply to the GDS
             // whether or not a regular server shares the container.
-            m_server.ConfiguredAuthorizationPolicy = m_services.GetService<IServerAuthorizationPolicy>();
-            m_server.ConfiguredAuditEventSinks = [.. m_services.GetServices<IAuditEventSink>()];
+            if (m_services.GetService<IServerAuthorizationPolicy>() is { } authorizationPolicy)
+            {
+                m_server.Services.AddSingleton(authorizationPolicy);
+            }
+            foreach (IAuditEventSink auditEventSink in m_services.GetServices<IAuditEventSink>())
+            {
+                m_server.Services.AddSingleton(auditEventSink);
+            }
             m_server.StageIdentityRegistrations(
                 CreateIdentityAuthenticators(),
                 CreateIdentityAugmenters());
@@ -736,11 +746,6 @@ namespace Opc.Ua.Gds.Server.Hosting
                     request);
             }
 
-            /// <summary>
-            /// The role manager registered with <c>ConfigureRoles</c>, or <c>null</c>
-            /// for the server's default.
-            /// </summary>
-            public IRoleManager? ConfiguredRoleManager { get; set; }
 
             /// <summary>
             /// Gets or sets the registrar's optional argument-specific certificate authorization.
@@ -808,41 +813,6 @@ namespace Opc.Ua.Gds.Server.Hosting
                 }
             }
 
-            protected override IRoleManager CreateRoleManager(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                return ConfiguredRoleManager ?? base.CreateRoleManager(server, configuration);
-            }
-
-            /// <summary>
-            /// The authorization policy registered in the service container, or <c>null</c>
-            /// for the server's default.
-            /// </summary>
-            public IServerAuthorizationPolicy? ConfiguredAuthorizationPolicy { get; set; }
-
-            /// <summary>
-            /// The audit event sinks registered in the service container; each receives every
-            /// audit event after the address space publication.
-            /// </summary>
-            public IReadOnlyList<IAuditEventSink> ConfiguredAuditEventSinks { get; set; } = [];
-
-            protected override IServerAuthorizationPolicy CreateAuthorizationPolicy(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                return ConfiguredAuthorizationPolicy ?? base.CreateAuthorizationPolicy(server, configuration);
-            }
-
-            protected override IAuditEventSink CreateAuditEventSink(
-                IServerInternal server,
-                IAuditEventSink addressSpaceSink)
-            {
-                return CompositeAuditEventSink.Combine(
-                    base.CreateAuditEventSink(server, addressSpaceSink),
-                    ConfiguredAuditEventSinks,
-                    server.Telemetry);
-            }
 
             protected override async ValueTask<IMasterNodeManager> CreateMasterNodeManagerAsync(
                 IServerInternal server,
@@ -883,7 +853,7 @@ namespace Opc.Ua.Gds.Server.Hosting
                 MasterNodeManager? master = null;
                 try
                 {
-                    master = new MasterNodeManager(server, configuration, null, factories.ToArrayOf());
+                    master = new MasterNodeManager(server, configuration, factories.ToArrayOf());
                     IMasterNodeManager result = await new ValueTask<IMasterNodeManager>(master).ConfigureAwait(false);
                     master = null;
                     return result;

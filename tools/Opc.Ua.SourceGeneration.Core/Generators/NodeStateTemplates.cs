@@ -228,11 +228,22 @@ namespace Opc.Ua.SourceGeneration
                     return new {{Tokens.ClassName}}(parent);
                 }
 
-                /// <inheritdoc/>
-                public {{Tokens.ClassName}}MethodCallHandler? OnCall;
-
-                /// <inheritdoc/>
-                public {{Tokens.ClassName}}MethodAsyncCallHandler? OnCallAsync;
+                /// <summary>
+                /// The typed handler of the method. Setting it binds the
+                /// untyped <see cref="global::Opc.Ua.MethodState.OnCall"/>
+                /// slot, so the method has exactly one call binding.
+                /// </summary>
+                public new {{Tokens.ClassName}}MethodCallHandler? OnCall
+                {
+                    get => m_typedCallHandler;
+                    set
+                    {
+                        m_typedCallHandler = value;
+                        base.OnCall = value == null
+                            ? null
+                            : (global::Opc.Ua.MethodCallHandler)InvokeTypedCallHandlerAsync;
+                    }
+                }
 
                 {{Tokens.ListOfProperties}}
 
@@ -294,91 +305,85 @@ namespace Opc.Ua.SourceGeneration
                     {{Tokens.InitializeOptionalChildren}}
                 }
 
-                /// <inheritdoc/>
-                protected override global::Opc.Ua.ServiceResult? Call(
-                    global::Opc.Ua.ISystemContext _context,
-                    global::Opc.Ua.NodeId _objectId,
-                    global::Opc.Ua.ArrayOf<global::Opc.Ua.Variant> _inputArguments,
-                    global::System.Collections.Generic.List<global::Opc.Ua.Variant> _outputArguments)
+                private async global::System.Threading.Tasks.ValueTask<global::Opc.Ua.ServiceResult>
+                    InvokeTypedCallHandlerAsync(
+                    global::Opc.Ua.NodeCallbackContext _context,
+                    global::Opc.Ua.MethodCall _call)
                 {
-                    if (OnCall == null)
+                    {{Tokens.ClassName}}MethodCallHandler? _handler = m_typedCallHandler;
+                    if (_handler == null)
                     {
-                        return base.Call(_context, _objectId, _inputArguments, _outputArguments);
+                        return global::Opc.Ua.StatusCodes.BadNotImplemented;
                     }
-                    global::Opc.Ua.ServiceResult? _result = null;
-                    {{Tokens.ListOfInputArguments}}
-                    {{Tokens.ListOfOutputDeclarations}}
-
-                    if (OnCall != null)
-                    {
-                        {{Tokens.OnCallImplementation}}
-                    }
-                    {{Tokens.ListOfOutputArguments}}
-
-                    return _result;
-                }
-
-                /// <inheritdoc/>
-                protected override async
-                    global::System.Threading.Tasks.ValueTask<global::Opc.Ua.ServiceResult?>
-                    CallAsync(
-                    global::Opc.Ua.ISystemContext _context,
-                    global::Opc.Ua.NodeId _objectId,
-                    global::Opc.Ua.ArrayOf<global::Opc.Ua.Variant> _inputArguments,
-                    global::System.Collections.Generic.List<global::Opc.Ua.Variant> _outputArguments,
-                    global::System.Threading.CancellationToken cancellationToken = default)
-                {
-                    if (OnCall == null && OnCallAsync == null)
-                    {
-                        return await base.CallAsync(
-                            _context,
-                            _objectId,
-                            _inputArguments,
-                            _outputArguments,
-                            cancellationToken).ConfigureAwait(false);
-                    }
-
-                    {{Tokens.ClassName}}Result? _result = null;
+                    global::Opc.Ua.ArrayOf<global::Opc.Ua.Variant> _inputArguments = _call.InputArguments;
                     {{Tokens.ListOfInputArguments}}
 
-                    if (OnCallAsync != null)
+                    {{Tokens.OnCallImplementation}}
+                    if (_result == null)
                     {
-                        {{Tokens.OnCallAsyncImplementation}}
+                        return global::Opc.Ua.ServiceResult.Good;
                     }
-                    else if (OnCall != null)
+                    global::Opc.Ua.ServiceResult _serviceResult =
+                        _result.ServiceResult ?? global::Opc.Ua.ServiceResult.Good;
+                    if (global::Opc.Ua.ServiceResult.IsBad(_serviceResult))
                     {
-                        return Call(_context, _objectId, _inputArguments, _outputArguments);
+                        return _serviceResult;
                     }
+                    global::Opc.Ua.Variant[] _outputArguments = _call.OutputArguments;
                     {{Tokens.ListOfOutputArgumentsFromResult}}
 
-                    return _result?.ServiceResult;
+                    return _serviceResult;
                 }
+
+                private {{Tokens.ClassName}}MethodCallHandler? m_typedCallHandler;
 
                 {{Tokens.ListOfFields}}
             }
 
             /// <summary>
             /// Represents the result of a {{Tokens.ClassName}} method call.
+            /// Return a <see cref="global::Opc.Ua.ServiceResult"/> or a
+            /// <see cref="global::Opc.Ua.StatusCode"/> directly to fail the call.
             /// </summary>
             public partial class {{Tokens.ClassName}}Result
             {
-                public global::Opc.Ua.ServiceResult ServiceResult { get; set; }
+                /// <summary>
+                /// The result of the call.
+                /// </summary>
+                public global::Opc.Ua.ServiceResult ServiceResult { get; set; } =
+                    global::Opc.Ua.ServiceResult.Good;
                 {{Tokens.ListOfResultProperties}}
+
+                /// <summary>
+                /// Creates a result without output arguments.
+                /// </summary>
+                public static implicit operator {{Tokens.ClassName}}Result(
+                    global::Opc.Ua.ServiceResult serviceResult)
+                {
+                    return new {{Tokens.ClassName}}Result { ServiceResult = serviceResult };
+                }
+
+                /// <summary>
+                /// Creates a result without output arguments.
+                /// </summary>
+                public static implicit operator {{Tokens.ClassName}}Result(
+                    global::Opc.Ua.StatusCode statusCode)
+                {
+                    return new {{Tokens.ClassName}}Result
+                    {
+                        ServiceResult = new global::Opc.Ua.ServiceResult(statusCode)
+                    };
+                }
             }
 
             /// <summary>
-            /// Handles the {{Tokens.ClassName}} method call.
-            /// </summary>
-            public delegate global::Opc.Ua.ServiceResult {{Tokens.ClassName}}MethodCallHandler(
-                {{Tokens.OnCallDeclaration}}
-
-            /// <summary>
-            /// Handles the asynchronous {{Tokens.ClassName}} method call.
+            /// Handles the {{Tokens.ClassName}} method call. The outputs are
+            /// returned as properties of the result.
             /// </summary>
             public delegate
                 global::System.Threading.Tasks.ValueTask<{{Tokens.ClassName}}Result>
-                {{Tokens.ClassName}}MethodAsyncCallHandler(
-                {{Tokens.OnCallAsyncDeclaration}}
+                {{Tokens.ClassName}}MethodCallHandler(
+                {{Tokens.OnCallDeclaration}}
 
             """);
 
@@ -766,8 +771,7 @@ namespace Opc.Ua.SourceGeneration
 
                         variable.Value = m_value;
 
-                        variable.OnReadValue = OnReadValue;
-                        variable.OnWriteValue = OnWriteValue;
+                        variable.ValueSource = CreateValueSource(OnReadValue, OnWriteValue);
 
                         global::Opc.Ua.BaseVariableState? instance = null;
                         global::System.Collections.Generic.List<global::Opc.Ua.BaseInstanceState> updateList =
@@ -2361,12 +2365,20 @@ namespace Opc.Ua.SourceGeneration
         /// <summary>
         /// Template for role permissions collection initialization
         /// </summary>
+        /// <remarks>
+        /// Every factory stores them on a node it has just created, which no permission check
+        /// has seen, so they are initialized instead of set: setting them would retire every
+        /// cached permission verdict of the server each time an instance is created, for
+        /// example the diagnostics of each new session.
+        /// </remarks>
         public static readonly TemplateString ListOfRolePermissions = TemplateString.Parse(
             $$"""
-            nodeState.RolePermissions = new global::Opc.Ua.RolePermissionType[]
-            {
-                {{Tokens.ListOfRolePermissions}}
-            };
+            nodeState.InitializeRolePermissions(
+                new global::Opc.Ua.RolePermissionType[]
+                {
+                    {{Tokens.ListOfRolePermissions}}
+                },
+                default);
 
             """);
 

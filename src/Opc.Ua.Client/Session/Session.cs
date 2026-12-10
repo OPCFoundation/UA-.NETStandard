@@ -49,30 +49,6 @@ namespace Opc.Ua.Client
         private const int kReconnectTimeout = 15000;
 
         /// <summary>
-        /// Constructs a new instance of the <see cref="Session"/> class.
-        /// </summary>
-        /// <param name="channel">The channel used to communicate with the server.</param>
-        /// <param name="configuration">The configuration for the client application.</param>
-        /// <param name="endpoint">The endpoint use to initialize the channel.</param>
-        /// <exception cref="ArgumentException">
-        /// <paramref name="channel"/> is not an <see cref="ITransportChannel"/>.
-        /// </exception>
-        [Obsolete("Use constructor with ITransportChannel instead of ISessionChannel.")]
-        public Session(
-            ISessionChannel channel,
-            ApplicationConfiguration configuration,
-            ConfiguredEndpoint endpoint)
-            : this(
-                  channel is ITransportChannel transportChannel ?
-                    transportChannel :
-                    throw new ArgumentException("not a transport channel"),
-                  configuration,
-                  endpoint,
-                  engineFactory: null)
-        {
-        }
-
-        /// <summary>
         /// Constructs a new instance of the <see cref="ISession"/> class.
         /// </summary>
         /// <param name="channel">The channel used to communicate with the server.</param>
@@ -165,16 +141,6 @@ namespace Opc.Ua.Client
             m_expectedServerApplicationUri = template.m_expectedServerApplicationUri;
             m_redundantPeerUri = template.m_redundantPeerUri;
             SessionFactory = template.SessionFactory;
-            if (template.m_defaultSubscription != null)
-            {
-                // Clone rather than share: both sessions dispose their default
-                // subscription. Assigning through the property also disposes
-                // the instance the chained constructor created.
-#pragma warning disable CS0618 // clones the obsolete classic subscription template until it is removed
-                DefaultSubscription = template.m_defaultSubscription
-                    .CloneSubscription(false);
-#pragma warning restore CS0618
-            }
             DeleteSubscriptionsOnClose = template.DeleteSubscriptionsOnClose;
             TransferSubscriptionsOnReconnect = template.TransferSubscriptionsOnReconnect;
             EnableTokenReuseFailover = template.EnableTokenReuseFailover;
@@ -208,8 +174,6 @@ namespace Opc.Ua.Client
                 m_Publish = template.m_Publish;
                 m_notificationHandlerAttached = template.m_notificationHandlerAttached;
                 m_PublishError = template.m_PublishError;
-                m_PublishSequenceNumbersToAcknowledge = template
-                    .m_PublishSequenceNumbersToAcknowledge;
                 SessionGenerationChanged = template.SessionGenerationChanged;
                 m_SubscriptionsChanged = template.m_SubscriptionsChanged;
                 m_SessionClosing = template.m_SessionClosing;
@@ -299,14 +263,8 @@ namespace Opc.Ua.Client
             m_effectiveEndpoint = m_endpoint = endpoint;
             m_identity = new UserIdentity();
 
-            // update the default subscription.
-#pragma warning disable CS0618 // initializes the obsolete classic subscription template until it is removed
-            DefaultSubscription.MinLifetimeInterval = (uint)m_configuration.ClientConfiguration!
-                .MinSubscriptionLifetime;
-#pragma warning restore CS0618
-
             // initialize operation limits from client configuration.
-            if (m_configuration.ClientConfiguration.OperationLimits != null)
+            if (m_configuration.ClientConfiguration!.OperationLimits != null)
             {
                 OperationLimits clientLimits = m_configuration.ClientConfiguration.OperationLimits;
                 OperationLimits.MaxNodesPerRead = clientLimits.MaxNodesPerRead;
@@ -497,6 +455,16 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Releases the transport channel from the session without closing
+        /// it, so that a replacement session can be recreated on it. The
+        /// caller takes the ownership of the channel.
+        /// </summary>
+        internal void ReleaseChannelWithoutClosing()
+        {
+            ReleaseChannel();
+        }
+
+        /// <summary>
         /// Core async dispose logic for the session.
         /// </summary>
         /// <param name="disposing">True if called from dispose, false otherwise.</param>
@@ -564,7 +532,6 @@ namespace Opc.Ua.Client
 
                 await RetirePendingServerSessionAsync().ConfigureAwait(false);
 
-                m_defaultSubscription?.Dispose();
                 m_nodeCache?.Dispose();
 
                 List<Subscription>? subscriptions;
@@ -610,7 +577,6 @@ namespace Opc.Ua.Client
                 m_KeepAlive = null;
                 m_Publish = null;
                 m_PublishError = null;
-                m_PublishSequenceNumbersToAcknowledge = null;
                 m_SubscriptionsChanged = null;
                 m_SessionClosing = null;
                 m_SessionConfigurationChanged = null;
@@ -674,15 +640,6 @@ namespace Opc.Ua.Client
         {
             add => m_PublishError += value;
             remove => m_PublishError -= value;
-        }
-
-        /// <inheritdoc/>
-        [Obsolete("Use an ISubscriptionAcknowledgementProvider (ManagedSessionOptions.AcknowledgementProvider) " +
-            "or AcknowledgementMode.AfterConfirmation instead. See docs/Subscriptions.md.")]
-        public event PublishSequenceNumbersToAcknowledgeEventHandler PublishSequenceNumbersToAcknowledge
-        {
-            add => m_PublishSequenceNumbersToAcknowledge += value;
-            remove => m_PublishSequenceNumbersToAcknowledge -= value;
         }
 
         /// <summary>
@@ -972,32 +929,6 @@ namespace Opc.Ua.Client
         /// Whether the endpoint Url domain is checked in the certificate.
         /// </summary>
         public bool CheckDomain => m_checkDomain;
-
-        /// <summary>
-        /// Gets or Sets the default subscription for the session.
-        /// </summary>
-        [Obsolete("The classic subscription template is deprecated. Use the managed " +
-            "subscription model (ISubscriptionManager.Add with SubscriptionOptions) instead. " +
-            "See docs/MigrationGuide.md.")]
-        public Subscription DefaultSubscription
-        {
-            get => m_defaultSubscription ??= CreateSubscription(new SubscriptionOptions
-            {
-                DisplayName = "Subscription",
-                PublishingInterval = 1000,
-                KeepAliveCount = 10,
-                LifetimeCount = 1000,
-                Priority = 255,
-                PublishingEnabled = true,
-                MinLifetimeInterval = (uint)m_configuration.ClientConfiguration!
-                  .MinSubscriptionLifetime
-            });
-            set
-            {
-                m_defaultSubscription?.Dispose();
-                m_defaultSubscription = value;
-            }
-        }
 
         /// <summary>
         /// Gets or Sets how frequently the server is pinged to see if communication is still working.
@@ -8042,7 +7973,6 @@ namespace Opc.Ua.Client
 #pragma warning disable CA2213 // Disposed in DisposeAsyncCore/Dispose
         private Nonce? m_eccServerEphemeralKey;
 #pragma warning restore CA2213
-        private Subscription? m_defaultSubscription;
         private bool m_disposeAsyncCalled;
         private readonly ArrayOf<EndpointDescription> m_discoveryServerEndpoints;
         private readonly ArrayOf<string> m_discoveryProfileUris;
@@ -8093,7 +8023,6 @@ namespace Opc.Ua.Client
         private event KeepAliveEventHandler? m_KeepAlive;
         private event NotificationEventHandler? m_Publish;
         private event PublishErrorEventHandler? m_PublishError;
-        private event PublishSequenceNumbersToAcknowledgeEventHandler? m_PublishSequenceNumbersToAcknowledge;
         private event EventHandler? m_SubscriptionsChanged;
         private event EventHandler? m_SessionClosing;
         private event EventHandler? m_SessionConfigurationChanged;
@@ -8212,48 +8141,6 @@ namespace Opc.Ua.Client
         /// Gets the sequence number for the message that could not be republished.
         /// </summary>
         public uint SequenceNumber { get; }
-    }
-
-    /// <summary>
-    /// Represents the event arguments provided when publish response
-    /// sequence numbers are about to be ackknowledged with a publish request.
-    /// </summary>
-    /// <remarks>
-    /// A callee can defer an acknowledge to the next publish request by
-    /// moving the <see cref="SubscriptionAcknowledgement"/> to the deferred list.
-    /// The callee can modify the list of acknowledgements to send, it is the
-    /// responsibility of the caller to protect the lists for modifications.
-    /// </remarks>
-    public class PublishSequenceNumbersToAcknowledgeEventArgs : EventArgs
-    {
-        /// <summary>
-        /// Creates a new instance.
-        /// </summary>
-        public PublishSequenceNumbersToAcknowledgeEventArgs(
-            List<SubscriptionAcknowledgement> acknowledgementsToSend,
-            List<SubscriptionAcknowledgement> deferredAcknowledgementsToSend)
-        {
-            AcknowledgementsToSend = acknowledgementsToSend;
-            DeferredAcknowledgementsToSend = deferredAcknowledgementsToSend;
-        }
-
-        /// <summary>
-        /// The acknowledgements which are sent with the next publish request.
-        /// </summary>
-        /// <remarks>
-        /// A client may also choose to remove an acknowledgement from this list to add it back
-        /// to the list in a subsequent callback when the request is fully processed.
-        /// </remarks>
-        public List<SubscriptionAcknowledgement> AcknowledgementsToSend { get; }
-
-        /// <summary>
-        /// The deferred list of acknowledgements.
-        /// </summary>
-        /// <remarks>
-        /// The callee can transfer an outstanding <see cref="SubscriptionAcknowledgement"/>
-        /// to this list to defer the acknowledge of a sequence number to the next publish request.
-        /// </remarks>
-        public List<SubscriptionAcknowledgement> DeferredAcknowledgementsToSend { get; }
     }
 
     /// <summary>

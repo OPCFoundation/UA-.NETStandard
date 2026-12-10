@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -49,7 +47,6 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             var probe = new Mock<IAsyncNodeManager>();
             probe.As<IDisposable>();
             probe.Setup(owner => owner.NamespaceUris).Returns(["urn:wot:reference-conflict-probe"]);
-            probe.Setup(owner => owner.SyncNodeManager).Returns(Mock.Of<INodeManager>());
             probe.Setup(owner => owner.CreateAddressSpaceAsync(
                 It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
@@ -72,7 +69,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                         }
                         mutations++;
                     }
-                    return new ValueTask<object?>(result: null!);
+                    return new ValueTask<NodeHandle?>(result: null!);
                 });
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(owner => owner.CreateAsync(

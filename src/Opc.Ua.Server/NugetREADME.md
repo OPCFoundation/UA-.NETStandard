@@ -2,7 +2,7 @@
 
 `OPCFoundation.NetStandard.Opc.Ua.Server` is the high-level OPC UA
 server library. It contains `StandardServer`, the
-`MasterNodeManager`, the core `NodeManager` / `INodeManager` surface,
+`MasterNodeManager`, the core `IAsyncNodeManager` surface,
 the session manager, the subscription manager (including durable
 subscriptions), the audit infrastructure, the request queue, and the
 fluent `builder.AddServer(...)` DI surface.

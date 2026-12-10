@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # NodeId Assignment
 
 Every node a server creates at runtime needs a NodeId. This document
@@ -19,7 +24,6 @@ class does.
 - [Types and instances](#types-and-instances)
 - [What the source generator emits](#what-the-source-generator-emits)
 - [NodeManager behaviour](#nodemanager-behaviour)
-  - [CustomNodeManager2](#customnodemanager2)
   - [AsyncCustomNodeManager](#asynccustomnodemanager)
   - [FluentNodeManagerBase and the fluent builders](#fluentnodemanagerbase-and-the-fluent-builders)
 - [Configuring the factory](#configuring-the-factory)
@@ -39,8 +43,8 @@ publishes itself as that factory in its constructor
 the manager's `SystemContext` mints identifiers through the manager. This
 points at the *NodeManager*, not at its factory, so that a subclass
 overriding `New` is still the one node-level code reaches — which is why
-`AsyncCustomNodeManager` and `CustomNodeManager2` do it once for every
-manager that derives from them, and a subclass never repeats it.
+`AsyncCustomNodeManager` does it once for every
+manager that derives from it, and a subclass never repeats it.
 
 `IRebasableNodeIdFactory` (`Opc.Ua.Server/NodeManager/IRebasableNodeIdFactory.cs`)
 extends that with what a NodeManager needs and a bare `INodeIdFactory`
@@ -309,22 +313,6 @@ identifier explicitly keeps it.
 
 ## NodeManager behaviour
 
-### CustomNodeManager2
-
-Unchanged, for backwards compatibility:
-
-```csharp
-public virtual NodeId New(ISystemContext context, NodeState node)
-{
-    return node.NodeId;
-}
-```
-
-It mints nothing. A node keeps whatever NodeId it already has, and a node
-with none keeps `NodeId.Null`. Subclasses that need identifiers override
-`New` themselves. Existing servers built on this base see no change in
-behaviour.
-
 ### AsyncCustomNodeManager
 
 `New` delegates to the `NodeIdFactory` property and does nothing else. The
@@ -398,7 +386,7 @@ Through dependency injection, once for the whole server:
 builder.AddNodeIdFactory(NodeIdAssignmentMode.Guid);
 ```
 
-`DependencyInjectionStandardServer` resolves the registered
+`StandardServer.UseServices` resolves the registered
 `IRebasableNodeIdFactory`, `StandardServer` threads it into
 `ServerInternalData`, and every `AsyncCustomNodeManager` picks it up
 through `INodeIdFactoryProvider`, rebased onto its own namespace.

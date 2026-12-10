@@ -67,23 +67,35 @@ namespace Opc.Ua.Server
         /// <value>The node manager.</value>
         IMasterNodeManager NodeManager { get; }
 
-        /// <summary>
-        /// The internal node manager for the servers.
-        /// </summary>
-        /// <value>The core node manager.</value>
-        ICoreNodeManager CoreNodeManager { get; }
 
         /// <summary>
-        /// Returns the node manager that managers the server diagnostics.
+        /// The server node manager: the single owner of namespace 0, which hosts the server
+        /// diagnostics, capabilities, configuration and namespace metadata.
         /// </summary>
-        /// <value>The diagnostics node manager.</value>
-        IDiagnosticsNodeManager DiagnosticsNodeManager { get; }
+        /// <value>The server node manager.</value>
+        IServerNodeManager ServerNodeManager { get; }
 
         /// <summary>
-        /// Returns the node manager that managers the server configuration.
+        /// The server, session and subscription diagnostics hosted by the server node manager.
         /// </summary>
-        /// <value>The configuration node manager.</value>
-        IConfigurationNodeManager ConfigurationNodeManager { get; }
+        IServerDiagnostics Diagnostics { get; }
+
+        /// <summary>
+        /// The server capabilities hosted by the server node manager.
+        /// </summary>
+        IServerCapabilitiesRegistry Capabilities { get; }
+
+        /// <summary>
+        /// The server configuration (push management, OPC 10000-12 §7.10) hosted by the
+        /// server node manager, or <see langword="null"/> before the address space is created.
+        /// </summary>
+        IServerConfigurationService? ServerConfiguration { get; }
+
+        /// <summary>
+        /// The namespace metadata of <c>Server/Namespaces</c> hosted by the server node manager,
+        /// or <see langword="null"/> before the address space is created.
+        /// </summary>
+        INamespaceMetadataService? NamespaceMetadata { get; }
 
         /// <summary>
         /// The manager for events that all components use to queue events that occur.
@@ -126,8 +138,7 @@ namespace Opc.Ua.Server
         IRoleManager RoleManager { get; }
 
         /// <summary>
-        /// The registry that validates user identity tokens before falling back
-        /// to the legacy <c>SessionManager.ImpersonateUser</c> event. Integrators
+        /// The registry that validates user identity tokens. Integrators
         /// add authenticators to the default registry rather than replacing it;
         /// see <c>ServerIdentityRegistryExtensions.RegisterDefaultAuthenticators</c>.
         /// </summary>

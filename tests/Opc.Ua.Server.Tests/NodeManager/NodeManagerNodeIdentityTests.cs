@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Legacy manager identity coverage; TODO: remove with synchronous manager support.
-
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -70,32 +68,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Synchronous removal checks the captured node against an indexed replacement.
-        /// </summary>
-        [TestCase(false, false)]
-        [TestCase(true, false)]
-        [TestCase(true, true)]
-        public async Task SynchronousRuntimeRemovalPreservesReplacement(bool replace, bool compareByNodeId)
-        {
-            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            using (queues)
-            {
-                await using var manager = new SynchronousIdentityManager(server.Object);
-                NodeId id = new("runtime", 1);
-                var original = new IdentityProbeNode(id, compareByNodeId);
-                var replacement = new IdentityProbeNode(id, compareByNodeId);
-                manager.Index(original);
-                if (replace)
-                {
-                    Assert.That(original.Equals(replacement), Is.EqualTo(compareByNodeId));
-                    manager.IndexViaBase(replacement);
-                }
-                manager.RemoveCaptured(original);
-                Assert.That(manager.Find(id), replace ? Is.SameAs(replacement) : Is.Null);
-            }
-        }
-
-        /// <summary>
         /// Asynchronous address-space deletion preserves a replacement indexed after the node snapshot.
         /// </summary>
         [TestCase(false, false)]
@@ -117,32 +89,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     original.AfterDelete = () => manager.IndexViaInterface(replacement);
                 }
                 await manager.DeleteAddressSpaceAsync().ConfigureAwait(false);
-                Assert.That(manager.Find(id), replace ? Is.SameAs(replacement) : Is.Null);
-            }
-        }
-
-        /// <summary>
-        /// Synchronous address-space deletion preserves a replacement indexed after the node snapshot.
-        /// </summary>
-        [TestCase(false, false)]
-        [TestCase(true, false)]
-        [TestCase(true, true)]
-        public async Task SynchronousAddressSpaceDeletionPreservesReplacement(bool replace, bool compareByNodeId)
-        {
-            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            using (queues)
-            {
-                await using var manager = new SynchronousIdentityManager(server.Object);
-                NodeId id = new("teardown", 1);
-                var original = new IdentityProbeNode(id, compareByNodeId);
-                var replacement = new IdentityProbeNode(id, compareByNodeId);
-                manager.Index(original);
-                if (replace)
-                {
-                    Assert.That(original.Equals(replacement), Is.EqualTo(compareByNodeId));
-                    original.AfterDelete = () => manager.IndexViaInterface(replacement);
-                }
-                manager.DeleteAddressSpace();
                 Assert.That(manager.Find(id), replace ? Is.SameAs(replacement) : Is.Null);
             }
         }
@@ -202,52 +148,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
                 await base.RemovePredefinedNodeAsync(context, node, referencesToRemove, cancellationToken)
                     .ConfigureAwait(false);
-            }
-        }
-
-        /// <summary>
-        /// Exposes the existing protected node index and synchronous captured-node removal.
-        /// </summary>
-        private sealed class SynchronousIdentityManager : CustomNodeManager2
-        {
-            /// <summary>
-            /// Creates an isolated synchronous manager.
-            /// </summary>
-            public SynchronousIdentityManager(IServerInternal server)
-                : base(server, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
-            {
-            }
-
-            /// <summary>
-            /// Indexes a node using the protected dictionary.
-            /// </summary>
-            public void Index(NodeState node)
-            {
-                PredefinedNodes[node.NodeId] = node;
-            }
-
-            /// <summary>
-            /// Replaces a node through the concrete dictionary.
-            /// </summary>
-            public void IndexViaBase(NodeState node)
-            {
-                PredefinedNodes[node.NodeId] = node;
-            }
-
-            /// <summary>
-            /// Replaces a node through the dictionary interface.
-            /// </summary>
-            public void IndexViaInterface(NodeState node)
-            {
-                ((IDictionary<NodeId, NodeState>)PredefinedNodes)[node.NodeId] = node;
-            }
-
-            /// <summary>
-            /// Removes the instance captured by a deletion.
-            /// </summary>
-            public void RemoveCaptured(NodeState node)
-            {
-                RemovePredefinedNode(SystemContext, node, []);
             }
         }
 

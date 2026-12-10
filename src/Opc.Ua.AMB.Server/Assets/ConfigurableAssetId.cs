@@ -46,10 +46,7 @@ namespace Opc.Ua.AMB.Server.Assets
             m_store = store;
             m_maxLength = maxLength;
             m_logger = logger;
-            m_previousAsync = variable.OnSimpleWriteValueAsync;
-            m_previousWriteAsync = variable.OnWriteValueAsync;
-            m_previousSimple = variable.OnSimpleWriteValue;
-            m_previous = variable.OnWriteValue;
+            m_previous = variable.ValueSource;
         }
 
         /// <summary>
@@ -138,8 +135,10 @@ namespace Opc.Ua.AMB.Server.Assets
                 store,
                 maxLength,
                 logger);
-            variable.OnSimpleWriteValueAsync = binding.OnWriteAsync;
-            variable.OnWriteValueAsync = null;
+            // Reads stay with the earlier source; writes run through the binding.
+            variable.ValueSource = new CallbackValueSource(
+                (binding.m_previous as CallbackValueSource)?.Read,
+                binding.OnWriteAsync);
             return binding;
         }
 
@@ -148,8 +147,7 @@ namespace Opc.Ua.AMB.Server.Assets
         /// </summary>
         public void Release()
         {
-            Variable.OnSimpleWriteValueAsync = m_previousAsync;
-            Variable.OnWriteValueAsync = m_previousWriteAsync;
+            Variable.ValueSource = m_previous;
         }
 
         /// <inheritdoc/>
@@ -159,11 +157,13 @@ namespace Opc.Ua.AMB.Server.Assets
         }
 
         private async ValueTask<AttributeWriteResult> OnWriteAsync(
-            ISystemContext context,
-            NodeState node,
-            Variant value,
-            CancellationToken cancellationToken)
+            NodeCallbackContext callContext,
+            BaseVariableState node,
+            ValueWriteRequest request)
         {
+            ISystemContext context = callContext.SystemContext;
+            Variant value = request.Value;
+            CancellationToken cancellationToken = callContext.CancellationToken;
             string? assetId;
             if (value.IsNull)
             {
@@ -189,7 +189,7 @@ namespace Opc.Ua.AMB.Server.Assets
             await m_gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                ServiceResult previous = await RunPreviousHandlersAsync(context, node, value, cancellationToken)
+                ServiceResult previous = await RunPreviousHandlerAsync(callContext, node, request)
                     .ConfigureAwait(false);
                 if (ServiceResult.IsBad(previous))
                 {
@@ -242,49 +242,16 @@ namespace Opc.Ua.AMB.Server.Assets
             }
         }
 
-        private async ValueTask<ServiceResult> RunPreviousHandlersAsync(
-            ISystemContext context,
-            NodeState node,
-            Variant value,
-            CancellationToken cancellationToken)
+        private async ValueTask<ServiceResult> RunPreviousHandlerAsync(
+            NodeCallbackContext context,
+            BaseVariableState node,
+            ValueWriteRequest request)
         {
-            if (m_previousAsync != null)
+            if (m_previous is CallbackValueSource { Write: { } previousWrite })
             {
-                AttributeWriteResult result = await m_previousAsync(context, node, value, cancellationToken)
+                AttributeWriteResult result = await previousWrite(context, node, request)
                     .ConfigureAwait(false);
                 return result.Result ?? ServiceResult.Good;
-            }
-            if (m_previousWriteAsync != null)
-            {
-                AttributeWriteResult result = await m_previousWriteAsync(
-                    context,
-                    node,
-                    NumericRange.Null,
-                    value,
-                    cancellationToken).ConfigureAwait(false);
-                return result.Result ?? ServiceResult.Good;
-            }
-
-            // A synchronous handler is skipped by the asynchronous write path
-            // once an asynchronous one is set, so it is run from here.
-            Variant copy = value;
-            if (m_previousSimple != null)
-            {
-                return m_previousSimple(context, node, ref copy) ?? ServiceResult.Good;
-            }
-            if (m_previous != null)
-            {
-                StatusCode statusCode = StatusCodes.Good;
-                DateTimeUtc timestamp = DateTimeUtc.Now;
-                return m_previous(
-                    context,
-                    node,
-                    NumericRange.Null,
-                    QualifiedName.Null,
-                    ref copy,
-                    ref statusCode,
-                    ref timestamp) ??
-                    ServiceResult.Good;
             }
             return ServiceResult.Good;
         }
@@ -339,10 +306,7 @@ namespace Opc.Ua.AMB.Server.Assets
         private readonly IAssetConfigurationStore m_store;
         private readonly int m_maxLength;
         private readonly ILogger m_logger;
-        private readonly NodeValueSimpleWriteEventHandlerAsync? m_previousAsync;
-        private readonly NodeValueWriteEventHandlerAsync? m_previousWriteAsync;
-        private readonly NodeValueSimpleEventHandler? m_previousSimple;
-        private readonly NodeValueEventHandler? m_previous;
+        private readonly VariableValueSource m_previous;
     }
 
     internal static partial class ConfigurableAssetIdLog

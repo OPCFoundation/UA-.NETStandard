@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # KeyCredentialService Developer Guide
 
 OPC 10000-12 §8 defines the **KeyCredentialService**. A Global Discovery
@@ -93,39 +98,45 @@ objects of type `KeyCredentialServiceType` (namespace 0):
 ```csharp
 // Browse the server for KeyCredentialServiceType instances
 var browser = new Browser(session);
-// ... or use the well-known NodeId if your GDS exposes one.
+// ... browse with browser.BrowseAsync(...), or use the well-known NodeId
+// if your GDS exposes one.
 ```
 
 ## Server-Side: Implementing a Provider
 
 ### IKeyCredentialRequestStore
 
-The server-side abstraction for the credential lifecycle:
+The server-side abstraction for the credential lifecycle. All members are
+asynchronous:
 
 ```csharp
 public interface IKeyCredentialRequestStore
 {
     // Begin a new credential request. Returns a request ID.
-    NodeId StartRequest(
+    ValueTask<NodeId> StartRequestAsync(
         string applicationUri,
         ByteString publicKey,
         string? securityPolicyUri,
-        ArrayOf<NodeId> requestedRoles);
+        ArrayOf<NodeId> requestedRoles,
+        CancellationToken cancellationToken = default);
 
-    // Complete or cancel a request. Returns issued credential data.
-    KeyCredentialRequestState FinishRequest(
+    // Complete or cancel a request. Returns the state and any issued credential data.
+    ValueTask<FinishKeyCredentialRequestResult> FinishRequestAsync(
         NodeId requestId,
         bool cancelRequest,
-        out string? credentialId,
-        out ByteString credentialSecret,
-        out string? certificateThumbprint,
-        out string? securityPolicyUri,
-        out ArrayOf<NodeId> grantedRoles);
+        CancellationToken cancellationToken = default);
 
     // Revoke a previously issued credential.
-    void Revoke(string credentialId);
+    ValueTask RevokeAsync(string credentialId, CancellationToken cancellationToken = default);
 }
 ```
+
+The GDS `ApplicationsNodeManager` binds every request to the caller's
+SecureChannel client certificate and to the registered application. It
+therefore requires a store that implements
+`IApplicationOwnedKeyCredentialRequestStore` (which extends
+`IClientCertificateBoundKeyCredentialRequestStore`); with any other store the
+methods fail with `BadSecurityChecksFailed`.
 
 ### Built-in Implementation
 
@@ -147,50 +158,60 @@ var store = new InMemoryKeyCredentialRequestStore(vault);
 
 ### Writing a Custom Implementation
 
-For production systems with approval workflows:
+For production systems with approval workflows, implement
+`IApplicationOwnedKeyCredentialRequestStore`. The sketch below shows the
+pattern for the base members; the bound and owned members
+(`StartOwnedBoundRequestAsync`, `FinishOwnedBoundRequestAsync`,
+`RevokeOwnedAsync`, …) additionally persist and compare the client
+certificate fingerprint and the application id:
 
 ```csharp
-public class DatabaseKeyCredentialStore : IKeyCredentialRequestStore
+public class DatabaseKeyCredentialStore : IApplicationOwnedKeyCredentialRequestStore
 {
-    private readonly IDbConnection _db;
+    private readonly IMyCredentialDatabase _db;
 
-    public NodeId StartRequest(
+    public async ValueTask<NodeId> StartRequestAsync(
         string applicationUri,
         ByteString publicKey,
         string? securityPolicyUri,
-        ArrayOf<NodeId> requestedRoles)
+        ArrayOf<NodeId> requestedRoles,
+        CancellationToken cancellationToken = default)
     {
         // 1. Insert a pending request into the database
         // 2. Return the generated request ID
         // 3. Optionally notify an admin for approval
-        var id = _db.InsertPendingRequest(applicationUri, publicKey);
+        uint id = await _db.InsertPendingRequestAsync(applicationUri, publicKey, cancellationToken);
         return new NodeId(id);
     }
 
-    public KeyCredentialRequestState FinishRequest(
+    public async ValueTask<FinishKeyCredentialRequestResult> FinishRequestAsync(
         NodeId requestId,
         bool cancelRequest,
-        out string? credentialId, ...)
+        CancellationToken cancellationToken = default)
     {
-        var record = _db.GetRequest(requestId);
+        var record = await _db.GetRequestAsync(requestId, cancellationToken);
         if (record.State == "Pending")
         {
             // Still awaiting approval
-            credentialId = null;
-            // ... set other out params to defaults
-            return KeyCredentialRequestState.New;
+            return new FinishKeyCredentialRequestResult { State = KeyCredentialRequestState.New };
         }
         // Return the approved credential
-        credentialId = record.CredentialId;
-        // ...
-        return KeyCredentialRequestState.Completed;
+        return new FinishKeyCredentialRequestResult
+        {
+            State = KeyCredentialRequestState.Completed,
+            CredentialId = record.CredentialId,
+            CredentialSecret = record.Secret,
+            // ...
+        };
     }
 
-    public void Revoke(string credentialId)
+    public async ValueTask RevokeAsync(string credentialId, CancellationToken cancellationToken = default)
     {
-        _db.RevokeCredential(credentialId);
+        await _db.RevokeCredentialAsync(credentialId, cancellationToken);
         // Optionally notify the target service to invalidate
     }
+
+    // ... bound and application-owned members
 }
 ```
 
@@ -201,7 +222,7 @@ Set the `KeyCredentialRequestStore` property on the
 or a custom server):
 
 ```csharp
-// In your INodeManagerFactory or server setup:
+// In your IAsyncNodeManagerFactory or server setup:
 var appNodeManager = new ApplicationsNodeManager(server, configuration, ...);
 appNodeManager.KeyCredentialRequestStore =
     new InMemoryKeyCredentialRequestStore(mySecretStore);
@@ -257,7 +278,8 @@ a durable secret store before calling `WithKeyCredentialPush()`.
 
 The standard folder remains in namespace 0. Created and restored credential
 instances use a nonstandard namespace owned by the binding node manager
-(the diagnostics namespace for `ConfigurationNodeManager`), so their
+(the diagnostics namespace of the `ServerNodeManager` that owns namespace 0
+and hosts the `ServerConfigurationService`), so their
 properties and methods are addressable through Read, Browse, and Call.
 Descendant NodeIds are allocated per instance through the configured factory,
 so creating another credential does not alias an existing credential's properties.
@@ -286,7 +308,8 @@ retains the standard clear-secret-over-encrypted-channel mode. Supplying a
 policy never causes ciphertext to be stored as if it were a plaintext secret.
 
 For direct construction, the original constructor remains available and
-`ConfigurationNodeManager.BindKeyCredentialPushAsync` supplies the server's
+`IServerConfigurationService.BindKeyCredentialPushAsync` (reached through
+`server.ServerConfiguration`) supplies the server's
 registry. A standalone caller can instead pass an `ICertificateRegistry`
 and `ISecurityPolicyRegistry` to the additional constructor. Temporary decode
 buffers are cleared; the credential record handed to a custom store remains
@@ -369,7 +392,7 @@ var gdsServer = new GlobalDiscoverySampleServer(
 
 // 3. After server starts, wire the store
 // (done automatically by ApplicationsNodeManager when
-//  KeyCredentialRequestStore is set before CreateAddressSpace)
+//  KeyCredentialRequestStore is set before the address space is created)
 
 // ── Client Side ──────────────────────────────────────
 

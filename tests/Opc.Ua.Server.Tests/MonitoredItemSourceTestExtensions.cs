@@ -44,11 +44,11 @@ namespace Opc.Ua.Server.Tests
         internal static (ServiceResult Result, bool Changed) ReleaseSource(
             this IMonitoredItemSourceManager manager,
             ServerSystemContext context,
-            ISampledDataChangeMonitoredItem monitoredItem,
+            IMonitoredItem monitoredItem,
             Action<ISystemContext, NodeHandle> removeNodeFromComponentCache)
         {
             return manager.ReleaseSource(
-                context, monitoredItem, ((IMonitoredItemGenerationBinding)monitoredItem).SourceRevision,
+                context, monitoredItem, MonitoredItemBinding.Get(monitoredItem).SourceRevision,
                 removeNodeFromComponentCache);
         }
 
@@ -59,13 +59,13 @@ namespace Opc.Ua.Server.Tests
             this IMonitoredItemSourceManager manager,
             ServerSystemContext context,
             NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
+            IMonitoredItem monitoredItem,
             Func<ISystemContext, NodeHandle, NodeState, NodeState> addNodeToComponentCache,
             Action<ISystemContext, NodeHandle> removeNodeFromComponentCache)
         {
             return manager.AdoptSource(
                 context, handle, monitoredItem, addNodeToComponentCache, removeNodeFromComponentCache,
-                ((IMonitoredItemGenerationBinding)monitoredItem).SourceRevision);
+                MonitoredItemBinding.Get(monitoredItem).SourceRevision);
         }
 
         /// <summary>
@@ -82,7 +82,7 @@ namespace Opc.Ua.Server.Tests
         internal static void BindSource(
             this IMonitoredItemGenerationBinding binding,
             IAsyncNodeManager nodeManager,
-            object managerHandle)
+            NodeHandle managerHandle)
         {
             Assert.That(binding.TryBindSource(binding.SourceRevision, nodeManager, managerHandle, out _), Is.True);
         }

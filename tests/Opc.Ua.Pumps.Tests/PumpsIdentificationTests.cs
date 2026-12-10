@@ -197,7 +197,7 @@ namespace Opc.Ua.Pumps.Tests
                 for (int i = 0; i < fieldNames.Length; i++)
                 {
                     var variable = (BaseVariableState)pump.Identification.Child(fieldNames[i])!;
-                    Assert.That(variable.OnSimpleWriteValueAsync, Is.Not.Null);
+                    Assert.That((variable.ValueSource as CallbackValueSource)?.Write, Is.Not.Null);
                     Assert.That(variable.AccessLevel & AccessLevels.CurrentWrite,
                         Is.EqualTo(i == 0 ? AccessLevels.CurrentWrite : 0));
                     Assert.That(variable.UserAccessLevel & AccessLevels.CurrentWrite,
@@ -264,7 +264,7 @@ namespace Opc.Ua.Pumps.Tests
             for (int i = 0; i < fieldNames.Length; i++)
             {
                 var variable = (BaseVariableState)pump.Identification.Child(fieldNames[i])!;
-                Assert.That(variable.OnSimpleWriteValueAsync, Is.Not.Null);
+                Assert.That((variable.ValueSource as CallbackValueSource)?.Write, Is.Not.Null);
                 Assert.That(variable.AccessLevel & AccessLevels.CurrentWrite,
                     Is.EqualTo(i <= failingField ? AccessLevels.CurrentWrite : 0));
                 Assert.That(variable.UserAccessLevel & AccessLevels.CurrentWrite,
@@ -299,13 +299,13 @@ namespace Opc.Ua.Pumps.Tests
                 await fixture.Manager.Runtime.WithRetainedIdentificationAsync(pump, store.Object, Permissions));
             var assetId = (BaseVariableState)pump.Identification.Child(Opc.Ua.Di.BrowseNames.AssetId)!;
             Assert.That(assetId.WrappedValue, Is.EqualTo(Variant.From("default-asset")));
-            Assert.That(assetId.OnSimpleWriteValueAsync, Is.Null);
+            Assert.That((assetId.ValueSource as CallbackValueSource)?.Write, Is.Null);
             store.Setup(value => value.GetValueAsync(
                     It.IsAny<string>(), Opc.Ua.Di.BrowseNames.ComponentName, It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string?)null);
             await fixture.Manager.Runtime.WithRetainedIdentificationAsync(pump, store.Object, Permissions);
             Assert.That(assetId.WrappedValue, Is.EqualTo(Variant.From("persisted")));
-            Assert.That(assetId.OnSimpleWriteValueAsync, Is.Not.Null);
+            Assert.That((assetId.ValueSource as CallbackValueSource)?.Write, Is.Not.Null);
         }
 
         /// <summary>
@@ -348,7 +348,7 @@ namespace Opc.Ua.Pumps.Tests
                     pump, store.Object, Permissions, cancellation.Token));
             var assetId = (BaseVariableState)pump.Identification.Child(Opc.Ua.Di.BrowseNames.AssetId)!;
             Assert.That(assetId.WrappedValue, Is.EqualTo(Variant.From("default-asset")));
-            Assert.That(assetId.OnSimpleWriteValueAsync, Is.Null);
+            Assert.That((assetId.ValueSource as CallbackValueSource)?.Write, Is.Null);
         }
 
         /// <summary>
@@ -381,7 +381,7 @@ namespace Opc.Ua.Pumps.Tests
             })
             {
                 var variable = (BaseVariableState)pump.Identification.Child(field)!;
-                Assert.That(variable.OnSimpleWriteValueAsync, Is.Null);
+                Assert.That((variable.ValueSource as CallbackValueSource)?.Write, Is.Null);
                 Assert.That(variable.AccessLevel & AccessLevels.CurrentWrite, Is.Zero);
             }
             Assert.That(Value(pump, Opc.Ua.Di.BrowseNames.AssetId), Is.EqualTo(Variant.From("default-asset")));
@@ -412,7 +412,7 @@ namespace Opc.Ua.Pumps.Tests
             Assert.That(Value(pump, Opc.Ua.Di.BrowseNames.ComponentName),
                 Is.EqualTo(Variant.From(new LocalizedText("en", "default-name"))));
             Assert.That(((BaseVariableState)pump.Identification.Child(Opc.Ua.Di.BrowseNames.AssetId)!)
-                .OnSimpleWriteValueAsync, Is.Null);
+                .ValueSource, Is.SameAs(VariableValueSource.Stored));
         }
 
         /// <summary>
@@ -440,7 +440,7 @@ namespace Opc.Ua.Pumps.Tests
             await Assert.ThrowsAsync<ArgumentException>(async () =>
                 await fixture.Manager.Runtime.WithRetainedIdentificationAsync(pump, store.Object, permissions));
             var assetId = (BaseVariableState)pump.Identification.Child(Opc.Ua.Di.BrowseNames.AssetId)!;
-            Assert.That(assetId.OnSimpleWriteValueAsync, Is.Null);
+            Assert.That((assetId.ValueSource as CallbackValueSource)?.Write, Is.Null);
             Assert.That(assetId.AccessLevel & AccessLevels.CurrentWrite, Is.Zero);
             store.Verify(value => value.GetValueAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -456,13 +456,36 @@ namespace Opc.Ua.Pumps.Tests
             await fixture.StartAsync();
             IPumpBuilder pump = await CreateAsync(fixture, "ExistingBinding");
             var assetId = (BaseVariableState)pump.Identification.Child(Opc.Ua.Di.BrowseNames.AssetId)!;
-            assetId.OnSimpleWriteValueAsync = static (_, _, _, _) =>
-                new ValueTask<AttributeWriteResult>(new AttributeWriteResult(StatusCodes.BadNotWritable));
-            var original = assetId.OnSimpleWriteValueAsync;
+            assetId.ValueSource = new CallbackValueSource(null, static (_, _, _) =>
+                new ValueTask<AttributeWriteResult>(new AttributeWriteResult(StatusCodes.BadNotWritable)));
+            VariableValueSource original = assetId.ValueSource;
             Mock<IAssetConfigurationStore> store = Store();
             await Assert.ThrowsAsync<InvalidOperationException>(async () =>
                 await fixture.Manager.Runtime.WithRetainedIdentificationAsync(pump, store.Object, Permissions));
-            Assert.That(assetId.OnSimpleWriteValueAsync, Is.SameAs(original));
+            Assert.That(assetId.ValueSource, Is.SameAs(original));
+            store.Verify(value => value.GetValueAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        /// <summary>
+        /// A read-only external source keeps its live reader: persistence would replace it.
+        /// </summary>
+        [Test]
+        public async Task ReadOnlyExternalSourcePreventsRetainedBindingAsync()
+        {
+            await using var fixture = new PumpsServerFixture();
+            await fixture.StartAsync();
+            IPumpBuilder pump = await CreateAsync(fixture, "ExternalBinding");
+            var assetId = (BaseVariableState)pump.Identification.Child(Opc.Ua.Di.BrowseNames.AssetId)!;
+            assetId.ValueSource = new ExternalValueSource(new Mock<IExternalValueProvider>().Object)
+            {
+                Writable = false
+            };
+            VariableValueSource original = assetId.ValueSource;
+            Mock<IAssetConfigurationStore> store = Store();
+            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await fixture.Manager.Runtime.WithRetainedIdentificationAsync(pump, store.Object, Permissions));
+            Assert.That(assetId.ValueSource, Is.SameAs(original));
             store.Verify(value => value.GetValueAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         }

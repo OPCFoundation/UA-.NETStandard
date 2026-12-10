@@ -89,11 +89,105 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
+        /// <summary>
+        /// A startup that fails after both managers started and were bound (here in the
+        /// discovery setup) still shuts them down before the datastore is disposed.
+        /// </summary>
+        [Test]
+        public async Task FailureAfterBindingShutsDownTheStartedManagersAsync()
+        {
+            var state = new StartupState { FailDiscoveryAfterStartup = true };
+            state.Store
+                .Setup(value => value.RestoreSubscriptionsAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => new RestoreSubscriptionResult(true, []));
+            var fixture = new ServerFixture<RestoreRetryServer>(t => state.CreateServer(t))
+            {
+                DurableSubscriptionsEnabled = true
+            };
+            try
+            {
+                await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await fixture.StartAsync().ConfigureAwait(false));
+
+                Assert.That(state.SessionManagers, Has.Count.EqualTo(1));
+                Assert.That(state.SubscriptionManagers, Has.Count.EqualTo(1));
+                Assert.Multiple(() =>
+                {
+                    Assert.That(state.SubscriptionManagers[0].ShutDown, Is.True,
+                        "the started subscription manager is stopped");
+                    Assert.That(state.SessionManagers[0].ShutDown, Is.True,
+                        "the started session manager is stopped");
+                    Assert.That(state.SubscriptionManagers[0].Disposed, Is.True);
+                    Assert.That(state.SessionManagers[0].Disposed, Is.True);
+                });
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
+                state.Servers[0].Dispose();
+            }
+        }
+
+        /// <summary>
+        /// A subscription manager that fails to shut down after a post-bind startup failure
+        /// keeps its dependencies: nothing is disposed, and a later stop retries only the
+        /// failed stage and then releases everything.
+        /// </summary>
+        [Test]
+        public async Task FailedShutdownAfterBindingKeepsTheDependenciesForAStopRetryAsync()
+        {
+            var state = new StartupState { FailDiscoveryAfterStartup = true, FailFirstSubscriptionShutdown = true };
+            state.Store
+                .Setup(value => value.RestoreSubscriptionsAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => new RestoreSubscriptionResult(true, []));
+            var fixture = new ServerFixture<RestoreRetryServer>(t => state.CreateServer(t))
+            {
+                DurableSubscriptionsEnabled = true
+            };
+            try
+            {
+                await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await fixture.StartAsync().ConfigureAwait(false));
+
+                TrackingSubscriptionManager subscriptions = state.SubscriptionManagers[0];
+                TrackingSessionManager sessions = state.SessionManagers[0];
+                Assert.Multiple(() =>
+                {
+                    Assert.That(subscriptions.ShutdownCount, Is.EqualTo(1));
+                    Assert.That(subscriptions.Disposed, Is.False,
+                        "the manager that failed to stop keeps its datastore");
+                    Assert.That(sessions.ShutDown, Is.True);
+                    Assert.That(sessions.Disposed, Is.False,
+                        "the datastore is retained for the stop retry");
+                });
+
+                await state.Servers[0].StopAsync().ConfigureAwait(false);
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That(subscriptions.ShutdownCount, Is.EqualTo(2));
+                    Assert.That(subscriptions.Disposed, Is.True);
+                    Assert.That(sessions.ShutdownCount, Is.EqualTo(1),
+                        "the session stage completed during the failed startup");
+                    Assert.That(sessions.Disposed, Is.True);
+                });
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
+                state.Servers[0].Dispose();
+            }
+        }
+
         private sealed class StartupState
         {
             public Mock<ISubscriptionStore> Store { get; } = new Mock<ISubscriptionStore>();
 
             public bool FailRestoreOf41 { get; set; } = true;
+
+            public bool FailDiscoveryAfterStartup { get; set; }
+
+            public bool FailFirstSubscriptionShutdown { get; set; }
 
             public List<RestoreRetryServer> Servers { get; } = [];
 
@@ -121,9 +215,13 @@ namespace Opc.Ua.Server.Tests
                 : base(telemetry)
             {
                 m_state = state;
+                Services
+                    .AddComponent<ISessionManager>(CreateTrackingSessionManager)
+                    .AddComponent<ISubscriptionManager>(CreateTrackingSubscriptionManager)
+                    .AddComponent<ISubscriptionStore>((_, _) => m_state.Store.Object);
             }
 
-            protected override ISessionManager CreateSessionManager(
+            private TrackingSessionManager CreateTrackingSessionManager(
                 IServerInternal server,
                 ApplicationConfiguration configuration)
             {
@@ -132,20 +230,13 @@ namespace Opc.Ua.Server.Tests
                 return manager;
             }
 
-            protected override ISubscriptionManager CreateSubscriptionManager(
+            private TrackingSubscriptionManager CreateTrackingSubscriptionManager(
                 IServerInternal server,
                 ApplicationConfiguration configuration)
             {
                 var manager = new TrackingSubscriptionManager(server, configuration, m_state);
                 m_state.SubscriptionManagers.Add(manager);
                 return manager;
-            }
-
-            protected override ISubscriptionStore? CreateSubscriptionStore(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                return m_state.Store.Object;
             }
         }
 
@@ -158,11 +249,13 @@ namespace Opc.Ua.Server.Tests
 
             public bool Disposed { get; private set; }
 
-            public bool ShutDown { get; private set; }
+            public bool ShutDown => ShutdownCount > 0;
+
+            public int ShutdownCount { get; private set; }
 
             public override ValueTask ShutdownAsync(CancellationToken cancellationToken = default)
             {
-                ShutDown = true;
+                ShutdownCount++;
                 return base.ShutdownAsync(cancellationToken);
             }
 
@@ -176,6 +269,7 @@ namespace Opc.Ua.Server.Tests
         private sealed class TrackingSubscriptionManager : SubscriptionManager
         {
             private readonly StartupState m_state;
+            private readonly ApplicationConfiguration m_configuration;
 
             public TrackingSubscriptionManager(
                 IServerInternal server,
@@ -184,9 +278,35 @@ namespace Opc.Ua.Server.Tests
                 : base(server, configuration)
             {
                 m_state = state;
+                m_configuration = configuration;
             }
 
             public bool Disposed { get; private set; }
+
+            public bool ShutDown => ShutdownCount > 0;
+
+            public int ShutdownCount { get; private set; }
+
+            public override async ValueTask StartupAsync(CancellationToken cancellationToken = default)
+            {
+                await base.StartupAsync(cancellationToken).ConfigureAwait(false);
+                if (m_state.FailDiscoveryAfterStartup)
+                {
+                    // the discovery setup after the binding rejects an endpoint without a URL.
+                    m_configuration.ServerConfiguration!.RegistrationEndpoint =
+                        new EndpointDescription { EndpointUrl = string.Empty };
+                }
+            }
+
+            public override ValueTask ShutdownAsync(CancellationToken cancellationToken = default)
+            {
+                ShutdownCount++;
+                if (m_state.FailFirstSubscriptionShutdown && ShutdownCount == 1)
+                {
+                    throw new ServiceResultException(StatusCodes.BadInternalError);
+                }
+                return base.ShutdownAsync(cancellationToken);
+            }
 
             protected override ValueTask<ISubscription> RestoreSubscriptionAsync(
                 IStoredSubscription storedSubscription,

@@ -412,12 +412,12 @@ namespace Opc.Ua.WotCon.Server.Assets
                 variable.StatusCode = StatusCodes.Good;
                 if (authored && form is not null)
                 {
-                    variable.OnSimpleReadValueAsync = (_, _, token) => ReadFromProviderAsync(entry, tag, token);
-                    if (!readOnly)
-                    {
-                        variable.OnSimpleWriteValueAsync = (_, _, value, token) =>
-                            WriteToProviderAsync(entry, tag, value, token);
-                    }
+                    variable.ValueSource = new CallbackValueSource(
+                        (context, _, _) => ReadFromProviderAsync(entry, tag, context.CancellationToken),
+                        readOnly
+                            ? null
+                            : (context, _, request) =>
+                                WriteToProviderAsync(entry, tag, request.Value, context.CancellationToken));
                 }
                 entry.Properties.Add(variable.NodeId, (variable, tag));
             }
@@ -433,8 +433,8 @@ namespace Opc.Ua.WotCon.Server.Assets
                 var tag = new WotActionTag(
                     affordance.Name, method.NodeId, inputs.ToList(), outputs.ToList(), form,
                     affordance.ConditionAction, affordance.ActsOn);
-                method.OnCallMethod2Async = (_, _, _, input, output, token) =>
-                    InvokeActionAsync(entry, tag, input, output, token);
+                method.OnCall = (context, call) =>
+                    InvokeActionAsync(entry, tag, call.InputArguments, call.OutputArguments, context.CancellationToken);
                 entry.Actions.Add(method.NodeId, (method, tag));
             }
             foreach (NodeState node in graph.Nodes.ToList())

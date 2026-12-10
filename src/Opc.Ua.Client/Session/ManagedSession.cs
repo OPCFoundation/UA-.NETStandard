@@ -345,9 +345,7 @@ namespace Opc.Ua.Client
             {
                 locales = (string[])[.. options.PreferredLocales];
             }
-#pragma warning disable CS0618 // Preserve eager identities; TODO: remove when the compatibility option is retired.
             IUserIdentity? identity = options.Identity;
-#pragma warning restore CS0618
             if (redundancyHandler == null && options.EnableServerRedundancy)
             {
                 redundancyHandler = new DefaultServerRedundancyHandler(
@@ -823,16 +821,6 @@ namespace Opc.Ua.Client
         }
 
         /// <inheritdoc/>
-        [Obsolete("The classic subscription template is deprecated. Use the managed " +
-            "subscription model (ISubscriptionManager.Add with SubscriptionOptions) instead. " +
-            "See docs/MigrationGuide.md.")]
-        public Subscription DefaultSubscription
-        {
-            get => InnerSession.DefaultSubscription;
-            set => InnerSession.DefaultSubscription = value;
-        }
-
-        /// <inheritdoc/>
         public int KeepAliveInterval
         {
             get => m_session?.KeepAliveInterval ?? 5000;
@@ -1008,30 +996,6 @@ namespace Opc.Ua.Client
         {
             add => m_publishError += value;
             remove => m_publishError -= value;
-        }
-
-        /// <inheritdoc/>
-        [Obsolete("Use an ISubscriptionAcknowledgementProvider (ManagedSessionOptions.AcknowledgementProvider) " +
-            "or AcknowledgementMode.AfterConfirmation instead. See docs/Subscriptions.md.")]
-        public event PublishSequenceNumbersToAcknowledgeEventHandler
-            PublishSequenceNumbersToAcknowledge
-        {
-            add
-            {
-                lock (m_acknowledgementEventLock)
-                {
-                    m_publishSequenceNumbersToAcknowledge += value;
-                    UpdateAcknowledgementForwardingLocked();
-                }
-            }
-            remove
-            {
-                lock (m_acknowledgementEventLock)
-                {
-                    m_publishSequenceNumbersToAcknowledge -= value;
-                    UpdateAcknowledgementForwardingLocked();
-                }
-            }
         }
 
         /// <inheritdoc/>
@@ -1409,26 +1373,6 @@ namespace Opc.Ua.Client
                     subscriptionId, sequenceNumber, ct)
                     .ConfigureAwait(false);
             }
-        }
-
-        /// <inheritdoc/>
-        [Obsolete("Channels are now managed centrally via IClientChannelManager. " +
-            "Use ManagedSessionBuilder.WithChannelManager(...) or " +
-            "Session.CreateAsync(IClientChannelManager, ...) instead of manual " +
-            "AttachChannel/DetachChannel. This method remains functional for back-compat.")]
-        public void AttachChannel(ITransportChannel channel)
-        {
-            InnerSession.AttachChannel(channel);
-        }
-
-        /// <inheritdoc/>
-        [Obsolete("Channels are now managed centrally via IClientChannelManager. " +
-            "Use ManagedSessionBuilder.WithChannelManager(...) or " +
-            "Session.CreateAsync(IClientChannelManager, ...) instead of manual " +
-            "AttachChannel/DetachChannel. This method remains functional for back-compat.")]
-        public void DetachChannel()
-        {
-            InnerSession.DetachChannel();
         }
 
         /// <inheritdoc/>
@@ -3389,11 +3333,6 @@ namespace Opc.Ua.Client
             session.Notification += OnInnerNotification;
             session.PublishError += OnInnerPublishError;
             session.SessionGenerationChanged += OnInnerSessionGenerationChanged;
-            lock (m_acknowledgementEventLock)
-            {
-                m_acknowledgementEventSession = session;
-                UpdateAcknowledgementForwardingLocked();
-            }
             session.SubscriptionsChanged +=
                 OnInnerSubscriptionsChanged;
             session.SessionClosing += OnInnerSessionClosing;
@@ -3412,18 +3351,6 @@ namespace Opc.Ua.Client
             session.Notification -= OnInnerNotification;
             session.PublishError -= OnInnerPublishError;
             session.SessionGenerationChanged -= OnInnerSessionGenerationChanged;
-            lock (m_acknowledgementEventLock)
-            {
-                if (ReferenceEquals(m_acknowledgementEventSession, session))
-                {
-                    m_acknowledgementEventSession = null;
-                }
-                if (ReferenceEquals(m_acknowledgementForwardingTarget, session))
-                {
-                    DetachAcknowledgementForwardingLocked();
-                }
-                UpdateAcknowledgementForwardingLocked();
-            }
             session.SubscriptionsChanged -=
                 OnInnerSubscriptionsChanged;
             session.SessionClosing -= OnInnerSessionClosing;
@@ -3592,52 +3519,6 @@ namespace Opc.Ua.Client
         private void OnInnerPublishError(ISession session, PublishErrorEventArgs e)
         {
             m_publishError?.Invoke(this, e);
-        }
-
-        private void OnInnerPublishSequenceNumbers(
-            ISession session,
-            PublishSequenceNumbersToAcknowledgeEventArgs e)
-        {
-            m_publishSequenceNumbersToAcknowledge?.Invoke(this, e);
-        }
-
-        /// <summary>
-        /// Forwards the obsolete acknowledgement event from the bound session only while the
-        /// application handles it, so that the session reports no deferral policy otherwise
-        /// and the Publish path keeps its validation-only fast path.
-        /// </summary>
-        private void UpdateAcknowledgementForwardingLocked()
-        {
-            Session? desired = m_publishSequenceNumbersToAcknowledge != null
-                ? m_acknowledgementEventSession
-                : null;
-            if (ReferenceEquals(desired, m_acknowledgementForwardingTarget))
-            {
-                return;
-            }
-            DetachAcknowledgementForwardingLocked();
-            if (desired != null)
-            {
-#pragma warning disable CS0618 // Forwards the obsolete acknowledgement event until it is removed.
-                desired.PublishSequenceNumbersToAcknowledge += OnInnerPublishSequenceNumbers;
-#pragma warning restore CS0618
-                m_acknowledgementForwardingTarget = desired;
-            }
-        }
-
-        /// <summary>
-        /// Stops forwarding the obsolete acknowledgement event.
-        /// </summary>
-        private void DetachAcknowledgementForwardingLocked()
-        {
-            if (m_acknowledgementForwardingTarget != null)
-            {
-#pragma warning disable CS0618 // Forwards the obsolete acknowledgement event until it is removed.
-                m_acknowledgementForwardingTarget.PublishSequenceNumbersToAcknowledge -=
-                    OnInnerPublishSequenceNumbers;
-#pragma warning restore CS0618
-                m_acknowledgementForwardingTarget = null;
-            }
         }
 
         private void OnInnerSubscriptionsChanged(object? sender, EventArgs e)
@@ -4104,24 +3985,6 @@ namespace Opc.Ua.Client
         private KeepAliveEventHandler? m_keepAlive;
         private NotificationEventHandler? m_notification;
         private PublishErrorEventHandler? m_publishError;
-        private PublishSequenceNumbersToAcknowledgeEventHandler? m_publishSequenceNumbersToAcknowledge;
-
-        /// <summary>
-        /// Guards the forwarding of the obsolete acknowledgement event.
-        /// </summary>
-        private readonly Lock m_acknowledgementEventLock = new();
-
-        /// <summary>
-        /// The bound session whose acknowledgement event is forwarded while the application
-        /// handles it. Guarded by <see cref="m_acknowledgementEventLock"/>.
-        /// </summary>
-        private Session? m_acknowledgementEventSession;
-
-        /// <summary>
-        /// The session the forwarder is attached to. Guarded by
-        /// <see cref="m_acknowledgementEventLock"/>.
-        /// </summary>
-        private Session? m_acknowledgementForwardingTarget;
         private EventHandler? m_subscriptionsChanged;
         private EventHandler? m_sessionClosing;
         private EventHandler? m_sessionConfigurationChanged;

@@ -187,7 +187,9 @@ namespace Opc.Ua.Server.Tests
             var server = new Mock<IServerInternal>();
             server.SetupGet(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
             server.SetupGet(s => s.MonitoredItemQueueFactory).Returns(Mock.Of<IMonitoredItemQueueFactory>());
-            server.SetupGet(s => s.DiagnosticsNodeManager).Returns(Mock.Of<IDiagnosticsNodeManager>());
+            server.SetupGet(s => s.ServerNodeManager).Returns(Mock.Of<IServerNodeManager>());
+            server.SetupGet(s => s.Diagnostics).Returns(Mock.Of<IServerDiagnostics>());
+            server.SetupGet(s => s.Capabilities).Returns(Mock.Of<IServerCapabilitiesRegistry>());
             server.SetupGet(s => s.NamespaceUris).Returns(new NamespaceTable());
             server.SetupGet(s => s.ServerUris).Returns(new StringTable());
             server.SetupGet(s => s.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));

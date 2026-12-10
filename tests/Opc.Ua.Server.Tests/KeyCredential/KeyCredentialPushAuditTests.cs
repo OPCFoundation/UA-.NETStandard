@@ -39,19 +39,21 @@ namespace Opc.Ua.Server.Tests.KeyCredential
             await subject.BindAsync(folder, context).ConfigureAwait(false);
             DateTime before = DateTime.UtcNow;
 
-            CreateCredentialMethodStateResult create = await folder.CreateCredential!.OnCallAsync!(
-                context, folder.CreateCredential, folder.NodeId, "ServiceA", kResourceUri,
-                KeyCredentialBridgeOptions.DefaultProfileUri, [], CancellationToken.None).ConfigureAwait(false);
+            CreateCredentialMethodStateResult create = await folder.CreateCredential!.OnCall!(
+                new NodeCallbackContext(context),
+                folder.CreateCredential, folder.NodeId, "ServiceA", kResourceUri,
+                KeyCredentialBridgeOptions.DefaultProfileUri, []).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(create.ServiceResult), Is.True);
             KeyCredentialConfigurationState node = FindCredential(folder, context, create.CredentialNodeId);
 
-            KeyCredentialUpdateMethodStateResult update = await node.UpdateCredential!.OnCallAsync!(
-                context, node.UpdateCredential, node.NodeId, "credential-1", ByteString.From([9, 8, 7, 6]),
-                string.Empty, string.Empty, CancellationToken.None).ConfigureAwait(false);
+            KeyCredentialUpdateMethodStateResult update = await node.UpdateCredential!.OnCall!(
+                new NodeCallbackContext(context),
+                node.UpdateCredential, node.NodeId, "credential-1", ByteString.From([9, 8, 7, 6]),
+                string.Empty, string.Empty).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(update.ServiceResult), Is.True);
 
-            ServiceResult delete = await node.DeleteCredential!.OnCallMethod2Async!(
-                context, node.DeleteCredential, node.NodeId, [], [], CancellationToken.None).ConfigureAwait(false);
+            ServiceResult delete = await node.DeleteCredential!.InvokeOnCallAsync(
+                context, node.NodeId, [], []).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(delete), Is.True);
 
             Assert.That(events, Has.Count.EqualTo(3));
@@ -67,7 +69,7 @@ namespace Opc.Ua.Server.Tests.KeyCredential
                 "The credential secret must not be copied into the audit event.");
 
             Assert.That(events[2], Is.InstanceOf<KeyCredentialDeletedAuditEventState>());
-            AssertMethodAudit(events[2], node.DeleteCredential, node.NodeId, status: true, before);
+            AssertMethodAudit(events[2], node.DeleteCredential!, node.NodeId, status: true, before);
             Assert.That(((KeyCredentialAuditEventState)events[2]).ResourceUri!.Value, Is.EqualTo(kResourceUri));
         }
 
@@ -81,15 +83,17 @@ namespace Opc.Ua.Server.Tests.KeyCredential
             ServerSystemContext admin = CreateContext(server.Object, UserTokenType.UserName,
                 ObjectIds.WellKnownRole_SecurityAdmin);
             await subject.BindAsync(folder, admin).ConfigureAwait(false);
-            CreateCredentialMethodStateResult create = await folder.CreateCredential!.OnCallAsync!(
-                admin, folder.CreateCredential, folder.NodeId, "ServiceA", kResourceUri,
-                KeyCredentialBridgeOptions.DefaultProfileUri, [], CancellationToken.None).ConfigureAwait(false);
+            CreateCredentialMethodStateResult create = await folder.CreateCredential!.OnCall!(
+                new NodeCallbackContext(admin),
+                folder.CreateCredential, folder.NodeId, "ServiceA", kResourceUri,
+                KeyCredentialBridgeOptions.DefaultProfileUri, []).ConfigureAwait(false);
             KeyCredentialConfigurationState node = FindCredential(folder, admin, create.CredentialNodeId);
             events.Clear();
 
-            KeyCredentialUpdateMethodStateResult update = await node.UpdateCredential!.OnCallAsync!(
-                CreateContext(server.Object, UserTokenType.Anonymous), node.UpdateCredential, node.NodeId,
-                "credential-1", ByteString.From([1, 2, 3, 4]), string.Empty, string.Empty, CancellationToken.None)
+            KeyCredentialUpdateMethodStateResult update = await node.UpdateCredential!.OnCall!(
+                new NodeCallbackContext(CreateContext(server.Object, UserTokenType.Anonymous)),
+                node.UpdateCredential, node.NodeId,
+                "credential-1", ByteString.From([1, 2, 3, 4]), string.Empty, string.Empty)
                 .ConfigureAwait(false);
 
             Assert.That(update.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
@@ -109,12 +113,13 @@ namespace Opc.Ua.Server.Tests.KeyCredential
                 ObjectIds.WellKnownRole_SecurityAdmin);
             await subject.BindAsync(folder, context).ConfigureAwait(false);
 
-            CreateCredentialMethodStateResult create = await folder.CreateCredential!.OnCallAsync!(
-                context, folder.CreateCredential, folder.NodeId, "ServiceA", kResourceUri,
-                KeyCredentialBridgeOptions.DefaultProfileUri, [], CancellationToken.None).ConfigureAwait(false);
+            CreateCredentialMethodStateResult create = await folder.CreateCredential!.OnCall!(
+                new NodeCallbackContext(context),
+                folder.CreateCredential, folder.NodeId, "ServiceA", kResourceUri,
+                KeyCredentialBridgeOptions.DefaultProfileUri, []).ConfigureAwait(false);
             KeyCredentialConfigurationState node = FindCredential(folder, context, create.CredentialNodeId);
-            await node.DeleteCredential!.OnCallMethod2Async!(
-                context, node.DeleteCredential, node.NodeId, [], [], CancellationToken.None).ConfigureAwait(false);
+            await node.DeleteCredential!.InvokeOnCallAsync(
+                context, node.NodeId, [], []).ConfigureAwait(false);
 
             Assert.That(events, Is.Empty);
         }
@@ -130,18 +135,20 @@ namespace Opc.Ua.Server.Tests.KeyCredential
             ServerSystemContext context = CreateContext(server.Object, UserTokenType.UserName,
                 ObjectIds.WellKnownRole_SecurityAdmin);
             await subject.BindAsync(folder, context).ConfigureAwait(false);
-            CreateCredentialMethodStateResult create = await folder.CreateCredential!.OnCallAsync!(
-                context, folder.CreateCredential, folder.NodeId, "ServiceA", kResourceUri,
-                KeyCredentialBridgeOptions.DefaultProfileUri, [], CancellationToken.None).ConfigureAwait(false);
+            CreateCredentialMethodStateResult create = await folder.CreateCredential!.OnCall!(
+                new NodeCallbackContext(context),
+                folder.CreateCredential, folder.NodeId, "ServiceA", kResourceUri,
+                KeyCredentialBridgeOptions.DefaultProfileUri, []).ConfigureAwait(false);
             KeyCredentialConfigurationState node = FindCredential(folder, context, create.CredentialNodeId);
             events.Clear();
             store.Throw = true;
             DateTime before = DateTime.UtcNow;
 
             Assert.That(
-                async () => await node.UpdateCredential!.OnCallAsync!(
-                    context, node.UpdateCredential, node.NodeId, "credential-1", ByteString.From([5, 6, 7, 8]),
-                    string.Empty, string.Empty, CancellationToken.None).ConfigureAwait(false),
+                async () => await node.UpdateCredential!.OnCall!(
+                    new NodeCallbackContext(context),
+                    node.UpdateCredential, node.NodeId, "credential-1", ByteString.From([5, 6, 7, 8]),
+                    string.Empty, string.Empty).ConfigureAwait(false),
                 Throws.InvalidOperationException);
 
             Assert.That(events, Has.Count.EqualTo(1));
@@ -162,9 +169,10 @@ namespace Opc.Ua.Server.Tests.KeyCredential
             ServerSystemContext context = CreateContext(server.Object, UserTokenType.UserName,
                 ObjectIds.WellKnownRole_SecurityAdmin);
             await subject.BindAsync(folder, context).ConfigureAwait(false);
-            CreateCredentialMethodStateResult create = await folder.CreateCredential!.OnCallAsync!(
-                context, folder.CreateCredential, folder.NodeId, "ServiceA", kResourceUri,
-                KeyCredentialBridgeOptions.DefaultProfileUri, [], CancellationToken.None).ConfigureAwait(false);
+            CreateCredentialMethodStateResult create = await folder.CreateCredential!.OnCall!(
+                new NodeCallbackContext(context),
+                folder.CreateCredential, folder.NodeId, "ServiceA", kResourceUri,
+                KeyCredentialBridgeOptions.DefaultProfileUri, []).ConfigureAwait(false);
             KeyCredentialConfigurationState node = FindCredential(folder, context, create.CredentialNodeId);
             events.Clear();
 

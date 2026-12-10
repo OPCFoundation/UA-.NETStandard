@@ -23,7 +23,9 @@ namespace Opc.Ua.Aot.Tests
             INodeManagerLifecycle lifecycle = fixture.ServerFixture.Server.NodeManagerLifecycle;
             LifecycleResult added = await lifecycle.ApplyAsync(
                 [LifecycleChange.Add(CreateFactory(namespaceUri))]).ConfigureAwait(false);
-            NodeManagerSlot slot = added.Registrations[0].Slot;
+            NodeManagerSlot slot = added.ChangedSlots[0];
+            await Assert.That(slot.TryGetCurrent(out NodeManagerSlotSnapshot initial)).IsTrue();
+            await Assert.That(initial.Generation).IsEqualTo(1);
             LifecycleResult current = added;
             try
             {
@@ -44,12 +46,6 @@ namespace Opc.Ua.Aot.Tests
                 await using IPreparedChanges replacement = await writer.PrepareAsync(
                     [LifecycleChange.Replace(slot, CreateFactory(namespaceUri, includeCustomType: false))])
                     .ConfigureAwait(false);
-                if (!replacement.Registrations[0].TryGetNodeManager(out IAsyncNodeManager? replacementManager) ||
-                    replacementManager is null)
-                {
-                    throw new InvalidOperationException("The prepared replacement must retain its candidate manager.");
-                }
-                replacement.SetMetadata(slot, new ChangeSetReadImage(replacementManager));
                 int decisions = 0;
                 int publications = 0;
                 current = await replacement.CommitAsync(_ =>
@@ -64,8 +60,9 @@ namespace Opc.Ua.Aot.Tests
                     }
                 }).ConfigureAwait(false);
                 await Assert.That(replacement.IsCommitted).IsTrue();
-                await Assert.That(current.Registrations[0].Slot).IsSameReferenceAs(slot);
-                await Assert.That(current.Registrations[0].Generation).IsEqualTo(2);
+                await Assert.That(current.ChangedSlots[0]).IsSameReferenceAs(slot);
+                await Assert.That(slot.TryGetCurrent(out NodeManagerSlotSnapshot replaced)).IsTrue();
+                await Assert.That(replaced.Generation).IsEqualTo(2);
                 await Assert.That(current.Issues.Count).IsEqualTo(1);
                 await Assert.That(current.Issues[0].IsRetryable).IsTrue();
                 await current.RetryReconciliationAsync().ConfigureAwait(false);
@@ -76,8 +73,6 @@ namespace Opc.Ua.Aot.Tests
                     .IsEqualTo(ObjectTypeIds.BaseObjectType);
                 await Assert.That(decisions).IsEqualTo(1);
                 await Assert.That(publications).IsEqualTo(2);
-                await Assert.That((added.PublishedSlots.ToArray() ?? [])
-                    .Single(value => value.Slot == slot).Generation).IsEqualTo(1);
                 await Assert.That(writer.IsCurrent).IsTrue();
             }
             finally
@@ -87,7 +82,7 @@ namespace Opc.Ua.Aot.Tests
                 await removed.Retired.ConfigureAwait(false);
                 await current.Retired.ConfigureAwait(false);
                 await Assert.That(slot.TryGetCurrent(out _)).IsFalse();
-                await Assert.That(removed.RetirementStatus).IsEqualTo(NodeManagerRetirementStatus.Completed);
+                await Assert.That(removed.Retired.Status).IsEqualTo(TaskStatus.RanToCompletion);
             }
         }
 
@@ -130,11 +125,5 @@ namespace Opc.Ua.Aot.Tests
                 ]
             });
         }
-
-        /// <summary>
-        /// Carries typed generation metadata through the native prepared unit.
-        /// </summary>
-        /// <param name="Owner">The exact unpublished candidate.</param>
-        private sealed record ChangeSetReadImage(IAsyncNodeManager Owner) : INodeManagerReadImage;
     }
 }

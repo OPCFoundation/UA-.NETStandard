@@ -61,7 +61,7 @@ namespace Boiler
         /// </summary>
         /// <remarks>
         /// The externalReferences is an out parameter that allows the node manager to link to nodes
-        /// in other node managers. For example, the 'Objects' node is managed by the CoreNodeManager and
+        /// in other node managers. For example, the 'Objects' node is managed by the server node manager (ServerNodeManager) and
         /// should have a reference to the root folder node(s) exposed by this node manager.
         /// </remarks>
         public override async ValueTask CreateAddressSpaceAsync(
@@ -116,19 +116,28 @@ namespace Boiler
             await AddPredefinedNodeAsync(context, boiler, PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
 
             // Autostart boiler simulation state machine
-            StartSimulation(context, boiler);
+            await StartSimulationAsync(context, boiler, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
         /// Starts the simulation state machine of a boiler.
         /// </summary>
-        private static void StartSimulation(ISystemContext context, BoilerState boiler)
+        private static async ValueTask StartSimulationAsync(
+            ISystemContext context,
+            BoilerState boiler,
+            CancellationToken cancellationToken)
         {
             MethodState start = boiler.Simulation!.Start!;
             ArrayOf<Variant> inputArguments = [];
             List<Variant> outputArguments = [];
             var errors = new List<ServiceResult>();
-            start.Call(context, boiler.NodeId, inputArguments, errors, outputArguments);
+            await start.CallAsync(
+                context,
+                boiler.NodeId,
+                inputArguments,
+                errors,
+                outputArguments,
+                cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -169,14 +178,14 @@ namespace Boiler
         /// <summary>
         /// Replaces the generic node with a node specific to the model.
         /// </summary>
-        protected override ValueTask<NodeState> AddBehaviourToPredefinedNodeAsync(
+        protected override async ValueTask<NodeState> AddBehaviourToPredefinedNodeAsync(
             ISystemContext context,
             NodeState predefinedNode,
             CancellationToken cancellationToken = default)
         {
             if (predefinedNode is not BaseObjectState passiveNode)
             {
-                return new ValueTask<NodeState>(predefinedNode);
+                return predefinedNode;
             }
 
             NodeId typeId = passiveNode.TypeDefinitionId;
@@ -185,7 +194,7 @@ namespace Boiler
                 !typeId.TryGetValue(out uint typeIdNumeric) ||
                 typeIdNumeric != ObjectTypes.BoilerType)
             {
-                return new ValueTask<NodeState>(predefinedNode);
+                return predefinedNode;
             }
 
             if (passiveNode is not BoilerState activeNode)
@@ -198,9 +207,9 @@ namespace Boiler
             }
 
             // Autostart boiler simulation state machine
-            StartSimulation(context, activeNode);
+            await StartSimulationAsync(context, activeNode, cancellationToken).ConfigureAwait(false);
 
-            return new ValueTask<NodeState>(activeNode);
+            return activeNode;
         }
 
         private readonly ushort m_namespaceIndex;

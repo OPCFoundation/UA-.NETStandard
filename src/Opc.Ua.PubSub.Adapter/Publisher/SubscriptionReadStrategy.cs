@@ -59,12 +59,12 @@ namespace Opc.Ua.PubSub.Adapter.Publisher
                 {
                     ReadValueId nodeToRead = nodesToRead[i];
                     ServiceResult rangeResult = NumericRange.Validate(
-                        nodeToRead?.IndexRange ?? string.Empty, out NumericRange range);
+                        nodeToRead.IndexRange ?? string.Empty, out NumericRange range);
                     if (ServiceResult.IsBad(rangeResult))
                     {
                         results[i] = DataValue.FromStatusCode(rangeResult.StatusCode);
                     }
-                    else if (nodeToRead?.NodeId is { IsNull: false } nodeId &&
+                    else if (nodeToRead.NodeId is { IsNull: false } nodeId &&
                         m_cache.TryGetValue(
                             new NodeAttributeKey(nodeId, NormalizeAttribute(nodeToRead.AttributeId), range.ToString()),
                             out DataValue value))

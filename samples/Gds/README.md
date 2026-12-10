@@ -628,14 +628,18 @@ peer trust.
 
 ### Enroll a provisioned FDO device
 
-The device-only mode runs FDO 2.0 TO1 and TO2 against a running FDO Rendezvous and
-Owner. It installs the new DCA certificate after authenticated `DoneAck20`,
-then connects to the OPC UA registrar using the external-authentication pull
-flow. It does not manufacture a device, start FDO roles, or replace its FDO
-credential. Build with `EnableFdoOnboarding=true`; the normal client build
-does not reference `Fdo`.
-Use the [loopback demo](FdoOnboarding/README.md) for FDO 1.1 or for the
-local package restore instructions when NuGet.org is unavailable.
+The device-only mode runs TO1 and TO2 against already-running FDO Rendezvous
+and Owner roles. It uses the Device's existing FDO credential without running
+Device Initialize or replacing the credential. Build for .NET 10 or .NET 11 with
+`EnableFdoOnboarding=true`; the normal client build does not reference `Fdo`.
+The [loopback demo](FdoOnboarding/README.md) runs the paired roles and explains
+how to restore packages when NuGet.org is unavailable.
+
+#### FDO 2.0 (default)
+
+Omit `--fdoVersion` or pass `--fdoVersion 2.0`. The Device installs the DCA
+certificate after authenticated `DoneAck20`, then uses the external-authentication
+pull flow.
 
 Provision the device and register its voucher with the Owner and Rendezvous.
 Use the paired ECDH P-256/AES-128-GCM profile with credential reuse enabled.
@@ -666,6 +670,72 @@ Use HTTPS with platform trust, or HTTP for loopback only. The FDO library
 verifies the signed Rendezvous redirect against the configured Owner during
 TO2. If installation does not finish, reconcile the Device and Owner state
 before trying another enrollment.
+
+#### FDO 1.1 with an installed initial credential
+
+Configure the Owner and Rendezvous for wire version 101. The Owner must
+support the paired `opcua.dca` ServiceInfo module and have the Device's
+transferred voucher registered with Rendezvous. Configure enrollment issuer
+trust and OPC UA peer trust separately, as above.
+
+Provision a private local directory that only the trusted provisioning
+operator can write and the Device account can read. The sample reads
+`<record-id-in-N-format>.json` and `<secret-id-in-N-format>.hmac` there.
+Use original DI output and independent identity anchors from your
+provisioning system. The manifest below uses placeholders for those values:
+
+```json
+{
+  "RecordId": "<authorized installation ID>",
+  "State": "initial-installed",
+  "Provenance": "<trusted installation record reference>",
+  "AuthorizeReuse": true,
+  "VoucherHeaderTag": "<base64 exact CBOR tag>",
+  "ExpectedDeviceGuid": "<base64 independent 16-byte wire-order GUID>",
+  "ExpectedManufacturerKeyHash": "<base64 independent encoded FDO Hash>",
+  "DeviceCertificateChain": "<base64 exact leaf-first CBOR certificate array>",
+  "AttestationStore": "<absolute private OPC UA directory store>",
+  "AttestationThumbprint": "<provisioned leaf thumbprint>",
+  "AttestationCurve": "P-256",
+  "SecretId": "<ID of the protected HMAC handle from this installation>",
+  "HmacAlgorithm": "HMAC-SHA-256",
+  "Rendezvous": { "Uri": "https://rv.example/", "IpAddress": "192.0.2.10" },
+  "Owner": { "Uri": "https://owner.example/", "IpAddress": "192.0.2.20" }
+}
+```
+
+The sample's HMAC file contains 32 raw key bytes for HMAC-SHA-256 or 64 for
+HMAC-SHA-384. Do not put those bytes in the manifest, environment, arguments or
+logs. Use a protected secret registry or hardware handle in a deployed
+provider. If needed, add `PrivateCa` with the base64 DER trust anchor to
+either role individually. The sample uses the exact approved IP for DNS
+destinations without changing their TLS names. It supports a single admitted
+Rendezvous authority; a DNS plan with other unbound authorities, required
+network selection, or a CA pin requiring peer-chain evidence needs a
+host-specific transport. Loopback HTTP is for a local demonstration only.
+
+Only the provisioning operator may authorize the installed initial record
+and populate the independent anchors. The sample keeps the manifest open
+exclusively while it uses the loaded attestation key and HMAC secret.
+Provisioning writers must acquire the same lease before changing the record,
+its secret or its key binding. They must not bypass the lease by renaming or
+replacing files. Do not use the sample directory format as a production secret
+store.
+
+```powershell
+dotnet run --project samples\Gds\OnboardingClient -f net10.0 `
+  -p:CustomTestTarget=net10.0 -p:EnableFdoOnboarding=true -- `
+  --pull true --pkiRoot $clientPki --endpoint $registrarUrl `
+  --fdoVersion 1.1 --fdoProvisioningDirectory $privateProvisioningDirectory `
+  --fdoProvisioningRecord $recordId --fdoJournalDirectory $privateDeviceJournal `
+  --fdoEnrollmentTrustedPath $enrollmentTrust --fdoEnrollmentIssuerPath $enrollmentIssuers
+```
+
+Do not pass the 2.0 endpoint or credential arguments with 1.1. The client
+authenticates `Done2` before installing the DCA certificate. Before calling
+`GetManagers`, it checks that it presented that exact certificate on the new
+encrypted connection to the registrar. It does not fall back to another FDO
+version.
 
 ### Recover a lost FinishRequest response
 

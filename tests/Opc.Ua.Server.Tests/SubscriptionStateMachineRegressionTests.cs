@@ -27,7 +27,9 @@ namespace Opc.Ua.Server.Tests
     {
         private Mock<IServerInternal> m_serverMock;
         private Mock<ISession> m_sessionMock;
-        private Mock<IDiagnosticsNodeManager> m_diagnosticsNodeManagerMock;
+        private Mock<IServerNodeManager> m_serverNodeManagerMock;
+        private Mock<IServerDiagnostics> m_diagnosticsMock;
+        private Mock<IServerCapabilitiesRegistry> m_capabilitiesMock;
         private Mock<IMasterNodeManager> m_nodeManagerMock;
         private Mock<IMonitoredItemQueueFactory> m_queueFactoryMock;
         private ITelemetryContext m_telemetry;
@@ -38,12 +40,18 @@ namespace Opc.Ua.Server.Tests
             m_telemetry = NUnitTelemetryContext.Create();
             m_serverMock = new Mock<IServerInternal>();
             m_sessionMock = new Mock<ISession>();
-            m_diagnosticsNodeManagerMock = new Mock<IDiagnosticsNodeManager>();
+            m_serverNodeManagerMock = new Mock<IServerNodeManager>();
+            m_diagnosticsMock = new Mock<IServerDiagnostics>();
+            m_capabilitiesMock = new Mock<IServerCapabilitiesRegistry>();
+            m_serverNodeManagerMock.Setup(m => m.Diagnostics).Returns(m_diagnosticsMock.Object);
+            m_serverNodeManagerMock.Setup(m => m.Capabilities).Returns(m_capabilitiesMock.Object);
             m_nodeManagerMock = new Mock<IMasterNodeManager>();
             m_queueFactoryMock = new Mock<IMonitoredItemQueueFactory>();
 
             m_serverMock.Setup(s => s.Telemetry).Returns(m_telemetry);
-            m_serverMock.Setup(s => s.DiagnosticsNodeManager).Returns(m_diagnosticsNodeManagerMock.Object);
+            m_serverMock.Setup(s => s.ServerNodeManager).Returns(m_serverNodeManagerMock.Object);
+            m_serverMock.Setup(s => s.Diagnostics).Returns(m_diagnosticsMock.Object);
+            m_serverMock.Setup(s => s.Capabilities).Returns(m_capabilitiesMock.Object);
             m_serverMock.Setup(s => s.NodeManager).Returns(m_nodeManagerMock.Object);
             m_serverMock.Setup(s => s.MonitoredItemQueueFactory).Returns(m_queueFactoryMock.Object);
 
@@ -61,11 +69,11 @@ namespace Opc.Ua.Server.Tests
             m_sessionMock.Setup(s => s.ClientApplicationUri)
                 .Returns("urn:localhost:opcfoundation.org:SubscriptionStateMachineRegressionTests");
 
-            m_diagnosticsNodeManagerMock
+            m_diagnosticsMock
                 .Setup(d => d.CreateSubscriptionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(),
                     It.IsAny<SubscriptionDiagnosticsDataType>(),
-                    It.IsAny<NodeValueSimpleEventHandler>()))
+                    It.IsAny<DiagnosticsUpdateHandler>()))
                 .ReturnsAsync(new NodeId(1));
         }
 
@@ -498,7 +506,7 @@ namespace Opc.Ua.Server.Tests
             using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
             var observations = new List<(string Event, bool Rejected)>();
 
-            var eventItem = new Mock<IEventMonitoredItem>();
+            var eventItem = new Mock<IEventMonitoredItem>().WithEventFacet();
             eventItem.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
             eventItem.SetupGet(i => i.Id).Returns(1);
             eventItem.SetupGet(i => i.EventFilter).Returns(new EventFilter());
@@ -563,7 +571,7 @@ namespace Opc.Ua.Server.Tests
         {
             using Subscription subscription = CreateSubscription(new FakeTimeProvider(), 1000, 10);
             using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
-            var eventItem = new Mock<IEventMonitoredItem>();
+            var eventItem = new Mock<IEventMonitoredItem>().WithEventFacet();
             eventItem.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
             eventItem.SetupGet(i => i.Id).Returns(1);
             eventItem.SetupGet(i => i.EventFilter).Returns(new EventFilter());
@@ -660,7 +668,7 @@ namespace Opc.Ua.Server.Tests
                         diagnostics.Enqueue(new DiagnosticInfo());
                         return false;
                     });
-            return item;
+            return item.WithDataChangePublish();
         }
 
         private static void VerifyPublished(Mock<IDataChangeMonitoredItem> item, Times times)
@@ -867,13 +875,13 @@ namespace Opc.Ua.Server.Tests
                         }
                         return pending.Count > 0;
                     });
-            return item;
+            return item.WithDataChangePublish();
         }
 
         private static (Mock<IDataChangeMonitoredItem> Item, Mock<ITriggeredMonitoredItem> Trigger)
             CreateTriggeredItem(uint id)
         {
-            var item = new Mock<IDataChangeMonitoredItem>();
+            var item = new Mock<IDataChangeMonitoredItem>().WithDataChangePublish();
             item.SetupGet(i => i.NodeManager).Returns(new Mock<IAsyncNodeManager>().Object);
             item.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
             item.SetupGet(i => i.Id).Returns(id);

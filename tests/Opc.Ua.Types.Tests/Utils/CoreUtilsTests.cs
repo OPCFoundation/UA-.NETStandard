@@ -292,19 +292,14 @@ namespace Opc.Ua.Types.Tests.Utils
         /// <summary>
         /// Keeps envelope identifiers and container shape while copying mutable encodeable bodies.
         /// </summary>
-        [TestCase(0, false)]
-        [TestCase(0, true)]
-        [TestCase(1, false)]
-        [TestCase(1, true)]
-        [TestCase(2, false)]
-        [TestCase(2, true)]
-        public void CloneExtensionObjectPreservesEnvelopeAndBodyOwnership(int rank, bool nullTypeId)
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        public void CloneExtensionObjectPreservesEnvelopeAndBodyOwnership(int rank)
         {
             var body = new Argument { Name = "Original", DataType = DataTypeIds.String };
-            ExpandedNodeId typeId = nullTypeId ? ExpandedNodeId.Null : new ExpandedNodeId("argument", "urn:clone");
-#pragma warning disable CS0618 // The compatibility constructor is required to retain a null ID with a decoded body.
-            var source = new ExtensionObject(typeId, (object)body);
-#pragma warning restore CS0618
+            var typeId = new ExpandedNodeId("argument", "urn:clone");
+            var source = new ExtensionObject(typeId, body);
             ExtensionObject cloned;
             if (rank == 0)
             {

@@ -790,18 +790,6 @@ namespace Microsoft.Extensions.DependencyInjection
                 throw new NotSupportedException(
                     "The GDS forwarding server builder only forwards identity registrations.");
             }
-
-#pragma warning disable CS0618, UA0031 // Implements the obsolete IOpcUaServerBuilder.AddSyncNodeManager.
-            public IOpcUaServerBuilder AddSyncNodeManager<
-                [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TFactory>()
-                where TFactory : class, INodeManagerFactory
-            {
-                Services.AddSingleton<TFactory>();
-                Services.AddSingleton(sp => new OpcUaServerNodeManagerRegistration(
-                    sp.GetRequiredService<TFactory>()));
-                return this;
-            }
-#pragma warning restore CS0618, UA0031
         }
 
         /// <summary>

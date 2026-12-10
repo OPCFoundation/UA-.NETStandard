@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Threading.Tasks;
 using Moq;
@@ -77,7 +75,7 @@ namespace Opc.Ua.Server.Tests
             }
 
             string namespaceUri = "urn:opcfoundation.org:Tests:UrisVersion:" + Guid.NewGuid().ToString("N");
-            var nodeManager = new Mock<INodeManager>();
+            var nodeManager = new Mock<IAsyncNodeManager>();
             nodeManager.Setup(x => x.NamespaceUris).Returns([]);
 
             urisVersion.StateChanged += OnStateChanged;
@@ -184,7 +182,7 @@ namespace Opc.Ua.Server.Tests
 
         private PropertyState<uint> GetUrisVersion()
         {
-            ServerObjectState serverObject = m_server.CurrentInstance.DiagnosticsNodeManager
+            ServerObjectState serverObject = m_server.CurrentInstance.ServerNodeManager
                 .FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
             Assert.That(serverObject?.UrisVersion, Is.Not.Null);
             return serverObject!.UrisVersion!;

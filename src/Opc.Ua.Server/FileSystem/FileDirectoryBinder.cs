@@ -988,31 +988,39 @@ namespace Opc.Ua.Server.FileSystem
             private void WireDirectoryCallbacks(FileDirectoryState directory, string providerPath)
             {
                 EnsureDirectoryMethods(directory);
-                directory.DeleteFileSystemObject!.OnCallAsync = (context, method, objectId, objectToDelete, ct) =>
-                    FileSystemDirectoryOperations.DeleteAsync(this, context, providerPath, objectToDelete, ct);
-                directory.CreateFile!.OnCallAsync = (context, method, objectId, fileName, requestFileOpen, ct) =>
+                directory.DeleteFileSystemObject!.OnCall = (context, method, objectId, objectToDelete) =>
+                    FileSystemDirectoryOperations.DeleteAsync(
+                        this, context.SystemContext, providerPath, objectToDelete, context.CancellationToken);
+                directory.CreateFile!.OnCall = (context, method, objectId, fileName, requestFileOpen) =>
                     FileSystemDirectoryOperations.CreateFileAsync(
-                        this, context, providerPath, fileName, requestFileOpen, ct);
-                directory.CreateDirectory!.OnCallAsync = (context, method, objectId, directoryName, ct) =>
-                    FileSystemDirectoryOperations.CreateDirectoryAsync(this, context, providerPath, directoryName, ct);
-                directory.MoveOrCopy!.OnCallAsync = (
+                        this, context.SystemContext, providerPath, fileName, requestFileOpen, context.CancellationToken);
+                directory.CreateDirectory!.OnCall = (context, method, objectId, directoryName) =>
+                    FileSystemDirectoryOperations.CreateDirectoryAsync(
+                        this, context.SystemContext, providerPath, directoryName, context.CancellationToken);
+                directory.MoveOrCopy!.OnCall = (
                     context,
                     method,
                     objectId,
                     objectToMoveOrCopy,
                     targetDirectory,
                     createCopy,
-                    newName,
-                    ct) => FileSystemDirectoryOperations.MoveOrCopyAsync(
-                        this, context, providerPath, objectToMoveOrCopy, targetDirectory, createCopy, newName, ct);
+                    newName) => FileSystemDirectoryOperations.MoveOrCopyAsync(
+                        this,
+                        context.SystemContext,
+                        providerPath,
+                        objectToMoveOrCopy,
+                        targetDirectory,
+                        createCopy,
+                        newName,
+                        context.CancellationToken);
             }
 
             private void DetachDirectoryCallbacks(FileDirectoryState directory)
             {
-                directory.DeleteFileSystemObject?.OnCallAsync = null;
-                directory.CreateFile?.OnCallAsync = null;
-                directory.CreateDirectory?.OnCallAsync = null;
-                directory.MoveOrCopy?.OnCallAsync = null;
+                directory.DeleteFileSystemObject?.OnCall = null;
+                directory.CreateFile?.OnCall = null;
+                directory.CreateDirectory?.OnCall = null;
+                directory.MoveOrCopy?.OnCall = null;
             }
 
             private void EnsureDirectoryMethods(FileDirectoryState directory)

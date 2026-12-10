@@ -303,14 +303,7 @@ namespace Opc.Ua.Server.Tests
                 : base(telemetry)
             {
                 m_sessions = sessions;
-            }
-
-            /// <inheritdoc/>
-            protected override ISessionManager CreateSessionManager(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                return m_sessions;
+                Services.AddComponent<ISessionManager>((_, _) => m_sessions);
             }
 
             /// <summary>The session manager whose independent failure stages are observed.</summary>

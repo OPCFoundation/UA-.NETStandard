@@ -156,13 +156,27 @@ namespace Opc.Ua.Vision.Server
             Func<ISystemContext, ArrayOf<Variant>, List<Variant>, CancellationToken,
                 ValueTask<MachineVisionOperationResult>> action)
         {
+            BindCall(parent, name, (NodeCallbackContext context, ArrayOf<Variant> arguments, List<Variant> output,
+                CancellationToken ct) => action(context.SystemContext, arguments, output, ct));
+        }
+
+        private void BindCall(
+            NodeState parent,
+            string name,
+            Func<NodeCallbackContext, ArrayOf<Variant>, List<Variant>, CancellationToken,
+                ValueTask<MachineVisionOperationResult>> action)
+        {
             MethodState method = MachineVisionNodes.Require<MethodState>(m_context.Manager, parent, name);
             method.Executable = true;
             method.UserExecutable = true;
             method.OnCallValidationFailedAsync = (_, called, _, arguments, _, ct) =>
                 ReportInvalidCallAsync(called, arguments, ct);
-            method.OnCallMethod2Async = async (context, called, _, arguments, output, ct) =>
+            method.OnCall = async (context, call) =>
             {
+                CancellationToken ct = context.CancellationToken;
+                MethodState called = call.Method;
+                ArrayOf<Variant> arguments = call.InputArguments;
+                var output = new List<Variant>(call.OutputArguments);
                 using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, m_shutdown.Token);
                 await EnterRuntimeAsync(lifetime.Token).ConfigureAwait(false);
                 try
@@ -179,6 +193,7 @@ namespace Opc.Ua.Vision.Server
                         SetDomainError(called, output, outcome.Error);
                         await ReportMethodFailureAsync(called, arguments, ct).ConfigureAwait(false);
                     }
+                    CopyOutputs(output, call.OutputArguments);
                     return outcome.ServiceResult;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -344,7 +359,7 @@ namespace Opc.Ua.Vision.Server
         {
             var handler = method.OnCall ??
                 throw new InvalidOperationException("The standard condition handler was not initialized.");
-            Bind(entry.Condition, method.BrowseName.Name!, async (context, arguments, output, _) =>
+            BindCall(entry.Condition, method.BrowseName.Name!, async (context, arguments, output, _) =>
             {
                 if (!arguments[0].TryGetValue(out ByteString eventId) ||
                     !arguments[1].TryGetValue(out LocalizedText comment))
@@ -352,7 +367,8 @@ namespace Opc.Ua.Vision.Server
                     throw ServiceResultException.Create(
                         StatusCodes.BadTypeMismatch, "An EventId and LocalizedText are required.");
                 }
-                ServiceResult result = handler(context, method, entry.Condition.NodeId, eventId, comment);
+                ServiceResult result = (await handler(context, method, entry.Condition.NodeId, eventId, comment)
+                    .ConfigureAwait(false)).ServiceResult;
                 if (ServiceResult.IsGood(result))
                 {
                     await ReportConditionAsync(entry.Condition).ConfigureAwait(false);
@@ -364,7 +380,7 @@ namespace Opc.Ua.Vision.Server
         }
 
         private async ValueTask<MachineVisionOperationResult> ConfirmAllAsync(
-            ISystemContext context, ArrayOf<Variant> arguments, List<Variant> output, CancellationToken ct)
+            NodeCallbackContext context, ArrayOf<Variant> arguments, List<Variant> output, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             if (!arguments[0].TryGetValue(out LocalizedText comment))
@@ -384,8 +400,9 @@ namespace Opc.Ua.Vision.Server
                 if (NeedsConfirmation(entry))
                 {
                     AddCommentMethodState method = entry.Condition.Confirm!;
-                    ServiceResult confirmed = method.OnCall!(
-                        context, method, entry.Condition.NodeId, entry.Condition.EventId!.Value, comment);
+                    ServiceResult confirmed = (await method.OnCall!(
+                        context, method, entry.Condition.NodeId, entry.Condition.EventId!.Value, comment)
+                        .ConfigureAwait(false)).ServiceResult;
                     if (ServiceResult.IsBad(confirmed))
                     {
                         throw new ServiceResultException(confirmed);
@@ -458,16 +475,18 @@ namespace Opc.Ua.Vision.Server
             }
         }
 
-        private void ObserveMethodFailures(MethodState method, GenericMethodCalledEventHandler2Async action)
+        private void ObserveMethodFailures(MethodState method, MethodCallHandler action)
         {
             method.OnCallValidationFailedAsync = (_, called, _, arguments, _, ct) =>
                 ReportInvalidCallAsync(called, arguments, ct);
-            method.OnCallMethod2Async = async (context, called, objectId, arguments, output, ct) =>
+            method.OnCall = async (context, call) =>
             {
+                CancellationToken ct = context.CancellationToken;
+                MethodState called = call.Method;
+                ArrayOf<Variant> arguments = call.InputArguments;
                 try
                 {
-                    ServiceResult result = await action(context, called, objectId, arguments, output, ct)
-                        .ConfigureAwait(false);
+                    ServiceResult result = await action(context, call).ConfigureAwait(false);
                     if (ServiceResult.IsBad(result))
                     {
                         await ReportInvalidCallAsync(called, arguments, ct).ConfigureAwait(false);
@@ -517,6 +536,22 @@ namespace Opc.Ua.Vision.Server
                 {
                     output[ii] = Variant.From(error);
                 }
+            }
+        }
+
+        private static void CopyOutputs(List<Variant> output, Variant[] outputArguments)
+        {
+            for (int ii = 0; ii < output.Count && ii < outputArguments.Length; ii++)
+            {
+                outputArguments[ii] = output[ii];
+            }
+        }
+
+        private static void Outputs(Variant[] output, params Variant[] values)
+        {
+            for (int ii = 0; ii < values.Length && ii < output.Length; ii++)
+            {
+                output[ii] = values[ii];
             }
         }
 

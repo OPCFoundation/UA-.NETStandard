@@ -1,16 +1,27 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Collections.Generic;
+
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Stores information about a NodeId specified by the client.
+    /// The handle a node manager returns for a NodeId it owns.
     /// </summary>
     /// <remarks>
-    /// A NodeHandle is created when GetManagerHandle is called and will only contain
-    /// information found by parsing the NodeId. The ValidateNode method is used to
-    /// verify that the NodeId refers to a real Node and find a NodeState object that
-    /// can be used to access the Node.
+    /// <para>
+    /// A NodeHandle is created by <see cref="IAsyncNodeManager.GetManagerHandleAsync"/> and
+    /// passed back to the node manager by the master node manager (browse, metadata,
+    /// permission and event subscription calls, continuation points and monitored items).
+    /// A handle that is not <see cref="Validated"/> only contains information found by
+    /// parsing the NodeId; validating it finds the <see cref="NodeState"/> that is used to
+    /// access the Node.
+    /// </para>
+    /// <para>
+    /// A node manager that needs its own per-node state derives a class from NodeHandle or
+    /// keeps the state in <see cref="ParsedNodeId"/>. A handle passed to a node manager can
+    /// come from another node manager: check ownership before casting it to a derived type.
+    /// </para>
     /// </remarks>
     public class NodeHandle
     {
@@ -83,9 +94,9 @@ namespace Opc.Ua.Server
         public MonitoredNode2 MonitoredNode { get; set; } = null!;
 
         /// <summary>
-        /// The node manager that returned this resolved handle while a Read request was
-        /// validated; it reads the node through this handle instead of resolving it again.
+        /// The nodes an overridden handle lookup put into its cache, handed to the
+        /// validation of the handle; <c>null</c> once consumed or when the lookup cached none.
         /// </summary>
-        internal AsyncCustomNodeManager? RoutedBy { get; set; }
+        internal IDictionary<NodeId, NodeState>? LookupCache { get; set; }
     }
 }

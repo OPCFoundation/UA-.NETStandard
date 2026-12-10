@@ -10,6 +10,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Historian;
 using Opc.Ua.Server.Historian.InMemory;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.Historian
 {
@@ -195,7 +196,8 @@ namespace Opc.Ua.Server.Tests.Historian
             var registry = new HistorianProviderRegistry(namespaceTable);
             var mockServer = new Mock<IServerInternal>();
             var mockMasterNodeManager = new Mock<IMasterNodeManager>();
-            var mockConfigurationNodeManager = new Mock<IConfigurationNodeManager>();
+            var mockServerNodeManager = new Mock<IServerNodeManager>();
+            var mockNamespaceMetadata = new Mock<INamespaceMetadataService>();
             var mockTelemetry = new Mock<ITelemetryContext>();
 
             mockServer.Setup(s => s.NamespaceUris).Returns(namespaceTable);
@@ -204,7 +206,15 @@ namespace Opc.Ua.Server.Tests.Historian
             mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             mockServer.Setup(s => s.NodeManager).Returns(mockMasterNodeManager.Object);
             mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
-            mockMasterNodeManager.Setup(m => m.ConfigurationNodeManager).Returns(mockConfigurationNodeManager.Object);
+            mockServer.Setup(s => s.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
+            mockServerNodeManager.Setup(m => m.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
+            mockMasterNodeManager.Setup(m => m.ServerNodeManager).Returns(mockServerNodeManager.Object);
+            var mockDiagnostics = new Mock<IServerDiagnostics>();
+            var mockCapabilities = new Mock<IServerCapabilitiesRegistry>();
+            mockServerNodeManager.Setup(m => m.Diagnostics).Returns(mockDiagnostics.Object);
+            mockServerNodeManager.Setup(m => m.Capabilities).Returns(mockCapabilities.Object);
+            mockServer.Setup(s => s.Diagnostics).Returns(mockDiagnostics.Object);
+            mockServer.Setup(s => s.Capabilities).Returns(mockCapabilities.Object);
             mockServer.As<IHistorianRegistryProvider>()
                 .Setup(p => p.HistorianRegistry).Returns(registry);
 
@@ -248,8 +258,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var registry = new HistorianProviderRegistry(namespaceTable);
             var mockServer = new Mock<IServerInternal>();
             var mockMainFactory = new Mock<IMainNodeManagerFactory>();
-            var mockConfigurationNodeManager = new Mock<IConfigurationNodeManager>();
-            var mockCoreNodeManager = new Mock<ICoreNodeManager>();
+            var mockServerNodeManager = new Mock<IServerNodeManager>();
             var mockTelemetry = new Mock<ITelemetryContext>();
 
             mockServer.Setup(s => s.NamespaceUris).Returns(namespaceTable);
@@ -261,12 +270,9 @@ namespace Opc.Ua.Server.Tests.Historian
             mockServer.As<IHistorianRegistryProvider>()
                 .Setup(p => p.HistorianRegistry).Returns(registry);
 
-            SetupEmptyNodeManager(mockConfigurationNodeManager.As<IAsyncNodeManager>());
-            SetupEmptyNodeManager(mockCoreNodeManager.As<IAsyncNodeManager>());
-            mockMainFactory.Setup(f => f.CreateConfigurationNodeManager())
-                .Returns(mockConfigurationNodeManager.Object);
-            mockMainFactory.Setup(f => f.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(mockCoreNodeManager.Object);
+            SetupEmptyNodeManager(mockServerNodeManager.As<IAsyncNodeManager>());
+            mockMainFactory.Setup(f => f.CreateServerNodeManager())
+                .Returns(mockServerNodeManager.Object);
 
             var serverSystemContext = new ServerSystemContext(mockServer.Object);
             mockServer.Setup(s => s.DefaultSystemContext).Returns(serverSystemContext);
@@ -290,7 +296,6 @@ namespace Opc.Ua.Server.Tests.Historian
             var masterNodeManager = new MasterNodeManager(
                 mockServer.Object,
                 configuration,
-                null,
                 [nodeManager]);
             mockServer.Setup(s => s.NodeManager).Returns(masterNodeManager);
 
@@ -413,7 +418,7 @@ namespace Opc.Ua.Server.Tests.Historian
 
             public ValueTask AddNodeAsync(ISystemContext context, NodeState node)
             {
-                return AddPredefinedNodeAsync(context, node);
+                return AddPredefinedNodeAsync(context, node, PredefinedNodeRegistration.TopLevel);
             }
         }
 
@@ -464,11 +469,13 @@ namespace Opc.Ua.Server.Tests.Historian
                 await AddPredefinedNodeAsync(
                     SystemContext,
                     CreateReadPathVariable(NoHistorianNodeId, "ReadPathNoHistorian"),
+                    PredefinedNodeRegistration.TopLevel,
                     cancellationToken).ConfigureAwait(false);
 
                 await AddPredefinedNodeAsync(
                     SystemContext,
                     CreateReadPathVariable(HistorianNodeId, "ReadPathWithHistorian"),
+                    PredefinedNodeRegistration.TopLevel,
                     cancellationToken).ConfigureAwait(false);
             }
 

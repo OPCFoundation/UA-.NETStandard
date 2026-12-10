@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -106,21 +107,18 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
                 Assert.That(results[1], Is.EqualTo(StatusCodes.BadUserAccessDenied));
                 Assert.That(single[0], Is.EqualTo(StatusCodes.BadUserAccessDenied));
-                Assert.That(writeValue.Handle, Is.Null);
                 Assert.That(ReadInt32(manager, nodeId), Is.EqualTo(5));
                 Assert.That(ReadInt32(manager, denied), Is.EqualTo(2));
                 Assert.That((int)value.WrappedValue, Is.EqualTo(5));
-                Assert.That(readValueId.Handle, Is.Null);
             });
         }
 
         /// <summary>
-        /// A node manager that overrides the handle lookup gets handles: the request
-        /// validation routes the handle it resolved to a Read, and a Write looks the node up
-        /// again.
+        /// A node manager that overrides the handle lookup gets the handle the routing
+        /// resolved, for a Read and for a Write: the node is looked up once per operation.
         /// </summary>
         [Test]
-        public async Task OverriddenHandleLookupRoutesTheReadHandleAsync()
+        public async Task OverriddenHandleLookupRoutesTheResolvedHandleAsync()
         {
             var manager = new HandleLookupTestNodeManager(
                 m_mockServer.Object,
@@ -151,11 +149,8 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(manager.FindNodeWithDefaultLookup(nodeId), Is.Null);
                 Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
                 Assert.That(ReadInt32(manager, nodeId), Is.EqualTo(7));
-                Assert.That(writeValue.Handle, Is.Null);
-                Assert.That(writeLookups, Is.EqualTo(2));
+                Assert.That(writeLookups, Is.EqualTo(1));
                 Assert.That((int)value.WrappedValue, Is.EqualTo(7));
-                Assert.That(readValueId.Handle, Is.InstanceOf<NodeHandle>());
-                Assert.That(((NodeHandle)readValueId.Handle).RoutedBy, Is.SameAs(manager));
                 Assert.That(readLookups, Is.EqualTo(1));
             });
         }
@@ -325,7 +320,7 @@ namespace Opc.Ua.Server.Tests
             var variable = new BaseDataVariableState(null);
             variable.CreateAsPredefinedNode(SystemContext);
             variable.NodeId = nodeId;
-            variable.BrowseName = new QualifiedName((string)nodeId.Identifier, nodeId.NamespaceIndex);
+            variable.BrowseName = new QualifiedName(nodeId.IdentifierAsString, nodeId.NamespaceIndex);
             variable.DataType = DataTypeIds.Int32;
             variable.ValueRank = ValueRanks.Scalar;
             variable.AccessLevel = AccessLevels.CurrentReadOrWrite;

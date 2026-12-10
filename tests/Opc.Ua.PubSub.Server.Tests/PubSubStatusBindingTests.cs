@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
@@ -40,7 +41,7 @@ namespace Opc.Ua.PubSub.Server.Tests
             ctx.Binding.Bind();
 
             Assert.That(ctx.Binding.StateBound, Is.True);
-            Assert.That(ctx.StateVariable.OnSimpleReadValue, Is.Not.Null);
+            Assert.That(ctx.StateVariable.ValueSource, Is.InstanceOf<CallbackValueSource>());
             Assert.That(ctx.Binding.BoundCounterCount, Is.Zero);
         }
 
@@ -54,7 +55,7 @@ namespace Opc.Ua.PubSub.Server.Tests
             Assert.That(ctx.Binding.BoundCounterCount, Is.EqualTo(5));
             foreach (BaseDataVariableState counter in ctx.Counters)
             {
-                Assert.That(counter.OnSimpleReadValue, Is.Not.Null);
+                Assert.That(counter.ValueSource, Is.InstanceOf<CallbackValueSource>());
             }
         }
 
@@ -73,7 +74,7 @@ namespace Opc.Ua.PubSub.Server.Tests
         }
 
         [Test]
-        public void CounterCallback_ReadsCurrentCounterValue()
+        public async Task CounterCallback_ReadsCurrentCounterValueAsync()
         {
             BindingContext ctx = CreateBinding(PubSubDiagnosticsExposure.Counters);
             ctx.Binding.Bind();
@@ -81,11 +82,15 @@ namespace Opc.Ua.PubSub.Server.Tests
             ctx.Diagnostics.Setup(d => d.Read(PubSubDiagnosticsCounterKind.StateOperationalByMethod)).Returns(42);
 
             BaseDataVariableState first = ctx.Counters[0];
-            Assert.That(first.OnSimpleReadValue, Is.Not.Null);
-            Variant variant = Variant.Null;
-            ServiceResult result = first.OnSimpleReadValue!(null!, first, ref variant);
-            Assert.That(ServiceResult.IsGood(result), Is.True);
-            Assert.That(variant.TryGetValue(out uint counterValue), Is.True);
+            Assert.That(first.ValueSource, Is.InstanceOf<CallbackValueSource>());
+            ValueReadCallback read = ((CallbackValueSource)first.ValueSource).Read!;
+            ValueReadResult result = await read(
+                new NodeCallbackContext(new Mock<ISystemContext>().Object),
+                first,
+                new ValueReadRequest(NumericRange.Null, QualifiedName.Null, Variant.Null, StatusCodes.Good, default))
+                .ConfigureAwait(false);
+            Assert.That(result.Result == null || ServiceResult.IsGood(result.Result), Is.True);
+            Assert.That(result.Value.TryGetValue(out uint counterValue), Is.True);
             Assert.That(counterValue, Is.EqualTo(42u));
         }
 
@@ -94,14 +99,14 @@ namespace Opc.Ua.PubSub.Server.Tests
         {
             BindingContext ctx = CreateBinding(PubSubDiagnosticsExposure.Counters);
             ctx.Binding.Bind();
-            Assert.That(ctx.StateVariable.OnSimpleReadValue, Is.Not.Null);
+            Assert.That(ctx.StateVariable.ValueSource, Is.InstanceOf<CallbackValueSource>());
 
             ctx.Binding.Dispose();
 
-            Assert.That(ctx.StateVariable.OnSimpleReadValue, Is.Null);
+            Assert.That(ctx.StateVariable.ValueSource, Is.SameAs(VariableValueSource.Stored));
             foreach (BaseDataVariableState counter in ctx.Counters)
             {
-                Assert.That(counter.OnSimpleReadValue, Is.Null);
+                Assert.That(counter.ValueSource, Is.SameAs(VariableValueSource.Stored));
             }
             ctx.Binding.Dispose();
         }
@@ -110,7 +115,7 @@ namespace Opc.Ua.PubSub.Server.Tests
         public void Bind_WhenStateVariableMissing_DoesNotBindStateButCountersStillWork()
         {
             var diag = new Mock<IPubSubDiagnostics>();
-            var nm = new Mock<IDiagnosticsNodeManager>();
+            var nm = new Mock<IServerNodeManager>();
             nm.Setup(m => m.FindPredefinedNode<BaseVariableState>(It.IsAny<NodeId>())).Returns((BaseVariableState)null!);
 
             var machine = new PubSubStateMachine("c", PubSubComponentKind.Application, NullLogger.Instance);
@@ -130,7 +135,7 @@ namespace Opc.Ua.PubSub.Server.Tests
         public void Constructor_NullArgs_Throw()
         {
             var diag = new Mock<IPubSubDiagnostics>();
-            var nm = new Mock<IDiagnosticsNodeManager>();
+            var nm = new Mock<IServerNodeManager>();
             var machine = new PubSubStateMachine("c", PubSubComponentKind.Application, NullLogger.Instance);
             var appMock = new Mock<IPubSubApplication>();
             appMock.SetupGet(a => a.State).Returns(machine);
@@ -172,7 +177,7 @@ namespace Opc.Ua.PubSub.Server.Tests
             var diagMock = new Mock<IPubSubDiagnostics>(MockBehavior.Loose);
             diagMock.Setup(d => d.Read(It.IsAny<PubSubDiagnosticsCounterKind>())).Returns(0L);
 
-            var nm = new Mock<IDiagnosticsNodeManager>(MockBehavior.Loose);
+            var nm = new Mock<IServerNodeManager>(MockBehavior.Loose);
             nm.Setup(m => m.FindPredefinedNode<BaseVariableState>(new NodeId(StatusStateNodeId))).Returns(stateVar);
             nm.Setup(m => m.FindPredefinedNode<BaseVariableState>(new NodeId(StateOperationalByMethod))).Returns(counters[0]);
             nm.Setup(m => m.FindPredefinedNode<BaseVariableState>(new NodeId(StateOperationalByParent))).Returns(counters[1]);

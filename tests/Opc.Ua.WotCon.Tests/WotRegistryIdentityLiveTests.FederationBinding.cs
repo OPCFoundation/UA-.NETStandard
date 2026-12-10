@@ -414,17 +414,20 @@ namespace Opc.Ua.WotCon.Tests
                             TaskCreationOptions.RunContinuationsAsynchronously);
                         var release = new TaskCompletionSource<bool>(
                             TaskCreationOptions.RunContinuationsAsynchronously);
-                        NodeValueEventHandlerAsync? originalRead = logical.Xid!.OnReadValueAsync;
-                        logical.Xid.OnReadValueAsync = async (context, node, range, encoding, token) =>
-                        {
-                            entered.TrySetResult(true);
-                            await release.Task.WaitAsync(token).ConfigureAwait(false);
-                            return originalRead is not null
-                                ? await originalRead(context, node, range, encoding, token).ConfigureAwait(false)
-                                : new AttributeReadResult(
-                                    ServiceResult.Good, new Variant(logical.Xid.Value),
-                                    StatusCodes.Good, DateTimeUtc.Now);
-                        };
+                        VariableValueSource originalSource = logical.Xid!.ValueSource;
+                        var originalCallbacks = originalSource as CallbackValueSource;
+                        ValueReadCallback? originalRead = originalCallbacks?.Read;
+                        logical.Xid.ValueSource = new CallbackValueSource(
+                            async (context, node, request) =>
+                            {
+                                entered.TrySetResult(true);
+                                await release.Task.WaitAsync(context.CancellationToken).ConfigureAwait(false);
+                                return originalRead is not null
+                                    ? await originalRead(context, node, request).ConfigureAwait(false)
+                                    : new ValueReadResult(
+                                        new Variant(logical.Xid.Value), StatusCodes.Good, DateTimeUtc.Now);
+                            },
+                            originalCallbacks?.Write);
                         int trustedReads = m_store.Blobs.Reads;
                         int otherReads = otherStore.Blobs.Reads;
                         ResourceTypeClient? returned = null;
@@ -456,7 +459,7 @@ namespace Opc.Ua.WotCon.Tests
                         finally
                         {
                             release.TrySetResult(true);
-                            logical.Xid.OnReadValueAsync = originalRead;
+                            logical.Xid.ValueSource = originalSource;
                         }
 
                         async Task VerifyAsync()

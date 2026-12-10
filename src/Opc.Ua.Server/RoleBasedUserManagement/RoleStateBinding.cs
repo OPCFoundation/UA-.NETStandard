@@ -19,7 +19,7 @@ namespace Opc.Ua.Server
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Every typed method state's <c>OnCallAsync</c> delegate is wired through
+    /// Every typed method state's <c>OnCall</c> delegate is wired through
     /// <see cref="RoleAuthorizationGate.CheckAdmin"/>, mutates the
     /// <see cref="IRoleManager"/>, reports a
     /// <c>RoleMappingRuleChangedAuditEventType</c> via
@@ -28,7 +28,7 @@ namespace Opc.Ua.Server
     /// sync with the manager state (so reads observe live values).
     /// </para>
     /// <para>
-    /// The binding relies on <see cref="DiagnosticsNodeManager"/>'s
+    /// The binding relies on <see cref="ServerNodeManager"/>'s
     /// <c>AddBehaviourToPredefinedNodeAsync</c> override having upgraded the
     /// passive <c>BaseObjectState</c> nodes representing <c>RoleSet</c> and
     /// each well-known role to the typed proxies before <see cref="BindAsync"/>
@@ -284,15 +284,13 @@ namespace Opc.Ua.Server
 
             if (roleSet.AddRole != null)
             {
-                roleSet.AddRole.OnCall = null;
-                roleSet.AddRole.OnCallAsync = (context, method, objectId, roleName, namespaceUri, ct) =>
-                    OnAddRoleAsync(context, method, roleName, namespaceUri, dynamicNamespaceIndex, ct);
+                roleSet.AddRole.OnCall = (context, method, objectId, roleName, namespaceUri) =>
+                    OnAddRoleAsync(context.SystemContext, method, roleName, namespaceUri, dynamicNamespaceIndex, context.CancellationToken);
             }
             if (roleSet.RemoveRole != null)
             {
-                roleSet.RemoveRole.OnCall = null;
-                roleSet.RemoveRole.OnCallAsync = (context, method, objectId, roleNodeId, ct) =>
-                    OnRemoveRoleAsync(context, method, roleNodeId, ct);
+                roleSet.RemoveRole.OnCall = (context, method, objectId, roleNodeId) =>
+                    OnRemoveRoleAsync(context.SystemContext, method, roleNodeId, context.CancellationToken);
             }
 
             var children = new List<BaseInstanceState>();
@@ -363,7 +361,7 @@ namespace Opc.Ua.Server
             {
                 return 0;
             }
-            // The diagnostics manager owns both the OPC UA core namespace
+            // The server node manager owns both the OPC UA core namespace
             // and a dedicated "Diagnostics" namespace. Pick the first one
             // that is NOT the OPC UA core URI so dynamically allocated role
             // NodeIds don't collide with reserved Part 5 identifiers
@@ -396,63 +394,57 @@ namespace Opc.Ua.Server
             // its method/property children are plain MethodState /
             // PropertyState instances rather than the typed proxies the
             // source-gen RoleState exposes. Promote them so the typed
-            // OnCallAsync / OnWriteValue plumbing applies uniformly.
+            // OnCall / value source plumbing applies uniformly.
             EnsureTypedChildrenAttached(roleState);
 
             if (roleState.AddIdentity != null)
             {
-                roleState.AddIdentity.OnCall = null;
-                roleState.AddIdentity.OnCallAsync = (context, method, objectId, rule, ct) =>
-                    OnAddIdentityAsync(context, method, roleId, rule);
+                roleState.AddIdentity.OnCall = (context, method, objectId, rule) =>
+                    OnAddIdentityAsync(context.SystemContext, method, roleId, rule);
             }
             if (roleState.RemoveIdentity != null)
             {
-                roleState.RemoveIdentity.OnCall = null;
-                roleState.RemoveIdentity.OnCallAsync = (context, method, objectId, rule, ct) =>
-                    OnRemoveIdentityAsync(context, method, roleId, rule);
+                roleState.RemoveIdentity.OnCall = (context, method, objectId, rule) =>
+                    OnRemoveIdentityAsync(context.SystemContext, method, roleId, rule);
             }
             if (roleState.AddApplication != null)
             {
-                roleState.AddApplication.OnCall = null;
-                roleState.AddApplication.OnCallAsync = (context, method, objectId, applicationUri, ct) =>
-                    OnAddApplicationAsync(context, method, roleId, applicationUri);
+                roleState.AddApplication.OnCall = (context, method, objectId, applicationUri) =>
+                    OnAddApplicationAsync(context.SystemContext, method, roleId, applicationUri);
             }
             if (roleState.RemoveApplication != null)
             {
-                roleState.RemoveApplication.OnCall = null;
-                roleState.RemoveApplication.OnCallAsync = (context, method, objectId, applicationUri, ct) =>
-                    OnRemoveApplicationAsync(context, method, roleId, applicationUri);
+                roleState.RemoveApplication.OnCall = (context, method, objectId, applicationUri) =>
+                    OnRemoveApplicationAsync(context.SystemContext, method, roleId, applicationUri);
             }
             if (roleState.AddEndpoint != null)
             {
-                roleState.AddEndpoint.OnCall = null;
-                roleState.AddEndpoint.OnCallAsync = (context, method, objectId, endpoint, ct) =>
-                    OnAddEndpointAsync(context, method, roleId, endpoint);
+                roleState.AddEndpoint.OnCall = (context, method, objectId, endpoint) =>
+                    OnAddEndpointAsync(context.SystemContext, method, roleId, endpoint);
             }
             if (roleState.RemoveEndpoint != null)
             {
-                roleState.RemoveEndpoint.OnCall = null;
-                roleState.RemoveEndpoint.OnCallAsync = (context, method, objectId, endpoint, ct) =>
-                    OnRemoveEndpointAsync(context, method, roleId, endpoint);
+                roleState.RemoveEndpoint.OnCall = (context, method, objectId, endpoint) =>
+                    OnRemoveEndpointAsync(context.SystemContext, method, roleId, endpoint);
             }
 
             if (roleState.ApplicationsExclude != null)
             {
                 roleState.ApplicationsExclude.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
                 roleState.ApplicationsExclude.AccessLevel = AccessLevels.CurrentReadOrWrite;
-                roleState.ApplicationsExclude.OnWriteValue = WriteApplicationsExcludeHandler(roleId);
+                roleState.ApplicationsExclude.ValueSource = VariableValueSource.Callback(null, WriteApplicationsExcludeHandler(roleId));
             }
             if (roleState.EndpointsExclude != null)
             {
                 roleState.EndpointsExclude.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
                 roleState.EndpointsExclude.AccessLevel = AccessLevels.CurrentReadOrWrite;
-                roleState.EndpointsExclude.OnWriteValue = WriteEndpointsExcludeHandler(roleId);
+                roleState.EndpointsExclude.ValueSource = VariableValueSource.Callback(null, WriteEndpointsExcludeHandler(roleId));
             }
             if (roleState.CustomConfiguration != null)
             {
                 roleState.CustomConfiguration.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
                 roleState.CustomConfiguration.AccessLevel = AccessLevels.CurrentReadOrWrite;
-                roleState.CustomConfiguration.OnWriteValue = WriteCustomConfigurationHandler(roleId);
+                roleState.CustomConfiguration.ValueSource = VariableValueSource.Callback(null, WriteCustomConfigurationHandler(roleId));
             }
 
             SyncPropertiesFromManager(roleId, roleState);
@@ -470,7 +462,7 @@ namespace Opc.Ua.Server
         /// related typed properties remain <see langword="null"/> unless we
         /// explicitly construct an <c>AddIdentityMethodState</c> (etc.)
         /// from the existing passive child and assign it back. Without this
-        /// promotion the typed <c>OnCallAsync</c> delegates that
+        /// promotion the typed <c>OnCall</c> delegates that
         /// <see cref="BindRoleState"/> wires up are never reached and the
         /// server returns <c>BadNotImplemented</c>.
         /// </para>
@@ -586,28 +578,22 @@ namespace Opc.Ua.Server
             return null;
         }
 
-        private NodeValueEventHandler WriteApplicationsExcludeHandler(NodeId roleId)
+        private ValueWriteHandler WriteApplicationsExcludeHandler(NodeId roleId)
         {
-            return (context, node, indexRange,
-                    dataEncoding, ref value,
-                    ref statusCode, ref timestamp) =>
-                OnWriteExclude(context, roleId, ref value, isApplications: true);
+            return (NodeCallbackContext context, BaseVariableState node, ref Variant value) =>
+                OnWriteExclude(context.SystemContext, roleId, ref value, isApplications: true);
         }
 
-        private NodeValueEventHandler WriteEndpointsExcludeHandler(NodeId roleId)
+        private ValueWriteHandler WriteEndpointsExcludeHandler(NodeId roleId)
         {
-            return (context, node, indexRange,
-                    dataEncoding, ref value,
-                    ref statusCode, ref timestamp) =>
-                OnWriteExclude(context, roleId, ref value, isApplications: false);
+            return (NodeCallbackContext context, BaseVariableState node, ref Variant value) =>
+                OnWriteExclude(context.SystemContext, roleId, ref value, isApplications: false);
         }
 
-        private NodeValueEventHandler WriteCustomConfigurationHandler(NodeId roleId)
+        private ValueWriteHandler WriteCustomConfigurationHandler(NodeId roleId)
         {
-            return (context, node, indexRange,
-                    dataEncoding, ref value,
-                    ref statusCode, ref timestamp) =>
-                OnWriteCustomConfiguration(context, roleId, ref value);
+            return (NodeCallbackContext context, BaseVariableState node, ref Variant value) =>
+                OnWriteCustomConfiguration(context.SystemContext, roleId, ref value);
         }
 
         private void SyncPropertiesFromManager(NodeId roleId, RoleState roleState)
@@ -1004,7 +990,7 @@ namespace Opc.Ua.Server
             roleState.DisplayName = new LocalizedText(roleName);
 
             // Optional method children — wire each one in via the typed
-            // factories so the OnCallAsync delegates on the source-generated
+            // factories so the OnCall delegates on the source-generated
             // method state become available for binding. Each child must
             // be added BOTH to the typed property (for binding lookups)
             // AND to the base m_children collection (so Browse traversal
@@ -1066,8 +1052,8 @@ namespace Opc.Ua.Server
                 .ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
 
-            // Now that the state is in PredefinedNodes, wire the OnCallAsync
-            // delegates and OnWriteValue handlers via the existing binding
+            // Now that the state is in PredefinedNodes, wire the OnCall
+            // delegates and value sources via the existing binding
             // path. This keeps materialization and wiring identical to the
             // well-known role path.
             BindRoleState(roleState);

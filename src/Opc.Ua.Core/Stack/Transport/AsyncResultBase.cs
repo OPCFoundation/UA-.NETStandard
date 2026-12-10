@@ -10,8 +10,10 @@ namespace Opc.Ua
     /// <summary>
     /// A base class for AsyncResult objects
     /// </summary>
-    [Obsolete("Use System.Threading.Tasks and async/await instead.")]
-    public class AsyncResultBase : IAsyncResult, IDisposable
+    /// <remarks>
+    /// Internal: only backs the reverse connect Begin/End pair of the TCP server channel.
+    /// </remarks>
+    internal class AsyncResultBase : IAsyncResult, IDisposable
     {
         /// <summary>
         /// Initializes a new instance of the <see cref="AsyncResultBase"/> class.

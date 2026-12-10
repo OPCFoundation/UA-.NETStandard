@@ -177,16 +177,6 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Raised when the Value attribute is read.
-        /// </summary>
-        public NodeValueSimpleEventHandler? OnSimpleReadValue;
-
-        /// <summary>
-        /// Raised when the Value attribute is written.
-        /// </summary>
-        public NodeValueSimpleEventHandler? OnSimpleWriteValue;
-
-        /// <summary>
         /// Raised when the DataType attribute is read.
         /// </summary>
         public NodeAttributeEventHandler<NodeId>? OnReadDataType;
@@ -484,27 +474,12 @@ namespace Opc.Ua
 
             ServiceResult result = ServiceResult.Good;
 
-            VariableCopyPolicy copyPolicy = VariableCopyPolicy.CopyOnRead;
+            const VariableCopyPolicy copyPolicy = VariableCopyPolicy.CopyOnRead;
 
-            // use default behavior.
-            if (OnSimpleReadValue != null)
+            // check if a valid value exists.
+            if (value.IsNull)
             {
-                result = OnSimpleReadValue(context, this, ref value);
-
-                if (ServiceResult.IsBad(result))
-                {
-                    return result!;
-                }
-
-                copyPolicy = VariableCopyPolicy.Never;
-            }
-            else
-            {
-                // check if a valid value exists.
-                if (value.IsNull)
-                {
-                    return StatusCodes.BadAttributeIdInvalid;
-                }
+                return StatusCodes.BadAttributeIdInvalid;
             }
 
             // apply the index range and encoding.
@@ -632,8 +607,6 @@ namespace Opc.Ua
             StatusCode statusCode,
             DateTimeUtc sourceTimestamp)
         {
-            ServiceResult? result = null;
-
             if ((WriteMask & AttributeWriteMask.ValueForVariableType) == 0)
             {
                 return StatusCodes.BadNotWritable;
@@ -664,17 +637,6 @@ namespace Opc.Ua
             if (typeInfo.IsUnknown)
             {
                 return StatusCodes.BadTypeMismatch;
-            }
-
-            // check for simple write value handler.
-            if (OnSimpleWriteValue != null)
-            {
-                result = OnSimpleWriteValue(context, this, ref value);
-
-                if (ServiceResult.IsBad(result))
-                {
-                    return result!;
-                }
             }
 
             // update cached values.

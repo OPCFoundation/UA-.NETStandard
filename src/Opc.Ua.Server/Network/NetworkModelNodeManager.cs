@@ -227,7 +227,7 @@ namespace Opc.Ua.Server.Network
         {
             foreach (NodeId id in s_lldpLocalVariableIds)
             {
-                BaseVariableState? variable = Server.DiagnosticsNodeManager
+                BaseVariableState? variable = Server.ServerNodeManager
                     .FindPredefinedNode<BaseVariableState>(id);
                 if (variable is not null)
                 {
@@ -236,7 +236,7 @@ namespace Opc.Ua.Server.Network
                         .ConfigureAwait(false);
                 }
             }
-            LldpLocalSystemState? localSystem = Server.DiagnosticsNodeManager
+            LldpLocalSystemState? localSystem = Server.ServerNodeManager
                 .FindPredefinedNode<LldpLocalSystemState>(ObjectIds.LLDP_LocalSystemData);
             if (localSystem?.SystemCapabilitiesSupported is { } supported)
             {
@@ -939,7 +939,7 @@ namespace Opc.Ua.Server.Network
                 : [Variant.From(local.ChassisIdSubtype), local.ChassisId, local.SystemName, local.SystemDescription];
             for (int index = 0; index < s_lldpLocalVariableIds.Length; index++)
             {
-                BaseVariableState variable = Server.DiagnosticsNodeManager
+                BaseVariableState variable = Server.ServerNodeManager
                     .FindPredefinedNode<BaseVariableState>(s_lldpLocalVariableIds[index]) ??
                     throw new ServiceResultException(StatusCodes.BadConfigurationError,
                         "The standard LLDP local-system node is missing.");
@@ -958,7 +958,7 @@ namespace Opc.Ua.Server.Network
             NetworkModelSnapshot snapshot,
             CancellationToken cancellationToken)
         {
-            LldpLocalSystemState localSystem = Server.DiagnosticsNodeManager
+            LldpLocalSystemState localSystem = Server.ServerNodeManager
                 .FindPredefinedNode<LldpLocalSystemState>(ObjectIds.LLDP_LocalSystemData) ??
                 throw new ServiceResultException(StatusCodes.BadConfigurationError,
                     "The standard LLDP local-system object is missing.");
@@ -1077,20 +1077,20 @@ namespace Opc.Ua.Server.Network
                 value = m_authorizeMappingEdits(context);
                 return ServiceResult.Good;
             };
-            method.OnCallMethodWithResultAsync = async (context, _, _, inputs, cancellationToken) =>
+            method.OnCall = async (context, call) =>
             {
-                if (!m_authorizeMappingEdits(context))
+                if (!m_authorizeMappingEdits(context.SystemContext))
                 {
-                    return new MethodInvocationResult(new ServiceResult(StatusCodes.BadUserAccessDenied));
+                    return new ServiceResult(StatusCodes.BadUserAccessDenied);
                 }
-                if (!TryReadMappingArguments(inputs, isDelete, out PriorityMappingEntryType entry))
+                if (!TryReadMappingArguments(call.InputArguments, isDelete, out PriorityMappingEntryType entry))
                 {
-                    return new MethodInvocationResult(new ServiceResult(StatusCodes.BadInvalidArgument));
+                    return new ServiceResult(StatusCodes.BadInvalidArgument);
                 }
 
                 StatusCode result = await m_provider.EditPriorityMappingAsync(
-                    tableId, entry, isDelete, cancellationToken).ConfigureAwait(false);
-                return new MethodInvocationResult(new ServiceResult(result));
+                    tableId, entry, isDelete, context.CancellationToken).ConfigureAwait(false);
+                return new ServiceResult(result);
             };
         }
 
@@ -1391,14 +1391,14 @@ namespace Opc.Ua.Server.Network
             BaseVariableState variable, Variant value, StatusCode statusCode, DateTimeUtc timestamp)
         {
             var acquisition = new Acquisition(value, statusCode, timestamp);
-            if (variable.OnReadValue?.Target is PublishedValue published)
+            if (variable.ValueSource is CallbackValueSource { Read.Target: PublishedValue published })
             {
                 published.Update(acquisition);
             }
             else
             {
                 published = new PublishedValue(acquisition);
-                variable.OnReadValue = published.Read;
+                variable.ValueSource = VariableValueSource.Callback(published.ReadAsync);
             }
 
             variable.Value = value;
@@ -1527,7 +1527,7 @@ namespace Opc.Ua.Server.Network
         ];
 
         /// <summary>
-        /// Standard LLDP values remain owned and registered by the diagnostics manager.
+        /// Standard LLDP values remain owned and registered by the server node manager.
         /// </summary>
         private static readonly NodeId[] s_lldpLocalVariableIds =
         [
@@ -1621,29 +1621,16 @@ namespace Opc.Ua.Server.Network
             }
 
             /// <summary>
-            /// Reads one acquisition and applies the requested index range and encoding.
+            /// Reads one acquisition; the variable applies the requested index range and encoding.
             /// </summary>
-            public ServiceResult Read(
-                ISystemContext context,
-                NodeState node,
-                NumericRange indexRange,
-                QualifiedName dataEncoding,
-                ref Variant value,
-                ref StatusCode statusCode,
-                ref DateTimeUtc timestamp)
+            public ValueTask<ValueReadResult> ReadAsync(
+                NodeCallbackContext context,
+                BaseVariableState variable,
+                ValueReadRequest request)
             {
                 Acquisition current = Volatile.Read(ref m_acquisition);
-                value = current.Value;
-                statusCode = current.StatusCode;
-                timestamp = current.Timestamp;
-                ServiceResult result = BaseVariableState.ApplyIndexRangeAndDataEncoding(
-                    context, indexRange, dataEncoding, ref value);
-                if (ServiceResult.IsGood(result) && node is BaseVariableState variable &&
-                    variable.CopyPolicy is VariableCopyPolicy.CopyOnRead or VariableCopyPolicy.Always)
-                {
-                    value = CoreUtils.Clone(value);
-                }
-                return result;
+                return new ValueTask<ValueReadResult>(
+                    new ValueReadResult(current.Value, current.StatusCode, current.Timestamp));
             }
 
             /// <summary>Latest complete acquisition, replaced by reference.</summary>

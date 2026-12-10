@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Reflection;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
@@ -22,7 +21,7 @@ namespace Opc.Ua.Server.Tests
     {
         private static readonly Uri s_reverseClientUri = new("opc.tcp://reverseclient.local:4840");
 
-        private sealed class TestableReverseConnectServer : ReverseConnectServer
+        private sealed class TestableReverseConnectServer : StandardServer
         {
             public TestableReverseConnectServer(ITelemetryContext telemetry)
                 : this(telemetry, new FakeTimeProvider())
@@ -34,46 +33,28 @@ namespace Opc.Ua.Server.Tests
             {
             }
 
-            /// <summary>
-            /// Number of calls dispatched to the legacy overload.
-            /// </summary>
-            public int LegacyAddReverseConnectionCallCount { get; private set; }
-
-            [Obsolete]
-            public override void AddReverseConnection(
-                Uri url,
-                int timeout = 0,
-                int maxSessionCount = 0,
-                bool enabled = true)
-            {
-                LegacyAddReverseConnectionCallCount++;
-                base.AddReverseConnection(url, timeout, maxSessionCount, enabled);
-            }
-
             public async Task InvokeOnReverseConnectAsync(long version)
             {
                 // A started server accepts connections before its reverse
                 // connect timer runs; this one is driven without a start.
                 await StartAcceptingConnectionsAsync().ConfigureAwait(false);
-                MethodInfo method = typeof(ReverseConnectServer).GetMethod(
-                    "OnReverseConnect",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!;
-                method.Invoke(this, [version]);
+                ((ReverseConnectService)ReverseConnect).OnReverseConnect(version);
             }
         }
 
         /// <summary>
-        /// Verifies that the new overload still dispatches through the legacy virtual overload.
+        /// Verifies that the reverse connect component is created on first use.
         /// </summary>
         [Test]
-        public void AddReverseConnectionPreservesLegacyVirtualDispatch()
+        public void AddReverseConnectionCreatesTheComponentOnFirstUse()
         {
             using var server = new TestableReverseConnectServer(NUnitTelemetryContext.Create());
 
-            server.AddReverseConnection(s_reverseClientUri);
+            IReverseConnectService reverseConnect = server.ReverseConnect;
+            reverseConnect.AddReverseConnection(s_reverseClientUri);
 
-            Assert.That(server.LegacyAddReverseConnectionCallCount, Is.EqualTo(1));
-            Assert.That(server.GetReverseConnections(), Contains.Key(s_reverseClientUri));
+            Assert.That(server.ReverseConnect, Is.SameAs(reverseConnect));
+            Assert.That(server.ReverseConnect.GetReverseConnections(), Contains.Key(s_reverseClientUri));
         }
 
         [Test]
@@ -82,8 +63,8 @@ namespace Opc.Ua.Server.Tests
             var fakeTime = new FakeTimeProvider();
             using var server = new TestableReverseConnectServer(NUnitTelemetryContext.Create(), fakeTime);
 
-            server.AddReverseConnection(s_reverseClientUri, timeout: 5000, enabled: true);
-            ReverseConnectProperty property = server.GetReverseConnections()[s_reverseClientUri];
+            server.ReverseConnect.AddReverseConnection(s_reverseClientUri, timeout: 5000, enabled: true);
+            ReverseConnectProperty property = server.ReverseConnect.GetReverseConnections()[s_reverseClientUri];
 
             // Simulate the reverse connection has successfully established
             property.LastState = ReverseConnectState.Connected;
@@ -117,8 +98,8 @@ namespace Opc.Ua.Server.Tests
                 };
                 TestableReverseConnectServer server = await fixture.StartAsync().ConfigureAwait(false);
 
-                server.AddReverseConnection(s_reverseClientUri, timeout: 5000, enabled: true);
-                ReverseConnectProperty property = server.GetReverseConnections()[s_reverseClientUri];
+                server.ReverseConnect.AddReverseConnection(s_reverseClientUri, timeout: 5000, enabled: true);
+                ReverseConnectProperty property = server.ReverseConnect.GetReverseConnections()[s_reverseClientUri];
 
                 // Connection is already established, but server has 0 active sessions
                 property.LastState = ReverseConnectState.Connected;
@@ -138,12 +119,12 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Verifies that reverse connections are attempted with a full legacy session threshold.
+        /// Verifies that reverse connections are attempted while unrelated sessions are open.
         /// </summary>
         [TestCase(ReverseConnectState.Closed)]
         [TestCase(ReverseConnectState.Errored)]
         [TestCase(ReverseConnectState.Connected)]
-        public async Task ReverseConnectionIsAttemptedWhenLegacySessionThresholdIsReachedAsync(
+        public async Task ReverseConnectionIsAttemptedWhileSessionsAreOpenAsync(
             ReverseConnectState initialState)
         {
             var fakeTime = new FakeTimeProvider();
@@ -160,11 +141,8 @@ namespace Opc.Ua.Server.Tests
                 await server.CreateAndActivateSessionAsync("reverse-connect-session-1").ConfigureAwait(false);
                 await server.CreateAndActivateSessionAsync("reverse-connect-session-2").ConfigureAwait(false);
 
-                server.AddReverseConnection(s_reverseClientUri, timeout: 5000, enabled: true);
-                ReverseConnectProperty property = server.GetReverseConnections()[s_reverseClientUri];
-#pragma warning disable CS0618
-                property.MaxSessionCount = 2;
-#pragma warning restore CS0618
+                server.ReverseConnect.AddReverseConnection(s_reverseClientUri, timeout: 5000, enabled: true);
+                ReverseConnectProperty property = server.ReverseConnect.GetReverseConnections()[s_reverseClientUri];
                 property.LastState = initialState;
 
                 Assert.That(server.CurrentInstance.SessionManager.GetSessions(), Has.Count.EqualTo(2));
@@ -175,7 +153,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(
                     property.LastState,
                     Is.EqualTo(ReverseConnectState.Connecting),
-                    $"A {initialState} connection must be attempted even when the legacy session threshold is reached.");
+                    $"A {initialState} connection must be attempted while unrelated sessions are open.");
             }
             finally
             {
@@ -189,8 +167,8 @@ namespace Opc.Ua.Server.Tests
             var fakeTime = new FakeTimeProvider();
             using var server = new TestableReverseConnectServer(NUnitTelemetryContext.Create(), fakeTime);
 
-            server.AddReverseConnection(s_reverseClientUri, timeout: 5000, enabled: true);
-            ReverseConnectProperty property = server.GetReverseConnections()[s_reverseClientUri];
+            server.ReverseConnect.AddReverseConnection(s_reverseClientUri, timeout: 5000, enabled: true);
+            ReverseConnectProperty property = server.ReverseConnect.GetReverseConnections()[s_reverseClientUri];
 
             // Simulate connection attempt in flight
             property.LastState = ReverseConnectState.Connecting;
@@ -209,8 +187,8 @@ namespace Opc.Ua.Server.Tests
             var fakeTime = new FakeTimeProvider();
             using var server = new TestableReverseConnectServer(NUnitTelemetryContext.Create(), fakeTime);
 
-            server.AddReverseConnection(s_reverseClientUri, timeout: 5000, enabled: true);
-            ReverseConnectProperty property = server.GetReverseConnections()[s_reverseClientUri];
+            server.ReverseConnect.AddReverseConnection(s_reverseClientUri, timeout: 5000, enabled: true);
+            ReverseConnectProperty property = server.ReverseConnect.GetReverseConnections()[s_reverseClientUri];
 
             Assert.That(property.LastState, Is.EqualTo(ReverseConnectState.Closed));
 
@@ -232,8 +210,8 @@ namespace Opc.Ua.Server.Tests
             var fakeTime = new FakeTimeProvider();
             using var server = new TestableReverseConnectServer(NUnitTelemetryContext.Create(), fakeTime);
 
-            server.AddReverseConnection(s_reverseClientUri, timeout: 5000, enabled: true);
-            ReverseConnectProperty property = server.GetReverseConnections()[s_reverseClientUri];
+            server.ReverseConnect.AddReverseConnection(s_reverseClientUri, timeout: 5000, enabled: true);
+            ReverseConnectProperty property = server.ReverseConnect.GetReverseConnections()[s_reverseClientUri];
 
             // Simulate that an earlier connection attempt errored
             property.LastState = ReverseConnectState.Errored;
@@ -255,8 +233,8 @@ namespace Opc.Ua.Server.Tests
             var fakeTime = new FakeTimeProvider();
             using var server = new TestableReverseConnectServer(NUnitTelemetryContext.Create(), fakeTime);
 
-            server.AddReverseConnection(s_reverseClientUri, timeout: 5000, enabled: true);
-            ReverseConnectProperty property = server.GetReverseConnections()[s_reverseClientUri];
+            server.ReverseConnect.AddReverseConnection(s_reverseClientUri, timeout: 5000, enabled: true);
+            ReverseConnectProperty property = server.ReverseConnect.GetReverseConnections()[s_reverseClientUri];
 
             property.LastState = ReverseConnectState.Rejected;
             property.RejectTime = fakeTime.GetUtcNow().UtcDateTime;
@@ -287,8 +265,8 @@ namespace Opc.Ua.Server.Tests
             var fakeTime = new FakeTimeProvider();
             using var server = new TestableReverseConnectServer(NUnitTelemetryContext.Create(), fakeTime);
 
-            server.AddReverseConnection(s_reverseClientUri, timeout: 5000, enabled: false);
-            ReverseConnectProperty property = server.GetReverseConnections()[s_reverseClientUri];
+            server.ReverseConnect.AddReverseConnection(s_reverseClientUri, timeout: 5000, enabled: false);
+            ReverseConnectProperty property = server.ReverseConnect.GetReverseConnections()[s_reverseClientUri];
 
             Assert.That(property.LastState, Is.EqualTo(ReverseConnectState.Closed));
 

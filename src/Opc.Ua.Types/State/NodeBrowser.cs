@@ -72,8 +72,8 @@ namespace Opc.Ua
     /// whose references depend on I/O overrides <see cref="NextAsync"/> and does the fetch
     /// there - the asynchronous server browse and translate paths iterate through it, so the
     /// fetch is awaited rather than blocked on. Such a browser also overrides <see cref="Next"/>
-    /// for the remaining synchronous consumers (the nodeset exporter, the legacy
-    /// <c>CustomNodeManager2</c>), typically by bridging to <see cref="NextAsync"/>; the base
+    /// for the remaining synchronous consumers (the nodeset exporter), typically by
+    /// bridging to <see cref="NextAsync"/>; the base
     /// <see cref="Next"/> only ever sees the in-memory references.
     /// </para>
     /// </remarks>

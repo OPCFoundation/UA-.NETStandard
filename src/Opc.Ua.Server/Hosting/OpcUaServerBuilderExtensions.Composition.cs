@@ -147,34 +147,6 @@ namespace Microsoft.Extensions.DependencyInjection
         }
 
         /// <summary>
-        /// Registers a legacy node-manager factory instance for the regular hosted server.
-        /// The caller retains ownership of the factory; the server owns the node manager it creates.
-        /// </summary>
-        /// <exception cref="ArgumentNullException"></exception>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory)]
-#endif
-        public static IOpcUaServerBuilder AddNodeManager(
-            this IOpcUaServerBuilder builder,
-            INodeManagerFactory factory)
-        {
-            if (builder is null)
-            {
-                throw new ArgumentNullException(nameof(builder));
-            }
-            if (factory is null)
-            {
-                throw new ArgumentNullException(nameof(factory));
-            }
-            builder.Services.AddSingleton(new OpcUaServerNodeManagerRegistration(factory));
-            return builder;
-        }
-
-        /// <summary>
         /// Registers factories produced once per start after the effective application configuration is loaded.
         /// An empty result is valid. The caller retains ownership of the factories.
         /// </summary>

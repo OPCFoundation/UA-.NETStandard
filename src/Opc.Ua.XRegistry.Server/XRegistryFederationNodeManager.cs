@@ -217,7 +217,7 @@ namespace Opc.Ua.XRegistry.Server
                 .AddVersionId(SystemContext);
 
             proxy.ExternalReference!.Value = GetExternalReference();
-            proxy.ExternalReference.OnSimpleReadValue = ReadExternalReference;
+            proxy.ExternalReference.ValueSource = VariableValueSource.Callback(ReadExternalReference, null);
             proxy.OriginRegistry!.Value = m_target!.OriginRegistry;
             proxy.OriginRegistry.AccessLevel = AccessLevels.CurrentRead;
             proxy.OriginRegistry.UserAccessLevel = AccessLevels.CurrentRead;
@@ -246,7 +246,7 @@ namespace Opc.Ua.XRegistry.Server
             return m_target.ResourceNodeId.WithServerIndex((uint)index);
         }
 
-        private ServiceResult ReadExternalReference(ISystemContext context, NodeState node, ref Variant value)
+        private ServiceResult ReadExternalReference(NodeCallbackContext context, BaseVariableState node, ref Variant value)
         {
             value = new Variant(GetExternalReference());
             return ServiceResult.Good;

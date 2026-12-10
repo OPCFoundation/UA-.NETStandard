@@ -141,30 +141,15 @@ namespace Opc.Ua.Server
         /// <returns>True when the manager has a callback that must complete before readiness is released.</returns>
         internal static bool IsParticipant(IAsyncNodeManager nodeManager)
         {
-            return nodeManager switch
-            {
-#pragma warning disable CS0618, UA0031 // Legacy adapters forward readiness participation.
-                AsyncNodeManagerAdapter adapter => adapter.HasReadinessParticipant,
-#pragma warning restore CS0618, UA0031
-                _ => nodeManager is INodeManagerReadinessInitializer or INodeManagerReadinessNotification
-            };
+            return nodeManager is INodeManagerReadinessInitializer or INodeManagerReadinessNotification;
         }
 
         /// <summary>
-        /// Finds the actual initializer, not an adapter that exposes an optional callback.
+        /// Finds the manager's readiness initializer.
         /// </summary>
         internal static INodeManagerReadinessInitializer? FindInitializer(IAsyncNodeManager nodeManager)
         {
-            return nodeManager switch
-            {
-#pragma warning disable CS0618, UA0031 // Unwrap legacy adapters to find their readiness initializer.
-                AsyncNodeManagerAdapter { SyncNodeManager: SyncNodeManagerAdapter sync } =>
-                    FindInitializer(sync.AsyncNodeManager),
-                AsyncNodeManagerAdapter adapter => adapter.SyncNodeManager as INodeManagerReadinessInitializer,
-#pragma warning restore CS0618, UA0031
-                INodeManagerReadinessInitializer initializer => initializer,
-                _ => null
-            };
+            return nodeManager as INodeManagerReadinessInitializer;
         }
     }
 }

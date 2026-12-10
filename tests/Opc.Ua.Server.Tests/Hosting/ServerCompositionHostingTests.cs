@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -46,7 +44,6 @@ namespace Opc.Ua.Server.Tests.Hosting
             IOpcUaServerBuilder builder = null!;
             var authenticator = new AnonymousAuthenticator();
             IAsyncNodeManagerFactory asyncFactory = Mock.Of<IAsyncNodeManagerFactory>();
-            INodeManagerFactory syncFactory = Mock.Of<INodeManagerFactory>();
             Action[] calls =
             [
                 () => builder.ConfigureServerProperties(_ => { }),
@@ -57,7 +54,6 @@ namespace Opc.Ua.Server.Tests.Hosting
                 () => builder.AddStartupTask<CompositionStartupTask>(),
                 () => builder.AddStartupTask((_, _, _) => default),
                 () => builder.AddNodeManager(asyncFactory),
-                () => builder.AddNodeManager(syncFactory),
                 () => builder.AddNodeManagers((_, _) => []),
                 () => builder.ConfigureAliasNames(_ => { })
             ];
@@ -83,7 +79,6 @@ namespace Opc.Ua.Server.Tests.Hosting
                 (() => builder.AddIdentityAuthenticator(factory: null!), "factory"),
                 (() => builder.AddStartupTask(null!), "callback"),
                 (() => builder.AddNodeManager((IAsyncNodeManagerFactory)null!), "factory"),
-                (() => builder.AddNodeManager((INodeManagerFactory)null!), "factory"),
                 (() => builder.AddNodeManagers(null!), "factories"),
                 (() => builder.ConfigureAliasNames(null!), "configure")
             ];
@@ -103,7 +98,6 @@ namespace Opc.Ua.Server.Tests.Hosting
             int calls = 0;
             var authenticator = new AnonymousAuthenticator();
             IAsyncNodeManagerFactory asyncFactory = Mock.Of<IAsyncNodeManagerFactory>();
-            INodeManagerFactory syncFactory = Mock.Of<INodeManagerFactory>();
 
             Assert.That(builder.ConfigureServerProperties(_ => calls++), Is.SameAs(builder));
             Assert.That(builder.ConfigureResources(_ => calls++), Is.SameAs(builder));
@@ -121,7 +115,6 @@ namespace Opc.Ua.Server.Tests.Hosting
                 return default;
             }), Is.SameAs(builder));
             Assert.That(builder.AddNodeManager(asyncFactory), Is.SameAs(builder));
-            Assert.That(builder.AddNodeManager(syncFactory), Is.SameAs(builder));
             Assert.That(builder.AddNodeManagers((_, _) =>
             {
                 calls++;
@@ -132,10 +125,8 @@ namespace Opc.Ua.Server.Tests.Hosting
 
             using ServiceProvider provider = builder.Services.BuildServiceProvider();
             OpcUaServerNodeManagerRegistration[] registrations = [.. provider.GetServices<OpcUaServerNodeManagerRegistration>()];
-            Assert.That(registrations, Has.Length.EqualTo(3));
+            Assert.That(registrations, Has.Length.EqualTo(2));
             Assert.That(registrations[0].AsyncFactory, Is.SameAs(asyncFactory));
-            Assert.That(registrations[0].SyncFactory, Is.Null);
-            Assert.That(registrations[1].SyncFactory, Is.SameAs(syncFactory));
             Assert.That(registrations[1].AsyncFactory, Is.Null);
             Assert.That(calls, Is.Zero, "Resolving wrappers must not execute configuration-aware callbacks.");
         }
@@ -263,7 +254,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(observations.StartupCount, Is.EqualTo(1));
             Assert.That(observations.Context, Is.SameAs(fixture.Context));
             HistoryServerCapabilitiesState history = fixture.Context
-                .FindNodeManagers<IDiagnosticsNodeManager>().Single()
+                .FindNodeManagers<IServerNodeManager>().Single()
                 .FindPredefinedNode<HistoryServerCapabilitiesState>(observations.HistoryNodeId);
             Assert.That(history.MaxReturnDataValues!.Value, Is.EqualTo(73u));
             Assert.That(history.MaxReturnEventValues!.Value, Is.EqualTo(29u));
@@ -301,7 +292,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(info.ManufacturerName, Is.Empty);
             Assert.That(info.BuildDate, Is.EqualTo((DateTimeUtc)DateTime.MinValue));
             Assert.That(fixture.Context.CurrentState, Is.EqualTo(ServerState.Running));
-            Assert.That(fixture.Server, Is.InstanceOf<ReverseConnectServer>());
+            Assert.That(fixture.Server, Is.InstanceOf<StandardServer>());
         }
 
         [Test]
@@ -516,37 +507,20 @@ namespace Opc.Ua.Server.Tests.Hosting
         }
 
         [Test]
-        public async Task SuppliedAsyncAndLegacyFactoriesCreateLiveNodesAndRemainCallerOwnedAsync()
+        public async Task SuppliedAsyncFactoryCreatesLiveNodesAndRemainsCallerOwnedAsync()
         {
             using var asyncFactory = new MarkerNodeManagerFactory("urn:composition:async-instance", 11);
-            var syncFactory = new Mock<INodeManagerFactory>(MockBehavior.Strict);
-            syncFactory.As<IDisposable>();
-            syncFactory.SetupGet(factory => factory.NamespacesUris).Returns(["urn:composition:sync-instance"]);
-            LegacyMarkerNodeManager legacyManager = null!;
-            syncFactory.Setup(factory => factory.Create(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>()))
-                .Returns((IServerInternal server, ApplicationConfiguration configuration) =>
-                {
-                    legacyManager = new LegacyMarkerNodeManager(server, configuration);
-                    return legacyManager;
-                });
             var fixture = HostedFixture.Create(builder => builder
-                .AddNodeManager(asyncFactory)
-                .AddNodeManager(syncFactory.Object));
+                .AddNodeManager(asyncFactory));
             await using (fixture.ConfigureAwait(false))
             {
                 await fixture.StartAsync().ConfigureAwait(false);
                 AssertMarker(fixture.Context, "urn:composition:async-instance", 11);
-                AssertMarker(fixture.Context, "urn:composition:sync-instance", 22);
-                syncFactory.Verify(factory => factory.Create(
-                    It.IsAny<IServerInternal>(), fixture.Configuration), Times.Once);
             }
 
             Assert.That(asyncFactory.CreateCount, Is.EqualTo(1));
             Assert.That(asyncFactory.DisposeCount, Is.Zero);
             Assert.That(asyncFactory.Manager.Disposed, Is.True);
-            Assert.That(legacyManager.Disposed, Is.True);
-            syncFactory.As<IDisposable>().Verify(factory => factory.Dispose(), Times.Never);
         }
 
         [Test]
@@ -1032,7 +1006,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         [TestCase("aliases")]
         [TestCase("instance")]
         [TestCase("post-configure")]
-        public void CustomStandardServerRejectsUnsupportedCompositionHooks(string hook)
+        public void CustomStandardServerAcceptsCompositionHooks(string hook)
         {
             var services = new ServiceCollection();
             services.AddLogging();
@@ -1057,13 +1031,10 @@ namespace Opc.Ua.Server.Tests.Hosting
             }
             using ServiceProvider provider = services.BuildServiceProvider();
 
-            Assert.That(
-                () => provider.GetRequiredService<IOpcUaServerFactory>()
-                    .CreateServer(NUnitTelemetryContext.Create(isServer: true), TimeProvider.System),
-                Throws.InvalidOperationException.With.Message.Contains("custom OPC UA server")
-                    .And.Message.Contains("ConfigureServerProperties")
-                    .And.Message.Contains("ConfigureResources")
-                    .And.Message.Contains("ConfigureAliasNames"));
+            // every server type reads these settings from the container, so none is rejected.
+            using StandardServer server = provider.GetRequiredService<IOpcUaServerFactory>()
+                .CreateServer(NUnitTelemetryContext.Create(isServer: true), TimeProvider.System);
+            Assert.That(server.Services.Parent, Is.Not.Null);
         }
 
         [Test]
@@ -1491,7 +1462,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             await using ConfiguredAsyncDisposable cleanup = fixture.ConfigureAwait(false);
             await fixture.StartAsync().ConfigureAwait(false);
 
-            Assert.That(fixture.Server, Is.InstanceOf<ReverseConnectServer>());
+            Assert.That(fixture.Server, Is.InstanceOf<StandardServer>());
             Assert.That(fixture.Server.CurrentInstance.SessionManager, Is.SameAs(sessionManager));
             fixture.Transport.Listener.Verify(listener => listener.CreateReverseConnection(
                 It.IsAny<Uri>(), It.IsAny<int>()), Times.Never);
@@ -1506,7 +1477,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             fixture.Transport.Listener.Verify(listener => listener.CreateReverseConnection(enabled, 3210), Times.Once);
             fixture.Transport.Listener.Verify(listener => listener.CreateReverseConnection(
                 disabled, It.IsAny<int>()), Times.Never);
-            var reverseServer = (ReverseConnectServer)fixture.Server;
+            IReverseConnectService reverseServer = fixture.Server.ReverseConnect;
             Assert.That(reverseServer.GetReverseConnections()[enabled].LastState,
                 Is.EqualTo(ReverseConnectState.Connecting));
             Assert.That(ReadBuildInfo(fixture.Context).ProductName, Is.EqualTo("CompositionServer"));
@@ -1533,8 +1504,8 @@ namespace Opc.Ua.Server.Tests.Hosting
 
             clock.Advance(TimeSpan.FromMinutes(1));
 
-            Assert.That(fixture.Server, Is.InstanceOf<ReverseConnectServer>());
-            Assert.That(((ReverseConnectServer)fixture.Server).GetReverseConnections(), Is.Empty);
+            Assert.That(fixture.Server, Is.InstanceOf<StandardServer>());
+            Assert.That(fixture.Server.ReverseConnect.GetReverseConnections(), Is.Empty);
             fixture.Transport.Listener.Verify(listener => listener.CreateReverseConnection(
                 It.IsAny<Uri>(), It.IsAny<int>()), Times.Never);
             Assert.That(fixture.Context.CurrentState, Is.EqualTo(ServerState.Running));
@@ -1596,8 +1567,6 @@ namespace Opc.Ua.Server.Tests.Hosting
             NodeId nodeId = new("Marker", checked((ushort)namespaceIndex));
             BaseVariableState node = context.FindNodeManagers<MarkerNodeManager>()
                 .Select(manager => manager.FindPredefinedNode<BaseVariableState>(nodeId))
-                .Concat(context.FindNodeManagers<LegacyMarkerNodeManager>()
-                    .Select(manager => manager.FindPredefinedNode<BaseVariableState>(nodeId)))
                 .Single(value => value != null)!;
             DataValue value = ReadValue(context, node!);
             Assert.That(value.WrappedValue.GetInt32(), Is.EqualTo(marker));
@@ -1729,8 +1698,8 @@ namespace Opc.Ua.Server.Tests.Hosting
                 observations.StartupCount++;
                 observations.Context = server;
                 observations.Events.Enqueue("generic");
-                IDiagnosticsNodeManager diagnostics = server.FindNodeManagers<IDiagnosticsNodeManager>().Single();
-                HistoryServerCapabilitiesState history = await diagnostics
+                IServerNodeManager serverNodeManager = server.FindNodeManagers<IServerNodeManager>().Single();
+                HistoryServerCapabilitiesState history = await serverNodeManager.Capabilities
                     .GetDefaultHistoryCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
                 history.MaxReturnDataValues!.Value = 73;
                 history.MaxReturnEventValues!.Value = 29;
@@ -1832,7 +1801,9 @@ namespace Opc.Ua.Server.Tests.Hosting
                     externalReferences[ObjectIds.ObjectsFolder] = references;
                 }
                 references.Add(new NodeStateReference(ReferenceTypeIds.Organizes, false, variable.NodeId));
-                await AddPredefinedNodeAsync(SystemContext, variable, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(
+                    SystemContext, variable, PredefinedNodeRegistration.TopLevel, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             protected override void Dispose(bool disposing)
@@ -1845,43 +1816,14 @@ namespace Opc.Ua.Server.Tests.Hosting
             }
         }
 
-        private sealed class LegacyMarkerNodeManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration) :
-            CustomNodeManager2(server, configuration, NullLogger.Instance, "urn:composition:sync-instance")
+        private sealed class ResourceHookServer : StandardServer
         {
-            public bool Disposed { get; private set; }
-
-            public override void CreateAddressSpace(IDictionary<NodeId, IList<IReference>> externalReferences)
+            public ResourceHookServer(IServiceProvider services)
+                : base(NUnitTelemetryContext.Create(isServer: true), TimeProvider.System)
             {
-                var variable = new BaseDataVariableState(null)
-                {
-                    NodeId = new NodeId("Marker", NamespaceIndex),
-                    BrowseName = new QualifiedName("Marker", NamespaceIndex),
-                    DisplayName = LocalizedText.From("Legacy Marker"),
-                    TypeDefinitionId = VariableTypeIds.BaseDataVariableType,
-                    DataType = DataTypeIds.Int32,
-                    ValueRank = ValueRanks.Scalar,
-                    AccessLevel = AccessLevels.CurrentRead,
-                    UserAccessLevel = AccessLevels.CurrentRead,
-                    Value = 22
-                };
-                AddPredefinedNode(SystemContext, variable);
+                UseServices(services);
             }
 
-            protected override void Dispose(bool disposing)
-            {
-                if (disposing)
-                {
-                    Disposed = true;
-                }
-                base.Dispose(disposing);
-            }
-        }
-
-        private sealed class ResourceHookServer(IServiceProvider services) : DependencyInjectionStandardServer(
-            services, NUnitTelemetryContext.Create(isServer: true), TimeProvider.System)
-        {
             public ResourceManager CreateResources(ApplicationConfiguration configuration)
             {
                 return CreateResourceManager(Mock.Of<IServerInternal>(), configuration);
@@ -2237,9 +2179,9 @@ namespace Opc.Ua.Server.Tests.Hosting
             Exception actual = await fixture.StartAndCaptureFailureAsync().ConfigureAwait(false);
             Assert.That(actual, Is.SameAs(expected));
             Assert.That(fixture.ExecuteTask.IsFaulted, Is.True);
-            Assert.That(fixture.Server, Is.InstanceOf<ReverseConnectServer>());
-            var server = (ReverseConnectServer)fixture.Server;
-            Assert.That(server.GetReverseConnections()[client].LastState, Is.EqualTo(ReverseConnectState.Closed));
+            Assert.That(fixture.Server, Is.InstanceOf<StandardServer>());
+            StandardServer server = fixture.Server;
+            Assert.That(server.ReverseConnect.GetReverseConnections()[client].LastState, Is.EqualTo(ReverseConnectState.Closed));
 
             // Do not call StopAsync first: ExecuteTask must already have completed its cleanup.
             clock.Advance(TimeSpan.FromSeconds(10));
@@ -2248,7 +2190,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 It.IsAny<Uri>(), It.IsAny<int>()), Times.Never);
             fixture.Transport.Listener.Verify(listener => listener.CloseAsync(
                 It.IsAny<CancellationToken>()), Times.AtLeastOnce);
-            Assert.That(server.GetReverseConnections()[client].LastState, Is.EqualTo(ReverseConnectState.Closed));
+            Assert.That(server.ReverseConnect.GetReverseConnections()[client].LastState, Is.EqualTo(ReverseConnectState.Closed));
             Assert.That(fixture.Logs.Errors, Does.Contain(expected));
         }
 
@@ -2293,8 +2235,8 @@ namespace Opc.Ua.Server.Tests.Hosting
             await fixture.StartAsync().ConfigureAwait(false);
 
             Assert.That(overrides, Is.EqualTo(1));
-            Assert.That(fixture.Server, Is.InstanceOf<ReverseConnectServer>());
-            var reverse = (ReverseConnectServer)fixture.Server;
+            Assert.That(fixture.Server, Is.InstanceOf<StandardServer>());
+            IReverseConnectService reverse = fixture.Server.ReverseConnect;
             Assert.That(reverse.GetReverseConnections().Keys, Is.EquivalentTo([enabled, disabled]));
             Assert.That(reverse.GetReverseConnections()[enabled].ConfigEntry, Is.True);
             Assert.That(reverse.GetReverseConnections()[enabled].Timeout, Is.EqualTo(2345));

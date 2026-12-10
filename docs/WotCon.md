@@ -551,7 +551,7 @@ handler. Defaults:
 |---|---|---|
 | `MinimumSecurityMode` | `SignAndEncrypt` | Confidentiality + integrity required. |
 | `AllowAnonymous` | `false` | Anonymous identity rejected even on encrypted channels. |
-| `RequiredRoleId` | `WellKnownRole_SecurityAdmin` | Mirrors `Opc.Ua.Server.ConfigurationNodeManager` for the equivalent `ServerConfiguration` methods. |
+| `RequiredRoleId` | `WellKnownRole_SecurityAdmin` | Mirrors `Opc.Ua.Server.ServerConfigurationService` for the equivalent `ServerConfiguration` methods. |
 
 On denial the handler logs a warning (with operation, token type and
 granted-role list) and throws

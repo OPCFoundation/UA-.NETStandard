@@ -169,7 +169,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var releaseDecision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var queued = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Task<LifecycleResult>? adding = null;
-            variable.OnReadValueAsync = async (_, _, _, _, _) =>
+            variable.ValueSource = new CallbackValueSource(async (_, _, _) =>
             {
                 adding = lifecycle.ApplyAsync([LifecycleChange.Add(factory)], timeout.Token).AsTask();
                 queued.TrySetResult(true);
@@ -181,8 +181,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     // Release the source lease only for bounded teardown after a liveness failure.
                 }
-                return new AttributeReadResult(ServiceResult.Good, new Variant(404), StatusCodes.Good, DateTimeUtc.Now);
-            };
+                return new ValueReadResult(new Variant(404), StatusCodes.Good, DateTimeUtc.Now);
+            });
             await using ILifecycleWriter writer = await LifecycleInspection.Capture(lifecycle, registration)
                 .BeginAsync(timeout.Token).ConfigureAwait(false);
             await using IPreparedChanges prepared = await writer.PrepareAsync(
@@ -216,7 +216,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 releaseDecision.TrySetResult(true);
                 abortCallback.Cancel();
-                variable.OnReadValueAsync = null;
+                variable.ValueSource = VariableValueSource.Stored;
                 if (sample is not null)
                 {
                     await sample.WaitAsync(timeout.Token).ConfigureAwait(false);
@@ -252,15 +252,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 services, valueId, 1).ConfigureAwait(false);
             MonitoredNode2 source = original.GetEmissionSource(valueId);
             BaseVariableState variable = RequireLifecycleValue(original.Find(valueId) as BaseVariableState);
-            IDataChangeMonitoredItem2 item = source.DataChangeMonitoredItems[itemId];
+            ISampledDataChangeMonitoredItem item = source.DataChangeMonitoredItems[itemId];
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            variable.OnReadValueAsync = async (_, _, _, _, token) =>
+            variable.ValueSource = new CallbackValueSource(async (callbackContext, _, _) =>
             {
+                CancellationToken token = callbackContext.CancellationToken;
                 entered.TrySetResult(true);
                 await release.Task.WaitAsync(token).ConfigureAwait(false);
-                return new AttributeReadResult(ServiceResult.Good, new Variant(505), StatusCodes.Good, DateTimeUtc.Now);
-            };
+                return new ValueReadResult(new Variant(505), StatusCodes.Good, DateTimeUtc.Now);
+            });
             Task sample = source.QueueValueAsync(server.DefaultSystemContext, variable, item, timeout.Token)
                 .AsTask();
             Task? shutdown = null;

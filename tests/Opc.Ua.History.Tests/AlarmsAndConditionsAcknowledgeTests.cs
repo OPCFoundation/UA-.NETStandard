@@ -58,6 +58,46 @@ namespace Opc.Ua.History.Tests
         }
 
         [Test]
+        public async Task ErrAcknowledgeConfirmAndAddCommentOnTheConditionTypeReportNodeIdInvalidAsync()
+        {
+            // Mantis 6944 / 5544: the ConditionType is no condition instance.
+            var arguments = new Variant[]
+            {
+                new(new ByteString(new byte[] { 1, 2, 3, 4 })),
+                new(new LocalizedText("en", "comment"))
+            }.ToArrayOf();
+            CallResponse response = await Session.CallAsync(
+                null,
+                new CallMethodRequest[]
+                {
+                    new()
+                    {
+                        ObjectId = ObjectTypeIds.ConditionType,
+                        MethodId = MethodIds.AcknowledgeableConditionType_Acknowledge,
+                        InputArguments = arguments
+                    },
+                    new()
+                    {
+                        ObjectId = ObjectTypeIds.ConditionType,
+                        MethodId = MethodIds.AcknowledgeableConditionType_Confirm,
+                        InputArguments = arguments
+                    },
+                    new()
+                    {
+                        ObjectId = ObjectTypeIds.ConditionType,
+                        MethodId = MethodIds.ConditionType_AddComment,
+                        InputArguments = arguments
+                    }
+                }.ToArrayOf(),
+                System.Threading.CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(response.Results.Count, Is.EqualTo(3));
+            Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid), "Acknowledge");
+            Assert.That(response.Results[1].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid), "Confirm");
+            Assert.That(response.Results[2].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid), "AddComment");
+        }
+
+        [Test]
         public async Task AcknowledgeConditionSetsAckedStateTrueAsync()
         {
             NodeId alarmId = RequireAlarm();

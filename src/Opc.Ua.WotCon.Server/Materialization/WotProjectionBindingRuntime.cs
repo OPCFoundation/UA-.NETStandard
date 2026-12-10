@@ -114,7 +114,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     {
                         continue;
                     }
-                    BaseVariableState variable = m_resolver.Resolve(m_builder, target);
+                    BaseVariableState variable = await m_resolver
+                        .ResolveAsync(m_builder, target, cancellationToken)
+                        .ConfigureAwait(false);
                     if (!groups.TryGetValue(variable.NodeId, out VariableGroup? group))
                     {
                         group = new VariableGroup(variable);
@@ -292,13 +294,15 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
             }
 
-            if (read is not null)
+            if (read is not null || write is not null)
             {
-                nodeBuilder.OnRead(BuildDirectReadHandler(GetOrCreateSlot(read)));
-            }
-            if (write is not null)
-            {
-                nodeBuilder.OnWrite(BuildDirectWriteHandler(GetOrCreateSlot(write)));
+                // The direct handlers own index ranges, so index-range writes reach the binding.
+                nodeBuilder.WithValueSource(new CallbackValueSource(
+                    read is null ? null : BuildDirectReadHandler(GetOrCreateSlot(read)),
+                    write is null ? null : BuildDirectWriteHandler(GetOrCreateSlot(write)))
+                {
+                    SupportsIndexRangeWrites = true
+                });
             }
             if (observe is not null && (read is null || !SharesAuthoredForm(read, observe)))
             {
@@ -432,10 +436,14 @@ namespace Opc.Ua.WotCon.Server.Materialization
             return slot;
         }
 
-        private static NodeValueEventHandlerAsync BuildDirectReadHandler(WotBindingChannelSlot slot)
+        private static ValueReadCallback BuildDirectReadHandler(WotBindingChannelSlot slot)
         {
-            return async (context, node, indexRange, dataEncoding, cancellationToken) =>
+            return async (callContext, node, readRequest) =>
             {
+                ISystemContext context = callContext.SystemContext;
+                CancellationToken cancellationToken = callContext.CancellationToken;
+                NumericRange indexRange = readRequest.IndexRange;
+                QualifiedName dataEncoding = readRequest.DataEncoding;
                 IWotBindingChannel channel = await slot.GetAsync(cancellationToken).ConfigureAwait(false);
                 WotReadResult result;
                 bool nativeRead = channel is IWotPropertyBindingChannel;
@@ -460,7 +468,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         failedVariable.StatusCode = result.Status;
                         failedVariable.Timestamp = failedTimestamp;
                     }
-                    return new AttributeReadResult(
+                    return ToReadResult(
                         new ServiceResult(result.Status),
                         Variant.Null,
                         result.Status,
@@ -478,15 +486,19 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     variable.Timestamp = timestamp;
                 }
                 return nativeRead
-                    ? new AttributeReadResult(ServiceResult.Good, value.WrappedValue, status, timestamp)
+                    ? ToReadResult(ServiceResult.Good, value.WrappedValue, status, timestamp)
                     : ApplyReadConstraints(context, indexRange, dataEncoding, value.WrappedValue, status, timestamp);
             };
         }
 
-        private static NodeValueWriteEventHandlerAsync BuildDirectWriteHandler(WotBindingChannelSlot slot)
+        private static ValueWriteCallback BuildDirectWriteHandler(WotBindingChannelSlot slot)
         {
-            return async (context, node, indexRange, value, cancellationToken) =>
+            return async (callContext, node, writeRequest) =>
             {
+                ISystemContext context = callContext.SystemContext;
+                CancellationToken cancellationToken = callContext.CancellationToken;
+                NumericRange indexRange = writeRequest.IndexRange;
+                Variant value = writeRequest.Value;
                 IWotBindingChannel channel = await slot.GetAsync(cancellationToken).ConfigureAwait(false);
                 WotWriteResult result = await WritePropertyAsync(
                     channel, value, context.AsMessageContext(), indexRange, cancellationToken).ConfigureAwait(false);
@@ -494,21 +506,25 @@ namespace Opc.Ua.WotCon.Server.Materialization
             };
         }
 
-        private static NodeValueEventHandlerAsync BuildStructuredReadHandler(WotStructuredGroupState state)
+        private static ValueReadCallback BuildStructuredReadHandler(WotStructuredGroupState state)
         {
-            return async (context, node, indexRange, dataEncoding, cancellationToken) =>
+            return async (callContext, node, readRequest) =>
             {
+                ISystemContext context = callContext.SystemContext;
+                CancellationToken cancellationToken = callContext.CancellationToken;
+                NumericRange indexRange = readRequest.IndexRange;
+                QualifiedName dataEncoding = readRequest.DataEncoding;
                 WotStructuredGroupResolution resolution = state.EnsureResolved();
                 if (!resolution.Success)
                 {
-                    return new AttributeReadResult(
+                    return ToReadResult(
                         resolution.Error, Variant.Null, resolution.Error.StatusCode, DateTimeUtc.Now);
                 }
 
                 IEncodeable rootEncodeable = resolution.RootType!.CreateInstance();
                 if (rootEncodeable is not IStructure root)
                 {
-                    return new AttributeReadResult(
+                    return ToReadResult(
                         new ServiceResult(StatusCodes.BadConfigurationError),
                         Variant.Null,
                         StatusCodes.BadConfigurationError,
@@ -532,7 +548,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         DateTimeUtc failedTimestamp = result.Value.SourceTimestamp != DateTimeUtc.MinValue
                             ? result.Value.SourceTimestamp
                             : DateTimeUtc.Now;
-                        return new AttributeReadResult(
+                        return ToReadResult(
                             new ServiceResult(result.Status), Variant.Null, result.Status, failedTimestamp);
                     }
                 }
@@ -554,10 +570,14 @@ namespace Opc.Ua.WotCon.Server.Materialization
             };
         }
 
-        private static NodeValueWriteEventHandlerAsync BuildStructuredWriteHandler(WotStructuredGroupState state)
+        private static ValueWriteCallback BuildStructuredWriteHandler(WotStructuredGroupState state)
         {
-            return async (context, node, indexRange, value, cancellationToken) =>
+            return async (callContext, node, writeRequest) =>
             {
+                ISystemContext context = callContext.SystemContext;
+                CancellationToken cancellationToken = callContext.CancellationToken;
+                NumericRange indexRange = writeRequest.IndexRange;
+                Variant value = writeRequest.Value;
                 if (!indexRange.IsNull)
                 {
                     return new AttributeWriteResult(new ServiceResult(StatusCodes.BadWriteNotSupported));
@@ -650,7 +670,19 @@ namespace Opc.Ua.WotCon.Server.Materialization
             return value.WithWrappedValue(mapped);
         }
 
-        private static AttributeReadResult ApplyReadConstraints(
+        /// <summary>
+        /// A read result whose index range and data encoding the handler applied.
+        /// </summary>
+        private static ValueReadResult ToReadResult(
+            ServiceResult result,
+            Variant value,
+            StatusCode status,
+            DateTimeUtc timestamp)
+        {
+            return new ValueReadResult(value, status, timestamp) { Result = result, IndexRangeApplied = true };
+        }
+
+        private static ValueReadResult ApplyReadConstraints(
             ISystemContext context,
             NumericRange indexRange,
             QualifiedName dataEncoding,
@@ -664,10 +696,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     context, indexRange, dataEncoding, ref value);
                 if (ServiceResult.IsBad(result))
                 {
-                    return new AttributeReadResult(result, Variant.Null, result.StatusCode, timestamp);
+                    return ToReadResult(result, Variant.Null, result.StatusCode, timestamp);
                 }
             }
-            return new AttributeReadResult(ServiceResult.Good, value, status, timestamp);
+            return ToReadResult(ServiceResult.Good, value, status, timestamp);
         }
 
         private static async Task<(WotFieldPathPlan Plan, WotReadResult Result)> ReadFieldAsync(

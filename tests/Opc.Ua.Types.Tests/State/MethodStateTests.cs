@@ -77,7 +77,7 @@ namespace Opc.Ua.Types.Tests.State
             int invoked = 0;
             int reported = 0;
             var parentId = new NodeId(123u);
-            method.OnCallMethod2Async = (_, _, _, _, _, _) =>
+            method.OnCall = (_, _) =>
             {
                 invoked++;
                 return new ValueTask<ServiceResult>(ServiceResult.Good);
@@ -102,21 +102,6 @@ namespace Opc.Ua.Types.Tests.State
             }
             Assert.That(reported, Is.EqualTo(1));
             Assert.That(invoked, Is.Zero);
-        }
-
-        [Test]
-        public void SynchronousValidationDoesNotInvokeAsyncObserver()
-        {
-            var method = new MethodState(null) { Executable = false };
-            int reported = 0;
-            method.OnCallValidationFailedAsync = (_, _, _, _, _, _) =>
-            {
-                reported++;
-                return default;
-            };
-            ServiceResult result = method.Call(m_callContext, new NodeId(123u), [], [], []);
-            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNotExecutable));
-            Assert.That(reported, Is.Zero);
         }
 
         [TestCase(false)]
@@ -159,7 +144,7 @@ namespace Opc.Ua.Types.Tests.State
                 reported++;
                 return default;
             };
-            method.OnCallMethod2Async = (_, _, _, _, _, _) =>
+            method.OnCall = (_, _) =>
             {
                 invoked++;
                 return new ValueTask<ServiceResult>(ServiceResult.Good);
@@ -380,7 +365,7 @@ namespace Opc.Ua.Types.Tests.State
         }
 
         [Test]
-        public void CallMethodWithNoHandlerReturnsNotImplemented()
+        public async Task CallMethodWithNoHandlerReturnsNotImplementedAsync()
         {
             var method = new MethodState(null)
             {
@@ -392,84 +377,28 @@ namespace Opc.Ua.Types.Tests.State
             var argumentErrors = new List<ServiceResult>();
             var outputArgs = new List<Variant>();
 
-            ServiceResult result = method.Call(
+            ServiceResult result = await method.CallAsync(
                 m_context, new NodeId(1), inputArgs, argumentErrors, outputArgs);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNotImplemented));
         }
 
         [Test]
-        public void CallMethodWithOnCallMethod2Handler()
-        {
-            var method = new MethodState(null)
-            {
-                Executable = true,
-                UserExecutable = true
-            };
-
-            bool handlerCalled = false;
-            method.OnCallMethod2 = (context, methodState, objectId, inputs, outputs) =>
-            {
-                handlerCalled = true;
-                return ServiceResult.Good;
-            };
-
-            ArrayOf<Variant> inputArgs = [];
-            var argumentErrors = new List<ServiceResult>();
-            var outputArgs = new List<Variant>();
-
-            ServiceResult result = method.Call(
-                m_context, new NodeId(1), inputArgs, argumentErrors, outputArgs);
-
-            Assert.That(handlerCalled, Is.True);
-            Assert.That(StatusCode.IsGood(result.StatusCode), Is.True);
-        }
-
-        [Test]
-        public async Task CallAsyncPassesObjectIdToSyncOnCallMethod2HandlerAsync()
-        {
-            var method = new MethodState(null)
-            {
-                Executable = true,
-                UserExecutable = true
-            };
-
-            NodeId receivedObjectId = NodeId.Null;
-            method.OnCallMethod2 = (context, methodState, objectId, inputs, outputs) =>
-            {
-                receivedObjectId = objectId;
-                return ServiceResult.Good;
-            };
-
-            ArrayOf<Variant> inputArgs = [];
-            var argumentErrors = new List<ServiceResult>();
-            var outputArgs = new List<Variant>();
-            var expectedObjectId = new NodeId(4711, 2);
-
-            ServiceResult result = await method.CallAsync(
-                m_context, expectedObjectId, inputArgs, argumentErrors, outputArgs)
-                .ConfigureAwait(false);
-
-            Assert.That(StatusCode.IsGood(result.StatusCode), Is.True);
-            Assert.That(receivedObjectId, Is.EqualTo(expectedObjectId));
-        }
-
-        [Test]
-        public void CallOmittingTrailingOptionalArgumentPassesNullValue()
+        public async Task CallOmittingTrailingOptionalArgumentPassesNullValueAsync()
         {
             MethodState method = CreateMethodWithOptionalArgument(describeByChild: true);
             ArrayOf<Variant> received = default;
-            method.OnCallMethod2 = (context, methodState, objectId, inputs, outputs) =>
+            method.OnCall = MethodCall.FromSync((context, call) =>
             {
-                received = inputs;
+                received = call.InputArguments;
                 return ServiceResult.Good;
-            };
+            });
 
             ArrayOf<Variant> inputArgs = [new Variant(1)];
             var argumentErrors = new List<ServiceResult>();
             var outputArgs = new List<Variant>();
 
-            ServiceResult result = method.Call(
+            ServiceResult result = await method.CallAsync(
                 m_callContext, new NodeId(1), inputArgs, argumentErrors, outputArgs);
 
             Assert.That(StatusCode.IsGood(result.StatusCode), Is.True, result.ToString());
@@ -480,21 +409,21 @@ namespace Opc.Ua.Types.Tests.State
         }
 
         [Test]
-        public void CallOmittingOptionalArgumentDescribedByReferenceOnlySucceeds()
+        public async Task CallOmittingOptionalArgumentDescribedByReferenceOnlySucceedsAsync()
         {
             MethodState method = CreateMethodWithOptionalArgument(describeByChild: false);
             int receivedCount = -1;
-            method.OnCallMethod2 = (context, methodState, objectId, inputs, outputs) =>
+            method.OnCall = MethodCall.FromSync((context, call) =>
             {
-                receivedCount = inputs.Count;
+                receivedCount = call.InputArguments.Count;
                 return ServiceResult.Good;
-            };
+            });
 
             ArrayOf<Variant> inputArgs = [new Variant(1)];
             var argumentErrors = new List<ServiceResult>();
             var outputArgs = new List<Variant>();
 
-            ServiceResult result = method.Call(
+            ServiceResult result = await method.CallAsync(
                 m_callContext, new NodeId(1), inputArgs, argumentErrors, outputArgs);
 
             Assert.That(StatusCode.IsGood(result.StatusCode), Is.True, result.ToString());
@@ -502,21 +431,21 @@ namespace Opc.Ua.Types.Tests.State
         }
 
         [Test]
-        public void CallSupplyingOptionalArgumentPassesItsValue()
+        public async Task CallSupplyingOptionalArgumentPassesItsValueAsync()
         {
             MethodState method = CreateMethodWithOptionalArgument(describeByChild: true);
             ArrayOf<Variant> received = default;
-            method.OnCallMethod2 = (context, methodState, objectId, inputs, outputs) =>
+            method.OnCall = MethodCall.FromSync((context, call) =>
             {
-                received = inputs;
+                received = call.InputArguments;
                 return ServiceResult.Good;
-            };
+            });
 
             ArrayOf<Variant> inputArgs = [new Variant(1), new Variant(2)];
             var argumentErrors = new List<ServiceResult>();
             var outputArgs = new List<Variant>();
 
-            ServiceResult result = method.Call(
+            ServiceResult result = await method.CallAsync(
                 m_callContext, new NodeId(1), inputArgs, argumentErrors, outputArgs);
 
             Assert.That(StatusCode.IsGood(result.StatusCode), Is.True, result.ToString());
@@ -525,39 +454,39 @@ namespace Opc.Ua.Types.Tests.State
         }
 
         [Test]
-        public void CallOmittingMandatoryArgumentReturnsBadArgumentsMissing()
+        public async Task CallOmittingMandatoryArgumentReturnsBadArgumentsMissingAsync()
         {
             MethodState method = CreateMethodWithOptionalArgument(describeByChild: true);
-            method.OnCallMethod2 = (context, methodState, objectId, inputs, outputs) => ServiceResult.Good;
+            method.OnCall = MethodCall.FromSync((context, call) => ServiceResult.Good);
 
             ArrayOf<Variant> inputArgs = [];
             var argumentErrors = new List<ServiceResult>();
             var outputArgs = new List<Variant>();
 
-            ServiceResult result = method.Call(
+            ServiceResult result = await method.CallAsync(
                 m_callContext, new NodeId(1), inputArgs, argumentErrors, outputArgs);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadArgumentsMissing));
         }
 
         [Test]
-        public void CallOmittingArgumentWithoutOptionalDescriptionReturnsBadArgumentsMissing()
+        public async Task CallOmittingArgumentWithoutOptionalDescriptionReturnsBadArgumentsMissingAsync()
         {
             MethodState method = CreateMethodWithOptionalArgument(describeByChild: null);
-            method.OnCallMethod2 = (context, methodState, objectId, inputs, outputs) => ServiceResult.Good;
+            method.OnCall = MethodCall.FromSync((context, call) => ServiceResult.Good);
 
             ArrayOf<Variant> inputArgs = [new Variant(1)];
             var argumentErrors = new List<ServiceResult>();
             var outputArgs = new List<Variant>();
 
-            ServiceResult result = method.Call(
+            ServiceResult result = await method.CallAsync(
                 m_callContext, new NodeId(1), inputArgs, argumentErrors, outputArgs);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadArgumentsMissing));
         }
 
         [Test]
-        public void CallDescriptionOfLeadingArgumentDoesNotMakeTrailingArgumentOptional()
+        public async Task CallDescriptionOfLeadingArgumentDoesNotMakeTrailingArgumentOptionalAsync()
         {
             MethodState method = CreateMethodWithOptionalArgument(describeByChild: null);
             var description = new BaseDataVariableState(method)
@@ -567,20 +496,20 @@ namespace Opc.Ua.Types.Tests.State
                 ReferenceTypeId = new NodeId(131u)
             };
             method.AddChild(description);
-            method.OnCallMethod2 = (context, methodState, objectId, inputs, outputs) => ServiceResult.Good;
+            method.OnCall = MethodCall.FromSync((context, call) => ServiceResult.Good);
 
             ArrayOf<Variant> inputArgs = [new Variant(1)];
             var argumentErrors = new List<ServiceResult>();
             var outputArgs = new List<Variant>();
 
-            ServiceResult result = method.Call(
+            ServiceResult result = await method.CallAsync(
                 m_callContext, new NodeId(1), inputArgs, argumentErrors, outputArgs);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadArgumentsMissing));
         }
 
         [Test]
-        public void CallOmittingTwoOptionalArgumentsWithMixedDescriptionsSucceeds()
+        public async Task CallOmittingTwoOptionalArgumentsWithMixedDescriptionsSucceedsAsync()
         {
             // the penultimate optional argument is described by a child, the last one only
             // by a bare Reference whose target is not a child.
@@ -593,24 +522,24 @@ namespace Opc.Ua.Types.Tests.State
             ];
             method.AddReference(new NodeId(131u), false, new NodeId(5002));
             int receivedCount = -1;
-            method.OnCallMethod2 = (context, methodState, objectId, inputs, outputs) =>
+            method.OnCall = MethodCall.FromSync((context, call) =>
             {
-                receivedCount = inputs.Count;
+                receivedCount = call.InputArguments.Count;
                 return ServiceResult.Good;
-            };
+            });
 
             ArrayOf<Variant> inputArgs = [new Variant(1)];
             var argumentErrors = new List<ServiceResult>();
             var outputArgs = new List<Variant>();
 
-            ServiceResult result = method.Call(
+            ServiceResult result = await method.CallAsync(
                 m_callContext, new NodeId(1), inputArgs, argumentErrors, outputArgs);
 
             Assert.That(StatusCode.IsGood(result.StatusCode), Is.True, result.ToString());
             Assert.That(receivedCount, Is.EqualTo(3));
 
             // the mandatory argument is still required.
-            result = method.Call(
+            result = await method.CallAsync(
                 m_callContext, new NodeId(1), [], new List<ServiceResult>(), new List<Variant>());
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadArgumentsMissing));
@@ -659,26 +588,7 @@ namespace Opc.Ua.Types.Tests.State
         }
 
         [Test]
-        public void CallMethodWhenNotExecutableReturnsBadNotExecutable()
-        {
-            var method = new MethodState(null)
-            {
-                Executable = false,
-                UserExecutable = true
-            };
-
-            ArrayOf<Variant> inputArgs = [];
-            var argumentErrors = new List<ServiceResult>();
-            var outputArgs = new List<Variant>();
-
-            ServiceResult result = method.Call(
-                m_context, new NodeId(1), inputArgs, argumentErrors, outputArgs);
-
-            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNotExecutable));
-        }
-
-        [Test]
-        public void CallMethodWhenNotUserExecutableReturnsBadUserAccessDenied()
+        public async Task CallMethodWhenNotUserExecutableReturnsBadUserAccessDeniedAsync()
         {
             var method = new MethodState(null)
             {
@@ -690,7 +600,7 @@ namespace Opc.Ua.Types.Tests.State
             var argumentErrors = new List<ServiceResult>();
             var outputArgs = new List<Variant>();
 
-            ServiceResult result = method.Call(
+            ServiceResult result = await method.CallAsync(
                 m_context, new NodeId(1), inputArgs, argumentErrors, outputArgs);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
@@ -963,8 +873,9 @@ namespace Opc.Ua.Types.Tests.State
             };
 
             bool handlerCalled = false;
-            method.OnCallMethod2 = (context, methodState, objectId, inputs, outputs) =>
+            method.OnCall = async (context, call) =>
             {
+                await Task.Yield();
                 handlerCalled = true;
                 return ServiceResult.Good;
             };
@@ -990,18 +901,18 @@ namespace Opc.Ua.Types.Tests.State
             };
 
             NodeId observedObjectId = NodeId.Null;
-            method.OnCallMethod2 = (context, methodState, objectId, inputs, outputs) =>
+            method.OnCall = MethodCall.FromSync((context, call) =>
             {
-                observedObjectId = objectId;
+                observedObjectId = call.ObjectId;
                 return ServiceResult.Good;
-            };
+            });
 
             ServiceResult result = await method.CallAsync(
                 m_context, new NodeId(4711), [], [], []).ConfigureAwait(false);
 
             Assert.That(StatusCode.IsGood(result.StatusCode), Is.True);
             Assert.That(observedObjectId, Is.EqualTo(new NodeId(4711)),
-                "The async call path must hand the called object's id to OnCallMethod2.");
+                "The async call path must hand the called object's id to the handler.");
         }
 
         [Test]
@@ -1021,33 +932,6 @@ namespace Opc.Ua.Types.Tests.State
                 m_context, new NodeId(1), inputArgs, argumentErrors, outputArgs).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNotExecutable));
-        }
-
-        [Test]
-        public void CallMethodWithOnCallMethodHandler()
-        {
-            var method = new MethodState(null)
-            {
-                Executable = true,
-                UserExecutable = true
-            };
-
-            bool handlerCalled = false;
-            method.OnCallMethod = (context, methodState, inputs, outputs) =>
-            {
-                handlerCalled = true;
-                return ServiceResult.Good;
-            };
-
-            ArrayOf<Variant> inputArgs = [];
-            var argumentErrors = new List<ServiceResult>();
-            var outputArgs = new List<Variant>();
-
-            ServiceResult result = method.Call(
-                m_context, new NodeId(1), inputArgs, argumentErrors, outputArgs);
-
-            Assert.That(handlerCalled, Is.True);
-            Assert.That(StatusCode.IsGood(result.StatusCode), Is.True);
         }
 
         [Test]

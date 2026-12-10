@@ -365,12 +365,11 @@ namespace Pumps
             // a monitored item sample it.
             twin.AlarmActive.MinimumSamplingInterval = SignalSamplingIntervalMilliseconds;
             PumpTwin alarmTwin = twin;
-            twin.AlarmActive.OnSimpleReadValue =
-                (ISystemContext context, NodeState node, ref Variant value) =>
+            twin.AlarmActive.OnRead((_, _, ref value) =>
                 {
                     value = new Variant(alarmTwin.AlarmActiveState);
                     return ServiceResult.Good;
-                };
+                });
 
             // Shaft angular position. This is what makes the twin *look* like it
             // is running: MassFlow is a rate, so binding it straight to a rotation
@@ -380,12 +379,11 @@ namespace Pumps
                 pump, "ShaftAngle", Opc.Ua.DataTypeIds.Double, new Variant(0.0), writable: false);
             twin.ShaftAngle.MinimumSamplingInterval = SignalSamplingIntervalMilliseconds;
             PumpTwin shaftTwin = twin;
-            twin.ShaftAngle.OnSimpleReadValue =
-                (ISystemContext context, NodeState node, ref Variant value) =>
+            twin.ShaftAngle.OnRead((_, _, ref value) =>
                 {
                     value = new Variant(shaftTwin.ShaftAngleDegrees);
                     return ServiceResult.Good;
-                };
+                });
 
             // Shaft position -> impeller rotation. MassFlow is a *rate*, so binding
             // it straight to a rotation op pins the shaft at a fraction of a degree;

@@ -522,18 +522,21 @@ namespace Opc.Ua.Server.Tests
                     new UserNamePasswordAuthenticator((handler, _) =>
                         new ValueTask<IUserIdentity>(new UserIdentity(handler)))));
                 SetObserver(true);
-                var diagnostics = new Mock<IDiagnosticsNodeManager>();
+                var diagnostics = new Mock<IServerDiagnostics>();
                 uint nextId = 0;
                 diagnostics.Setup(value => value.CreateSessionDiagnosticsAsync(
                         It.IsAny<ServerSystemContext>(), It.IsAny<SessionDiagnosticsDataType>(),
-                        It.IsAny<NodeValueSimpleEventHandler>(), It.IsAny<SessionSecurityDiagnosticsDataType>(),
-                        It.IsAny<NodeValueSimpleEventHandler>(), It.IsAny<CancellationToken>()))
+                        It.IsAny<DiagnosticsUpdateHandler>(), It.IsAny<SessionSecurityDiagnosticsDataType>(),
+                        It.IsAny<DiagnosticsUpdateHandler>(), It.IsAny<CancellationToken>()))
                     .Returns(() => new ValueTask<NodeId>(new NodeId(++nextId, 1)));
                 diagnostics.Setup(value => value.CreateSubscriptionDiagnosticsAsync(
                         It.IsAny<ServerSystemContext>(), It.IsAny<SubscriptionDiagnosticsDataType>(),
-                        It.IsAny<NodeValueSimpleEventHandler>()))
+                        It.IsAny<DiagnosticsUpdateHandler>(), It.IsAny<CancellationToken>()))
                     .Returns(() => new ValueTask<NodeId>(new NodeId(++nextId, 1)));
-                m_server.SetupGet(value => value.DiagnosticsNodeManager).Returns(diagnostics.Object);
+                var serverNodeManager = new Mock<IServerNodeManager>();
+                serverNodeManager.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
+                m_server.SetupGet(value => value.ServerNodeManager).Returns(serverNodeManager.Object);
+                m_server.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
                 var configuration = new ApplicationConfiguration
                 {
                     ServerConfiguration = new ServerConfiguration
@@ -575,18 +578,16 @@ namespace Opc.Ua.Server.Tests
                         }
                     ]
                 };
-                m_value.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant _) =>
+                m_value.ValueSource = VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
                 {
                     ValueReads++;
                     return ServiceResult.Good;
-                };
+                });
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(m_server.Object.NodeManager.ConfigurationNodeManager!);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(m_server.Object.CoreNodeManager);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(m_server.Object.NodeManager.ServerNodeManager!);
                 m_server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
-                m_dispatcher = new MasterNodeManager(m_server.Object, configuration, null, [m_owner], null);
+                m_dispatcher = new MasterNodeManager(m_server.Object, configuration, m_owner);
                 m_server.SetupGet(value => value.NodeManager).Returns(m_dispatcher);
                 m_subscriptions = new SubscriptionManager(m_server.Object, configuration, Clock);
                 m_server.SetupGet(value => value.SubscriptionManager).Returns(m_subscriptions);

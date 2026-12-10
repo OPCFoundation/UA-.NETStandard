@@ -502,8 +502,8 @@ namespace Opc.Ua.WotCon.Server
 
         private void WireManagementMethods(WoTAssetConnectionManagementState management)
         {
-            management.CreateAsset?.OnCallAsync = OnCreateAssetAsync;
-            management.DeleteAsset?.OnCallAsync = OnDeleteAssetAsync;
+            management.CreateAsset?.OnCall = OnCreateAssetAsync;
+            management.DeleteAsset?.OnCall = OnDeleteAssetAsync;
 
             var bindings = new List<string>();
             foreach (IWotAssetProviderFactory factory in m_options.Bindings)
@@ -518,9 +518,9 @@ namespace Opc.Ua.WotCon.Server
             }
 
             management
-                .AddDiscoverAssets(SystemContext, c => c.OnCallAsync = OnDiscoverAssetsAsync)
-                .AddCreateAssetForEndpoint(SystemContext, c => c.OnCallAsync = OnCreateAssetForEndpointAsync)
-                .AddConnectionTest(SystemContext, c => c.OnCallAsync = OnConnectionTestAsync)
+                .AddDiscoverAssets(SystemContext, c => c.OnCall = OnDiscoverAssetsAsync)
+                .AddCreateAssetForEndpoint(SystemContext, c => c.OnCall = OnCreateAssetForEndpointAsync)
+                .AddConnectionTest(SystemContext, c => c.OnCall = OnConnectionTestAsync)
                 .AddSupportedWoTBindings(SystemContext, c => c.Value = new ArrayOf<string>(bindings.ToArray()));
 
             management.CreateAsset?.MethodDeclarationId = ExpandedNodeId.ToNodeId(
@@ -568,12 +568,14 @@ namespace Opc.Ua.WotCon.Server
         }
 
         private async ValueTask<CreateAssetWoTAssetConnectionManagementTypeMethodStateResult> OnCreateAssetAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            CreateAssetWoTAssetConnectionManagementTypeMethodState method,
             NodeId objectId,
-            string assetName,
-            CancellationToken cancellationToken)
+            string assetName)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             EnforceManagementAccess(context, "CreateAsset");
             (ServiceResult status, NodeId assetId) = await m_registry
                 .CreateAssetAsync(assetName, cancellationToken).ConfigureAwait(false);
@@ -585,12 +587,14 @@ namespace Opc.Ua.WotCon.Server
         }
 
         private async ValueTask<DeleteAssetWoTAssetConnectionManagementTypeMethodStateResult> OnDeleteAssetAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            DeleteAssetWoTAssetConnectionManagementTypeMethodState method,
             NodeId objectId,
-            NodeId assetId,
-            CancellationToken cancellationToken)
+            NodeId assetId)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             EnforceManagementAccess(context, "DeleteAsset");
             ServiceResult status = await m_registry
                 .DeleteAssetAsync(assetId, cancellationToken, context.GetOperationContext()).ConfigureAwait(false);
@@ -598,11 +602,13 @@ namespace Opc.Ua.WotCon.Server
         }
 
         private async ValueTask<DiscoverAssetsWoTAssetConnectionManagementTypeMethodStateResult> OnDiscoverAssetsAsync(
-            ISystemContext context,
-            MethodState method,
-            NodeId objectId,
-            CancellationToken cancellationToken)
+            NodeCallbackContext callContext,
+            DiscoverAssetsWoTAssetConnectionManagementTypeMethodState method,
+            NodeId objectId)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             EnforceManagementAccess(context, "DiscoverAssets");
             (ServiceResult status, IReadOnlyList<string> endpoints) = await m_registry
                 .DiscoverAssetsAsync(cancellationToken).ConfigureAwait(false);
@@ -619,13 +625,15 @@ namespace Opc.Ua.WotCon.Server
         }
 
         private async ValueTask<CreateAssetForEndpointWoTAssetConnectionManagementTypeMethodStateResult> OnCreateAssetForEndpointAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            CreateAssetForEndpointWoTAssetConnectionManagementTypeMethodState method,
             NodeId objectId,
             string assetName,
-            string assetEndpoint,
-            CancellationToken cancellationToken)
+            string assetEndpoint)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             EnforceManagementAccess(context, "CreateAssetForEndpoint");
             (ServiceResult status, NodeId assetId) = await m_registry
                 .CreateAssetForEndpointAsync(assetName, assetEndpoint, cancellationToken)
@@ -638,12 +646,14 @@ namespace Opc.Ua.WotCon.Server
         }
 
         private async ValueTask<ConnectionTestWoTAssetConnectionManagementTypeMethodStateResult> OnConnectionTestAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            ConnectionTestWoTAssetConnectionManagementTypeMethodState method,
             NodeId objectId,
-            string assetEndpoint,
-            CancellationToken cancellationToken)
+            string assetEndpoint)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             EnforceManagementAccess(context, "ConnectionTest");
             (ServiceResult status, bool success, string text) = await m_registry
                 .ConnectionTestAsync(assetEndpoint, cancellationToken).ConfigureAwait(false);
@@ -669,7 +679,7 @@ namespace Opc.Ua.WotCon.Server
         /// </summary>
         /// <remarks>
         /// Mirrors the pattern in
-        /// <c>Opc.Ua.Server.ConfigurationNodeManager.HasApplicationSecureAdminAccess</c>.
+        /// <c>Opc.Ua.Server.ServerConfigurationService.HasApplicationSecureAdminAccess</c>.
         /// Server-initiated calls (<see cref="SystemContext"/> without
         /// an operation context) are exempt so node-manager start-up
         /// and persisted-asset restoration continue to work.

@@ -14,26 +14,21 @@ namespace Opc.Ua
     public partial class SelectionListState
     {
         /// <inheritdoc/>
-        protected override ServiceResult WriteValueAttribute(
+        protected override AttributeWriteResult ValidateValueWrite(
             ISystemContext context,
             NumericRange indexRange,
-            Variant value,
-            StatusCode statusCode,
-            DateTimeUtc sourceTimestamp)
+            Variant value)
         {
-            // The Selections restriction only applies to a value that the base class would
-            // otherwise accept. Checking index range, access level, user access and data
-            // type up front keeps the base error codes (BadNotWritable, BadUserAccessDenied,
-            // BadTypeMismatch, BadIndexRangeInvalid) in precedence over BadOutOfRange.
+            // Runs after the access level, user access and data type checks, so their
+            // error codes keep precedence over BadOutOfRange.
             if (indexRange.IsNull &&
                 IsRestrictedToList(context) &&
-                WouldBaseAcceptWrite(context, value) &&
                 !IsMemberOfSelections(context, value))
             {
                 return StatusCodes.BadOutOfRange;
             }
 
-            return base.WriteValueAttribute(context, indexRange, value, statusCode, sourceTimestamp);
+            return base.ValidateValueWrite(context, indexRange, value);
         }
 
         /// <summary>
@@ -44,27 +39,6 @@ namespace Opc.Ua
             return FindChild(context, new QualifiedName(BrowseNames.RestrictToList)) is BaseVariableState restrictToList &&
                 restrictToList.WrappedValue.TryGetValue(out bool enabled) &&
                 enabled;
-        }
-
-        /// <summary>
-        /// Mirrors the base class access level, user access and data type checks so that
-        /// their error codes keep precedence over the Selections membership restriction.
-        /// The membership restriction is only applied to a value the base class accepts.
-        /// </summary>
-        private bool WouldBaseAcceptWrite(ISystemContext context, Variant value)
-        {
-            if ((AccessLevel & AccessLevels.CurrentWrite) == 0 ||
-                (UserAccessLevel & AccessLevels.CurrentWrite) == 0)
-            {
-                return false;
-            }
-
-            return !TypeInfo.IsInstanceOfDataType(
-                value,
-                DataType,
-                ValueRank,
-                context.NamespaceUris,
-                context.TypeTable).IsUnknown;
         }
 
         /// <summary>

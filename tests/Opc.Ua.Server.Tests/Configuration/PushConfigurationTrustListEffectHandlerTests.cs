@@ -25,7 +25,7 @@ namespace Opc.Ua.Server.Tests
     /// while leaving unaffected channels and Sessions untouched.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [Parallelizable]
     public class PushConfigurationTrustListEffectHandlerTests
     {

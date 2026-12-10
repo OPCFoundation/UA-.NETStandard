@@ -403,7 +403,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         }
 
         [Test]
-        public void AddSessionManagerFactoryRegistersRegistration()
+        public void AddSessionManagerFactoryRegistersComponentFactory()
         {
             IOpcUaServerBuilder builder = CreateBuilder();
             builder.AddSessionManager((_, _, _) => Mock.Of<ISessionManager>());
@@ -411,11 +411,11 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(
                 builder.Services,
                 Has.Some.Matches<ServiceDescriptor>(
-                    d => d is not null && d.ServiceType == typeof(OpcUaServerSessionManagerRegistration)));
+                    d => d is not null && d.ServiceType == typeof(IServerComponentFactory<ISessionManager>)));
         }
 
         [Test]
-        public void AddSessionManagerTypeRegistersRegistrationAndTransient()
+        public void AddSessionManagerTypeRegistersComponentFactoryAndTransient()
         {
             IOpcUaServerBuilder builder = CreateBuilder();
             builder.AddSessionManager<SessionManager>();
@@ -423,7 +423,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(
                 builder.Services,
                 Has.Some.Matches<ServiceDescriptor>(
-                    d => d is not null && d.ServiceType == typeof(OpcUaServerSessionManagerRegistration)));
+                    d => d is not null && d.ServiceType == typeof(IServerComponentFactory<ISessionManager>)));
 
             Assert.That(
                 builder.Services,
@@ -432,7 +432,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         }
 
         [Test]
-        public void AddSubscriptionManagerFactoryRegistersRegistration()
+        public void AddSubscriptionManagerFactoryRegistersComponentFactory()
         {
             IOpcUaServerBuilder builder = CreateBuilder();
             builder.AddSubscriptionManager((_, _, _) => Mock.Of<ISubscriptionManager>());
@@ -440,11 +440,11 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(
                 builder.Services,
                 Has.Some.Matches<ServiceDescriptor>(
-                    d => d is not null && d.ServiceType == typeof(OpcUaServerSubscriptionManagerRegistration)));
+                    d => d is not null && d.ServiceType == typeof(IServerComponentFactory<ISubscriptionManager>)));
         }
 
         [Test]
-        public void AddSubscriptionManagerTypeRegistersRegistrationAndTransient()
+        public void AddSubscriptionManagerTypeRegistersComponentFactoryAndTransient()
         {
             IOpcUaServerBuilder builder = CreateBuilder();
             builder.AddSubscriptionManager<SubscriptionManager>();
@@ -452,7 +452,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(
                 builder.Services,
                 Has.Some.Matches<ServiceDescriptor>(
-                    d => d is not null && d.ServiceType == typeof(OpcUaServerSubscriptionManagerRegistration)));
+                    d => d is not null && d.ServiceType == typeof(IServerComponentFactory<ISubscriptionManager>)));
 
             Assert.That(
                 builder.Services,
@@ -545,7 +545,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             // per-server transaction state (OPC 10000-12 §§7.10.2-7.10.11).
             // A shared singleton would let two servers created from one
             // container corrupt each other's transactions, so no default is
-            // registered - each server's ConfigurationNodeManager owns its own.
+            // registered - each server's ServerConfigurationService owns its own.
             IOpcUaServerBuilder builder = CreateBuilder();
             using ServiceProvider sp = builder.Services.BuildServiceProvider();
 

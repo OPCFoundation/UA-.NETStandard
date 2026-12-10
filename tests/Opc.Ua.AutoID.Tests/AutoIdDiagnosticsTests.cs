@@ -464,7 +464,7 @@ namespace Opc.Ua.AutoID.Tests
                 Assert.That(variable.Timestamp, Is.EqualTo(timestamp));
                 Assert.That(variable.Timestamp, Is.EqualTo(report.Timestamp));
             });
-            AttributeReadResult read = await variable.OnReadValueAsync!(
+            ValueReadResult read = await variable.InvokeReadAsync(
                 m_fixture.Context, variable, default, default, default).ConfigureAwait(false);
             Assert.That(read.Value, Is.EqualTo(expected));
             Assert.That(read.StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -684,7 +684,7 @@ namespace Opc.Ua.AutoID.Tests
             cancelled.Cancel();
             BaseVariableState presence = Variable(reader, "Presence");
             await Assert.ThrowsAsync<OperationCanceledException>(async () =>
-                await presence.OnReadValueAsync!(m_fixture.Context, presence, default, default, cancelled.Token)
+                await presence.InvokeReadAsync(m_fixture.Context, presence, default, default, cancelled.Token)
                     .ConfigureAwait(false));
             await Assert.ThrowsAsync<OperationCanceledException>(async () =>
                 await reader.ReportPresenceAsync(4, cancelled.Token).ConfigureAwait(false));
@@ -883,9 +883,9 @@ namespace Opc.Ua.AutoID.Tests
                     new AutoIdScanOutcome(new ScanResult[] { scan }.ToArrayOf(),
                         AutoIdOperationStatusEnumeration.SUCCESS));
                 var device = (RfidReaderDeviceState)reader.Device;
-                ScanRfidReaderDeviceTypeMethodStateResult result = await device.Scan!.OnCallAsync!(
-                    fixture.Context, device.Scan, device.NodeId,
-                    AutoIdTestData.Settings(duration: 100), CancellationToken.None).ConfigureAwait(false);
+                ScanRfidReaderDeviceTypeMethodStateResult result = await device.Scan!.OnCall!(
+                    new NodeCallbackContext(fixture.Context, CancellationToken.None), device.Scan, device.NodeId,
+                    AutoIdTestData.Settings(duration: 100)).ConfigureAwait(false);
                 Assert.Multiple(() =>
                 {
                     Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
@@ -1087,7 +1087,7 @@ namespace Opc.Ua.AutoID.Tests
                 Assert.That(variable.AccessLevel, Is.EqualTo(AccessLevels.CurrentRead));
                 Assert.That(variable.UserAccessLevel, Is.EqualTo(AccessLevels.CurrentRead));
                 Assert.That(variable.StatusCode, Is.EqualTo(status));
-                Assert.That(variable.OnReadValueAsync, Is.Not.Null);
+                Assert.That(variable.HasReadCallback(), Is.True);
             });
         }
 

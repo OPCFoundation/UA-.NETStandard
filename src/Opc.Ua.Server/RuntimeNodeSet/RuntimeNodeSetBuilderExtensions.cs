@@ -92,7 +92,7 @@ namespace Microsoft.Extensions.DependencyInjection
         /// </para>
         /// <para>
         /// After the server starts, the resulting NodeManager is available from
-        /// <see cref="INodeManagerLifecycle.Registrations"/> and can be reloaded
+        /// <see cref="INodeManagerLifecycle.Slots"/> and can be reloaded
         /// or removed through the lifecycle API.
         /// </para>
         /// </remarks>

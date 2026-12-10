@@ -26,9 +26,9 @@ namespace Opc.Ua.PubSub.Server.Tests
     public class PubSubNodeManagerDeterministicTests
     {
         [Test]
-        public async Task CreateAddressSpaceAsync_WithoutDiagnosticsNodeManager_DoesNotBindMethods()
+        public async Task CreateAddressSpaceAsyncWithoutServerNodeManagerDoesNotBindMethods()
         {
-            using var harness = new Harness(withoutDiagnosticsNodeManager: true);
+            using var harness = new Harness(withoutServerNodeManager: true);
 
             await harness.Manager.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
@@ -37,7 +37,7 @@ namespace Opc.Ua.PubSub.Server.Tests
             {
                 Assert.That(harness.Manager.AreMethodsBound, Is.False);
                 Assert.That(harness.Manager.StatusBinding, Is.Null);
-                Assert.That(harness.EnableMethod.OnCallMethod, Is.Null);
+                Assert.That(harness.EnableMethod.OnCall, Is.Null);
                 Assert.That(
                     harness.Manager.FindPredefinedNode<BaseObjectState>(
                         new NodeId("pubsub:configuration", harness.Manager.AddressSpaceNamespaceIndex)),
@@ -104,13 +104,12 @@ namespace Opc.Ua.PubSub.Server.Tests
                 new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             MethodState read = FindConfigurationFileMethod(harness, "Read");
 
-            ServiceResult missingArguments = read.OnCallMethod!(
-                harness.Context, read, BuildArray(Variant.From(1u)), []);
-            ServiceResult unknownHandle = read.OnCallMethod!(
+            ServiceResult missingArguments = await read.InvokeAsync(
+                harness.Context, BuildArray(Variant.From(1u)), []).ConfigureAwait(false);
+            ServiceResult unknownHandle = await read.InvokeAsync(
                 harness.Context,
-                read,
                 BuildArray(Variant.From(4242u), Variant.From(1024)),
-                []);
+                []).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -128,16 +127,15 @@ namespace Opc.Ua.PubSub.Server.Tests
             MethodState open = FindConfigurationFileMethod(harness, "Open");
             MethodState write = FindConfigurationFileMethod(harness, "Write");
             var openOutputs = new List<Variant>();
-            open.OnCallMethod!(harness.Context, open, BuildArray(Variant.From((byte)1)), openOutputs);
+            await open.InvokeAsync(harness.Context, BuildArray(Variant.From((byte)1)), openOutputs).ConfigureAwait(false);
             Assert.That(openOutputs[0].TryGetValue(out uint readHandle), Is.True);
 
-            ServiceResult missingArguments = write.OnCallMethod!(
-                harness.Context, write, BuildArray(Variant.From(readHandle)), []);
-            ServiceResult readOnlyHandle = write.OnCallMethod!(
+            ServiceResult missingArguments = await write.InvokeAsync(
+                harness.Context, BuildArray(Variant.From(readHandle)), []).ConfigureAwait(false);
+            ServiceResult readOnlyHandle = await write.InvokeAsync(
                 harness.Context,
-                write,
                 BuildArray(Variant.From(readHandle), Variant.From(new ArrayOf<byte>(new byte[] { 1, 2, 3 }))),
-                []);
+                []).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -156,18 +154,17 @@ namespace Opc.Ua.PubSub.Server.Tests
             MethodState read = FindConfigurationFileMethod(harness, "Read");
             MethodState close = FindConfigurationFileMethod(harness, "Close");
             var openOutputs = new List<Variant>();
-            open.OnCallMethod!(harness.Context, open, BuildArray(Variant.From((byte)1)), openOutputs);
+            await open.InvokeAsync(harness.Context, BuildArray(Variant.From((byte)1)), openOutputs).ConfigureAwait(false);
             Assert.That(openOutputs[0].TryGetValue(out uint handle), Is.True);
 
-            ServiceResult closeResult = close.OnCallMethod!(
-                harness.Context, close, BuildArray(Variant.From(handle)), []);
-            ServiceResult readAfterClose = read.OnCallMethod!(
+            ServiceResult closeResult = await close.InvokeAsync(
+                harness.Context, BuildArray(Variant.From(handle)), []).ConfigureAwait(false);
+            ServiceResult readAfterClose = await read.InvokeAsync(
                 harness.Context,
-                read,
                 BuildArray(Variant.From(handle), Variant.From(1024)),
-                []);
-            ServiceResult missingArguments = close.OnCallMethod!(
-                harness.Context, close, BuildArray(), []);
+                []).ConfigureAwait(false);
+            ServiceResult missingArguments = await close.InvokeAsync(
+                harness.Context, BuildArray(), []).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -187,20 +184,19 @@ namespace Opc.Ua.PubSub.Server.Tests
             MethodState write = FindConfigurationFileMethod(harness, "Write");
             MethodState closeAndUpdate = FindConfigurationFileMethod(harness, "CloseAndUpdate");
             var openOutputs = new List<Variant>();
-            open.OnCallMethod!(harness.Context, open, BuildArray(Variant.From((byte)2)), openOutputs);
+            await open.InvokeAsync(harness.Context, BuildArray(Variant.From((byte)2)), openOutputs).ConfigureAwait(false);
             Assert.That(openOutputs[0].TryGetValue(out uint writeHandle), Is.True);
-            write.OnCallMethod!(
+            await write.InvokeAsync(
                 harness.Context,
-                write,
                 BuildArray(Variant.From(writeHandle), Variant.From(new ArrayOf<byte>(new byte[] { 0, 1, 2, 3, 4 }))),
-                []);
+                []).ConfigureAwait(false);
 
-            ServiceResult missingArguments = closeAndUpdate.OnCallMethod!(
-                harness.Context, closeAndUpdate, BuildArray(), []);
-            ServiceResult unknownHandle = closeAndUpdate.OnCallMethod!(
-                harness.Context, closeAndUpdate, BuildArray(Variant.From(9999u)), []);
-            ServiceResult corruptPayload = closeAndUpdate.OnCallMethod!(
-                harness.Context, closeAndUpdate, BuildArray(Variant.From(writeHandle)), []);
+            ServiceResult missingArguments = await closeAndUpdate.InvokeAsync(
+                harness.Context, BuildArray(), []).ConfigureAwait(false);
+            ServiceResult unknownHandle = await closeAndUpdate.InvokeAsync(
+                harness.Context, BuildArray(Variant.From(9999u)), []).ConfigureAwait(false);
+            ServiceResult corruptPayload = await closeAndUpdate.InvokeAsync(
+                harness.Context, BuildArray(Variant.From(writeHandle)), []).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -218,11 +214,10 @@ namespace Opc.Ua.PubSub.Server.Tests
                 new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             MethodState reserve = FindConfigurationFileMethod(harness, "ReserveIds");
 
-            ServiceResult result = reserve.OnCallMethod!(
+            ServiceResult result = await reserve.InvokeAsync(
                 harness.Context,
-                reserve,
                 BuildArray(Variant.From(Profiles.PubSubUdpUadpTransport), Variant.From((ushort)1)),
-                []);
+                []).ConfigureAwait(false);
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
@@ -235,10 +230,10 @@ namespace Opc.Ua.PubSub.Server.Tests
                 new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             MethodState addFolder = harness.AddDataSetFolderMethod;
 
-            ServiceResult emptyName = addFolder.OnCallMethod!(
-                harness.Context, addFolder, BuildArray(Variant.From(string.Empty)), []);
-            ServiceResult missingArguments = addFolder.OnCallMethod!(
-                harness.Context, addFolder, BuildArray(), []);
+            ServiceResult emptyName = await addFolder.InvokeAsync(
+                harness.Context, BuildArray(Variant.From(string.Empty)), []).ConfigureAwait(false);
+            ServiceResult missingArguments = await addFolder.InvokeAsync(
+                harness.Context, BuildArray(), []).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -255,10 +250,10 @@ namespace Opc.Ua.PubSub.Server.Tests
                 new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             MethodState removeFolder = harness.RemoveDataSetFolderMethod;
 
-            ServiceResult missingArguments = removeFolder.OnCallMethod!(
-                harness.Context, removeFolder, BuildArray(), []);
-            ServiceResult nonFolderNodeId = removeFolder.OnCallMethod!(
-                harness.Context, removeFolder, BuildArray(Variant.From(new NodeId(4321u))), []);
+            ServiceResult missingArguments = await removeFolder.InvokeAsync(
+                harness.Context, BuildArray(), []).ConfigureAwait(false);
+            ServiceResult nonFolderNodeId = await removeFolder.InvokeAsync(
+                harness.Context, BuildArray(Variant.From(new NodeId(4321u))), []).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -275,14 +270,12 @@ namespace Opc.Ua.PubSub.Server.Tests
                 new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             MethodState addPushTarget = harness.AddPushTargetMethod;
 
-            ServiceResult missingArguments = addPushTarget.OnCallMethod!(
+            ServiceResult missingArguments = await addPushTarget.InvokeAsync(
                 harness.Context,
-                addPushTarget,
                 BuildArray(Variant.From("app"), Variant.From("endpoint")),
-                []);
-            ServiceResult emptyApplicationUri = addPushTarget.OnCallMethod!(
+                []).ConfigureAwait(false);
+            ServiceResult emptyApplicationUri = await addPushTarget.InvokeAsync(
                 harness.Context,
-                addPushTarget,
                 BuildArray(
                     Variant.From(string.Empty),
                     Variant.From("endpoint"),
@@ -290,7 +283,7 @@ namespace Opc.Ua.PubSub.Server.Tests
                     Variant.From(UserTokenType.Anonymous),
                     Variant.From((ushort)1),
                     Variant.From(1000.0)),
-                []);
+                []).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -307,10 +300,10 @@ namespace Opc.Ua.PubSub.Server.Tests
                 new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             MethodState removePushTarget = harness.RemovePushTargetMethod;
 
-            ServiceResult missingArguments = removePushTarget.OnCallMethod!(
-                harness.Context, removePushTarget, BuildArray(), []);
-            ServiceResult unknownTarget = removePushTarget.OnCallMethod!(
-                harness.Context, removePushTarget, BuildArray(Variant.From(new NodeId(7777u))), []);
+            ServiceResult missingArguments = await removePushTarget.InvokeAsync(
+                harness.Context, BuildArray(), []).ConfigureAwait(false);
+            ServiceResult unknownTarget = await removePushTarget.InvokeAsync(
+                harness.Context, BuildArray(Variant.From(new NodeId(7777u))), []).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -335,8 +328,8 @@ namespace Opc.Ua.PubSub.Server.Tests
             MethodState getGroup = harness.GetSecurityGroupMethod;
             var outputs = new List<Variant>();
 
-            ServiceResult result = getGroup.OnCallMethod!(
-                harness.Context, getGroup, BuildArray(Variant.From("grp-get")), outputs);
+            ServiceResult result = await getGroup.InvokeAsync(
+                harness.Context, BuildArray(Variant.From("grp-get")), outputs).ConfigureAwait(false);
             Assert.That(outputs[0].TryGetValue(out NodeId groupNodeId), Is.True);
             BaseObjectState groupNode = harness.Manager.FindPredefinedNode<BaseObjectState>(groupNodeId);
 
@@ -365,8 +358,8 @@ namespace Opc.Ua.PubSub.Server.Tests
             NodeId groupNodeId = harness.Manager.MethodHandlers.TryGetSecurityGroupNodeId("grp-remove") ?? NodeId.Null;
             MethodState removeGroup = harness.RemoveSecurityGroupMethod;
 
-            ServiceResult result = removeGroup.OnCallMethod!(
-                harness.Context, removeGroup, BuildArray(Variant.From(groupNodeId)), []);
+            ServiceResult result = await removeGroup.InvokeAsync(
+                harness.Context, BuildArray(Variant.From(groupNodeId)), []).ConfigureAwait(false);
             SksSecurityGroup? afterRemoval = await harness.SksServer
                 .GetSecurityGroupAsync("grp-remove").ConfigureAwait(false);
 
@@ -384,18 +377,17 @@ namespace Opc.Ua.PubSub.Server.Tests
             using var harness = new Harness(opt => opt.ExposeSecurityKeyService = true, includeSks: true);
             await harness.Manager.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
-            NodeId targetNodeId = AddPushTarget(harness, "connect-app", "connect-endpoint");
+            NodeId targetNodeId = await AddPushTargetAsync(harness, "connect-app", "connect-endpoint").ConfigureAwait(false);
             BaseObjectState targetNode = harness.Manager.FindPredefinedNode<BaseObjectState>(targetNodeId);
             var connect = (MethodState)targetNode.FindChild(
                 harness.Context,
                 new QualifiedName("ConnectSecurityGroups", harness.Manager.AddressSpaceNamespaceIndex))!;
             var outputs = new List<Variant>();
 
-            ServiceResult result = connect.OnCallMethod!(
+            ServiceResult result = await connect.InvokeAsync(
                 harness.Context,
-                connect,
                 BuildArray(Variant.From(new ArrayOf<NodeId>(new[] { new NodeId(654321u) }))),
-                outputs);
+                outputs).ConfigureAwait(false);
             Assert.That(outputs[0].TryGetValue(out ArrayOf<StatusCode> results), Is.True);
 
             Assert.Multiple(() =>
@@ -423,7 +415,7 @@ namespace Opc.Ua.PubSub.Server.Tests
             NodeId groupNodeId = harness.Manager.MethodHandlers
                 .TryGetSecurityGroupNodeId("grp-disconnect") ??
                 NodeId.Null;
-            NodeId targetNodeId = AddPushTarget(harness, "disconnect-app", "disconnect-endpoint");
+            NodeId targetNodeId = await AddPushTargetAsync(harness, "disconnect-app", "disconnect-endpoint").ConfigureAwait(false);
             BaseObjectState targetNode = harness.Manager.FindPredefinedNode<BaseObjectState>(targetNodeId);
             ushort ns = harness.Manager.AddressSpaceNamespaceIndex;
             var connect = (MethodState)targetNode.FindChild(
@@ -431,17 +423,15 @@ namespace Opc.Ua.PubSub.Server.Tests
             var disconnect = (MethodState)targetNode.FindChild(
                 harness.Context, new QualifiedName("DisconnectSecurityGroups", ns))!;
 
-            ServiceResult connectResult = connect.OnCallMethod!(
+            ServiceResult connectResult = await connect.InvokeAsync(
                 harness.Context,
-                connect,
                 BuildArray(Variant.From(new ArrayOf<NodeId>(new[] { groupNodeId }))),
-                []);
+                []).ConfigureAwait(false);
             var disconnectOutputs = new List<Variant>();
-            ServiceResult disconnectResult = disconnect.OnCallMethod!(
+            ServiceResult disconnectResult = await disconnect.InvokeAsync(
                 harness.Context,
-                disconnect,
                 BuildArray(Variant.From(new ArrayOf<NodeId>(new[] { groupNodeId }))),
-                disconnectOutputs);
+                disconnectOutputs).ConfigureAwait(false);
             Assert.That(disconnectOutputs[0].TryGetValue(out ArrayOf<StatusCode> results), Is.True);
 
             Assert.Multiple(() =>
@@ -461,13 +451,13 @@ namespace Opc.Ua.PubSub.Server.Tests
                 opt => opt.ExposeSecurityKeyService = true, includeSks: true, pushProvider: pushProvider);
             await harness.Manager.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
-            NodeId targetNodeId = AddPushTarget(harness, "trigger-app", "push-endpoint");
+            NodeId targetNodeId = await AddPushTargetAsync(harness, "trigger-app", "push-endpoint").ConfigureAwait(false);
             BaseObjectState targetNode = harness.Manager.FindPredefinedNode<BaseObjectState>(targetNodeId);
             var trigger = (MethodState)targetNode.FindChild(
                 harness.Context,
                 new QualifiedName("TriggerKeyUpdate", harness.Manager.AddressSpaceNamespaceIndex))!;
 
-            ServiceResult result = trigger.OnCallMethod!(harness.Context, trigger, BuildArray(), []);
+            ServiceResult result = await trigger.InvokeAsync(harness.Context, BuildArray(), []).ConfigureAwait(false);
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
         }
@@ -478,13 +468,13 @@ namespace Opc.Ua.PubSub.Server.Tests
             using var harness = new Harness(opt => opt.ExposeSecurityKeyService = true, includeSks: true);
             await harness.Manager.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
-            NodeId targetNodeId = AddPushTarget(harness, "orphan-app", "orphan-endpoint");
+            NodeId targetNodeId = await AddPushTargetAsync(harness, "orphan-app", "orphan-endpoint").ConfigureAwait(false);
             BaseObjectState targetNode = harness.Manager.FindPredefinedNode<BaseObjectState>(targetNodeId);
             var trigger = (MethodState)targetNode.FindChild(
                 harness.Context,
                 new QualifiedName("TriggerKeyUpdate", harness.Manager.AddressSpaceNamespaceIndex))!;
 
-            ServiceResult result = trigger.OnCallMethod!(harness.Context, trigger, BuildArray(), []);
+            ServiceResult result = await trigger.InvokeAsync(harness.Context, BuildArray(), []).ConfigureAwait(false);
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadNotFound));
         }
@@ -509,7 +499,7 @@ namespace Opc.Ua.PubSub.Server.Tests
                     "pubsub:connection:enable-conn:Status:Enable",
                     harness.Manager.AddressSpaceNamespaceIndex));
 
-            ServiceResult result = enable.OnCallMethod!(harness.Context, enable, BuildArray(), []);
+            ServiceResult result = await enable.InvokeAsync(harness.Context, BuildArray(), []).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -538,7 +528,7 @@ namespace Opc.Ua.PubSub.Server.Tests
                     "pubsub:connection:disable-conn:Status:Disable",
                     harness.Manager.AddressSpaceNamespaceIndex));
 
-            ServiceResult result = disable.OnCallMethod!(harness.Context, disable, BuildArray(), []);
+            ServiceResult result = await disable.InvokeAsync(harness.Context, BuildArray(), []).ConfigureAwait(false);
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.Good));
         }
@@ -564,7 +554,7 @@ namespace Opc.Ua.PubSub.Server.Tests
                     harness.Manager.AddressSpaceNamespaceIndex));
             await harness.Application.RemoveConnectionAsync(connectionId).ConfigureAwait(false);
 
-            ServiceResult result = enable.OnCallMethod!(harness.Context, enable, BuildArray(), []);
+            ServiceResult result = await enable.InvokeAsync(harness.Context, BuildArray(), []).ConfigureAwait(false);
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
         }
@@ -574,12 +564,11 @@ namespace Opc.Ua.PubSub.Server.Tests
             return new ArrayOf<Variant>(values);
         }
 
-        private static NodeId AddPushTarget(Harness harness, string applicationUri, string endpointUrl)
+        private static async Task<NodeId> AddPushTargetAsync(Harness harness, string applicationUri, string endpointUrl)
         {
             var outputs = new List<Variant>();
-            harness.AddPushTargetMethod.OnCallMethod!(
+            await harness.AddPushTargetMethod.InvokeAsync(
                 harness.Context,
-                harness.AddPushTargetMethod,
                 BuildArray(
                     Variant.From(applicationUri),
                     Variant.From(endpointUrl),
@@ -587,7 +576,7 @@ namespace Opc.Ua.PubSub.Server.Tests
                     Variant.From(UserTokenType.Anonymous),
                     Variant.From((ushort)1),
                     Variant.From(1000.0)),
-                outputs);
+                outputs).ConfigureAwait(false);
             _ = outputs[0].TryGetValue(out NodeId targetNodeId);
             return targetNodeId;
         }
@@ -652,7 +641,7 @@ namespace Opc.Ua.PubSub.Server.Tests
                 bool includeSks = false,
                 PushSecurityKeyProvider? pushProvider = null,
                 IPubSubApplication? applicationOverride = null,
-                bool withoutDiagnosticsNodeManager = false)
+                bool withoutServerNodeManager = false)
             {
                 MockServer = new Mock<IServerInternal>();
                 NamespaceTable = new NamespaceTable();
@@ -663,8 +652,8 @@ namespace Opc.Ua.PubSub.Server.Tests
                 MockServer.Setup(s => s.TypeTree).Returns(new TypeTable(NamespaceTable));
 
                 var mockMaster = new Mock<IMasterNodeManager>();
-                var mockConfig = new Mock<IConfigurationNodeManager>();
-                mockMaster.Setup(m => m.ConfigurationNodeManager).Returns(mockConfig.Object);
+                var mockMetadata = new Mock<INamespaceMetadataService>();
+                MockServer.Setup(s => s.NamespaceMetadata).Returns(mockMetadata.Object);
                 MockServer.Setup(s => s.NodeManager).Returns(mockMaster.Object);
 
                 ITelemetryContext telemetry = NUnitTelemetryContext.Create();
@@ -724,7 +713,7 @@ namespace Opc.Ua.PubSub.Server.Tests
                     BrowseName = new QualifiedName("KeyPushTargets")
                 };
 
-                var diagnosticsNm = new Mock<IDiagnosticsNodeManager>();
+                var diagnosticsNm = new Mock<IServerNodeManager>();
                 diagnosticsNm.Setup(m => m.FindPredefinedNode<MethodState>(new NodeId(17407u))).Returns(EnableMethod);
                 diagnosticsNm.Setup(m => m.FindPredefinedNode<MethodState>(new NodeId(17408u))).Returns(DisableMethod);
                 diagnosticsNm.Setup(m => m.FindPredefinedNode<MethodState>(new NodeId(17364u))).Returns(SetSecurityKeysMethod);
@@ -751,9 +740,9 @@ namespace Opc.Ua.PubSub.Server.Tests
                     .Returns(SecurityGroupsObject);
                 diagnosticsNm.Setup(m => m.FindPredefinedNode<BaseObjectState>(new NodeId(25440u)))
                     .Returns(KeyPushTargetsObject);
-                if (!withoutDiagnosticsNodeManager)
+                if (!withoutServerNodeManager)
                 {
-                    MockServer.Setup(s => s.DiagnosticsNodeManager).Returns(diagnosticsNm.Object);
+                    MockServer.Setup(s => s.ServerNodeManager).Returns(diagnosticsNm.Object);
                 }
 
                 if (applicationOverride is not null)

@@ -60,9 +60,10 @@ namespace Opc.Ua.Di.Server.Locking
                 static state => new Variant(state.RemainingLockTimeSeconds * 1000));
             if (lockState.InitLock != null)
             {
-                lockState.InitLock.OnCall = null;
-                lockState.InitLock.OnCallAsync = async (ctx, _method, _objectId, context, cancellationToken) =>
+                lockState.InitLock.OnCall = async (callContext, _method, _objectId, context) =>
                 {
+                    ISystemContext ctx = callContext.SystemContext;
+                    CancellationToken cancellationToken = callContext.CancellationToken;
                     cancellationToken.ThrowIfCancellationRequested();
                     int status = service.InitLock(ctx, elementId, context);
                     await RefreshAsync(lockState, service, elementId, ctx, cancellationToken)
@@ -77,9 +78,10 @@ namespace Opc.Ua.Di.Server.Locking
 
             if (lockState.RenewLock != null)
             {
-                lockState.RenewLock.OnCall = null;
-                lockState.RenewLock.OnCallAsync = async (ctx, _method, _objectId, cancellationToken) =>
+                lockState.RenewLock.OnCall = async (callContext, _method, _objectId) =>
                 {
+                    ISystemContext ctx = callContext.SystemContext;
+                    CancellationToken cancellationToken = callContext.CancellationToken;
                     cancellationToken.ThrowIfCancellationRequested();
                     int status = service.RenewLock(ctx, elementId);
                     await RefreshAsync(lockState, service, elementId, ctx, cancellationToken)
@@ -94,9 +96,10 @@ namespace Opc.Ua.Di.Server.Locking
 
             if (lockState.ExitLock != null)
             {
-                lockState.ExitLock.OnCall = null;
-                lockState.ExitLock.OnCallAsync = async (ctx, _method, _objectId, cancellationToken) =>
+                lockState.ExitLock.OnCall = async (callContext, _method, _objectId) =>
                 {
+                    ISystemContext ctx = callContext.SystemContext;
+                    CancellationToken cancellationToken = callContext.CancellationToken;
                     cancellationToken.ThrowIfCancellationRequested();
                     int status = service.ExitLock(ctx, elementId);
                     await RefreshAsync(lockState, service, elementId, ctx, cancellationToken)
@@ -111,9 +114,10 @@ namespace Opc.Ua.Di.Server.Locking
 
             if (lockState.BreakLock != null)
             {
-                lockState.BreakLock.OnCall = null;
-                lockState.BreakLock.OnCallAsync = async (ctx, _method, _objectId, cancellationToken) =>
+                lockState.BreakLock.OnCall = async (callContext, _method, _objectId) =>
                 {
+                    ISystemContext ctx = callContext.SystemContext;
+                    CancellationToken cancellationToken = callContext.CancellationToken;
                     cancellationToken.ThrowIfCancellationRequested();
                     ServiceResult authorization = RoleAuthorizationGate.CheckAdmin(ctx);
                     if (ServiceResult.IsBad(authorization))
@@ -179,12 +183,11 @@ namespace Opc.Ua.Di.Server.Locking
             {
                 return;
             }
-            property.OnSimpleReadValueAsync = (_, _, ct) =>
+            property.ValueSource = new CallbackValueSource((context, _, _) =>
             {
-                ct.ThrowIfCancellationRequested();
-                return new ValueTask<AttributeSimpleReadResult>(
-                    new AttributeSimpleReadResult(ServiceResult.Good, select(service.GetState(elementId))));
-            };
+                context.CancellationToken.ThrowIfCancellationRequested();
+                return new ValueTask<ValueReadResult>(new ValueReadResult(select(service.GetState(elementId))));
+            });
         }
 
         /// <summary>

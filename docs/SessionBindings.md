@@ -1,4 +1,14 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Generation-bound session clients
+
+This page is for client developers whose operations must keep talking to the
+same server session, for example an open file handle or a continuation point.
+For the higher-level `SessionRequestContext`, see
+[Generation-bound client requests](Sessions.md#generation-bound-client-requests).
 
 `ISessionBindingProvider` is an optional capability for operations whose identity
 must not change during a sequence of requests or after a generated client is
@@ -13,11 +23,10 @@ provides read-only committed-session membership and classification snapshots thr
 
 ## Contents
 
-- [Generation-bound session clients](#generation-bound-session-clients)
-  - [Capture and use](#capture-and-use)
-  - [What is captured](#what-is-captured)
-  - [Invalidation, cancellation and support](#invalidation-cancellation-and-support)
-  - [Compatibility and deployment](#compatibility-and-deployment)
+- [Capture and use](#capture-and-use)
+- [What is captured](#what-is-captured)
+- [Invalidation, cancellation and support](#invalidation-cancellation-and-support)
+- [Compatibility and deployment](#compatibility-and-deployment)
 
 ## Capture and use
 

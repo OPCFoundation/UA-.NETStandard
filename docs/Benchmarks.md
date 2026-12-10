@@ -1,7 +1,12 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Performance Benchmarks
 
-This document explains how to run the **2.0** stack's BenchmarkDotNet
-harnesses and summarizes its performance against **1.5.378**. It covers
+This document explains how to run the stack's BenchmarkDotNet harnesses and
+summarizes the performance of **2.0** against **1.5.378**. It covers
 improvements, remaining slowdowns, and planned future work. It also reports
 the pooled encodeable micro-benchmarks, server request throughput measured with
 the out-of-process [server load harness](../perf/README.md), and server
@@ -204,6 +209,7 @@ broadly.
 
 `UtilsIsEqual*` and `HiResClock*` are faster on 2.0 (e.g. byte-array compares
 ~25% faster), reflecting span-based and modern-API implementations.
+`HiResClock` was later removed in 2.1; use `TimeProvider` instead.
 
 ---
 
@@ -879,7 +885,7 @@ The net10.0 in-process short `BufferManagerBenchmarks` run completed 256 `Buffer
   Held Publishes then occupy workers. A server handling N sessions needs a
   pool well above N to prevent other services from returning
   `BadRequestTimeout`.
-* `MaxFailedAuthenticationAttempts` (default 5; `0` disables) is the brute-force lockout threshold, keyed per client certificate. A single-certificate client that opens many sessions can trip it on transient handshake failures, after which further sessions are rejected with `BadUserAccessDenied`; disable or raise it for such clients.
+* `MaxFailedAuthenticationAttempts` (default 5; `0` disables) is the brute-force lockout threshold. Username and verified user-certificate failures are tracked per account and client origin (application certificate thumbprint, or observed peer IP without a client certificate). Invalid application signatures have a separate client-level lockout.
 * Session establishment is CPU-bound (RSA handshakes) but parallelizes across cores; throttle/stagger concurrent connects and scale cores for bulk connection throughput.
 
 > A full macro benchmark that produces a capability matrix (sessions × subscriptions × items against CPU/memory) across configurations is planned as follow-up work.
@@ -1007,7 +1013,7 @@ sampling with a **managed client**, use the matching 48-session, five-subscripti
 1,000-item shape from [#4955](https://github.com/OPCFoundation/UA-.NETStandard/pull/4955):
 
 ```powershell
-ServerLoadHarness.exe run --scenario counters --sessions 48 --subs 5 --nodes 1000 --sampling 100 --pub 100 --async-node-manager 1 --duration 20 --warmup 15
+ServerLoadHarness.exe run --scenario counters --sessions 48 --subs 5 --nodes 1000 --sampling 100 --pub 100 --duration 20 --warmup 15
 ```
 
 Report managed `counters` results separately from native `native-subs` results.

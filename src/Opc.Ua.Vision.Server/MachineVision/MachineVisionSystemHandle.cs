@@ -281,7 +281,7 @@ namespace Opc.Ua.Vision.Server
                 ApplyControlAsync(MachineVisionControlAction.Reset, Int32(args, 0), Text(args, 1), output, ct));
             Bind(ControlState, "SelectModeAutomatic", (ctx, args, output, ct) =>
                 ApplyControlAsync(MachineVisionControlAction.SelectAutomatic, 0, string.Empty, output, ct));
-            Bind(ControlState, "ConfirmAll", ConfirmAllAsync);
+            BindCall(ControlState, "ConfirmAll", ConfirmAllAsync);
             Bind(AutomaticState, "StartSingleJob", (ctx, args, output, ct) =>
                 StartAsync(args, output, continuous: false, ct));
             Bind(AutomaticState, "StartContinuous", (ctx, args, output, ct) =>

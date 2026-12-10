@@ -112,19 +112,21 @@ namespace Opc.Ua.Pumps.Server
                 {
                     variables[i] = identification.Child(fields[i]) as BaseVariableState ??
                         throw new InvalidOperationException("The identification field is not a variable.");
-                    if (variables[i].OnSimpleWriteValueAsync is not null ||
-                        variables[i].OnSimpleWriteValue is not null ||
-                        variables[i].OnWriteValueAsync is not null ||
-                        variables[i].OnWriteValue is not null)
+                    // Persistence keeps only a callback reader, so an external source (even a
+                    // read-only one) would lose its live reads.
+                    if (variables[i].ValueSource is CallbackValueSource { Write: not null } or
+                        ExternalValueSource)
                     {
                         throw new InvalidOperationException("An identification field is already bound.");
                     }
                 }
                 var previous = new DataValue[fields.Length];
+                var sources = new VariableValueSource[fields.Length];
                 var access = new byte[fields.Length];
                 var userAccess = new byte[fields.Length];
                 for (int i = 0; i < variables.Length; i++)
                 {
+                    sources[i] = variables[i].ValueSource;
                     previous[i] = new DataValue(
                         variables[i].WrappedValue, variables[i].StatusCode, variables[i].Timestamp);
                     access[i] = variables[i].AccessLevel;
@@ -150,7 +152,7 @@ namespace Opc.Ua.Pumps.Server
                 {
                     for (int i = 0; i < fields.Length; i++)
                     {
-                        variables[i].OnSimpleWriteValueAsync = null;
+                        variables[i].ValueSource = sources[i];
                         variables[i].WrappedValue = previous[i].WrappedValue;
                         variables[i].StatusCode = previous[i].StatusCode;
                         variables[i].Timestamp = previous[i].SourceTimestamp;

@@ -18,11 +18,42 @@ namespace Opc.Ua
         {
             base.OnAfterCreate(context, node, ct);
 
-            Enable?.OnCallMethod = OnEnableCalled;
+            BindDefault(Enable, method => method.OnCall = BindMethod(OnEnableCalled));
 
-            Disable?.OnCallMethod = OnDisableCalled;
+            BindDefault(Disable, method => method.OnCall = BindMethod(OnDisableCalled));
 
-            AddComment?.OnCall = OnAddCommentCalled;
+            BindDefault(AddComment, method => method.OnCall = (c, m, objectId, eventId, comment) =>
+                new ValueTask<AddCommentMethodStateResult>(
+                    OnAddCommentCalled(c.SystemContext, m, objectId, eventId, comment)));
+        }
+
+        /// <summary>
+        /// Installs the built-in binding of a condition method, unless the application has
+        /// bound the method: the binding is marked as the default, so an application
+        /// binding may replace it and is not replaced when the condition initializes again.
+        /// </summary>
+        /// <typeparam name="T">The method type.</typeparam>
+        /// <param name="method">The method; nothing happens when it is null.</param>
+        /// <param name="bind">Sets the binding of the method.</param>
+        private protected static void BindDefault<T>(T? method, Action<T> bind)
+            where T : MethodState
+        {
+            if (method == null || !method.CanBindDefaultOnCall)
+            {
+                return;
+            }
+            bind(method);
+            method.MarkOnCallAsDefault();
+        }
+
+        /// <summary>
+        /// Binds a condition method handler that needs only the context and the method.
+        /// </summary>
+        private protected static MethodCallHandler BindMethod(
+            Func<ISystemContext, MethodState, ServiceResult> handler)
+        {
+            return (context, call) =>
+                new ValueTask<ServiceResult>(handler(context.SystemContext, call.Method));
         }
 
         /// <summary>
@@ -767,9 +798,7 @@ namespace Opc.Ua
         /// </summary>
         protected virtual ServiceResult OnEnableCalled(
             ISystemContext context,
-            MethodState method,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+            MethodState method)
         {
             ServiceResult error = ProcessBeforeEnableDisable(context, true);
 
@@ -780,7 +809,7 @@ namespace Opc.Ua
                 // Enable all branches
                 foreach (ConditionState branch in branches.Values)
                 {
-                    branch.OnEnableCalled(context, method, inputArguments, outputArguments);
+                    branch.OnEnableCalled(context, method);
                 }
 
                 UpdateStateAfterEnable(context);
@@ -825,9 +854,7 @@ namespace Opc.Ua
         /// </summary>
         protected virtual ServiceResult OnDisableCalled(
             ISystemContext context,
-            MethodState method,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+            MethodState method)
         {
             // check that method can be called.
             ServiceResult error = ProcessBeforeEnableDisable(context, false);
@@ -838,7 +865,7 @@ namespace Opc.Ua
 
                 foreach (ConditionState branch in branches.Values)
                 {
-                    branch.OnDisableCalled(context, method, inputArguments, outputArguments);
+                    branch.OnDisableCalled(context, method);
                 }
 
                 UpdateStateAfterDisable(context);

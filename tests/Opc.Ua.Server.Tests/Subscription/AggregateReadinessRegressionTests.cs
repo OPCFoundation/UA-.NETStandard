@@ -40,7 +40,8 @@ namespace Opc.Ua.Server.Tests
             using (var aggregates = new AggregateManager(server.Object))
             {
                 server.SetupGet(value => value.AggregateManager).Returns(aggregates);
-                server.SetupGet(value => value.DiagnosticsNodeManager).Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                server.SetupGet(value => value.ServerNodeManager).Returns(new Mock<IServerNodeManager>().Object);
+                server.SetupGet(value => value.Capabilities).Returns(new Mock<IServerCapabilitiesRegistry>().Object);
                 var calculator = new Mock<IAggregateCalculator>();
                 calculator.Setup(value => value.HasEndTimePassed(It.IsAny<DateTimeUtc>())).Returns(true);
                 calculator.Setup(value => value.QueueRawValue(It.IsAny<DataValue>())).Returns(true);
@@ -66,7 +67,7 @@ namespace Opc.Ua.Server.Tests
                     AggregateConfiguration = new AggregateConfiguration(),
                     PrimeInitialValue = false
                 };
-                using var item = new MonitoredItem(
+                using var item = new DataChangeMonitoredItem(
                     server.Object,
                     new Mock<IAsyncNodeManager>().Object,
                     null!,
@@ -143,7 +144,8 @@ namespace Opc.Ua.Server.Tests
             using (var aggregates = new AggregateManager(server.Object))
             {
                 server.SetupGet(value => value.AggregateManager).Returns(aggregates);
-                server.SetupGet(value => value.DiagnosticsNodeManager).Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                server.SetupGet(value => value.ServerNodeManager).Returns(new Mock<IServerNodeManager>().Object);
+                server.SetupGet(value => value.Capabilities).Returns(new Mock<IServerCapabilitiesRegistry>().Object);
                 var startTime = new DateTimeUtc(new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc));
                 DateTimeUtc sourceTimestamp = startTime.AddMilliseconds(sourceOffsetMilliseconds);
                 var calculator = new Mock<IAggregateCalculator>();
@@ -167,7 +169,7 @@ namespace Opc.Ua.Server.Tests
                     AggregateConfiguration = new AggregateConfiguration(),
                     PrimeInitialValue = false
                 };
-                using var item = new MonitoredItem(
+                using var item = new DataChangeMonitoredItem(
                     server.Object,
                     new Mock<IAsyncNodeManager>().Object,
                     null!,

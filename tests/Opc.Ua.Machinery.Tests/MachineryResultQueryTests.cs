@@ -983,7 +983,7 @@ namespace Opc.Ua.Machinery.Tests
             ResultManagementState management = await BuildWithResultsAsync("Write-Refused");
 
             var outputs = new List<Variant>();
-            ServiceResult status = management.ResultTransfer!.GenerateFileForWrite!.Call(
+            ServiceResult status = await management.ResultTransfer!.GenerateFileForWrite!.CallAsync(
                 m_fixture!.Manager.SystemContext,
                 management.ResultTransfer.NodeId,
                 new[] { Variant.Null }.ToArrayOf(),
@@ -999,7 +999,7 @@ namespace Opc.Ua.Machinery.Tests
             ResultManagementState management = await BuildWithResultsAsync("Commit-Refused");
 
             Assert.That(
-                CallCloseAndCommit(management, 4711).StatusCode,
+                (await CallCloseAndCommitAsync(management, 4711)).StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadInvalidArgument));
 
             var outputs = new List<Variant>();
@@ -1018,13 +1018,13 @@ namespace Opc.Ua.Machinery.Tests
 
             // A download handle is not a write handle either.
             Assert.That(
-                CallCloseAndCommit(management, readHandle).StatusCode,
+                (await CallCloseAndCommitAsync(management, readHandle)).StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadInvalidArgument));
 
             // ...and refusing it did not close the download.
             var file = (FileState)m_fixture.Manager.FindPredefinedNode(fileNodeId)!;
             var readOutputs = new List<Variant>();
-            ServiceResult read = file.Read!.Call(
+            ServiceResult read = await file.Read!.CallAsync(
                 m_fixture.SessionContext,
                 file.NodeId,
                 new Variant[] { Variant.From(readHandle), Variant.From(64) }.ToArrayOf(),
@@ -1133,8 +1133,8 @@ namespace Opc.Ua.Machinery.Tests
                 async () => await manager.Publisher.PublishAsync(Result("S-missing")));
 
             // The stand-alone ResultTransfer refuses writes the same way.
-            ServiceResult write = manager.ResultManagement!.ResultTransfer!.GenerateFileForWrite!
-                .Call(
+            ServiceResult write = await manager.ResultManagement!.ResultTransfer!.GenerateFileForWrite!
+                .CallAsync(
                     manager.SystemContext,
                     manager.ResultManagement.ResultTransfer.NodeId,
                     new[] { Variant.Null }.ToArrayOf(),
@@ -1223,9 +1223,9 @@ namespace Opc.Ua.Machinery.Tests
             return (status, ids, handle);
         }
 
-        private ServiceResult CallCloseAndCommit(ResultManagementState management, uint handle)
+        private async Task<ServiceResult> CallCloseAndCommitAsync(ResultManagementState management, uint handle)
         {
-            return management.ResultTransfer!.CloseAndCommit!.Call(
+            return await management.ResultTransfer!.CloseAndCommit!.CallAsync(
                 m_fixture!.SessionContext,
                 management.ResultTransfer.NodeId,
                 new[] { Variant.From(handle) }.ToArrayOf(),

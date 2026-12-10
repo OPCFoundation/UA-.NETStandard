@@ -154,27 +154,6 @@ namespace Opc.Ua
             }
         }
 
-        /// <summary>
-        /// The channel being wrapped by the client object.
-        /// Note: deprecated, only to fulfill a few references
-        /// in the generated code.
-        /// </summary>
-        [Obsolete("Use ITransportChannel instead.")]
-        internal IChannelBase? InnerChannel
-        {
-            get
-            {
-                ITransportChannel channel = TransportChannel;
-
-                if (channel != null)
-                {
-                    return m_channel as IChannelBase;
-                }
-
-                return null;
-            }
-        }
-
         /// <inheritdoc/>
         public DiagnosticsMasks ReturnDiagnostics { get; set; }
 
@@ -191,24 +170,6 @@ namespace Opc.Ua
 
         /// <inheritdoc/>
         public int DefaultTimeoutHint { get; set; }
-
-        /// <inheritdoc/>
-        [Obsolete("Channels are now managed centrally via IClientChannelManager. " +
-            "Use Session.CreateAsync(IClientChannelManager, ...) instead of manual " +
-            "AttachChannel/DetachChannel. This method remains functional for back-compat.")]
-        public virtual void AttachChannel(ITransportChannel channel)
-        {
-            InitializeChannel(channel);
-        }
-
-        /// <inheritdoc/>
-        [Obsolete("Channels are now managed centrally via IClientChannelManager. " +
-            "Use Session.CreateAsync(IClientChannelManager, ...) instead of manual " +
-            "AttachChannel/DetachChannel. This method remains functional for back-compat.")]
-        public virtual void DetachChannel()
-        {
-            ReleaseChannel();
-        }
 
         /// <inheritdoc/>
         /// <param name="ct">The cancellation token supplied by the caller.</param>
@@ -296,15 +257,6 @@ namespace Opc.Ua
                 m_channelGeneration++;
                 return previous;
             }
-        }
-
-        /// <summary>
-        /// Closes the channel.
-        /// </summary>
-        [Obsolete("Use CloseChannelAsync instead.")]
-        protected void CloseChannel()
-        {
-            CloseChannelAsync(default).GetAwaiter().GetResult();
         }
 
         /// <summary>

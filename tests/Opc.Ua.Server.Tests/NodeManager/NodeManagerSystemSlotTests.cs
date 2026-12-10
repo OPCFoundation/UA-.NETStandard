@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -97,7 +95,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [NonParallelizable]
         public async Task InitialFactoryNamespaceBootstrapOrderSurvivesAbortAndRestartAsync(
             bool failFirst,
-            bool mixedFactories)
+            bool twoFactories)
         {
             const string firstUri = "urn:opcfoundation:tests:bootstrap:first";
             const string secondUri = "urn:opcfoundation:tests:bootstrap:second";
@@ -111,11 +109,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var creationOrder = new List<string>();
             var addressSpaceOrder = new List<string>();
             IAsyncNodeManager? asyncManager = null;
-            INodeManager? syncManager = null;
+            IAsyncNodeManager? secondManager = null;
             bool reject = failFirst;
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.SetupGet(value => value.NamespacesUris)
-                .Returns(mixedFactories ? [secondUri, firstUri] : [firstUri, firstUri, secondUri]);
+                .Returns(twoFactories ? [secondUri, firstUri] : [firstUri, firstUri, secondUri]);
             factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
                     It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .Returns((IServerInternal staged, ApplicationConfiguration _, CancellationToken _) =>
@@ -141,28 +139,28 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(shared.NodeManager.AsyncNodeManagers, Does.Not.Contain(manager.Object));
                     return new ValueTask<IAsyncNodeManager>(manager.Object);
                 });
-            var syncFactory = new Mock<INodeManagerFactory>();
-            syncFactory.SetupGet(value => value.NamespacesUris).Returns([firstUri, firstUri]);
-            syncFactory.Setup(value => value.Create(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>()))
+            var secondFactory = new Mock<IAsyncNodeManagerFactory>();
+            secondFactory.SetupGet(value => value.NamespacesUris).Returns([firstUri, firstUri]);
+            secondFactory.Setup(value => value.CreateAsync(
+                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .Returns(() =>
                 {
-                    creationOrder.Add("sync");
-                    var manager = new Mock<INodeManager>();
+                    creationOrder.Add("second");
+                    var manager = new Mock<IAsyncNodeManager>();
                     manager.SetupGet(value => value.NamespaceUris).Returns([firstUri]);
-                    manager.Setup(value => value.CreateAddressSpace(
-                        It.IsAny<IDictionary<NodeId, IList<IReference>>>()))
-                        .Callback(() => addressSpaceOrder.Add("sync"));
-                    syncManager = manager.Object;
-                    return manager.Object;
+                    manager.Setup(value => value.CreateAddressSpaceAsync(
+                        It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
+                        .Callback(() => addressSpaceOrder.Add("second"));
+                    secondManager = manager.Object;
+                    return new ValueTask<IAsyncNodeManager>(manager.Object);
                 });
             var fixture = new ServerFixture<StandardServer>(telemetry =>
             {
                 owner = new StandardServer(telemetry);
                 owner.AddNodeManager(factory.Object);
-                if (mixedFactories)
+                if (twoFactories)
                 {
-                    owner.AddNodeManager(syncFactory.Object);
+                    owner.AddNodeManager(secondFactory.Object);
                 }
                 return owner;
             })
@@ -192,15 +190,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         StandardServer started = await fixture.StartAsync(pki).ConfigureAwait(false);
                         Assert.That(started.CurrentInstance.NamespaceUris.GetIndex(discoveredUri),
                             Is.GreaterThan(3), "A successful initial publication retains candidate discoveries.");
-                        string[] expectedOrder = mixedFactories ? ["async", "sync"] : ["async"];
+                        string[] expectedOrder = twoFactories ? ["async", "second"] : ["async"];
                         Assert.That(creationOrder, Is.EqualTo(expectedOrder));
                         Assert.That(addressSpaceOrder, Is.EqualTo(expectedOrder));
                         IReadOnlyList<IAsyncNodeManager> managers =
                             started.CurrentInstance.NodeManager.AsyncNodeManagers;
-                        if (mixedFactories)
+                        if (twoFactories)
                         {
                             Assert.That(managers[managers.Count - 2], Is.SameAs(asyncManager));
-                            Assert.That(managers[managers.Count - 1].SyncNodeManager, Is.SameAs(syncManager));
+                            Assert.That(managers[managers.Count - 1], Is.SameAs(secondManager));
                         }
                         else
                         {
@@ -209,8 +207,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     }
                     using (Assert.EnterMultipleScope())
                     {
-                        Assert.That(firstIndexDuringCreate, Is.EqualTo(2));
-                        Assert.That(secondIndexDuringCreate, Is.EqualTo(3),
+                        // Asynchronous factories reserve their namespaces in registration order.
+                        Assert.That(firstIndexDuringCreate, Is.EqualTo(twoFactories ? 3 : 2));
+                        Assert.That(secondIndexDuringCreate, Is.EqualTo(twoFactories ? 2 : 3),
                             "Repeated declarations must not consume an extra namespace index.");
                         Assert.That(sharedNamespaces!.GetIndex(Ua.Namespaces.OpcUa + "Diagnostics"), Is.EqualTo(4));
                         Assert.That(sharedNamespaces.GetIndex(discoveredUri) >= 0, Is.EqualTo(!reject));
@@ -251,7 +250,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 SystemLifetimeServer server = await fixture.StartAsync(pki).ConfigureAwait(false);
                 IMasterNodeManager master = server.CurrentInstance.NodeManager;
-                SystemLifetimeCore core = server.Core!;
+                SystemLifetimeServerNodeManager core = server.ServerNodeManager!;
                 core.DeleteFailuresRemaining = failDelete ? 1 : 0;
                 server.BeforeStopping = () =>
                 {
@@ -371,7 +370,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     (await CommitChangeAsync(
                     server.NodeManagerLifecycle, LifecycleChange.Add(
                     factory.Object), CancellationToken.None).ConfigureAwait(false)).Registrations[0]);
-                SystemLifetimeCore core = server.Core!;
+                SystemLifetimeServerNodeManager core = server.ServerNodeManager!;
                 SystemLifetimeSessions sessions = server.Sessions!;
                 sessions.ShutdownFailuresRemaining = 1;
                 _ = await Assert.ThrowsAsync<AggregateException>(
@@ -397,7 +396,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// A failed session stage keeps the core, sessions and system managers until the stop is retried.
+        /// A failed session stage keeps the server node manager and sessions until the stop is retried.
         /// </summary>
         [Test]
         [NonParallelizable]
@@ -416,7 +415,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 SystemLifetimeServer server = await fixture.StartAsync(pki).ConfigureAwait(false);
                 IServerInternal instance = server.CurrentInstance;
                 var master = (MasterNodeManager)instance.NodeManager;
-                SystemLifetimeCore core = server.Core!;
+                SystemLifetimeServerNodeManager core = server.ServerNodeManager!;
                 SystemLifetimeSessions sessions = server.Sessions!;
                 sessions.ShutdownFailuresRemaining = 1;
                 AggregateException? failure = await Assert.ThrowsAsync<AggregateException>(
@@ -424,7 +423,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(failure!.Flatten().InnerExceptions,
                     Has.Some.TypeOf<IOException>().With.Message.EqualTo("Injected session shutdown failure."));
                 Assert.That(server.CurrentInstance, Is.SameAs(instance));
-                Assert.That(master.CoreNodeManager, Is.SameAs(core));
+                Assert.That(master.ServerNodeManager, Is.SameAs(core));
                 Assert.That(core.DeleteCount, Is.Zero);
                 Assert.That(core.DisposeCount, Is.Zero);
                 Assert.That(sessions.ShutdownCount, Is.EqualTo(1));
@@ -476,7 +475,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var lifecycle = (NodeManagerLifecycle)server.NodeManagerLifecycle;
                 IServerInternal instance = server.CurrentInstance;
                 var master = (MasterNodeManager)instance.NodeManager;
-                SystemLifetimeCore core = server.Core!;
+                SystemLifetimeServerNodeManager core = server.ServerNodeManager!;
                 Assert.That(lifecycle.Registrations.Count, Is.Zero,
                     "Protected roles must not appear as application registrations.");
                 Assert.That(lifecycle.Slots.Count, Is.Zero);
@@ -484,14 +483,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     "An empty application change set must still reconcile protected roles.");
                 Assert.That(core.ReadyWhileRunning, Is.False,
                     "Startup must not advertise Running before system readiness completes.");
-                Assert.That(master.CoreNodeManager, Is.SameAs(core));
+                Assert.That(master.ServerNodeManager, Is.SameAs(core));
                 Assert.That(master.Dispose, Throws.InvalidOperationException.With.Message.Contains("owned"));
                 await Assert.ThatAsync(
                     () => master.DisposeAsync().AsTask(),
                     Throws.InvalidOperationException.With.Message.Contains("owned")).ConfigureAwait(false);
                 Assert.That(core.DisposeCount, Is.Zero);
-                Assert.That(master.CoreNodeManager, Is.SameAs(core));
+                Assert.That(master.ServerNodeManager, Is.SameAs(core));
                 ArrayOf<NodeManagerSlot> systems = ((IDynamicNodeManagerHost)master).SystemSlots;
+                Assert.That(systems.Count, Is.EqualTo(1), "The server node manager is the only system role.");
+                Assert.That(systems[0].Current!.NodeManager, Is.SameAs(core));
                 for (int ii = 0; ii < systems.Count; ii++)
                 {
                     await using ILifecycleWriter writer = await lifecycle.CaptureChanges().BeginAsync()
@@ -513,7 +514,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                         Task drain = lifecycle.CompleteShutdownAsync(instance, retireSystems: true, cancellation.Token)
                             .AsTask();
-                        while (master.CoreNodeManager is not null)
+                        while (master.ServerNodeManager is not null)
                         {
                             await Task.Delay(10, timeout.Token).ConfigureAwait(false);
                         }
@@ -541,9 +542,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             .WaitAsync(TimeSpan.FromSeconds(10)),
                         Throws.TypeOf<AggregateException>()).ConfigureAwait(false);
                     Assert.That(server.CurrentInstance, Is.SameAs(instance));
-                    Assert.That(master.CoreNodeManager, Is.Null,
+                    Assert.That(master.ServerNodeManager, Is.Null,
                         "Failed destruction must not republish a withdrawn system generation.");
-                    Assert.That(master.ConfigurationNodeManager, Is.Null);
                     Assert.That(lifecycle.RetiredNodeManagerCount, Is.EqualTo(1));
                     Assert.That(core.DisposeCount, Is.Zero);
                     Assert.That(master.Dispose, Throws.InvalidOperationException.With.Message.Contains("owned"),
@@ -551,8 +551,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
                 await (disposeServer ? server.DisposeAsync().AsTask() : server.ShutdownInternalsAsync().AsTask())
                     .WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-                Assert.That(master.CoreNodeManager, Is.Null);
-                Assert.That(master.ConfigurationNodeManager, Is.Null);
+                Assert.That(master.ServerNodeManager, Is.Null);
                 Assert.That(master.AsyncNodeManagers, Is.Empty);
                 Assert.That(lifecycle.RetiredNodeManagerCount, Is.Zero);
                 Assert.That(core.DeleteCount, Is.EqualTo(failDelete ? 2 : 1));
@@ -610,7 +609,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(values[0].StatusCode, Is.EqualTo(StatusCodes.Good));
                     var manager = new Mock<IAsyncNodeManager>();
                     manager.Setup(value => value.NamespaceUris).Returns(["urn:Tests:InitialReadiness:Child"]);
-                    manager.Setup(value => value.SyncNodeManager).Returns(new Mock<INodeManager>().Object);
                     var factory = new Mock<IAsyncNodeManagerFactory>();
                     factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
                         It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
@@ -672,40 +670,25 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// System access follows the exact slot's current generation, including withdrawal.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void SystemAccessorsFollowTheirCurrentSlot(bool core)
+        [Test]
+        public void SystemAccessorsFollowTheirCurrentSlot()
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
             using (MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, []))
             {
-                Func<IAsyncNodeManager?> read = core
-                    ? () => master.CoreNodeManager
-                    : () => master.ConfigurationNodeManager;
+                Func<IAsyncNodeManager?> read = () => master.ServerNodeManager;
                 IAsyncNodeManager original = read()!;
                 NodeManagerGeneration generation = master.Generations.GetOrCreate(original);
-                var configuration = new Mock<IConfigurationNodeManager>();
-                configuration.As<IDiagnosticsNodeManager>();
-                IAsyncNodeManager replacement = core
-                    ? new Mock<ICoreNodeManager>().Object
-                    : configuration.Object;
+                IAsyncNodeManager replacement = new Mock<IServerNodeManager>().Object;
                 var next = new NodeManagerGeneration(
                     generation.Slot, generation.Number + 1, replacement, NodeManagerGenerationState.Live);
                 try
                 {
                     generation.Slot.Unpublish(generation);
                     Assert.That(read(), Is.Null);
-                    if (!core)
-                    {
-                        Assert.That(master.DiagnosticsNodeManager, Is.Null);
-                    }
                     generation.Slot.Publish(next);
                     Assert.That(read(), Is.SameAs(replacement));
-                    if (!core)
-                    {
-                        Assert.That(master.DiagnosticsNodeManager, Is.SameAs(replacement));
-                    }
                 }
                 finally
                 {
@@ -729,14 +712,34 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Hosts only the protected roles with an injected core implementation.
+        /// Hosts only the protected roles with an injected server node manager implementation.
         /// </summary>
-        private sealed class SystemLifetimeServer(ITelemetryContext telemetry) : StandardServer(telemetry)
+        private sealed class SystemLifetimeServer : StandardServer
         {
             /// <summary>
-            /// Gets the injected core generation.
+            /// Creates the server with the injected server node manager and session manager.
             /// </summary>
-            internal SystemLifetimeCore? Core { get; private set; }
+            public SystemLifetimeServer(ITelemetryContext telemetry)
+                : base(telemetry)
+            {
+                Services
+                    .AddComponent<IMainNodeManagerFactory>((server, configuration) =>
+                    {
+                        var factory = new Mock<IMainNodeManagerFactory>();
+                        factory.Setup(value => value.CreateServerNodeManager())
+                            .Returns(() => ServerNodeManager = new SystemLifetimeServerNodeManager(server, configuration)
+                            {
+                                ReadinessCallback = ReadinessCallback
+                            });
+                        return factory.Object;
+                    })
+                    .AddComponent<ISessionManager>((server, configuration) =>
+                        Sessions = new SystemLifetimeSessions(server, configuration));
+            }
+            /// <summary>
+            /// Gets the injected server node manager generation.
+            /// </summary>
+            internal SystemLifetimeServerNodeManager? ServerNodeManager { get; private set; }
 
             /// <summary>
             /// Gets the real session manager with shutdown fault injection.
@@ -749,7 +752,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             internal Func<ValueTask>? BeforeStopping { get; set; }
 
             /// <summary>
-            /// Gets or sets the initial core initializer used by startup admission controls.
+            /// Gets or sets the initial server node manager initializer used by startup admission controls.
             /// </summary>
             internal Func<NodeManagerReadinessContext, CancellationToken, ValueTask>? ReadinessCallback { get; set; }
 
@@ -804,30 +807,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await base.OnServerStoppingAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            /// <inheritdoc/>
-            protected override IMainNodeManagerFactory CreateMainNodeManagerFactory(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                var ordinary = new MainNodeManagerFactory(configuration, server);
-                var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(ordinary.CreateConfigurationNodeManager);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns((ushort index) => Core = new SystemLifetimeCore(server, configuration, index)
-                    {
-                        ReadinessCallback = ReadinessCallback
-                    });
-                return factory.Object;
-            }
-
-            /// <inheritdoc/>
-            protected override ISessionManager CreateSessionManager(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                return Sessions = new SystemLifetimeSessions(server, configuration);
-            }
 
             /// <summary>Number of admitted owner shutdown attempts.</summary>
             private int m_stopCount;
@@ -879,12 +858,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Preserves real core behavior while observing readiness and checkpointed cleanup.
+        /// Preserves real server node manager behavior while observing readiness and checkpointed cleanup.
         /// </summary>
-        private sealed class SystemLifetimeCore(
+        private sealed class SystemLifetimeServerNodeManager(
             IServerInternal server,
-            ApplicationConfiguration configuration,
-            ushort namespaceIndex) : CoreNodeManager(server, configuration, namespaceIndex),
+            ApplicationConfiguration configuration) : ServerNodeManager(server, configuration),
             INodeManagerReadinessInitializer
         {
             /// <summary>
@@ -934,7 +912,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 if (DeleteFailuresRemaining > 0)
                 {
                     DeleteFailuresRemaining--;
-                    throw new IOException("Injected core destruction failure.");
+                    throw new IOException("Injected server node manager destruction failure.");
                 }
                 return base.DeleteAddressSpaceAsync(cancellationToken);
             }

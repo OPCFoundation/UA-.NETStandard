@@ -278,31 +278,6 @@ namespace Opc.Ua.Configuration.Tests
         }
 
         [Test]
-        public async Task AddSecurityConfigurationWithSubjectNameSetsDefaultsAsync()
-        {
-            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            var appInstance = new ApplicationInstance(telemetry) { ApplicationName = ApplicationName };
-            await using (appInstance.ConfigureAwait(false))
-            {
-                appInstance.Build(ApplicationUri, ProductUri)
-                    .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot);
-
-                SecurityConfiguration secConfig = appInstance.ApplicationConfiguration!.SecurityConfiguration;
-                Assert.That(secConfig, Is.Not.Null);
-                Assert.That(secConfig.ApplicationCertificate, Is.Not.Null);
-                Assert.That(secConfig.ApplicationCertificate.SubjectName, Is.Not.Null.And.Not.Empty);
-                Assert.That(secConfig.TrustedPeerCertificates, Is.Not.Null);
-                Assert.That(secConfig.TrustedIssuerCertificates, Is.Not.Null);
-                Assert.That(secConfig.TrustedHttpsCertificates, Is.Not.Null);
-                Assert.That(secConfig.HttpsIssuerCertificates, Is.Not.Null);
-                Assert.That(secConfig.TrustedUserCertificates, Is.Not.Null);
-                Assert.That(secConfig.UserIssuerCertificates, Is.Not.Null);
-                Assert.That(secConfig.RejectedCertificateStore, Is.Not.Null);
-            }
-        }
-
-        [Test]
         public async Task AddSecurityConfigurationSetsSecureDefaultsAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
@@ -311,7 +286,7 @@ namespace Opc.Ua.Configuration.Tests
             {
                 appInstance.Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot);
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot);
 
                 SecurityConfiguration secConfig = appInstance.ApplicationConfiguration!.SecurityConfiguration;
                 Assert.That(secConfig.AutoAcceptUntrustedCertificates, Is.False);
@@ -466,7 +441,7 @@ namespace Opc.Ua.Configuration.Tests
             {
                 appInstance.Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .SetHiResClockDisabled(true);
 
                 Assert.That(appInstance.ApplicationConfiguration!.DisableHiResClock, Is.True);
@@ -660,7 +635,7 @@ namespace Opc.Ua.Configuration.Tests
             {
                 appInstance.Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .SetAutoAcceptUntrustedCertificates(true);
 
                 Assert.That(
@@ -678,7 +653,7 @@ namespace Opc.Ua.Configuration.Tests
             {
                 appInstance.Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .SetAddAppCertToTrustedStore(true);
 
                 Assert.That(
@@ -696,7 +671,7 @@ namespace Opc.Ua.Configuration.Tests
             {
                 appInstance.Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .SetRejectSHA1SignedCertificates(false);
 
                 Assert.That(
@@ -714,7 +689,7 @@ namespace Opc.Ua.Configuration.Tests
             {
                 appInstance.Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .SetRejectUnknownRevocationStatus(false);
 
                 Assert.That(
@@ -732,7 +707,7 @@ namespace Opc.Ua.Configuration.Tests
             {
                 appInstance.Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .SetUseValidatedCertificates(true);
 
                 Assert.That(
@@ -750,7 +725,7 @@ namespace Opc.Ua.Configuration.Tests
             {
                 appInstance.Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .SetSuppressNonceValidationErrors(true);
 
                 Assert.That(
@@ -768,7 +743,7 @@ namespace Opc.Ua.Configuration.Tests
             {
                 appInstance.Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .SetAllowUnencryptedUserNameTokens(true);
 
                 Assert.That(
@@ -786,7 +761,7 @@ namespace Opc.Ua.Configuration.Tests
             {
                 appInstance.Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .SetSendCertificateChain(false);
 
                 Assert.That(
@@ -804,7 +779,7 @@ namespace Opc.Ua.Configuration.Tests
             {
                 appInstance.Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .SetMinimumCertificateKeySize(4096);
 
                 Assert.That(
@@ -822,7 +797,7 @@ namespace Opc.Ua.Configuration.Tests
             {
                 appInstance.Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .SetMaxRejectedCertificates(100);
 
                 Assert.That(
@@ -846,7 +821,7 @@ namespace Opc.Ua.Configuration.Tests
 
                 appInstance.Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .SetApplicationCertificates(certs);
 
                 Assert.That(
@@ -2230,24 +2205,6 @@ namespace Opc.Ua.Configuration.Tests
         }
 
         [Test]
-        public async Task AddSecurityConfigurationWithDefaultPkiRootAsync()
-        {
-            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            var appInstance = new ApplicationInstance(telemetry) { ApplicationName = ApplicationName };
-            await using (appInstance.ConfigureAwait(false))
-            {
-                appInstance.Build(ApplicationUri, ProductUri)
-                    .AsClient()
-                    .AddSecurityConfiguration(SubjectName);
-
-                SecurityConfiguration secConfig = appInstance.ApplicationConfiguration!.SecurityConfiguration;
-                Assert.That(secConfig, Is.Not.Null);
-                Assert.That(secConfig.ApplicationCertificate, Is.Not.Null);
-                Assert.That(secConfig.ApplicationCertificate.StorePath, Is.Not.Null.And.Not.Empty);
-            }
-        }
-
-        [Test]
         public async Task AddSecurityConfigurationWithCertIdListAndDefaultPkiRootAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
@@ -2478,44 +2435,6 @@ namespace Opc.Ua.Configuration.Tests
         }
 
         [Test]
-        public async Task AddSecurityConfigurationWithSeparateRejectedRootAsync()
-        {
-            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            var appInstance = new ApplicationInstance(telemetry) { ApplicationName = ApplicationName };
-            await using (appInstance.ConfigureAwait(false))
-            {
-                string rejectedRoot = Path.Combine(m_pkiRoot, "rejected");
-
-                appInstance.Build(ApplicationUri, ProductUri)
-                    .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot, null, rejectedRoot);
-
-                SecurityConfiguration secConfig = appInstance.ApplicationConfiguration!.SecurityConfiguration;
-                Assert.That(secConfig.RejectedCertificateStore, Is.Not.Null);
-                Assert.That(secConfig.RejectedCertificateStore.StorePath, Does.Contain("rejected"));
-            }
-        }
-
-        [Test]
-        public async Task AddSecurityConfigurationWithSeparateAppRootAsync()
-        {
-            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            var appInstance = new ApplicationInstance(telemetry) { ApplicationName = ApplicationName };
-            await using (appInstance.ConfigureAwait(false))
-            {
-                string appRoot = Path.Combine(m_pkiRoot, "app");
-
-                appInstance.Build(ApplicationUri, ProductUri)
-                    .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot, appRoot);
-
-                SecurityConfiguration secConfig = appInstance.ApplicationConfiguration!.SecurityConfiguration;
-                Assert.That(secConfig.ApplicationCertificate, Is.Not.Null);
-                Assert.That(secConfig.ApplicationCertificate.StorePath, Does.Contain("app"));
-            }
-        }
-
-        [Test]
         public async Task AddSecurityConfigurationWithCertIdListAndSeparateRejectedRootAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
@@ -2551,13 +2470,27 @@ namespace Opc.Ua.Configuration.Tests
 
                 appInstance.Build(ApplicationUri, ProductUri)
                     .AsClient()
-                    .AddSecurityConfiguration(SubjectName, m_pkiRoot)
+                    .AddSecurityConfiguration(DefaultApplicationCertificates(), m_pkiRoot)
                     .AddExtension(qualifiedName, limits);
 
                 OperationLimits extension = appInstance.ApplicationConfiguration!.ParseExtension<OperationLimits>(qualifiedName)!;
                 Assert.That(extension, Is.Not.Null);
                 Assert.That(extension.MaxNodesPerRead, Is.EqualTo(42));
             }
+        }
+
+        private ArrayOf<CertificateIdentifier> DefaultApplicationCertificates()
+        {
+            return
+            [
+                new CertificateIdentifier
+                {
+                    StoreType = CertificateStoreType.Directory,
+                    StorePath = Path.Combine(m_pkiRoot, "own"),
+                    SubjectName = SubjectName,
+                    CertificateType = ObjectTypeIds.RsaSha256ApplicationCertificateType
+                }
+            ];
         }
 
         private string m_pkiRoot;

@@ -88,13 +88,11 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
 
             var namespaceTable = new NamespaceTable();
 
-            var mockConfigurationNodeManager = new Mock<IConfigurationNodeManager>();
+            var mockNamespaceMetadata = new Mock<INamespaceMetadataService>();
             var mockMasterNodeManager = new Mock<IMasterNodeManager>();
-            mockMasterNodeManager
-                .SetupGet(m => m.ConfigurationNodeManager)
-                .Returns(mockConfigurationNodeManager.Object);
 
             var mockServer = new Mock<IServerInternal>();
+            mockServer.SetupGet(s => s.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
             mockServer.SetupGet(s => s.Telemetry).Returns(mockTelemetry.Object);
             mockServer.SetupGet(s => s.NamespaceUris).Returns(namespaceTable);
             mockServer.SetupGet(s => s.ServerUris).Returns(new StringTable());

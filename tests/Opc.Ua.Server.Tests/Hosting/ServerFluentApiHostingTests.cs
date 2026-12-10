@@ -153,10 +153,10 @@ namespace Opc.Ua.Server.Tests.Hosting
         }
 
         /// <summary>
-        /// Verifies that default server registration uses a dependency-injection-aware factory.
+        /// Verifies that the default server factory creates a standard server that uses the container.
         /// </summary>
         [Test]
-        public void AddServerUsesDependencyInjectionAwareDefaultFactory()
+        public void AddServerDefaultFactoryCreatesServerThatUsesTheContainer()
         {
             using ServiceProvider sp = CreateServerBuilder().Services.BuildServiceProvider();
 
@@ -165,7 +165,8 @@ namespace Opc.Ua.Server.Tests.Hosting
 
             using (server)
             {
-                Assert.That(server.GetType().Name, Does.Contain("DependencyInjection"));
+                Assert.That(server.GetType(), Is.EqualTo(typeof(StandardServer)));
+                Assert.That(server.Services.Parent, Is.Not.Null);
             }
         }
 
@@ -208,7 +209,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             using StandardServer server = CreateServer(sp);
 
             Assert.That(InvokeProtected(server, "CreateSubscriptionStore"), Is.SameAs(store.Object));
-            Assert.That(InvokeProtected(server, "CreateMonitoredItemQueueFactory"), Is.SameAs(queueFactory.Object));
+            Assert.That(CreateQueueFactory(server), Is.SameAs(queueFactory.Object));
         }
 
         /// <summary>
@@ -364,10 +365,11 @@ namespace Opc.Ua.Server.Tests.Hosting
         }
 
         /// <summary>
-        /// Verifies that incompatible custom server construction hooks produce a clear exception.
+        /// Verifies that a custom server type without a service-provider constructor still
+        /// applies the construction hooks, because every server resolves them through its services.
         /// </summary>
         [Test]
-        public void CustomServerWithConstructorHooksThrowsClearException()
+        public void CustomServerAppliesDurableSubscriptionHooks()
         {
             Mock<ISubscriptionStore> store = new(MockBehavior.Strict);
             Mock<IMonitoredItemQueueFactory> queueFactory = new(MockBehavior.Strict);
@@ -375,10 +377,11 @@ namespace Opc.Ua.Server.Tests.Hosting
                 .AddDurableSubscriptions(store.Object, queueFactory.Object)
                 .Services.BuildServiceProvider();
 
-            InvalidOperationException ex = Assert.Throws<InvalidOperationException>(() => CreateServer(sp))!;
+            using StandardServer server = CreateServer(sp);
 
-            Assert.That(ex.Message, Does.Contain(nameof(DependencyInjectionStandardServer)));
-            Assert.That(ex.Message, Does.Contain(nameof(OpcUaServerBuilderExtensions.AddDurableSubscriptions)));
+            Assert.That(server, Is.InstanceOf<CustomServer>());
+            Assert.That(InvokeProtected(server, "CreateSubscriptionStore"), Is.SameAs(store.Object));
+            Assert.That(CreateQueueFactory(server), Is.SameAs(queueFactory.Object));
         }
 
         /// <summary>
@@ -396,7 +399,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             using StandardServer server = CreateServer(sp);
 
             Assert.That(InvokeProtected(server, "CreateSubscriptionStore"), Is.SameAs(store.Object));
-            Assert.That(InvokeProtected(server, "CreateMonitoredItemQueueFactory"), Is.SameAs(queueFactory.Object));
+            Assert.That(CreateQueueFactory(server), Is.SameAs(queueFactory.Object));
         }
 
         /// <summary>
@@ -609,7 +612,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 id => string.Equals(roleManager.GetRole(id)?.BrowseName, "Maintenance",
                     StringComparison.Ordinal));
 
-            RoleState? roleNode = server.DiagnosticsNodeManager
+            RoleState? roleNode = server.ServerNodeManager
                 .FindPredefinedNode<RoleState>(roleId);
             Assert.That(roleNode, Is.Not.Null,
                 "A role created from ConfigureRoles must have a node under the RoleSet.");
@@ -695,12 +698,19 @@ namespace Opc.Ua.Server.Tests.Hosting
                 Is.True);
 
             Assert.That(StartupHookCaptureServer.StartedServer, Is.Not.Null);
-            Assert.That(StartupHookCaptureServer.StartedServer!.SessionManagerFactory, Is.SameAs(sessionManagerFactory.Object));
+            IServerInternal started = StartupHookCaptureServer.StartedServer!.CurrentInstance;
+            // the server resolves the session manager factory, the subscription store and the queue
+            // factory from its services; the hosted service no longer copies them into properties.
+            sessionManagerFactory.Verify(factory => factory.Create(
+                It.IsAny<IServerInternal>(),
+                It.IsAny<ApplicationConfiguration>(),
+                It.IsAny<TimeProvider>(),
+                It.IsAny<Func<string, Certificate?>>()), Times.Once);
             Assert.That(StartupHookCaptureServer.StartedServer.RedundantServerSetProvider, Is.SameAs(redundantServerSetProvider.Object));
             Assert.That(StartupHookCaptureServer.StartedServer.GetEndpointsDirector, Is.SameAs(getEndpointsDirector.Object));
-            Assert.That(StartupHookCaptureServer.StartedServer.SubscriptionStore, Is.SameAs(subscriptionStore.Object));
-            Assert.That(StartupHookCaptureServer.StartedServer.MonitoredItemQueueFactory, Is.SameAs(monitoredItemQueueFactory.Object));
-            Assert.That(recordingTask.ObservedServer, Is.SameAs(StartupHookCaptureServer.StartedServer.CurrentInstance));
+            Assert.That(started.SubscriptionStore, Is.SameAs(subscriptionStore.Object));
+            Assert.That(started.MonitoredItemQueueFactory, Is.SameAs(monitoredItemQueueFactory.Object));
+            Assert.That(recordingTask.ObservedServer, Is.SameAs(started));
         }
 
         /// <summary>
@@ -1104,20 +1114,33 @@ namespace Opc.Ua.Server.Tests.Hosting
             return false;
         }
 
+        private static IMonitoredItemQueueFactory CreateQueueFactory(StandardServer server)
+        {
+            return server.CreateMonitoredItemQueueFactory(
+                Mock.Of<IServerInternal>(), new ApplicationConfiguration(), out _);
+        }
+
         private static object? InvokeProtected(
             StandardServer server,
             string methodName,
             IServerInternal? serverInternal = null)
         {
-            MethodInfo method = typeof(StandardServer).GetMethod(
-                methodName,
-                BindingFlags.Instance | BindingFlags.NonPublic) ??
+            // the overload with the fewest parameters; a trailing out parameter
+            // (the ownership of the created component) is passed a placeholder.
+            MethodInfo method = typeof(StandardServer)
+                .GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
+                .Where(candidate => candidate.Name == methodName)
+                .OrderBy(candidate => candidate.GetParameters().Length)
+                .FirstOrDefault() ??
                 throw new InvalidOperationException("Protected method not found.");
-            return method.Invoke(
-                server,
-                methodName == "OnNodeManagerStarted"
-                    ? [serverInternal]
-                    : [serverInternal ?? Mock.Of<IServerInternal>(), new ApplicationConfiguration()]);
+            if (methodName == "OnNodeManagerStarted")
+            {
+                return method.Invoke(server, [serverInternal]);
+            }
+            object?[] arguments = method.GetParameters().Length == 3
+                ? [serverInternal ?? Mock.Of<IServerInternal>(), new ApplicationConfiguration(), false]
+                : [serverInternal ?? Mock.Of<IServerInternal>(), new ApplicationConfiguration()];
+            return method.Invoke(server, arguments);
         }
 
         /// <summary>
@@ -1137,7 +1160,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         /// <summary>
         /// Provides a custom dependency-injection server for constructor-hook scenarios.
         /// </summary>
-        public sealed class CustomDependencyInjectionServer : DependencyInjectionStandardServer
+        public sealed class CustomDependencyInjectionServer : StandardServer
         {
             /// <summary>
             /// Creates the custom server with its service provider, telemetry, and time source.
@@ -1146,15 +1169,16 @@ namespace Opc.Ua.Server.Tests.Hosting
                 IServiceProvider services,
                 ITelemetryContext telemetry,
                 TimeProvider timeProvider)
-                : base(services, telemetry, timeProvider)
+                : base(telemetry, timeProvider)
             {
+                UseServices(services);
             }
         }
 
         /// <summary>
         /// Captures the role manager, Observer role, and server bound during node-manager startup.
         /// </summary>
-        public sealed class RoleCaptureServer : DependencyInjectionStandardServer
+        public sealed class RoleCaptureServer : StandardServer
         {
             /// <summary>
             /// Creates the role-capturing server with injected services, telemetry, and time.
@@ -1163,8 +1187,9 @@ namespace Opc.Ua.Server.Tests.Hosting
                 IServiceProvider services,
                 ITelemetryContext telemetry,
                 TimeProvider timeProvider)
-                : base(services, telemetry, timeProvider)
+                : base(telemetry, timeProvider)
             {
+                UseServices(services);
             }
 
             /// <summary>
@@ -1196,7 +1221,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             {
                 BoundServer = server;
                 BoundRoleManager = server.RoleManager;
-                BoundObserverRole = server.DiagnosticsNodeManager.FindPredefinedNode<RoleState>(
+                BoundObserverRole = server.ServerNodeManager.FindPredefinedNode<RoleState>(
                     ObjectIds.WellKnownRole_Observer);
                 base.OnNodeManagerStarted(server);
             }
@@ -1205,7 +1230,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         /// <summary>
         /// Supplies a configurable user-management implementation and captures its binding during startup.
         /// </summary>
-        public sealed class UserManagementCaptureServer : DependencyInjectionStandardServer
+        public sealed class UserManagementCaptureServer : StandardServer
         {
             /// <summary>
             /// Creates the user-management capture server with injected services, telemetry, and time.
@@ -1214,8 +1239,10 @@ namespace Opc.Ua.Server.Tests.Hosting
                 IServiceProvider services,
                 ITelemetryContext telemetry,
                 TimeProvider timeProvider)
-                : base(services, telemetry, timeProvider)
+                : base(telemetry, timeProvider)
             {
+                UseServices(services);
+                Services.AddComponent<UserManagement.IUserManagement>((_, _) => Supplied);
             }
 
             /// <summary>
@@ -1243,12 +1270,6 @@ namespace Opc.Ua.Server.Tests.Hosting
                 NodeManagerStarted = false;
             }
 
-            protected override UserManagement.IUserManagement? CreateUserManagement(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                return Supplied;
-            }
 
             protected override void OnNodeManagerStarted(IServerInternal server)
             {
@@ -1310,7 +1331,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         /// <summary>
         /// Publishes the constructed dependency-injection server so startup-hook scenarios can inspect it.
         /// </summary>
-        public sealed class StartupHookCaptureServer : DependencyInjectionStandardServer
+        public sealed class StartupHookCaptureServer : StandardServer
         {
             /// <summary>
             /// Creates the startup-hook capture server and records its instance.
@@ -1319,8 +1340,9 @@ namespace Opc.Ua.Server.Tests.Hosting
                 IServiceProvider services,
                 ITelemetryContext telemetry,
                 TimeProvider timeProvider)
-                : base(services, telemetry, timeProvider)
+                : base(telemetry, timeProvider)
             {
+                UseServices(services);
                 Volatile.Write(ref s_startedServer, this);
             }
 
@@ -1386,7 +1408,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 ResolvedProvider = ((IHistorianRegistryProvider)server)
                     .HistorianRegistry.Resolve(
                         HistorizedNodeManager.Variable?.NodeId ?? NodeId.Null);
-                HistoryCapabilities = server.DiagnosticsNodeManager
+                HistoryCapabilities = server.ServerNodeManager
                     .FindPredefinedNode<HistoryServerCapabilitiesState>(
                         ObjectIds.HistoryServerCapabilities);
                 NodeManagerStarted = true;
@@ -1478,6 +1500,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 await AddPredefinedNodeAsync(
                     SystemContext,
                     variable,
+                    PredefinedNodeRegistration.TopLevel,
                     cancellationToken).ConfigureAwait(false);
             }
         }

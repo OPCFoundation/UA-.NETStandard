@@ -554,8 +554,10 @@ namespace Opc.Ua.PADIM.Server
             }
             method.Executable = true;
             method.UserExecutable = true;
-            method.OnCallMethod2Async = async (caller, _, _, inputs, _, ct) =>
+            method.OnCall = async (callContext, call) =>
             {
+                ISystemContext caller = callContext.SystemContext;
+                ArrayOf<Variant> inputs = call.InputArguments;
                 StatusCode status = StatusCodes.BadUserAccessDenied;
                 await RunAsync(async token =>
                 {
@@ -563,7 +565,7 @@ namespace Opc.Ua.PADIM.Server
                     {
                         status = await execute(inputs, token).ConfigureAwait(false);
                     }
-                }, ct).ConfigureAwait(false);
+                }, callContext.CancellationToken).ConfigureAwait(false);
                 return new ServiceResult(status);
             };
             return this;

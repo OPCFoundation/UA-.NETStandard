@@ -382,17 +382,17 @@ namespace Quickstarts
                 // below, which disposes all of its subscriptions when it is disposed.
                 // TODO: remove this suppression if CA2000 learns this ownership transfer pattern.
 #pragma warning disable CA2000
-#pragma warning disable CS0618 // TODO: migrate to the managed subscription model
-                var subscription = new Subscription(session.DefaultSubscription)
+                var subscription = new Subscription(session.MessageContext.Telemetry)
                 {
                     DisplayName = "Console ReferenceClient Subscription",
                     PublishingEnabled = true,
                     PublishingInterval = subscriptionPublishingInterval,
                     LifetimeCount = 0,
                     MinLifetimeInterval = lifetime,
-                    KeepAliveCount = 5
+                    KeepAliveCount = 5,
+                    Priority = 255
                 };
-#pragma warning restore CS0618, CA2000
+#pragma warning restore CA2000
 
                 session.AddSubscription(subscription);
 
@@ -1257,12 +1257,6 @@ namespace Quickstarts
                 // Create a subscription for receiving data change notifications
                 ISession session = uaClient.Session;
 
-                // test for deferred ack of sequence numbers
-                // TODO: migrate the sample to an ISubscriptionAcknowledgementProvider.
-#pragma warning disable CS0618 // The sample still demonstrates the obsolete deferral event.
-                session.PublishSequenceNumbersToAcknowledge += DeferSubscriptionAcknowledge;
-#pragma warning restore CS0618
-
                 // set a minimum amount of three publish requests per session
                 session.MinPublishRequestCount = 3;
 
@@ -1271,8 +1265,7 @@ namespace Quickstarts
                 // below, which disposes all of its subscriptions when it is disposed.
                 // TODO: remove this suppression if CA2000 learns this ownership transfer pattern.
 #pragma warning disable CA2000
-#pragma warning disable CS0618 // TODO: migrate to the managed subscription model
-                var subscription = new Subscription(session.DefaultSubscription)
+                var subscription = new Subscription(session.MessageContext.Telemetry)
                 {
                     DisplayName = "Console ReferenceClient Subscription",
                     PublishingEnabled = true,
@@ -1284,10 +1277,11 @@ namespace Quickstarts
                     DisableMonitoredItemCache = true,
                     MaxNotificationsPerPublish = 1000,
                     MinLifetimeInterval = (uint)session.SessionTimeout,
-                    FastDataChangeCallback = FastDataChangeNotification,
-                    FastKeepAliveCallback = FastKeepAliveNotification
+                    Priority = 255
                 };
-#pragma warning restore CS0618, CA2000
+                subscription.NotificationMessageHandler = new DataChangeMessageHandler(this, subscription);
+                subscription.PublishStatusChanged += OnPublishStatusChanged;
+#pragma warning restore CA2000
 
                 session.AddSubscription(subscription);
 
@@ -1359,44 +1353,57 @@ namespace Quickstarts
         }
 
         /// <summary>
-        /// The fast keep alive notification callback.
+        /// The keep alive notification callback.
         /// </summary>
-        private void FastKeepAliveNotification(
+        private void OnPublishStatusChanged(
             Subscription subscription,
-            NotificationData notification)
+            PublishStateChangedEventArgs e)
         {
+            if ((e.Status & PublishStateChangedMask.KeepAlive) == 0)
+            {
+                return;
+            }
             try
             {
                 m_logger.KeepAliveNotification(
                     subscription.Id,
-                    notification.PublishTime,
-                    notification.SequenceNumber);
+                    subscription.PublishTime,
+                    subscription.SequenceNumber);
             }
             catch (Exception ex)
             {
-                m_logger.FastKeepAliveNotificationError(ex);
+                m_logger.KeepAliveNotificationError(ex);
             }
         }
 
         /// <summary>
-        /// The fast data change notification callback.
+        /// Logs the data changes of each complete notification message.
         /// </summary>
-        private void FastDataChangeNotification(
-            Subscription subscription,
-            DataChangeNotification notification,
-            ArrayOf<string> stringTable)
+        private sealed class DataChangeMessageHandler(ClientSamples owner, Subscription subscription)
+            : Opc.Ua.Client.Subscriptions.ISubscriptionNotificationMessageHandler
         {
-            try
+            public ValueTask OnNotificationMessageAsync(
+                Opc.Ua.Client.Subscriptions.SubscriptionNotificationMessage message,
+                CancellationToken ct = default)
             {
-                m_logger.FastDataChangeNotification(
-                    subscription.Id,
-                    notification.PublishTime,
-                    notification.SequenceNumber,
-                    notification.MonitoredItems.Count);
-            }
-            catch (Exception ex)
-            {
-                m_logger.FastDataChangeNotificationError(ex);
+                try
+                {
+                    int count = 0;
+                    foreach (Opc.Ua.Client.Subscriptions.SubscriptionNotificationPayload payload in message.Notifications)
+                    {
+                        count += payload.DataChanges.Count;
+                    }
+                    owner.m_logger.DataChangeNotification(
+                        subscription.Id,
+                        message.PublishTime,
+                        message.Acknowledgement.SequenceNumber,
+                        count);
+                }
+                catch (Exception ex)
+                {
+                    owner.m_logger.DataChangeNotificationError(ex);
+                }
+                return default;
             }
         }
 
@@ -1506,29 +1513,6 @@ namespace Quickstarts
             catch (Exception ex)
             {
                 m_logger.OnMonitoredItemEventNotificationError(ex);
-            }
-        }
-
-        /// <summary>
-        /// Event handler to defer publish response sequence number acknowledge.
-        /// </summary>
-        private static void DeferSubscriptionAcknowledge(
-            ISession session,
-            PublishSequenceNumbersToAcknowledgeEventArgs e)
-        {
-            // for testing keep the latest sequence numbers for a while
-            const int ackDelay = 5;
-            if (e.AcknowledgementsToSend.Count > 0)
-            {
-                // defer latest sequence numbers
-                List<SubscriptionAcknowledgement> deferredItems = [.. e
-                    .AcknowledgementsToSend.OrderByDescending(s => s.SequenceNumber)
-                    .Take(ackDelay)];
-                e.DeferredAcknowledgementsToSend.AddRange(deferredItems);
-                foreach (SubscriptionAcknowledgement deferredItem in deferredItems)
-                {
-                    e.AcknowledgementsToSend.Remove(deferredItem);
-                }
             }
         }
 
@@ -1983,13 +1967,13 @@ namespace Quickstarts
             uint sequenceNumber);
 
         [LoggerMessage(EventId = 9100 + 41, Level = LogLevel.Error,
-            Message = "FastKeepAliveNotification error")]
-        public static partial void FastKeepAliveNotificationError(this ILogger logger, Exception ex);
+            Message = "KeepAliveNotification error")]
+        public static partial void KeepAliveNotificationError(this ILogger logger, Exception ex);
 
         [LoggerMessage(EventId = 9100 + 42, Level = LogLevel.Information,
             Message = "Notification: Id={SubscriptionId} PublishTime={PublishTime} " +
                 "SequenceNumber={SequenceNumber} Items={Count}.")]
-        public static partial void FastDataChangeNotification(
+        public static partial void DataChangeNotification(
             this ILogger logger,
             uint subscriptionId,
             DateTimeUtc publishTime,
@@ -1997,8 +1981,8 @@ namespace Quickstarts
             int count);
 
         [LoggerMessage(EventId = 9100 + 43, Level = LogLevel.Error,
-            Message = "FastDataChangeNotification error")]
-        public static partial void FastDataChangeNotificationError(this ILogger logger, Exception ex);
+            Message = "DataChangeNotification error")]
+        public static partial void DataChangeNotificationError(this ILogger logger, Exception ex);
 
         [LoggerMessage(EventId = 9100 + 44, Level = LogLevel.Warning,
             Message = "Unexpected notification type: {Type}")]

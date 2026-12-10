@@ -178,7 +178,7 @@ namespace Opc.Ua.Server.Fluent
         /// await builder.SealAsync(cancellationToken);
         /// </code>
         /// The root/nodeId/typeId/dataTypeId lookups default to scanning the
-        /// manager's <see cref="CustomNodeManager2.PredefinedNodes"/>
+        /// manager's <see cref="AsyncCustomNodeManager.PredefinedNodes"/>
         /// dictionary, mirroring the resolver wiring that the
         /// source-generated <c>NodeManagerBase.CreateAddressSpaceAsync</c>
         /// emits.
@@ -1493,7 +1493,7 @@ namespace Opc.Ua.Server.Fluent
         protected override async ValueTask OnMonitoredItemAttachedAsync(
             ServerSystemContext context,
             NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
+            IMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
             await base.OnMonitoredItemAttachedAsync(
@@ -1502,12 +1502,12 @@ namespace Opc.Ua.Server.Fluent
                 monitoredItem,
                 cancellationToken).ConfigureAwait(false);
 
-            if (handle?.Node is { } source)
+            if (handle?.Node is { } source && monitoredItem.DataChangeItem is { } dataItem)
             {
                 await MonitoredSources.OnAttachedAsync(
                     context,
                     source,
-                    monitoredItem,
+                    dataItem,
                     cancellationToken).ConfigureAwait(false);
             }
         }
@@ -1516,7 +1516,7 @@ namespace Opc.Ua.Server.Fluent
         protected override async ValueTask OnMonitoredItemDetachedAsync(
             ServerSystemContext context,
             NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
+            IMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
             await base.OnMonitoredItemDetachedAsync(
@@ -1525,12 +1525,12 @@ namespace Opc.Ua.Server.Fluent
                 monitoredItem,
                 cancellationToken).ConfigureAwait(false);
 
-            if (handle?.Node is { } source)
+            if (handle?.Node is { } source && monitoredItem.DataChangeItem is { } dataItem)
             {
                 await MonitoredSources.OnDetachedAsync(
                     context,
                     source,
-                    monitoredItem,
+                    dataItem,
                     cancellationToken).ConfigureAwait(false);
             }
         }
@@ -1548,8 +1548,8 @@ namespace Opc.Ua.Server.Fluent
 
             foreach (IMonitoredItem item in monitoredItems)
             {
-                if (item is ISampledDataChangeMonitoredItem sampled &&
-                    sampled.ManagerHandle is NodeHandle { Node: { } source })
+                if (item.DataChangeItem is { } sampled &&
+                    sampled.ManagerHandle is { Node: { } source })
                 {
                     await MonitoredSources.OnCreatedAsync(
                         context,
@@ -1582,8 +1582,8 @@ namespace Opc.Ua.Server.Fluent
 
             foreach (IMonitoredItem item in monitoredItems)
             {
-                if (item is ISampledDataChangeMonitoredItem sampled &&
-                    sampled.ManagerHandle is NodeHandle { Node: { } source })
+                if (item.DataChangeItem is { } sampled &&
+                    sampled.ManagerHandle is { Node: { } source })
                 {
                     await MonitoredSources.OnDeletedAsync(
                         context,
@@ -1616,8 +1616,8 @@ namespace Opc.Ua.Server.Fluent
 
             foreach (IMonitoredItem item in monitoredItems)
             {
-                if (item is ISampledDataChangeMonitoredItem sampled &&
-                    sampled.ManagerHandle is NodeHandle { Node: { } source })
+                if (item.DataChangeItem is { } sampled &&
+                    sampled.ManagerHandle is { Node: { } source })
                 {
                     await MonitoredSources.OnModifiedAsync(
                         context,
@@ -1640,8 +1640,8 @@ namespace Opc.Ua.Server.Fluent
 
             foreach (IMonitoredItem item in monitoredItems)
             {
-                if (item is ISampledDataChangeMonitoredItem sampled &&
-                    sampled.ManagerHandle is NodeHandle { Node: { } source })
+                if (item.DataChangeItem is { } sampled &&
+                    sampled.ManagerHandle is { Node: { } source })
                 {
                     await MonitoredSources.OnMonitoringModeChangedAsync(
                         context,

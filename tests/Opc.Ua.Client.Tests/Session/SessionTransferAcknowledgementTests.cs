@@ -10,6 +10,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Client.Tests.Stack.Client.Fakes;
+using Opc.Ua.Client.TestFramework;
+using DataValueChange = Opc.Ua.Client.Subscriptions.DataValueChange;
+using SubscriptionNotificationMessage = Opc.Ua.Client.Subscriptions.SubscriptionNotificationMessage;
 
 #pragma warning disable CS0618 // tests exercise the obsolete classic API
 
@@ -66,7 +69,7 @@ namespace Opc.Ua.Client.Tests
                 TaskCreationOptions.RunContinuationsAsynchronously);
             var notificationsReceived = new TaskCompletionSource<bool>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
-            var notifications = new ConcurrentQueue<DataChangeNotification>();
+            var notifications = new ConcurrentQueue<SubscriptionNotificationMessage>();
             int publishCount = 0;
             int republishCount = 0;
             int preferenceChanged = 0;
@@ -178,7 +181,7 @@ namespace Opc.Ua.Client.Tests
                 engineFactory: ClassicSubscriptionEngineFactory.Instance);
             target.MinPublishRequestCount = 1;
             target.MaxPublishRequestCount = 1;
-            using var subscription = new Subscription(origin.DefaultSubscription)
+            using var subscription = new Subscription(origin.MessageContext.Telemetry)
             {
                 PublishingInterval = 1_000,
                 KeepAliveCount = 10,
@@ -187,14 +190,15 @@ namespace Opc.Ua.Client.Tests
                 RepublishAfterTransfer = republishAfterTransfer,
                 SequentialPublishing = sequentialPublishing,
                 DisableMonitoredItemCache = true,
-                FastDataChangeCallback = (_, notification, _) =>
+                NotificationMessageHandler = new NotificationMessageCallback(notification =>
                 {
                     notifications.Enqueue(notification);
                     if (notifications.Count == replayedSequenceNumbers.Count)
                     {
                         notificationsReceived.TrySetResult(true);
                     }
-                }
+                }),
+                Priority = 255
             };
             subscription.StateChanged += (_, args) =>
             {
@@ -231,13 +235,14 @@ namespace Opc.Ua.Client.Tests
                     Assert.That(notifications, Is.Empty);
                     republish.Release();
                     await notificationsReceived.Task.WaitAsync(s_timeout).ConfigureAwait(false);
-                    Assert.That(notifications.Select(notification => notification.SequenceNumber),
+                    Assert.That(notifications.Select(NotificationMessageCallback.SequenceNumber),
                         Is.EquivalentTo(replayedSequenceNumbers.ToArray()!));
-                    foreach (DataChangeNotification notification in notifications)
+                    foreach (SubscriptionNotificationMessage notification in notifications)
                     {
-                        Assert.That(notification.MonitoredItems.Count, Is.EqualTo(1));
-                        Assert.That(notification.MonitoredItems[0].Value.WrappedValue,
-                            Is.EqualTo(new Variant(notification.SequenceNumber)));
+                        List<DataValueChange> changes = NotificationMessageCallback.DataChanges(notification);
+                        Assert.That(changes, Has.Count.EqualTo(1));
+                        Assert.That(changes[0].Value.WrappedValue,
+                            Is.EqualTo(new Variant(notification.Acknowledgement.SequenceNumber)));
                     }
                     Assert.That(republishCount, Is.EqualTo(replayedSequenceNumbers.Count));
                 }
@@ -407,7 +412,8 @@ namespace Opc.Ua.Client.Tests
                 MinPublishRequestCount = 1,
                 MaxPublishRequestCount = 1
             };
-            using var subscription = new Subscription(origin.DefaultSubscription)
+            Subscription? owner = null;
+            using var subscription = new Subscription(origin.MessageContext.Telemetry)
             {
                 PublishingInterval = 1_000,
                 KeepAliveCount = 10,
@@ -415,14 +421,16 @@ namespace Opc.Ua.Client.Tests
                 PublishingEnabled = true,
                 RepublishAfterTransfer = true,
                 DisableMonitoredItemCache = true,
-                FastDataChangeCallback = (owner, notification, _) =>
+                NotificationMessageHandler = new NotificationMessageCallback(notification =>
                 {
-                    if (notification.SequenceNumber == 1 && ReferenceEquals(owner.Session, target))
+                    if (notification.Acknowledgement.SequenceNumber == 1 && ReferenceEquals(owner?.Session, target))
                     {
                         republishedNotification.TrySetResult(true);
                     }
-                }
+                }),
+                Priority = 255
             };
+            owner = subscription;
             try
             {
                 await origin.OpenAsync("origin", new UserIdentity(), CancellationToken.None).ConfigureAwait(false);
@@ -1083,14 +1091,15 @@ namespace Opc.Ua.Client.Tests
 
         private static async Task<Subscription> CreateSubscriptionAsync(Session session)
         {
-            var subscription = new Subscription(session.DefaultSubscription)
+            var subscription = new Subscription(session.MessageContext.Telemetry)
             {
                 PublishingInterval = 1_000,
                 KeepAliveCount = 10,
                 LifetimeCount = 100,
                 PublishingEnabled = false,
                 DisableMonitoredItemCache = true,
-                RepublishAfterTransfer = false
+                RepublishAfterTransfer = false,
+                Priority = 255
             };
             Assert.That(session.AddSubscription(subscription), Is.True);
             await subscription.CreateAsync().ConfigureAwait(false);

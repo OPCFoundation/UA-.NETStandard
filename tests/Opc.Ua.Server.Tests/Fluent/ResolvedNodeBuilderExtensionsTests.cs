@@ -73,9 +73,9 @@ namespace Opc.Ua.Server.Tests.Fluent
             MethodState method = CreateMethod();
 
             b.Node(method).OnCall(
-                (context, m, objectId, inputArguments, outputArguments) => ServiceResult.Good);
+                (context, call) => new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            Assert.That(method.OnCallMethod2, Is.Not.Null);
+            Assert.That(method.OnCall, Is.Not.Null);
         }
 
         [Test]

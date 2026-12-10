@@ -11,6 +11,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Fluent;
 using Opc.Ua.Server.Tests.NodeManager;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.Fluent
 {
@@ -327,9 +328,9 @@ namespace Opc.Ua.Server.Tests.Fluent
                     BrowseName = new QualifiedName("method", id.NamespaceIndex),
                     Executable = true,
                     UserExecutable = true,
-                    OnCallMethod2Async = (_, _, objectId, _, _, _) =>
+                    OnCall = (_, call) =>
                     {
-                        called.Add(objectId);
+                        called.Add(call.ObjectId);
                         return new ValueTask<ServiceResult>(ServiceResult.Good);
                     }
                 });
@@ -360,11 +361,22 @@ namespace Opc.Ua.Server.Tests.Fluent
                 await manager.CallAsync(context, requests, new CallMethodResult[4], errors).ConfigureAwait(false);
             }
 
+            // the object of a call is resolved once, so a resolver that only fails a second
+            // resolution does not fail the call.
+            Assert.That(badResolutions, Is.EqualTo(1));
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
             Assert.That(ServiceResult.IsGood(errors[1]), Is.True);
-            Assert.That(errors[2].StatusCode, Is.EqualTo(StatusCodes.BadCommunicationError));
             Assert.That(ServiceResult.IsGood(errors[3]), Is.True);
-            Assert.That(called, Is.EqualTo([good, good]));
+            if (failSecondResolution)
+            {
+                Assert.That(ServiceResult.IsGood(errors[2]), Is.True);
+                Assert.That(called, Is.EqualTo([good, bad, good]));
+            }
+            else
+            {
+                Assert.That(errors[2].StatusCode, Is.EqualTo(StatusCodes.BadCommunicationError));
+                Assert.That(called, Is.EqualTo([good, good]));
+            }
         }
 
         [TestCase(false)]
@@ -668,15 +680,15 @@ namespace Opc.Ua.Server.Tests.Fluent
                         Fail(token);
                     }
                     return nodes.TryGetValue(id, out BaseObjectState? node)
-                        ? new ValueTask<object?>(node)
+                        ? new ValueTask<NodeHandle?>(new NodeHandle(node.NodeId, node))
                         : throw new AssertionException($"Unexpected external node {id}.");
                 });
             external.Setup(value => value.GetNodeMetadataAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<object>(),
+                    It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(),
                     It.IsAny<BrowseResultMask>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, object handle, BrowseResultMask _, CancellationToken token) =>
+                .Returns((OperationContext _, NodeHandle handle, BrowseResultMask _, CancellationToken token) =>
                 {
-                    var node = (BaseObjectState)handle;
+                    var node = (BaseObjectState)handle.Node;
                     if (node.NodeId == branches[1])
                     {
                         failedBranchMetadataRead = true;
@@ -689,7 +701,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                     {
                         Fail(token);
                     }
-                    return new ValueTask<NodeMetadata?>(new NodeMetadata(node, node.NodeId)
+                    return new ValueTask<NodeMetadata?>(new NodeMetadata(handle, node.NodeId)
                     {
                         NodeClass = NodeClass.Object,
                         BrowseName = node.BrowseName,
@@ -698,12 +710,12 @@ namespace Opc.Ua.Server.Tests.Fluent
                     });
                 });
             external.Setup(value => value.TranslateBrowsePathAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<object>(), It.IsAny<RelativePathElement>(),
+                    It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(), It.IsAny<RelativePathElement>(),
                     It.IsAny<IList<ExpandedNodeId>>(), It.IsAny<IList<NodeId>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, object handle, RelativePathElement element,
+                .Returns((OperationContext _, NodeHandle handle, RelativePathElement element,
                     IList<ExpandedNodeId> targets, IList<NodeId> _, CancellationToken token) =>
                 {
-                    var node = (BaseObjectState)handle;
+                    var node = (BaseObjectState)handle.Node;
                     translated.Add(node.NodeId);
                     Assert.That(element.TargetName, Is.EqualTo(leafName),
                         "The external manager must be reached for the second relative element.");
@@ -1048,18 +1060,18 @@ namespace Opc.Ua.Server.Tests.Fluent
                 id => id == methodId,
                 (_, id, _) => new ValueTask<NodeState?>(
                     new MethodState(null) { NodeId = id, BrowseName = new QualifiedName("Run") }));
-            IVirtualNodeBuilder configured = family.OnCallWithResult((_, method, owner, inputs, _) =>
+            IVirtualNodeBuilder configured = family.OnCall((_, call) =>
             {
                 calls++;
-                Assert.That(method.NodeId, Is.EqualTo(methodId));
-                Assert.That(owner, Is.EqualTo(receiver));
-                Assert.That(inputs.IsEmpty, Is.True);
-                return new ValueTask<MethodInvocationResult>(new MethodInvocationResult(expected));
+                Assert.That(call.Method.NodeId, Is.EqualTo(methodId));
+                Assert.That(call.ObjectId, Is.EqualTo(receiver));
+                Assert.That(call.InputArguments.IsEmpty, Is.True);
+                return new ValueTask<ServiceResult>(call.Complete(new MethodInvocationResult(expected)));
             });
             await manager.Builder.SealAsync().ConfigureAwait(false);
             Assert.That(configured, Is.SameAs(family));
             ServiceResultException? error = Assert.Throws<ServiceResultException>(
-                () => family.OnCallWithResult(s_completeMethodHandler));
+                () => family.OnCall(s_methodHandler));
             Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
 
             for (int i = 0; i < 2; i++)
@@ -1081,80 +1093,42 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         /// <summary>
-        /// Verifies that a virtual family rejects complete and ordinary handlers in either order.
+        /// Verifies that a virtual family has one call binding: a second <c>OnCall</c> is rejected.
         /// </summary>
-        /// <param name="asynchronous">Whether the ordinary handler is asynchronous.</param>
-        /// <param name="richFirst">Whether the complete-result handler is registered first.</param>
-        [TestCase(false, false)]
-        [TestCase(false, true)]
-        [TestCase(true, false)]
-        [TestCase(true, true)]
-        public void VirtualCompleteHandlerRejectsBothRegistrationOrders(bool asynchronous, bool richFirst)
+        [Test]
+        public void VirtualFamilyRejectsASecondOnCall()
         {
             using var manager = new TestVirtualManager();
             IVirtualNodeBuilder family = manager.Builder.ResolveNodes(
                 _ => true, (_, _, _) => new ValueTask<NodeState?>(new MethodState(null)));
-            MethodCalledWithResultEventHandlerAsync rich = s_completeMethodHandler;
 
-            void RegisterOrdinary()
-            {
-                if (asynchronous)
-                {
-                    family.OnCall((_, _, _, _, _, _) => new ValueTask<ServiceResult>(ServiceResult.Good));
-                }
-                else
-                {
-                    family.OnCall((_, _, _, _, _) => ServiceResult.Good);
-                }
-            }
+            family.OnCall(s_methodHandler);
+            ServiceResultException? error = Assert.Throws<ServiceResultException>(
+                () => family.OnCall(s_otherMethodHandler));
 
-            ServiceResultException? error;
-            if (richFirst)
-            {
-                family.OnCallWithResult(rich);
-                error = Assert.Throws<ServiceResultException>(RegisterOrdinary);
-            }
-            else
-            {
-                RegisterOrdinary();
-                error = Assert.Throws<ServiceResultException>(() => family.OnCallWithResult(rich));
-            }
             Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
         }
 
         /// <summary>
         /// Verifies that applying a virtual family does not overwrite a materialized method's handler.
         /// </summary>
-        /// <param name="richFamily">Whether the family supplies the complete-result handler.</param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task VirtualCompleteHandlerNeverOverwritesAMaterializedHandlerAsync(bool richFamily)
+        [Test]
+        public async Task VirtualOnCallNeverOverwritesAMaterializedHandlerAsync()
         {
             using var manager = new TestVirtualManager();
             NodeId id = manager.VirtualId("Configured");
             var method = new MethodState(null) { NodeId = id, BrowseName = new QualifiedName("Configured") };
-            MethodCalledWithResultEventHandlerAsync rich = s_completeMethodHandler;
-            GenericMethodCalledEventHandler2Async ordinary = s_ordinaryMethodHandler;
             IVirtualNodeBuilder family = manager.Builder.ResolveNodes(
                 nodeId => nodeId == id, (_, _, _) => new ValueTask<NodeState?>(method));
-            if (richFamily)
-            {
-                method.OnCallMethod2Async = ordinary;
-                family.OnCallWithResult(rich);
-            }
-            else
-            {
-                method.OnCallMethodWithResultAsync = rich;
-                family.OnCall(ordinary);
-            }
+            method.OnCall = s_otherMethodHandler;
+            family.OnCall(s_methodHandler);
             await manager.Builder.SealAsync().ConfigureAwait(false);
 
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await manager.ResolveAsync(id, new Dictionary<NodeId, NodeState>()).ConfigureAwait(false));
 
             Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
-            Assert.That(method.OnCallMethodWithResultAsync, Is.SameAs(richFamily ? null : rich));
-            Assert.That(method.OnCallMethod2Async, Is.SameAs(richFamily ? ordinary : null));
+            Assert.That(method.OnCall, Is.SameAs(s_otherMethodHandler));
         }
 
         [Test]
@@ -1330,7 +1304,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                     new ValueTask<NodeState?>((NodeState?)null));
             await manager.Builder.SealAsync().ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(requestedId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(requestedId).ConfigureAwait(false))!;
             Assert.That(handle, Is.Null);
         }
 
@@ -1733,7 +1707,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             bool browse,
             CancellationToken cancellationToken)
         {
-            object handle = (await manager.GetManagerHandleAsync(sourceId, cancellationToken).ConfigureAwait(false)
+            NodeHandle handle = (await manager.GetManagerHandleAsync(sourceId, cancellationToken).ConfigureAwait(false)
                 ?? throw new AssertionException("The registered virtual source must have a manager handle."))!;
             if (browse)
             {
@@ -1804,13 +1778,11 @@ namespace Opc.Ua.Server.Tests.Fluent
             IAsyncNodeManager? externalManager = null)
         {
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateConfigurationNodeManager())
-                .Returns(new Mock<IConfigurationNodeManager>().Object);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(new Mock<ICoreNodeManager>().Object);
+            factory.Setup(value => value.CreateServerNodeManager())
+                .Returns(new Mock<IServerNodeManager>().Object);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             var master = new MasterNodeManager(server.Object,
-                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() }, null,
+                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                 externalManager == null ? [manager] : [manager, externalManager]);
             server.SetupGet(value => value.NodeManager).Returns(master);
             return master;
@@ -1826,7 +1798,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             item.SetupGet(value => value.MonitoringMode)
                 .Returns(MonitoringMode.Reporting);
             item.SetupGet(value => value.SamplingInterval).Returns(100);
-            return item;
+            return item.WithDataChangeFacet();
         }
 
         private sealed class TestVirtualManager : FluentNodeManagerBase
@@ -1935,13 +1907,13 @@ namespace Opc.Ua.Server.Tests.Fluent
             }
         }
 
-        /// <summary>The complete-result handler used to check exclusive registration.</summary>
-        private static readonly MethodCalledWithResultEventHandlerAsync s_completeMethodHandler =
-            static (_, _, _, _, _) =>
-                new ValueTask<MethodInvocationResult>(new MethodInvocationResult(ServiceResult.Good));
+        /// <summary>The method handler used to check exclusive registration.</summary>
+        private static readonly MethodCallHandler s_methodHandler =
+            static (_, call) => new ValueTask<ServiceResult>(
+                call.Complete(new MethodInvocationResult(ServiceResult.Good)));
 
-        /// <summary>The ordinary handler used to check occupied materialized slots.</summary>
-        private static readonly GenericMethodCalledEventHandler2Async s_ordinaryMethodHandler =
-            static (_, _, _, _, _, _) => new ValueTask<ServiceResult>(ServiceResult.Good);
+        /// <summary>The handler used to check occupied materialized slots.</summary>
+        private static readonly MethodCallHandler s_otherMethodHandler =
+            static (_, _) => new ValueTask<ServiceResult>(ServiceResult.Good);
     }
 }

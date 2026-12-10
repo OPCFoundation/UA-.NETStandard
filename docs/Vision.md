@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Machine Vision (OPC 40100-1 and OPC 40100-2)
 
 The Vision package family provides Machine Vision control and management (Part 1),

@@ -120,7 +120,7 @@ namespace Opc.Ua.PlasticsRubber.Server
             }
             if (node.SetWatchDogTime != null)
             {
-                node.SetWatchDogTime.OnCallAsync = async (call, method, target, seconds, ct) =>
+                node.SetWatchDogTime.OnCall = async (call, method, target, seconds) =>
                     new SetWatchDogTimeMethodStateResult
                     {
                         ServiceResult = await m_binding.ExecuteAsync(
@@ -135,7 +135,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                                 await provider.EnsureMesControlAsync(request, token).ConfigureAwait(false);
                                 await provider.SetWatchdogTimeAsync(request, seconds, token).ConfigureAwait(false);
                             },
-                            ct).ConfigureAwait(false)
+                            call.CancellationToken).ConfigureAwait(false)
                     };
                 m_binding.Track(node.SetWatchDogTime);
             }

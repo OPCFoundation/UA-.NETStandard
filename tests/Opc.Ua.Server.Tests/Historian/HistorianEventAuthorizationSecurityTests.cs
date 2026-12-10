@@ -199,18 +199,18 @@ namespace Opc.Ua.Server.Tests.Historian
                 Master
                     .Setup(m => m.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                     .Returns((NodeId nodeId, CancellationToken _) =>
-                        new ValueTask<(object?, IAsyncNodeManager?)>(
+                        new ValueTask<(NodeHandle?, IAsyncNodeManager?)>(
                             nodeId == s_unknown
-                                ? ((object?)null, (IAsyncNodeManager?)null)
-                                : ((object?)nodeId, (IAsyncNodeManager?)Manager.Object)));
+                                ? ((NodeHandle?)null, (IAsyncNodeManager?)null)
+                                : (new NodeHandle { NodeId = nodeId }, (IAsyncNodeManager?)Manager.Object)));
                 Manager
                     .Setup(m => m.GetNodeMetadataAsync(
                         It.IsAny<OperationContext>(),
-                        It.IsAny<object>(),
+                        It.IsAny<NodeHandle>(),
                         It.IsAny<BrowseResultMask>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext _, object handle, BrowseResultMask _, CancellationToken _) =>
-                        CreateMetadata((NodeId)handle));
+                    .Returns((OperationContext _, NodeHandle handle, BrowseResultMask _, CancellationToken _) =>
+                        CreateMetadata(handle.NodeId));
             }
 
             public Mock<IServerInternal> Server { get; } = new();
@@ -241,7 +241,7 @@ namespace Opc.Ua.Server.Tests.Historian
                 bool denied = nodeId == s_deniedSource || nodeId == s_deniedType;
                 PermissionType permissions = PermissionType.Browse |
                     (denied ? PermissionType.None : PermissionType.ReceiveEvents);
-                var metadata = new NodeMetadata(nodeId, nodeId)
+                var metadata = new NodeMetadata(new NodeHandle { NodeId = nodeId }, nodeId)
                 {
                     NodeClass = NodeClass.Object,
                     RolePermissions =

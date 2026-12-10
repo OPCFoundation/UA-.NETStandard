@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -344,13 +345,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 nodeManager.Setup(m => m.ReadAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<double>(),
-                        It.IsAny<ArrayOf<ReadValueId>>(),
-                        It.IsAny<IList<DataValue>>(),
-                        It.IsAny<IList<ServiceResult>>(),
+                        It.IsAny<ReadOnlyMemory<ReadOperation>>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, IList<DataValue>,
-                        IList<ServiceResult>, CancellationToken>(
-                        (_, _, nodesToRead, values, _, _) => new ValueTask(ReadAsync(nodesToRead, values)));
+                    .Returns((OperationContext _, double _, ReadOnlyMemory<ReadOperation> operations, CancellationToken _) =>
+                        new ValueTask(ReadAsync(operations)));
                 nodeManager.Setup(m => m.ValidateRolePermissionsAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<NodeId>(),
@@ -377,7 +375,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     item.SetupGet(m => m.MonitoringMode).Returns(MonitoringMode.Reporting);
                     item.SetupGet(m => m.SamplingInterval).Returns(interval);
                     item.SetupGet(m => m.Session).Returns(session.Object);
-                    item.SetupGet(m => m.ManagerHandle).Returns(new ItemHandle(index));
+                    item.SetupGet(m => m.ManagerHandle).Returns(new NodeHandle { NodeId = new NodeId((uint)index, 1), Index = index });
                     item.Setup(m => m.GetReadValueId()).Returns(() => new ReadValueId
                     {
                         NodeId = new NodeId((uint)index, 1),
@@ -457,24 +455,20 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_queueFactory.Dispose();
             }
 
-            private async Task ReadAsync(ArrayOf<ReadValueId> nodesToRead, IList<DataValue> values)
+            private async Task ReadAsync(ReadOnlyMemory<ReadOperation> operations)
             {
                 lock (m_readSizesLock)
                 {
-                    m_readSizes.Add(nodesToRead.Count);
+                    m_readSizes.Add(operations.Length);
                 }
 
-                await m_onRead(nodesToRead.Count).ConfigureAwait(false);
+                await m_onRead(operations.Length).ConfigureAwait(false);
 
-                for (int ii = 0; ii < nodesToRead.Count; ii++)
+                for (int ii = 0; ii < operations.Length; ii++)
                 {
-                    if (nodesToRead[ii].Processed)
-                    {
-                        continue;
-                    }
-                    nodesToRead[ii].Processed = true;
-                    int index = ((ItemHandle)nodesToRead[ii].Handle!).Index;
-                    values[ii] = new DataValue(new Variant(Interlocked.Increment(ref m_readCounters[index])));
+                    ReadOperation operation = operations.Span[ii];
+                    int index = operation.Handle!.Index;
+                    operation.SetResult(new DataValue(new Variant(Interlocked.Increment(ref m_readCounters[index]))));
                 }
             }
 
@@ -492,10 +486,5 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private readonly Lock m_readSizesLock = new();
             private readonly Lock m_queuedLock = new();
         }
-
-        /// <summary>
-        /// The manager handle of a test item, which the sampling loop passes to the Read.
-        /// </summary>
-        private sealed record ItemHandle(int Index);
     }
 }

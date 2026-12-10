@@ -138,26 +138,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 m_subscriptionWorker = subscriptionWorker;
                 m_workerDecorator = workerDecorator;
-            }
 
-            /// <inheritdoc/>
-            protected override ISessionManager CreateSessionManager(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                return m_subscriptionWorker
-                    ? base.CreateSessionManager(server, configuration)
-                    : new SessionManager(server, configuration, TimeProvider, m_workerDecorator);
-            }
-
-            /// <inheritdoc/>
-            protected override ISubscriptionManager CreateSubscriptionManager(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                return m_subscriptionWorker
-                    ? new SubscriptionManager(server, configuration, TimeProvider, m_workerDecorator)
-                    : base.CreateSubscriptionManager(server, configuration);
+                // a factory that returns null keeps the server's default component.
+                Services
+                    .AddComponent<ISessionManager>((server, configuration) => m_subscriptionWorker
+                        ? null
+                        : new SessionManager(server, configuration, TimeProvider, m_workerDecorator))
+                    .AddComponent<ISubscriptionManager>((server, configuration) => m_subscriptionWorker
+                        ? new SubscriptionManager(server, configuration, TimeProvider, m_workerDecorator)
+                        : null);
             }
 
             /// <summary>Whether to decorate the subscription-publish worker.</summary>

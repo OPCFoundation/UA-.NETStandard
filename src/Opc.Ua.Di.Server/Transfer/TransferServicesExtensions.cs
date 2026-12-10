@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 
 namespace Opc.Ua.Di.Server.Transfer
 {
@@ -12,7 +13,7 @@ namespace Opc.Ua.Di.Server.Transfer
     /// of a <c>TransferServicesType</c> instance —
     /// <c>TransferToDevice</c>, <c>TransferFromDevice</c>, and
     /// <c>FetchTransferResultData</c>. Uses the stack-level
-    /// <see cref="MethodState.OnCallMethod2"/> handler so it works
+    /// <see cref="MethodState.OnCall"/> handler so it works
     /// with any concrete state derived from <see cref="BaseObjectState"/>
     /// that carries the three named method children.
     /// </summary>
@@ -79,21 +80,21 @@ namespace Opc.Ua.Di.Server.Transfer
             NodeId capturedElementId = elementId;
             ITransferService capturedService = service;
 
-            transferTo.OnCallMethod2 = (ctx, m, objectId, inputs, outputs) =>
-                HandleTransferTo(ctx, capturedElementId, capturedService, outputs);
+            transferTo.OnCall = (ctx, call) =>
+                HandleTransferToAsync(ctx, capturedElementId, capturedService, call.OutputArguments);
 
-            transferFrom.OnCallMethod2 = (ctx, m, objectId, inputs, outputs) =>
-                HandleTransferFrom(ctx, capturedElementId, capturedService, outputs);
+            transferFrom.OnCall = (ctx, call) =>
+                HandleTransferFromAsync(ctx, capturedElementId, capturedService, call.OutputArguments);
 
-            fetchResult.OnCallMethod2 = (ctx, m, objectId, inputs, outputs) =>
-                HandleFetch(ctx, capturedService, inputs, outputs);
+            fetchResult.OnCall = (ctx, call) =>
+                HandleFetchAsync(ctx, capturedService, call.InputArguments, call.OutputArguments);
         }
 
-        private static ServiceResult HandleTransferTo(
-            ISystemContext context,
+        private static async ValueTask<ServiceResult> HandleTransferToAsync(
+            NodeCallbackContext context,
             NodeId elementId,
             ITransferService service,
-            List<Variant> outputs)
+            Variant[] outputs)
         {
             // The OPC UA TransferToDevice spec carries the parameter
             // payload via address-space side channels (the device's
@@ -103,33 +104,33 @@ namespace Opc.Ua.Di.Server.Transfer
             // callback on the service (see
             // DefaultTransferService.RegisterImporter).
             var emptySet = new ParameterSet(elementId);
-            int transferId = service.TransferToDeviceAsync(
-                context, elementId, emptySet)
-                .AsTask().GetAwaiter().GetResult();
-            outputs.Add(new Variant(transferId));
-            outputs.Add(new Variant((int)(uint)StatusCodes.Good));
+            int transferId = await service.TransferToDeviceAsync(
+                context.SystemContext, elementId, emptySet, context.CancellationToken)
+                .ConfigureAwait(false);
+            outputs[0] = new Variant(transferId);
+            outputs[1] = new Variant((int)(uint)StatusCodes.Good);
             return ServiceResult.Good;
         }
 
-        private static ServiceResult HandleTransferFrom(
-            ISystemContext context,
+        private static async ValueTask<ServiceResult> HandleTransferFromAsync(
+            NodeCallbackContext context,
             NodeId elementId,
             ITransferService service,
-            List<Variant> outputs)
+            Variant[] outputs)
         {
-            int transferId = service.TransferFromDeviceAsync(
-                context, elementId)
-                .AsTask().GetAwaiter().GetResult();
-            outputs.Add(new Variant(transferId));
-            outputs.Add(new Variant((int)(uint)StatusCodes.Good));
+            int transferId = await service.TransferFromDeviceAsync(
+                context.SystemContext, elementId, context.CancellationToken)
+                .ConfigureAwait(false);
+            outputs[0] = new Variant(transferId);
+            outputs[1] = new Variant((int)(uint)StatusCodes.Good);
             return ServiceResult.Good;
         }
 
-        private static ServiceResult HandleFetch(
-            ISystemContext context,
+        private static async ValueTask<ServiceResult> HandleFetchAsync(
+            NodeCallbackContext context,
             ITransferService service,
             ArrayOf<Variant> inputs,
-            List<Variant> outputs)
+            Variant[] outputs)
         {
             if (inputs.Count < 4)
             {
@@ -144,9 +145,9 @@ namespace Opc.Ua.Di.Server.Transfer
             bool omitGoodResults = Convert.ToBoolean(
                 inputs[3].AsBoxedObject(), System.Globalization.CultureInfo.InvariantCulture);
 
-            FetchResult result = service.FetchAsync(
-                context, transferId, sequenceNumber,
-                maxResults, omitGoodResults).AsTask().GetAwaiter().GetResult();
+            FetchResult result = await service.FetchAsync(
+                context.SystemContext, transferId, sequenceNumber,
+                maxResults, omitGoodResults, context.CancellationToken).ConfigureAwait(false);
 
             // The spec output type is FetchResultDataType (an abstract
             // structure). We surface the concrete subtype via a
@@ -155,7 +156,7 @@ namespace Opc.Ua.Di.Server.Transfer
             // simple consumers, the Variant is left null and clients
             // read the per-entry status from the result via the
             // server-side service directly (programmatic binding).
-            outputs.Add(Variant.Null);
+            outputs[0] = Variant.Null;
             return result.TransferError == StatusCodes.Good
                 ? ServiceResult.Good
                 : new ServiceResult(result.TransferError);

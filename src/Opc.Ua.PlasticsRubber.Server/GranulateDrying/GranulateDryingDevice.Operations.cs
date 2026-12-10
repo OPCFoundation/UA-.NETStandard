@@ -13,7 +13,7 @@ namespace Opc.Ua.GranulateDrying.Server
     public sealed partial class GranulateDryingDevice
     {
         /// <summary>
-        /// Binds the exact generated GDD methods; typed argument methods use generated OnCallAsync handlers.
+        /// Binds the exact generated GDD methods; typed argument methods use generated typed OnCall handlers.
         /// </summary>
         private void BindOperations()
         {
@@ -25,12 +25,12 @@ namespace Opc.Ua.GranulateDrying.Server
             if (operation.ResetErrorById != null)
             {
                 m_boundMethods.Add(operation.ResetErrorById);
-                operation.ResetErrorById.OnCallAsync = async (context, _, target, id, ct) =>
+                operation.ResetErrorById.OnCall = async (context, _, target, id) =>
                     new ResetErrorByIdMethodStateResult
                     {
                         ServiceResult = target == operation.NodeId
-                            ? await ExecuteAsync(context, new GranulateDryingCommand(
-                                GranulateDryingOperation.ResetErrorById, device) { ErrorId = id }, ct)
+                            ? await ExecuteAsync(context.SystemContext, new GranulateDryingCommand(
+                                GranulateDryingOperation.ResetErrorById, device) { ErrorId = id }, context.CancellationToken)
                                 .ConfigureAwait(false)
                             : StatusCodes.BadNodeIdInvalid
                     };
@@ -38,12 +38,12 @@ namespace Opc.Ua.GranulateDrying.Server
             if (State.UserLogin is { } login)
             {
                 m_boundMethods.Add(login.LoginMachineUser!);
-                login.LoginMachineUser!.OnCallAsync =
-                    async (context, _, target, id, name, cardUid, level, role, language, ct) =>
+                login.LoginMachineUser!.OnCall =
+                    async (context, _, target, id, name, cardUid, level, role, language) =>
                         new LoginMachineUserMethodStateResult
                         {
                             ServiceResult = target == login.NodeId
-                                ? await ExecuteAsync(context, new GranulateDryingCommand(
+                                ? await ExecuteAsync(context.SystemContext, new GranulateDryingCommand(
                                     GranulateDryingOperation.LoginMachineUser, device)
                                 {
                                     User = new GranulateDryingUser
@@ -56,7 +56,7 @@ namespace Opc.Ua.GranulateDrying.Server
                                         UserRole = role,
                                         Language = language
                                     }
-                                }, ct).ConfigureAwait(false)
+                                }, context.CancellationToken).ConfigureAwait(false)
                                 : StatusCodes.BadNodeIdInvalid
                         };
                 Bind(login.LogoutMachineUser, device, GranulateDryingOperation.LogoutMachineUser);
@@ -97,17 +97,17 @@ namespace Opc.Ua.GranulateDrying.Server
                 GDDMaintenanceState maintenance = Maintenance(ii);
                 GranulateDryingTarget target = GranulateDryingTarget.Maintenance(ii);
                 m_boundMethods.Add(maintenance.GDDMaintenanceReset!);
-                maintenance.GDDMaintenanceReset!.OnCallAsync =
-                    async (context, _, targetId, operatorName, manufacturer, serialNumber, ct) =>
+                maintenance.GDDMaintenanceReset!.OnCall =
+                    async (context, _, targetId, operatorName, manufacturer, serialNumber) =>
                         new GDDMaintenanceResetMethodStateResult
                         {
                             ServiceResult = targetId == maintenance.NodeId
-                                ? await ExecuteAsync(context, new GranulateDryingCommand(
+                                ? await ExecuteAsync(context.SystemContext, new GranulateDryingCommand(
                                     GranulateDryingOperation.GDDMaintenanceReset, target)
                                 {
                                     Maintenance = new GranulateDryingMaintenanceReset(
                                         operatorName, manufacturer, serialNumber)
-                                }, ct).ConfigureAwait(false)
+                                }, context.CancellationToken).ConfigureAwait(false)
                                 : StatusCodes.BadNodeIdInvalid
                         };
             }
@@ -123,17 +123,18 @@ namespace Opc.Ua.GranulateDrying.Server
                 return;
             }
             m_boundMethods.Add(method);
-            method.OnCallMethod2Async = (context, _, targetId, input, _, ct) =>
+            method.OnCall = (context, call) =>
             {
-                if (method.Parent?.NodeId != targetId)
+                if (method.Parent?.NodeId != call.ObjectId)
                 {
                     return new ValueTask<ServiceResult>(StatusCodes.BadNodeIdInvalid);
                 }
-                if (!input.IsEmpty)
+                if (!call.InputArguments.IsEmpty)
                 {
                     return new ValueTask<ServiceResult>(StatusCodes.BadTooManyArguments);
                 }
-                return ExecuteAsync(context, new GranulateDryingCommand(operation, target), ct);
+                return ExecuteAsync(
+                    context.SystemContext, new GranulateDryingCommand(operation, target), context.CancellationToken);
             };
         }
 

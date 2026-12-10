@@ -15,7 +15,7 @@ namespace Opc.Ua.Server.Tests.Configuration
     /// contexts (monitored items, subscribers) and by service requests.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("NamespaceMetadataService")]
     [SetCulture("en-us")]
     [SetUICulture("en-us")]
     [NonParallelizable]
@@ -27,7 +27,8 @@ namespace Opc.Ua.Server.Tests.Configuration
             m_fixture = new ServerFixture<StandardServer>(t => new ReferenceServer(t));
             StandardServer server = await m_fixture.StartAsync().ConfigureAwait(false);
             m_server = server.CurrentInstance;
-            m_configuration = (ConfigurationNodeManager)m_server.ConfigurationNodeManager!;
+            m_serverNodeManager = (ServerNodeManager)m_server.ServerNodeManager;
+            m_configuration = m_serverNodeManager.NamespaceMetadata;
         }
 
         [OneTimeTearDown]
@@ -104,11 +105,11 @@ namespace Opc.Ua.Server.Tests.Configuration
                 "http://test.org/UA/DefaultsCache/Callback").ConfigureAwait(false);
             SetRoles(metadata, PermissionType.Browse, report: true);
             int calls = 0;
-            metadata.DefaultRolePermissions!.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant _) =>
+            metadata.DefaultRolePermissions!.ValueSource = VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
             {
                 Interlocked.Increment(ref calls);
                 return ServiceResult.Good;
-            };
+            });
             try
             {
                 ServerSystemContext itemContext = CreateMonitoredItemContext();
@@ -120,7 +121,7 @@ namespace Opc.Ua.Server.Tests.Configuration
             }
             finally
             {
-                metadata.DefaultRolePermissions!.OnSimpleReadValue = null;
+                metadata.DefaultRolePermissions!.ValueSource = VariableValueSource.Stored;
             }
         }
 
@@ -138,11 +139,11 @@ namespace Opc.Ua.Server.Tests.Configuration
             NamespaceDefaultPermissionReader.Read(m_server!, itemContext, namespaceIndex);
             Assert.That(Cache.TryGet(namespaceIndex, out _), Is.True);
 
-            metadata.DefaultRolePermissions!.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant value) =>
+            metadata.DefaultRolePermissions!.ValueSource = VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
             {
                 value = Variant.FromStructure(Roles(PermissionType.Call));
                 return ServiceResult.Good;
-            };
+            });
             try
             {
                 NamespaceDefaultPermissions read = NamespaceDefaultPermissionReader.Read(
@@ -151,7 +152,7 @@ namespace Opc.Ua.Server.Tests.Configuration
             }
             finally
             {
-                metadata.DefaultRolePermissions!.OnSimpleReadValue = null;
+                metadata.DefaultRolePermissions!.ValueSource = VariableValueSource.Stored;
             }
         }
 
@@ -166,12 +167,12 @@ namespace Opc.Ua.Server.Tests.Configuration
                 "http://test.org/UA/DefaultsCache/SelfRemoving").ConfigureAwait(false);
             SetRoles(metadata, PermissionType.Browse, report: true);
             PropertyState<ArrayOf<RolePermissionType>> property = metadata.DefaultRolePermissions!;
-            property.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant value) =>
+            property.ValueSource = VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
             {
-                property.OnSimpleReadValue = null;
+                property.ValueSource = VariableValueSource.Stored;
                 value = Variant.FromStructure(Roles(PermissionType.Call));
                 return ServiceResult.Good;
-            };
+            });
 
             ServerSystemContext itemContext = CreateMonitoredItemContext();
             NamespaceDefaultPermissions first = NamespaceDefaultPermissionReader.Read(
@@ -366,27 +367,19 @@ namespace Opc.Ua.Server.Tests.Configuration
         }
 
         /// <summary>
-        /// A property type from outside the stack can override the read and return a
-        /// caller-specific value without a callback; its defaults are never cached server-wide.
+        /// Node middleware can change the read and return a caller-specific value without a
+        /// value source callback; such defaults are never cached server-wide.
         /// </summary>
         [Test]
-        public async Task OverriddenReadIsNotCachedAsync()
+        public async Task ReadMiddlewareIsNotCachedAsync()
         {
             (ushort namespaceIndex, NamespaceMetadataState metadata) = await CreateNamespaceAsync(
                 "http://test.org/UA/DefaultsCache/OverriddenRead").ConfigureAwait(false);
-            PropertyState<ArrayOf<RolePermissionType>> original = metadata.DefaultRolePermissions!;
-            var custom = new OverriddenReadProperty(metadata)
-            {
-                NodeId = original.NodeId,
-                BrowseName = original.BrowseName,
-                AccessLevel = original.AccessLevel,
-                UserAccessLevel = original.UserAccessLevel,
-                Value = Roles(PermissionType.Browse)
-            };
-            metadata.RemoveChild(original);
-            metadata.AddChild(custom);
-            metadata.DefaultRolePermissions = custom;
-            custom.ClearChangeMasks(m_server!.DefaultSystemContext, false);
+            PropertyState<ArrayOf<RolePermissionType>> property = metadata.DefaultRolePermissions!;
+            property.Value = Roles(PermissionType.Browse);
+            var custom = new CountingReadMiddleware();
+            property.UseMiddleware(custom);
+            property.ClearChangeMasks(m_server!.DefaultSystemContext, false);
             metadata.ClearChangeMasks(m_server.DefaultSystemContext, false);
 
             ServerSystemContext itemContext = CreateMonitoredItemContext();
@@ -413,8 +406,8 @@ namespace Opc.Ua.Server.Tests.Configuration
 
             var namespaces = (NamespacesState)metadata.Parent!;
             namespaces.RemoveChild(metadata);
-            await m_configuration!.DeleteNodeAsync(
-                m_configuration.SystemContext, metadata.NodeId).ConfigureAwait(false);
+            await m_serverNodeManager!.DeleteNodeAsync(
+                m_serverNodeManager.SystemContext, metadata.NodeId).ConfigureAwait(false);
             namespaces.ClearChangeMasks(m_server!.DefaultSystemContext, false);
 
             Assert.That(Cache.TryGet(namespaceIndex, out _), Is.False);
@@ -490,30 +483,22 @@ namespace Opc.Ua.Server.Tests.Configuration
 
         private ServerFixture<StandardServer>? m_fixture;
         private IServerInternal? m_server;
-        private ConfigurationNodeManager? m_configuration;
+        private ServerNodeManager? m_serverNodeManager;
+        private NamespaceMetadataService? m_configuration;
 
         /// <summary>
-        /// A property from outside the stack that overrides the value read.
+        /// Node middleware that counts the value reads it sees.
         /// </summary>
-        private sealed class OverriddenReadProperty
-            : PropertyState<ArrayOf<RolePermissionType>>.Implementation<StructureBuilder<RolePermissionType>>
+        private sealed class CountingReadMiddleware : AttributeMiddleware
         {
-            public OverriddenReadProperty(NodeState parent)
-                : base(parent)
-            {
-            }
-
             public int Reads => Volatile.Read(ref m_reads);
 
-            protected override ServiceResult ReadValueAttribute(
-                ISystemContext context,
-                NumericRange indexRange,
-                QualifiedName dataEncoding,
-                ref Variant value,
-                ref DateTimeUtc sourceTimestamp)
+            public override void OnRead(in AttributeAccess access, ref DataValue value, ref ServiceResult result)
             {
-                Interlocked.Increment(ref m_reads);
-                return base.ReadValueAttribute(context, indexRange, dataEncoding, ref value, ref sourceTimestamp);
+                if (access.AttributeId == Attributes.Value)
+                {
+                    Interlocked.Increment(ref m_reads);
+                }
             }
 
             private int m_reads;

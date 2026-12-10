@@ -260,7 +260,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await AssertReadinessValueAsync(kSecondModelNamespaceUri, 2999).ConfigureAwait(false);
 
             // Only the starved batch contributes a reference to the blocked source, so only its discovery waits.
-            async ValueTask<object?> ProbeAsync(NodeId nodeId, CancellationToken token)
+            async ValueTask<NodeHandle?> ProbeAsync(NodeId nodeId, CancellationToken token)
             {
                 if (blocking && nodeId.Equals(blockedSource))
                 {
@@ -314,7 +314,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
             await AssertReadinessValueAsync(kSecondModelNamespaceUri, 2002).ConfigureAwait(false);
 
-            async ValueTask<object?> ProbeAsync(NodeId nodeId, CancellationToken token)
+            async ValueTask<NodeHandle?> ProbeAsync(NodeId nodeId, CancellationToken token)
             {
                 if (!blocking || !nodeId.Equals(blockedSource))
                 {
@@ -384,7 +384,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 // Unprioritized lookups are overtaken by a reload of their own server, so both batches are rebased
                 // and take their priority. The first holder then awaits the second batch, whose holder awaits a
                 // reload on the first server.
-                async ValueTask<object?> FirstProbeAsync(NodeId nodeId, CancellationToken token)
+                async ValueTask<NodeHandle?> FirstProbeAsync(NodeId nodeId, CancellationToken token)
                 {
                     if (firstDone || !nodeId.Equals(firstSource))
                     {
@@ -404,7 +404,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     return null;
                 }
 
-                async ValueTask<object?> SecondProbeAsync(NodeId nodeId, CancellationToken token)
+                async ValueTask<NodeHandle?> SecondProbeAsync(NodeId nodeId, CancellationToken token)
                 {
                     if (secondDone || !nodeId.Equals(secondSource))
                     {
@@ -482,7 +482,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(other.Generation, Is.EqualTo(3));
                 }
 
-                async ValueTask<object?> FirstProbeAsync(NodeId nodeId, CancellationToken token)
+                async ValueTask<NodeHandle?> FirstProbeAsync(NodeId nodeId, CancellationToken token)
                 {
                     if (firstDone || !nodeId.Equals(firstSource))
                     {
@@ -506,7 +506,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     return null;
                 }
 
-                async ValueTask<object?> SecondProbeAsync(NodeId nodeId, CancellationToken token)
+                async ValueTask<NodeHandle?> SecondProbeAsync(NodeId nodeId, CancellationToken token)
                 {
                     if (secondDone || !nodeId.Equals(secondSource))
                     {
@@ -596,7 +596,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(second.IsRebasePriorityHeld, Is.False);
                 }
 
-                async ValueTask<object?> FirstProbeAsync(NodeId nodeId, CancellationToken token)
+                async ValueTask<NodeHandle?> FirstProbeAsync(NodeId nodeId, CancellationToken token)
                 {
                     if (firstDone || !nodeId.Equals(firstSource))
                     {
@@ -616,7 +616,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     return null;
                 }
 
-                async ValueTask<object?> SecondProbeAsync(NodeId nodeId, CancellationToken token)
+                async ValueTask<NodeHandle?> SecondProbeAsync(NodeId nodeId, CancellationToken token)
                 {
                     if (secondDone || !nodeId.Equals(secondSource))
                     {
@@ -679,7 +679,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         private async Task<(IPreparedChanges Starved, NodeManagerSlot Other, NodeId Source)>
             PrepareStarvedBatchAsync(
-            Func<NodeId, CancellationToken, ValueTask<object?>> probeAsync,
+            Func<NodeId, CancellationToken, ValueTask<NodeHandle?>> probeAsync,
             CancellationToken cancellationToken,
             LifecycleTestServer? server = null)
         {

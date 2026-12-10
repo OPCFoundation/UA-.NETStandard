@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # PubSub (Part 14)
 
 > **When to read this:** Read this if your application uses any of the
@@ -155,4 +160,4 @@ time. Closes [#3566](https://github.com/OPCFoundation/UA-.NETStandard/issues/356
 - [Dependency injection](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/DependencyInjection.md)
 - [Profiles](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/Profiles.md) — Datagram-v2, SKS pull/push, AES-CTR
 - [Native AOT](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/NativeAoT.md)
-- [What's New in 2.0](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/WhatsNewIn2.0.md#part-14-pubsub-modernization)
+- [What's New in 2.0](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/WhatsNewIn2.0.md#part-14-pubsub-modernization)

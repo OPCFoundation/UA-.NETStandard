@@ -828,18 +828,6 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Lookup symbolic id for a status code.
-        /// </summary>
-        /// <param name="code"></param>
-        [Obsolete("Use SymbolicId property directly.")]
-        public static string? LookupSymbolicId(uint code)
-        {
-            return TryGetInternedStatusCode(code, out StatusCode s) ?
-                s.SymbolicId :
-                null;
-        }
-
-        /// <summary>
         /// Looks up the Utf8 encoded symbolic name for a status code.
         /// </summary>
         /// <param name="code">The numeric error-code to convert to a textual

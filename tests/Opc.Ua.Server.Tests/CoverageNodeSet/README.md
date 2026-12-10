@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Coverage NodeSet test harness (issue #4251)
 
 This directory contains a purpose-authored **"kitchen-sink" NodeSet2**
@@ -11,7 +14,7 @@ independent pipelines:
    time via `<AdditionalFiles ModelSourceGeneratorPrefix="Opc.Ua.CoverageTest">`
    in `Opc.Ua.Server.Tests.csproj`. The generated `AddOpcUaCoverageTest(context)`
    extension composes the predefined nodes inside the hand-written
-   `CoverageTestNodeManager : CustomNodeManager2` (`CoverageTestSourceGenServer`).
+   `CoverageTestNodeManager : AsyncCustomNodeManager` (`CoverageTestSourceGenServer`).
    Every authored node materialises as its generated `NodeState` subclass.
 2. **Runtime import** — the identical XML is embedded as a resource and imported
    at startup through `RuntimeNodeSetNodeManagerFactory` / `AddRuntimeNodeSet`

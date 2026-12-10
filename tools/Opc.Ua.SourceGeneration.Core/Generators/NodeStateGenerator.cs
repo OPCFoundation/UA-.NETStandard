@@ -1017,8 +1017,9 @@ namespace Opc.Ua.SourceGeneration
             context.Out.WriteLine("instance = m_variable.{0};", path);
             context.Out.WriteLine("if (instance != null)");
             context.Out.WriteLine("{");
-            context.Out.WriteLine("    instance.OnReadValue = OnRead_{0};", name);
-            context.Out.WriteLine("    instance.OnWriteValue = OnWrite_{0};", name);
+            context.Out.WriteLine(
+                "    instance.ValueSource = CreateValueSource(OnRead_{0}, OnWrite_{0});",
+                name);
             context.Out.WriteLine("    updateList.Add(instance);");
             context.Out.WriteLine("}");
 
@@ -1173,8 +1174,8 @@ namespace Opc.Ua.SourceGeneration
                     context.Out.WriteLine(
                         "_inputArguments[{2}].TryGetValue(" +
                         "out {1} {0}, " +
-                        "global::Opc.Ua.SystemContextExtensions.AsMessageContext(_context)" +
-                        ");",
+                        "global::Opc.Ua.SystemContextExtensions.AsMessageContext(" +
+                        "_context.SystemContext));",
                         fieldName,
                         typeName,
                         context.Index);
@@ -1197,80 +1198,6 @@ namespace Opc.Ua.SourceGeneration
             return null;
         }
 
-        private TemplateString? LoadTemplate_ListOfOutputDeclarations(ILoadContext context)
-        {
-            if (context.Target is not Parameter field)
-            {
-                return null;
-            }
-            string fieldName = GetMethodArgumentIdentifier(field);
-            string typeName = field.DataTypeNode!.GetMethodArgumentTypeAsCode(
-                field.ValueRank,
-                m_context.ModelDesign.TargetNamespace.Value,
-                m_context.ModelDesign.Namespaces,
-                field.IsOptional);
-
-            switch (field.DataTypeNode!.BasicDataType)
-            {
-                case BasicDataType.UserDefined when HasTypedArgumentValueRank(field):
-                    context.Out.WriteLine(
-                        "_outputArguments[{2}].TryGetValue(" +
-                        "out {1} {0}, " +
-                        "global::Opc.Ua.SystemContextExtensions.AsMessageContext(_context)" +
-                        ");",
-                        fieldName,
-                        typeName,
-                        context.Index);
-                    break;
-                case BasicDataType.BaseDataType when field.ValueRank == ValueRank.Scalar:
-                    context.Out.WriteLine(
-                        "{1} {0} = _outputArguments[{2}];",
-                        fieldName,
-                        typeName,
-                        context.Index);
-                    break;
-                default:
-                    context.Out.WriteLine(
-                        "_outputArguments[{2}].TryGetValue(out {1} {0});",
-                        fieldName,
-                        typeName,
-                        context.Index);
-                    break;
-            }
-            return null;
-        }
-
-        private TemplateString? LoadTemplate_ListOfOutputArguments(ILoadContext context)
-        {
-            if (context.Target is not Parameter field)
-            {
-                return null;
-            }
-            string fieldName = GetMethodArgumentIdentifier(field);
-            switch (field.DataTypeNode!.BasicDataType)
-            {
-                case BasicDataType.UserDefined when HasTypedArgumentValueRank(field):
-                    context.Out.WriteLine(
-                        "_outputArguments[{1}] = global::Opc.Ua.Variant.FromStructure({0});",
-                        fieldName,
-                        context.Index);
-                    break;
-                case BasicDataType.BaseDataType:
-                    context.Out.WriteLine(
-                        "_outputArguments[{1}] = {0};",
-                        fieldName,
-                        context.Index);
-                    break;
-                default:
-                    context.Out.WriteLine(
-                        "_outputArguments[{1}] = global::Opc.Ua.Variant.From({0});",
-                        fieldName,
-                        context.Index);
-                    break;
-            }
-            return null;
-        }
-
         private TemplateString? LoadTemplate_OnCallDeclaration(ILoadContext context)
         {
             if (context.Target is not MethodDesign method)
@@ -1280,8 +1207,12 @@ namespace Opc.Ua.SourceGeneration
             (Parameter[] inputArguments, Parameter[] outputArguments) =
                 MethodDesignArgumentResolver.ResolveMethodArguments(method);
             AssignMethodArgumentCodeNames(method, inputArguments, outputArguments);
-            context.Out.WriteLine("global::Opc.Ua.ISystemContext _context,");
-            context.Out.WriteLine("global::Opc.Ua.MethodState _method,");
+            string className = method.GetNodeStateClassName(
+                m_context.ModelDesign.TargetNamespace.Value,
+                [],
+                applyStandardFallback: false);
+            context.Out.WriteLine("global::Opc.Ua.NodeCallbackContext _context,");
+            context.Out.WriteLine("{0} _method,", className);
             context.Out.Write("global::Opc.Ua.NodeId _objectId");
 
             for (int ii = 0; ii < inputArguments.Length; ii++)
@@ -1297,53 +1228,6 @@ namespace Opc.Ua.SourceGeneration
                         argument.IsOptional));
             }
 
-            for (int ii = 0; ii < outputArguments.Length; ii++)
-            {
-                Parameter argument = outputArguments[ii];
-
-                context.Out.WriteLine(",");
-                context.Out.Write("ref {1} {0}", GetMethodArgumentIdentifier(argument),
-                    argument.DataTypeNode!.GetMethodArgumentTypeAsCode(
-                        argument.ValueRank,
-                        m_context.ModelDesign.TargetNamespace.Value,
-                        m_context.ModelDesign.Namespaces,
-                        argument.IsOptional));
-            }
-
-            context.Out.WriteLine(");");
-
-            return null;
-        }
-
-        private TemplateString? LoadTemplate_OnCallAsyncDeclaration(ILoadContext context)
-        {
-            if (context.Target is not MethodDesign method)
-            {
-                return null;
-            }
-            (Parameter[] inputArguments, Parameter[] outputArguments) =
-                MethodDesignArgumentResolver.ResolveMethodArguments(method);
-            AssignMethodArgumentCodeNames(method, inputArguments, outputArguments);
-            context.Out.WriteLine("global::Opc.Ua.ISystemContext _context,");
-            context.Out.WriteLine("global::Opc.Ua.MethodState _method,");
-            context.Out.Write("global::Opc.Ua.NodeId _objectId");
-
-            for (int ii = 0; ii < inputArguments.Length; ii++)
-            {
-                Parameter argument = inputArguments[ii];
-
-                context.Out.WriteLine(",");
-                context.Out.Write("{1} {0}", GetMethodArgumentIdentifier(argument),
-                    argument.DataTypeNode!.GetMethodArgumentTypeAsCode(
-                        argument.ValueRank,
-                        m_context.ModelDesign.TargetNamespace.Value,
-                        m_context.ModelDesign.Namespaces,
-                        argument.IsOptional));
-            }
-
-            context.Out.WriteLine(",");
-            context.Out.Write(
-                "global::System.Threading.CancellationToken cancellationToken");
             context.Out.WriteLine(");");
 
             return null;
@@ -1408,10 +1292,14 @@ namespace Opc.Ua.SourceGeneration
             (Parameter[] inputArguments, Parameter[] outputArguments) =
                 MethodDesignArgumentResolver.ResolveMethodArguments(method);
             AssignMethodArgumentCodeNames(method, inputArguments, outputArguments);
-            context.Out.WriteLine("_result = OnCall(");
+            string className = method.GetNodeStateClassName(
+                m_context.ModelDesign.TargetNamespace.Value,
+                [],
+                applyStandardFallback: false);
+            context.Out.WriteLine("{0}Result? _result = await _handler(", className);
             context.Out.WriteLine("    _context,");
             context.Out.WriteLine("    this,");
-            context.Out.Write("    _objectId");
+            context.Out.Write("    _call.ObjectId");
 
             for (int ii = 0; ii < inputArguments.Length; ii++)
             {
@@ -1419,39 +1307,7 @@ namespace Opc.Ua.SourceGeneration
                 context.Out.Write("    {0}", GetMethodArgumentIdentifier(inputArguments[ii]));
             }
 
-            for (int ii = 0; ii < outputArguments.Length; ii++)
-            {
-                context.Out.WriteLine(",");
-                context.Out.Write("    ref {0}", GetMethodArgumentIdentifier(outputArguments[ii]));
-            }
-
-            context.Out.WriteLine(");");
-
-            return null;
-        }
-
-        private TemplateString? LoadTemplate_OnCallAsyncImplementation(ILoadContext context)
-        {
-            if (context.Target is not MethodDesign method)
-            {
-                return null;
-            }
-            (Parameter[] inputArguments, Parameter[] outputArguments) =
-                MethodDesignArgumentResolver.ResolveMethodArguments(method);
-            AssignMethodArgumentCodeNames(method, inputArguments, outputArguments);
-            context.Out.WriteLine("_result = await OnCallAsync(");
-            context.Out.WriteLine("    _context,");
-            context.Out.WriteLine("    this,");
-            context.Out.Write("    _objectId");
-
-            for (int ii = 0; ii < inputArguments.Length; ii++)
-            {
-                context.Out.WriteLine(",");
-                context.Out.Write("    {0}", GetMethodArgumentIdentifier(inputArguments[ii]));
-            }
-
-            context.Out.WriteLine(",");
-            context.Out.WriteLine("    cancellationToken).ConfigureAwait(false);");
+            context.Out.WriteLine(").ConfigureAwait(false);");
             return null;
         }
 
@@ -2198,7 +2054,7 @@ namespace Opc.Ua.SourceGeneration
             // Optional Object descendants' own Variable/Method children are
             // still gated transitively (e.g. OperationLimits.MaxNodesPerRead
             // is suppressed and the SDK programmatically adds it back via
-            // <see cref="Opc.Ua.Server.Diagnostics.DiagnosticsNodeManager.
+            // <see cref="Opc.Ua.Server.ServerNodeManager.
             // AddOperationLimitsSdkOptionalChildren"/>).
             //
             // For TYPE-LEVEL promotions (e.g. AnalogItemType promoting EURange
@@ -2982,29 +2838,13 @@ namespace Opc.Ua.SourceGeneration
                 [method],
                 LoadTemplate_OnCallDeclaration);
             context.Template.AddReplacement(
-                Tokens.OnCallAsyncDeclaration,
-                [method],
-                LoadTemplate_OnCallAsyncDeclaration);
-            context.Template.AddReplacement(
                 Tokens.OnCallImplementation,
                 [method],
                 LoadTemplate_OnCallImplementation);
             context.Template.AddReplacement(
-                Tokens.OnCallAsyncImplementation,
-                [method],
-                LoadTemplate_OnCallAsyncImplementation);
-            context.Template.AddReplacement(
-                Tokens.ListOfOutputDeclarations,
-                outputArguments,
-                LoadTemplate_ListOfOutputDeclarations);
-            context.Template.AddReplacement(
                 Tokens.ListOfOutputArgumentsFromResult,
                 outputArguments,
                 LoadTemplate_ListOfOutputArgumentsFromResult);
-            context.Template.AddReplacement(
-                Tokens.ListOfOutputArguments,
-                outputArguments,
-                LoadTemplate_ListOfOutputArguments);
             context.Template.AddReplacement(
                 Tokens.ListOfResultProperties,
                 outputArguments,

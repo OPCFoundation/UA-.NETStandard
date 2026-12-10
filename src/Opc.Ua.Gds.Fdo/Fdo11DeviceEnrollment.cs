@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Net;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
@@ -48,8 +49,22 @@ namespace Opc.Ua.Gds.Fdo
         /// Returns the installed DCA certificate after the selected Owner authenticates and completes TO2.
         /// The caller supplies the approved Owner URI and a cancellation budget for the entire run.
         /// </summary>
-        public async ValueTask<ByteString> RunAsync(
+        public ValueTask<ByteString> RunAsync(
             Uri owner, FdoHttpPrivateTrust? privateTrust = null, CancellationToken ct = default)
+            => RunCoreAsync(owner, null, privateTrust, ct);
+
+        /// <summary>
+        /// Enrolls against a host-admitted DNS destination, retaining the original HTTP and TLS authority.
+        /// </summary>
+        public ValueTask<ByteString> RunAsync(
+            Uri owner, IPAddress resolvedAddress, FdoHttpPrivateTrust? privateTrust, CancellationToken ct)
+        {
+            ArgumentNullException.ThrowIfNull(resolvedAddress);
+            return RunCoreAsync(owner, resolvedAddress, privateTrust, ct);
+        }
+
+        private async ValueTask<ByteString> RunCoreAsync(
+            Uri owner, IPAddress? resolvedAddress, FdoHttpPrivateTrust? privateTrust, CancellationToken ct)
         {
             ArgumentNullException.ThrowIfNull(owner);
             ct.ThrowIfCancellationRequested();
@@ -58,7 +73,10 @@ namespace Opc.Ua.Gds.Fdo
                 throw new InvalidOperationException("The FDO 1.1 Device enrollment has already started.");
             }
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            Task wire = FdoHttp.RunFdo11DeviceReuseAsync(m_device, owner, privateTrust, lifetime.Token).AsTask();
+            Task wire = resolvedAddress == null
+                ? FdoHttp.RunFdo11DeviceReuseAsync(m_device, owner, privateTrust, lifetime.Token).AsTask()
+                : FdoHttp.RunFdo11DeviceReuseAsync(m_device, owner, resolvedAddress, privateTrust, lifetime.Token)
+                    .AsTask();
             try
             {
                 if (await Task.WhenAny(wire, m_module.Leaf).WaitAsync(lifetime.Token).ConfigureAwait(false) == wire)
@@ -74,6 +92,7 @@ namespace Opc.Ua.Gds.Fdo
                 {
                     throw Fdo11EnrollmentMessages.Unexpected();
                 }
+                lifetime.Token.ThrowIfCancellationRequested();
                 await m_handler.InstallAsync(m_runId, m_guid, m_csr, leaf, lifetime.Token).ConfigureAwait(false);
                 return leaf;
             }

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Reflection;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
@@ -31,17 +30,17 @@ namespace Opc.Ua.Server.Tests
                     CreateConfiguration("configured").ServerConfiguration!.ReverseConnect;
                 ReloadableReverseConnectServer server = await fixture.StartAsync().ConfigureAwait(false);
                 var dynamicUrl = new Uri("opc.tcp://localhost:4840/dynamic");
-                server.AddReverseConnection(dynamicUrl, timeout: 1234, enabled: false);
-                ReverseConnectProperty retained = server.GetReverseConnections()[dynamicUrl];
-                Assert.That(server.GetReverseConnections(), Has.Count.EqualTo(2));
+                server.ReverseConnect.AddReverseConnection(dynamicUrl, timeout: 1234, enabled: false);
+                ReverseConnectProperty retained = server.ReverseConnect.GetReverseConnections()[dynamicUrl];
+                Assert.That(server.ReverseConnect.GetReverseConnections(), Has.Count.EqualTo(2));
 
                 fixture.Config.ServerConfiguration.ReverseConnect = omitSection
                     ? null
                     : new ReverseConnectServerConfiguration { Clients = [] };
                 await server.ReloadAsync(fixture.Config).ConfigureAwait(false);
 
-                Assert.That(server.GetReverseConnections(), Has.Count.EqualTo(1));
-                Assert.That(server.GetReverseConnections()[dynamicUrl], Is.SameAs(retained));
+                Assert.That(server.ReverseConnect.GetReverseConnections(), Has.Count.EqualTo(1));
+                Assert.That(server.ReverseConnect.GetReverseConnections()[dynamicUrl], Is.SameAs(retained));
                 Assert.That(retained.ConfigEntry, Is.False);
                 Assert.That(retained.Timeout, Is.EqualTo(1234));
                 Assert.That(retained.Enabled, Is.False);
@@ -61,8 +60,8 @@ namespace Opc.Ua.Server.Tests
             {
                 ReloadableReverseConnectServer server = await fixture.StartAsync().ConfigureAwait(false);
                 var dynamicUrl = new Uri("opc.tcp://localhost:4840/dynamic");
-                server.AddReverseConnection(dynamicUrl, timeout: 1234, enabled: false);
-                ReverseConnectProperty retained = server.GetReverseConnections()[dynamicUrl];
+                server.ReverseConnect.AddReverseConnection(dynamicUrl, timeout: 1234, enabled: false);
+                ReverseConnectProperty retained = server.ReverseConnect.GetReverseConnections()[dynamicUrl];
                 fixture.Config.ServerConfiguration!.ReverseConnect = new ReverseConnectServerConfiguration
                 {
                     Clients =
@@ -79,8 +78,8 @@ namespace Opc.Ua.Server.Tests
                 await server.ReloadAsync(fixture.Config).ConfigureAwait(false);
                 await server.ReloadAsync(fixture.Config).ConfigureAwait(false);
 
-                Assert.That(server.GetReverseConnections(), Has.Count.EqualTo(1));
-                Assert.That(server.GetReverseConnections()[dynamicUrl], Is.SameAs(retained));
+                Assert.That(server.ReverseConnect.GetReverseConnections(), Has.Count.EqualTo(1));
+                Assert.That(server.ReverseConnect.GetReverseConnections()[dynamicUrl], Is.SameAs(retained));
                 Assert.That(retained.ConfigEntry, Is.False);
                 Assert.That(retained.Timeout, Is.EqualTo(1234));
                 Assert.That(retained.Enabled, Is.False);
@@ -97,26 +96,19 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void ReloadRemovesEveryConfiguredEntryAndPreservesDynamicConnections()
         {
-            using var server = new ReverseConnectServer(NUnitTelemetryContext.Create(), new FakeTimeProvider());
+            using var server = new StandardServer(NUnitTelemetryContext.Create(), new FakeTimeProvider());
             var dynamicUrl = new Uri("opc.tcp://localhost:4840/dynamic");
-            server.AddReverseConnection(dynamicUrl, timeout: 1234, enabled: false);
-            MethodInfo method = typeof(ReverseConnectServer).GetMethod(
-                "UpdateConfiguration", BindingFlags.Instance | BindingFlags.NonPublic)!;
-#if NET5_0_OR_GREATER
-            Action<ApplicationConfiguration> update = method.CreateDelegate<Action<ApplicationConfiguration>>(server);
-#else
-            var update = (Action<ApplicationConfiguration>)method.CreateDelegate(
-                typeof(Action<ApplicationConfiguration>), server);
-#endif
+            server.ReverseConnect.AddReverseConnection(dynamicUrl, timeout: 1234, enabled: false);
+            Action<ApplicationConfiguration> update = ((ReverseConnectService)server.ReverseConnect).UpdateConfiguration;
             update(CreateConfiguration("first", "second", "third"));
-            Assert.That(server.GetReverseConnections(), Has.Count.EqualTo(4));
+            Assert.That(server.ReverseConnect.GetReverseConnections(), Has.Count.EqualTo(4));
             update(CreateConfiguration("replacement"));
-            Assert.That(server.GetReverseConnections(), Has.Count.EqualTo(2));
-            Assert.That(server.GetReverseConnections().ContainsKey(new Uri("opc.tcp://localhost:4840/replacement")),
+            Assert.That(server.ReverseConnect.GetReverseConnections(), Has.Count.EqualTo(2));
+            Assert.That(server.ReverseConnect.GetReverseConnections().ContainsKey(new Uri("opc.tcp://localhost:4840/replacement")),
                 Is.True);
             update(CreateConfiguration());
-            Assert.That(server.GetReverseConnections(), Has.Count.EqualTo(1));
-            ReverseConnectProperty retained = server.GetReverseConnections()[dynamicUrl];
+            Assert.That(server.ReverseConnect.GetReverseConnections(), Has.Count.EqualTo(1));
+            ReverseConnectProperty retained = server.ReverseConnect.GetReverseConnections()[dynamicUrl];
             Assert.That(retained.ConfigEntry, Is.False);
             Assert.That(retained.Timeout, Is.EqualTo(1234));
             Assert.That(retained.Enabled, Is.False);
@@ -150,7 +142,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         private sealed class ReloadableReverseConnectServer(ITelemetryContext telemetry)
-            : ReverseConnectServer(telemetry, new FakeTimeProvider())
+            : StandardServer(telemetry, new FakeTimeProvider())
         {
             public ValueTask ReloadAsync(ApplicationConfiguration configuration)
             {
