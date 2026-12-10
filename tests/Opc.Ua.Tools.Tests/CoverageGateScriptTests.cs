@@ -323,8 +323,9 @@ namespace Opc.Ua.Tools.Tests
             });
         }
 
-        [Test]
-        public async Task ForeignAgentAbsolutePathIsReanchoredToCurrentCheckoutAsync()
+        [TestCase("/Users/runner/work/fixture/fixture/src")]
+        [TestCase("D:/a/fixture/fixture/src")]
+        public async Task ForeignAgentAbsolutePathIsReanchoredToCurrentCheckoutAsync(string sourceRoot)
         {
             using TestRepository repository = await TestRepository.CreateAsync().ConfigureAwait(false);
             repository.WriteSourceFile("1");
@@ -333,8 +334,8 @@ namespace Opc.Ua.Tools.Tests
             repository.WriteSourceFile("2");
             await repository.CommitAllAsync("change source").ConfigureAwait(false);
             string reportPath = repository.WriteCoberturaReportWithRawPaths(
-                "/Users/runner/work/fixture/fixture/src/CoverageSubject/Subject.cs",
-                "/",
+                $"{sourceRoot}/CoverageSubject/Subject.cs",
+                sourceRoot,
                 5,
                 1);
 

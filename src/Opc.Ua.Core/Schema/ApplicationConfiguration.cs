@@ -1399,13 +1399,24 @@ namespace Opc.Ua
         public int MaxDurableSubscriptionLifetimeInHours { get; set; } = 10;
 
         /// <summary>
-        /// The maximum number of consecutive failed authentication attempts from a
-        /// single client - identified by application instance certificate thumbprint
-        /// or application URI - before that client is temporarily locked out (for the
-        /// brute-force protection in the session manager).
-        /// A value of zero or less disables the lockout entirely, which is appropriate
-        /// when a single trusted client legitimately opens a very large number of
-        /// sessions and transient connect failures must not trip the protection.
+        /// The number of consecutive failed authentications before a five-minute lockout.
+        /// The server tracks each case-sensitive username or verified X.509 user certificate
+        /// separately for each client origin. The origin is the client application instance
+        /// certificate thumbprint, or the transport-observed peer IP address when no client
+        /// certificate is used (including SecurityPolicy None). If the transport does not
+        /// provide a peer address, the lockout is scoped to the server-created session.
+        /// Application URIs are not used.
+        /// Application-signature and user-token validation failures each have a separate
+        /// per-origin counter. Anonymous activation does not clear these counters.
+        /// Issued tokens and X.509 tokens without proof of possession each share a lockout
+        /// per token type and origin. Anonymous tokens have no account counter.
+        /// Each table has its own global limit, and the account table also has a
+        /// per-origin limit. At capacity, existing entries are
+        /// retained and new keys are rejected until space is available. A failure that
+        /// races with saturation blocks new keys for five minutes, scoped to the origin
+        /// for per-origin saturation or to the table for global saturation.
+        /// With auditing enabled, blocked attempts produce a failed AuditActivateSessionEvent
+        /// without invoking user token authenticators. A value of zero or less disables lockout.
         /// </summary>
         /// <value>The maximum number of failed authentication attempts before lockout.</value>
         [DataTypeField(Order = 40)]
