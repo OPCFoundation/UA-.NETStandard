@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+# SPDX-License-Identifier: MIT
+
 name: CI
 
 on:
@@ -514,6 +517,8 @@ jobs:
       AOTPROJECT_HISTORIAN: './tests/Opc.Ua.Aot.Tests.Historian/Opc.Ua.Aot.Tests.Historian.csproj'
       AOTPROJECT_MCP: './tests/Opc.Ua.Aot.Tests.Mcp/Opc.Ua.Aot.Tests.Mcp.csproj'
       CONFIGURATION: 'Release'
+      # [DEBUG-a4f2] Temporary diagnostics for the macOS Intel startup timeout.
+      AOT_STARTUP_DIAGNOSTICS: ${{ matrix.os == 'macos-15-intel' && matrix.tfm == 'net10.0' }}
 
     steps:
     - uses: actions/checkout@v7
@@ -528,12 +533,53 @@ jobs:
       run: ./.azurepipelines/set-version.ps1
 
     - name: Publish NativeAOT
-      run: dotnet publish ${{ env.AOTPROJECT }} --configuration ${{ env.CONFIGURATION }} --framework ${{ matrix.tfm }} -p:CustomTestTarget=${{ matrix.tfm }}
+      shell: bash
+      env:
+        TARGET_FRAMEWORK: ${{ matrix.tfm }}
+      run: |
+        diagnostics=()
+        if [[ "$AOT_STARTUP_DIAGNOSTICS" == 'true' ]]; then
+          # [DEBUG-a4f2] Retain managed and native symbols without adding a debug payload.
+          diagnostics+=(-p:StackTraceSupport=true -p:StripSymbols=false)
+        fi
+        dotnet publish "$AOTPROJECT" --configuration "$CONFIGURATION" \
+          --framework "$TARGET_FRAMEWORK" -p:CustomTestTarget="$TARGET_FRAMEWORK" "${diagnostics[@]}"
 
     - name: Run NativeAOT Tests
-      run: >-
-        ./tests/Opc.Ua.Aot.Tests/bin/${{ env.CONFIGURATION }}/${{ matrix.tfm }}/${{ matrix.rid }}/publish/Opc.Ua.Aot.Tests
-        --results-directory ./TestResults/aot-main
+      shell: bash
+      env:
+        TARGET_FRAMEWORK: ${{ matrix.tfm }}
+        RUNTIME_IDENTIFIER: ${{ matrix.rid }}
+      run: |
+        executable="./tests/Opc.Ua.Aot.Tests/bin/$CONFIGURATION/$TARGET_FRAMEWORK"
+        executable+="/$RUNTIME_IDENTIFIER/publish/Opc.Ua.Aot.Tests"
+        if [[ "$AOT_STARTUP_DIAGNOSTICS" != 'true' ]]; then
+          exec "$executable" --results-directory ./TestResults/aot-main
+        fi
+        # [DEBUG-a4f2] Capture only this test process; preserve its original exit code.
+        export OPCUA_CERTIFICATE_LEAK_TRACKING=1
+        diagnostics="$PWD/TestResults/aot-startup-diagnostics"
+        mkdir -p "$diagnostics"
+        "$executable" --results-directory ./TestResults/aot-main &
+        test_pid=$!
+        (
+          index=0
+          while kill -0 "$test_pid" 2>/dev/null; do
+            sleep 10
+            if kill -0 "$test_pid" 2>/dev/null; then
+              index=$((index + 1))
+              ps -p "$test_pid" -o pid,ppid,%cpu,%mem,etime,stat,comm \
+                > "$diagnostics/process-$index.txt" || true
+              sample "$test_pid" 5 10 -mayDie -file "$diagnostics/sample-$index.txt" \
+                > "$diagnostics/sample-$index.log" 2>&1 || true
+            fi
+          done
+        ) &
+        sampler_pid=$!
+        result=0
+        wait "$test_pid" || result=$?
+        wait "$sampler_pid" || true
+        exit "$result"
 
     - name: Publish NativeAOT (Historian)
       run: dotnet publish ${{ env.AOTPROJECT_HISTORIAN }} --configuration ${{ env.CONFIGURATION }} --framework ${{ matrix.tfm }} -p:CustomTestTarget=${{ matrix.tfm }}
