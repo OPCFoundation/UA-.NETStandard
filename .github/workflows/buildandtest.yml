@@ -518,7 +518,7 @@ jobs:
       AOTPROJECT_MCP: './tests/Opc.Ua.Aot.Tests.Mcp/Opc.Ua.Aot.Tests.Mcp.csproj'
       CONFIGURATION: 'Release'
       # [DEBUG-a4f2] Temporary diagnostics for the macOS Intel startup timeout.
-      AOT_STARTUP_DIAGNOSTICS: ${{ matrix.os == 'macos-15-intel' && matrix.tfm == 'net10.0' }}
+      AOT_STARTUP_DIAGNOSTICS: ${{ matrix.os == 'macos-15-intel' }}
 
     steps:
     - uses: actions/checkout@v7
@@ -570,7 +570,7 @@ jobs:
               index=$((index + 1))
               ps -p "$test_pid" -o pid,ppid,%cpu,%mem,etime,stat,comm \
                 > "$diagnostics/process-$index.txt" || true
-              sample "$test_pid" 5 10 -mayDie -file "$diagnostics/sample-$index.txt" \
+              sudo -n sample "$test_pid" 5 10 -mayDie -file "$diagnostics/sample-$index.txt" \
                 > "$diagnostics/sample-$index.log" 2>&1 || true
             fi
           done
