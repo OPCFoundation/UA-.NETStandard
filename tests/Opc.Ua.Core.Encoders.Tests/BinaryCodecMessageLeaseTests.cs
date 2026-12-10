@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Threading.Tasks;
@@ -235,6 +236,43 @@ namespace Opc.Ua.Core.Encoders.Tests
             ReadRequest decoded = BinaryDecoder.DecodeMessageWithThreadDecoder<ReadRequest>(
                 new ArraySegment<byte>(bytes), context);
             Assert.That(decoded.NodesToRead.Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ThreadDecoderAlternatesBetweenChunkedAndSingleMessages([Values(1, 7, 64)] int chunkSize)
+        {
+            ServiceMessageContext context = CreateContext();
+            ReadRequest large = CreateReadRequest(20);
+            ReadRequest small = CreateReadRequest(1);
+            byte[] largeBytes = Encode(context, e => e.EncodeMessage(large, large.TypeId));
+            byte[] smallBytes = Encode(context, e => e.EncodeMessage(small, small.TypeId));
+            var chunks = new List<ArraySegment<byte>>();
+            for (int offset = 0; offset < largeBytes.Length; offset += chunkSize)
+            {
+                chunks.Add(new ArraySegment<byte>(
+                    largeBytes,
+                    offset,
+                    Math.Min(chunkSize, largeBytes.Length - offset)));
+            }
+
+            // the state of each message, the chunks included, ends with it.
+            for (int ii = 0; ii < 3; ii++)
+            {
+                ReadRequest chunked = BinaryDecoder.DecodeMessageWithThreadDecoder<ReadRequest>(chunks, context);
+                Assert.That(chunked.NodesToRead.Count, Is.EqualTo(20));
+                Assert.That(Encode(context, e => e.EncodeMessage(chunked, chunked.TypeId)), Is.EqualTo(largeBytes));
+
+                ReadRequest single = BinaryDecoder.DecodeMessageWithThreadDecoder<ReadRequest>(
+                    new ArraySegment<byte>(smallBytes), context);
+                Assert.That(single.NodesToRead.Count, Is.EqualTo(1));
+            }
+
+            // a message cut short fails, and the next one decodes again.
+            Assert.Throws<ServiceResultException>(() =>
+                BinaryDecoder.DecodeMessageWithThreadDecoder<ReadRequest>(chunks.GetRange(0, chunks.Count - 1), context));
+            Assert.That(
+                BinaryDecoder.DecodeMessageWithThreadDecoder<ReadRequest>(chunks, context).NodesToRead.Count,
+                Is.EqualTo(20));
         }
 
         [Test]

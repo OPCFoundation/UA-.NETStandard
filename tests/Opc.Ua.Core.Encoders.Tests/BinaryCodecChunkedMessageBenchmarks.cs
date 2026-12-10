@@ -62,6 +62,11 @@ namespace Opc.Ua.Core.Encoders.Tests
         [GlobalSetup]
         public void GlobalSetup()
         {
+            // Live large objects, like the heap of a running server. On an otherwise
+            // empty heap the GC sizes its large object budget so small that every few
+            // decodes of a 100k array cost a gen2 collection, unless a pooled buffer
+            // happens to survive: that, not the decode, made the paths differ.
+            s_ballast ??= CreateBallast(64);
             m_context = CreateContext();
             m_bufferManager = new BufferManager(
                 nameof(BinaryCodecChunkedMessageBenchmarks),
@@ -347,5 +352,16 @@ namespace Opc.Ua.Core.Encoders.Tests
         private BufferCollection m_chunks = null!;
         private int m_encodedLength;
         private readonly DecoderBufferLease m_lease = new();
+        private static byte[][]? s_ballast;
+
+        private static byte[][] CreateBallast(int megabytes)
+        {
+            byte[][] ballast = new byte[megabytes][];
+            for (int i = 0; i < ballast.Length; i++)
+            {
+                ballast[i] = new byte[1024 * 1024];
+            }
+            return ballast;
+        }
     }
 }
