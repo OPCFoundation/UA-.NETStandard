@@ -19,7 +19,7 @@ The dependency injection surface is consistent across:
 - Application configuration (`src/Opc.Ua.Configuration`)
 - The client (`src/Opc.Ua.Client`)
 - The complex types client (`src/Opc.Ua.Client.ComplexTypes`)
-- Alarms and conditions client (`src/Opc.Ua.Client.Alarms`)
+- Alarms and conditions client (`src/Opc.Ua.Client/Alarms`)
 - The server (`src/Opc.Ua.Server`)
 - The GDS client (`src/Opc.Ua.Gds.Client`)
 - The GDS server (`src/Opc.Ua.Gds.Server`)
@@ -61,6 +61,7 @@ the manual constructors when you need finer control.
   - [Server-side reverse connect](#server-side-reverse-connect)
   - [Operation limits](#operation-limits)
   - [User token policies](#user-token-policies)
+  - [Anonymous access](#anonymous-access)
   - [Identity (server)](#identity-server)
   - [Fluent shortcuts and one-shot presets](#fluent-shortcuts-and-one-shot-presets)
   - [Positioning](#positioning)
@@ -402,13 +403,26 @@ from the dependency injection surface.
 
 ## Server feature
 
-`builder.AddServer(o => …)` hosts a `DependencyInjectionStandardServer`
-via a private `OpcUaServerHostedService`. This implementation derives
-from `ReverseConnectServer`, so configured reverse connections work
-alongside the dependency-injection hooks without an application server
-subclass. The ordinary `StandardServer` and its direct-construction
-behavior are unchanged. Endpoints, PKI root, security policies, and the
-application instance certificate are all set up on host startup.
+`builder.AddServer(o => …)` hosts a `StandardServer` via a private
+`OpcUaServerHostedService`, which hands the container to the server with
+`StandardServer.UseServices`. The server resolves each of its components
+in one place: an `IServerComponentFactory<T>`, then a registered `T`,
+then the built-in default. Components the server registers itself
+(`StandardServer.Services`) win over the container. Configured reverse
+connections run in the server's `ReverseConnect` component, so no
+application server subclass is needed. Endpoints, PKI root, security
+policies, and the application instance certificate are all set up on
+host startup.
+
+Register a component that needs the server internals with
+`AddServerComponent<T>(...)`:
+
+```csharp
+services.AddOpcUa()
+    .AddServer(options => { /* ... */ })
+    .AddServerComponent<IServerAuthorizationPolicy>(
+        (sp, server, configuration) => new MyAuthorizationPolicy(server));
+```
 
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
@@ -942,8 +956,9 @@ classification inputs, not authorization decisions; see
 
 A regular DI server can dial back to clients via reverse-hello using
 `OpcUaServerOptions.ReverseConnect` or the fluent `AddReverseConnect(...)`
-shortcut. Its `ReverseConnectServer` base runs the configured outbound
-connections while retaining the other DI customization hooks.
+shortcut. The server's `ReverseConnect` component runs the configured
+outbound connections; it is created only when reverse connect is configured
+or used.
 The options projection into `ServerConfiguration.ReverseConnect` is
 unchanged. The data binds directly from
 `OpcUa:Server:ReverseConnect`:
@@ -1184,12 +1199,10 @@ manager. Configuration remains deferred until service resolution and startup.
 
 Use `AddRoleManager(IRoleManager)` or `AddRoleManager<T>()` to explicitly replace the default role manager.
 `AddServer<TServer>()` remains available for custom server implementations.
-Custom types that need session, subscription, or durable-subscription DI
-hooks must derive from `DependencyInjectionStandardServer`. The same
-requirement applies to DI-only metadata, resource, and alias settings
-configured through `ConfigureServerProperties`, `ConfigureResources`,
-and `ConfigureAliasNames`. A non-DI custom server rejects these settings
-clearly during startup instead of silently ignoring them.
+The host hands the container to every server type with
+`StandardServer.UseServices`, so a custom type honours the session,
+subscription, durable-subscription, role, metadata, resource, and alias
+registrations without deriving from a special base class.
 
 Fluent node managers can be registered without a factory class:
 

@@ -700,7 +700,7 @@ builder
 
 The reset and configuration-file providers may also be registered as plain DI
 services (`services.AddSingleton<IServerConfigurationResetProvider, ...>()`);
-`DependencyInjectionStandardServer` resolves them and merges them into the
+The server resolves them from its services and merges them into the
 options. A DI-registered provider takes precedence over one set on the options.
 
 **`ResetToServerDefaults` (§7.10.13).** Resets the application security

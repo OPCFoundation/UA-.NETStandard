@@ -838,25 +838,19 @@ namespace Opc.Ua.Server.Tests
                 peerAddress: peerAddress);
         }
 
-        private sealed class AuditReferenceServer(ITelemetryContext telemetry) : ReferenceServer(telemetry)
+        private sealed class AuditReferenceServer : ReferenceServer
         {
+            public AuditReferenceServer(ITelemetryContext telemetry)
+                : base(telemetry)
+            {
+                Services
+                    .AddComponent<ISessionManager>((server, configuration) =>
+                        LockoutManager = new LockoutTestSessionManager(server, configuration))
+                    .AddSingleton<IAuditEventSink>(Sink);
+            }
+
             public ServiceAuditEnvelopeTests.CapturingAuditEventSink Sink { get; } = new();
             public LockoutTestSessionManager LockoutManager { get; private set; } = null!;
-
-            protected override ISessionManager CreateSessionManager(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                LockoutManager = new LockoutTestSessionManager(server, configuration);
-                return LockoutManager;
-            }
-
-            protected override IAuditEventSink CreateAuditEventSink(
-                IServerInternal server,
-                IAuditEventSink addressSpaceSink)
-            {
-                return CompositeAuditEventSink.Combine(addressSpaceSink, [Sink]);
-            }
         }
 
         private sealed class LockoutTestSessionManager(

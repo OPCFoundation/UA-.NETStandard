@@ -11,7 +11,7 @@ namespace Opc.Ua.Server.Tests.Hosting
 {
     /// <summary>
     /// Tests the precedence rules that
-    /// <see cref="DependencyInjectionStandardServer.ResolveServerConfigurationOptions"/>
+    /// <see cref="StandardServer.ResolveServerConfigurationOptions"/>
     /// uses to select the Optional OPC 10000-12 §7.10.3
     /// <c>ServerConfiguration</c> value options and merge standalone provider
     /// services into them.
@@ -43,7 +43,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             using ServiceProvider sp = services.BuildServiceProvider();
 
             ServerConfigurationOptions? resolved =
-                DependencyInjectionStandardServer.ResolveServerConfigurationOptions(sp);
+                StandardServer.ResolveServerConfigurationOptions(sp);
 
             Assert.That(resolved, Is.SameAs(instance));
             Assert.Multiple(() =>
@@ -73,7 +73,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             using ServiceProvider sp = services.BuildServiceProvider();
 
             ServerConfigurationOptions? resolved =
-                DependencyInjectionStandardServer.ResolveServerConfigurationOptions(sp);
+                StandardServer.ResolveServerConfigurationOptions(sp);
 
             Assert.That(resolved, Is.SameAs(instance),
                 "a directly-registered instance must win over the options-pattern value");
@@ -98,7 +98,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             using ServiceProvider sp = services.BuildServiceProvider();
 
             ServerConfigurationOptions? resolved =
-                DependencyInjectionStandardServer.ResolveServerConfigurationOptions(sp);
+                StandardServer.ResolveServerConfigurationOptions(sp);
 
             Assert.That(resolved, Is.Not.Null);
             Assert.Multiple(() =>
@@ -121,7 +121,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             using ServiceProvider sp = services.BuildServiceProvider();
 
             ServerConfigurationOptions? resolved =
-                DependencyInjectionStandardServer.ResolveServerConfigurationOptions(sp);
+                StandardServer.ResolveServerConfigurationOptions(sp);
 
             Assert.That(resolved, Is.Not.Null,
                 "standalone providers must produce a default options object to carry them");
@@ -149,7 +149,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             using ServiceProvider sp = services.BuildServiceProvider();
 
             ServerConfigurationOptions? resolved =
-                DependencyInjectionStandardServer.ResolveServerConfigurationOptions(sp);
+                StandardServer.ResolveServerConfigurationOptions(sp);
 
             Assert.That(resolved, Is.SameAs(instance));
             Assert.Multiple(() =>
@@ -176,7 +176,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             using ServiceProvider sp = services.BuildServiceProvider();
 
             ServerConfigurationOptions? resolved =
-                DependencyInjectionStandardServer.ResolveServerConfigurationOptions(sp);
+                StandardServer.ResolveServerConfigurationOptions(sp);
 
             Assert.That(resolved, Is.SameAs(instance));
             Assert.That(resolved!.ResetProvider, Is.SameAs(ownResetProvider),
@@ -190,7 +190,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             using ServiceProvider sp = services.BuildServiceProvider();
 
             ServerConfigurationOptions? resolved =
-                DependencyInjectionStandardServer.ResolveServerConfigurationOptions(sp);
+                StandardServer.ResolveServerConfigurationOptions(sp);
 
             Assert.That(resolved, Is.Null,
                 "with nothing registered the default identity-properties-only path must be used");
@@ -219,7 +219,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             using ServiceProvider provider = services.BuildServiceProvider();
 
             ServerConfigurationOptions? resolved =
-                DependencyInjectionStandardServer.ResolveServerConfigurationOptions(provider);
+                StandardServer.ResolveServerConfigurationOptions(provider);
 
             Assert.That(resolved, Is.Not.Null);
             Assert.That(resolved!.PushAuthorization,

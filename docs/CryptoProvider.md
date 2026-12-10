@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Crypto provider
 
 The stack performs its cryptography with the .NET platform by default. This document describes how to
@@ -184,7 +189,7 @@ way it caches the security policy on its token.
 `IKeyPairGenerator` decides where the key behind a new application instance certificate comes from:
 
 ```csharp
-var application = new ApplicationInstance { KeyPairGenerator = new TpmKeyPairGenerator() };
+var application = new ApplicationInstance(telemetry) { KeyPairGenerator = new TpmKeyPairGenerator() };
 ```
 
 The builder arrives with the subject, subject alternative names and lifetime already set. An

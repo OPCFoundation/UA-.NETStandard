@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Base Network Model
 
 The Part 22 runtime publishes provider-supplied network state through the
@@ -11,6 +16,15 @@ change its own state only; an accepted method call does not configure the host,
 reserve bandwidth or establish a real TSN stream. Production adapters implement
 `INetworkModelProvider` and supply the deployment's acquisition, persistence and
 network-control behavior.
+
+## Contents
+
+- [Host the model](#host-the-model)
+- [Supply acquisitions and own their lifetime](#supply-acquisitions-and-own-their-lifetime)
+- [Discover and use the typed client](#discover-and-use-the-typed-client)
+  - [Mapping results](#mapping-results)
+- [Run the simulated server/client scenario](#run-the-simulated-serverclient-scenario)
+- [Specification and implementation coverage](#specification-and-implementation-coverage)
 
 ## Host the model
 

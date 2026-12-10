@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Alarms and Conditions (OPC UA Part 9)
 
 This guide covers the stack's OPC UA Part 9 *Alarms & Conditions* support.
@@ -38,7 +41,7 @@ For the formal model, see
 | Concern | Server entry point | Client entry point |
 |---|---|---|
 | Create an alarm | `new AlarmConditionState(telemetry, parent); alarm.Create(...)` | n/a |
-| Acknowledge / Confirm | `AcknowledgeableConditionState.OnAcknowledgeCalled` (auto-wired) | `AlarmClient.AcknowledgeAsync` / `ConfirmAsync` |
+| Acknowledge / Confirm | `AcknowledgeableConditionState.OnAcknowledge` / `OnConfirm` (methods auto-wired) | `AlarmClient.AcknowledgeAsync` / `ConfirmAsync` |
 | Silence | `AlarmConditionState.SetSilenceState` | `AlarmClient.SilenceAsync` |
 | Suppress / Unsuppress | `SetSuppressedState` | `AlarmClient.SuppressAsync` / `UnsuppressAsync` |
 | Out-of-service | `SetOutOfServiceState` | `AlarmClient.RemoveFromServiceAsync` / `PlaceInServiceAsync` |

@@ -154,10 +154,10 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
         /// <summary>
         /// A server that answers but never completes the close handshake must
-        /// not hang the request after the response arrived.
+        /// not hang an explicit channel close.
         /// </summary>
         [Test]
-        public async Task UaJsonRequestReturnsWhenServerIgnoresCloseHandshakeAsync()
+        public async Task UaJsonCloseReturnsWhenServerIgnoresCloseHandshakeAsync()
         {
             m_respondAndIgnoreClose = true;
             using var channel = new WssJsonTransportChannel(new TelemetryStub());
@@ -165,11 +165,15 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             settings.Configuration!.OperationTimeout = 60000;
             await channel.OpenAsync(m_baseUri, settings, CancellationToken.None).ConfigureAwait(false);
 
-            Task<IServiceResponse> request = channel.SendRequestAsync(new ReadRequest()).AsTask();
-            Task completed = await Task.WhenAny(request, Task.Delay(TimeSpan.FromSeconds(10)))
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            IServiceResponse response = await channel.SendRequestAsync(new ReadRequest(), cts.Token)
                 .ConfigureAwait(false);
-            Assert.That(completed, Is.SameAs(request), "Request hung waiting for the server's Close frame.");
-            Assert.That(await request.ConfigureAwait(false), Is.InstanceOf<ReadResponse>());
+            Assert.That(response, Is.InstanceOf<ReadResponse>());
+
+            await channel.CloseAsync().AsTask().WaitAsync(cts.Token).ConfigureAwait(false);
+            ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await channel.SendRequestAsync(new ReadRequest(), cts.Token).ConfigureAwait(false)))!;
+            Assert.That(ex.StatusCode, Is.EqualTo((uint)StatusCodes.BadNotConnected));
         }
 
         private async Task RespondAndIgnoreCloseAsync(WebSocket ws, CancellationToken ct)
