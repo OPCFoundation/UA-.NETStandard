@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server;
@@ -67,7 +68,89 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
             Assert.That(dataChange.ItemsInQueue, Is.GreaterThan(before));
         }
 
+        [Test]
+        public void DataChangeMembersOnAnEventItemReturnDefaults()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            using var queues = new MonitoredItemQueueFactory(telemetry);
+            var filter = new EventFilter();
+            using EventMonitoredItem eventItem = CreateEventItem(telemetry, queues, filter);
+            MonitoredItem item = eventItem;
+
+            item.AlwaysReportUpdates = true;
+            item.SetSemanticsChanged();
+            item.SetStructureChanged();
+            item.QueueValue(new DataValue(Variant.From(5)), null);
+            item.QueueValue(new DataValue(Variant.From(5)), null, true);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(item.DataChangeFilter, Is.Null);
+                Assert.That(item.IndexRange, Is.EqualTo(NumericRange.Null));
+                Assert.That(item.DataEncoding, Is.EqualTo(QualifiedName.Null));
+                Assert.That(item.AlwaysReportUpdates, Is.False);
+                Assert.That(item.MinimumSamplingInterval, Is.Zero);
+                Assert.That(item.TimeToNextSample, Is.EqualTo(int.MaxValue));
+                Assert.That(item.SamplingIntervalExpired(), Is.False);
+                Assert.That(item.EventFilter, Is.SameAs(eventItem.EventFilter));
+                Assert.That(item.MonitoringAllEvents, Is.EqualTo(eventItem.MonitoringAllEvents));
+                Assert.That(
+                    () => item.WaitForValuePublicationAsync(
+                        new Mock<ISession>().Object,
+                        new DataValue(Variant.From(5)),
+                        TimeSpan.FromSeconds(1)),
+                    Throws.InstanceOf<NotSupportedException>());
+            });
+        }
+
+        private static EventMonitoredItem CreateEventItem(
+            ITelemetryContext telemetry,
+            MonitoredItemQueueFactory queues,
+            EventFilter filter)
+        {
+            return new EventMonitoredItem(
+                CreateServer(telemetry, queues).Object,
+                new Mock<IAsyncNodeManager>().Object,
+                null!,
+                1,
+                2,
+                new ReadValueId { NodeId = ObjectIds.Server, AttributeId = Attributes.EventNotifier },
+                DiagnosticsMasks.All,
+                TimestampsToReturn.Server,
+                MonitoringMode.Reporting,
+                3,
+                filter,
+                filter,
+                0,
+                10,
+                true);
+        }
+
         private static DataChangeMonitoredItem CreateItem(
+            ITelemetryContext telemetry,
+            MonitoredItemQueueFactory queues)
+        {
+            return new DataChangeMonitoredItem(
+                CreateServer(telemetry, queues).Object,
+                new Mock<IAsyncNodeManager>().Object,
+                null!,
+                1,
+                2,
+                new ReadValueId { NodeId = new NodeId(1), AttributeId = Attributes.Value },
+                DiagnosticsMasks.All,
+                TimestampsToReturn.Server,
+                MonitoringMode.Reporting,
+                3,
+                null,
+                new MonitoringFilter(),
+                null,
+                1000,
+                10,
+                true,
+                1000);
+        }
+
+        private static Mock<IServerInternal> CreateServer(
             ITelemetryContext telemetry,
             MonitoredItemQueueFactory queues)
         {
@@ -85,25 +168,7 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
             server.Setup(s => s.ServerNodeManager).Returns(serverNodeManager.Object);
             server.Setup(s => s.Diagnostics).Returns(diagnostics.Object);
             server.Setup(s => s.Capabilities).Returns(capabilities.Object);
-
-            return new DataChangeMonitoredItem(
-                server.Object,
-                new Mock<IAsyncNodeManager>().Object,
-                null!,
-                1,
-                2,
-                new ReadValueId { NodeId = new NodeId(1), AttributeId = Attributes.Value },
-                DiagnosticsMasks.All,
-                TimestampsToReturn.Server,
-                MonitoringMode.Reporting,
-                3,
-                null,
-                new MonitoringFilter(),
-                null,
-                1000,
-                10,
-                true,
-                1000);
+            return server;
         }
     }
 }
