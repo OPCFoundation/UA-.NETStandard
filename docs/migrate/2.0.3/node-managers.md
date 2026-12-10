@@ -24,7 +24,7 @@ fluent node managers built on it. This is step 3 of issue
 - [Registration](#registration)
 - [Changed factories](#changed-factories)
 - [Suppressing the warning](#suppressing-the-warning)
-- [Changes in 2.1](#changes-in-21)
+- [Behaviour changes for asynchronous node managers](#behaviour-changes-for-asynchronous-node-managers)
 - [Removed in 2.1](#removed-in-21)
 
 ## UA0031
@@ -328,32 +328,13 @@ public class MyLegacyManager : CustomNodeManager2
 Framework targets. To silence it project-wide while you migrate, add
 `<NoWarn>$(NoWarn);UA0031</NoWarn>` (plus `CS0618` for .NET Framework).
 
-## Changes in 2.1
+<a id="changes-in-21"></a>
 
-**The deprecated synchronous API is removed.** Everything listed under
-[What is deprecated](#what-is-deprecated) is gone except `INodeManager`,
-`INodeManager2`, `INodeManager3`, `SyncNodeManagerAdapter` and
-`SyncNodeManagerAdapterFactory.ToSyncNodeManager`, which stay for
-`IAsyncNodeManager.SyncNodeManager` (see [What stays and why](#what-stays-and-why)).
-The obsolete overloads without the newer parameter are removed as well:
-`AsyncCustomNodeManager.AddPredefinedNodeAsync(context, node, ct)` (pass a
-`PredefinedNodeRegistration`, `PredefinedNodeRegistration.TopLevel` for a new
-registration), `SubscribeToEventsAsync` without `AllEventsRootChange`,
-`SubscribeToAllEventsAsync` without `AllEventsBinding` (also removed from
-`IAsyncNodeManager`; implement `IAllEventsSubscriptionAsyncNodeManager`, a
-manager without it receives no all-events subscriptions), the
-`TransferMonitoredItemsAsync` overloads without `MonitoredItemTransferOptions`,
-`EventManager.ReportEvent`, `MonitoredNode2.OnReportEvent` and
-`OnMonitoredNodeChanged`, the `MonitoredItem` constructor taking an
-`INodeManager`, `StandardServer.CreateMasterNodeManager` (override
-`CreateMasterNodeManagerAsync`), the public `MasterNodeManager` constructors
-that take preconstructed managers, the public virtual
-`MasterNodeManager.GetManagerHandleAsync(NodeId, ct)` (override the overload
-with an `OperationContext`; `IMasterNodeManager.GetManagerHandleAsync` stays)
-and the `INodeManager` overloads of
-`MasterNodeManager.RegisterNamespaceManagerAsync`/`UnregisterNamespaceManagerAsync`.
+## Behaviour changes for asynchronous node managers
 
-These changes affect custom node managers built on the asynchronous API.
+These changes ship in 2.0.3 and stay in 2.1. They affect custom node managers
+built on the asynchronous API, so code that builds and runs against 2.0.3 is
+already ready for them.
 
 **Permission checks fail closed for client requests.** Before a service
 operation the master node manager checks RolePermissions and
@@ -379,7 +360,8 @@ through: a SourceNode outside the address space must not suppress the event.
 `ValueTask<NodeMetadata?>`, matching their documented `null` results.
 Implementations and overrides change their return types; callers handle
 `null`. This is an annotation change only; with nullable reference types
-disabled nothing changes.
+disabled nothing changes. In 2.1 the handle is typed `NodeHandle?` instead of
+`object?`; see [Handles are typed](../2.1/node-managers.md#handles-are-typed).
 
 **`AddNode` registers like `AddPredefinedNodeAsync`.** The synchronous
 `IAsyncNodeManager.AddNode` of `AsyncCustomNodeManager` now assigns NodeIds to
@@ -415,6 +397,28 @@ preconstructed managers, the obsolete `AsyncCustomNodeManager` overloads,
 are removed too. Apart from deleting the `SyncNodeManager` member (and any use
 of the protected `AsyncCustomNodeManager.m_syncNodeManager` field), code that
 builds against 2.0.3 without `UA0031` warnings needs no change.
+
+The removed overloads and their replacements:
+
+- `AsyncCustomNodeManager.AddPredefinedNodeAsync(context, node, ct)`: pass a
+  `PredefinedNodeRegistration` (`PredefinedNodeRegistration.TopLevel` for a
+  new registration).
+- `SubscribeToEventsAsync` without `AllEventsRootChange`.
+- `SubscribeToAllEventsAsync` without `AllEventsBinding`, also removed from
+  `IAsyncNodeManager`: implement `IAllEventsSubscriptionAsyncNodeManager`.
+- The `TransferMonitoredItemsAsync` overloads without
+  `MonitoredItemTransferOptions`.
+- `StandardServer.CreateMasterNodeManager`: override
+  `CreateMasterNodeManagerAsync`.
+- The public virtual `MasterNodeManager.GetManagerHandleAsync(NodeId, ct)`.
+  A custom lookup implements `INodeManagerHandleLookup`; see
+  [Custom handle lookup on the master node manager](../../MigrationGuide.md#custom-handle-lookup-on-the-master-node-manager).
+- The `INodeManager` overloads of
+  `MasterNodeManager.RegisterNamespaceManagerAsync` /
+  `UnregisterNamespaceManagerAsync`.
+
+2.1 also changes the asynchronous service methods themselves; see
+[Node managers in 2.1](../2.1/node-managers.md).
 
 Three behaviours change with the adapters:
 

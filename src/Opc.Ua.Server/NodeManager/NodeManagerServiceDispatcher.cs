@@ -1107,7 +1107,7 @@ namespace Opc.Ua.Server
 
                 if (listType == typeof(ReadValueId))
                 {
-                    nodeId = (nodesList[i] as ReadValueId)?.NodeId ?? default;
+                    nodeId = nodesList[i] is ReadValueId readValueId ? readValueId.NodeId : default;
                 }
                 else if (listType == typeof(BrowseDescription))
                 {
@@ -1792,6 +1792,9 @@ namespace Opc.Ua.Server
 
                 var partition = OwnerPartition.Create(count);
                 ReadOperation[]? operations = null;
+
+                // the parsed index ranges, allocated for the first request item that has one.
+                NumericRange[]? indexRanges = null;
                 try
                 {
                     for (int ii = 0; ii < count; ii++)
@@ -1805,7 +1808,11 @@ namespace Opc.Ua.Server
 
                         // pre-validate and route the parameter: the node is resolved once and
                         // the permissions are checked on what was resolved.
-                        ServiceResult? error = ReadValueId.Validate(nodeToRead);
+                        ServiceResult? error = ReadValueId.Validate(nodeToRead, out NumericRange indexRange);
+                        if (!indexRange.IsNull)
+                        {
+                            (indexRanges ??= new NumericRange[count])[ii] = indexRange;
+                        }
                         IAsyncNodeManager? owner = null;
                         NodeHandle? handle = null;
                         NodeState? node = null;
@@ -1836,7 +1843,11 @@ namespace Opc.Ua.Server
                     // call each owner with the nodes routed to it.
                     if (partition.RoutedCount != 0)
                     {
-                        var batch = new OperationBatch<ReadValueId, DataValue>(nodesToRead, handles, nodes, values, errors);
+                        var batch = new OperationBatch<ReadValueId, DataValue>(nodesToRead, handles, nodes, values, errors)
+                        {
+                            // without a parsed range no request item has one.
+                            IndexRanges = indexRanges
+                        };
                         operations = partition.RentOperations<ReadOperation>();
                         partition.BeginPlacement();
                         for (int ii = 0; ii < count; ii++)
@@ -2370,6 +2381,9 @@ namespace Opc.Ua.Server
             ServiceResult[] errors = ArrayPool<ServiceResult>.Shared.Rent(count);
             var partition = OwnerPartition.Create(count);
             WriteOperation[]? operations = null;
+
+            // the parsed index ranges, allocated for the first write that has one.
+            NumericRange[]? indexRanges = null;
             try
             {
                 for (int ii = 0; ii < count; ii++)
@@ -2379,7 +2393,11 @@ namespace Opc.Ua.Server
                     // once, so the permission attributes are read into the array of the
                     // thread, as for one value.
                     WriteValue nodeToWrite = nodesToWrite[ii];
-                    ServiceResult? error = WriteValue.Validate(nodeToWrite);
+                    ServiceResult? error = WriteValue.Validate(nodeToWrite, out NumericRange indexRange);
+                    if (!indexRange.IsNull)
+                    {
+                        (indexRanges ??= new NumericRange[count])[ii] = indexRange;
+                    }
                     IAsyncNodeManager? owner = null;
                     NodeHandle? handle = null;
                     NodeState? node = null;
@@ -2431,7 +2449,11 @@ namespace Opc.Ua.Server
                 // call each owner with the writes routed to it.
                 if (partition.RoutedCount != 0)
                 {
-                    var batch = new OperationBatch<WriteValue, bool>(nodesToWrite, handles, nodes, null, errors);
+                    var batch = new OperationBatch<WriteValue, bool>(nodesToWrite, handles, nodes, null, errors)
+                    {
+                        // without a parsed range no write has one.
+                        IndexRanges = indexRanges
+                    };
                     operations = partition.RentOperations<WriteOperation>();
                     partition.BeginPlacement();
                     for (int ii = 0; ii < count; ii++)

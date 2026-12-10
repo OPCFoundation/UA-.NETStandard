@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Part 16 State Machines
 
 This guide describes the generic, extensible OPC UA Part 16 state-
@@ -35,6 +38,7 @@ the same activation and inactive-state quality handling.
 - [Server side — lifecycle mode](#server-side--lifecycle-mode)
   - [Stack-shipped state machine](#stack-shipped-state-machine)
   - [Inside a fluent node-manager build pipeline](#inside-a-fluent-node-manager-build-pipeline)
+  - [Which `AsStateMachine()` you get](#which-asstatemachine-you-get)
   - [Lifecycle ordering](#lifecycle-ordering)
 - [How the source-generator integrates](#how-the-source-generator-integrates)
 - [Guard clauses (fluent sugar)](#guard-clauses-fluent-sugar)
@@ -738,7 +742,7 @@ Callers that passed the state machine's `ObjectId` to
   `StateMachineBuilder.For<MyVendorFsm>(instance, ctx)` to attach
   behavior.
 * **Bind a method node to a cause.** `WithCause(methodNodeId)`
-  installs an `OnCallMethod2` handler that calls `DoCause(...)`. The
+  sets the method's `OnCall` handler to one that calls `DoCause(...)`. The
   cause id is derived from the method NodeId's numeric identifier
   (OPC UA convention); the cause→transition mapping is whatever the
   underlying FSM declared (`OnCause(...)` in definition mode or

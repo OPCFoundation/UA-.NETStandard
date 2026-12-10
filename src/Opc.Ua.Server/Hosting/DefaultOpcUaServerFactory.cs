@@ -5,6 +5,10 @@ using System;
 
 namespace Opc.Ua.Server.Hosting
 {
+    /// <summary>
+    /// Creates a <see cref="StandardServer"/> that resolves its components from the
+    /// container.
+    /// </summary>
     internal sealed class DefaultOpcUaServerFactory : IOpcUaServerFactory
     {
         public DefaultOpcUaServerFactory(IServiceProvider services)
@@ -14,7 +18,9 @@ namespace Opc.Ua.Server.Hosting
 
         public StandardServer CreateServer(ITelemetryContext telemetry, TimeProvider timeProvider)
         {
-            return new DependencyInjectionStandardServer(m_services, telemetry, timeProvider);
+            var server = new StandardServer(telemetry, timeProvider);
+            server.UseServices(m_services);
+            return server;
         }
 
         private readonly IServiceProvider m_services;

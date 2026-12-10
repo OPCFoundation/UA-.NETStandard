@@ -1,30 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software
- * is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Runtime.CompilerServices;
@@ -297,7 +272,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     throw new AssertionException("Disposal did not report deferred cleanup.");
                 Assert.That(candidate.IsAlive, Is.True);
                 Assert.That(cleanup.Completion.IsCompleted, Is.False);
-                AssertPrivateCleanupCounts(candidate, 0, 0);
+                AssertPrivateCleanupCounts(gate, 0, 0);
 
                 UnregisterPrivateCandidate(catalog, candidate, expected: true);
                 Assert.That(cleanup.Completion.IsCompleted, Is.False);
@@ -306,7 +281,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 // Observe the owned worker itself after the bounded wait, before releasing gate storage.
                 await aggregate.ConfigureAwait(false);
                 await cleanup.Completion.WaitAsync(timeout.Token).ConfigureAwait(false);
-                AssertPrivateCleanupCounts(candidate, 1, 1);
+                // Once cleanup completed only the weak reference holds the manager, and a
+                // collection may already have run; the gate keeps the counts.
+                AssertPrivateCleanupCounts(gate, 1, 1);
                 await Task.Yield();
                 for (int attempt = 0; attempt < 3 && candidate.IsAlive; attempt++)
                 {
@@ -402,18 +379,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Observes cleanup counts without retaining the manager across the collection assertion.
+        /// Observes cleanup counts through the gate, without retaining the manager across
+        /// the collection assertion.
         /// </summary>
-        /// <exception cref="AssertionException"></exception>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void AssertPrivateCleanupCounts(WeakReference candidate, int deletes, int disposals)
+        private static void AssertPrivateCleanupCounts(OneShotConformanceReadGate gate, int deletes, int disposals)
         {
-            if (candidate.Target is not GatedConformanceNodeManager manager)
-            {
-                throw new AssertionException("The private candidate was collected before cleanup was observed.");
-            }
-            Assert.That(manager.DeleteCount, Is.EqualTo(deletes));
-            Assert.That(manager.DisposeCount, Is.EqualTo(disposals));
+            Assert.That(gate.CleanupDeleteCount, Is.EqualTo(deletes));
+            Assert.That(gate.CleanupDisposeCount, Is.EqualTo(disposals));
         }
 
         /// <summary>
@@ -593,6 +565,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public override async ValueTask DeleteAddressSpaceAsync(CancellationToken cancellationToken = default)
             {
                 Interlocked.Increment(ref m_deletes);
+                m_gate.RecordDelete();
                 RecordCleanup();
                 await base.DeleteAddressSpaceAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -601,6 +574,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public override async ValueTask DisposeAsync()
             {
                 Interlocked.Increment(ref m_disposals);
+                m_gate.RecordDispose();
                 RecordCleanup();
                 await base.DisposeAsync().ConfigureAwait(false);
                 Volatile.Write(ref m_disposed, 1);

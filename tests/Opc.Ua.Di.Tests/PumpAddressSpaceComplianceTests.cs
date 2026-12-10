@@ -1373,14 +1373,15 @@ namespace Opc.Ua.Di.Tests
             return condition();
         }
 
-        public sealed class ComplianceCaptureServer : DependencyInjectionStandardServer
+        public sealed class ComplianceCaptureServer : StandardServer
         {
             public ComplianceCaptureServer(
                 IServiceProvider services,
                 ITelemetryContext telemetry,
                 TimeProvider timeProvider)
-                : base(services, telemetry, timeProvider)
+                : base(telemetry, timeProvider)
             {
+                UseServices(services);
             }
 
             public static IServerInternal? StartedInstance => Volatile.Read(ref s_startedInstance);

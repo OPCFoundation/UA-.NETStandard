@@ -232,9 +232,9 @@ namespace Opc.Ua.XRegistry.Tests
                 Assert.That(resolved.IsNull, Is.False);
                 Assert.That(resolved.Span.ToArray(), Is.EqualTo(document));
                 Assert.That(requested, Is.Not.Null);
-                Assert.That(requested!.NodeId, Is.EqualTo(new NodeId(contentId, 1)),
+                Assert.That(requested!.Value.NodeId, Is.EqualTo(new NodeId(contentId, 1)),
                     "The fast path addresses the resource by an Opaque NodeId built from the content id.");
-                Assert.That(requested.IndexRange, Is.Not.Null.And.Not.Empty,
+                Assert.That(requested!.Value.IndexRange, Is.Not.Null.And.Not.Empty,
                     "The read is range-based, so a document larger than MaxByteStringLength is " +
                     "fetched in slices instead of failing.");
             });

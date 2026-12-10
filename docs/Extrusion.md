@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Extrusion servers and clients
 
 The `Opc.Ua.Extrusion.Server` and `Opc.Ua.Extrusion.Client` packages implement

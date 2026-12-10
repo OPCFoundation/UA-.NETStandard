@@ -29,10 +29,10 @@ namespace Opc.Ua.Server
         /// shutdown that retains completed stages across stop attempts.
         /// </summary>
         /// <remarks>
-        /// Nested in <see cref="StandardServer"/> because the startup builds the server
-        /// through the protected virtual factory methods (CreateMasterNodeManagerAsync,
-        /// CreateSessionManager, OnServerStarted and so on) that derived servers override.
-        /// The order of the start sequence is unchanged.
+        /// Nested in <see cref="StandardServer"/> because the startup resolves the server
+        /// components through <see cref="Services"/> and calls the protected virtual hooks
+        /// (CreateMasterNodeManagerAsync, OnServerStarted and so on) that derived servers
+        /// override. The order of the start sequence is unchanged.
         /// </remarks>
         private sealed class ServerLifecycle
         {
@@ -54,6 +54,11 @@ namespace Opc.Ua.Server
             /// </summary>
             /// <param name="configuration">The configuration of the server.</param>
             /// <param name="cancellationToken">Cancels the startup.</param>
+            [SuppressMessage(
+                "Reliability",
+                "CA2000:Dispose objects before losing scope",
+                Justification = "The managers are bound to the server internals, which own them; " +
+                    "CleanupFailedStartupAsync releases those a failed startup did not bind.")]
             public async ValueTask StartAsync(ApplicationConfiguration configuration, CancellationToken cancellationToken)
             {
                 m_server.m_nodeManagerLifecycle.PrepareForStartup();
@@ -65,6 +70,12 @@ namespace Opc.Ua.Server
                 // startup still has to shut it down.
                 ISessionManager? boundSessionManager = null;
                 ISubscriptionManager? unregisteredSubscriptionManager = null;
+                // bound and started: a startup that fails later (e.g. in the discovery
+                // setup) still has to shut it down before the datastore is disposed.
+                ISubscriptionManager? boundSubscriptionManager = null;
+                // a registered instance stays with its owner and is only shut down.
+                bool ownsSessionManager = true;
+                bool ownsSubscriptionManager = true;
                 NodeManagerLifecycle.InitialPublication? initialPublication = null;
                 try
                 {
@@ -129,7 +140,10 @@ namespace Opc.Ua.Server
                             cancellationToken).ConfigureAwait(false);
                     }
 
-                    m_server.m_serverInternal.SetRoleManager(m_server.CreateRoleManager(m_server.m_serverInternal, configuration));
+                    if (m_server.CreateRoleManager(m_server.m_serverInternal, configuration, out bool ownsRoleManager) is { } roleManager)
+                    {
+                        m_server.m_serverInternal.SetRoleManager(roleManager, ownsRoleManager);
+                    }
 
                     if (m_server.CreateUserManagement(m_server.m_serverInternal, configuration) is { } userManagement)
                     {
@@ -154,14 +168,15 @@ namespace Opc.Ua.Server
                     m_server.m_logger.ServerCreateSessionManager();
                     ISessionManager sessionManager = m_server.CreateSessionManager(
                         m_server.m_serverInternal,
-                        configuration);
+                        configuration,
+                        out ownsSessionManager);
                     unregisteredSessionManager = sessionManager;
                     await sessionManager.StartupAsync(cancellationToken)
                         .ConfigureAwait(false);
 
                     // use event to trigger channel that should not be closed.
                     sessionManager.SessionChannelKeepAlive += m_server.SessionChannelKeepAliveEvent;
-                    m_server.m_serverInternal.BindSessionManager(sessionManager);
+                    m_server.m_serverInternal.BindSessionManager(sessionManager, ownsSessionManager);
                     boundSessionManager = sessionManager;
                     unregisteredSessionManager = null;
 
@@ -169,16 +184,15 @@ namespace Opc.Ua.Server
                     m_server.m_logger.ServerCreateResourceManager();
                     ResourceManager resourceManager = m_server.CreateResourceManager(
                         m_server.m_serverInternal,
-                        configuration);
+                        configuration,
+                        out bool ownsResourceManager);
 
                     // create the manager responsible for incoming requests.
                     m_server.m_logger.ServerCreateRequestManager();
-                    RequestManager requestManager = m_server.CreateRequestManager(
-                        m_server.m_serverInternal,
-                        configuration);
+                    RequestManager requestManager = CreateRequestManager(m_server.m_serverInternal);
 
                     // bound before the node managers are created, like the session manager.
-                    m_server.m_serverInternal.BindRequestManagers(resourceManager, requestManager);
+                    m_server.m_serverInternal.BindRequestManagers(resourceManager, requestManager, ownsResourceManager);
 
                     //create the main node manager factory
                     IMainNodeManagerFactory mainNodeManagerFactory = m_server.CreateMainNodeManagerFactory(m_server.m_serverInternal, configuration);
@@ -242,9 +256,8 @@ namespace Opc.Ua.Server
 
                     // create the manager responsible for aggregates.
                     m_server.m_logger.ServerCreateAggregateManager();
-                    AggregateManager aggregateManager = await m_server.CreateAggregateManagerAsync(
+                    AggregateManager aggregateManager = await CreateAggregateManagerAsync(
                         m_server.m_serverInternal,
-                        configuration,
                         cancellationToken).ConfigureAwait(false);
                     if (configuration.ServerConfiguration is { } serverConfiguration)
                     {
@@ -258,12 +271,12 @@ namespace Opc.Ua.Server
                     // create the manager responsible for modelling rules.
                     m_server.m_logger.ServerCreateModellingRulesManager();
                     m_server.m_serverInternal.SetModellingRulesManager(
-                        await m_server.CreateModellingRulesManagerAsync(m_server.m_serverInternal, configuration, cancellationToken).ConfigureAwait(false));
+                        await CreateModellingRulesManagerAsync(m_server.m_serverInternal, cancellationToken).ConfigureAwait(false));
 
                     // create the manager responsible for conformance units / server profiles.
                     m_server.m_logger.ServerCreateConformanceUnitsManager();
                     m_server.m_serverInternal.SetConformanceUnitsManager(
-                        await m_server.CreateConformanceUnitsManagerAsync(m_server.m_serverInternal, configuration, cancellationToken).ConfigureAwait(false));
+                        await CreateConformanceUnitsManagerAsync(m_server.m_serverInternal, cancellationToken).ConfigureAwait(false));
 
                     // describe every namespace the server exposes with a
                     // NamespaceMetadata Object (OPC 10000-5) so clients can
@@ -272,17 +285,17 @@ namespace Opc.Ua.Server
                         .ConfigureAwait(false);
 
                     //create the MonitoredItemQueueFactory
-                    IMonitoredItemQueueFactory? monitoredItemQueueFactory
+                    IMonitoredItemQueueFactory monitoredItemQueueFactory
                         = m_server.CreateMonitoredItemQueueFactory(
                         m_server.m_serverInternal,
-                        configuration);
+                        configuration,
+                        out bool ownsMonitoredItemQueueFactory);
 
                     //add the MonitoredItemQueueFactory to the datastore; a factory the server
                     //does not own (e.g. supplied by the caller) survives restarts.
                     m_server.m_serverInternal.SetMonitoredItemQueueFactory(
-                        monitoredItemQueueFactory!,
-                        ownsFactory: monitoredItemQueueFactory != null &&
-                            m_server.OwnsMonitoredItemQueueFactory(monitoredItemQueueFactory));
+                        monitoredItemQueueFactory,
+                        ownsFactory: ownsMonitoredItemQueueFactory);
 
                     //create the SubscriptionStore
                     ISubscriptionStore? subscriptionStore = m_server.CreateSubscriptionStore(
@@ -293,8 +306,10 @@ namespace Opc.Ua.Server
                     m_server.m_serverInternal.SetSubscriptionStore(subscriptionStore!);
 
                     IHistoryContinuationPointStore? historyContinuationPointStore =
-                        m_server.HistoryContinuationPointStore ??
-                        subscriptionStore as IHistoryContinuationPointStore;
+                        m_server.CreateHistoryContinuationPointStore(
+                            m_server.m_serverInternal,
+                            configuration,
+                            subscriptionStore);
                     if (historyContinuationPointStore != null)
                     {
                         m_server.m_serverInternal.SetHistoryContinuationPointStore(
@@ -305,14 +320,15 @@ namespace Opc.Ua.Server
                     m_server.m_logger.ServerCreateSubscriptionManager();
                     ISubscriptionManager subscriptionManager = m_server.CreateSubscriptionManager(
                         m_server.m_serverInternal,
-                        configuration);
+                        configuration,
+                        out ownsSubscriptionManager);
                     unregisteredSubscriptionManager = subscriptionManager;
                     await subscriptionManager.StartupAsync(cancellationToken)
                         .ConfigureAwait(false);
 
                     // add the subscription manager to the datastore, next to the session manager.
-                    m_server.m_serverInternal.SetSessionManager(sessionManager, subscriptionManager);
-                    boundSessionManager = null;
+                    m_server.m_serverInternal.SetSessionManager(sessionManager, subscriptionManager, ownsSubscriptionManager);
+                    boundSubscriptionManager = subscriptionManager;
                     unregisteredSubscriptionManager = null;
 
                     // every subsystem is bound; refuse any further binding so nothing can
@@ -336,7 +352,10 @@ namespace Opc.Ua.Server
                         initialPublication,
                         unregisteredSessionManager,
                         boundSessionManager,
-                        unregisteredSubscriptionManager).ConfigureAwait(false);
+                        unregisteredSubscriptionManager,
+                        boundSubscriptionManager,
+                        ownsSessionManager,
+                        ownsSubscriptionManager).ConfigureAwait(false);
                     if (publicationFailure is not null)
                     {
                         throw new AggregateException(
@@ -352,7 +371,10 @@ namespace Opc.Ua.Server
                         initialPublication,
                         unregisteredSessionManager,
                         boundSessionManager,
-                        unregisteredSubscriptionManager).ConfigureAwait(false);
+                        unregisteredSubscriptionManager,
+                        boundSubscriptionManager,
+                        ownsSessionManager,
+                        ownsSubscriptionManager).ConfigureAwait(false);
                     Exception failure = publicationFailure is null
                         ? e
                         : new AggregateException("Startup and initial-publication cleanup failed.", e, publicationFailure);
@@ -442,6 +464,9 @@ namespace Opc.Ua.Server
                 // Endpoint-dependent contributors cannot advertise security profiles during the earlier address-space pass.
                 await m_server.m_serverInternal.ConformanceUnitsManager.PublishAsync(cancellationToken).ConfigureAwait(false);
 
+                // the reverse connections skip their ticks until the server accepts connections.
+                m_server.StartReverseConnect(configuration);
+
                 m_server.OnServerStarted(m_server.m_serverInternal);
 
                 // OPC 10000-12 §7.8.3: start periodic certificate-expiration and
@@ -462,6 +487,7 @@ namespace Opc.Ua.Server
             /// </summary>
             private async ValueTask DisposeUnregisteredManagersAsync(
                 ISessionManager? sessionManager,
+                ISessionManager? ownedSessionManager,
                 ISubscriptionManager? subscriptionManager,
                 List<Exception> failures)
             {
@@ -478,7 +504,7 @@ namespace Opc.Ua.Server
                     }
                     try
                     {
-                        sessionManager.Dispose();
+                        ownedSessionManager?.Dispose();
                     }
                     catch (Exception e) when (e is not OutOfMemoryException)
                     {
@@ -513,7 +539,10 @@ namespace Opc.Ua.Server
                 NodeManagerLifecycle.InitialPublication? initialPublication,
                 ISessionManager? sessionManager,
                 ISessionManager? boundSessionManager,
-                ISubscriptionManager? subscriptionManager)
+                ISubscriptionManager? subscriptionManager,
+                ISubscriptionManager? boundSubscriptionManager,
+                bool ownsSessionManager,
+                bool ownsSubscriptionManager)
             {
                 var failures = new List<Exception>();
                 if (initialPublication is not null &&
@@ -521,24 +550,58 @@ namespace Opc.Ua.Server
                 {
                     failures.Add(publicationFailure);
                 }
-                await DisposeUnregisteredManagersAsync(sessionManager, subscriptionManager, failures).ConfigureAwait(false);
-                if (boundSessionManager is not null)
+                await DisposeUnregisteredManagersAsync(
+                    sessionManager,
+                    ownsSessionManager ? sessionManager : null,
+                    ownsSubscriptionManager ? subscriptionManager : null,
+                    failures).ConfigureAwait(false);
+                // the consumer stages this cleanup completed; a failed one retains the
+                // datastore and its dependencies for StopAsync to retry, as a failed stop does.
+                ShutdownStage stoppedConsumers = ShutdownStage.None;
+                bool consumerFailed = false;
+                if (boundSubscriptionManager is not null)
                 {
-                    // bound before the node managers started, but the startup failed before the
-                    // subscription manager joined it: the datastore disposes it, the startup stops it.
-                    boundSessionManager.SessionChannelKeepAlive -= m_server.SessionChannelKeepAliveEvent;
+                    // started and bound, but a later step failed: stop it before its session
+                    // manager and the datastore it depends on; the datastore disposes it if owned.
                     try
                     {
-                        await boundSessionManager.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
+                        await boundSubscriptionManager.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
+                        stoppedConsumers |= ShutdownStage.Subscriptions;
                     }
                     catch (Exception e) when (e is not OutOfMemoryException)
                     {
                         m_server.m_logger.ReleasingManagerOfFailedStartupFailed(e);
                         failures.Add(e);
+                        consumerFailed = true;
+                    }
+                }
+                if (boundSessionManager is not null)
+                {
+                    // bound before the node managers started: the datastore disposes it if
+                    // owned, the startup stops it.
+                    boundSessionManager.SessionChannelKeepAlive -= m_server.SessionChannelKeepAliveEvent;
+                    try
+                    {
+                        await boundSessionManager.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
+                        stoppedConsumers |= ShutdownStage.Sessions;
+                    }
+                    catch (Exception e) when (e is not OutOfMemoryException)
+                    {
+                        m_server.m_logger.ReleasingManagerOfFailedStartupFailed(e);
+                        failures.Add(e);
+                        consumerFailed = true;
                     }
                 }
                 ServerInternalData? serverInternal = m_server.m_serverInternal;
-                if (serverInternal is not null)
+                if (serverInternal is not null && consumerFailed)
+                {
+                    // a manager may still use the address space and the stores: keep them,
+                    // and let StopAsync retry only the consumer stages that failed.
+                    m_shutdownProgress
+                        .GetValue(serverInternal, static _ => new ShutdownProgress())
+                        .CompletedStages |= stoppedConsumers;
+                }
+                else if (serverInternal is not null)
                 {
                     await RunShutdownStageAsync(failures, serverInternal.DrainRoleStateBindingAsync).ConfigureAwait(false);
                     if (serverInternal.BoundNodeManager is not null)

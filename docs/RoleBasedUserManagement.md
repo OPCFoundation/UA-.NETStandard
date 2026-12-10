@@ -1,4 +1,12 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Role-Based Security (OPC UA Part 18)
+
+This guide describes how the server maps user identities to roles, how the
+Part 18 RoleSet and UserManagement objects are bound, and how clients manage
+roles. It is for server developers and administrators who configure access by
+role.
 
 ## Contents
 
@@ -8,13 +16,12 @@
   - [Authoring an identity-mapping rule with claims](#authoring-an-identity-mapping-rule-with-claims)
   - [RoleConfigurationChanged event](#roleconfigurationchanged-event)
   - [Typed-proxy address-space binding](#typed-proxy-address-space-binding)
-  - [Default impersonation flow](#default-impersonation-flow)
+  - [Default role grants](#default-role-grants)
   - [User Management (Part 18 §5)](#user-management-part-18-5)
   - [User name / password storage](#user-name--password-storage)
 - [Client side](#client-side)
   - [Bounded role snapshots](#bounded-role-snapshots)
 - [GDS](#gds)
-- [Known limitations](#known-limitations)
 - [References](#references)
 
 ## Overview
@@ -134,7 +141,7 @@ require both a role and a group simultaneously, implement a custom
 
 ### Typed-proxy address-space binding
 
-`RoleStateBinding.BindAsync(serverNodeManager, roleManager, auditServer)` uses the source-generated typed proxies (`RoleSetState`, `RoleState`, `AddIdentityMethodState`, `AddRoleMethodState`, ...). Each typed `OnCallAsync` delegate:
+`RoleStateBinding.BindAsync(serverNodeManager, roleManager, auditServer)` uses the source-generated typed proxies (`RoleSetState`, `RoleState`, `AddIdentityMethodState`, `AddRoleMethodState`, ...). Each typed `OnCall` handler:
 
 1. Enforces `RoleAuthorizationGate.CheckAdmin` (SecurityAdmin role over a `SignAndEncrypt` channel) - returns `Bad_SecurityModeInsufficient` or `Bad_UserAccessDenied` otherwise (Part 18 4.2 / 4.4).
 2. Delegates to `IRoleManager`.
@@ -149,7 +156,7 @@ and RoleState are reused. Cleanup rechecks the role manager and conditionally
 claims the removed generation before deleting the node. A failed AddRole that
 never acquired a binding cannot delete the foreign node that caused its collision.
 
-### Default impersonation flow
+### Default role grants
 
 Per Part 3 4.9 and Part 18 4.3 the default `RoleManager` rules already grant:
 
@@ -178,8 +185,10 @@ the previous grants before the session can publish them.
 The Part 18 §5 `UserManagementType` is bound to the standard
 `Server.ServerConfiguration.UserManagement` object (NodeId `i=24290`).
 For DI-hosted servers, register `IUserManagement` in the service collection
-before building the host. For a custom non-DI `StandardServer`, override
-`CreateUserManagement`. These startup hooks supply the implementation before
+before building the host. For a server constructed without a host, register it
+on the server before it starts:
+`server.Services.AddSingleton<IUserManagement>(userManagement)`. Either
+registration supplies the implementation before
 the server configuration service binds the address space. The default
 `UserManagement` implementation wraps
 an existing `IUserDatabase` for credential persistence. Built-in
@@ -360,11 +369,7 @@ The GDS adds the following roles in addition to the standard well-known set:
 - `RegistrationAuthorityAdmin`
 - `ApplicationSelfAdmin`
 
-See [GdsRole.cs](https://github.com/OPCFoundation/UA-.NETStandard/blob/main/src/Opc.Ua.Gds.Server/RoleBasedUserManagement/GdsRole.cs).
-
-## Known limitations
-
-- **Integration tests for end-to-end RoleSet / UserManagement scenarios** (e.g. AddRole over the wire followed by browse + AddIdentity + activated session under the new grant) are tracked as a follow-up.
+See [GdsRole.cs](../src/Opc.Ua.Gds.Server/RoleBasedUserManagement/GdsRole.cs).
 
 ## References
 
