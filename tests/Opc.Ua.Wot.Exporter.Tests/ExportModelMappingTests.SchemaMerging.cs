@@ -5,6 +5,7 @@ using System;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Export;
@@ -174,6 +175,20 @@ namespace Opc.Ua.Wot.Exporter.Tests
                 }
                 if (schema.TryGetProperty("items", out JsonElement items) &&
                     !value.EnumerateArray().All(item => MatchesSchema(items, item)))
+                {
+                    return false;
+                }
+            }
+            if (value.ValueKind == JsonValueKind.String)
+            {
+                string text = value.GetString()!;
+                if ((schema.TryGetProperty("minLength", out JsonElement minimumLength) &&
+                    text.Length < minimumLength.GetInt64()) ||
+                    (schema.TryGetProperty("maxLength", out JsonElement maximumLength) &&
+                        text.Length > maximumLength.GetInt64()) ||
+                    (schema.TryGetProperty("pattern", out JsonElement pattern) &&
+                        !Regex.IsMatch(text, pattern.GetString()!, RegexOptions.CultureInvariant,
+                            TimeSpan.FromSeconds(1))))
                 {
                     return false;
                 }

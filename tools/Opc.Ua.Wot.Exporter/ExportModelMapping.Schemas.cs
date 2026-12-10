@@ -44,6 +44,14 @@ namespace Opc.Ua.Wot.Exporter
         /// </summary>
         private void VisitSchemas(JsonObject parent, string pointer, string href, List<string> diagnostics)
         {
+            List<JsonObject>? fields = null;
+            if (String(parent, "uav:mapToType") is { } identity &&
+                ValueDefinition(CanonicalIdentity(identity), []) is { } definition &&
+                definition["uav:fields"] is JsonArray declared)
+            {
+                fields = EffectiveFields(String(definition, "uav:dataTypeId") ?? CanonicalIdentity(identity),
+                    declared, [], pointer, href, diagnostics);
+            }
             foreach (string member in s_schemaMembers)
             {
                 if (parent[member] is JsonObject schema)
@@ -61,6 +69,12 @@ namespace Opc.Ua.Wot.Exporter
                 {
                     if (value is JsonObject schema)
                     {
+                        if (map == "properties" &&
+                            fields?.FirstOrDefault(
+                                field => String(field, "uav:fieldName") == key) is { } field)
+                        {
+                            schema["uav:allowSubtypes"] = field["uav:allowSubtypes"]?.GetValue<bool>() == true;
+                        }
                         ApplySchema(schema, pointer + "/" + map + "/" + Escape(key), false, href, diagnostics);
                     }
                 }
@@ -110,8 +124,10 @@ namespace Opc.Ua.Wot.Exporter
             }
             identity = CanonicalIdentity(identity);
             int rank = schema["uav:valueRank"]?.GetValue<int>() ?? -1;
+            ReplaceNativeOptionSetShape(schema, identity, rank);
             VisitSchemas(schema, pointer, href, diagnostics);
-            JsonObject canonical = ValueSchema(identity, rank, pointer, href, diagnostics, []);
+            JsonObject canonical = ValueSchema(identity, rank, pointer, href, diagnostics, [],
+                schema["uav:allowSubtypes"]?.GetValue<bool>());
             ApplyDimensions(canonical, schema["uav:arrayDimensions"] as JsonArray);
             (decimal Minimum, decimal Maximum)? storageBounds =
                 integerProperty ? PropertyIntegerBounds(identity) : null;
@@ -123,6 +139,54 @@ namespace Opc.Ua.Wot.Exporter
             if (storageBounds is { } bounds)
             {
                 AddStorageBounds(schema, bounds, pointer);
+            }
+        }
+
+        /// <summary>
+        /// Removes the converter's native OptionSet fields before applying the named-bit value projection.
+        /// </summary>
+        private void ReplaceNativeOptionSetShape(JsonObject schema, string identity, int rank)
+        {
+            if (Terminal(identity, []) != "i=12755")
+            {
+                return;
+            }
+            if (rank >= 0 && schema["items"] is JsonObject items)
+            {
+                ReplaceNativeOptionSetShape(items, identity, rank == 1 ? -1 : rank - 1);
+                return;
+            }
+            if (rank is -3 or -2 && schema["oneOf"] is JsonArray alternatives)
+            {
+                foreach (JsonObject alternative in alternatives.OfType<JsonObject>())
+                {
+                    ReplaceNativeOptionSetShape(alternative, identity,
+                        String(alternative, "type") == "array" ? 1 : -1);
+                }
+                return;
+            }
+            if (String(schema, "type") != "object" ||
+                schema["properties"] is not JsonObject properties ||
+                properties["Value"] is not JsonObject value ||
+                properties["ValidBits"] is not JsonObject validBits ||
+                String(value, "uav:mapToType") != "i=15" ||
+                String(validBits, "uav:mapToType") != "i=15")
+            {
+                return;
+            }
+            properties.Remove("Value");
+            properties.Remove("ValidBits");
+            schema.Remove("type");
+            schema.Remove("additionalProperties");
+            if (schema["required"] is JsonArray required)
+            {
+                for (int i = required.Count - 1; i >= 0; i--)
+                {
+                    if (required[i]?.GetValue<string>() is "Value" or "ValidBits")
+                    {
+                        required.RemoveAt(i);
+                    }
+                }
             }
         }
 
@@ -765,7 +829,8 @@ namespace Opc.Ua.Wot.Exporter
 
         /// <summary>Preserves field metadata at the generated value occurrence.</summary>
         private static readonly string[] s_fieldMetadata =
-            ["uav:valueRank", "uav:arrayDimensions", "title", "titles", "description", "descriptions", "@context"];
+            ["uav:valueRank", "uav:arrayDimensions", "uav:allowSubtypes",
+                "title", "titles", "description", "descriptions", "@context"];
 
         /// <summary>Identifies a projected field independently of its document's locale.</summary>
         private static readonly string[] s_fieldIdentityMembers =

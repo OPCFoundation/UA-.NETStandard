@@ -210,9 +210,13 @@ namespace Opc.Ua.Wot.Exporter.Tests
                     </Field>
                   </Definition>
                 </UADataType>
+                <UAVariable NodeId="ns=1;i=4001" BrowseName="OptionSetLength" DataType="i=7">
+                  <References><Reference ReferenceType="i=46" IsForward="false">ns=1;i=3001</Reference></References>
+                  <Value><UInt32 xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">4</UInt32></Value>
+                </UAVariable>
                 """);
             source.Items = [.. source.Items!.Where(node => node.NodeId != "ns=1;i=3002"),
-                .. child.Items!.OfType<UADataType>()];
+                .. child.Items!.Where(node => node is UADataType or UAVariable)];
             WotConversionResult<WotDocumentSet> result = await WotNodeSetConverter
                 .FromNodeSetDocumentsAsync(source, "model").ConfigureAwait(false);
             Assert.That(result.Success, Is.True, string.Join(Environment.NewLine, result.Diagnostics));

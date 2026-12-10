@@ -71,7 +71,6 @@ namespace Opc.Ua.Wot.Exporter
                     }
                     properties.Add(name, bit);
                 }
-                long encodedLength = 4 * (((long)length.Value + 2) / 3);
                 properties[k_optionSetNativeValue] = new JsonObject
                 {
                     ["type"] = "object",
@@ -79,11 +78,11 @@ namespace Opc.Ua.Wot.Exporter
                     ["required"] = new JsonArray("dataTypeId", "value", "validBits"),
                     ["properties"] = new JsonObject
                     {
-                        ["dataTypeId"] = polymorphic
+                        ["dataTypeId"] = polymorphic || allowSubtypes == false
                             ? new JsonObject { ["const"] = candidate }
                             : new JsonObject { ["type"] = "string" },
-                        ["value"] = OptionSetMaskSchema(encodedLength),
-                        ["validBits"] = OptionSetMaskSchema(encodedLength)
+                        ["value"] = OptionSetMaskSchema(length.Value),
+                        ["validBits"] = OptionSetMaskSchema(length.Value)
                     }
                 };
                 var branch = new JsonObject
@@ -150,14 +149,26 @@ namespace Opc.Ua.Wot.Exporter
         /// <summary>
         /// Expresses canonical base64 mask storage without allocating a native mask.
         /// </summary>
-        private static JsonObject OptionSetMaskSchema(long encodedLength)
+        private static JsonObject OptionSetMaskSchema(uint byteLength)
         {
+            long encodedLength = 4 * (((long)byteLength + 2) / 3);
+            string tail = (byteLength % 3) switch
+            {
+                1 => "[A-Za-z0-9+/][AQgw]==",
+                2 => "[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=",
+                _ => string.Empty
+            };
             return new JsonObject
             {
                 ["type"] = "string",
                 ["contentEncoding"] = "base64",
                 ["minLength"] = encodedLength,
-                ["maxLength"] = encodedLength
+                ["maxLength"] = encodedLength,
+                ["pattern"] = "^(?:[A-Za-z0-9+/]{4}){" +
+                    (byteLength / 3).ToString(CultureInfo.InvariantCulture) +
+                    "}" +
+                    tail +
+                    "$"
             };
         }
 
@@ -257,7 +268,7 @@ namespace Opc.Ua.Wot.Exporter
                         LocalName: "UInt32",
                         NamespaceURI: "http://opcfoundation.org/UA/2008/02/Types.xsd"
                     } value ||
-                    !uint.TryParse(value.InnerText, NumberStyles.None, CultureInfo.InvariantCulture,
+                    !uint.TryParse(value.InnerText, NumberStyles.Integer, CultureInfo.InvariantCulture,
                         out uint explicitLength) ||
                     explicitLength == 0 ||
                     (length is not null && length != explicitLength))
@@ -265,6 +276,17 @@ namespace Opc.Ua.Wot.Exporter
                     throw new FormatException($"Invalid or changed inherited OptionSetLength at '{identity}'.");
                 }
                 length = explicitLength;
+            }
+            long highest = fields.Values.Select(field => field["uav:enumValue"]!.GetValue<long>())
+                .DefaultIfEmpty(-1).Max();
+            if (highest >= (long)uint.MaxValue * 8 ||
+                (length is not null && highest >= (long)length.Value * 8))
+            {
+                throw new FormatException($"Invalid OptionSetLength for '{identity}'.");
+            }
+            if (!IsAbstractDataType(identity) && length is null && highest >= 0)
+            {
+                length = (uint)((highest + 8) / 8);
             }
             return length;
         }
