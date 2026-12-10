@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Role-Based Security (OPC UA Part 18)
 
 ## Contents
@@ -178,8 +183,10 @@ the previous grants before the session can publish them.
 The Part 18 §5 `UserManagementType` is bound to the standard
 `Server.ServerConfiguration.UserManagement` object (NodeId `i=24290`).
 For DI-hosted servers, register `IUserManagement` in the service collection
-before building the host. For a custom non-DI `StandardServer`, override
-`CreateUserManagement`. These startup hooks supply the implementation before
+before building the host. For a server constructed without a host, register it
+on the server before it starts:
+`server.Services.AddSingleton<IUserManagement>(userManagement)`. Either
+registration supplies the implementation before
 the server configuration service binds the address space. The default
 `UserManagement` implementation wraps
 an existing `IUserDatabase` for credential persistence. Built-in

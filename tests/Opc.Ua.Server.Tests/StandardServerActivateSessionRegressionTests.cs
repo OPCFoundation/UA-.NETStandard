@@ -183,6 +183,8 @@ namespace Opc.Ua.Server.Tests
             public ActivateTestServer(ITelemetryContext telemetry)
                 : base(telemetry)
             {
+                Services.AddComponent<ISessionManager>(
+                    (server, configuration) => new CancellingSessionManager(server, configuration, this));
             }
 
             public bool ThrowFromAdditionalParameters { get; set; }
@@ -193,12 +195,6 @@ namespace Opc.Ua.Server.Tests
 
             public Action CloseDuringPostCommit { get; set; } = null!;
 
-            protected override ISessionManager CreateSessionManager(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                return new CancellingSessionManager(server, configuration, this);
-            }
 
             protected override AdditionalParametersType ActivateSessionProcessAdditionalParameters(
                 ISession session,

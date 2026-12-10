@@ -24,8 +24,8 @@ namespace Opc.Ua.Server.Tests
         public async Task QueuedCallbackAfterShutdownCannotConnectOrRearmAsync(bool dispose)
         {
             var scheduler = new QueuedTimerScheduler();
-            using var server = new ReverseConnectServer(NUnitTelemetryContext.Create(), scheduler.Clock.Object);
-            server.AddReverseConnection(s_clientUrl);
+            using var server = new StandardServer(NUnitTelemetryContext.Create(), scheduler.Clock.Object);
+            server.ReverseConnect.AddReverseConnection(s_clientUrl);
             Action queuedCallback = scheduler.Callbacks[0];
 
             if (dispose)
@@ -44,19 +44,19 @@ namespace Opc.Ua.Server.Tests
             {
                 timer.Verify(value => value.Dispose(), Times.Once);
             }
-            Assert.That(server.GetReverseConnections()[s_clientUrl].LastState, Is.EqualTo(ReverseConnectState.Closed));
+            Assert.That(server.ReverseConnect.GetReverseConnections()[s_clientUrl].LastState, Is.EqualTo(ReverseConnectState.Closed));
         }
 
         [Test]
         public void QueuedCallbackFromRemovedTimerDoesNotReplaceCurrentTimer()
         {
             var scheduler = new QueuedTimerScheduler();
-            using var server = new ReverseConnectServer(NUnitTelemetryContext.Create(), scheduler.Clock.Object);
-            server.AddReverseConnection(s_clientUrl, enabled: false);
+            using var server = new StandardServer(NUnitTelemetryContext.Create(), scheduler.Clock.Object);
+            server.ReverseConnect.AddReverseConnection(s_clientUrl, enabled: false);
             Action queuedCallback = scheduler.Callbacks[0];
 
-            Assert.That(server.RemoveReverseConnection(s_clientUrl), Is.True);
-            server.AddReverseConnection(s_clientUrl, enabled: false);
+            Assert.That(server.ReverseConnect.RemoveReverseConnection(s_clientUrl), Is.True);
+            server.ReverseConnect.AddReverseConnection(s_clientUrl, enabled: false);
             queuedCallback();
 
             Assert.That(scheduler.Timers, Has.Count.EqualTo(2));
@@ -68,8 +68,8 @@ namespace Opc.Ua.Server.Tests
         public void ActiveCallbackSchedulesTheNextAttempt()
         {
             var scheduler = new QueuedTimerScheduler();
-            using var server = new ReverseConnectServer(NUnitTelemetryContext.Create(), scheduler.Clock.Object);
-            server.AddReverseConnection(s_clientUrl, enabled: false);
+            using var server = new StandardServer(NUnitTelemetryContext.Create(), scheduler.Clock.Object);
+            server.ReverseConnect.AddReverseConnection(s_clientUrl, enabled: false);
 
             scheduler.Callbacks[0]();
 
@@ -78,7 +78,7 @@ namespace Opc.Ua.Server.Tests
             scheduler.Timers[1].Verify(timer => timer.Dispose(), Times.Never);
             Assert.That(scheduler.DueTimes[0], Is.EqualTo(TimeSpan.FromSeconds(1)));
             Assert.That(scheduler.DueTimes[1],
-                Is.EqualTo(TimeSpan.FromMilliseconds(ReverseConnectServer.DefaultReverseConnectInterval)));
+                Is.EqualTo(TimeSpan.FromMilliseconds(ReverseConnectService.DefaultReverseConnectInterval)));
         }
 
         private sealed class QueuedTimerScheduler

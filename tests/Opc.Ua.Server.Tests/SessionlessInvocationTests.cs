@@ -680,11 +680,12 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
-        private sealed class SessionManagerProbeServer : DependencyInjectionStandardServer
+        private sealed class SessionManagerProbeServer : StandardServer
         {
             public SessionManagerProbeServer(IServiceProvider services, ITelemetryContext telemetry)
-                : base(services, telemetry, TimeProvider.System)
+                : base(telemetry, TimeProvider.System)
             {
+                UseServices(services);
             }
 
             public ISessionManager CreateManager(IServerInternal server, ApplicationConfiguration configuration)

@@ -88,7 +88,7 @@ namespace Opc.Ua.Redundancy.Server
 
             // The coordinator holds mutable per-server transaction state and
             // owns a background lease-renewal loop; it must replace any
-            // previously registered coordinator so DependencyInjectionStandardServer
+            // previously registered coordinator so the server (StandardServer.Services)
             // resolves exactly this instance.
             builder.Services.RemoveAll<IPushConfigurationTransactionCoordinator>();
             builder.Services.AddSingleton<IPushConfigurationTransactionCoordinator>(sp =>
