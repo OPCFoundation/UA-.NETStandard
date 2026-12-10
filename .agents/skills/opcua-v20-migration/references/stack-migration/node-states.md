@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Node States and INodeCache
 
 > **When to read this:** Read this when migrating custom NodeManagers, the removed core / diagnostics / configuration managers (now `ServerNodeManager` and its typed services), master-manager services, service or transfer overrides, synchronous adapters, `NodeState` clone / read / write helpers (`Clone` -> `CreateCopy`, removed `BaseVariableState` helpers), the new `INodeManager3` role-permission hooks, `OnAfterCreate(CancellationToken)`, predefined-node processing, generics on `BaseVariableState` / `BaseVariableTypeState`, code that took `lock (node)` on a `NodeState` or used `CoreNodeManager.DataLock` or `NodeBrowser.DataLock`, or `INodeCache.InvalidateNode`.

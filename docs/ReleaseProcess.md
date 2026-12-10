@@ -16,24 +16,23 @@ without any other context.
 
 ## Contents
 
-- [Release process](#release-process)
-  - [Terms](#terms)
-  - [Common preflight](#common-preflight)
-  - [Which procedure do I need?](#which-procedure-do-i-need)
-  - [Branch and channel model](#branch-and-channel-model)
-  - [First stable release](#first-stable-release)
-  - [Patch release](#patch-release)
-  - [Minor release](#minor-release)
-  - [Routine backport](#routine-backport)
-  - [Emergency hotfix](#emergency-hotfix)
-  - [Candidate and dry run](#candidate-and-dry-run)
-  - [Approved promotion](#approved-promotion)
-  - [Preview release](#preview-release)
-  - [Failed or partial release](#failed-or-partial-release)
-  - [Post-release verification](#post-release-verification)
-  - [Release handoff template](#release-handoff-template)
-  - [Historical `release/2.0.0` branch](#historical-release200-branch)
-  - [Maintaining this document](#maintaining-this-document)
+- [Terms](#terms)
+- [Common preflight](#common-preflight)
+- [Which procedure do I need?](#which-procedure-do-i-need)
+- [Branch and channel model](#branch-and-channel-model)
+- [First stable release](#first-stable-release)
+- [Patch release](#patch-release)
+- [Minor release](#minor-release)
+- [Routine backport](#routine-backport)
+- [Emergency hotfix](#emergency-hotfix)
+- [Candidate and dry run](#candidate-and-dry-run)
+- [Approved promotion](#approved-promotion)
+- [Preview release](#preview-release)
+- [Failed or partial release](#failed-or-partial-release)
+- [Post-release verification](#post-release-verification)
+- [Release handoff template](#release-handoff-template)
+- [Historical `release/2.0.0` branch](#historical-release200-branch)
+- [Maintaining this document](#maintaining-this-document)
 
 ## Terms
 
@@ -177,8 +176,7 @@ Every procedure below starts here.
   `master`, but are built unsigned and never publish packages; the 2.0 line
   publishes only from `release/2.0`.
 - `master` always carries a `-preview.{height}` root version for the next
-  minor release under development (e.g. `2.0.0-preview.{height}` while `2.0`
-  is being prepared, `2.1.0-preview.{height}` once `2.0` has shipped).
+  minor release under development (currently `2.1.0-preview.{height}`).
   Every `master` build is `channel: preview` and publishes automatically to
   GitHub Packages; it never produces a stable release.
 - Each maintained minor line lives on its own canonical release branch
@@ -244,7 +242,8 @@ Every procedure below starts here.
 ## First stable release
 
 Ships the very first stable version on a brand-new minor line (in this
-repository's history, `2.0.0`).
+repository's history, `2.0.0`). The steps below are the `2.0.0` record;
+[Minor release](#minor-release) reuses them for later lines.
 
 **Owner**: a repository maintainer with permission to create protected
 branches and merge to `master`.
@@ -885,7 +884,7 @@ naming, so it can never again produce a `channel: stable` package set, and
 It is kept, unmodified, as historical record of the earlier `2.0.0-preview.*`
 line; do not delete it, force-push to it, or attempt to bring it back into
 the maintained-line model above. All current and future `2.0.x` work happens
-on `release/2.0`.
+on `master20` and ships from `release/2.0`.
 
 ## Maintaining this document
 

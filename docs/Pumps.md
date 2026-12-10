@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # OPC UA for Pumps and Vacuum Pumps (OPC 40223)
 
 The `Opc.Ua.Pumps*` packages implement
@@ -375,8 +380,7 @@ No inheritance change to the sealed stock managers is required.
 The [PumpDeviceIntegrationServer sample](../samples/Di/PumpDeviceIntegrationServer)
 follows the same pattern in its own `DiNodeManager` subclass, because the same
 manager also owns OpenUSD. It still source-generates its own copies of the
-Machinery and Pumps models, which other test suites use as fixtures; moving it
-onto these packages is left to a follow-up.
+Machinery and Pumps models, which other test suites use as fixtures.
 
 ## Builder reference
 
@@ -429,7 +433,7 @@ tell a vendor extension from a typo.
 | `Nested(string)` | Builder for a nested group (an object child) |
 | `AddVibration(string name)` | Creates a named `<Vibration>` instance in a `Measurements` group; see [below](#vibration-measurements-and-other-placeholders) |
 | `Child(string)` | The materialised child node, or `null` when the group declares no such child |
-| `With(string, Action<BaseInstanceState>)` | Escape hatch: access levels, historizing, a method callback, `OnReadValue` |
+| `With(string, Action<BaseInstanceState>)` | Escape hatch: access levels, historizing, a method's `OnCall`, a variable's `ValueSource` |
 | `Node` | The group node |
 
 `SetDiscrete` covers both boolean shapes in the model:
@@ -725,7 +729,8 @@ Keep the builders you need, as the
 [PumpsServer sample](../samples/Pumps/PumpsServer/PumpFleet.cs) does, instead
 of resolving them on every update. Values that are only ever read and never
 subscribed to can instead be bound to their source once with
-`With(browseName, node => ((BaseVariableState)node).OnReadValue = …)`.
+`With(browseName, node => ((BaseVariableState)node).ValueSource = VariableValueSource.Callback(…))`
+(see [Value sources](NodeManagers.md#value-sources)).
 
 ## Client reference
 

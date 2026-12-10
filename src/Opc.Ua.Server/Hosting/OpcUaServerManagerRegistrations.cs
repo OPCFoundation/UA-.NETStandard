@@ -9,62 +9,6 @@ using Opc.Ua.Server.Historian;
 namespace Opc.Ua.Server.Hosting
 {
     /// <summary>
-    /// Retains the dependency-injected factory used to create a server's session manager.
-    /// </summary>
-    internal sealed class OpcUaServerSessionManagerRegistration
-    {
-        /// <summary>
-        /// Initializes the registration with the session manager factory.
-        /// </summary>
-        public OpcUaServerSessionManagerRegistration(
-            Func<IServiceProvider, IServerInternal, ApplicationConfiguration, ISessionManager> factory)
-        {
-            m_factory = factory ?? throw new ArgumentNullException(nameof(factory));
-        }
-
-        /// <summary>
-        /// Creates the session manager using the service provider, server, and application configuration.
-        /// </summary>
-        public ISessionManager CreateManager(
-            IServiceProvider services,
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-        {
-            return m_factory(services, server, configuration);
-        }
-
-        private readonly Func<IServiceProvider, IServerInternal, ApplicationConfiguration, ISessionManager> m_factory;
-    }
-
-    /// <summary>
-    /// Retains the dependency-injected factory used to create a server's subscription manager.
-    /// </summary>
-    internal sealed class OpcUaServerSubscriptionManagerRegistration
-    {
-        /// <summary>
-        /// Initializes the registration with the subscription manager factory.
-        /// </summary>
-        public OpcUaServerSubscriptionManagerRegistration(
-            Func<IServiceProvider, IServerInternal, ApplicationConfiguration, ISubscriptionManager> factory)
-        {
-            m_factory = factory ?? throw new ArgumentNullException(nameof(factory));
-        }
-
-        /// <summary>
-        /// Creates the subscription manager using the service provider, server, and application configuration.
-        /// </summary>
-        public ISubscriptionManager CreateManager(
-            IServiceProvider services,
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-        {
-            return m_factory(services, server, configuration);
-        }
-
-        private readonly Func<IServiceProvider, IServerInternal, ApplicationConfiguration, ISubscriptionManager> m_factory;
-    }
-
-    /// <summary>
     /// Retains a historian provider factory and its server-lifetime ownership setting.
     /// </summary>
     internal sealed class OpcUaServerHistorianRegistration

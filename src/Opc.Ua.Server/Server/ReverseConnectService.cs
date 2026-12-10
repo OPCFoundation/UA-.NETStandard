@@ -6,7 +6,6 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua.Redaction;
 
@@ -62,7 +61,7 @@ namespace Opc.Ua.Server
             bool enabled = true)
         {
             ClientUrl = clientUrl;
-            Timeout = timeout > 0 ? timeout : ReverseConnectServer.DefaultReverseConnectTimeout;
+            Timeout = timeout > 0 ? timeout : ReverseConnectService.DefaultReverseConnectTimeout;
             ConfigEntry = configEntry;
             Enabled = enabled;
         }
@@ -104,9 +103,57 @@ namespace Opc.Ua.Server
     }
 
     /// <summary>
-    /// The standard implementation of a UA server with reverse connect.
+    /// Opens the reverse connections of a server (OPC 10000-6 §7.1.3): the server
+    /// connects to each configured client and the client then opens a secure channel
+    /// over that connection.
     /// </summary>
-    public class ReverseConnectServer : StandardServer
+    /// <remarks>
+    /// <para>
+    /// A component of <see cref="StandardServer"/>, reached through
+    /// <see cref="StandardServer.ReverseConnect"/>. The server creates it when it is
+    /// first used or when the configuration has a
+    /// <see cref="ServerConfiguration.ReverseConnect"/> section; a server without reverse
+    /// connections allocates nothing for it and runs no timer.
+    /// </para>
+    /// <para>
+    /// The clients come from two sources: <see cref="ServerConfiguration.ReverseConnect"/>,
+    /// replaced on each configuration reload, and <see cref="AddReverseConnection"/>,
+    /// kept across reloads. No connection is attempted while the server does not accept
+    /// connections.
+    /// </para>
+    /// </remarks>
+    public interface IReverseConnectService
+    {
+        /// <summary>
+        /// Adds a reverse connection to a client.
+        /// </summary>
+        /// <param name="url">The Url of the reverse connect client.</param>
+        /// <param name="timeout">The timeout of a connection attempt, or 0 for the default.</param>
+        /// <param name="enabled">Whether the connection is enabled.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="url"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException">A connection for <paramref name="url"/> exists.</exception>
+        void AddReverseConnection(Uri url, int timeout = 0, bool enabled = true);
+
+        /// <summary>
+        /// Removes a reverse connection.
+        /// </summary>
+        /// <param name="url">The Url of the reverse connect client.</param>
+        /// <returns><c>true</c> when the connection was found and removed.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="url"/> is <c>null</c>.</exception>
+        bool RemoveReverseConnection(Uri url);
+
+        /// <summary>
+        /// Gets the configured reverse connections.
+        /// </summary>
+        /// <returns>A snapshot view of the connections, keyed by client Url.</returns>
+        ReadOnlyDictionary<Uri, ReverseConnectProperty> GetReverseConnections();
+    }
+
+    /// <summary>
+    /// The reverse connect component of <see cref="StandardServer"/>.
+    /// </summary>
+    /// <seealso cref="IReverseConnectService"/>
+    public sealed class ReverseConnectService : IReverseConnectService, IDisposable
     {
         /// <summary>
         /// The default reverse connect interval.
@@ -124,51 +171,52 @@ namespace Opc.Ua.Server
         public static int DefaultReverseConnectRejectTimeout => 60000;
 
         /// <summary>
-        /// Creates a reverse connect server based on a StandardServer.
+        /// Creates the reverse connect component of a server.
         /// </summary>
-        public ReverseConnectServer(ITelemetryContext telemetry)
-            : this(telemetry, null)
+        /// <param name="isAcceptingConnections">Whether the server serves clients.</param>
+        /// <param name="createConnection">Opens a reverse connection to a client Url.</param>
+        /// <param name="timeProvider">The time provider of the server.</param>
+        /// <param name="logger">The logger of the server.</param>
+        internal ReverseConnectService(
+            Func<bool> isAcceptingConnections,
+            Action<Uri, int> createConnection,
+            TimeProvider timeProvider,
+            ILogger logger)
         {
-        }
-
-        /// <summary>
-        /// Creates a reverse connect server with an explicit
-        /// <see cref="TimeProvider"/> so the reverse-connect timer and
-        /// expiry logic can be mocked in tests.
-        /// </summary>
-        /// <param name="telemetry">The telemetry context.</param>
-        /// <param name="timeProvider">The time provider used for all
-        /// time / duration calculations, or <c>null</c> to use
-        /// <see cref="TimeProvider.System"/>.</param>
-        public ReverseConnectServer(ITelemetryContext telemetry, TimeProvider? timeProvider)
-            : base(telemetry, timeProvider)
-        {
+            m_isAcceptingConnections = isAcceptingConnections;
+            m_createConnection = createConnection;
+            m_timeProvider = timeProvider;
+            m_logger = logger;
             m_connectInterval = DefaultReverseConnectInterval;
             m_connectTimeout = DefaultReverseConnectTimeout;
             m_rejectTimeout = DefaultReverseConnectRejectTimeout;
             m_connections = [];
         }
 
-        /// <inheritdoc/>
-        protected override void OnServerStarted(IServerInternal server)
+        /// <summary>
+        /// Starts the reverse connections once the server started.
+        /// </summary>
+        /// <param name="configuration">The configuration of the server.</param>
+        internal void Start(ApplicationConfiguration configuration)
         {
-            base.OnServerStarted(server);
-
             lock (m_connectionsLock)
             {
+                if (m_disposed)
+                {
+                    return;
+                }
                 m_reverseConnectStopped = false;
-                UpdateConfiguration(Configuration!);
+                UpdateConfiguration(configuration);
                 StartTimer(true);
             }
         }
 
-        /// <inheritdoc />
-        protected override async ValueTask OnUpdateConfigurationAsync(
-            ApplicationConfiguration configuration,
-            CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Applies a reloaded configuration.
+        /// </summary>
+        /// <param name="configuration">The new configuration of the server.</param>
+        internal void Reload(ApplicationConfiguration configuration)
         {
-            await base.OnUpdateConfigurationAsync(configuration, cancellationToken)
-                .ConfigureAwait(false);
             lock (m_connectionsLock)
             {
                 UpdateConfiguration(configuration);
@@ -176,41 +224,33 @@ namespace Opc.Ua.Server
             }
         }
 
-        /// <inheritdoc />
-        protected override ValueTask OnServerStoppingAsync(CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Stops the reverse connect timer when the server stops.
+        /// </summary>
+        internal void Stop()
         {
             DisposeTimer(stopping: true);
-            return base.OnServerStoppingAsync(cancellationToken);
         }
 
         /// <inheritdoc/>
-        protected override void Dispose(bool disposing)
+        public void Dispose()
         {
-            if (disposing)
+            lock (m_connectionsLock)
             {
+                m_disposed = true;
                 DisposeTimer(stopping: true);
             }
-
-            base.Dispose(disposing);
         }
 
-        /// <summary>
-        /// Add a reverse connection url.
-        /// </summary>
-        /// <param name="url">The Url of the reverse connect client.</param>
-        /// <param name="timeout">The timeout to use for a reverse connect attempt.</param>
-        /// <param name="enabled">If the connection is enabled.</param>
-        /// <exception cref="ArgumentException"></exception>
-        public virtual void AddReverseConnection(
+        /// <inheritdoc/>
+        public void AddReverseConnection(
             Uri url,
             int timeout = 0,
             bool enabled = true)
         {
-            if (m_connections.ContainsKey(url))
+            if (url == null)
             {
-                throw new ArgumentException(
-                    "Connection for specified clientUrl is already configured",
-                    nameof(url));
+                throw new ArgumentNullException(nameof(url));
             }
             var reverseConnection = new ReverseConnectProperty(
                 url,
@@ -220,6 +260,12 @@ namespace Opc.Ua.Server
 
             lock (m_connectionsLock)
             {
+                if (m_connections.ContainsKey(url))
+                {
+                    throw new ArgumentException(
+                        "Connection for specified clientUrl is already configured",
+                        nameof(url));
+                }
                 m_connections[url] = reverseConnection;
                 m_logger.ReverseConnectionAddedForEndpointUrlUrl(url);
 
@@ -227,12 +273,8 @@ namespace Opc.Ua.Server
             }
         }
 
-        /// <summary>
-        /// Remove a reverse connection url.
-        /// </summary>
-        /// <returns>true if the reverse connection is found and removed</returns>
-        /// <exception cref="ArgumentNullException"><paramref name="url"/> is <c>null</c>.</exception>
-        public virtual bool RemoveReverseConnection(Uri url)
+        /// <inheritdoc/>
+        public bool RemoveReverseConnection(Uri url)
         {
             if (url == null)
             {
@@ -257,10 +299,8 @@ namespace Opc.Ua.Server
             }
         }
 
-        /// <summary>
-        /// Return a dictionary of configured reverse connection Urls.
-        /// </summary>
-        public virtual ReadOnlyDictionary<Uri, ReverseConnectProperty> GetReverseConnections()
+        /// <inheritdoc/>
+        public ReadOnlyDictionary<Uri, ReverseConnectProperty> GetReverseConnections()
         {
             lock (m_connectionsLock)
             {
@@ -271,7 +311,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Timer callback to establish new reverse connections.
         /// </summary>
-        private void OnReverseConnect(long timerVersion)
+        internal void OnReverseConnect(long timerVersion)
         {
             try
             {
@@ -285,7 +325,7 @@ namespace Opc.Ua.Server
 
                     // A server that does not serve clients yet opens no
                     // reverse connection either; the next tick retries.
-                    if (!IsAcceptingConnections)
+                    if (!m_isAcceptingConnections())
                     {
                         return;
                     }
@@ -296,7 +336,7 @@ namespace Opc.Ua.Server
                         if (reverseConnection.LastState == ReverseConnectState.Rejected &&
                             reverseConnection.RejectTime +
                             TimeSpan.FromMilliseconds(m_rejectTimeout) <
-                                TimeProvider.GetUtcNow().UtcDateTime)
+                                m_timeProvider.GetUtcNow().UtcDateTime)
                         {
                             reverseConnection.LastState = ReverseConnectState.Closed;
                         }
@@ -309,7 +349,7 @@ namespace Opc.Ua.Server
                             try
                             {
                                 reverseConnection.LastState = ReverseConnectState.Connecting;
-                                CreateConnection(
+                                m_createConnection(
                                     reverseConnection.ClientUrl,
                                     reverseConnection.Timeout > 0
                                         ? reverseConnection.Timeout
@@ -347,11 +387,14 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Track reverse connection status.
+        /// Tracks the status of a reverse connection.
         /// </summary>
-        protected override void OnConnectionStatusChanged(
-            object? sender,
-            ConnectionStatusEventArgs e)
+        /// <param name="e">The status change.</param>
+        /// <returns>
+        /// <c>false</c> when the change is a failure of a known reverse connection, which
+        /// the server does not raise as <see cref="ServerBase.ConnectionStatusChanged"/>.
+        /// </returns>
+        internal bool OnConnectionStatusChanged(ConnectionStatusEventArgs e)
         {
             lock (m_connectionsLock)
             {
@@ -365,16 +408,16 @@ namespace Opc.Ua.Server
                         if (e.ChannelStatus.Code == StatusCodes.BadTcpMessageTypeInvalid)
                         {
                             reverseConnection.LastState = ReverseConnectState.Rejected;
-                            reverseConnection.RejectTime = TimeProvider.GetUtcNow().UtcDateTime;
+                            reverseConnection.RejectTime = m_timeProvider.GetUtcNow().UtcDateTime;
                             m_logger.ClientRejectedConnectionLastStateEndpointUrl(
                                 reverseConnection.LastState,
                                 e.EndpointUrl);
-                            return;
+                            return false;
                         }
                         reverseConnection.LastState = ReverseConnectState.Closed;
                         m_logger.ConnectionErrorLastStateEndpointUrl(reverseConnection.LastState, e.EndpointUrl);
 
-                        return;
+                        return false;
                     }
                     reverseConnection.LastState = e.Closed
                         ? ReverseConnectState.Closed
@@ -386,8 +429,7 @@ namespace Opc.Ua.Server
                     m_logger.WarningStatusChangedForUnknownReverseConnection(e.ChannelStatus, e.EndpointUrl);
                 }
             }
-
-            base.OnConnectionStatusChanged(sender, e);
+            return true;
         }
 
         /// <summary>
@@ -407,7 +449,7 @@ namespace Opc.Ua.Server
                     m_reverseConnectTimer == null)
                 {
                     long timerVersion = m_reverseConnectTimerVersion;
-                    m_reverseConnectTimer = TimeProvider.CreateTimer(
+                    m_reverseConnectTimer = m_timeProvider.CreateTimer(
                         _ => OnReverseConnect(timerVersion),
                         null,
                         TimeSpan.FromMilliseconds(forceRestart ? m_connectInterval : 1000),
@@ -453,7 +495,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Update the reverse connect configuration from the application configuration.
         /// </summary>
-        private void UpdateConfiguration(ApplicationConfiguration configuration)
+        internal void UpdateConfiguration(ApplicationConfiguration configuration)
         {
             // get the configuration for the reverse connections.
             ReverseConnectServerConfiguration? reverseConnect = configuration?.ServerConfiguration?
@@ -535,15 +577,20 @@ namespace Opc.Ua.Server
         private ITimer? m_reverseConnectTimer;
         private long m_reverseConnectTimerVersion;
         private bool m_reverseConnectStopped;
+        private bool m_disposed;
         private int m_connectInterval;
         private int m_connectTimeout;
         private int m_rejectTimeout;
         private readonly Dictionary<Uri, ReverseConnectProperty> m_connections;
         private readonly Lock m_connectionsLock = new();
+        private readonly Func<bool> m_isAcceptingConnections;
+        private readonly Action<Uri, int> m_createConnection;
+        private readonly TimeProvider m_timeProvider;
+        private readonly ILogger m_logger;
     }
 
     /// <summary>
-    /// Source-generated log messages for ReverseConnectServer.
+    /// Source-generated log messages for ReverseConnectService.
     /// </summary>
     internal static partial class ReverseConnectServerLog
     {

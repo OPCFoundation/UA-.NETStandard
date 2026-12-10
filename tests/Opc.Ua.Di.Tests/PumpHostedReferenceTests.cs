@@ -606,14 +606,15 @@ namespace Opc.Ua.Di.Tests
         private static string s_endpointUrl = string.Empty;
         private string m_pkiRoot = string.Empty;
 
-        public sealed class CaptureServer : DependencyInjectionStandardServer
+        public sealed class CaptureServer : StandardServer
         {
             public CaptureServer(
                 IServiceProvider services,
                 ITelemetryContext telemetry,
                 TimeProvider timeProvider)
-                : base(services, telemetry, timeProvider)
+                : base(telemetry, timeProvider)
             {
+                UseServices(services);
             }
 
             public static IServerInternal? StartedInstance =>

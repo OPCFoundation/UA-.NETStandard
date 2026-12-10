@@ -31,6 +31,7 @@ For distributed PubSub active/standby publishers and subscribers, see the PubSub
 - [Non-transparent failover modes and client actions (as per Part 4 §6.6.2.4.5)](#non-transparent-failover-modes-and-client-actions-as-per-part-4-66245)
 - [Manual failover and Maintenance (as per Part 4 §6.6.5)](#manual-failover-and-maintenance-as-per-part-4-665)
 - [HotAndMirrored and Transparent state mirroring](#hotandmirrored-and-transparent-state-mirroring)
+  - [Configure the freshness authority](#configure-the-freshness-authority)
   - [Active/passive address-space consistency](#activepassive-address-space-consistency)
   - [Strong active/passive historian](#strong-activepassive-historian)
 - [Client redundancy (as per Part 4 §6.6.3)](#client-redundancy-as-per-part-4-663)
@@ -1275,7 +1276,7 @@ replica that depends on it.
 
 ### Record context and plaintext ownership
 
-The 2.0 `IRecordProtector` contract requires a `ByteString context` on both `Protect`
+The `IRecordProtector` contract requires a `ByteString context` on both `Protect`
 and `TryUnprotect`. For stored records, use
 `RecordProtectionContext.Create(recordType, fullStoreKey)`: strict UTF-8 encoding
 of `recordType + "|" + fullStoreKey`. Type labels cannot contain `|`; keys retain

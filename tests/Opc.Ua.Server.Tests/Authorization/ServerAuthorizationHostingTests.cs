@@ -31,8 +31,13 @@ namespace Opc.Ua.Server.Tests.Authorization
             services.AddSingleton<IServerAuthorizationPolicy>(policy);
             services.AddSingleton<IAuditEventSink>(sink);
             using ServiceProvider provider = services.BuildServiceProvider();
-            var fixture = new ServerFixture<DependencyInjectionStandardServer>(
-                telemetry => new DependencyInjectionStandardServer(provider, telemetry, TimeProvider.System))
+            var fixture = new ServerFixture<StandardServer>(
+                telemetry =>
+                {
+                    var server = new StandardServer(telemetry, TimeProvider.System);
+                    server.UseServices(provider);
+                    return server;
+                })
             {
                 SecurityNone = true
             };
