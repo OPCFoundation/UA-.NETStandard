@@ -136,6 +136,39 @@ namespace Opc.Ua.Client.Tests
             Assert.That(Session.HaveEquivalentServerEndpoints(session, filtered), Is.False);
         }
 
+        [Test]
+        public void NullEntriesAreIgnored()
+        {
+            EndpointDescription[] session = [.. Options("opc.tcp://plc:4840"), null!];
+            EndpointDescription[] discovery = [null!, .. Options("opc.tcp://plc:4840")];
+
+            Assert.That(Session.HaveEquivalentServerEndpoints(session, discovery), Is.True);
+        }
+
+        [Test]
+        public void SecurityOptionsAreFormattedWithoutUrls()
+        {
+            EndpointDescription[] endpoints =
+            [
+                Endpoint("opc.tcp://192.168.1.10:4840", MessageSecurityMode.Sign, SecurityPolicies.Basic256Sha256, 5),
+                null!,
+                Endpoint("opc.tcp://plc:4840", MessageSecurityMode.SignAndEncrypt, SecurityPolicies.Basic256Sha256, 10)
+            ];
+            endpoints[2].UserIdentityTokens = [.. endpoints[2].UserIdentityTokens.ToArray()!, null!];
+
+            string text = Session.FormatSecurityOptions(endpoints);
+
+            Assert.That(text, Does.Not.Contain("opc.tcp://"));
+            Assert.That(
+                text,
+                Is.EqualTo(
+                    "Sign " + SecurityPolicies.Basic256Sha256 + " level 5 " + Profiles.UaTcpTransport +
+                    " tokens [Anonymous:anonymous:, UserName:username:" + SecurityPolicies.Basic256Sha256 + "]; " +
+                    "SignAndEncrypt " + SecurityPolicies.Basic256Sha256 + " level 10 " + Profiles.UaTcpTransport +
+                    " tokens [Anonymous:anonymous:, UserName:username:" + SecurityPolicies.Basic256Sha256 + "]"));
+            Assert.That(Session.FormatSecurityOptions(default), Is.Empty);
+        }
+
         private static ArrayOf<EndpointDescription> FilterByServerApplication(
             ArrayOf<EndpointDescription> endpoints,
             string? applicationUri)

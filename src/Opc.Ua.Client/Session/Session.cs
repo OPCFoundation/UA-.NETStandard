@@ -7095,7 +7095,7 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Describes the security options of the endpoints for diagnostics, without URLs.
         /// </summary>
-        private static string FormatSecurityOptions(ArrayOf<EndpointDescription> endpoints)
+        internal static string FormatSecurityOptions(ArrayOf<EndpointDescription> endpoints)
         {
             var builder = new StringBuilder();
             foreach (EndpointDescription endpoint in endpoints)
