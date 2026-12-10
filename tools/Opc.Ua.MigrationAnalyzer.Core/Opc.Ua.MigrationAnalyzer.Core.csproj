@@ -1,31 +1,28 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    2.0 to 2.1 compatibility shim. Re-supplies API that 2.0.x marked
-    [Obsolete] and 2.1 removed, as [Obsolete] C# 14 extension members (and a
-    few re-added static types) that forward to the 2.1 replacements, so code
-    that built against 2.0.3 with obsolete warnings keeps building against 2.1
-    with the same warnings. Ships in lib/<tfm> of the
-    OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer package; not packed on
-    its own.
+    2.0.3 to 2.1 compatibility shim. Re-supplies public API that 2.0.3 shipped
+    without [Obsolete] and 2.1 removed, as [Obsolete] C# 14 extension members
+    that forward to the 2.1 replacements, so code that built against 2.0.3
+    without warnings keeps building against 2.1, with a warning that names the
+    replacement. API that 2.0.3 already marked [Obsolete] is not restored.
+    Ships in lib/<tfm> of the OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer
+    package; not packed on its own.
   -->
   <PropertyGroup>
     <AssemblyName>$(AssemblyPrefix).MigrationAnalyzer.Core</AssemblyName>
     <TargetFrameworks>$(LibTargetFrameworks)</TargetFrameworks>
     <RootNamespace>Opc.Ua</RootNamespace>
-    <Description>OPC UA 2.0 to 2.1 compatibility shim. Restores API that 2.0.x marked obsolete and 2.1 removed, as obsolete members that forward to the replacements. Ships in the OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer package.</Description>
+    <Description>OPC UA 2.0.3 to 2.1 compatibility shim. Restores public API that 2.0.3 shipped without a deprecation and 2.1 removed, as obsolete members that forward to the replacements. Ships in the OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer package.</Description>
     <IsPackable>false</IsPackable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <!-- The shim members call each other through their [Obsolete] surface. -->
+    <!-- The shims use the [Obsolete] delegate type they restore. -->
     <NoWarn>$(NoWarn);CS0618</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Opc.Ua.Types\Opc.Ua.Types.csproj" />
-    <ProjectReference Include="..\..\src\Opc.Ua.Core.Types\Opc.Ua.Core.Types.csproj" />
-    <ProjectReference Include="..\..\src\Opc.Ua.Core\Opc.Ua.Core.csproj" />
-    <ProjectReference Include="..\..\src\Opc.Ua.Core.Schema\Opc.Ua.Core.Schema.csproj" />
     <ProjectReference Include="..\..\src\Opc.Ua.Configuration\Opc.Ua.Configuration.csproj" />
-    <ProjectReference Include="..\..\src\Opc.Ua.Client\Opc.Ua.Client.csproj" />
-    <ProjectReference Include="..\..\src\Opc.Ua.Gds.Client\Opc.Ua.Gds.Client.csproj" />
+    <ProjectReference Include="..\..\src\Opc.Ua.Server\Opc.Ua.Server.csproj" />
   </ItemGroup>
   <Target Name="GetPackagingOutputs" />
 </Project>

@@ -13,7 +13,7 @@ OPC UA .NET Standard versions.
 
 | Package version | Migrates | Contents |
 | --- | --- | --- |
-| 2.1.x | 2.0 to 2.1 | Analyzer and code-fix assemblies, and the 2.0.3 compatibility shim (`Opc.Ua.MigrationAnalyzer.Core.dll`). 2.0 to 2.1 rules are added here as they are written; the removed 2.0 APIs and their replacements are listed in the [migration guide](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/MigrationGuide.md#migrating-from-20-to-21). |
+| 2.1.x | 2.0 to 2.1 | Analyzer and code-fix assemblies, and the 2.0.3 to 2.1 compatibility shim (`Opc.Ua.MigrationAnalyzer.Core.dll`). 2.0 to 2.1 rules are added here as they are written; the removed 2.0 APIs and their replacements are listed in the [migration guide](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/MigrationGuide.md#migrating-from-20-to-21). |
 | 2.0.x | 1.5.378 to 2.0 | Rules `UA0001` to `UA0030`, code fixes, the `<Type>Collection` source generator and the 1.5.378 compatibility shim. See the [2.0 package readme](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/tools/Opc.Ua.MigrationAnalyzer/NugetREADME.md). |
 
 To migrate from 1.5.378, first move to the latest 2.0.x with the 2.0.x
@@ -41,70 +41,79 @@ without obsolete warnings from the shim.
 
 ## Compatibility shim
 
-2.1 removes the API that 2.0.x marks `[Obsolete]`. The shim
-(`Opc.Ua.MigrationAnalyzer.Core.dll`, for `net48`, `net10.0` and `net11.0`)
-puts much of it back as C# 14 extension members, plus the `HiResClock` class.
-Each restored member keeps its 2.0.3 obsolete warning, says that it was removed
-in 2.1, and calls the 2.1 replacement. Code that built against 2.0.3 with
-obsolete warnings then builds against 2.1 with the same warnings, so you can
-upgrade first and remove the warnings one at a time.
+2.1 removes, without a deprecation in 2.0.3, part of the server node-state
+API. The shim (`Opc.Ua.MigrationAnalyzer.Core.dll`, for `net48`, `net10.0`
+and `net11.0`) puts the parts that C# can add from outside a type back as C# 14
+extension members. Each restored member keeps its 2.0.3 name and shape, calls
+the 2.1 replacement, and is marked `[Obsolete]` with that replacement. Code that
+built against 2.0.3 without warnings then builds against 2.1, and the warnings
+show what to change.
+
+API that 2.0.3 already marked `[Obsolete]` is not restored: fix those warnings
+on 2.0.3 before you upgrade, as the
+[migration guide](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/MigrationGuide.md#migrating-from-20-to-21)
+describes.
 
 The shim needs C# 14 (the .NET 10 SDK or later), also for `net48` projects.
 The members are in the namespaces of the types they extend (`Opc.Ua`,
-`Opc.Ua.Client`, `Opc.Ua.Configuration`, `Opc.Ua.Security`,
-`Opc.Ua.Gds.Client`), so the existing `using` directives find them.
+`Opc.Ua.Server`, `Opc.Ua.Configuration`), so the existing `using` directives
+find them. The shim depends on the `Opc.Ua.Server` and `Opc.Ua.Configuration`
+packages.
 
 Restored:
 
-- Built-in types: `NodeId.Identifier`, `SetNamespaceIndex`,
-  `NodeId.Create(object, …)`, `ExpandedNodeId.Identifier`, `Variant.Value`,
-  `TypeInfo.Construct(Variant)`, `DataValue.Value`, `GetValueOrDefault<T>()`,
-  `ExtensionObject.Body`, `StatusCode` / `ServiceResult.LookupSymbolicId`,
-  `ServiceMessageContext.GlobalContext` / `ThreadContext`,
-  `Attributes` / `DataTypes` / `ReferenceTypes.GetBrowseNames()`.
-- Logging and utilities: the static `Utils.Trace*` / `Log*` surface,
-  `TraceMask`, `SetTraceMask`, `SetTraceOutput`, `SetTraceLog`, `Tracing`,
-  `UseTraceEvent`, `SetLogLevel` / `SetLogger` (no-ops), `HiResClock`, and the
-  removed `Utils` helpers.
-- Certificates: the `CertificateFactory` statics,
-  `CertificateIdentifier.Find`, `CertificateStoreIdentifier.OpenStore()`,
-  `CertificateTrustList.GetCertificates`, `X509Utils` helpers.
-- Configuration: `ApplicationConfiguration.Load` / `Validate` /
-  `CreateMessageContext(bool)`, `CalculateSecurityLevel(mode, policyUri)`,
-  `ApplicationInstance.Stop`, `AddSecurityConfiguration(string subjectName, …)`,
-  `ConfiguredEndpoint.UpdateFromServer`, `ComplexTypeSystem.Load`.
-- Client: the generated synchronous service calls (`Read`, `Browse`, `Call`,
-  … on any `I…ClientMethods`, which includes `ISession` and `SessionClient`),
-  sync `CoreClientUtils.DiscoverServers` / `SelectEndpoint`,
-  `DiscoveryClient.Create` and its sync calls,
-  `UaChannelBase.CreateUaBinaryChannel`, `Browser.Browse`,
-  `DefaultSessionFactory.Instance`, the sync `ReverseConnectManager` members.
-- GDS client: the `OnboardingClient` `ByteString` ticket overloads. They reject
-  tickets that are not valid UTF-8 instead of changing them.
+- **Variable value slots.** `BaseVariableState.OnSimpleReadValue`,
+  `OnSimpleWriteValue`, `OnReadValue`, `OnWriteValue`, `OnReadValueAsync`,
+  `OnSimpleReadValueAsync`, `OnWriteValueAsync` and `OnSimpleWriteValueAsync`.
+  Assigning them, `+=` and `-=` included, installs one `CallbackValueSource`
+  built from every slot set on the variable. As in 2.0.3, an asynchronous slot
+  wins over a synchronous one and a full slot over a simple one. Clearing every
+  slot restores `VariableValueSource.Stored`. Assigning `ValueSource`, or
+  calling `OnRead` / `OnWrite`, replaces what the slots installed.
+- **Method call slots.** `MethodState.OnCallMethod`, `OnCallMethod2`,
+  `OnCallMethod2Async` and `OnCallMethodWithResultAsync`, which install one
+  `MethodState.OnCall` handler. As in 2.0.3, `OnCallMethodWithResultAsync`
+  wins, then `OnCallMethod2Async`, `OnCallMethod2` and `OnCallMethod`. Also
+  the synchronous `MethodState.Call(context, objectId, inputs, errors, outputs)`.
+- **Server monitored items.** The members that moved from `MonitoredItem` to
+  `DataChangeMonitoredItem` (`QueueValue`, `DataChangeFilter`,
+  `GetReadValueId`, `IndexRange`, `DataEncoding`, `AlwaysReportUpdates`,
+  `MinimumSamplingInterval`, `SetSemanticsChanged`, `SetStructureChanged`,
+  `SamplingIntervalExpired`, `TimeToNextSample`,
+  `WaitForValuePublicationAsync`) and to `EventMonitoredItem` (`QueueEvent`,
+  `EventFilter`, `MonitoringAllEvents`), on a `MonitoredItem` reference. On an
+  item of the other kind they return defaults and queue nothing.
+- **Configuration.** `AddSecurityConfiguration(string subjectName, …)` called
+  on the `ApplicationConfigurationBuilder` class; 2.0.3 marked it obsolete only
+  on the builder interface.
 
 Things to know:
 
-- **Telemetry.** Members that 2.0.3 ran without telemetry use
-  `MigrationShim.Telemetry`, which is `null` (the stack default) unless you set
-  it: `MigrationShim.Telemetry = telemetry;` at startup.
-- **Sync over async.** The restored synchronous members block on the 2.1
-  asynchronous API. Do not call them on a UI thread or another thread with a
-  single-threaded synchronization context.
-- **Not restored.** Removed constructors and properties set through object
-  initializers (`NodeId(string)`, `Variant(object)`, `DataValue(StatusCode)`,
-  `ServiceMessageContext()`, `Session(ISessionChannel, …)`, the telemetry-less
-  constructors), virtual hooks and interfaces (`CustomNodeManager2`,
-  `INodeManager*`, the `ServerBase` sync hooks), `Begin` / `End` service
-  methods, `AttachChannel` / `DetachChannel`, `DefaultSubscription`, the
-  `Fast*Callback` properties, `PublishSequenceNumbersToAcknowledge`,
-  `XmlDecoder.TreatWhitespaceOnlyStringsAsEmpty`, `Nonce.SetMinNonceValue`,
-  `NodeSet.Read` / `Write`, and the PubSub, AutoID and server API. C# cannot
-  add these from outside the type; the migration guide lists the replacements.
-- **`DataValue.GetValue(Type)` changes meaning silently.** In 2.1,
-  `dataValue.GetValue(typeof(T))` compiles against the generic
-  `GetValue<T>(T defaultValue)` instead, with `typeof(T)` as the default value,
-  so an extension cannot restore it. Search for `GetValue(typeof` and replace
-  it with `WrappedValue` and the `Variant` API before you upgrade.
+- **Delegate types.** The value and method delegate types
+  (`NodeValueSimpleEventHandler`, `NodeValueEventHandler`, the `…Async`
+  handlers, `AttributeReadResult`, `AttributeSimpleReadResult`,
+  `GenericMethodCalledEventHandler2[Async]`,
+  `MethodCalledWithResultEventHandlerAsync`) are in `Opc.Ua.Server.Fluent` in
+  2.1. Lambdas and method groups need no change; code that names one of these
+  types needs `using Opc.Ua.Server.Fluent;`. The shim adds only
+  `GenericMethodCalledEventHandler`, which 2.1 does not keep.
+- **Sync over async.** `MethodState.Call` blocks on `CallAsync`. Do not call it
+  on a thread with a single-threaded synchronization context.
+- **Not restored.** C# cannot add these from outside a type; the
+  [2.1 node manager notes](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/migrate/2.1/node-managers.md)
+  list the replacements:
+  - overrides of the node manager service methods (`ReadAsync`,
+    `WriteAsync`, `CallAsync`, the history and monitored-item methods) and of
+    the `AsyncCustomNodeManager` hooks whose signatures changed
+  - the `Processed` flag and `ReadValueId.Handle`, and the `object` handles that
+    are now `NodeHandle`
+  - the `MonitoredItem` and `MasterNodeManager` constructors
+  - `ValidateAsyncValueWrite`
+  - `BaseVariableTypeState.OnSimpleReadValue` / `OnSimpleWriteValue`
+  - the generated typed `OnCall` / `OnCallAsync` of the generated method states
+  - `CoreNodeManager`, `DiagnosticsNodeManager`, `ConfigurationNodeManager` and
+    their interfaces
+  - the NodeManager lifecycle types that 2.1 made internal
 
 ## Diagnostic IDs
 

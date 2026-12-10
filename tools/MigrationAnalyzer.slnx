@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Solution>
   <Folder Name="/MigrationAnalyzer/">
     <Project Path="../tests/Opc.Ua.MigrationAnalyzer.Core.Tests/Opc.Ua.MigrationAnalyzer.Core.Tests.csproj" />
@@ -27,6 +29,7 @@
     <Project Path="../src/Opc.Ua.Configuration/Opc.Ua.Configuration.csproj" />
     <Project Path="../src/Opc.Ua.Gds/Opc.Ua.Gds.csproj" />
     <Project Path="../src/Opc.Ua.Gds.Client/Opc.Ua.Gds.Client.csproj" />
+    <Project Path="../src/Opc.Ua.Server/Opc.Ua.Server.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="../.editorconfig" />

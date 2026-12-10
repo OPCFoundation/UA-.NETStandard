@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
   <metadata minClientVersion="2.12">
     <id>OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer</id>
@@ -11,38 +13,23 @@
     <projectUrl>https://github.com/OPCFoundation/UA-.NETStandard</projectUrl>
     <icon>images/logo.jpg</icon>
     <readme>NugetREADME.md</readme>
-    <description>OPC UA migration analyzers, code fixes, and a 2.0 API shim for moving from 2.0 to 2.1. The shim restores API that 2.0.x marked obsolete and 2.1 removed, still marked obsolete, so 2.0.3 code keeps building. The 1.5.378 to 2.0 analyzers and shim ship in the 2.0.x versions of this package.</description>
+    <description>OPC UA migration analyzers, code fixes, and a compatibility shim for moving from 2.0 to 2.1. The shim restores public API that 2.0.3 shipped without a deprecation and 2.1 removed, marked obsolete with its replacement, so 2.0.3 code keeps building. The 1.5.378 to 2.0 analyzers and shim ship in the 2.0.x versions of this package.</description>
     <copyright>Copyright (c) 2005-2026, OPC Federation AISBL</copyright>
     <tags>OPCFoundation OPC UA analyzer codefix roslyn migration shim</tags>
     <developmentDependency>true</developmentDependency>
     <repository type="git" url="https://github.com/OPCFoundation/UA-.NETStandard" />
     <dependencies>
       <group targetFramework="net48">
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Types" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Core.Types" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Core" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Core.Schema" version="$version$" />
         <dependency id="OPCFoundation.NetStandard.Opc.Ua.Configuration" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Client" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Gds.Client" version="$version$" />
+        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Server" version="$version$" />
       </group>
       <group targetFramework="net10.0">
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Types" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Core.Types" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Core" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Core.Schema" version="$version$" />
         <dependency id="OPCFoundation.NetStandard.Opc.Ua.Configuration" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Client" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Gds.Client" version="$version$" />
+        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Server" version="$version$" />
       </group>
       <group targetFramework="net11.0">
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Types" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Core.Types" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Core" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Core.Schema" version="$version$" />
         <dependency id="OPCFoundation.NetStandard.Opc.Ua.Configuration" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Client" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Gds.Client" version="$version$" />
+        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Server" version="$version$" />
       </group>
     </dependencies>
   </metadata>
