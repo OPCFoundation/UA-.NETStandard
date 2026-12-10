@@ -50,7 +50,9 @@ SPDX-License-Identifier: MIT
     <PackageVersion Include="Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets" Version="2.3.14" />
     <PackageVersion Include="Microsoft.AspNetCore.WebSockets" Version="2.3.14" />
     <PackageVersion Include="Microsoft.Bcl.HashCode" Version="6.0.0" />
-    <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="11.0.1" />
+    <!-- Pin the HTTPS transport's transitive dependency to the patched 10.x band (GHSA-jhxf-6qff-p2jg). -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Bcl.TimeProvider" Version="11.0.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.12.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.Common" Version="$(RoslynApiVersionVS2026)" />
@@ -90,10 +92,9 @@ SPDX-License-Identifier: MIT
     <!-- AI Model Management. Microsoft.Extensions.AI is the inference
          abstraction: IChatClient is the contract that reaches a hosted service
          and an on-device runtime alike, which is the property the specification
-         asserts about where inference runs. It requires System.Text.Json 11.0.0,
-         the version this repository already centralises on, so it costs nothing
-         to take. No cloud-vendor SDK is referenced anywhere: workload identity
-         is read from the token the platform projects, which is the mechanism
+         asserts about where inference runs. It uses the centrally pinned
+         System.Text.Json 11.x band. No cloud-vendor SDK is referenced anywhere:
+         workload identity is read from the token the platform projects, which is the mechanism
          every platform implements underneath its own SDK. -->
     <PackageVersion Include="Microsoft.Extensions.AI" Version="11.0.0" />
     <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.100" />
@@ -146,6 +147,8 @@ SPDX-License-Identifier: MIT
     <PackageVersion Include="System.Diagnostics.DiagnosticSource" Version="11.0.0" />
     <PackageVersion Include="System.Memory" Version="4.6.3" />
     <PackageVersion Include="System.Formats.Asn1" Version="11.0.0" />
+    <!-- Pin FDO's transitive CBOR dependency to the patched 10.x band (GHSA-jhxf-6qff-p2jg). -->
+    <PackageVersion Include="System.Formats.Cbor" Version="10.0.16" />
     <PackageVersion Include="System.IO.Compression" Version="4.3.0" />
     <PackageVersion Include="System.IO.FileSystem.AccessControl" Version="5.0.0" />
     <!-- Transitive vulnerability pins (consumed via Microsoft.AspNetCore.* 2.3.x on
@@ -160,7 +163,7 @@ SPDX-License-Identifier: MIT
          use newer runtime packages through Directory.Build.targets. -->
     <PackageVersion Include="System.Collections.Immutable" Version="$(RoslynRuntimeVersion)" />
     <PackageVersion Include="System.Reflection.Metadata" Version="$(RoslynRuntimeVersion)" />
-    <PackageVersion Include="System.Text.Json" Version="11.0.0" />
+    <PackageVersion Include="System.Text.Json" Version="11.0.1" />
     <PackageVersion Include="System.Private.Uri" Version="4.3.2" />
     <PackageVersion Include="System.Runtime.InteropServices.RuntimeInformation" Version="4.3.0" />
     <PackageVersion Include="System.Security.Cryptography.Cng" Version="5.0.0" />
