@@ -189,8 +189,11 @@ fails export. These added storage bounds do not apply to Method/Event schemas,
 abstract numeric types, or nested Structure fields.
 
 `uav:euRange` carries engineering limits separately from ordinary
-`minimum` and `maximum`. Unknown native NaN endpoints are omitted. An infinite
-endpoint produces a diagnostic and remains available in the native source.
+`minimum` and `maximum`. Properties with a decoded native range include
+`uav:separateEngineeringRange` in `@type`. This processing declaration makes
+`minimum` and `maximum` payload constraints, not engineering limits. Existing
+type annotations remain in place. Unknown native NaN endpoints are omitted.
+An infinite endpoint produces a diagnostic and remains available in the native source.
 
 `uav:withUnit` points to a separate string property in the same document.
 That property declares `uav:unitCodeSystem` and uses a code from that
