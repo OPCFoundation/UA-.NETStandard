@@ -53,25 +53,33 @@ namespace Opc.Ua
         /// (OPC 10000-4 §5.7.2.2), only the endpoints with the transport profile
         /// of the selected endpoint are compared, and
         /// <see cref="ClientConfiguration.VerifyServerEndpointsWithDiscovery"/>
-        /// turns the check off.
+        /// turns the check off. Only the endpoints of the selected Server
+        /// application are compared, so the update must then select its
+        /// endpoint from <see cref="SelectValidatedApplication"/>: an
+        /// endpoint of another application was never compared with the
+        /// selection.
         /// </summary>
+        /// <returns>
+        /// The application URI the update was checked for, or null when no
+        /// check was made.
+        /// </returns>
         /// <exception cref="ServiceResultException">
         /// The update offers different security options than the selection.
         /// </exception>
-        private void ValidateAgainstSelectionEndpoints(
+        private string? ValidateAgainstSelectionEndpoints(
             ArrayOf<EndpointDescription> endpoints,
             ApplicationConfiguration? applicationConfiguration)
         {
             ArrayOf<EndpointDescription> selection = m_selectionEndpoints;
             if (selection.IsEmpty)
             {
-                return;
+                return null;
             }
 
             if (applicationConfiguration?.ClientConfiguration?.VerifyServerEndpointsWithDiscovery == false)
             {
                 m_selectionEndpoints = default;
-                return;
+                return null;
             }
 
             string? transportProfileUri = m_description?.TransportProfileUri;
@@ -89,6 +97,22 @@ namespace Opc.Ua
             }
 
             m_selectionEndpoints = default;
+            return applicationUri;
+        }
+
+        /// <summary>
+        /// Restricts the endpoints a discovery update selects from to the Server
+        /// application the selection check was made for. Without that, an update
+        /// that keeps the checked entries and adds another application's could
+        /// move the endpoint to that application, and CreateSession would then
+        /// compare against a list that was never compared with the selection.
+        /// No check (null) keeps every endpoint.
+        /// </summary>
+        private static ArrayOf<EndpointDescription> SelectValidatedApplication(
+            ArrayOf<EndpointDescription> endpoints,
+            string? validatedApplicationUri)
+        {
+            return FilterByServerApplication(endpoints, validatedApplicationUri);
         }
 
         /// <summary>
