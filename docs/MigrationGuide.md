@@ -218,6 +218,11 @@ using ICertificateStore? store = identifier.OpenStore(
     telemetry, configuration.CertificateManager as ICertificateStoreResolver);
 ```
 
+The compatibility shim of the [migration analyzer](#migration-analyzer)
+package restores `ICertificateStoreType` and wraps an existing implementation
+with `ToCertificateStoreProvider("Vault")`, so a 2.0 store type plugs in
+unchanged until you implement `ICertificateStoreProvider` directly.
+
 ### Custom history continuation stores
 
 `ISessionContinuationPoints` passes the `OperationContext` of the HistoryRead
@@ -848,11 +853,13 @@ extension members that call the 2.1 replacements: the `BaseVariableState`
 value slots (`OnSimpleReadValue`, `OnReadValueAsync`, ...), the
 `MethodState` call slots (`OnCallMethod`, `OnCallMethod2`, ...) and the
 synchronous `MethodState.Call`, the data change and event members that moved
-off the server `MonitoredItem`, and `AddSecurityConfiguration(string, ...)` on
-the `ApplicationConfigurationBuilder` class. Code that built against 2.0.3
+off the server `MonitoredItem`, `AddSecurityConfiguration(string, ...)` on
+the `ApplicationConfigurationBuilder` class, and the certificate store-type
+lookups (`ICertificateStoreType`, `GetCertificateStoreTypeByName`,
+`RegisteredStoreTypeNames`). Code that built against 2.0.3
 without warnings then builds against 2.1, and the warnings name the
 replacements. API that 2.0.3 already marked `[Obsolete]` is not restored.
-Overrides, constructors and removed types cannot be shimmed. The shim is a
+Overrides, constructors and interface members cannot be shimmed. The shim is a
 compile asset of a development dependency, so the `PackageReference` must
 include `compile` in `IncludeAssets`. The
 [package readme](../tools/Opc.Ua.MigrationAnalyzer/NugetREADME.md) lists what
