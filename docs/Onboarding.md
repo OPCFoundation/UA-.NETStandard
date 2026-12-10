@@ -10,6 +10,19 @@ Device Configuration Application (DCA) certificate. See the [GDS developer
 guide](GDS.md) for directory and certificate management or the
 [onboarding sample](../samples/Gds/README.md) to run a registrar and device.
 
+## Contents
+
+- [Configure onboarding](#configure-onboarding)
+- [OPC 10000-21 OnboardingClient](#opc-10000-21-onboardingclient)
+- [Configure a device registrar](#configure-a-device-registrar)
+- [Onboard a device with pull DCA](#onboard-a-device-with-pull-dca)
+- [Onboard a device with registrar push](#onboard-a-device-with-registrar-push)
+- [Host a provisionable device](#host-a-provisionable-device)
+- [External authentication certificate handoff](#external-authentication-certificate-handoff)
+  - [FDO onboarding for OPC UA GDS](#fdo-onboarding-for-opc-ua-gds)
+- [Part 21 requirements and implementation boundaries](#part-21-requirements-and-implementation-boundaries)
+- [Replace a provisionable device's node manager](#replace-a-provisionable-devices-node-manager)
+
 ## Configure onboarding
 
 | Task | Section |
@@ -1524,9 +1537,9 @@ issuer, URI and approval checks.
 
 ### FDO onboarding for OPC UA GDS
 
-Configure FDO 1.1 or 2.0 to enroll through the opt-in GDS adapter.
-
-[External authentication handoff](#external-authentication-certificate-handoff)
+Configure FDO 1.1 or 2.0 to enroll through the opt-in GDS adapter. The
+adapter builds on the
+[external authentication handoff](#external-authentication-certificate-handoff).
 
 [Part 21 §7.4.2](https://reference.opcfoundation.org/specs/OPC-10000-21/v1.05.04/7.4.2)
 describes an FDO Owner supplying the DCA credential through `fdo.csr`.

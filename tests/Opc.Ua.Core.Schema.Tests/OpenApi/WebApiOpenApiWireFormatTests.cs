@@ -277,9 +277,9 @@ namespace Opc.Ua.Schema.Tests.OpenApi
         [Test]
         public void NullStructuresAndExtensionObjectsInArraysValidateAgainstTheNullableItems()
         {
-            var request = new ReadRequest
+            var request = new BrowseRequest
             {
-                NodesToRead = [null!, new ReadValueId { NodeId = VariableIds.Server_ServerStatus_CurrentTime }]
+                NodesToBrowse = [null!, new BrowseDescription { NodeId = ObjectIds.Server }]
             };
             var response = new PublishResponse
             {
@@ -291,9 +291,9 @@ namespace Opc.Ua.Schema.Tests.OpenApi
 
             Assert.Multiple(() =>
             {
-                Assert.That(requestBody["NodesToRead"]![0], Is.Null);
+                Assert.That(requestBody["NodesToBrowse"]![0], Is.Null);
                 Assert.That(responseBody["NotificationMessage"]!["NotificationData"]![0], Is.Null);
-                AssertValid("ReadRequest", requestBody);
+                AssertValid("BrowseRequest", requestBody);
                 AssertValid("PublishResponse", responseBody);
             });
         }
@@ -325,7 +325,7 @@ namespace Opc.Ua.Schema.Tests.OpenApi
                     Variant.From(new double[] { 1, 2, 3, 4, 5, 6, 7, 8 }.ToArrayOf().ToMatrix(2, 2, 2)));
                 encoder.WriteEncodeableMatrix(
                     "Structures",
-                    new ReadValueId[] { new() { AttributeId = Attributes.Value }, null! }.ToArrayOf().ToMatrix(1, 2));
+                    new BrowseDescription[] { new() { NodeId = ObjectIds.Server }, null! }.ToArrayOf().ToMatrix(1, 2));
             }
             JsonNode body = JsonNode.Parse(memory.ToArray())!;
 
@@ -536,7 +536,7 @@ namespace Opc.Ua.Schema.Tests.OpenApi
                         SchemaTestData.Field("Floats", DataTypeIds.Float, ValueRanks.OneDimension),
                         SchemaTestData.Field("Strings", DataTypeIds.String, ValueRanks.TwoDimensions),
                         SchemaTestData.Field("Matrix", DataTypeIds.Double, 3),
-                        SchemaTestData.Field("Structures", DataTypeIds.ReadValueId, ValueRanks.TwoDimensions)
+                        SchemaTestData.Field("Structures", DataTypeIds.BrowseDescription, ValueRanks.TwoDimensions)
                     ]
                 };
                 return new UaTypeDescription(type.TypeId, type.BrowseName, definition, type.NamespaceUri);

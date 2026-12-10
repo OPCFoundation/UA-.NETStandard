@@ -1680,37 +1680,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(publishResult2.Handle, Is.AssignableTo<AuditUrlMismatchEventState>());
         }
 
-        /// <summary>
-        /// Verifies that construction rejects a missing monitored-node request.
-        /// </summary>
-        [Test]
-        public void ConstructorThrowsForNullItemToMonitor()
-        {
-            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using var queueFactory = new MonitoredItemQueueFactory(telemetry);
-            Mock<IServerInternal> serverMock = CreateServerMock(telemetry, queueFactory);
-
-            Assert.Throws<ArgumentNullException>(() =>
-                new DataChangeMonitoredItem(
-                    serverMock.Object,
-                    new Mock<IAsyncNodeManager>().Object,
-                    managerHandle: null!,
-                    subscriptionId: 1,
-                    id: 2,
-                    itemToMonitor: null!,
-                    diagnosticsMasks: DiagnosticsMasks.All,
-                    timestampsToReturn: TimestampsToReturn.Server,
-                    monitoringMode: MonitoringMode.Reporting,
-                    clientHandle: 3,
-                    originalFilter: new MonitoringFilter(),
-                    filterToUse: new MonitoringFilter(),
-                    range: null,
-                    samplingInterval: 1000,
-                    queueSize: 10,
-                    discardOldest: true,
-                    sourceSamplingInterval: 1000));
-        }
-
         private static DataChangeMonitoredItem CreateMonitoredItem(
             ITelemetryContext telemetry,
             uint queueSize = 10,

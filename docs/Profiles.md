@@ -527,7 +527,7 @@ Table 81).
 
 The stack supports the following security profiles for secure
 communication. The canonical set is defined in
-`src/Opc.Ua.Core/Security/Constants/SecurityPolicies.cs`.
+`src/Opc.Ua.Core/Security/SecurityPolicies.cs`.
 
 ### RSA-based security policies
 
@@ -723,7 +723,7 @@ The stack supports the following message encoding formats:
 - **UA JSON** — OPC UA JSON encoding for PubSub MQTT.
 - **UADP** — UA Data Protocol for PubSub.
 
-The 2.0 release ships a new JSON decoder / encoder, array / matrix
+Since 2.0 the stack ships a new JSON decoder / encoder, array / matrix
 abstractions, and a `ByteString` type. See the
 [2.0 migration guide — Encoders and Complex Types](migrate/2.0.x/encoders.md#encoders-and-decoders)
 for the encoder/decoder migration details and
@@ -787,10 +787,8 @@ companion node managers, contribute the facets and conformance units they
 actually wire. The `ConformanceUnitsManager` reads visible routed managers
 under their generation admissions and publishes the aggregate to
 `Server/ServerCapabilities/ConformanceUnits` and `ServerProfileArray`.
-Hidden managers are not read or advertised. A routed facade supplies its own
-contribution when it implements the interface; otherwise a contributor exposed
-by its synchronous manager or the stack's synchronous adapter is used.
-Applications can also register contributors independently of the lifecycle.
+Hidden managers are not read or advertised. A routed manager contributes only
+when it implements the interface itself. Applications can also register contributors independently of the lifecycle.
 The startup lifecycle republishes after the actual endpoint descriptions are
 installed, so security-dependent companion claims are evaluated against real
 endpoint policies rather than a placeholder registry.

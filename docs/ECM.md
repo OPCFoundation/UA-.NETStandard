@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Energy Consumption Management
 
 The OPC 34100 runtime separates device measurements and power behavior from
@@ -15,6 +20,19 @@ support rating for the defined ECM capabilities, not a profile certification.
 
 OPC 34100 defines no Client Facets. `Opc.Ua.ECM.Client` adds typed client APIs
 for its server model, but the specification defines no separate client profile.
+
+## Contents
+
+- [Capability and conformance boundary](#capability-and-conformance-boundary)
+  - [Capability and profile advertisement](#capability-and-profile-advertisement)
+  - [Statistics and metadata ownership](#statistics-and-metadata-ownership)
+- [Components and ownership](#components-and-ownership)
+  - [Change notifications and same-binding operations](#change-notifications-and-same-binding-operations)
+- [Standby contract](#standby-contract)
+- [Call status and ReturnCode](#call-status-and-returncode)
+- [Fluent hosting and typed client access](#fluent-hosting-and-typed-client-access)
+- [Simulated sleep and recovery](#simulated-sleep-and-recovery)
+- [Specification references](#specification-references)
 
 ## Capability and conformance boundary
 

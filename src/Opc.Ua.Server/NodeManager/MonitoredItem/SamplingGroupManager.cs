@@ -265,7 +265,7 @@ namespace Opc.Ua.Server
                     (readError, sampledValue) = await source.ReadAttributeAsync(
                         new ServerSystemContext(m_server, context),
                         readValueId.AttributeId,
-                        readValueId.ParsedIndexRange,
+                        item.IndexRange,
                         readValueId.DataEncoding,
                         new DataValue(default, StatusCodes.Good, DateTime.MinValue,
                             m_timeProvider.GetUtcNow().UtcDateTime),

@@ -32,10 +32,7 @@ namespace Opc.Ua.Sessions.Tests
         private ArrayOf<EndpointDescription> m_endpoints;
         private ITelemetryContext m_telemetry;
 
-        // Leave margin for internal ActivateSession retries in reset-counter tests.
         private const int LockoutThreshold = 10;
-        private const int PreResetFailedAttempts = 3;
-        private const int PostResetFailedAttempts = 4;
 
         [SetUp]
         public async Task SetUpAsync()
@@ -101,11 +98,15 @@ namespace Opc.Ua.Sessions.Tests
             }
         }
 
-        [Test]
-        public async Task ClientIsLockedOutAfterMultipleFailedPasswordAttemptsAsync()
+        [TestCase(MessageSecurityMode.None)]
+        [TestCase(MessageSecurityMode.SignAndEncrypt)]
+        public async Task LockoutDoesNotBlockOtherAccountsAsync(MessageSecurityMode securityMode)
         {
-            EndpointDescription endpoint = m_endpoints.Find(e => e.SecurityMode == MessageSecurityMode.None);
-            Assert.That(endpoint, Is.Not.Null, "No endpoint with SecurityMode.None found");
+            EndpointDescription endpoint = m_endpoints.Find(e =>
+                e.SecurityMode == securityMode &&
+                (securityMode == MessageSecurityMode.None ||
+                    e.SecurityPolicyUri == SecurityPolicies.Basic256Sha256));
+            Assert.That(endpoint, Is.Not.Null);
 
             var endpointConfiguration = EndpointConfiguration.Create(m_clientFixture.Config);
             var configuredEndpoint = new ConfiguredEndpoint(null, endpoint, endpointConfiguration);
@@ -114,7 +115,7 @@ namespace Opc.Ua.Sessions.Tests
             {
                 try
                 {
-                    var identity = new UserIdentity("invaliduser", System.Text.Encoding.UTF8.GetBytes("wrongpassword"));
+                    var identity = new UserIdentity("user1", "wrongpassword"u8.ToArray());
                     using ISession session = await m_clientFixture.SessionFactory.CreateAsync(
                         m_clientFixture.Config,
                         configuredEndpoint,
@@ -153,10 +154,21 @@ namespace Opc.Ua.Sessions.Tests
 
             Assert.That(lockoutException, Is.Not.Null);
             Assert.That(lockoutException.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+
+            using ISession otherUserSession = await m_clientFixture.SessionFactory.CreateAsync(
+                m_clientFixture.Config,
+                configuredEndpoint,
+                false,
+                false,
+                "LockoutTestSession_OtherUser",
+                60000,
+                new UserIdentity("user2", "password1"u8.ToArray()),
+                default).ConfigureAwait(false);
+            Assert.That(otherUserSession.Connected, Is.True);
         }
 
         [Test]
-        public async Task SuccessfulLoginAfterFailuresResetsLockoutCounterAsync()
+        public async Task SuccessfulLoginBetweenBatchesOfFailuresAsync()
         {
             EndpointDescription endpoint = m_endpoints.Find(e => e.SecurityMode == MessageSecurityMode.None);
             Assert.That(endpoint, Is.Not.Null, "No endpoint with SecurityMode.None found");
@@ -164,28 +176,29 @@ namespace Opc.Ua.Sessions.Tests
             var endpointConfiguration = EndpointConfiguration.Create(m_clientFixture.Config);
             var configuredEndpoint = new ConfiguredEndpoint(null, endpoint, endpointConfiguration);
 
-            for (int attempt = 0; attempt < PreResetFailedAttempts; attempt++)
+            async Task AssertFailedBatchAsync(int attempts, string sessionPrefix)
             {
-                try
+                for (int attempt = 0; attempt < attempts; attempt++)
                 {
-                    var identity = new UserIdentity("resetuser", System.Text.Encoding.UTF8.GetBytes("wrongpassword"));
-                    using ISession session = await m_clientFixture.SessionFactory.CreateAsync(
-                        m_clientFixture.Config,
-                        configuredEndpoint,
-                        false,
-                        false,
-                        $"ResetTestSession_{attempt}",
-                        60000,
-                        identity,
-                        default).ConfigureAwait(false);
-                }
-                catch (ServiceResultException)
-                {
+                    ServiceResultException rejection = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    {
+                        using ISession session = await m_clientFixture.SessionFactory.CreateAsync(
+                            m_clientFixture.Config,
+                            configuredEndpoint,
+                            false,
+                            false,
+                            $"{sessionPrefix}_{attempt}",
+                            60000,
+                            new UserIdentity("user1", "wrongpassword"u8.ToArray()),
+                            default).ConfigureAwait(false);
+                    });
+                    Assert.That(rejection.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
                 }
             }
 
-            // A successful non-anonymous login resets the lockout counter.
-            // Anonymous logins do not reset the counter to prevent lockout bypass.
+            const int firstBatch = LockoutThreshold / 2;
+            await AssertFailedBatchAsync(firstBatch, "ResetTestSession").ConfigureAwait(false);
+
             {
                 var successIdentity = new UserIdentity("user1", System.Text.Encoding.UTF8.GetBytes("password"));
                 using ISession successSession = await m_clientFixture.SessionFactory.CreateAsync(
@@ -201,27 +214,9 @@ namespace Opc.Ua.Sessions.Tests
                 Assert.That(successSession.Connected, Is.True);
             }
 
-            for (int attempt = 0; attempt < PostResetFailedAttempts; attempt++)
-            {
-                try
-                {
-                    var identity = new UserIdentity("resetuser", System.Text.Encoding.UTF8.GetBytes("wrongpassword"));
-                    using ISession session = await m_clientFixture.SessionFactory.CreateAsync(
-                        m_clientFixture.Config,
-                        configuredEndpoint,
-                        false,
-                        false,
-                        $"PostResetTestSession_{attempt}",
-                        60000,
-                        identity,
-                        default).ConfigureAwait(false);
-                }
-                catch (ServiceResultException)
-                {
-                }
-            }
+            await AssertFailedBatchAsync(LockoutThreshold - firstBatch, "PostResetTestSession").ConfigureAwait(false);
 
-            // A successful non-anonymous login after failures proves the counter was reset.
+            // Login still succeeds after the second batch of failures.
             {
                 var successIdentity = new UserIdentity("user1", System.Text.Encoding.UTF8.GetBytes("password"));
                 using ISession successSession = await m_clientFixture.SessionFactory.CreateAsync(
@@ -239,7 +234,7 @@ namespace Opc.Ua.Sessions.Tests
         }
 
         [Test]
-        public async Task AnonymousLoginFailsWhileLockedOutAsync()
+        public async Task AnonymousLoginNeitherInheritsNorClearsAccountLockoutAsync()
         {
             EndpointDescription endpoint = m_endpoints.Find(e => e.SecurityMode == MessageSecurityMode.None);
             Assert.That(endpoint, Is.Not.Null, "No endpoint with SecurityMode.None found");
@@ -251,7 +246,7 @@ namespace Opc.Ua.Sessions.Tests
             {
                 try
                 {
-                    var identity = new UserIdentity("anonlockoutuser", System.Text.Encoding.UTF8.GetBytes("wrongpassword"));
+                    var identity = new UserIdentity("user1", "wrongpassword"u8.ToArray());
                     using ISession session = await m_clientFixture.SessionFactory.CreateAsync(
                         m_clientFixture.Config,
                         configuredEndpoint,
@@ -267,9 +262,7 @@ namespace Opc.Ua.Sessions.Tests
                 }
             }
 
-            ServiceResultException lockoutException = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-            {
-                using ISession anonSession = await m_clientFixture.SessionFactory.CreateAsync(
+            using ISession anonSession = await m_clientFixture.SessionFactory.CreateAsync(
                 m_clientFixture.Config,
                 configuredEndpoint,
                 false,
@@ -277,6 +270,19 @@ namespace Opc.Ua.Sessions.Tests
                 "AnonTestSession",
                 60000,
                 new UserIdentity(),
+                default).ConfigureAwait(false);
+            Assert.That(anonSession.Connected, Is.True);
+
+            ServiceResultException lockoutException = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+            {
+                using ISession session = await m_clientFixture.SessionFactory.CreateAsync(
+                m_clientFixture.Config,
+                configuredEndpoint,
+                false,
+                false,
+                "AnonTestSession_LockedAccount",
+                60000,
+                new UserIdentity("user1", "password"u8.ToArray()),
                 default).ConfigureAwait(false);
             });
 

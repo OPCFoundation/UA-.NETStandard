@@ -36,6 +36,7 @@ control.
   - [ICertificateGroup](#icertificategroup)
   - [IGdsUserDatabase](#igdsuserdatabase)
   - [IConfigurationDataStore](#iconfigurationdatastore)
+  - [Independent application push management](#independent-application-push-management)
 - [4. Roles and Authorization](#4-roles-and-authorization)
   - [GDS Roles (OPC 10000-12 §7.2)](#gds-roles-opc-10000-12-72)
   - [ApplicationSelfAdmin Privilege](#applicationselfadmin-privilege)
@@ -91,7 +92,7 @@ using Opc.Ua.Gds.Client;
 
 // Create and connect
 var gdsClient = new GlobalDiscoveryServerClient(appConfig);
-gdsClient.AdminCredentials = new UserIdentity("admin", "password");
+gdsClient.AdminCredentials = new UserIdentity("admin", "password"u8);
 await gdsClient.ConnectAsync("opc.tcp://gds-host:4840");
 
 // Register an application
@@ -152,7 +153,8 @@ if (restartNeeded)
 await pushClient.CreateSelfSignedCertificateAsync(
     pushClient.DefaultApplicationGroup,
     ObjectTypeIds.RsaSha256ApplicationCertificateType,
-    "CN=NewSubject", domainNames);
+    "CN=NewSubject", domainNames, ipAddresses: default,
+    lifetimeInDays: 365, keySizeInBits: 2048);
 ```
 
 For the connected server's own `ConfigurationFile`, use an explicitly
@@ -274,10 +276,10 @@ your storage backends:
 
 ```csharp
 // 1. Create storage backends
-IApplicationsDatabase database = JsonApplicationsDatabase.Load(
-    "gds-applications.json", telemetry);
-ICertificateGroup certGroup = new CertificateGroup(
-    gdsConfig.AuthoritiesStorePath, gdsConfig.CertificateGroups);
+JsonApplicationsDatabase database = JsonApplicationsDatabase.Load(
+    "gds-applications.json");
+// CertificateGroup(telemetry) is a factory; Create builds the group per configuration.
+ICertificateGroup certGroup = new CertificateGroup(telemetry);
 IUserDatabase userDb = JsonUserDatabase.Load(
     "gds-users.json", telemetry);
 
@@ -294,20 +296,37 @@ var app = new ApplicationInstance(telemetry)
     ApplicationType = ApplicationType.Server,
     ConfigSectionName = "Opc.Ua.GlobalDiscoveryServer"
 };
-var config = await app.LoadAsync("MyGds.Config.xml");
+var config = await app.LoadApplicationConfigurationAsync("MyGds.Config.xml", silent: false);
 await app.CheckApplicationInstanceCertificatesAsync(false);
 await app.StartAsync(gdsServer);
 ```
 
 ### Using GdsNodeManagerFactory
 
-For embedding GDS into an existing server:
+To embed the GDS address space into an existing server, register an
+`IAsyncNodeManagerFactory` whose `CreateAsync` returns an
+`ApplicationsNodeManager` (this is what `GlobalDiscoverySampleServer` does
+internally). With dependency injection, use `AddGdsServer(...)` instead; see
+[Dependency Injection](DependencyInjection.md#gds-server).
 
 ```csharp
-// In your server's CreateMasterNodeManagerAsync:
-var gdsConfig = configuration.ParseExtension<GlobalDiscoveryServerConfiguration>();
-var factory = new GdsNodeManagerFactory(gdsConfig);
-additionalNodeManagers.Add(factory.Create(server, configuration));
+public sealed class GdsNodeManagerFactory(
+    IApplicationsDatabase database,
+    ICertificateRequest request,
+    ICertificateGroup certificateGroup) : IAsyncNodeManagerFactory
+{
+    public ArrayOf<string> NamespacesUris =>
+        [Namespaces.OpcUaGds, ApplicationsNodeManager.ApplicationsNamespaceUri];
+
+    public ValueTask<IAsyncNodeManager> CreateAsync(
+        IServerInternal server,
+        ApplicationConfiguration configuration,
+        CancellationToken cancellationToken = default)
+    {
+        return new ValueTask<IAsyncNodeManager>(new ApplicationsNodeManager(
+            server, configuration, database, request, certificateGroup));
+    }
+}
 ```
 
 ### Extension Points
@@ -351,11 +370,11 @@ public class SqlApplicationsDatabase
         return _db.InsertApplication(application);
     }
 
-    public override void UpdateApplication(
+    public override NodeId UpdateApplication(
         ApplicationRecordDataType application)
     {
         ValidateApplication(application);
-        _db.UpdateApplication(application);
+        return _db.UpdateApplication(application);
     }
     // ... implement remaining abstract methods
 }
@@ -368,16 +387,17 @@ Implement to use an external CA (EST, ACME, EJBCA, etc.):
 ```csharp
 public class EstCertificateGroup : ICertificateGroup
 {
-    public async Task<(Certificate, byte[], CertificateCollection)>
-        NewKeyPairRequestAsync(
-            ApplicationRecordDataType application,
-            string subjectName,
-            string[] domainNames,
-            string privateKeyFormat,
-            string privateKeyPassword)
+    public async Task<X509Certificate2KeyPair> NewKeyPairRequestAsync(
+        ApplicationRecordDataType application,
+        NodeId certificateType,
+        string subjectName,
+        string[] domainNames,
+        string privateKeyFormat,
+        char[] privateKeyPassword,
+        CancellationToken ct = default)
     {
         // Call your EST server's /simpleenroll endpoint
-        // Return (signedCert, privateKey, issuerChain)
+        // Return the signed certificate and its private key
     }
     // ... implement remaining interface methods
 }
@@ -622,8 +642,8 @@ it to the server.
 ```csharp
 // ── 1. Start the GDS Server ─────────────────────────
 
-var database = JsonApplicationsDatabase.Load("apps.json", telemetry);
-var certGroup = new CertificateGroup(authStorePath, certGroupConfigs);
+var database = JsonApplicationsDatabase.Load("apps.json");
+var certGroup = new CertificateGroup(telemetry);
 var userDb = JsonUserDatabase.Load("users.json", telemetry);
 
 var gds = new GlobalDiscoverySampleServer(
@@ -635,7 +655,7 @@ await app.StartAsync(gds);
 // ── 2. Client: Register and Get Certificate ─────────
 
 var gdsClient = new GlobalDiscoveryServerClient(clientConfig);
-gdsClient.AdminCredentials = new UserIdentity("admin", "password");
+gdsClient.AdminCredentials = new UserIdentity("admin", "password"u8);
 await gdsClient.ConnectAsync("opc.tcp://localhost:58810");
 
 // Register

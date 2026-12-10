@@ -425,6 +425,9 @@ guide describes its current limitations.
   exact-Version dependencies and leases, prepared storage/publication, and recovery.
 - [KeyCredential issued-token bridge](KeyCredentialService.md#experimental-keycredential-issued-token-bridge)
   (experimental).
+- [WoT DataSchema clarification](WotDataSchemaClarification.md) (proposed
+  specification update) — keep exported OPC UA payload schemas readable by
+  generic WoT consumers.
 
 These samples combine several draft or preview capabilities. Read the guides
 for their models first:
@@ -443,8 +446,8 @@ for their models first:
 
 ## Reference and upgrade
 
-- [Migration Guide](MigrationGuide.md) — upgrade from 2.0 to 2.1, and the
-  per-version index.
+- [Migration Guide](MigrationGuide.md) — upgrade from 2.0 to 2.1: the
+  breaking changes at a glance, the removed API and the per-version index.
 - [Upgrading from 1.5.378](migrate/2.0.x/README.md) — topic-specific 2.0
   guides, including [PubSub migration](migrate/2.0.x/pubsub.md), and
   [What's New in 2.0](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/WhatsNewIn2.0.md) on `release/2.0`.
