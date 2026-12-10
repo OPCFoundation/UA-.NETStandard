@@ -286,6 +286,55 @@ namespace Opc.Ua.History.Tests
         }
 
         [Test]
+        public async Task ErrConditionRefreshOfSameSubscriptionInOneCallReportsRefreshInProgressAsync()
+        {
+            // OPC 10000-9 §5.5.7: each refresh of a subscription in one Call is answered on its
+            // own; the second is Bad_RefreshInProgress while the first is still running (#4482).
+            CallResponse response = await Session.CallAsync(
+                null,
+                new CallMethodRequest[]
+                {
+                    CreateRefreshRequest(m_subscriptionId),
+                    CreateRefreshRequest(m_subscriptionId)
+                }.ToArrayOf(),
+                CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(response.Results.Count, Is.EqualTo(2));
+            Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            // the refresh worker may complete the first refresh before the second item is
+            // processed, so the second is either still in progress or a new refresh.
+            Assert.That(
+                response.Results[1].StatusCode,
+                Is.EqualTo(StatusCodes.BadRefreshInProgress).Or.EqualTo(StatusCodes.Good));
+        }
+
+        [Test]
+        public async Task ErrConditionRefresh2OfSameMonitoredItemInOneCallReportsRefreshInProgressAsync()
+        {
+            if (m_monitoredItemId == 0)
+            {
+                Assert.Ignore("No monitored item available.");
+            }
+
+            CallResponse response = await Session.CallAsync(
+                null,
+                new CallMethodRequest[]
+                {
+                    CreateRefresh2Request(m_subscriptionId, m_monitoredItemId),
+                    CreateRefresh2Request(m_subscriptionId, m_monitoredItemId)
+                }.ToArrayOf(),
+                CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(response.Results.Count, Is.EqualTo(2));
+            Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            // the refresh worker may complete the first refresh before the second item is
+            // processed, so the second is either still in progress or a new refresh.
+            Assert.That(
+                response.Results[1].StatusCode,
+                Is.EqualTo(StatusCodes.BadRefreshInProgress).Or.EqualTo(StatusCodes.Good));
+        }
+
+        [Test]
         public async Task ErrConditionRefreshOfSameInvalidSubscriptionInOneCallReportsInvalidIdAsync()
         {
             // An in-progress refresh can only exist for a valid subscription, so repeating an

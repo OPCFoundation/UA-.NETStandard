@@ -68,7 +68,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             m_mockServer.As<ITimeProviderProvider>().SetupGet(server => server.TimeProvider)
                 .Returns(() => m_timeProvider);
             m_mockMasterNodeManager = new Mock<IMasterNodeManager>();
-            var mockConfigurationNodeManager = new Mock<IConfigurationNodeManager>();
+            var mockNamespaceMetadata = new Mock<INamespaceMetadataService>();
 
             m_namespaceTable = new NamespaceTable();
             m_namespaceTable.Append(kNamespaceUri);
@@ -78,9 +78,9 @@ namespace Opc.Ua.Server.Tests.Fluent
             m_mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(m_namespaceTable));
             m_mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             m_mockServer.Setup(s => s.NodeManager).Returns(m_mockMasterNodeManager.Object);
-            m_mockMasterNodeManager
-                .Setup(m => m.ConfigurationNodeManager)
-                .Returns(mockConfigurationNodeManager.Object);
+            m_mockServer
+                .Setup(s => s.NamespaceMetadata)
+                .Returns(mockNamespaceMetadata.Object);
 
             var mockTelemetry = new Mock<ITelemetryContext>();
             m_mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
@@ -1322,8 +1322,6 @@ namespace Opc.Ua.Server.Tests.Fluent
         {
             var clock = new DeadlineObservingClock();
             m_timeProvider = clock;
-            m_mockMasterNodeManager.SetupGet(value => value.CoreNodeManager)
-                .Returns(Mock.Of<ICoreNodeManager>());
             await using TestablePublishManager manager = CreateManager();
             BaseObjectState source = await MakeReadinessNotifierAsync(manager, "CompensatedSource")
                 .ConfigureAwait(false);
@@ -1348,15 +1346,15 @@ namespace Opc.Ua.Server.Tests.Fluent
             subscription.SetupGet(value => value.Session).Returns(session.Object);
             subscription.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
             var filter = new EventFilter();
-            using var item = new MonitoredItem(
+            using var item = new EventMonitoredItem(
                 m_mockServer.Object, manager, new NodeHandle(), 1, 37,
                 new ReadValueId { NodeId = source.NodeId, AttributeId = Attributes.EventNotifier },
                 DiagnosticsMasks.None, TimestampsToReturn.Both, MonitoringMode.Reporting, 3,
-                filter, filter, null, 0, 10, true, 0)
+                filter, filter, 0, 10, true)
             {
                 SubscriptionCallback = subscription.Object
             };
-            var detachable = (IMonitoredItemGenerationBinding)item;
+            EventMonitoredItem detachable = item;
             var lifecycle = (INodeManagerMonitoredItemSource)manager;
             detachable.ReleaseSource();
             ServiceResult attached = await lifecycle.AdoptSourceAsync(item).ConfigureAwait(false);
@@ -1655,10 +1653,10 @@ namespace Opc.Ua.Server.Tests.Fluent
                     NodeState? nodeState = manager.Find(nodeId);
                     if (nodeState == null)
                     {
-                        return new ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>((null, null));
+                        return new ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>((null, null));
                     }
                     var handle = new NodeHandle(nodeId, nodeState);
-                    return new ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>((handle, manager));
+                    return new ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>((handle, manager));
                 });
         }
 
@@ -1839,7 +1837,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 bool unsubscribe,
                 CancellationToken ct = default)
             {
-                return SubscribeToEventsAsync(SystemContext, source, item, unsubscribe, ct);
+                return SubscribeToEventsAsync(SystemContext, source, item, unsubscribe, null, ct);
             }
 
             public ValueTask<NodeId> AddPublic(

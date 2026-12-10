@@ -19,7 +19,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Default live NodeManager lifecycle provider owned by a <see cref="StandardServer"/>.
     /// </summary>
-    public sealed partial class NodeManagerLifecycle : INodeManagerCallbackLifecycle, IDisposable
+    internal sealed partial class NodeManagerLifecycle : INodeManagerCallbackLifecycle, IDisposable
     {
         /// <summary>
         /// Creates the server-owned lifecycle provider with its time source.
@@ -375,6 +375,25 @@ namespace Opc.Ua.Server
             {
                 m_writer.EndShutdown(shutdownPrepared);
             }
+        }
+
+        /// <summary>
+        /// Acquires the writer's mutation ownership and records the wait and hold under the
+        /// <paramref name="operation"/> tag in the serving server's node manager instruments.
+        /// </summary>
+        private ValueTask<LifecycleWriter.Mutation> BeginMutationAsync(string operation, CancellationToken ct)
+        {
+            NodeManagerMetrics? metrics;
+            try
+            {
+                metrics = NodeManagerMetrics.Of(m_server.CurrentInstance);
+            }
+            catch (ServiceResultException)
+            {
+                // the server is halted: nothing to record
+                metrics = null;
+            }
+            return m_writer.BeginMutationAsync(metrics, operation, ct);
         }
 
         /// <summary>
@@ -791,7 +810,7 @@ namespace Opc.Ua.Server
             NodeManagerGeneration generation = state.Registration.Identity;
             foreach (KeyValuePair<IMonitoredItem, ISubscription> entry in generation.MonitoredItems.ToArray())
             {
-                if (entry.Key is MonitoredItem native)
+                if (MonitoredItemBinding.TryGet(entry.Key, out IMonitoredItemGenerationBinding? native))
                 {
                     native.CompleteReadiness(generation);
                 }
@@ -955,7 +974,7 @@ namespace Opc.Ua.Server
 
             NodeManagerGeneration target;
             int stripe;
-            using (await m_writer.BeginMutationAsync(CancellationToken.None).ConfigureAwait(false))
+            using (await BeginMutationAsync("migrate", CancellationToken.None).ConfigureAwait(false))
             {
                 NodeManagerSlot slot = retired.Generation.Slot;
                 if (slot.LateMigrationRevision != retired.LateMigrationRevision || slot.Current is not { } current)
@@ -1041,12 +1060,14 @@ namespace Opc.Ua.Server
             NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server).GetRegistered(current);
             var ownedItems = new HashSet<IMonitoredItem>(generation.MonitoredItems.Keys.Where(item =>
                 (item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
-                item is not IMonitoredItemGenerationBinding { IsSourceUnavailable: true }),
+                !MonitoredItemBinding.IsDetached(item)),
                 MonitoredItemReferenceComparer.Instance);
             foreach (IMonitoredItem item in generation.CapturePendingSourceItems())
             {
                 if ((item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
-                    item is IMonitoredItemGenerationBinding { IsRemoved: false, IsTerminal: false } binding &&
+                    !item.IsRemoved &&
+                    !item.IsTerminal &&
+                    MonitoredItemBinding.TryGet(item, out IMonitoredItemGenerationBinding? binding) &&
                     binding.CaptureSource().Generation is null &&
                     item.SubscriptionCallback is ISubscriptionMonitoredItemLifecycle subscription &&
                     subscription.ContainsMonitoredItem(item))
@@ -1158,7 +1179,7 @@ namespace Opc.Ua.Server
             foreach (IMonitoredItem item in generation.MonitoredItems.Keys)
             {
                 if ((item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
-                    item is not IMonitoredItemGenerationBinding { IsSourceUnavailable: true })
+                    !MonitoredItemBinding.IsDetached(item))
                 {
                     return true;
                 }
@@ -1443,7 +1464,7 @@ namespace Opc.Ua.Server
             NodeManagerGeneration[] generations)
         {
             ServerObjectState serverObject =
-                server.DiagnosticsNodeManager.FindPredefinedNode<ServerObjectState>(
+                server.ServerNodeManager.FindPredefinedNode<ServerObjectState>(
                     ObjectIds.Server);
             if (server.NamespaceUris.Count != namespaceCountBefore)
             {
@@ -1622,7 +1643,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    var binding = monitoredItem as IMonitoredItemGenerationBinding;
+                    IMonitoredItemGenerationBinding? binding = MonitoredItemBinding.Find(monitoredItem);
                     if (binding is { IsRemoved: true } or { IsTerminal: true })
                     {
                         continue;
@@ -1739,14 +1760,14 @@ namespace Opc.Ua.Server
                     if (!m_reconciledItems.TryGetValue(monitoredItem, out long sourceRevision) ||
                         m_markedDeletedItems.Contains(monitoredItem) ||
                         !IsOwnedBySubscription(monitoredItem) ||
-                        monitoredItem is IMonitoredItemGenerationBinding { IsRemoved: true })
+                        monitoredItem.IsRemoved)
                     {
                         continue;
                     }
 
                     try
                     {
-                        ((IMonitoredItemGenerationBinding)monitoredItem).TryInvalidateSource(
+                        MonitoredItemBinding.Get(monitoredItem).TryInvalidateSource(
                             sourceRevision, m_terminal);
                         m_markedDeletedItems.Add(monitoredItem);
                     }
@@ -1987,7 +2008,7 @@ namespace Opc.Ua.Server
                     throw new NotSupportedException("The server factory does not support prepared publication.");
                 }
                 m_reclaimer.RetryReady();
-                LifecycleWriter.Mutation mutation = await m_writer.BeginMutationAsync(cancellationToken)
+                LifecycleWriter.Mutation mutation = await BeginMutationAsync("prepare", cancellationToken)
                     .ConfigureAwait(false);
                 var admissions = new List<(NodeManagerGeneration Generation, int Stripe)>(changes.Count);
                 try
@@ -2398,8 +2419,8 @@ namespace Opc.Ua.Server
             ArrayOf<INodeManagerReadImage> readImages = batch.ReadImages;
             if (batch.Entries.Count != 0 && stagedConformance is not null &&
                 batch.Server is IConformanceUnitsManagerProvider { ConformanceUnitsManager: { } catalog } &&
-                batch.Server.TryGetDiagnosticsNodeManager() is DiagnosticsNodeManager diagnostics &&
-                batch.RoutingRevision.TryGetGeneration(diagnostics, out NodeManagerGeneration? diagnosticsOwner))
+                batch.Server.TryGetServerNodeManager() is ServerNodeManager serverNodeManager &&
+                batch.RoutingRevision.TryGetGeneration(serverNodeManager, out NodeManagerGeneration? serverNodeManagerOwner))
             {
                 var retiringGenerations = new HashSet<NodeManagerGeneration>(RefEqualityComparer.Default);
                 foreach (BatchEntry entry in batch.Entries)
@@ -2409,12 +2430,12 @@ namespace Opc.Ua.Server
                         retiringGenerations.Add(current.Registration.Identity);
                     }
                 }
-                if (diagnosticsOwner is not null && !retiringGenerations.Contains(diagnosticsOwner))
+                if (serverNodeManagerOwner is not null && !retiringGenerations.Contains(serverNodeManagerOwner))
                 {
                     readImages =
                     [
                         .. readImages,
-                        catalog.PrepareReadImage(diagnostics, batch.RoutingRevision,
+                        catalog.PrepareReadImage(serverNodeManager, batch.RoutingRevision,
                             retiringGenerations, stagedConformance)
                     ];
                 }
@@ -2443,7 +2464,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             LifecycleWriter.Mutation mutation =
-                await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
+                await BeginMutationAsync("complete", cancellationToken).ConfigureAwait(false);
             var retired = new List<RetiredGeneration>();
             bool releaseWriter = true;
             var failures = new List<Exception>();
@@ -2455,6 +2476,9 @@ namespace Opc.Ua.Server
             NodeManagerSlot[] publishedSlots = [];
             ArrayOf<NodeManagerSlotSnapshot> publishedSlotSnapshots = [];
             GenerationReconciler reconciler = batch.Host.GenerationReconciler;
+            // Sessions activated while this commit runs may have taken their view of the managers before the
+            // publication; they are bound after it. Idle sessions are not visited.
+            using GenerationReconciler.ActivationObserver activations = reconciler.ObserveActivations();
             GenerationReconciler.ReconciliationWork reconciliation =
                 reconciler.CreateReconciliation(
                     () => EnterLifecycleOperation(), () => m_writer.IsShuttingDown, batch.Host);
@@ -2608,7 +2632,7 @@ namespace Opc.Ua.Server
                             }
                             acquiredAdmission = await batch.Host.AcquireCommitAdmissionAsync(
                                 batch.CallbackPermit, cancellationToken).ConfigureAwait(false);
-                            mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
+                            mutation = await BeginMutationAsync("commit", cancellationToken).ConfigureAwait(false);
                             EnsurePublicationServer(batch.Server, batch.Host, batch.Initial, batch.Shutdown, readiness);
                             if (ReferenceEquals(batch.Host.RoutingRevision, batch.RoutingRevision))
                             {
@@ -2630,7 +2654,7 @@ namespace Opc.Ua.Server
                             {
                                 throw new NodeManagerRoutingConflictException(stale.Message, batch.RoutingRevision);
                             }
-                            mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
+                            mutation = await BeginMutationAsync("rebase", cancellationToken).ConfigureAwait(false);
                             RebaseOrReject(batch, stale.Message);
                         }
                         catch
@@ -2878,7 +2902,7 @@ namespace Opc.Ua.Server
                             async () =>
                             {
                                 GenerationReconciler.Bindings bindings = await reconciler.BindAsync(
-                                    generation, CancellationToken.None).ConfigureAwait(false);
+                                    generation, CancellationToken.None, activations.Sessions).ConfigureAwait(false);
                                 await reconciler.ReconcileAsync(
                                     generation, bindings, CancellationToken.None).ConfigureAwait(false);
                             }).ConfigureAwait(false);
@@ -2931,7 +2955,7 @@ namespace Opc.Ua.Server
                     await reconciliation.RunAsync(
                         NodeManagerReconciliationStage.HistorianCapabilities,
                         candidateGenerations,
-                        () => batch.Server.DiagnosticsNodeManager.UpdateServerEventNotifierAsync(
+                        () => batch.Server.Capabilities.UpdateServerEventNotifierAsync(
                             CancellationToken.None)).ConfigureAwait(false);
                 }
                 // Publication and readiness are complete. Reclamation owns its records and callbacks independently;
@@ -2988,7 +3012,9 @@ namespace Opc.Ua.Server
                     (publishedSlotSnapshots.ToArray() ?? [])
                         .Select(static snapshot =>
                             new NodeManagerGenerationSnapshot(snapshot.Slot, snapshot.Generation))
-                        .ToArrayOf());
+                        .ToArrayOf(),
+                    batch.Entries.Select(static entry =>
+                        entry.Next?.Registration.Slot ?? entry.Current!.Registration.Slot).ToArrayOf());
             }
             finally
             {
@@ -3967,7 +3993,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Native transaction state with a single preparation payload and cached terminal cleanup outcome.
         /// </summary>
-        private sealed class PreparedChanges : IPreparedChanges
+        private sealed class PreparedChanges : IInternalPreparedChanges
         {
             /// <summary>
             /// Takes ownership of private preparation data and captures non-owning inspection descriptors.
@@ -4598,7 +4624,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Optimistic publication that prepares and owns batches until it is disposed.
         /// </summary>
-        private sealed class PublicationWriter : ILifecycleWriter
+        private sealed class PublicationWriter : IInternalLifecycleWriter
         {
             /// <summary>
             /// Exposes the existing writer's publication session without a second admission owner.

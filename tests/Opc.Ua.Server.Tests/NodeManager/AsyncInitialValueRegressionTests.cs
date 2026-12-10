@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -79,18 +80,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 BaseDataVariableState node = await AddVariableAsync(manager).ConfigureAwait(false);
                 BaseDataVariableState probeNode = await AddVariableAsync(manager, "RegistryProbe").ConfigureAwait(false);
-                using MonitoredItem item = await CreateItemAsync(manager, node, mode: MonitoringMode.Disabled)
+                using var item = await CreateItemAsync(manager, node, mode: MonitoringMode.Disabled)
                     .ConfigureAwait(false);
                 AttachSession(item);
                 int reads = 0;
-                node.OnReadValueAsync = async (_, _, _, _, ct) =>
+                node.ValueSource = new CallbackValueSource(async (callbackContext, _, _) =>
                 {
+                    CancellationToken ct = callbackContext.CancellationToken;
                     reads++;
                     await AssertRegistryMutationAsync(manager, probeNode, ct).ConfigureAwait(false);
                     Assert.That(manager.MonitoredItems, Has.Count.EqualTo(1));
                     Assert.That(manager.MonitoredItems[item.Id], Is.SameAs(item));
                     return CurrentValue(73);
-                };
+                });
                 using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 using var context = new OperationContext(
                     new RequestHeader(), null!, RequestType.SetMonitoringMode, RequestLifetime.None, item.Session);
@@ -121,21 +123,22 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 BaseDataVariableState node = await AddVariableAsync(manager).ConfigureAwait(false);
                 BaseDataVariableState probeNode = await AddVariableAsync(manager, "RegistryProbe").ConfigureAwait(false);
-                node.OnReadValueAsync = (_, _, _, _, _) => new ValueTask<AttributeReadResult>(CurrentValue(1));
-                using MonitoredItem item = await CreateItemAsync(manager, node).ConfigureAwait(false);
+                node.ValueSource = new CallbackValueSource((_, _, _) => new ValueTask<ValueReadResult>(CurrentValue(1)));
+                using var item = await CreateItemAsync(manager, node).ConfigureAwait(false);
                 AttachSession(item);
                 var lifecycle = (INodeManagerMonitoredItemSource)manager;
                 Assert.That((await lifecycle.ReleaseSourceAsync(item).ConfigureAwait(false)).StatusCode,
                     Is.EqualTo(StatusCodes.Good));
                 Drain(item);
                 int reads = 0;
-                node.OnReadValueAsync = async (_, _, _, _, ct) =>
+                node.ValueSource = new CallbackValueSource(async (callbackContext, _, _) =>
                 {
+                    CancellationToken ct = callbackContext.CancellationToken;
                     reads++;
                     await AssertRegistryMutationAsync(manager, probeNode, ct).ConfigureAwait(false);
                     Assert.That(manager.MonitoredItems, Is.Empty);
                     return CurrentValue(73);
-                };
+                });
                 using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
 
                 ServiceResult validation = await lifecycle.ValidateSourceAsync(item, cancellation.Token)
@@ -171,8 +174,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await using (TestableAsyncCustomNodeManager manager = CreateManager(server.Object, samplingGroups))
             {
                 BaseDataVariableState node = await AddVariableAsync(manager).ConfigureAwait(false);
-                node.OnReadValueAsync = (_, _, _, _, _) => new ValueTask<AttributeReadResult>(CurrentValue(1));
-                using MonitoredItem item = await CreateItemAsync(manager, node).ConfigureAwait(false);
+                node.ValueSource = new CallbackValueSource((_, _, _) => new ValueTask<ValueReadResult>(CurrentValue(1)));
+                using var item = await CreateItemAsync(manager, node).ConfigureAwait(false);
                 AttachSession(item);
                 var lifecycle = (INodeManagerMonitoredItemSource)manager;
                 Assert.That((await lifecycle.ReleaseSourceAsync(item).ConfigureAwait(false)).StatusCode,
@@ -181,20 +184,21 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                node.OnReadValueAsync = async (_, _, _, _, ct) =>
+                node.ValueSource = new CallbackValueSource(async (callbackContext, _, _) =>
                 {
+                    CancellationToken ct = callbackContext.CancellationToken;
                     started.TrySetResult(true);
                     await release.Task.WaitAsync(ct).ConfigureAwait(false);
                     return CurrentValue(73);
-                };
+                });
                 Task<ServiceResult> staleAdoption = lifecycle.AdoptSourceAsync(
                     item, cancellationToken: cancellation.Token)
                     .AsTask();
                 try
                 {
                     await started.Task.WaitAsync(cancellation.Token).ConfigureAwait(false);
-                    node.OnReadValueAsync = (_, _, _, _, _) =>
-                        new ValueTask<AttributeReadResult>(CurrentValue(91));
+                    node.ValueSource = new CallbackValueSource((_, _, _) =>
+                        new ValueTask<ValueReadResult>(CurrentValue(91)));
                     Assert.That(
                         (await lifecycle.AdoptSourceAsync(item, cancellationToken: cancellation.Token)
                             .ConfigureAwait(false)).StatusCode,
@@ -241,12 +245,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             BaseDataVariableState node = await AddVariableAsync(manager).ConfigureAwait(false);
-            node.OnReadValueAsync = async (_, _, _, _, ct) =>
+            node.ValueSource = new CallbackValueSource(async (callbackContext, _, _) =>
             {
+                CancellationToken ct = callbackContext.CancellationToken;
                 started.TrySetResult(true);
                 await release.Task.WaitAsync(ct).ConfigureAwait(false);
                 return CurrentValue(73);
-            };
+            });
             Task<MonitoredItem> create = CreateItemAsync(manager, node);
             Task? disposal = null;
             try
@@ -258,7 +263,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             finally
             {
                 release.TrySetResult(true);
-                using MonitoredItem item = await create.ConfigureAwait(false);
+                using var item = await create.ConfigureAwait(false);
                 if (disposal != null)
                 {
                     await disposal.ConfigureAwait(false);
@@ -280,12 +285,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             BaseDataVariableState node = await AddVariableAsync(manager).ConfigureAwait(false);
-            node.OnReadValueAsync = async (_, _, _, _, ct) =>
+            node.ValueSource = new CallbackValueSource(async (callbackContext, _, _) =>
             {
+                CancellationToken ct = callbackContext.CancellationToken;
                 started.TrySetResult(true);
                 await release.Task.WaitAsync(ct).ConfigureAwait(false);
                 return CurrentValue(73);
-            };
+            });
             Task<(ServiceResult Error, MonitoredItem? Item)> create = CreateItemResultAsync(manager, node);
             try
             {
@@ -311,7 +317,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
             }
             Assert.That(manager.MonitoredItems, Is.Empty);
-            node.OnReadValueAsync = (_, _, _, _, _) => new ValueTask<AttributeReadResult>(CurrentValue(73));
+            node.ValueSource = new CallbackValueSource((_, _, _) => new ValueTask<ValueReadResult>(CurrentValue(73)));
             using MonitoredItem replacement = await CreateItemAsync(manager, node).ConfigureAwait(false);
             Assert.That(manager.MonitoredItems[replacement.Id], Is.SameAs(replacement));
         }
@@ -322,12 +328,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             BaseDataVariableState node = await AddVariableAsync(manager).ConfigureAwait(false);
             BaseDataVariableState probeNode = await AddVariableAsync(manager, "RegistryProbe").ConfigureAwait(false);
-            node.OnReadValueAsync = async (_, _, _, _, ct) =>
+            node.ValueSource = new CallbackValueSource(async (callbackContext, _, _) =>
             {
+                CancellationToken ct = callbackContext.CancellationToken;
                 started.TrySetResult(true);
                 await release.Task.WaitAsync(ct).ConfigureAwait(false);
                 return CurrentValue(73);
-            };
+            });
 
             Task<MonitoredItem> create = CreateItemAsync(manager, node);
             Task? mutation = null;
@@ -341,7 +348,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             finally
             {
                 release.TrySetResult(true);
-                using MonitoredItem item = await create.ConfigureAwait(false);
+                using var item = await create.ConfigureAwait(false);
                 if (mutation != null)
                 {
                     await mutation.ConfigureAwait(false);
@@ -356,12 +363,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var cancellation = new CancellationTokenSource();
             var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             BaseDataVariableState node = await AddVariableAsync(manager).ConfigureAwait(false);
-            node.OnReadValueAsync = async (_, _, _, _, ct) =>
+            node.ValueSource = new CallbackValueSource(async (callbackContext, _, _) =>
             {
+                CancellationToken ct = callbackContext.CancellationToken;
                 started.TrySetResult(true);
                 await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
                 return CurrentValue(73);
-            };
+            });
 
             Task<MonitoredItem> create = CreateItemAsync(manager, node, cancellationToken: cancellation.Token);
             try
@@ -373,7 +381,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 cancellation.Cancel();
                 try
                 {
-                    using MonitoredItem item = await create.ConfigureAwait(false);
+                    using var item = await create.ConfigureAwait(false);
                     Assert.Fail("Initial provider cancellation must propagate.");
                 }
                 catch (OperationCanceledException error)
@@ -490,9 +498,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(manager.MonitoredItems.ContainsKey(probe.Id), Is.False);
         }
 
-        private static AttributeReadResult CurrentValue(int value)
+        private static ValueReadResult CurrentValue(int value)
         {
-            return new AttributeReadResult(ServiceResult.Good, new Variant(value), StatusCodes.Good, DateTimeUtc.Now);
+            return new ValueReadResult(new Variant(value), StatusCodes.Good, DateTimeUtc.Now);
         }
 
         private static void AttachSession(MonitoredItem item)
@@ -523,7 +531,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 item.SetupResendDataTrigger();
             }
-            item.Publish(context, notifications, new Queue<DiagnosticInfo>(), 100, NullLogger.Instance);
+            item.AsData().Publish(context, notifications, new Queue<DiagnosticInfo>(), 100, NullLogger.Instance);
             return notifications;
         }
     }

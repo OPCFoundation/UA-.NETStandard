@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -364,24 +362,6 @@ namespace Opc.Ua.WotCon.Tests
         }
 
         /// <summary>
-        /// Verifies that native peer publication supports lifecycle adapter.
-        /// </summary>
-        [Test]
-        public async Task NativePeerPublicationSupportsLifecycleAdapter()
-        {
-            await using Fixture fixture = await CreatePeerFixtureAsync();
-            WotAssetClient asset = await fixture.Client.CreateAssetAsync("mapped");
-            NodeId peer = await fixture.AddRejectingPeerAsync(StatusCodes.Good, throws: false, adapted: true);
-            await asset.UploadThingDescriptionAsync(PeerReferenceDocument(
-                WotNodeSetPreservationMode.Always, true, false, rejectingPeer: true).Span.ToArray());
-
-            await AssertPeerReferenceAsync(fixture, asset.AssetId, peer, inverse: true, present: true);
-            await AssertOwnerReferenceAsync(fixture, asset.AssetId, peer, inverse: true, present: true);
-            await asset.UploadThingDescriptionAsync(Document().Span.ToArray());
-            await AssertPeerReferenceAsync(fixture, asset.AssetId, peer, inverse: true, present: false);
-        }
-
-        /// <summary>
         /// Holds actual old reciprocal deletion while the restart attempts to restore the same asset identity.
         /// </summary>
         [Test]
@@ -516,14 +496,13 @@ namespace Opc.Ua.WotCon.Tests
             /// </summary>
             /// <param name="status">The status code.</param>
             /// <param name="throws">The throws flag supplied by the caller.</param>
-            /// <param name="adapted">The adapted flag supplied by the caller.</param>
             /// <param name="checkpoint">The optional actual reference-deletion checkpoint.</param>
             public async Task<NodeId> AddRejectingPeerAsync(
-                StatusCode status, bool throws, bool adapted = false,
+                StatusCode status, bool throws,
                 NativeReferenceRetirementCheckpoint? checkpoint = null)
             {
                 await m_server.NodeManagerLifecycle.ApplyAsync(
-                    [LifecycleChange.Add(new RejectingPeerFactory(status, throws, adapted, checkpoint))])
+                    [LifecycleChange.Add(new RejectingPeerFactory(status, throws, checkpoint))])
                     .ConfigureAwait(false);
                 await Session.FetchNamespaceTablesAsync().ConfigureAwait(false);
                 return new NodeId(4040u, Session.NamespaceUris.GetIndexOrAppend(RejectingPeerNamespaceUri));
@@ -535,16 +514,15 @@ namespace Opc.Ua.WotCon.Tests
         /// </summary>
         /// <param name="status">The publication status returned by the peer.</param>
         /// <param name="throws">Whether publication throws instead of returning its status.</param>
-        /// <param name="adapted">Whether to return the peer through a stack adapter.</param>
         /// <param name="checkpoint">The optional actual reference-deletion checkpoint.</param>
         private sealed class RejectingPeerFactory(
-            StatusCode status, bool throws, bool adapted, NativeReferenceRetirementCheckpoint? checkpoint = null)
+            StatusCode status, bool throws, NativeReferenceRetirementCheckpoint? checkpoint = null)
             : IAsyncNodeManagerFactory
         {
             public ArrayOf<string> NamespacesUris => [RejectingPeerNamespaceUri];
 
             /// <summary>
-            /// Creates the rejecting peer node manager, adapted to the async model when configured.
+            /// Creates the rejecting peer node manager.
             /// </summary>
             /// <param name="server">The server internal.</param>
             /// <param name="configuration">The application configuration.</param>
@@ -553,9 +531,8 @@ namespace Opc.Ua.WotCon.Tests
                 IServerInternal server, ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
-                var manager = new RejectingPeerNodeManager(server, configuration, status, throws, checkpoint);
                 return new ValueTask<IAsyncNodeManager>(
-                    adapted ? manager.SyncNodeManager.ToAsyncNodeManager() : manager);
+                    new RejectingPeerNodeManager(server, configuration, status, throws, checkpoint));
             }
         }
 
@@ -634,7 +611,7 @@ namespace Opc.Ua.WotCon.Tests
                     BrowseName = new QualifiedName("RejectingPeer", NamespaceIndexes[0]),
                     DisplayName = new LocalizedText("RejectingPeer"),
                     TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
-                }, cancellationToken);
+                }, PredefinedNodeRegistration.TopLevel, cancellationToken);
             }
 
             /// <summary>
@@ -669,7 +646,7 @@ namespace Opc.Ua.WotCon.Tests
 
             /// <inheritdoc/>
             public override ValueTask<ServiceResult> DeleteReferenceAsync(
-                object sourceHandle, NodeId referenceTypeId, bool isInverse, ExpandedNodeId targetId,
+                NodeHandle sourceHandle, NodeId referenceTypeId, bool isInverse, ExpandedNodeId targetId,
                 bool deleteBidirectional, CancellationToken cancellationToken = default)
             {
                 return m_checkpoint is null

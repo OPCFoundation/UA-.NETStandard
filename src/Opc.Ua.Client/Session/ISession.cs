@@ -33,13 +33,6 @@ namespace Opc.Ua.Client
     public delegate void PublishErrorEventHandler(ISession session, PublishErrorEventArgs e);
 
     /// <summary>
-    /// The delegate used to modify publish response sequence numbers to acknowledge.
-    /// </summary>
-    public delegate void PublishSequenceNumbersToAcknowledgeEventHandler(
-        ISession session,
-        PublishSequenceNumbersToAcknowledgeEventArgs e);
-
-    /// <summary>
     /// Manages a session with a server.
     /// </summary>
     public interface ISession : ISessionClient, IAsyncDisposable
@@ -75,17 +68,6 @@ namespace Opc.Ua.Client
         /// PublishingInterval*KeepAliveCount.
         /// </remarks>
         event PublishErrorEventHandler PublishError;
-
-        /// <summary>
-        /// Raised when a publish request is about to acknowledge sequence numbers.
-        /// </summary>
-        /// <remarks>
-        /// If the client chooses to defer acknowledge of sequence numbers, it is responsible
-        /// to transfer these <see cref="SubscriptionAcknowledgement"/> to the deferred list.
-        /// </remarks>
-        [Obsolete("Use an ISubscriptionAcknowledgementProvider (ManagedSessionOptions.AcknowledgementProvider) " +
-            "or AcknowledgementMode.AfterConfirmation instead. See docs/Subscriptions.md.")]
-        event PublishSequenceNumbersToAcknowledgeEventHandler PublishSequenceNumbersToAcknowledge;
 
         /// <summary>
         /// Raised when a subscription is added or removed
@@ -207,14 +189,6 @@ namespace Opc.Ua.Client
         /// The default value is 5000 milliseconds (5 seconds).
         /// </remarks>
         int PublishRequestCancelDelayOnCloseSession { get; set; }
-
-        /// <summary>
-        /// Gets or Sets the default subscription for the session.
-        /// </summary>
-        [Obsolete("The classic subscription template is deprecated. Use the managed " +
-            "subscription model (ISubscriptionManager.Add with SubscriptionOptions) instead. " +
-            "See docs/MigrationGuide.md.")]
-        Subscription DefaultSubscription { get; set; }
 
         /// <summary>
         /// Gets or Sets how frequently the server is pinged to see if communication

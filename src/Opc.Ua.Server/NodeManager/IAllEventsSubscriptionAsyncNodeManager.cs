@@ -11,8 +11,7 @@ namespace Opc.Ua.Server
     /// </summary>
     /// <remarks>
     /// The server type-checks every <see cref="IAsyncNodeManager"/> for this interface and calls
-    /// <see cref="SubscribeToAllEventsAsync"/> instead of the obsolete
-    /// <see cref="IAsyncNodeManager.SubscribeToAllEventsAsync"/>. A forwarding node manager (a facade or an
+    /// <see cref="SubscribeToAllEventsAsync"/> for all-events subscriptions. A forwarding node manager (a facade or an
     /// adapter) implements it and passes the binding on unchanged to the manager it forwards to.
     /// <see cref="AsyncCustomNodeManager"/> implements it.
     /// </remarks>
@@ -71,7 +70,7 @@ namespace Opc.Ua.Server
     {
         /// <summary>
         /// Calls <see cref="IAllEventsSubscriptionAsyncNodeManager.SubscribeToAllEventsAsync"/> when the node
-        /// manager implements it, otherwise the obsolete member without the binding.
+        /// manager implements it; a node manager without it has no all-events sources.
         /// </summary>
         public static ValueTask<ServiceResult> SubscribeToAllEventsAsync(
             IAsyncNodeManager nodeManager,
@@ -87,32 +86,8 @@ namespace Opc.Ua.Server
                 return target.SubscribeToAllEventsAsync(
                     context, subscriptionId, monitoredItem, unsubscribe, binding, cancellationToken);
             }
-#pragma warning disable CS0618 // A node manager without the binding-aware member still receives the change.
-            return nodeManager.SubscribeToAllEventsAsync(
-                context, subscriptionId, monitoredItem, unsubscribe, cancellationToken);
-#pragma warning restore CS0618
+            // A node manager without the all-events member reports no all-events sources.
+            return new ValueTask<ServiceResult>(ServiceResult.Good);
         }
-    }
-
-    /// <summary>
-    /// Messages of the <c>[Obsolete]</c> attributes on the event subscription members that carry no binding.
-    /// </summary>
-    internal static class EventSubscriptionDeprecation
-    {
-        /// <summary>
-        /// The all-events member without a binding cannot tell which logical owner a change belongs to.
-        /// </summary>
-        public const string AllEventsWithoutBinding =
-            "Implement IAllEventsSubscriptionAsyncNodeManager.SubscribeToAllEventsAsync, which receives the " +
-            "AllEventsBinding of the change; without it all changes of one monitored item share one owner, so " +
-            "releasing one node manager generation can remove links another generation still needs.";
-
-        /// <summary>
-        /// The per-root hook without the root change cannot tell an all-events root change apart.
-        /// </summary>
-        public const string RootHookWithoutChange =
-            "Override SubscribeToEventsAsync with the AllEventsRootChange parameter and pass the change to the " +
-            "base implementation; without it an all-events release of one owner detaches the root even when " +
-            "another owner still needs it.";
     }
 }

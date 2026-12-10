@@ -291,8 +291,8 @@ namespace Opc.Ua.Vision.Tests
                 registry.AddPipeline(registration);
                 var dispatcher = new VisionMethodDispatcher(registry, NullLogger.Instance);
                 dispatcher.AttachFeedbackMethods(PipelineNodeId, feedback);
-                m_submitInspection = feedback.SubmitInspectionResult!.OnCallAsync;
-                m_submitImageReference = feedback.SubmitImageReference!.OnCallAsync;
+                m_submitInspection = feedback.SubmitInspectionResult!.OnCall;
+                m_submitImageReference = feedback.SubmitImageReference!.OnCall;
                 Assert.That(m_submitInspection, Is.Not.Null);
                 Assert.That(m_submitImageReference, Is.Not.Null);
             }
@@ -305,13 +305,12 @@ namespace Opc.Ua.Vision.Tests
                 ArrayOf<VisionCharacteristicDataType> characteristics)
             {
                 return await m_submitInspection!(
-                    null!,
+                    TestCallContext.Create(),
                     null!,
                     PipelineNodeId,
                     resultId,
                     evaluation,
-                    characteristics,
-                    CancellationToken.None).ConfigureAwait(false);
+                    characteristics).ConfigureAwait(false);
             }
 
             public async Task<SubmitImageReferenceMethodStateResult> InvokeSubmitImageReference(
@@ -320,17 +319,16 @@ namespace Opc.Ua.Vision.Tests
                 string resultId)
             {
                 return await m_submitImageReference!(
-                    null!,
+                    TestCallContext.Create(),
                     null!,
                     PipelineNodeId,
                     purpose,
                     image,
-                    resultId,
-                    CancellationToken.None).ConfigureAwait(false);
+                    resultId).ConfigureAwait(false);
             }
 
-            private readonly SubmitInspectionResultMethodStateMethodAsyncCallHandler? m_submitInspection;
-            private readonly SubmitImageReferenceMethodStateMethodAsyncCallHandler? m_submitImageReference;
+            private readonly SubmitInspectionResultMethodStateMethodCallHandler? m_submitInspection;
+            private readonly SubmitImageReferenceMethodStateMethodCallHandler? m_submitImageReference;
         }
     }
 }

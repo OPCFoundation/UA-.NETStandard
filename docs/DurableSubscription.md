@@ -14,18 +14,17 @@ TransferSubscriptions service to retrieve missed notifications.
 
 ## Contents
 
-- [Durable Subscription](#durable-subscription)
-  - [Overview](#overview)
-  - [Fix an existing server with minimal changes](#fix-an-existing-server-with-minimal-changes)
-  - [Enabling durable subscriptions on an existing server](#enabling-durable-subscriptions-on-an-existing-server)
-  - [Known limitations and issues](#known-limitations-and-issues)
+- [Overview](#overview)
+- [Fix an existing server with minimal changes](#fix-an-existing-server-with-minimal-changes)
+- [Enabling durable subscriptions on an existing server](#enabling-durable-subscriptions-on-an-existing-server)
+- [Known limitations and issues](#known-limitations-and-issues)
 
 ## Fix an existing server with minimal changes
 
-- If you implement a custom `INodeManager` or override
-  `CreateMonitoredItems`, add the `createDurable` parameter. You can ignore
+- If you implement a custom `IAsyncNodeManager` or override
+  `CreateMonitoredItemsAsync`, add the `createDurable` parameter. You can ignore
   it while durable subscriptions are disabled in the server configuration.
-- Implement `INodeManager.RestoreMonitoredItems`. The server calls this
+- Implement `IAsyncNodeManager.RestoreMonitoredItemsAsync`. The server calls this
   method only when durable subscriptions are enabled.
 - If you implement a custom `IMonitoredItem`, set `IsDurable` to `false`
   and implement `Dispose`.
@@ -42,12 +41,13 @@ Typically the following porting steps are necessary:
   shared enqueue/dequeue batch. This keeps empty restored queues writable and
   prevents drained queues from replaying a duplicated batch; the stored binary
   format is unchanged.
-- Register the queue factory by overriding
-  `StandardServer.CreateMonitoredItemQueueFactory`.
+- Register the queue factory with `AddDurableSubscriptions(...)` on the
+  server builder, or on the server with
+  `server.Services.AddComponent<IMonitoredItemQueueFactory>(...)`.
 - Implement `ISubscriptionStore` to persist and restore subscriptions across
   server restarts. After restoring a subscription, the store must also provide
-  persistent queues to its monitored items. Register the store by overriding
-  `StandardServer.CreateSubscriptionStore`.
+  persistent queues to its monitored items. Register the store the same way,
+  as an `ISubscriptionStore`.
 - `RestoreSubscriptionsAsync` must report a failure to read stored subscriptions
   by throwing or returning
   `RestoreSubscriptionResult.Success = false`; return `Success = true` with no
@@ -60,8 +60,9 @@ Typically the following porting steps are necessary:
   with it the server startup: a store failure surfaces as a
   `ServiceResultException` (`BadInternalError`), stored subscriptions that
   cannot be recreated as an `AggregateException`. To start anyway, set
-  `SubscriptionManager.ContinueOnRestoreFailure` to `true` in an override of
-  `StandardServer.CreateSubscriptionManager`; failures are then logged as
+  `SubscriptionManager.ContinueOnRestoreFailure` to `true` on the subscription
+  manager you register with `AddSubscriptionManager(...)` or
+  `server.Services.AddComponent<ISubscriptionManager>(...)`; failures are then logged as
   errors and warnings, and the subscriptions concerned are lost. A restore that
   fails or is cancelled deletes the subscriptions it already recreated without
   storing them; it keeps the stored contents of their monitored item queues and
@@ -93,16 +94,16 @@ Typically the following porting steps are necessary:
   well.
   Only the base `SubscriptionManager.RestoreSubscriptionsAsync` stages queues:
   a monitored item restored outside of it, e.g. by calling
-  `Subscription.RestoreAsync` or the restoring `MonitoredItem` constructor
+  `Subscription.RestoreAsync` or `MonitoredItem.Restore(...)`
   directly, writes its queue to storage at once, as before.
-- If you implement a custom `INodeManager` or override
-  `CreateMonitoredItems`, add the `createDurable` parameter and pass it to
-  the `MonitoredItem` constructor. When you check queue length for a durable
+- If you implement a custom `IAsyncNodeManager` or override
+  `CreateMonitoredItemsAsync`, add the `createDurable` parameter and pass it to
+  `MonitoredItem.Create(...)`. When you check queue length for a durable
   subscription, compare it with the durable queue limit in
   `ServerConfiguration`.
 - If you implement a custom `IMonitoredItem`, add the `createDurable`
   constructor parameter, implement `IsDurable`, and implement `Dispose`.
-- In a custom `MonitoredItem`, use
+- In a custom `IMonitoredItem` implementation, use
   `IServerInternal.MonitoredItemQueueFactory` to get the registered durable
   queues for events and value changes instead of using internal queues.
 - To test custom queues, adapt the monitored-item tests in the server test
@@ -132,5 +133,5 @@ Configure durable subscriptions in `ServerConfiguration`:
   after restart. The store removes user-name passwords before persistence.
   It does not persist issued-token subscriptions because their bearer token
   is their identity.
-- **Breaking change:** The `INodeManager` and `IMonitoredItem` interfaces
-  were extended to support durable subscriptions.
+- The `IAsyncNodeManager` and `IMonitoredItem` interfaces carry the durable
+  subscription members.

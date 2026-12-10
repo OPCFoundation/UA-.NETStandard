@@ -1111,7 +1111,7 @@ namespace Opc.Ua.Client.Tests
             /// </summary>
             public void DialClient(Uri clientUrl, int timeout)
             {
-                m_server.AddReverseConnection(clientUrl, timeout);
+                m_server.ReverseConnect.AddReverseConnection(clientUrl, timeout);
             }
 
             /// <summary>
@@ -1123,7 +1123,7 @@ namespace Opc.Ua.Client.Tests
                 IServerInternal server = m_server.CurrentInstance;
                 ServerObjectState serverObject = server.ServerObject;
                 ServerSystemContext context = server.DefaultSystemContext;
-                var replacer = (IPredefinedNodeSubtypeReplacer)server.DiagnosticsNodeManager;
+                var replacer = (IPredefinedNodeSubtypeReplacer)server.ServerNodeManager;
                 NonTransparentRedundancyState subtype = context.CreateInstanceOfNonTransparentRedundancyType();
                 subtype.AddRedundantServerArray(context);
                 var replaced = (NonTransparentRedundancyState)await replacer.ReplacePredefinedInstanceSubtypeAsync(

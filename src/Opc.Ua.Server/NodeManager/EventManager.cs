@@ -98,28 +98,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Reports an event to the supplied monitored items WITHOUT
-        /// validating <see cref="PermissionType.ReceiveEvents"/>. Use
-        /// <see cref="ReportEventAsync"/> instead so per-item permission
-        /// checks on the event's <c>EventTypeId</c> and <c>SourceNode</c>
-        /// are honored (Part 3 §8.55).
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="e"/> is <c>null</c>.</exception>
-        [Obsolete("Use ReportEventAsync so PermissionType.ReceiveEvents is validated on EventTypeId and SourceNode for each monitored item.")]
-        public static void ReportEvent(IFilterTarget e, IList<IEventMonitoredItem> monitoredItems)
-        {
-            if (e == null)
-            {
-                throw new ArgumentNullException(nameof(e));
-            }
-
-            foreach (IEventMonitoredItem monitoredItem in monitoredItems)
-            {
-                monitoredItem.QueueEvent(e);
-            }
-        }
-
-        /// <summary>
         /// Reports an event to the supplied monitored items, validating
         /// <see cref="PermissionType.ReceiveEvents"/> on both the
         /// <c>EventTypeId</c> and <c>SourceNode</c> of the event for each
@@ -175,7 +153,7 @@ namespace Opc.Ua.Server
                     // An Uncertain verdict is not a denial, so it must not drop the event.
                     if (!ServiceResult.IsBad(result))
                     {
-                        if (monitoredItem is MonitoredItem concreteItem)
+                        if (MonitoredItemFastPath.TryGetNative(monitoredItem, out EventMonitoredItem? concreteItem))
                         {
                             concreteItem.QueueEventIfCurrent(
                                 authorizationSession, authorization, e, null, null);
@@ -204,7 +182,7 @@ namespace Opc.Ua.Server
         public IEventMonitoredItem CreateMonitoredItem(
             OperationContext context,
             IAsyncNodeManager nodeManager,
-            object handle,
+            NodeHandle handle,
             uint subscriptionId,
             MonitoredItemIdFactory monitoredItemIdFactory,
             TimestampsToReturn timestampsToReturn,
@@ -237,7 +215,7 @@ namespace Opc.Ua.Server
 
                 try
                 {
-                    IEventMonitoredItem monitoredItem = new MonitoredItem(
+                    IEventMonitoredItem monitoredItem = new EventMonitoredItem(
                         m_server,
                         nodeManager,
                         handle,
@@ -250,11 +228,9 @@ namespace Opc.Ua.Server
                         itemToCreate.RequestedParameters.ClientHandle,
                         filter,
                         filter,
-                        null,
                         samplingInterval,
                         revisedQueueSize,
                         itemToCreate.RequestedParameters.DiscardOldest,
-                        MinimumSamplingIntervals.Continuous,
                         createDurable);
                     m_monitoredItems[monitoredItemId] = monitoredItem;
                     return monitoredItem;
@@ -272,7 +248,7 @@ namespace Opc.Ua.Server
         /// </summary>
         public IEventMonitoredItem RestoreMonitoredItem(
             IAsyncNodeManager nodeManager,
-            object handle,
+            NodeHandle handle,
             IStoredMonitoredItem storedMonitoredItem)
         {
             lock (m_lock)
@@ -283,7 +259,7 @@ namespace Opc.Ua.Server
                     storedMonitoredItem.QueueSize);
 
                 // create the monitored item.
-                var monitoredItem = new MonitoredItem(
+                var monitoredItem = new EventMonitoredItem(
                     m_server,
                     nodeManager,
                     handle,
@@ -291,7 +267,7 @@ namespace Opc.Ua.Server
 
                 try
                 {
-                    var binding = (IMonitoredItemGenerationBinding)monitoredItem;
+                    IMonitoredItemGenerationBinding binding = monitoredItem;
                     if (!binding.TryBindSource(binding.SourceRevision, nodeManager, handle, out _))
                     {
                         throw new InvalidOperationException(

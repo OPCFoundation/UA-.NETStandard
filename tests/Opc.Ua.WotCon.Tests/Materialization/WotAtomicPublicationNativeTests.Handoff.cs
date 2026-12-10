@@ -1155,25 +1155,25 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                     .SetValue(Server, Data);
                 var factory = new Mock<IMainNodeManagerFactory>();
-                var configurationNodeManager = new Mock<IConfigurationNodeManager>();
-                configurationNodeManager.As<IDiagnosticsNodeManager>()
+                var serverNodeManager = new Mock<IServerNodeManager>();
+                serverNodeManager
                     .Setup(value => value.FindPredefinedNode<ServerObjectState>(Opc.Ua.ObjectIds.Server))
                     .Returns(new ServerObjectState(null));
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(configurationNodeManager.Object);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(new Mock<ICoreNodeManager>().Object);
+                serverNodeManager.Setup(value => value.NamespaceMetadata)
+                    .Returns(new Mock<INamespaceMetadataService>().Object);
+                serverNodeManager.Setup(value => value.Diagnostics)
+                    .Returns(new Mock<IServerDiagnostics>().Object);
+                serverNodeManager.Setup(value => value.Capabilities)
+                    .Returns(new Mock<IServerCapabilitiesRegistry>().Object);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(serverNodeManager.Object);
                 Data.SetMainNodeManagerFactory(factory.Object);
                 var sessions = new Mock<ISessionManager>();
                 sessions.Setup(value => value.GetSessions()).Returns([]);
                 Data.SetSessionManager(sessions.Object, new Mock<ISubscriptionManager>().Object);
                 typeof(ServerInternalData).GetField("m_eventManager", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                     .SetValue(Data, new EventManager(Data, 100, 100));
-                // TODO: Replace this standalone fixture constructor when a hosted lifecycle test harness is available.
-#pragma warning disable CS0618
-                var master = new MasterNodeManager(
-                    Data, configuration, null, Array.Empty<IAsyncNodeManager>(), null);
-#pragma warning restore CS0618
+                var master = new MasterNodeManager(Data, configuration);
                 Data.SetNodeManager(master);
                 typeof(StandardServer).GetField("m_nodeManagerHost",
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!

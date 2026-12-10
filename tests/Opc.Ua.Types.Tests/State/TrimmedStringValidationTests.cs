@@ -303,17 +303,13 @@ namespace Opc.Ua.Types.Tests.State
             SystemContext context = CreateSystemContext();
             BaseDataVariableState variable = CreateVariable(s_trimmedStringTypeId, ValueRanks.Scalar);
             bool handlerCalled = false;
-            variable.OnWriteValue = (
-                ISystemContext _,
-                NodeState _,
-                NumericRange _,
-                QualifiedName _,
-                ref Variant _,
-                ref StatusCode _,
-                ref DateTimeUtc _) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 handlerCalled = true;
-                return ServiceResult.Good;
+                return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+            })
+            {
+                SupportsIndexRangeWrites = true
             };
 
             ServiceResult result = Write(context, variable, Variant.From("x"), "1");
@@ -361,7 +357,7 @@ namespace Opc.Ua.Types.Tests.State
             method.Executable = true;
             method.UserExecutable = true;
             int invoked = 0;
-            method.OnCallMethod2Async = (_, _, _, _, _, _) =>
+            method.OnCall = (_, _) =>
             {
                 invoked++;
                 return new ValueTask<ServiceResult>(ServiceResult.Good);
@@ -408,7 +404,7 @@ namespace Opc.Ua.Types.Tests.State
             method.Executable = true;
             method.UserExecutable = true;
             int invoked = 0;
-            method.OnCallMethod2Async = (_, _, _, _, _, _) =>
+            method.OnCall = (_, _) =>
             {
                 invoked++;
                 return new ValueTask<ServiceResult>(ServiceResult.Good);
@@ -447,7 +443,7 @@ namespace Opc.Ua.Types.Tests.State
             method.Executable = true;
             method.UserExecutable = true;
             int invoked = 0;
-            method.OnCallMethod2Async = (_, _, _, _, _, _) =>
+            method.OnCall = (_, _) =>
             {
                 invoked++;
                 return new ValueTask<ServiceResult>(ServiceResult.Good);

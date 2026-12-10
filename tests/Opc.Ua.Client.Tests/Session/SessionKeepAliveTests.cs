@@ -218,9 +218,7 @@ namespace Opc.Ua.Client.Tests
             StatusCode reported = StatusCodes.Good;
             session.KeepAlive += (_, e) => reported = e.Status?.StatusCode ?? StatusCodes.Good;
 
-#pragma warning disable CS0618 // DetachChannel is obsolete
-            session.DetachChannel();
-#pragma warning restore CS0618
+            session.ReleaseChannelWithoutClosing();
 
             timeProvider.Advance(s_pastKeepAliveThreshold);
             Assert.DoesNotThrow(() => session.RaiseKeepAliveError(statusCode));
@@ -241,9 +239,7 @@ namespace Opc.Ua.Client.Tests
         {
             using KeepAliveTestSession session = CreateSession(new FakeTimeProvider());
 
-#pragma warning disable CS0618 // DetachChannel is obsolete
-            session.DetachChannel();
-#pragma warning restore CS0618
+            session.ReleaseChannelWithoutClosing();
 
             ServiceResultException sre = await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await session.ReadAsync(
@@ -445,7 +441,7 @@ namespace Opc.Ua.Client.Tests
                     {
                         ResponseHeader = new ResponseHeader { ServiceResult = serviceResult }
                     },
-                    nameof(Read));
+                    "Read");
             }
 
             /// <summary>

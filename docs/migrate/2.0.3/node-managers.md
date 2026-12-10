@@ -4,7 +4,8 @@
 # The synchronous node manager API is deprecated
 
 Since 2.0.3 the synchronous node manager API is marked `[Obsolete]`. It keeps
-working exactly as before; a later major version removes it. New and migrated
+working exactly as before in 2.0.x; 2.1 removes it, see
+[Removed in 2.1](#removed-in-21). New and migrated
 code uses the asynchronous seam (`IAsyncNodeManager`,
 `IAsyncNodeManagerFactory`, `AsyncCustomNodeManager`) or the generated and
 fluent node managers built on it. This is step 3 of issue
@@ -23,7 +24,8 @@ fluent node managers built on it. This is step 3 of issue
 - [Registration](#registration)
 - [Changed factories](#changed-factories)
 - [Suppressing the warning](#suppressing-the-warning)
-- [Changes in 2.1](#changes-in-21)
+- [Behaviour changes for asynchronous node managers](#behaviour-changes-for-asynchronous-node-managers)
+- [Removed in 2.1](#removed-in-21)
 
 ## UA0031
 
@@ -69,7 +71,8 @@ runtime still needs the synchronous view of every manager:
 - Legacy lookups (`IMasterNodeManager.NodeManagers`,
   `GetManagerHandle(NodeId, out INodeManager?)`) return it.
 
-They go away together with `INodeManager`. Until then a direct
+They go away together with `INodeManager` in 2.1 (see
+[Removed in 2.1](#removed-in-21)). Until then a direct
 `IAsyncNodeManager` implementation still provides the property. Every access
 must return the **same** instance, because the runtime compares it by
 reference: create the adapter once in the constructor (as
@@ -210,7 +213,7 @@ wrapped address-space construction and runtime edits in `lock (Lock) { … }`.
 - Service operations are serialized where they must be: writes through an
   awaitable write semaphore, monitored-item management through its own
   semaphore. See
-  [Locking strategy](../../AsyncServerSupport.md#locking-strategy-vs-customnodemanager2).
+  [Locking strategy](../../AsyncServerSupport.md#locking-strategy).
 
 So when porting:
 
@@ -325,9 +328,13 @@ public class MyLegacyManager : CustomNodeManager2
 Framework targets. To silence it project-wide while you migrate, add
 `<NoWarn>$(NoWarn);UA0031</NoWarn>` (plus `CS0618` for .NET Framework).
 
-## Changes in 2.1
+<a id="changes-in-21"></a>
 
-These changes affect custom node managers built on the asynchronous API.
+## Behaviour changes for asynchronous node managers
+
+These changes ship in 2.0.3 and stay in 2.1. They affect custom node managers
+built on the asynchronous API, so code that builds and runs against 2.0.3 is
+already ready for them.
 
 **Permission checks fail closed for client requests.** Before a service
 operation the master node manager checks RolePermissions and
@@ -353,7 +360,8 @@ through: a SourceNode outside the address space must not suppress the event.
 `ValueTask<NodeMetadata?>`, matching their documented `null` results.
 Implementations and overrides change their return types; callers handle
 `null`. This is an annotation change only; with nullable reference types
-disabled nothing changes.
+disabled nothing changes. In 2.1 the handle is typed `NodeHandle?` instead of
+`object?`; see [Handles are typed](../2.1/node-managers.md#handles-are-typed).
 
 **`AddNode` registers like `AddPredefinedNodeAsync`.** The synchronous
 `IAsyncNodeManager.AddNode` of `AsyncCustomNodeManager` now assigns NodeIds to
@@ -373,3 +381,53 @@ node)` from its `OnPredefinedNodeAdded` override for the same behaviour.
 still does not call `AddBehaviourToPredefinedNodeAsync` or overrides of
 `AddPredefinedNodeAsync`; register nodes that need behaviour with
 `AddPredefinedNodeAsync`.
+
+## Removed in 2.1
+
+2.1 removes everything in [What is deprecated](#what-is-deprecated), and with
+`INodeManager`, `INodeManager2` and `INodeManager3` also the synchronous view
+listed in [What stays and why](#what-stays-and-why):
+`IAsyncNodeManager.SyncNodeManager`, `SyncNodeManagerAdapter` and
+`ToSyncNodeManager`. A direct `IAsyncNodeManager` implementation deletes its
+`SyncNodeManager` property and the `ToSyncNodeManager()` field. The synchronous
+`MasterNodeManager` service methods, the constructors that take
+preconstructed managers, the obsolete `AsyncCustomNodeManager` overloads,
+`EventManager.ReportEvent`, `MonitoredNode.OnReportEvent` /
+`OnMonitoredNodeChanged` and the obsolete server `MonitoredItem` constructor
+are removed too. Apart from deleting the `SyncNodeManager` member (and any use
+of the protected `AsyncCustomNodeManager.m_syncNodeManager` field), code that
+builds against 2.0.3 without `UA0031` warnings needs no change.
+
+The removed overloads and their replacements:
+
+- `AsyncCustomNodeManager.AddPredefinedNodeAsync(context, node, ct)`: pass a
+  `PredefinedNodeRegistration` (`PredefinedNodeRegistration.TopLevel` for a
+  new registration).
+- `SubscribeToEventsAsync` without `AllEventsRootChange`.
+- `SubscribeToAllEventsAsync` without `AllEventsBinding`, also removed from
+  `IAsyncNodeManager`: implement `IAllEventsSubscriptionAsyncNodeManager`.
+- The `TransferMonitoredItemsAsync` overloads without
+  `MonitoredItemTransferOptions`.
+- `StandardServer.CreateMasterNodeManager`: override
+  `CreateMasterNodeManagerAsync`.
+- The public virtual `MasterNodeManager.GetManagerHandleAsync(NodeId, ct)`.
+  A custom lookup implements `INodeManagerHandleLookup`; see
+  [Custom handle lookup on the master node manager](../../MigrationGuide.md#custom-handle-lookup-on-the-master-node-manager).
+- The `INodeManager` overloads of
+  `MasterNodeManager.RegisterNamespaceManagerAsync` /
+  `UnregisterNamespaceManagerAsync`.
+
+2.1 also changes the asynchronous service methods themselves; see
+[Node managers in 2.1](../2.1/node-managers.md).
+
+Three behaviours change with the adapters:
+
+- An `IAsyncNodeManager` that does not implement
+  `IAllEventsSubscriptionAsyncNodeManager` receives no all-events
+  subscription; the master reports Good for it.
+- With no synchronous factories left, every factory reserves its namespaces
+  in registration order (see [Changed factories](#changed-factories)).
+- The runtime identifies a node manager by its instance. A custom
+  `IAsyncNodeManager` that wraps another manager and returned that manager's
+  `SyncNodeManager` no longer shares its generation, cleanup or
+  monitored-item ownership; it is a separate manager.

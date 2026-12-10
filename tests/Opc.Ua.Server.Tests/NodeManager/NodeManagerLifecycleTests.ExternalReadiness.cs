@@ -43,7 +43,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             try
             {
                 publication = StartReadinessChangeAsync(
-                    ReadinessChange.ShadowReload, original, synchronousFactory: false, kGeneration2Value,
+                    ReadinessChange.ShadowReload, original, kGeneration2Value,
                     manager => manager.ReadinessCallback = async ct =>
                     {
                         Assert.That(ct.CanBeCanceled, Is.False);
@@ -51,7 +51,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         adopted = (MonitoredItem)generation.MonitoredItems.Keys.Single(item => item.Id == itemId);
                         sourceRevision = ((IMonitoredItemGenerationBinding)adopted).SourceRevision;
                         var sample = new DataValue(Variant.From(4242), StatusCodes.Good);
-                        adopted.QueueValue(sample, ServiceResult.Good, ignoreFilters: true);
+                        adopted.AsData().QueueValue(sample, ServiceResult.Good, ignoreFilters: true);
                         adopted.SetupResendDataTrigger();
                         entered.TrySetResult(true);
                         await release.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
@@ -68,13 +68,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(retained, Is.EqualTo(4242));
                 Assert.That(adopted.IsReadyToPublish, Is.False);
                 Assert.That(adopted.IsResendData, Is.False);
-                Assert.That(((IReadySignalingMonitoredItem)adopted).HasPendingNotifications, Is.False);
+                Assert.That(adopted.HasPendingNotifications, Is.False);
                 using var context = new OperationContext(adopted);
                 var notifications = new Queue<MonitoredItemNotification>();
                 var diagnostics = new Queue<DiagnosticInfo>();
                 var logger = m_server.CurrentInstance.Telemetry.CreateLogger<NodeManagerLifecycleTests>();
-                Assert.That(adopted.Publish(context, notifications, diagnostics, 0, logger), Is.False);
-                Assert.That(adopted.Publish(context, notifications, diagnostics, 10, logger), Is.False);
+                Assert.That(adopted.AsData().Publish(context, notifications, diagnostics, 0, logger), Is.False);
+                Assert.That(adopted.AsData().Publish(context, notifications, diagnostics, 10, logger), Is.False);
                 Assert.That(notifications, Is.Empty);
                 Assert.That(adopted.ToStorableMonitoredItem().LastValue.WrappedValue.TryGetValue(
                     out retained), Is.True);
@@ -98,8 +98,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 if (readinessFails)
                 {
                     Assert.That(adopted.IsReadyToPublish, Is.False);
-                    Assert.That(((IReadySignalingMonitoredItem)adopted).HasPendingNotifications, Is.False);
-                    Assert.That(adopted.Publish(context, notifications, diagnostics, 10, logger), Is.False);
+                    Assert.That(adopted.HasPendingNotifications, Is.False);
+                    Assert.That(adopted.AsData().Publish(context, notifications, diagnostics, 10, logger), Is.False);
                     Assert.That(notifications, Is.Empty);
                     Assert.That(adopted.ToStorableMonitoredItem().LastValue.WrappedValue.TryGetValue(
                         out retained), Is.True);
@@ -107,8 +107,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
                 else
                 {
-                    Assert.That(((IReadySignalingMonitoredItem)adopted).HasPendingNotifications, Is.True);
-                    adopted.Publish(context, notifications, diagnostics, 10, logger);
+                    Assert.That(adopted.HasPendingNotifications, Is.True);
+                    adopted.AsData().Publish(context, notifications, diagnostics, 10, logger);
                     Assert.That(notifications.Any(notification =>
                         notification.Value.StatusCode == StatusCodes.Good &&
                         notification.Value.WrappedValue.TryGetValue(out int value) && value == 4242), Is.True,
@@ -167,7 +167,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Task<LifecycleResult> publication = StartReadinessChangeAsync(
                 change,
                 original,
-                synchronousFactory: false,
                 kGeneration2Value,
                 manager =>
                 {

@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -53,11 +51,13 @@ namespace Opc.Ua.Server.Tests.FileSystem
             FileDirectoryState programs = Find<FileDirectoryState>(root, context, "programs")!;
             FileState main = Find<FileState>(programs, context, "main.mod")!;
             Assert.That(registered, Is.EquivalentTo(new NodeState[] { readme, programs, main }));
-            OpenMethodStateResult opened = await main.Open!.OnCallAsync!(
-                context, main.Open, main.NodeId, 1, CancellationToken.None).ConfigureAwait(false);
+            OpenMethodStateResult opened = await main.Open!.OnCall!(
+                new NodeCallbackContext(context),
+                main.Open, main.NodeId, 1).ConfigureAwait(false);
             Assert.That(opened.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
-            Assert.That(main.Close!.OnCall!(context, main.Close, main.NodeId, opened.FileHandle).StatusCode,
-                Is.EqualTo(StatusCodes.Good));
+            CloseMethodStateResult closed = await main.Close!.OnCall!(
+                new NodeCallbackContext(context), main.Close, main.NodeId, opened.FileHandle).ConfigureAwait(false);
+            Assert.That(closed.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
         }
 
         [Test]
@@ -72,7 +72,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 root, provider, context).ConfigureAwait(false);
             FileState file = Find<FileState>(root, context, "program.mod")!;
 
-            byte[] content = ReadAll(context, file);
+            byte[] content = await ReadAllAsync(context, file).ConfigureAwait(false);
 
             Assert.That(Encoding.UTF8.GetString(content), Is.EqualTo("movej"));
         }
@@ -89,7 +89,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 root, provider, context).ConfigureAwait(false);
             FileState file = Find<FileState>(root, context, "program.mod")!;
 
-            WriteAll(context, file, "new-content");
+            await WriteAllAsync(context, file, "new-content").ConfigureAwait(false);
 
             Assert.That(provider.ReadText("program.mod"), Is.EqualTo("new-content"));
         }
@@ -104,8 +104,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             await using IFileDirectoryBinding binding = await CreateBinder().BindAsync(
                 root, provider, context).ConfigureAwait(false);
 
-            CreateFileMethodStateResult result = await root.CreateFile!.OnCallAsync!(
-                context, root.CreateFile!, root.NodeId, "denied.txt", false, CancellationToken.None)
+            CreateFileMethodStateResult result = await root.CreateFile!.OnCall!(
+                new NodeCallbackContext(context),
+                root.CreateFile!, root.NodeId, "denied.txt", false)
                 .ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
@@ -128,14 +129,20 @@ namespace Opc.Ua.Server.Tests.FileSystem
             FileState file = Find<FileState>(root, context, "program.mod")!;
             context.UserIdentity = new UserIdentity();
 
-            CreateFileMethodStateResult create = await root.CreateFile!.OnCallAsync!(
-                context, root.CreateFile!, root.NodeId, "denied.txt", false, CancellationToken.None)
+            CreateFileMethodStateResult create = await root.CreateFile!.OnCall!(
+                new NodeCallbackContext(context),
+                root.CreateFile!, root.NodeId, "denied.txt", false)
                 .ConfigureAwait(false);
-            DeleteFileMethodStateResult delete = await root.DeleteFileSystemObject!.OnCallAsync!(
-                context, root.DeleteFileSystemObject!, root.NodeId, file.NodeId, CancellationToken.None)
+            DeleteFileMethodStateResult delete = await root.DeleteFileSystemObject!.OnCall!(
+                new NodeCallbackContext(context),
+                root.DeleteFileSystemObject!, root.NodeId, file.NodeId)
                 .ConfigureAwait(false);
             uint handle = 0;
-            ServiceResult openWrite = file.Open!.OnCall!(context, file.Open!, file.NodeId, 0x6, ref handle);
+            OpenMethodStateResult openResult = await file.Open!.OnCall!(
+                new NodeCallbackContext(context), file.Open!, file.NodeId, 0x6).ConfigureAwait(false);
+            ServiceResult openWrite = openResult.ServiceResult;
+            handle = openResult.FileHandle;
+            byte[] content = await ReadAllAsync(context, file).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -143,7 +150,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 Assert.That(delete.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
                 Assert.That(openWrite.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
                 Assert.That(provider.ReadText("program.mod"), Is.EqualTo("old"));
-                Assert.That(Encoding.UTF8.GetString(ReadAll(context, file)), Is.EqualTo("old"));
+                Assert.That(Encoding.UTF8.GetString(content), Is.EqualTo("old"));
             });
         }
 
@@ -167,7 +174,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 ? new UserIdentity()
                 : new UserIdentity("operator", "secret"u8);
 
-            WriteAll(context, file, "new-content");
+            await WriteAllAsync(context, file, "new-content").ConfigureAwait(false);
 
             Assert.That(provider.ReadText("program.mod"), Is.EqualTo("new-content"));
         }
@@ -183,8 +190,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             await using IFileDirectoryBinding binding = await CreateBinder().BindAsync(
                 root, provider, context, options).ConfigureAwait(false);
 
-            CreateDirectoryMethodStateResult result = await root.CreateDirectory!.OnCallAsync!(
-                context, root.CreateDirectory!, root.NodeId, "denied", CancellationToken.None)
+            CreateDirectoryMethodStateResult result = await root.CreateDirectory!.OnCall!(
+                new NodeCallbackContext(context),
+                root.CreateDirectory!, root.NodeId, "denied")
                 .ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
@@ -210,8 +218,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 root, provider, context).ConfigureAwait(false);
             BaseInstanceState existing = Find<BaseInstanceState>(root, context, "existing")!;
 
-            CreateDirectoryMethodStateResult result = await root.CreateDirectory!.OnCallAsync!(
-                context, root.CreateDirectory, root.NodeId, "existing", CancellationToken.None).ConfigureAwait(false);
+            CreateDirectoryMethodStateResult result = await root.CreateDirectory!.OnCall!(
+                new NodeCallbackContext(context),
+                root.CreateDirectory, root.NodeId, "existing").ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadBrowseNameDuplicated));
             Assert.That(result.DirectoryNodeId.IsNull, Is.True);
@@ -230,11 +239,13 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 root, provider, context).ConfigureAwait(false);
 
             CreateDirectoryMethodStateResult directoryResult =
-                await root.CreateDirectory!.OnCallAsync!(
-                    context, root.CreateDirectory!, root.NodeId, name, CancellationToken.None)
+                await root.CreateDirectory!.OnCall!(
+                    new NodeCallbackContext(context),
+                    root.CreateDirectory!, root.NodeId, name)
                     .ConfigureAwait(false);
-            CreateFileMethodStateResult fileResult = await root.CreateFile!.OnCallAsync!(
-                context, root.CreateFile!, root.NodeId, name, false, CancellationToken.None)
+            CreateFileMethodStateResult fileResult = await root.CreateFile!.OnCall!(
+                new NodeCallbackContext(context),
+                root.CreateFile!, root.NodeId, name, false)
                 .ConfigureAwait(false);
 
             Assert.Multiple(() =>
@@ -263,15 +274,14 @@ namespace Opc.Ua.Server.Tests.FileSystem
             NodeId sourceId = Find<FileState>(root, context, "old.txt")!.NodeId;
             NodeId targetId = Find<FileDirectoryState>(root, context, "target")!.NodeId;
 
-            MoveOrCopyMethodStateResult result = await root.MoveOrCopy!.OnCallAsync!(
-                context,
+            MoveOrCopyMethodStateResult result = await root.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(context),
                 root.MoveOrCopy!,
                 root.NodeId,
                 sourceId,
                 targetId,
                 false,
-                Path.DirectorySeparatorChar == '\\' ? "..\\..\\escape" : "../../escape",
-                CancellationToken.None).ConfigureAwait(false);
+                Path.DirectorySeparatorChar == '\\' ? "..\\..\\escape" : "../../escape").ConfigureAwait(false);
 
             Assert.That(
                 result.ServiceResult.StatusCode,
@@ -298,17 +308,19 @@ namespace Opc.Ua.Server.Tests.FileSystem
                     return default;
                 }).ConfigureAwait(false);
 
-            CreateFileMethodStateResult createResult = await root.CreateFile!.OnCallAsync!(
-                context, root.CreateFile!, root.NodeId, "new.txt", false, CancellationToken.None)
+            CreateFileMethodStateResult createResult = await root.CreateFile!.OnCall!(
+                new NodeCallbackContext(context),
+                root.CreateFile!, root.NodeId, "new.txt", false)
                 .ConfigureAwait(false);
             FileDirectoryState target = Find<FileDirectoryState>(root, context, "target")!;
             FileState oldFile = Find<FileState>(root, context, "old.txt")!;
-            MoveOrCopyMethodStateResult moveResult = await root.MoveOrCopy!.OnCallAsync!(
-                context, root.MoveOrCopy!, root.NodeId, oldFile.NodeId, target.NodeId, false, "moved.txt",
-                CancellationToken.None).ConfigureAwait(false);
+            MoveOrCopyMethodStateResult moveResult = await root.MoveOrCopy!.OnCall!(
+                new NodeCallbackContext(context),
+                root.MoveOrCopy!, root.NodeId, oldFile.NodeId, target.NodeId, false, "moved.txt").ConfigureAwait(false);
             FileState newFile = Find<FileState>(root, context, "new.txt")!;
-            DeleteFileMethodStateResult deleteResult = await root.DeleteFileSystemObject!.OnCallAsync!(
-                context, root.DeleteFileSystemObject!, root.NodeId, newFile.NodeId, CancellationToken.None)
+            DeleteFileMethodStateResult deleteResult = await root.DeleteFileSystemObject!.OnCall!(
+                new NodeCallbackContext(context),
+                root.DeleteFileSystemObject!, root.NodeId, newFile.NodeId)
                 .ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(createResult.ServiceResult), Is.True);
@@ -414,13 +426,13 @@ namespace Opc.Ua.Server.Tests.FileSystem
 
             IFileDirectoryBinding binding = await CreateBinder().BindAsync(root, provider, context).ConfigureAwait(false);
             FileState file = Find<FileState>(root, context, "open.txt")!;
-            _ = Open(context, file, 0x1);
+            _ = await OpenAsync(context, file, 0x1).ConfigureAwait(false);
 
             await binding.DisposeAsync().ConfigureAwait(false);
 
             Assert.That(provider.OpenStreamCount, Is.Zero);
             Assert.That(file.Close!.OnCall, Is.Null);
-            Assert.That(root.CreateFile!.OnCallAsync!, Is.Null);
+            Assert.That(root.CreateFile!.OnCall!, Is.Null);
         }
 
         [Test]
@@ -447,8 +459,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 }).ConfigureAwait(false);
             FileDirectoryState programs = Find<FileDirectoryState>(root, context, "programs")!;
             FileState main = Find<FileState>(programs, context, "main.mod")!;
-            OpenMethodStateResult opened = await main.Open!.OnCallAsync!(
-                context, main.Open, main.NodeId, 1, CancellationToken.None).ConfigureAwait(false);
+            OpenMethodStateResult opened = await main.Open!.OnCall!(
+                new NodeCallbackContext(context),
+                main.Open, main.NodeId, 1).ConfigureAwait(false);
             Assert.That(opened.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
 
             await binding.DisposeAsync().ConfigureAwait(false);
@@ -458,11 +471,10 @@ namespace Opc.Ua.Server.Tests.FileSystem
             Assert.That(deregistered, Is.EquivalentTo(registered));
             Assert.That(deregistered[0], Is.SameAs(main));
             Assert.That(provider.OpenStreamCount, Is.Zero);
-            Assert.That(root.CreateFile!.OnCallAsync, Is.Null);
-            Assert.That(programs.CreateFile!.OnCallAsync, Is.Null);
-            Assert.That(main.Open.OnCallAsync, Is.Null);
-            Assert.That(main.Size!.OnReadValue, Is.Null);
-            Assert.That(main.Size.OnReadValueAsync, Is.Null);
+            Assert.That(root.CreateFile!.OnCall, Is.Null);
+            Assert.That(programs.CreateFile!.OnCall, Is.Null);
+            Assert.That(main.Open.OnCall, Is.Null);
+            Assert.That(main.Size!.ValueSource, Is.SameAs(VariableValueSource.Stored));
             Assert.That(Find<FileDirectoryState>(root, context, "programs"), Is.Null);
         }
 
@@ -496,11 +508,11 @@ namespace Opc.Ua.Server.Tests.FileSystem
             Assert.That(deregistered[0].BrowseName.Name, Is.EqualTo("a.txt"));
             Assert.That(Find<FileState>(root, context, "a.txt"), Is.Null);
             Assert.That(Find<FileState>(root, context, "b.txt"), Is.Null);
-            Assert.That(root.CreateFile!.OnCallAsync, Is.Null);
+            Assert.That(root.CreateFile!.OnCall, Is.Null);
         }
 
         [Test]
-        public void AddFileDirectoryBinderRegistersDefaultBinder()
+        public async Task AddFileDirectoryBinderRegistersDefaultBinderAsync()
         {
             var services = new ServiceCollection();
             services.AddSingleton(NUnitTelemetryContext.Create());
@@ -548,33 +560,36 @@ namespace Opc.Ua.Server.Tests.FileSystem
             return directory.FindChild(context, new QualifiedName(browseName, directory.BrowseName.NamespaceIndex)) as T;
         }
 
-        private static uint Open(ISystemContext context, FileState file, byte mode)
+        private static async Task<uint> OpenAsync(ISystemContext context, FileState file, byte mode)
         {
-            uint handle = 0;
-            ServiceResult result = file.Open!.OnCall!(context, file.Open!, file.NodeId, mode, ref handle);
-            Assert.That(ServiceResult.IsGood(result), Is.True);
-            return handle;
+            OpenMethodStateResult openResult = await file.Open!.OnCall!(
+                new NodeCallbackContext(context), file.Open!, file.NodeId, mode).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(openResult.ServiceResult), Is.True);
+            return openResult.FileHandle;
         }
 
-        private static byte[] ReadAll(ISystemContext context, FileState file)
+        private static async Task<byte[]> ReadAllAsync(ISystemContext context, FileState file)
         {
-            uint handle = Open(context, file, 0x1);
-            var data = ByteString.From([]);
-            ServiceResult readResult = file.Read!.OnCall!(context, file.Read!, file.NodeId, handle, 1024, ref data);
-            ServiceResult closeResult = file.Close!.OnCall!(context, file.Close!, file.NodeId, handle);
-            Assert.That(ServiceResult.IsGood(readResult), Is.True);
-            Assert.That(ServiceResult.IsGood(closeResult), Is.True);
-            return data.ToArray();
+            uint handle = await OpenAsync(context, file, 0x1).ConfigureAwait(false);
+            ReadMethodStateResult readResult = await file.Read!.OnCall!(
+                new NodeCallbackContext(context), file.Read!, file.NodeId, handle, 1024).ConfigureAwait(false);
+            CloseMethodStateResult closeResult = await file.Close!.OnCall!(
+                new NodeCallbackContext(context), file.Close!, file.NodeId, handle).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(readResult.ServiceResult), Is.True);
+            Assert.That(ServiceResult.IsGood(closeResult.ServiceResult), Is.True);
+            return readResult.Data.ToArray();
         }
 
-        private static void WriteAll(ISystemContext context, FileState file, string text)
+        private static async Task WriteAllAsync(ISystemContext context, FileState file, string text)
         {
-            uint handle = Open(context, file, 0x6);
-            ServiceResult writeResult = file.Write!.OnCall!(
-                context, file.Write!, file.NodeId, handle, ByteString.From(Encoding.UTF8.GetBytes(text)));
-            ServiceResult closeResult = file.Close!.OnCall!(context, file.Close!, file.NodeId, handle);
-            Assert.That(ServiceResult.IsGood(writeResult), Is.True);
-            Assert.That(ServiceResult.IsGood(closeResult), Is.True);
+            uint handle = await OpenAsync(context, file, 0x6).ConfigureAwait(false);
+            WriteMethodStateResult writeResult = await file.Write!.OnCall!(
+                new NodeCallbackContext(context),
+                file.Write!, file.NodeId, handle, ByteString.From(Encoding.UTF8.GetBytes(text))).ConfigureAwait(false);
+            CloseMethodStateResult closeResult = await file.Close!.OnCall!(
+                new NodeCallbackContext(context), file.Close!, file.NodeId, handle).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(writeResult.ServiceResult), Is.True);
+            Assert.That(ServiceResult.IsGood(closeResult.ServiceResult), Is.True);
         }
 
         private static InMemoryFileSystemProvider CreateProvider(bool isWritable = true)
@@ -603,12 +618,6 @@ namespace Opc.Ua.Server.Tests.FileSystem
             }
 
             public IOpcUaServerBuilder AddNodeManager(string namespaceUri, Action<INodeManagerBuilder> build)
-            {
-                throw new NotSupportedException();
-            }
-
-            public IOpcUaServerBuilder AddSyncNodeManager<TFactory>()
-                where TFactory : class, INodeManagerFactory
             {
                 throw new NotSupportedException();
             }

@@ -380,17 +380,17 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             nodeManager
                 .Setup(m => m.GetNodeMetadataAsync(
                     It.IsAny<OperationContext>(),
-                    It.IsAny<object>(),
+                    It.IsAny<NodeHandle>(),
                     It.IsAny<BrowseResultMask>(),
                     It.IsAny<CancellationToken>()))
                 .Returns((
                     OperationContext _,
-                    object handle,
+                    NodeHandle handle,
                     BrowseResultMask _,
                     CancellationToken _) =>
                 {
                     onMetadataRead?.Invoke();
-                    var metadata = new NodeMetadata(handle, (NodeId)handle)
+                    var metadata = new NodeMetadata(handle, handle.NodeId)
                     {
                         NodeClass = nodeClass,
                         BrowseName = new QualifiedName("TankType", index)
@@ -403,10 +403,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 .Setup(m => m.GetManagerHandleAsync(
                     It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                 .Returns((NodeId nodeId, CancellationToken _) =>
-                    new ValueTask<(object?, IAsyncNodeManager?)>(
+                    new ValueTask<(NodeHandle?, IAsyncNodeManager?)>(
                         nodeId == tankTypeId
-                            ? (nodeId, nodeManager.Object)
-                            : ((object?)null, (IAsyncNodeManager?)null)));
+                            ? (new NodeHandle { NodeId = nodeId }, nodeManager.Object)
+                            : ((NodeHandle?)null, (IAsyncNodeManager?)null)));
             master
                 .Setup(m => m.ReadAsync(
                     It.IsAny<OperationContext>(),

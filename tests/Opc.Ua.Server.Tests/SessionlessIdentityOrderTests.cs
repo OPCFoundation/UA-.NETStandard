@@ -12,9 +12,9 @@ using Opc.Ua.Tests;
 namespace Opc.Ua.Server.Tests
 {
     /// <summary>
-    /// A Session-less request resolves its identity in the order ActivateSession
-    /// does: the identity registry first, the obsolete event only for what no
-    /// authenticator handles. Each test drives both paths with the same token.
+    /// A Session-less request resolves its identity the way ActivateSession
+    /// does: through the identity registry. Each test drives both paths with
+    /// the same token.
     /// </summary>
     [TestFixture]
     [Category("Session")]
@@ -28,7 +28,6 @@ namespace Opc.Ua.Server.Tests
         private Mock<IServerInternal> m_serverMock = null!;
         private ApplicationConfiguration m_config = null!;
         private IUserIdentity m_registryIdentity = null!;
-        private IUserIdentity m_legacyIdentity = null!;
         private int m_registryCalls;
 
         [SetUp]
@@ -52,7 +51,6 @@ namespace Opc.Ua.Server.Tests
                 }
             };
             m_registryIdentity = CreateUserNameIdentity("registry-user");
-            m_legacyIdentity = CreateUserNameIdentity("legacy-user");
             m_registryCalls = 0;
         }
 
@@ -81,125 +79,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task TheEventAloneStillDecidesBothPathsAsync()
-        {
-            using var manager = new ProbeSessionManager(m_serverMock.Object, m_config);
-            AttachLegacyHandlers(manager, out LegacyCalls calls);
-
-            Assert.That(
-                (await ActivateAsync(manager, kAcceptedToken).ConfigureAwait(false)).Identity,
-                Is.SameAs(m_legacyIdentity));
-            Assert.That(
-                (await SessionlessAsync(manager, kAcceptedToken).ConfigureAwait(false)).UserIdentity,
-                Is.SameAs(m_legacyIdentity));
-            Assert.That(calls.Impersonate, Is.EqualTo(1));
-            Assert.That(calls.Sessionless, Is.EqualTo(1));
-        }
-
-        [TestCase(kAcceptedToken)]
-        [TestCase(kRejectedToken)]
-        public async Task TheRegistryWinsOverTheEventOnBothPathsAsync(string token)
-        {
-            UseJwtAuthenticator();
-            using var manager = new ProbeSessionManager(m_serverMock.Object, m_config)
-            {
-                SessionlessInvocation = new SessionlessInvocationOptions()
-            };
-            AttachLegacyHandlers(manager, out LegacyCalls calls);
-
-            (IUserIdentity? activated, _, ServiceResult? activateError) =
-                await ActivateAsync(manager, token).ConfigureAwait(false);
-
-            if (token == kAcceptedToken)
-            {
-                Assert.That(activated, Is.SameAs(m_registryIdentity));
-                Assert.That(
-                    (await SessionlessAsync(manager, token).ConfigureAwait(false)).UserIdentity,
-                    Is.SameAs(m_registryIdentity));
-            }
-            else
-            {
-                // the event accepts everything, yet cannot override the rejection.
-                Assert.That(activated, Is.Null);
-                Assert.That(activateError!.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
-                Assert.That(
-                    (await SessionlessErrorAsync(manager, token).ConfigureAwait(false)).StatusCode,
-                    Is.EqualTo(StatusCodes.BadUserAccessDenied));
-            }
-
-            Assert.That(m_registryCalls, Is.EqualTo(2));
-            Assert.That(calls.Impersonate, Is.Zero);
-            Assert.That(calls.Sessionless, Is.Zero);
-        }
-
-        [Test]
-        public async Task TheEventDecidesOnlyWhatTheRegistryDeclinesOnBothPathsAsync()
-        {
-            UseJwtAuthenticator();
-            using var manager = new ProbeSessionManager(m_serverMock.Object, m_config)
-            {
-                SessionlessInvocation = new SessionlessInvocationOptions()
-            };
-            AttachLegacyHandlers(manager, out LegacyCalls calls);
-
-            Assert.That(
-                (await ActivateAsync(manager, kForeignToken).ConfigureAwait(false)).Identity,
-                Is.SameAs(m_legacyIdentity));
-            Assert.That(
-                (await SessionlessAsync(manager, kForeignToken).ConfigureAwait(false)).UserIdentity,
-                Is.SameAs(m_legacyIdentity));
-            Assert.That(m_registryCalls, Is.EqualTo(2));
-            Assert.That(calls.Impersonate, Is.EqualTo(1));
-            Assert.That(calls.Sessionless, Is.EqualTo(1));
-        }
-
-        [Test]
-        public async Task AnEventRejectionAfterTheRegistryDeclinesRejectsBothPathsAsync()
-        {
-            UseJwtAuthenticator();
-            using var manager = new ProbeSessionManager(m_serverMock.Object, m_config);
-#pragma warning disable CS0618 // The obsolete events are the fallback under test.
-            manager.ImpersonateUser += (_, args) =>
-                args.IdentityValidationError = new ServiceResult(StatusCodes.BadUserAccessDenied);
-            manager.ValidateSessionLessRequest += (_, args) =>
-                args.Error = new ServiceResult(StatusCodes.BadUserAccessDenied);
-#pragma warning restore CS0618
-
-            Assert.That(
-                (await ActivateAsync(manager, kForeignToken).ConfigureAwait(false)).Error!.StatusCode,
-                Is.EqualTo(StatusCodes.BadUserAccessDenied));
-            Assert.That(
-                (await SessionlessErrorAsync(manager, kForeignToken).ConfigureAwait(false)).StatusCode,
-                Is.EqualTo(StatusCodes.BadUserAccessDenied));
-        }
-
-        [Test]
-        public async Task TheEventDecidesWhatTheRegistryMayNotSeeAsync(
-            [Values] bool acceptAccessTokens)
-        {
-            UseJwtAuthenticator();
-            using var manager = new ProbeSessionManager(m_serverMock.Object, m_config)
-            {
-                SessionlessInvocation = new SessionlessInvocationOptions { AcceptAccessTokens = acceptAccessTokens }
-            };
-            AttachLegacyHandlers(manager, out LegacyCalls calls);
-
-            // an Access Token over an unencrypted channel never reaches the registry.
-            OperationContext context = await SessionlessAsync(
-                manager,
-                kRejectedToken,
-                CreateChannel("opc.tcp://localhost:4840", MessageSecurityMode.Sign)).ConfigureAwait(false);
-            Assert.That(context.UserIdentity, Is.SameAs(m_legacyIdentity));
-
-            // a request without an Access Token has nothing for the registry.
-            context = await ValidateAsync(manager, CreateChannel(), NodeId.Null).ConfigureAwait(false);
-            Assert.That(context.UserIdentity, Is.SameAs(m_legacyIdentity));
-
-            Assert.That(m_registryCalls, Is.Zero);
-            Assert.That(calls.Sessionless, Is.EqualTo(2));
-        }
-
-        [Test]
         public async Task OptionsThatRefuseAccessTokensKeepThemFromTheRegistryAsync()
         {
             UseJwtAuthenticator();
@@ -207,33 +86,11 @@ namespace Opc.Ua.Server.Tests
             {
                 SessionlessInvocation = new SessionlessInvocationOptions { AcceptAccessTokens = false }
             };
-            AttachLegacyHandlers(manager, out LegacyCalls calls);
 
-            OperationContext context = await SessionlessAsync(manager, kRejectedToken).ConfigureAwait(false);
-
-            Assert.That(context.UserIdentity, Is.SameAs(m_legacyIdentity));
+            Assert.That(
+                (await SessionlessErrorAsync(manager, kAcceptedToken).ConfigureAwait(false)).StatusCode,
+                Is.EqualTo(StatusCodes.BadSessionIdInvalid));
             Assert.That(m_registryCalls, Is.Zero);
-            Assert.That(calls.Sessionless, Is.EqualTo(1));
-        }
-
-        private void AttachLegacyHandlers(SessionManager manager, out LegacyCalls calls)
-        {
-            var counters = new LegacyCalls();
-            calls = counters;
-            IUserIdentity legacyIdentity = m_legacyIdentity;
-#pragma warning disable CS0618 // The obsolete events are the fallback under test.
-            manager.ImpersonateUser += (_, args) =>
-            {
-                counters.Impersonate++;
-                args.Identity = legacyIdentity;
-                args.EffectiveIdentity = legacyIdentity;
-            };
-            manager.ValidateSessionLessRequest += (_, args) =>
-            {
-                counters.Sessionless++;
-                args.Identity = legacyIdentity;
-            };
-#pragma warning restore CS0618
         }
 
         private static ValueTask<(IUserIdentity? Identity, IUserIdentity? EffectiveIdentity, ServiceResult? Error)>
@@ -334,13 +191,6 @@ namespace Opc.Ua.Server.Tests
                     return new ValueTask<AuthenticationResult>(result);
                 });
             m_serverMock.Setup(s => s.IdentityRegistry).Returns(new ServerIdentityRegistry(authenticator.Object));
-        }
-
-        private sealed class LegacyCalls
-        {
-            public int Impersonate { get; set; }
-
-            public int Sessionless { get; set; }
         }
 
         private sealed class ProbeSessionManager : SessionManager

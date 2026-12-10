@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Server session scalability
 
 Use this guide to size a reference server, limit overload, and configure its runtime and host. The [session-scaling measurements](Benchmarks.md#server-session-scalability) record the tested workloads and hardware.
@@ -19,6 +24,7 @@ Use this guide to size a reference server, limit overload, and configure its run
   - [Verifying the effective configuration](#verifying-the-effective-configuration)
 - [Configuration](#configuration)
   - [Request workers and the request queue](#request-workers-and-the-request-queue)
+  - [Node manager metrics](#node-manager-metrics)
 - [Scaling out](#scaling-out)
 - [See also](#see-also)
 
@@ -228,7 +234,7 @@ The following settings size a single node for its hardware (see also the sizing 
 - **`MaxRequestThreadCount`**, **`MinRequestThreadCount`** and **`MaxQueuedRequestCount`** size the request workers and the request queue; see [Request workers and the request queue](#request-workers-and-the-request-queue).
 - **`DecoupleHeldPublishRequests`** (default `true`) releases a held `Publish`'s request-processing worker while it waits, so a small worker pool can hold many outstanding long-polls.
 - **`MaxMonitoredItemCount`** and **`MaxMonitoredItemsPerSubscription`** (default `0`, no limit) cap the monitored items in the server and in one subscription. `CreateMonitoredItems` answers `Bad_TooManyMonitoredItems` for the items over the limit, and the values are published in `ServerCapabilities.MaxMonitoredItems` and `MaxMonitoredItemsPerSubscription`. Set them on servers reachable by untrusted clients; `MaxMonitoredItemsPerCall` only bounds a single request.
-- **`MaxFailedAuthenticationAttempts`** (default 5; `0` disables) is the per-certificate brute-force lockout. A single-certificate client that opens many sessions can trip it on transient handshake failures and then be rejected with `BadUserAccessDenied`; raise or disable it for bulk-connect clients.
+- **`MaxFailedAuthenticationAttempts`** (default 5; `0` disables) locks out a username or verified user certificate for five minutes at the originating client application certificate or peer IP. If neither is available, the scope is the session. Application-signature failures and user-token validation failures each have a separately bounded, client-level tracker. Anonymous activation does not clear either counter. With auditing enabled, blocked attempts are reported as failed `AuditActivateSessionEvent`s without calling the authenticator.
 - **Stagger client connects.** Because establishment is CPU-bound but parallelizes across cores, throttling and staggering concurrent connects — rather than bursting them all at once — avoids self-inflicting a connect storm and is the most effective client-side measure.
 
 ### Request workers and the request queue
@@ -244,7 +250,7 @@ The "thread" settings are concurrency limits: requests run on the .NET thread po
 Guidance:
 
 - **Size `MaxQueuedRequestCount` for the pipelining of all clients**: the sum over the clients of the requests each keeps outstanding. For example, 10 clients with 1,000 outstanding Reads each need 10,000. With the Balanced and TrustedReservations profiles the protected bootstrap, reconnect and control entries (one each by default) and the floors of trusted owners are added on top of the configured value, and held Publishes are counted in a separate stage that also holds `MaxSessionCount` × `MaxPublishRequestCount` + `MaxSubscriptionCount` held Publish requests; see [request and caller limits](ResourceIsolation.md#configuring-request-and-caller-limits). Releases up to 2.0.1 carved the three protected entries out of the configured value, so there size it at clients × outstanding requests + 3.
-- **`MaxRequestThreadCount` bounds concurrent request execution, not threads.** Request handling is asynchronous, so a few busy workers per core are enough for in-memory node managers; the default 100 rarely needs raising. Raise it when node managers block a worker for I/O or locks (synchronous `CustomNodeManager2` code waiting on a device), or when `DecoupleHeldPublishRequests` is off.
+- **`MaxRequestThreadCount` bounds concurrent request execution, not threads.** Request handling is asynchronous, so a few busy workers per core are enough for in-memory node managers; the default 100 rarely needs raising. Raise it when node managers block a worker for I/O or locks (node manager code that waits synchronously on a device), or when `DecoupleHeldPublishRequests` is off.
 - **The thread pool is the host's to configure.** Up to 2.0.1 the server set the process-wide thread pool minimum to `MinRequestThreadCount`, which let the pool run many more threads than processors under load; on shared or pinned processors a preempted thread then delays every GC suspension until it runs again. A host whose node managers block threads and that relied on that minimum sets it itself, with `ThreadPool.SetMinThreads` or the `System.Threading.ThreadPool.MinThreads` runtime setting.
 - **Increasing the minimum worker count did not help the one-processor workload.** A `MinRequestThreadCount` of 4, 16 or 200 changed the number of ready threads but not CPU per request or latency; see [Small Windows machines and thread priority boost](#small-windows-machines-and-thread-priority-boost) for the measured scheduling change. With the FairShare, Balanced and TrustedReservations profiles, an idle worker spins for a few microseconds before it parks only when the runtime reports at least 8 processors (at most one spinning worker per 8 processors); on smaller machines it parks at once.
 - `BadServerTooBusy` responses to established sessions while the processors are not saturated mean that an admission limit, not the CPU, is the limit. With an isolation profile that is not necessarily the queue count: the retained request bytes, the parked-request stage or a per-owner limit reject requests the same way while queue entries are free. Check the `opcua.server.isolation.rejections` metric (its `stage` and `reason` labels) and `opcua.server.isolation.usage` before raising `MaxQueuedRequestCount`; see [transport behavior and overload signals](ResourceIsolation.md#transport-behavior-and-overload-signals).
@@ -258,6 +264,20 @@ The request queue publishes these metrics in every isolation profile, on the met
 | `opcua.server.request_queue.parked` | gauge | Requests (held `Publish` requests) that parked and released their worker. |
 | `opcua.server.request_queue.time_in_queue` | histogram, s | Time from admission until a worker took the request. |
 | `opcua.server.request_queue.rejections` | counter, `status` | Requests the queue completed without running them, by status code: `BadServerTooBusy` (queue full), `BadServerHalted` (stopping), `BadRequestCancelledByClient` (cancelled while queued) or the status of a failed admission or revalidation. |
+
+### Node manager metrics
+
+The node manager layer publishes these metrics on the meter named after the `Opc.Ua.Server`
+assembly. Without a listener each one costs a single check per sample or notification. No listener
+callback runs on a server thread: the verdict counters are observable (a listener reads them when it
+collects), and the mutation durations are recorded on the thread pool after the release.
+
+| Instrument | Type | Meaning |
+|---|---|---|
+| `opcua.server.monitored_item.read_verdict.reused` | observable counter, `opcua.path` | Read-permission checks of a sampled (`sampled`) or reported (`reported`) data change that reused the item's cached verdict. |
+| `opcua.server.monitored_item.read_verdict.validated` | observable counter, `opcua.path` | The same checks computed again because no cached verdict was current. A falling hit rate (reused over reused plus validated) means something keeps retiring the verdicts, for example frequent `AddNodes`/`DeleteNodes` or role-permission changes. |
+| `opcua.server.lifecycle.mutation.wait` | histogram, s, `opcua.operation` | Time a NodeManager lifecycle operation (`prepare`, `commit`, `rebase`, `complete`, `migrate`) waited for the lifecycle mutation. |
+| `opcua.server.lifecycle.mutation.hold` | histogram, s, `opcua.operation` | Time that operation held the lifecycle mutation. Lifecycle operations run one at a time while they hold it. |
 
 ## Scaling out
 

@@ -624,7 +624,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 var connections = new SessionDeviceRegistrarPushConnectionProvider(
                     m_client.Config, m_client.SessionFactory, async (_, ct) =>
                     {
-                        await ((ConfigurationNodeManager)m_dca.Server.CurrentInstance.ConfigurationNodeManager)
+                        await m_dca.Server.CurrentInstance.ServerConfiguration!
                             .DrainPendingApplyChangesAsync(ct).ConfigureAwait(false);
                         EndpointDescription endpoint = await DiscoverAsync(m_dca).ConfigureAwait(false);
                         NamespaceTable namespaces = m_dca.Server.CurrentInstance.NamespaceUris;
@@ -670,7 +670,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             /// </summary>
             private Task DrainManagedAsync(CancellationToken ct)
             {
-                return ((ConfigurationNodeManager)m_managed.Server.CurrentInstance.ConfigurationNodeManager)
+                return m_managed.Server.CurrentInstance.ServerConfiguration!
                     .DrainPendingApplyChangesAsync(ct);
             }
 
@@ -679,39 +679,28 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             /// </summary>
             private void ObserveDcaMutations()
             {
-                var manager = (ConfigurationNodeManager)m_dca.Server.CurrentInstance.ConfigurationNodeManager;
+                var manager = (ServerNodeManager)m_dca.Server.CurrentInstance.ServerNodeManager;
                 ServerConfigurationState node =
                     manager.FindPredefinedNode<ServerConfigurationState>(Ua.ObjectIds.ServerConfiguration)!;
-                var csr = node.CreateSigningRequest!.OnCallAsync!;
-                node.CreateSigningRequest.OnCallAsync = (c, m, o, g, t, s, r, n, ct) =>
-                {
-                    DcaMutations.Add(Ua.BrowseNames.CreateSigningRequest);
-                    return csr(c, m, o, g, t, s, r, n, ct);
-                };
-                var update = node.UpdateCertificate!.OnCallAsync!;
-                node.UpdateCertificate.OnCallAsync = (c, m, o, g, t, cert, issuers, f, k, ct) =>
-                {
-                    DcaMutations.Add(Ua.BrowseNames.UpdateCertificate);
-                    return update(c, m, o, g, t, cert, issuers, f, k, ct);
-                };
-                var apply = node.ApplyChanges!.OnCallMethod2Async!;
-                node.ApplyChanges.OnCallMethod2Async = (c, m, o, i, outputs, ct) =>
-                {
-                    DcaMutations.Add(Ua.BrowseNames.ApplyChanges);
-                    return apply(c, m, o, i, outputs, ct);
-                };
+                Observe(node.CreateSigningRequest!);
+                Observe(node.UpdateCertificate!);
+                Observe(node.ApplyChanges!);
                 TrustListState trust = node.CertificateGroups!.DefaultApplicationGroup!.TrustList!;
-                var write = trust.Write!.OnCallAsync!;
-                trust.Write.OnCallAsync = (c, m, o, h, bytes, ct) =>
+                Observe(trust.Write!);
+                Observe(trust.CloseAndUpdate!);
+            }
+
+            /// <summary>
+            /// Counts calls of one method in front of its original call binding.
+            /// </summary>
+            private void Observe(MethodState method)
+            {
+                MethodCallHandler inner = method.OnCall!;
+                string name = method.BrowseName.Name!;
+                method.OnCall = (context, call) =>
                 {
-                    DcaMutations.Add(Ua.BrowseNames.Write);
-                    return write(c, m, o, h, bytes, ct);
-                };
-                var close = trust.CloseAndUpdate!.OnCallAsync!;
-                trust.CloseAndUpdate.OnCallAsync = (c, m, o, h, ct) =>
-                {
-                    DcaMutations.Add(Ua.BrowseNames.CloseAndUpdate);
-                    return close(c, m, o, h, ct);
+                    DcaMutations.Add(name);
+                    return inner(context, call);
                 };
             }
 

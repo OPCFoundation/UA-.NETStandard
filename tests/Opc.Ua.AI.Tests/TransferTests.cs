@@ -37,16 +37,15 @@ namespace Opc.Ua.AI.Tests
             var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
             byte[] oversize = new byte[InlineLimit + 1];
 
-            InvokeMethodStateResult result = await deployment.Invoke!.OnCallAsync!(
-                nm.SystemContext,
+            InvokeMethodStateResult result = await deployment.Invoke!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 deployment.Invoke,
                 nm.PrimaryDeploymentId,
                 ByteString.From(oversize),
                 string.Empty,
                 "application/octet-stream",
                 ArrayOf<Opc.Ua.KeyValuePair>.Empty,
-                5000,
-                CancellationToken.None).ConfigureAwait(false);
+                5000).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -82,24 +81,22 @@ namespace Opc.Ua.AI.Tests
                 }
             ];
 
-            InvokeMethodStateResult invoked = await deployment.Invoke!.OnCallAsync!(
-                nm.SystemContext,
+            InvokeMethodStateResult invoked = await deployment.Invoke!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 deployment.Invoke,
                 nm.PrimaryDeploymentId,
                 ByteString.From(new byte[InlineLimit + 1]),
                 string.Empty,
                 "application/json",
                 parameters,
-                5000,
-                CancellationToken.None).ConfigureAwait(false);
+                5000).ConfigureAwait(false);
             InferenceTransferState transfer = nm.FindPredefinedNode<InferenceTransferState>(invoked.Transfer);
 
             WriteRequest(nm, transfer, "{}");
-            await transfer.Execute!.OnCallAsync!(
-                nm.SystemContext,
+            await transfer.Execute!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 transfer.Execute,
-                transfer.NodeId,
-                CancellationToken.None).ConfigureAwait(false);
+                transfer.NodeId).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -120,21 +117,19 @@ namespace Opc.Ua.AI.Tests
                 .ConfigureAwait(false);
             DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
-            BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCallAsync!(
-                nm.SystemContext,
+            BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 deployment.BeginTransfer,
                 nm.PrimaryDeploymentId,
                 "application/json",
-                2,
-                CancellationToken.None).ConfigureAwait(false);
+                2).ConfigureAwait(false);
             InferenceTransferState transfer = nm.FindPredefinedNode<InferenceTransferState>(begun.Transfer);
 
             WriteRequest(nm, transfer, "{}");
-            ExecuteMethodStateResult executed = await transfer.Execute!.OnCallAsync!(
-                nm.SystemContext,
+            ExecuteMethodStateResult executed = await transfer.Execute!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 transfer.Execute,
-                transfer.NodeId,
-                CancellationToken.None).ConfigureAwait(false);
+                transfer.NodeId).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -152,13 +147,12 @@ namespace Opc.Ua.AI.Tests
 
             var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
-            BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCallAsync!(
-                nm.SystemContext,
+            BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 deployment.BeginTransfer,
                 nm.PrimaryDeploymentId,
                 "application/json",
-                1024,
-                CancellationToken.None).ConfigureAwait(false);
+                1024).ConfigureAwait(false);
 
             Assert.That(begun.Accepted, Is.True);
 
@@ -166,11 +160,10 @@ namespace Opc.Ua.AI.Tests
 
             WriteRequest(nm, transfer, "{\"prompt\":\"hello\"}");
 
-            ExecuteMethodStateResult executed = await transfer.Execute!.OnCallAsync!(
-                nm.SystemContext,
+            ExecuteMethodStateResult executed = await transfer.Execute!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 transfer.Execute,
-                transfer.NodeId,
-                CancellationToken.None).ConfigureAwait(false);
+                transfer.NodeId).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -193,13 +186,12 @@ namespace Opc.Ua.AI.Tests
 
             var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
-            BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCallAsync!(
-                nm.SystemContext,
+            BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 deployment.BeginTransfer,
                 nm.PrimaryDeploymentId,
                 "application/json",
-                4097,
-                CancellationToken.None).ConfigureAwait(false);
+                4097).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -218,20 +210,19 @@ namespace Opc.Ua.AI.Tests
 
             var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
-            BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCallAsync!(
-                nm.SystemContext,
+            BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 deployment.BeginTransfer,
                 nm.PrimaryDeploymentId,
                 "application/json",
-                16,
-                CancellationToken.None).ConfigureAwait(false);
+                16).ConfigureAwait(false);
 
             var transfer = nm.FindPredefinedNode<InferenceTransferState>(begun.Transfer);
 
             uint handle = 0;
             const byte writeEraseExisting = 6;
 
-            ServiceResult opened = transfer.Response!.Open!.OnCall!(
+            ServiceResult opened = FileMethodCalls.Invoke(transfer.Response!.Open!,
                 nm.SystemContext,
                 transfer.Response.Open,
                 transfer.Response.NodeId,
@@ -256,35 +247,30 @@ namespace Opc.Ua.AI.Tests
 
             var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
-            BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCallAsync!(
-                nm.SystemContext,
+            BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 deployment.BeginTransfer,
                 nm.PrimaryDeploymentId,
                 "application/json",
-                64,
-                CancellationToken.None).ConfigureAwait(false);
+                64).ConfigureAwait(false);
 
             var transfer = nm.FindPredefinedNode<InferenceTransferState>(begun.Transfer);
             WriteRequest(nm, transfer, "{}");
 
             // Execute starts and blocks inside the backend.
-            Task<ExecuteMethodStateResult> executing = transfer.Execute!.OnCallAsync!(
-                nm.SystemContext,
+            Task<ExecuteMethodStateResult> executing = transfer.Execute!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 transfer.Execute,
-                transfer.NodeId,
-                CancellationToken.None).AsTask();
+                transfer.NodeId).AsTask();
 
             await backend.Entered.ConfigureAwait(false);
 
             // Abort while it is in flight. This removes the entry and disposes the
             // buffers the completing call is about to write into.
-            transfer.Abort!.OnCallMethod2Async!(
-                nm.SystemContext,
-                transfer.Abort,
-                transfer.NodeId,
-                ArrayOf<Variant>.Empty,
-                [],
-                CancellationToken.None).AsTask().Wait(TimeSpan.FromSeconds(5));
+            transfer.Abort!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
+                new MethodCall(transfer.Abort, transfer.NodeId, ArrayOf<Variant>.Empty, []))
+                .AsTask().Wait(TimeSpan.FromSeconds(5));
 
             backend.Release();
 
@@ -393,7 +379,7 @@ namespace Opc.Ua.AI.Tests
             uint handle = 0;
             const byte writeEraseExisting = 6;
 
-            ServiceResult opened = transfer.Request!.Open!.OnCall!(
+            ServiceResult opened = FileMethodCalls.Invoke(transfer.Request!.Open!,
                 nm.SystemContext,
                 transfer.Request.Open,
                 transfer.Request.NodeId,
@@ -402,7 +388,7 @@ namespace Opc.Ua.AI.Tests
 
             Assert.That(ServiceResult.IsGood(opened), Is.True);
 
-            ServiceResult written = transfer.Request.Write!.OnCall!(
+            ServiceResult written = FileMethodCalls.Invoke(transfer.Request!.Write!,
                 nm.SystemContext,
                 transfer.Request.Write,
                 transfer.Request.NodeId,
@@ -411,7 +397,7 @@ namespace Opc.Ua.AI.Tests
 
             Assert.That(ServiceResult.IsGood(written), Is.True);
 
-            _ = transfer.Request.Close!.OnCall!(
+            _ = FileMethodCalls.Invoke(transfer.Request.Close!,
                 nm.SystemContext,
                 transfer.Request.Close,
                 transfer.Request.NodeId,
@@ -425,7 +411,7 @@ namespace Opc.Ua.AI.Tests
             uint handle = 0;
             const byte read = 1;
 
-            _ = transfer.Response!.Open!.OnCall!(
+            _ = FileMethodCalls.Invoke(transfer.Response!.Open!,
                 nm.SystemContext,
                 transfer.Response.Open,
                 transfer.Response.NodeId,
@@ -434,7 +420,7 @@ namespace Opc.Ua.AI.Tests
 
             ByteString data = default;
 
-            _ = transfer.Response.Read!.OnCall!(
+            _ = FileMethodCalls.Invoke(transfer.Response.Read!,
                 nm.SystemContext,
                 transfer.Response.Read,
                 transfer.Response.NodeId,
@@ -442,7 +428,7 @@ namespace Opc.Ua.AI.Tests
                 4096,
                 ref data);
 
-            _ = transfer.Response.Close!.OnCall!(
+            _ = FileMethodCalls.Invoke(transfer.Response.Close!,
                 nm.SystemContext,
                 transfer.Response.Close,
                 transfer.Response.NodeId,

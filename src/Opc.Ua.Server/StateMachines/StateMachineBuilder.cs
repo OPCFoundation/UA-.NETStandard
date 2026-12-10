@@ -1013,7 +1013,7 @@ namespace Opc.Ua.Server.StateMachines
         /// stack/vendor subclass.
         /// </summary>
         /// <param name="methodNodeId">The method node whose
-        /// <c>OnCallMethod2</c> handler will be installed.</param>
+        /// <c>OnCall</c> handler will be installed.</param>
         /// <param name="reportExecutable">When <c>true</c> (the
         /// default) the method's <c>Executable</c> and
         /// <c>UserExecutable</c> attributes are answered from
@@ -1070,7 +1070,7 @@ namespace Opc.Ua.Server.StateMachines
         /// already exist on the state machine.
         /// </summary>
         /// <param name="method">The method node whose
-        /// <c>OnCallMethod2</c> handler will be installed.</param>
+        /// <c>OnCall</c> handler will be installed.</param>
         /// <param name="causeId">The internal cause id (for example
         /// <c>Methods.ProgramStateMachineType_Start</c>).</param>
         /// <param name="reportExecutable">See
@@ -1919,8 +1919,18 @@ namespace Opc.Ua.Server.StateMachines
             uint causeId,
             bool reportExecutable = true)
         {
-            method.OnCallMethod2 = (ctx, m, objectId, inputs, outputs) =>
-                m_stateMachine.DoCause(ctx, m, causeId, inputs, outputs);
+            method.OnCall = (ctx, call) =>
+            {
+                // DoCause fills a list of outputs.
+                var outputs = new List<Variant>(call.OutputArguments);
+                ServiceResult result = m_stateMachine.DoCause(
+                    ctx.SystemContext, call.Method, causeId, call.InputArguments, outputs);
+                for (int ii = 0; ii < outputs.Count && ii < call.OutputArguments.Length; ii++)
+                {
+                    call.OutputArguments[ii] = outputs[ii];
+                }
+                return new ValueTask<ServiceResult>(result);
+            };
 
             if (!reportExecutable)
             {

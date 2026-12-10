@@ -139,27 +139,6 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Extracts the application URI specified in the certificate.
-        /// </summary>
-        /// <param name="certificate">The certificate.</param>
-        /// <returns>The application URI.</returns>
-        [Obsolete("Use GetApplicationUrisFromCertificate instead. The certificate may contain more than one Uri.")]
-        public static string GetApplicationUriFromCertificate(Certificate certificate)
-        {
-            // extract the alternate domains from the subject alternate name extension.
-            X509SubjectAltNameExtension? alternateName = certificate
-                .FindExtension<X509SubjectAltNameExtension>();
-
-            // get the application uri.
-            if (alternateName != null && alternateName.Uris.Count > 0)
-            {
-                return alternateName.Uris[0];
-            }
-
-            return string.Empty;
-        }
-
-        /// <summary>
         /// Extracts the application URIs specified in the certificate.
         /// </summary>
         /// <param name="certificate">The certificate.</param>
@@ -792,57 +771,6 @@ namespace Opc.Ua
                 }
             }
             return null;
-        }
-
-        /// <summary>
-        /// Extension to add a certificate to a <see cref="ICertificateStore"/>.
-        /// </summary>
-        /// <remarks>
-        /// Saves also the private key, if available.
-        /// If written to a Pfx file, the password is used for protection.
-        /// </remarks>
-        /// <param name="certificate">The certificate to store.</param>
-        /// <param name="storeType">Type of certificate store (Directory) <see cref="CertificateStoreType"/>.</param>
-        /// <param name="storePath">The store path (syntax depends on storeType).</param>
-        /// <param name="password">The password to use to protect the certificate.</param>
-        /// <exception cref="ArgumentException"></exception>
-        [Obsolete("Use AddToStoreAsync instead")]
-        public static Certificate AddToStore(
-            this Certificate certificate,
-            string storeType,
-            string storePath,
-            string? password = null)
-        {
-            return AddToStoreAsync(
-                certificate,
-                storeType,
-                storePath,
-                password?.ToCharArray())
-                .GetAwaiter().GetResult();
-        }
-
-        /// <summary>
-        /// Extension to add a certificate to a <see cref="ICertificateStore"/>.
-        /// </summary>
-        /// <remarks>
-        /// Saves also the private key, if available.
-        /// If written to a Pfx file, the password is used for protection.
-        /// </remarks>
-        /// <param name="certificate">The certificate to store.</param>
-        /// <param name="storeIdentifier">The certificate store.</param>
-        /// <param name="password">The password to use to protect the certificate.</param>
-        /// <exception cref="ArgumentException"></exception>
-        [Obsolete("Use AddToStoreAsync instead")]
-        public static Certificate AddToStore(
-            this Certificate certificate,
-            CertificateStoreIdentifier storeIdentifier,
-            string? password = null)
-        {
-            return AddToStoreAsync(
-                certificate,
-                storeIdentifier,
-                password?.ToCharArray())
-                .GetAwaiter().GetResult();
         }
 
         /// <summary>e

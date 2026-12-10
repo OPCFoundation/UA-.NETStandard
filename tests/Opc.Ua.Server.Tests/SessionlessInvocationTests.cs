@@ -106,44 +106,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task TheServiceSetLimitAppliesBeforeAValidateSessionLessRequestHandler()
-        {
-            using var manager = new SessionManager(m_serverMock.Object, m_config);
-            int calls = 0;
-            manager.ValidateSessionLessRequest += (_, args) =>
-            {
-                calls++;
-                args.Identity = new UserIdentity();
-            };
-
-            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
-                async () => await ValidateAsync(
-                    manager,
-                    CreateHttpsChannel(),
-                    NodeId.Null,
-                    RequestType.CreateSubscription).ConfigureAwait(false));
-
-            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadSessionIdInvalid));
-            Assert.That(calls, Is.Zero);
-        }
-
-        [Test]
-        public async Task AValidateSessionLessRequestHandlerDecidesARequestWithoutAccessTokenBeforeTheOptionsAsync()
-        {
-            using var manager = new SessionManager(m_serverMock.Object, m_config)
-            {
-                SessionlessInvocation = new SessionlessInvocationOptions()
-            };
-            IUserIdentity handlerIdentity = CreateUserNameIdentity("handler-user");
-            manager.ValidateSessionLessRequest += (_, args) => args.Identity = handlerIdentity;
-
-            OperationContext context = await ValidateAsync(manager, CreateHttpsChannel(), NodeId.Null)
-                .ConfigureAwait(false);
-
-            Assert.That(context.UserIdentity, Is.SameAs(handlerIdentity));
-        }
-
-        [Test]
         public async Task SessionlessRequestWithoutIdentityIsRejectedUnlessAnonymousIsAllowedAsync()
         {
             using var manager = new SessionManager(m_serverMock.Object, m_config)
@@ -309,7 +271,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task AnAccessTokenAndAHandlerNeedNoClientCertificateAsync()
+        public async Task AnAccessTokenNeedsNoClientCertificateAsync()
         {
             m_config.ServerConfiguration!.HttpsMutualTls = true;
             IUserIdentity issued = CreateUserNameIdentity("token-user");
@@ -324,13 +286,6 @@ namespace Opc.Ua.Server.Tests
                 CreateHttpsChannel(secureEndpoint: true),
                 new NodeId(kGoodAccessToken, 0)).ConfigureAwait(false);
             Assert.That(context.UserIdentity, Is.SameAs(issued));
-
-            // a handler decides on its own.
-            IUserIdentity handlerIdentity = CreateUserNameIdentity("handler-user");
-            manager.ValidateSessionLessRequest += (_, args) => args.Identity = handlerIdentity;
-            context = await ValidateAsync(manager, CreateHttpsChannel(secureEndpoint: true), NodeId.Null)
-                .ConfigureAwait(false);
-            Assert.That(context.UserIdentity, Is.SameAs(handlerIdentity));
         }
 
         [Test]
@@ -413,36 +368,6 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(context.UserIdentity.GrantedRoleIds.Contains(ObjectIds.WellKnownRole_Anonymous), Is.True);
             Assert.That(context.UserIdentity.GrantedRoleIds.Contains(ObjectIds.WellKnownRole_AuthenticatedUser), Is.False);
-        }
-
-        [Test]
-        public async Task TheIdentityOfAValidateSessionLessRequestHandlerReceivesTheMappedRolesAsync()
-        {
-            using RoleManager roleManager = CreateEngineerRoleManager();
-            m_serverMock.Setup(s => s.RoleManager).Returns(roleManager);
-            using var manager = new SessionManager(m_serverMock.Object, m_config);
-            manager.ValidateSessionLessRequest += (_, args) =>
-                args.Identity = new ClaimsTestIdentity(roles: s_engineerRoles);
-
-            OperationContext context = await ValidateAsync(manager, CreateHttpsChannel(), NodeId.Null)
-                .ConfigureAwait(false);
-
-            Assert.That(context.UserIdentity.GrantedRoleIds.Contains(ObjectIds.WellKnownRole_Engineer), Is.True);
-            Assert.That(context.UserIdentity.GrantedRoleIds.Contains(ObjectIds.WellKnownRole_AuthenticatedUser), Is.True);
-        }
-
-        [Test]
-        public async Task AValidateSessionLessRequestHandlerThatSetsNoIdentityKeepsNoIdentityAsync()
-        {
-            using RoleManager roleManager = CreateEngineerRoleManager();
-            m_serverMock.Setup(s => s.RoleManager).Returns(roleManager);
-            using var manager = new SessionManager(m_serverMock.Object, m_config);
-            manager.ValidateSessionLessRequest += (_, _) => { };
-
-            OperationContext context = await ValidateAsync(manager, CreateHttpsChannel(), NodeId.Null)
-                .ConfigureAwait(false);
-
-            Assert.That(context.UserIdentity, Is.Null);
         }
 
         [Test]
@@ -755,11 +680,12 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
-        private sealed class SessionManagerProbeServer : DependencyInjectionStandardServer
+        private sealed class SessionManagerProbeServer : StandardServer
         {
             public SessionManagerProbeServer(IServiceProvider services, ITelemetryContext telemetry)
-                : base(services, telemetry, TimeProvider.System)
+                : base(telemetry, TimeProvider.System)
             {
+                UseServices(services);
             }
 
             public ISessionManager CreateManager(IServerInternal server, ApplicationConfiguration configuration)

@@ -400,7 +400,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 {
                     continue;
                 }
-                (object? handle, IAsyncNodeManager? owner) = await FindCanonicalNodeAsync(nodeId, cancellationToken)
+                (NodeHandle? handle, IAsyncNodeManager? owner) = await FindCanonicalNodeAsync(nodeId, cancellationToken)
                     .ConfigureAwait(false);
                 bool present = handle is not null && owner is not null;
                 if (source.Available != present)
@@ -424,7 +424,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 WotCanonicalViewPublication view = state.Views[i];
                 if (view.Active)
                 {
-                    (object? resource, IAsyncNodeManager? owner) = await FindCanonicalNodeAsync(
+                    (NodeHandle? resource, IAsyncNodeManager? owner) = await FindCanonicalNodeAsync(
                         Local(view.ResourceNodeId), cancellationToken).ConfigureAwait(false);
                     if (resource is null || owner is null)
                     {
@@ -436,7 +436,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             for (int i = 0; i < state.Nodes.Count; i++)
             {
                 WotCanonicalViewNode node = state.Nodes[i];
-                (object? handle, IAsyncNodeManager? owner) = await FindCanonicalNodeAsync(
+                (NodeHandle? handle, IAsyncNodeManager? owner) = await FindCanonicalNodeAsync(
                     Local(node.NodeId), cancellationToken).ConfigureAwait(false);
                 if (handle is not null && !ReferenceEquals(owner, m_previousCanonicalManager))
                 {
@@ -446,7 +446,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
         }
 
-        private ValueTask<(object? Handle, IAsyncNodeManager? Owner)> FindCanonicalNodeAsync(
+        private ValueTask<(NodeHandle? Handle, IAsyncNodeManager? Owner)> FindCanonicalNodeAsync(
             NodeId nodeId, CancellationToken cancellationToken)
         {
             return m_preparedSources is null

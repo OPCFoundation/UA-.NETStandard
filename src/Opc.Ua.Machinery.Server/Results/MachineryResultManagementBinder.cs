@@ -98,8 +98,10 @@ namespace Opc.Ua.Machinery.Server.Results
             // its resource management". It is not a deadline for the call, so
             // the store reads run under the service call's own cancellation.
             State.AddGetLatestResult(m_context);
-            State.GetLatestResult!.OnCallAsync = async (context, _, _, _, ct) =>
+            State.GetLatestResult!.OnCall = async (callContext, _, _, _) =>
             {
+                ISystemContext context = callContext.SystemContext;
+                CancellationToken ct = callContext.CancellationToken;
                 MachineryResult? result = await store
                     .GetLatestResultAsync(ct)
                     .ConfigureAwait(false);
@@ -126,8 +128,10 @@ namespace Opc.Ua.Machinery.Server.Results
             };
 
             State.AddGetResultById(m_context);
-            State.GetResultById!.OnCallAsync = async (context, _, _, resultId, _, ct) =>
+            State.GetResultById!.OnCall = async (callContext, _, _, resultId, _) =>
             {
+                ISystemContext context = callContext.SystemContext;
+                CancellationToken ct = callContext.CancellationToken;
                 MachineryResult? result = await store
                     .GetResultByIdAsync(resultId, ct)
                     .ConfigureAwait(false);
@@ -154,9 +158,11 @@ namespace Opc.Ua.Machinery.Server.Results
             };
 
             State.AddGetResultIdListFiltered(m_context);
-            State.GetResultIdListFiltered!.OnCallAsync = async (
-                context, _, _, filter, orderedBy, maxResults, _, ct) =>
+            State.GetResultIdListFiltered!.OnCall = async (
+                callContext, _, _, filter, orderedBy, maxResults, _) =>
             {
+                ISystemContext context = callContext.SystemContext;
+                CancellationToken ct = callContext.CancellationToken;
                 ArrayOf<string> ids;
                 if (MachineryResultQuery.IsUnrestricted(filter, orderedBy))
                 {
@@ -209,8 +215,9 @@ namespace Opc.Ua.Machinery.Server.Results
             };
 
             State.AddAcknowledgeResults(m_context);
-            State.AcknowledgeResults!.OnCallAsync = async (_, _, _, resultIds, ct) =>
+            State.AcknowledgeResults!.OnCall = async (callContext, _, _, resultIds) =>
             {
+                CancellationToken ct = callContext.CancellationToken;
                 ArrayOf<int> errors = await store
                     .AcknowledgeResultsAsync(resultIds, ct)
                     .ConfigureAwait(false);
@@ -226,15 +233,12 @@ namespace Opc.Ua.Machinery.Server.Results
             // with the results a Get* call pinned. Handles also expire on their
             // own, so an abandoned client cannot pin a result for ever.
             State.AddReleaseResultHandle(m_context);
-            State.ReleaseResultHandle!.OnCallAsync = (context, _, _, resultHandle, ct) =>
-            {
-                _ = ct;
-                return new ValueTask<ReleaseResultHandleMethodStateResult>(
+            State.ReleaseResultHandle!.OnCall = (context, _, _, resultHandle) =>
+                new ValueTask<ReleaseResultHandleMethodStateResult>(
                     new ReleaseResultHandleMethodStateResult
                     {
-                        ServiceResult = Release(context, resultHandle)
+                        ServiceResult = Release(context.SystemContext, resultHandle)
                     });
-            };
         }
 
         /// <summary>

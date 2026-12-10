@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -52,7 +50,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var resource = new Mock<IDisposable>();
             ContinuationPoint point = harness.AddPoint(resource);
             harness.Manager.Setup(value => value.GetNodeMetadataAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<object>(),
+                    It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(),
                     It.IsAny<BrowseResultMask>(), It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new InvalidOperationException("metadata failure"));
 
@@ -96,7 +94,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ContinuationPoint point = harness.AddPoint(originalResource);
             ContinuationPoint replacement = harness.NewPoint(replacementResource);
             harness.Manager.SetupSequence(value => value.GetNodeMetadataAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<object>(),
+                    It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(),
                     It.IsAny<BrowseResultMask>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(harness.Metadata)
                 .ThrowsAsync(new InvalidOperationException("reference metadata failure"));
@@ -290,11 +288,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             harness.Manager.Setup(value => value.GetManagerHandleAsync(
                     It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                 .Returns((NodeId id, CancellationToken _) =>
-                    new ValueTask<object?>(new NodeHandle { NodeId = id }));
+                    new ValueTask<NodeHandle?>(new NodeHandle { NodeId = id }));
             harness.Manager.Setup(value => value.TranslateBrowsePathAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<object>(), It.IsAny<RelativePathElement>(),
+                    It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(), It.IsAny<RelativePathElement>(),
                     It.IsAny<IList<ExpandedNodeId>>(), It.IsAny<IList<NodeId>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, object handle, RelativePathElement element,
+                .Returns((OperationContext _, NodeHandle handle, RelativePathElement element,
                     IList<ExpandedNodeId> targets, IList<NodeId> externalTargets, CancellationToken _) =>
                 {
                     if (element.TargetName.Name == "First")
@@ -497,16 +495,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 Mock<IServerInternal> server = DeterministicServerMock.Create(out m_queues);
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(new Mock<IConfigurationNodeManager>().Object);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(new Mock<ICoreNodeManager>().Object);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(new Mock<IServerNodeManager>().Object);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 var handle = new NodeHandle { NodeId = new NodeId(1, 1) };
                 Metadata = new NodeMetadata(handle, handle.NodeId) { NodeClass = NodeClass.Object };
                 Manager.SetupGet(value => value.NamespaceUris).Returns([DeterministicServerMock.TestNamespaceUri]);
                 Manager.Setup(value => value.GetNodeMetadataAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<object>(),
+                        It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(),
                         It.IsAny<BrowseResultMask>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(Metadata);
                 Manager.Setup(value => value.GetManagerHandleAsync(
@@ -518,7 +514,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     {
                         ServerConfiguration = new ServerConfiguration { MaxBrowseContinuationPoints = maxPerBrowse }
                     },
-                    null,
                     Manager.Object);
                 Points = new SessionContinuationPoints(() => new NodeId(99, 1), 10, 10, null);
                 var session = new Mock<ISession>();
@@ -573,7 +568,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Id = Guid.NewGuid(),
                     // The routed generation, as the dispatcher records it when the point is issued.
                     Generation = Master.Generations.GetOrCreate(Manager.Object).Reference,
-                    NodeToBrowse = Metadata.Handle,
+                    NodeToBrowse = Metadata.Handle!,
                     RequestedNodeId = Metadata.NodeId,
                     MaxResultsToReturn = 1,
                     ResultMask = BrowseResultMask.All,
@@ -793,21 +788,21 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
         }
 
-        private sealed class ExternalBrowseMaster : MasterNodeManager
+        private sealed class ExternalBrowseMaster : MasterNodeManager, INodeManagerHandleLookup
         {
             public ExternalBrowseMaster(IServerInternal server, IAsyncNodeManager proxy, NodeHandle handle)
                 : base(server,
-                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    null, System.Array.Empty<INodeManager>())
+                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() })
             {
                 m_proxy = proxy;
                 m_handle = handle;
+                SetHandleLookup(this);
             }
 
-            public override ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
-                OperationContext? context, NodeId nodeId, CancellationToken cancellationToken = default)
+            ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> INodeManagerHandleLookup.GetManagerHandleAsync(
+                OperationContext? context, NodeId nodeId, CancellationToken cancellationToken)
             {
-                return new ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>((m_handle, m_proxy));
+                return new ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>((m_handle, m_proxy));
             }
 
             private readonly IAsyncNodeManager m_proxy;

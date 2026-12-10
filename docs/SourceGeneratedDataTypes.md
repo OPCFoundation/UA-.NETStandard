@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Source-Generated Data Types
 
 The OPC UA .NET Standard stack includes a C# source generator that automatically

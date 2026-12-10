@@ -65,7 +65,7 @@ namespace Opc.Ua.Sessions.Tests
             m_endpointUrl = new Uri(
                 Utils.ReplaceLocalhost(
                     "opc.tcp://localhost:" + ServerFixture.Port.ToString(CultureInfo.InvariantCulture)));
-            ReferenceServer.AddReverseConnection(new Uri(ClientFixture.ReverseConnectUri), MaxTimeout);
+            ReferenceServer.ReverseConnect.AddReverseConnection(new Uri(ClientFixture.ReverseConnectUri), MaxTimeout);
 
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             ITransportWaitingConnection connection = await ClientFixture.ReverseConnectManager

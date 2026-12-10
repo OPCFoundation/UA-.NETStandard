@@ -292,8 +292,11 @@ namespace Opc.Ua.Di.Tests
             });
             var outputs = new List<Variant>();
 
-            ServiceResult result = await method.OnCallMethod2Async!(
-                manager.SystemContext, method, installation.NodeId, inputs, outputs, CancellationToken.None)
+            ServiceResult result = await method.InvokeOnCallAsync(
+                manager.SystemContext,
+                installation.NodeId,
+                inputs,
+                outputs)
                 .ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result), Is.EqualTo(accepted));
@@ -331,7 +334,6 @@ namespace Opc.Ua.Di.Tests
             server.SetupGet(value => value.Factory).Returns(EncodeableFactory.Create());
             server.SetupGet(value => value.Telemetry).Returns(NUnitTelemetryContext.Create());
             server.SetupGet(value => value.NodeManager).Returns(Mock.Of<IMasterNodeManager>());
-            server.SetupGet(value => value.CoreNodeManager).Returns(Mock.Of<ICoreNodeManager>());
             server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
             return new DiNodeManager(server.Object, new ApplicationConfiguration
             {

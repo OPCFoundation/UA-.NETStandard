@@ -173,8 +173,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                     historian.Object),
                 Is.True);
             Assert.That(
-                RegistryCaptureServer.StartedInstance?
-                    .HistoryContinuationPointStore,
+                ((IHistoryContinuationPointStoreProvider)server).HistoryContinuationPointStore,
                 Is.SameAs(continuationStore));
 
             Assert.That(
@@ -309,8 +308,9 @@ namespace Opc.Ua.Server.Tests.Hosting
                     services.AddLogging(builder => builder.AddProvider(loggerProvider));
                     services.AddSingleton<ITransportBindingRegistry>(TestTransportBindings.WithAllSchemes());
                     services.AddSingleton(new ServerComplexTypeOptions { Enabled = false });
-                    services.AddSingleton(Mock.Of<IUserDatabase>());
-                    services.AddSingleton(Mock.Of<IUserManagement>());
+                    services.AddSingleton<IUserDatabase>(new LinqUserDatabase());
+                    // the server binds the registered user management into its address space, so it must be a working one.
+                    services.AddSingleton<IUserManagement>(sp => new Opc.Ua.Server.UserManagement.UserManagement(sp.GetRequiredService<IUserDatabase>()));
                     services.AddOpcUa()
                         .AddServer<RegistryCaptureServer>(o =>
                         {
@@ -428,8 +428,9 @@ namespace Opc.Ua.Server.Tests.Hosting
                     services.AddLogging();
                     services.AddSingleton<ITransportBindingRegistry>(TestTransportBindings.WithAllSchemes());
                     services.AddSingleton(new ServerComplexTypeOptions { Enabled = false });
-                    services.AddSingleton(Mock.Of<IUserDatabase>());
-                    services.AddSingleton(Mock.Of<IUserManagement>());
+                    services.AddSingleton<IUserDatabase>(new LinqUserDatabase());
+                    // the server binds the registered user management into its address space, so it must be a working one.
+                    services.AddSingleton<IUserManagement>(sp => new Opc.Ua.Server.UserManagement.UserManagement(sp.GetRequiredService<IUserDatabase>()));
                     services.AddOpcUa()
                         .AddServer<RegistryCaptureServer>(o =>
                         {
@@ -497,6 +498,39 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(budget, Is.Not.Null);
             Assert.That(budget!.MaxBytes, Is.EqualTo(maxBytes));
             Assert.That(budget.MaxBytesWithoutSession, Is.EqualTo(maxBytes / (explicitShare ? 4 : 2)));
+        }
+
+        /// <summary>
+        /// The host's rate-limit callback is not run when a rate limiter provider is
+        /// registered: the registered provider is the one the server uses.
+        /// </summary>
+        [Test]
+        public async Task ConfigureRateLimitsIsSkippedWhenAProviderIsRegisteredAsync()
+        {
+            RegistryCaptureServer.Reset();
+            using var configured = new DefaultServerRateLimiterProvider(new ServerRateLimitOptions());
+            bool rateLimitsConfigured = false;
+            await using HostedServerFixture fixture = await HostedServerFixture.StartAsync(
+                services =>
+                {
+                    services.AddLogging();
+                    services.AddSingleton<IServerRateLimiterProvider>(configured);
+                    services.AddSingleton<ITransportBindingRegistry>(TestTransportBindings.WithAllSchemes());
+                    services.AddSingleton(new ServerComplexTypeOptions { Enabled = false });
+                    services.AddOpcUa().AddServer<RegistryCaptureServer>(options =>
+                    {
+                        ConfigureHostedOptions(options, "RegisteredRateLimiter");
+                        options.ConfigureRateLimits = _ => rateLimitsConfigured = true;
+                    });
+                }).ConfigureAwait(false);
+
+            Assert.That(
+                await WaitForAsync(
+                    () => RegistryCaptureServer.StartedServer != null,
+                    TimeSpan.FromSeconds(60)).ConfigureAwait(false),
+                Is.True);
+            Assert.That(rateLimitsConfigured, Is.False);
+            Assert.That(RegistryCaptureServer.StartedInstance!.RateLimiterProvider, Is.SameAs(configured));
         }
 
         [Test]
@@ -591,6 +625,46 @@ namespace Opc.Ua.Server.Tests.Hosting
                 Throws.TypeOf<ArgumentOutOfRangeException>());
         }
 
+        /// <summary>
+        /// A server that hosts no push configuration starts when no KeyCredential push subject
+        /// is registered.
+        /// </summary>
+        [Test]
+        public async Task KeyCredentialPushBindingWithoutSubjectsNeedsNoPushConfigurationAsync()
+        {
+            var server = new Mock<IServerInternal>(MockBehavior.Strict);
+
+            await Assert.ThatAsync(
+                () => OpcUaServerHostedService.BindKeyCredentialPushAsync(server.Object, [], CancellationToken.None),
+                Throws.Nothing).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A registered subject binds to the push configuration, and fails clearly when the
+        /// server hosts none.
+        /// </summary>
+        [Test]
+        public async Task KeyCredentialPushBindingUsesPushConfigurationForRegisteredSubjectAsync()
+        {
+            var subject = new KeyCredentialPushSubject(Mock.Of<IKeyCredentialStore>());
+
+            var withoutPush = new Mock<IServerInternal>();
+            withoutPush.SetupGet(value => value.ServerConfiguration).Returns((IServerConfigurationService?)null);
+            await Assert.ThatAsync(
+                () => OpcUaServerHostedService.BindKeyCredentialPushAsync(
+                    withoutPush.Object, [subject], CancellationToken.None),
+                Throws.InvalidOperationException).ConfigureAwait(false);
+
+            var push = new Mock<IServerConfigurationService>();
+            push.Setup(value => value.BindKeyCredentialPushAsync(subject, It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask());
+            var withPush = new Mock<IServerInternal>();
+            withPush.SetupGet(value => value.ServerConfiguration).Returns(push.Object);
+            await OpcUaServerHostedService.BindKeyCredentialPushAsync(
+                withPush.Object, [subject], CancellationToken.None).ConfigureAwait(false);
+            push.Verify(value => value.BindKeyCredentialPushAsync(subject, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
         private static void ConfigureHostedOptions(OpcUaServerOptions options, string applicationName)
         {
             string testRoot = System.IO.Path.Combine(
@@ -650,7 +724,7 @@ namespace Opc.Ua.Server.Tests.Hosting
 
         /// <summary>
         /// A plain <see cref="StandardServer"/> (i.e. not a
-        /// <see cref="DependencyInjectionStandardServer"/>) whose
+        /// <see cref="StandardServer"/>) whose
         /// <c>CurrentInstance</c> is the stock <c>ServerInternalData</c>,
         /// which implements <see cref="IHistorianRegistryProvider"/> and
         /// <see cref="IAliasNameStoreRegistryProvider"/>. The hosted service

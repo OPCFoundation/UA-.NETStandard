@@ -149,9 +149,13 @@ namespace Opc.Ua.WotCon.Samples.Tests
             Assert.That(first.HasFailures, Is.False, Describe(first));
             await connection.Session.FetchNamespaceTablesAsync(ct).ConfigureAwait(false);
             Assert.That(connection.Session.NamespaceUris.GetIndex("urn:test:small-generation"), Is.GreaterThan(0));
-            using var subscription = new Subscription(connection.Session.DefaultSubscription)
+            using var subscription = new Subscription(connection.Session.MessageContext.Telemetry)
             {
-                PublishingInterval = 50
+                PublishingInterval = 50,
+                KeepAliveCount = 10,
+                LifetimeCount = 1000,
+                Priority = 255,
+                PublishingEnabled = true
             };
             connection.Session.AddSubscription(subscription);
             await subscription.CreateAsync(ct).ConfigureAwait(false);

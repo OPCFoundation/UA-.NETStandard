@@ -574,33 +574,33 @@ namespace Opc.Ua.Robotics.Server.Builders
 
         private void WireNotStartedMethodGuards()
         {
-            State.RequestControl!.OnCallAsync = (ctx, method, objectId, ct) =>
+            State.RequestControl!.OnCall = (ctx, method, objectId) =>
                 new ValueTask<RequestControlMethodStateResult>(new RequestControlMethodStateResult
                 {
                     ServiceResult = HostNotStartedResult("RequestControl"),
                     Granted = false,
                     CurrentOwner = NodeId.Null
                 });
-            State.ReleaseControl!.OnCallMethod2Async = (ctx, method, objectId, inputArguments, outputArguments, ct) =>
+            State.ReleaseControl!.OnCall = (ctx, call) =>
                 new ValueTask<ServiceResult>(HostNotStartedResult("ReleaseControl"));
-            State.SubmitIntent!.OnCallAsync = (ctx, method, objectId, intent, ct) =>
+            State.SubmitIntent!.OnCall = (ctx, method, objectId, intent) =>
                 new ValueTask<SubmitIntentMethodStateResult>(new SubmitIntentMethodStateResult
                 {
                     ServiceResult = HostNotStartedResult("SubmitIntent")
                 });
-            State.CancelIntent!.OnCallAsync = (ctx, method, objectId, intentId, stopMode, ct) =>
+            State.CancelIntent!.OnCall = (ctx, method, objectId, intentId, stopMode) =>
                 new ValueTask<CancelIntentMethodStateResult>(new CancelIntentMethodStateResult
                 {
                     ServiceResult = HostNotStartedResult("CancelIntent")
                 });
-            State.CancelAll!.OnCallAsync = (ctx, method, objectId, stopMode, ct) =>
+            State.CancelAll!.OnCall = (ctx, method, objectId, stopMode) =>
                 new ValueTask<CancelAllMethodStateResult>(new CancelAllMethodStateResult
                 {
                     ServiceResult = HostNotStartedResult("CancelAll")
                 });
             if (State.Pause != null)
             {
-                State.Pause.OnCallAsync = (ctx, method, objectId, ct) =>
+                State.Pause.OnCall = (ctx, method, objectId) =>
                     new ValueTask<PauseMethodStateResult>(new PauseMethodStateResult
                     {
                         ServiceResult = HostNotStartedResult("Pause")
@@ -608,7 +608,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             }
             if (State.Resume != null)
             {
-                State.Resume.OnCallAsync = (ctx, method, objectId, ct) =>
+                State.Resume.OnCall = (ctx, method, objectId) =>
                     new ValueTask<ResumeMethodStateResult>(new ResumeMethodStateResult
                     {
                         ServiceResult = HostNotStartedResult("Resume")
@@ -616,7 +616,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             }
             if (State.Retry != null)
             {
-                State.Retry.OnCallAsync = (ctx, method, objectId, intentId, ct) =>
+                State.Retry.OnCall = (ctx, method, objectId, intentId) =>
                     new ValueTask<RetryMethodStateResult>(new RetryMethodStateResult
                     {
                         ServiceResult = HostNotStartedResult("Retry")
@@ -624,7 +624,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             }
             if (State.SubmitMission != null)
             {
-                State.SubmitMission.OnCallAsync = (ctx, method, objectId, mission, ct) =>
+                State.SubmitMission.OnCall = (ctx, method, objectId, mission) =>
                     new ValueTask<SubmitMissionMethodStateResult>(new SubmitMissionMethodStateResult
                     {
                         ServiceResult = HostNotStartedResult("SubmitMission")
@@ -632,7 +632,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             }
             if (State.UpdateMission != null)
             {
-                State.UpdateMission.OnCallAsync = (ctx, method, objectId, missionId, updateId, steps, ct) =>
+                State.UpdateMission.OnCall = (ctx, method, objectId, missionId, updateId, steps) =>
                     new ValueTask<UpdateMissionMethodStateResult>(new UpdateMissionMethodStateResult
                     {
                         ServiceResult = HostNotStartedResult("UpdateMission")
@@ -640,7 +640,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             }
             if (State.CancelMission != null)
             {
-                State.CancelMission.OnCallAsync = (ctx, method, objectId, missionId, stopMode, ct) =>
+                State.CancelMission.OnCall = (ctx, method, objectId, missionId, stopMode) =>
                     new ValueTask<CancelMissionMethodStateResult>(new CancelMissionMethodStateResult
                     {
                         ServiceResult = HostNotStartedResult("CancelMission")
@@ -648,7 +648,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             }
             if (State.OpenRealTimeChannel != null)
             {
-                State.OpenRealTimeChannel.OnCallAsync = (ctx, method, objectId, channelId, requestedLease, ct) =>
+                State.OpenRealTimeChannel.OnCall = (ctx, method, objectId, channelId, requestedLease) =>
                     new ValueTask<OpenRealTimeChannelMethodStateResult>(new OpenRealTimeChannelMethodStateResult
                     {
                         ServiceResult = HostNotStartedResult("OpenRealTimeChannel")
@@ -656,7 +656,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             }
             if (State.CloseRealTimeChannel != null)
             {
-                State.CloseRealTimeChannel.OnCallAsync = (ctx, method, objectId, channelId, ct) =>
+                State.CloseRealTimeChannel.OnCall = (ctx, method, objectId, channelId) =>
                     new ValueTask<CloseRealTimeChannelMethodStateResult>(new CloseRealTimeChannelMethodStateResult
                     {
                         ServiceResult = HostNotStartedResult("CloseRealTimeChannel")

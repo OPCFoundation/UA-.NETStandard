@@ -414,14 +414,15 @@ namespace Opc.Ua.Stress.Tests.Channels.Soak
             CancellationToken ct)
         {
             var counter = new NotificationCounter();
-            var subscription = new ClassicSubscription(session.DefaultSubscription)
+            var subscription = new ClassicSubscription(session.MessageContext.Telemetry)
             {
                 DisplayName = FormattableString.Invariant($"L4-SOAK2-classic-{sessionIndex}"),
                 PublishingEnabled = true,
                 PublishingInterval = (int)SamplingInterval.TotalMilliseconds,
                 LifetimeCount = 60,
                 MinLifetimeInterval = 3,
-                KeepAliveCount = 4
+                KeepAliveCount = 4,
+                Priority = 255
             };
 
             bool added = session.AddSubscription(subscription);

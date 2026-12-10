@@ -236,9 +236,9 @@ namespace Opc.Ua.Server
         /// <see cref="MonitoredItemCreateDecision.Use"/> and
         /// <c>queueInitialValue: false</c>.
         /// </remarks>
-        public MonitoredItem CreatePushMonitoredItem()
+        public DataChangeMonitoredItem CreatePushMonitoredItem()
         {
-            return new MonitoredItem(
+            return new DataChangeMonitoredItem(
                 Server,
                 NodeManager,
                 Handle,

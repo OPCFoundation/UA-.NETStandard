@@ -81,7 +81,7 @@ namespace Opc.Ua.Server.Tests
         {
             Mock<IMonitoredItem> monitoredItem = CreateMonitoredItem(out _);
 
-            var metadata = new NodeMetadata(new object(), ObjectIds.WellKnownRole_Operator)
+            var metadata = new NodeMetadata(new NodeHandle(), ObjectIds.WellKnownRole_Operator)
             {
                 RolePermissions = ArrayOf.Wrapped(new[]
                 {
@@ -100,7 +100,7 @@ namespace Opc.Ua.Server.Tests
 
             using var context = new OperationContext(monitoredItem.Object);
 
-            ServiceResult result = MasterNodeManager.ValidateRolePermissions(
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(
                 context,
                 metadata,
                 PermissionType.ReceiveEvents);

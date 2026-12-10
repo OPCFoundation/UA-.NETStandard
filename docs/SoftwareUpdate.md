@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Device Integration (DI) — Software Update Facet
 
 > **Glossary:** "DI" throughout this document means OPC UA

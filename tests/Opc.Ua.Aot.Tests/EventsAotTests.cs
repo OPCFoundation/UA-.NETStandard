@@ -24,12 +24,14 @@ namespace Opc.Ua.Aot.Tests
             eventFilter.AddSelectClause(
                 ObjectTypeIds.BaseEventType, QualifiedName.From("Message"));
 
-            using var subscription = new Subscription(fixture.Session.DefaultSubscription)
+            using var subscription = new Subscription(fixture.Session.MessageContext.Telemetry)
             {
                 DisplayName = "AotServerEvents",
                 PublishingEnabled = true,
                 PublishingInterval = 1000,
-                KeepAliveCount = 5
+                KeepAliveCount = 5,
+                LifetimeCount = 1000,
+                Priority = 255
             };
 
             fixture.Session.AddSubscription(subscription);
@@ -73,11 +75,14 @@ namespace Opc.Ua.Aot.Tests
 
             await Assert.That(eventFilter.SelectClauses.Count).IsEqualTo(5);
 
-            using var subscription = new Subscription(fixture.Session.DefaultSubscription)
+            using var subscription = new Subscription(fixture.Session.MessageContext.Telemetry)
             {
                 DisplayName = "AotEventFilter",
                 PublishingEnabled = true,
-                PublishingInterval = 1000
+                PublishingInterval = 1000,
+                KeepAliveCount = 10,
+                LifetimeCount = 1000,
+                Priority = 255
             };
 
             fixture.Session.AddSubscription(subscription);

@@ -65,12 +65,13 @@ Everything below explains how these pieces fit together.
   - [Shared retry budget with `ManagedSession`](#shared-retry-budget-with-managedsession)
   - [Diagnostics surface contract — what tags and structured log fields carry](#diagnostics-surface-contract--what-tags-and-structured-log-fields-carry)
   - [DI registration](#di-registration)
-  - [Migrating from `AttachChannel` / `DetachChannel`](#migrating-from-attachchannel--detachchannel)
+  - [Channel ownership](#channel-ownership)
   - [Testing the channel manager](#testing-the-channel-manager)
 - [5. Subscription engines](#5-subscription-engines)
   - [`ClassicSubscriptionEngine`](#classicsubscriptionengine)
   - [`DefaultSubscriptionEngine` (V2)](#defaultsubscriptionengine-v2)
   - [Unbounded monitored items (default)](#unbounded-monitored-items-default)
+  - [Deferred notification decoding](#deferred-notification-decoding)
   - [V2 notification pooling (opt-in)](#v2-notification-pooling-opt-in)
   - [Server-side request/response pooling](#server-side-requestresponse-pooling)
   - [Choosing an engine](#choosing-an-engine)
@@ -166,13 +167,15 @@ the box:
   expose the `ISubscriptionManager` API.
 
 The engine is selected once, at construction. It is then reused across
-reconnect / recreate cycles. See section 4 for the engine architecture.
+reconnect / recreate cycles. See [Subscription engines](#5-subscription-engines)
+for the engine architecture.
 
 ### `DefaultSessionFactory`
 
 `DefaultSessionFactory` (`src/Opc.Ua.Client/Session/DefaultSessionFactory.cs`)
-is the drop-in `ISessionFactory` that builds raw `Session` instances. It
-exposes a single tunable knob beyond `ITelemetryContext`:
+is the drop-in `ISessionFactory` that builds raw `Session` instances. Besides
+`ITelemetryContext`, it exposes the subscription engine factory and the
+returned diagnostics:
 
 ```csharp
 var factory = new DefaultSessionFactory(telemetry)
@@ -188,7 +191,7 @@ When `SubscriptionEngineFactory` is `null`, `Session` falls back to
 
 ## 2. `SessionReconnectHandler` — legacy reconnect driver
 
-`SessionReconnectHandler` (`src/Opc.Ua.Client/Session/SessionReconnectHandler.cs`)
+`SessionReconnectHandler` (`src/Opc.Ua.Client/Session/Reconnect/SessionReconnectHandler.cs`)
 is the original reconnect helper that ships with `Session`. It implements
 the timer-driven retry loop, picks between
 `Session.ReconnectAsync` and `ISessionFactory.RecreateAsync`, handles
@@ -374,7 +377,7 @@ ISession session = await factory.CreateAsync(...); // actually a ManagedSession
 
 ### `ManagedSessionBuilder`
 
-`ManagedSessionBuilder` (`src/Opc.Ua.Client/ClientBuilder/ManagedSessionBuilder.cs`)
+`ManagedSessionBuilder` (`src/Opc.Ua.Client/Fluent/ManagedSessionBuilder.cs`)
 is the fluent / DI-friendly entry point. `Build()` returns an immutable
 `ManagedSessionOptions` snapshot; `ConnectAsync()` wraps `Build()` plus
 `ManagedSession.CreateAsync(...)`:
@@ -815,7 +818,7 @@ signals.
 ## 4. `IClientChannelManager` — centralised channel sharing and reconnect
 
 `IClientChannelManager`
-(`src/Opc.Ua.Core/Stack/Client/IClientChannelManager.cs`) is the new
+(`src/Opc.Ua.Core/Stack/Client/Channels/IClientChannelManager.cs`) is the
 central registry of client-side transport channels introduced by issue
 [#3288](https://github.com/OPCFoundation/UA-.NETStandard/issues/3288). It
 sits *below* `Session` / `ManagedSession` and is concerned with the
@@ -1349,18 +1352,12 @@ The `Func<CancellationToken, Task<ManagedSession>>` registration is different: i
 caches one connected session. Repeated awaits return that same instance; use it
 for a single fixed endpoint, not to create independently owned sessions.
 
-### Migrating from `AttachChannel` / `DetachChannel`
+### Channel ownership
 
-`IClientBase.AttachChannel(ITransportChannel)` and `DetachChannel()`
-are marked `[Obsolete]` but remain functional. Migration path:
+The channel manager owns the channel:
 
 ```csharp
-// Old: manually managed channel
-ITransportChannel ch = await UaChannelBase.CreateUaBinaryChannelAsync(...);
-var session = new Session(ch, config, endpoint);
-await session.OpenAsync(...);
-
-// New: channel manager owns the channel; sessions share it
+// The channel manager owns the channel; sessions share it
 var manager = new ClientChannelManager(config, telemetry);
 Session session = await Session.CreateAsync(manager, config, endpoint, ...);
 ```
@@ -1405,7 +1402,7 @@ seed back to the test host with `--TestRunParameters.Parameter(Seed=<n>)`.
 ## 5. Subscription engines
 
 The `ISubscriptionEngine` abstraction
-(`src/Opc.Ua.Client/Session/ISubscriptionEngine.cs`) decouples the
+(`src/Opc.Ua.Client/Session/Subscription/ISubscriptionEngine.cs`) decouples the
 publish pipeline from `Session`. Each `Session` owns exactly one engine
 chosen at construction; the engine manages the publish workers, ack
 queues, keep-alive timers, and dispatch to subscriptions.
@@ -1673,9 +1670,8 @@ publish pipeline.
 ## 6. The `INodeCache` surface
 
 `Session.NodeCache` (and `ManagedSession.NodeCache`) returns
-`INodeCache`, the unified client-side cache contract. As of 2.0 it is
-the single contract — the previous `ILruNodeCache` parallel interface
-has been merged into it and removed.
+`INodeCache`, the unified client-side cache contract. It is the single
+contract; the `ILruNodeCache` interface of 1.5 was merged into it.
 
 The interface deliberately exposes two complementary lookup families:
 
@@ -1705,8 +1701,8 @@ For migration details see
 Pick the entry point that best matches your call site:
 
 - **Already have a `Session` and an existing reconnect helper.** Keep
-  `Session` + `SessionReconnectHandler`. They are first-class APIs in
-  2.0 and not deprecated. You may opt into the V2 subscription engine
+  `Session` + `SessionReconnectHandler`. They are supported APIs and
+  not deprecated. You may opt into the V2 subscription engine
   by passing
   `SubscriptionEngineFactory = DefaultSubscriptionEngineFactory.Instance`
   to `DefaultSessionFactory`.
@@ -1726,9 +1722,13 @@ Pick the entry point that best matches your call site:
 
 Channel and security-policy association failures are rejected before
 authentication-failure accounting. A request from a different channel cannot
-lock out the application that owns an unactivated session; genuine invalid
-signatures and identity credentials still count toward that application's
-lockout threshold.
+lock out the application that owns an unactivated session. Rejected usernames
+and user certificates with proof of possession count per account and client
+origin: the client application certificate, the observed peer IP if no
+certificate is used, or the session if neither is available. Issued tokens and
+user certificates without proof of possession count per token type and origin,
+without using the claimed identity as a key. Application-signature and
+user-token validation failures have separate origin-level counters.
 
 Certificate user tokens require proof of possession when their token policy
 requires signing, even on a `None` SecureChannel. A missing, empty or incorrect
@@ -1768,6 +1768,7 @@ configured success interval and bounded failure backoff.
 
 ## See also
 
+- [Migrating from 2.0 to 2.1](MigrationGuide.md#migrating-from-20-to-21) — removal of the synchronous client calls, `Session(ISessionChannel, …)`, the parameterless `DefaultSessionFactory`, `DefaultSubscription` and the fast callbacks.
 - [2.0 migration guide — ManagedSession and Automatic Reconnection](migrate/2.0.x/sessions-subscriptions.md#managedsession-and-automatic-reconnection)
 - [2.0 migration guide — Sessions, GDS Client, and Subscriptions](migrate/2.0.x/sessions-subscriptions.md) — V2 subscription engine, fluent builder, and DI integration are covered alongside ManagedSession.
 - [TransferSubscription](TransferSubscription.md) — server-driven session-handoff support.

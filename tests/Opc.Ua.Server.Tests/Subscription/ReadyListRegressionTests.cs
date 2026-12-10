@@ -247,7 +247,7 @@ namespace Opc.Ua.Server.Tests
 
             // a failed transfer sets up the resend and then rolls it back.
             scenario.Item(2).SetupResendDataTrigger();
-            ((IMonitoredItemTransferState)scenario.Item(2)).RestoreResendDataTrigger(false);
+            MonitoredItemBinding.Get(scenario.Item(2)).RestoreResendDataTrigger(false);
             scenario.Tick("rolled back");
             Assert.That(scenario.Trace[scenario.Trace.Count - 1], Does.Not.Contain("[none]"),
                 "a rolled-back resend must not be promoted");
@@ -302,10 +302,10 @@ namespace Opc.Ua.Server.Tests
 
                 m_server = new Mock<IServerInternal>();
                 m_session = new Mock<ISession>();
-                var diagnostics = new Mock<IDiagnosticsNodeManager>();
+                var diagnostics = new Mock<IServerDiagnostics>();
                 m_nodeManager = new Mock<IMasterNodeManager>();
                 m_server.Setup(s => s.Telemetry).Returns(m_telemetry);
-                m_server.Setup(s => s.DiagnosticsNodeManager).Returns(diagnostics.Object);
+                m_server.Setup(s => s.Diagnostics).Returns(diagnostics.Object);
                 m_server.Setup(s => s.NodeManager).Returns(m_nodeManager.Object);
                 m_server.Setup(s => s.MonitoredItemQueueFactory).Returns(m_queueFactory);
                 var namespaceUris = new NamespaceTable();
@@ -322,7 +322,7 @@ namespace Opc.Ua.Server.Tests
                     .Setup(d => d.CreateSubscriptionDiagnosticsAsync(
                         It.IsAny<ServerSystemContext>(),
                         It.IsAny<SubscriptionDiagnosticsDataType>(),
-                        It.IsAny<NodeValueSimpleEventHandler>()))
+                        It.IsAny<DiagnosticsUpdateHandler>()))
                     .ReturnsAsync(new NodeId(1));
                 m_nodeManager
                     .Setup(n => n.SetMonitoringModeAsync(
@@ -370,10 +370,10 @@ namespace Opc.Ua.Server.Tests
                 var items = new List<IMonitoredItem>();
                 for (uint id = 1; id <= itemCount; id++)
                 {
-                    var item = new MonitoredItem(
+                    var item = new DataChangeMonitoredItem(
                         m_server.Object,
                         owner.Object,
-                        new object(),
+                        new NodeHandle(),
                         Subscription.Id,
                         id,
                         new ReadValueId { NodeId = new NodeId(id, 2), AttributeId = Attributes.Value },
@@ -488,7 +488,7 @@ namespace Opc.Ua.Server.Tests
 
             public void Queue(uint id, int value)
             {
-                m_items[id].QueueValue(new DataValue(new Variant(value)), null);
+                m_items[id].AsData().QueueValue(new DataValue(new Variant(value)), null);
             }
 
             public async Task SetMonitoringModeAsync(MonitoringMode mode, uint id)

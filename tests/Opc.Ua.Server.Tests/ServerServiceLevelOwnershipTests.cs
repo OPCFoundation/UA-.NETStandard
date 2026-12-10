@@ -84,21 +84,19 @@ namespace Opc.Ua.Server.Tests
         /// Convert.ToBoolean(object), which throws for a Variant.
         /// </summary>
         [Test]
-        public void AuditingWriteHandlerTakesTheBooleanValue()
+        public async Task AuditingWriteHandlerTakesTheBooleanValueAsync()
         {
             IServerInternal server = m_server.CurrentInstance;
             PropertyState<bool> auditing = server.ServerObject.Auditing!;
             bool initial = server.Auditing;
 
-            Variant value = !initial;
-            ServiceResult result = auditing.OnSimpleWriteValue!(
-                server.DefaultSystemContext, auditing, ref value);
+            ServiceResult result = await auditing.InvokeValueWriteAsync(
+                server.DefaultSystemContext, !initial).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(server.Auditing, Is.EqualTo(!initial));
 
-            Variant mismatch = "true";
-            result = auditing.OnSimpleWriteValue!(
-                server.DefaultSystemContext, auditing, ref mismatch);
+            result = await auditing.InvokeValueWriteAsync(
+                server.DefaultSystemContext, "true").ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadTypeMismatch));
             Assert.That(server.Auditing, Is.EqualTo(!initial));
         }

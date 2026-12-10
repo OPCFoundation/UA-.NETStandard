@@ -254,15 +254,7 @@ namespace Opc.Ua.Server
                     writeValue.IndexRange!,
                     false);
 
-                Variant newValue;
-                if (!writeValue.ParsedIndexRange.IsNull)
-                {
-                    newValue = writeValue.Value.WrappedValue;
-                }
-                else
-                {
-                    newValue = writeValue.Value.WrappedValue;
-                }
+                Variant newValue = writeValue.Value.WrappedValue;
 
                 e.SetChildValue(systemContext, BrowseNames.NewValue, newValue, false);
                 e.SetChildValue(systemContext, BrowseNames.OldValue, oldValue, false);
@@ -395,48 +387,6 @@ namespace Opc.Ua.Server
             {
                 logger.ErrorWhileReportingAuditHistoryValueUpdateEvent(ex);
             }
-        }
-
-        /// <summary>
-        /// Reports an AuditHistoryValueUpdate event.
-        /// </summary>
-        /// <param name="server">The server which reports audit events.</param>
-        /// <param name="systemContext">The current system context.</param>
-        /// <param name="updateStructureDataDetails">Update structure data details</param>
-        /// <param name="oldValues">The old values</param>
-        /// <param name="statusCode">The resulting status code</param>
-        /// <param name="logger">A contextual logger to log to</param>
-        [Obsolete(
-            "Use the overload accepting ArrayOf<Annotation>. " +
-            "This compatibility overload will be removed in a future release.")]
-        public static void ReportAuditHistoryAnnotationUpdateEvent(
-            this IAuditEventServer? server,
-            ISystemContext systemContext,
-            UpdateStructureDataDetails updateStructureDataDetails,
-            ArrayOf<DataValue> oldValues,
-            StatusCode statusCode,
-            ILogger logger)
-        {
-            var annotations = new Annotation[oldValues.Count];
-            for (int i = 0; i < oldValues.Count; i++)
-            {
-                if (oldValues[i].WrappedValue.TryGetValue(
-                        out ExtensionObject extension) &&
-                    extension.TryGetValue(out Annotation? annotation))
-                {
-                    annotations[i] = annotation;
-                }
-                else
-                {
-                    annotations[i] = null!;
-                }
-            }
-            server.ReportAuditHistoryAnnotationUpdateEvent(
-                systemContext,
-                updateStructureDataDetails,
-                annotations.ToArrayOf(),
-                statusCode,
-                logger);
         }
 
         /// <summary>
@@ -692,42 +642,6 @@ namespace Opc.Ua.Server
             {
                 logger.ErrorWhileReportingAuditHistoryAtTimeDeleteEvent(ex);
             }
-        }
-
-        /// <summary>
-        /// Reports an AuditHistoryEventDelete event.
-        /// </summary>
-        /// <param name="server">The server which reports audit events.</param>
-        /// <param name="systemContext">The current system context.</param>
-        /// <param name="deleteEventDetails">History delete event details</param>
-        /// <param name="oldValues">The old values</param>
-        /// <param name="statusCode">The resulting status code</param>
-        /// <param name="logger">A contextual logger to log to</param>
-        [Obsolete(
-            "Use the overload accepting HistoryEventFieldList. " +
-            "This compatibility overload will be removed in a future release.")]
-        public static void ReportAuditHistoryEventDeleteEvent(
-            this IAuditEventServer? server,
-            ISystemContext systemContext,
-            DeleteEventDetails deleteEventDetails,
-            DataValue[] oldValues,
-            StatusCode statusCode,
-            ILogger logger)
-        {
-            var eventFields = new Variant[oldValues.Length];
-            for (int i = 0; i < oldValues.Length; i++)
-            {
-                eventFields[i] = oldValues[i].WrappedValue;
-            }
-            server.ReportAuditHistoryEventDeleteEvent(
-                systemContext,
-                deleteEventDetails,
-                new HistoryEventFieldList
-                {
-                    EventFields = eventFields
-                },
-                statusCode,
-                logger);
         }
 
         /// <summary>

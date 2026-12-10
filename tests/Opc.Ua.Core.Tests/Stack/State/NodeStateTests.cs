@@ -768,23 +768,13 @@ namespace Opc.Ua.Core.Tests.Stack.State
         }
 
         [Test]
-        public void MethodStateOnCallMethodHandlerCanBeAssigned()
+        public void MethodStateOnCallHandlerCanBeAssigned()
         {
             var method = new MethodState(null)
             {
-                OnCallMethod = (context, methodState, inputArgs, outputArgs) => ServiceResult.Good
+                OnCall = MethodCall.FromSync((context, call) => ServiceResult.Good)
             };
-            Assert.That(method.OnCallMethod, Is.Not.Null);
-        }
-
-        [Test]
-        public void MethodStateOnCallMethod2HandlerCanBeAssigned()
-        {
-            var method = new MethodState(null)
-            {
-                OnCallMethod2 = (context, methodToCall, objectId, inputArgs, outputArgs) => ServiceResult.Good
-            };
-            Assert.That(method.OnCallMethod2, Is.Not.Null);
+            Assert.That(method.OnCall, Is.Not.Null);
         }
 
         [Test]

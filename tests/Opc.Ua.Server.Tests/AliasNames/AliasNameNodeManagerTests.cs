@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -49,7 +47,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
             m_mockServer.Setup(s => s.TypeTree).Returns(typeTable);
             m_mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             m_mockServer.Setup(s => s.Telemetry).Returns(telemetry);
-            m_mockServer.Setup(s => s.MessageContext).Returns(new ServiceMessageContext(telemetry));
+            m_mockServer.Setup(s => s.MessageContext).Returns(ServiceMessageContext.Create(telemetry));
             m_mockServer.Setup(s => s.DefaultSystemContext)
                 .Returns(new ServerSystemContext(m_mockServer.Object));
 
@@ -174,13 +172,9 @@ namespace Opc.Ua.Server.Tests.AliasNames
         /// Private preparation rejects replacing a legacy claim but allows a first alias manager in an older slot.
         /// </summary>
         /// <param name="replacesAlias">Whether the previous generation owns a registered alias store.</param>
-        /// <param name="adapted">Whether the managers are hosted through an asynchronous/synchronous round trip.</param>
-        [TestCase(false, false)]
-        [TestCase(true, false)]
-        [TestCase(false, true)]
-        [TestCase(true, true)]
-        public async Task LegacyRegistryValidatesReplacementDuringPrivatePreparationAsync(
-            bool replacesAlias, bool adapted)
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task LegacyRegistryValidatesReplacementDuringPrivatePreparationAsync(bool replacesAlias)
         {
             using var backing = new AliasNameStoreRegistry();
             using var previousStore = new InMemoryAliasNameStore([]);
@@ -196,10 +190,6 @@ namespace Opc.Ua.Server.Tests.AliasNames
                 m_mockServer.Object, m_configuration, previousStore,
                 new AliasNameNodeManagerOptions { NamespaceUri = c_namespaceUri, RefreshAliasNodesOnChange = false });
             IAsyncNodeManager previous = replacesAlias ? previousAlias : Mock.Of<IAsyncNodeManager>();
-            if (replacesAlias && adapted)
-            {
-                previous = new AsyncNodeManagerAdapter(previousAlias.SyncNodeManager);
-            }
             if (replacesAlias)
             {
                 await previous.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
@@ -218,9 +208,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
                     MaterializeAliasNodes = false,
                     RefreshAliasNodesOnChange = false
                 });
-            IAsyncNodeManager hostedCandidate = adapted
-                ? new AsyncNodeManagerAdapter(candidate.SyncNodeManager)
-                : candidate;
+            AliasNameNodeManager hostedCandidate = candidate;
             NodeManagerGeneration next = generations.CreateReplacement(original, hostedCandidate);
             facade.Attach(candidate);
             try
@@ -534,7 +522,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
         {
             // Aliases present in the store BEFORE the address space is
             // built become browsable AliasNameType nodes (Part 17 §6.2) —
-            // the same materialization DiagnosticsNodeManager applies to
+            // the same materialization ServerNodeManager applies to
             // the standard well-known categories.
             var categoryId = new NodeId("MyCategory", 1);
             var target = new ExpandedNodeId("Tgt", 1);

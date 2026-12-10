@@ -8,6 +8,20 @@ SPDX-License-Identifier: MIT
 The `opcua-wot-export` command reads OPC UA NodeSet2 XML files. It writes
 W3C WoT Thing Models with the existing
 [`WotNodeSetConverter`](WotNodeSetConversion.md). It requires .NET 10.
+This page is for users who export companion models from the command line;
+for the converter API, see [WoT / NodeSet conversion](WotNodeSetConversion.md).
+
+## Contents
+
+- [Install and run](#install-and-run)
+- [Output](#output)
+  - [Names and publisher metadata](#names-and-publisher-metadata)
+  - [Identifier-safe keys](#identifier-safe-keys)
+  - [Payload schemas and engineering metadata](#payload-schemas-and-engineering-metadata)
+  - [Registry references and versions](#registry-references-and-versions)
+  - [Version-specific batches](#version-specific-batches)
+- [Progress and errors](#progress-and-errors)
+- [Build and test](#build-and-test)
 
 ## Install and run
 

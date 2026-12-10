@@ -72,27 +72,6 @@ namespace Opc.Ua.Gds.Server
         }
 
         /// <summary>
-        /// Back-compat ctor matching the 1.5.378 signature (no <see cref="ITelemetryContext"/>).
-        /// Forwards to the modern ctor with a null telemetry context.
-        /// </summary>
-        /// <remarks>
-        /// Preserved so 1.5.378-style sample code (`new GlobalDiscoverySampleServer(database,
-        /// request, certificateGroup, userDatabase, autoApprove)`) continues to compile against
-        /// 2.0 without re-ordering the call site. Consumers should pass an explicit
-        /// <see cref="ITelemetryContext"/> via the non-obsolete ctor.
-        /// </remarks>
-        [Obsolete("Use the constructor that takes an ITelemetryContext parameter instead.")]
-        public GlobalDiscoverySampleServer(
-            IApplicationsDatabase database,
-            ICertificateRequest request,
-            ICertificateGroup certificateGroup,
-            IUserDatabase userDatabase,
-            bool autoApprove = true)
-            : this(database, request, certificateGroup, userDatabase, telemetry: null!, autoApprove)
-        {
-        }
-
-        /// <summary>
         /// Called before the server starts. Registers GDS-specific
         /// encodeable types in the server's message context factory,
         /// which is required for NativeAOT where reflection-based
@@ -172,8 +151,8 @@ namespace Opc.Ua.Gds.Server
         /// </summary>
         /// <remarks>
         /// This method allows the sub-class create any additional node managers which it uses.
-        /// The SDK always creates a CoreNodeManager which handles the built-in nodes defined
-        /// by the specification.
+        /// The SDK always creates the server node manager (ServerNodeManager), which owns the
+        /// built-in nodes defined by the specification.
         /// Any additional NodeManagers are expected to handle application specific nodes.
         /// </remarks>
         protected override async ValueTask<IMasterNodeManager> CreateMasterNodeManagerAsync(
@@ -187,11 +166,12 @@ namespace Opc.Ua.Gds.Server
             MasterNodeManager? master = null;
             try
             {
-                master = new MasterNodeManager(server, configuration, null,
-                    [
-                        new ApplicationsStartupFactory(m_database, m_request, m_certificateGroup, m_autoApprove),
-                        .. GetInitialNodeManagerFactories()
-                    ]);
+                ArrayOf<IAsyncNodeManagerFactory> factories =
+                [
+                    new ApplicationsStartupFactory(m_database, m_request, m_certificateGroup, m_autoApprove),
+                    .. GetInitialNodeManagerFactories()
+                ];
+                master = new MasterNodeManager(server, configuration, factories);
                 IMasterNodeManager result = await new ValueTask<IMasterNodeManager>(master).ConfigureAwait(false);
                 master = null;
                 return result;

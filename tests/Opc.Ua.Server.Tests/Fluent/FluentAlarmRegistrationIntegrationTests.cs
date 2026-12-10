@@ -329,7 +329,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             Harness harness,
             NodeId nodeId)
         {
-            object handle = (await harness.Manager.GetManagerHandlePublicAsync(nodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await harness.Manager.GetManagerHandlePublicAsync(nodeId).ConfigureAwait(false))!;
             using var operationContext = new OperationContext(
                 new RequestHeader(),
                 null,
@@ -361,7 +361,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             var server = new Mock<IServerInternal>();
             var logger = new Mock<ILogger>();
             var masterNodeManager = new Mock<IMasterNodeManager>();
-            var configurationNodeManager = new Mock<IConfigurationNodeManager>();
+            var namespaceMetadata = new Mock<INamespaceMetadataService>();
             var telemetry = new Mock<ITelemetryContext>();
             var namespaceTable = new NamespaceTable();
             namespaceTable.Append(TestNamespaceUri);
@@ -387,8 +387,8 @@ namespace Opc.Ua.Server.Tests.Fluent
                     It.IsAny<IFilterTarget>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask());
-            masterNodeManager.Setup(m => m.ConfigurationNodeManager)
-                .Returns(configurationNodeManager.Object);
+            server.Setup(s => s.NamespaceMetadata)
+                .Returns(namespaceMetadata.Object);
 
             // The forward HasNotifier edge belongs to whichever node manager
             // owns the Server Object, so it is published through the master
@@ -546,7 +546,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 return FindPredefinedNode<TNode>(nodeId)!;
             }
 
-            public ValueTask<object?> GetManagerHandlePublicAsync(NodeId nodeId)
+            public ValueTask<NodeHandle?> GetManagerHandlePublicAsync(NodeId nodeId)
             {
                 return GetManagerHandleAsync(nodeId);
             }

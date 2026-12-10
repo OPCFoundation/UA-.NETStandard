@@ -578,14 +578,6 @@ namespace Opc.Ua.Bindings
                 "KestrelTcpTransportListener does not support reconnect-to-existing-channel yet.");
         }
 
-#pragma warning disable CS0618 // Obsolete: keep for interface compat
-        /// <inheritdoc/>
-        public Task<bool> TransferListenerChannel(uint channelId, string serverUri, Uri endpointUrl)
-        {
-            return TransferListenerChannelAsync(channelId, serverUri, endpointUrl);
-        }
-#pragma warning restore CS0618
-
         /// <inheritdoc/>
         public Task<bool> TransferListenerChannelAsync(uint channelId, string serverUri, Uri endpointUrl)
         {

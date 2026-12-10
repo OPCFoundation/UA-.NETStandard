@@ -20,7 +20,7 @@ namespace Opc.Ua.Server.Tests
     /// Verifies push-certificate behavior with injected pending-key providers and store-resolved certificate subjects.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [NonParallelizable]
     public sealed class PushCertificateProviderRegressionTests
     {
@@ -69,11 +69,12 @@ namespace Opc.Ua.Server.Tests
             using Harness harness = await CreateHarnessAsync(pending.Object, generator.Object).ConfigureAwait(false);
 
             ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(() =>
-                harness.Node.CreateSigningRequest!.OnCallAsync!(
-                    m_context, harness.Node.CreateSigningRequest, harness.Node.NodeId,
+                harness.Node.CreateSigningRequest!.OnCall!(
+                    new NodeCallbackContext(m_context),
+                    harness.Node.CreateSigningRequest, harness.Node.NodeId,
                     ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup,
                     ObjectTypeIds.RsaSha256ApplicationCertificateType,
-                    active!.Certificate.Subject, true, new ByteString(new byte[32]), CancellationToken.None).AsTask());
+                    active!.Certificate.Subject, true, new ByteString(new byte[32])).AsTask());
 
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
             generator.Verify(value => value.CreateApplicationCertificate(
@@ -111,9 +112,10 @@ namespace Opc.Ua.Server.Tests
             NodeId group = ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup;
             NodeId type = ObjectTypeIds.RsaSha256ApplicationCertificateType;
 
-            CreateSigningRequestMethodStateResult created = await node.CreateSigningRequest!.OnCallAsync!(
-                m_context, node.CreateSigningRequest, node.NodeId,
-                group, type, active!.Certificate.Subject, false, ByteString.Empty, CancellationToken.None)
+            CreateSigningRequestMethodStateResult created = await node.CreateSigningRequest!.OnCall!(
+                new NodeCallbackContext(m_context),
+                node.CreateSigningRequest, node.NodeId,
+                group, type, active!.Certificate.Subject, false, ByteString.Empty)
                 .ConfigureAwait(false);
 
             Assert.That(created.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -140,13 +142,14 @@ namespace Opc.Ua.Server.Tests
                 await trusted.AddAsync(issuer).ConfigureAwait(false);
             }
 
-            UpdateCertificateMethodStateResult updated = await node.UpdateCertificate!.OnCallAsync!(
-                m_context, node.UpdateCertificate, node.NodeId,
-                group, type, new ByteString(signed.RawData), [], string.Empty, ByteString.Empty, CancellationToken.None)
+            UpdateCertificateMethodStateResult updated = await node.UpdateCertificate!.OnCall!(
+                new NodeCallbackContext(m_context),
+                node.UpdateCertificate, node.NodeId,
+                group, type, new ByteString(signed.RawData), [], string.Empty, ByteString.Empty)
                 .ConfigureAwait(false);
             Assert.That(updated.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
-            ServiceResult applied = await node.ApplyChanges!.OnCallMethod2Async!(
-                m_context, node.ApplyChanges, node.NodeId, [], [], CancellationToken.None).ConfigureAwait(false);
+            ServiceResult applied = await node.ApplyChanges!.InvokeOnCallAsync(
+                m_context, node.NodeId, [], []).ConfigureAwait(false);
             Assert.That(applied.StatusCode, Is.EqualTo(StatusCodes.Good));
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             await harness.Manager.DrainPendingApplyChangesAsync(timeout.Token).ConfigureAwait(false);
@@ -191,11 +194,12 @@ namespace Opc.Ua.Server.Tests
             Assert.That(harness.Identifier.SubjectName, Is.Null);
             ServerConfigurationState node = harness.Node;
 
-            CreateSigningRequestMethodStateResult created = await node.CreateSigningRequest!.OnCallAsync!(
-                m_context, node.CreateSigningRequest, node.NodeId,
+            CreateSigningRequestMethodStateResult created = await node.CreateSigningRequest!.OnCall!(
+                new NodeCallbackContext(m_context),
+                node.CreateSigningRequest, node.NodeId,
                 ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup,
                 ObjectTypeIds.RsaSha256ApplicationCertificateType,
-                subjectName!, false, ByteString.Empty, CancellationToken.None).ConfigureAwait(false);
+                subjectName!, false, ByteString.Empty).ConfigureAwait(false);
 
             Assert.That(created.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
             var request = new Pkcs10CertificationRequest(created.CertificateRequest.ToArray());
@@ -244,17 +248,17 @@ namespace Opc.Ua.Server.Tests
             try
             {
                 ServerConfigurationState node = harness.Node;
-                UpdateCertificateMethodStateResult updated = await node.UpdateCertificate!.OnCallAsync!(
-                    m_context, node.UpdateCertificate, node.NodeId,
+                UpdateCertificateMethodStateResult updated = await node.UpdateCertificate!.OnCall!(
+                    new NodeCallbackContext(m_context),
+                    node.UpdateCertificate, node.NodeId,
                     ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup,
                     ObjectTypeIds.RsaSha256ApplicationCertificateType,
                     new ByteString(replacement.RawData), [], "PFX",
                     new ByteString(
-                        replacement.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pfx)),
-                    CancellationToken.None).ConfigureAwait(false);
+                        replacement.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pfx))).ConfigureAwait(false);
                 Assert.That(updated.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
-                ServiceResult applied = await node.ApplyChanges!.OnCallMethod2Async!(
-                    m_context, node.ApplyChanges, node.NodeId, [], [], CancellationToken.None).ConfigureAwait(false);
+                ServiceResult applied = await node.ApplyChanges!.InvokeOnCallAsync(
+                    m_context, node.NodeId, [], []).ConfigureAwait(false);
                 Assert.That(applied.StatusCode, Is.EqualTo(StatusCodes.Good));
 
                 using CertificateEntry installed = registry.AcquireApplicationCertificateByType(
@@ -271,7 +275,7 @@ namespace Opc.Ua.Server.Tests
             }
             finally
             {
-                harness.Manager.Dispose();
+                harness.Owner.Dispose();
                 await harness.Manager.DrainPendingApplyChangesAsync().WaitAsync(TimeSpan.FromSeconds(30))
                     .ConfigureAwait(false);
             }
@@ -303,10 +307,11 @@ namespace Opc.Ua.Server.Tests
                 ServerConfigurationState node = harness.Node;
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
-                CreateSigningRequestMethodStateResult created = await node.CreateSigningRequest!.OnCallAsync!(
-                    m_context, node.CreateSigningRequest, node.NodeId,
+                CreateSigningRequestMethodStateResult created = await node.CreateSigningRequest!.OnCall!(
+                    new NodeCallbackContext(m_context, timeout.Token),
+                    node.CreateSigningRequest, node.NodeId,
                     context.CertificateGroupId, context.CertificateTypeId,
-                    subjectName!, true, new ByteString(new byte[32]), timeout.Token).ConfigureAwait(false);
+                    subjectName!, true, new ByteString(new byte[32])).ConfigureAwait(false);
 
                 Assert.That(created.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 var request = new Pkcs10CertificationRequest(created.CertificateRequest.ToArray());
@@ -346,11 +351,12 @@ namespace Opc.Ua.Server.Tests
             ServerConfigurationState node = harness.Node;
 
             ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(() =>
-                node.CreateSigningRequest!.OnCallAsync!(
-                    m_context, node.CreateSigningRequest, node.NodeId,
+                node.CreateSigningRequest!.OnCall!(
+                    new NodeCallbackContext(m_context),
+                    node.CreateSigningRequest, node.NodeId,
                     ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup,
                     ObjectTypeIds.RsaSha256ApplicationCertificateType,
-                    string.Empty, true, new ByteString(new byte[32]), CancellationToken.None).AsTask());
+                    string.Empty, true, new ByteString(new byte[32])).AsTask());
 
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
             generator.Verify(value => value.CreateApplicationCertificate(
@@ -396,10 +402,11 @@ namespace Opc.Ua.Server.Tests
             {
                 ServerConfigurationState node = harness.Node;
                 ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(() =>
-                    node.CreateSigningRequest!.OnCallAsync!(
-                        m_context, node.CreateSigningRequest, node.NodeId,
+                    node.CreateSigningRequest!.OnCall!(
+                        new NodeCallbackContext(m_context),
+                        node.CreateSigningRequest, node.NodeId,
                         context.CertificateGroupId, context.CertificateTypeId,
-                        subjectName, regeneratePrivateKey, new ByteString(new byte[32]), CancellationToken.None)
+                        subjectName, regeneratePrivateKey, new ByteString(new byte[32]))
                     .AsTask());
 
                 Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
@@ -477,24 +484,30 @@ namespace Opc.Ua.Server.Tests
                     TrustedIssuerCertificates = new CertificateTrustList { StorePath = Path.Combine(path, "issuers") }
                 }
             };
-            var manager = new ConfigurationNodeManager(
-                server, configuration, server.Telemetry.CreateLogger<ConfigurationNodeManager>(),
-                timeProvider: null, coordinator: null, pendingStore, keyGenerator)
-            {
-                ApplyChangesGracePeriod = TimeSpan.Zero
-            };
+            var owner = new ServerNodeManager(
+                server, configuration, server.Telemetry.CreateLogger<ServerConfigurationService>(),
+                timeProvider: null,
+                aliasNameOptions: null,
+                pushConfiguration: new PushConfigurationDependencies
+                {
+                    PendingKeyStore = pendingStore,
+                    KeyGenerator = keyGenerator
+                });
             try
             {
-                await manager.CreateAddressSpaceAsync(
+                ServerConfigurationService manager = owner.ServerConfiguration!;
+                manager.ApplyChangesGracePeriod = TimeSpan.Zero;
+                await owner.CreateAddressSpaceAsync(
                     new Dictionary<NodeId, IList<IReference>>(), CancellationToken.None).ConfigureAwait(false);
-                manager.CreateServerConfiguration(server.DefaultSystemContext, configuration);
-                ServerConfigurationState node = manager.FindPredefinedNode<ServerConfigurationState>(ObjectIds.ServerConfiguration);
+                await manager.CreateServerConfigurationAsync(server.DefaultSystemContext, configuration)
+                    .ConfigureAwait(false);
+                ServerConfigurationState node = owner.FindPredefinedNode<ServerConfigurationState>(ObjectIds.ServerConfiguration);
                 Assert.That(node, Is.Not.Null);
-                return new Harness(manager, node, configuration, identifier);
+                return new Harness(owner, node, configuration, identifier);
             }
             catch
             {
-                manager.Dispose();
+                owner.Dispose();
                 throw;
             }
         }
@@ -524,15 +537,20 @@ namespace Opc.Ua.Server.Tests
         /// Owns a configuration manager and exposes its certificate store and callable configuration node.
         /// </summary>
         private sealed class Harness(
-            ConfigurationNodeManager manager,
+            ServerNodeManager owner,
             ServerConfigurationState node,
             ApplicationConfiguration configuration,
             CertificateIdentifier identifier) : IDisposable
         {
             /// <summary>
-            /// Gets the manager configured with the providers under test.
+            /// Gets the server node manager that hosts the server configuration under test.
             /// </summary>
-            public ConfigurationNodeManager Manager { get; } = manager;
+            public ServerNodeManager Owner { get; } = owner;
+
+            /// <summary>
+            /// Gets the server configuration configured with the providers under test.
+            /// </summary>
+            public ServerConfigurationService Manager { get; } = owner.ServerConfiguration!;
 
             /// <summary>
             /// Gets the server-configuration node used to invoke push-certificate methods.
@@ -554,7 +572,7 @@ namespace Opc.Ua.Server.Tests
             /// </summary>
             public void Dispose()
             {
-                Manager.Dispose();
+                Owner.Dispose();
             }
         }
 

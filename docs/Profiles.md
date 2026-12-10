@@ -78,7 +78,7 @@ certification applies only to its tested product version and profile scope.
 Applications still need the required providers, configuration and equipment.
 
 See
-[What's New in 2.0](WhatsNewIn2.0.md) for the broader change narrative.
+[What's New in 2.0](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/WhatsNewIn2.0.md) for the broader change narrative.
 
 The canonical list of OPC UA profile and facet URIs is maintained by the
 OPC Foundation at <https://profiles.opcfoundation.org/>. Listing an interface
@@ -277,7 +277,7 @@ canonical URI string before claiming a facet):
   service calls (channel/secure-channel/session/activate/cancel). The
   audit and redaction APIs are provided by `Opc.Ua.Server`.
 - **Model Change Tracking** — Server-side `ModelChangeAggregator` with
-  auto-emitted `GeneralModelChangeEvent` from `CustomNodeManager`;
+  auto-emitted `GeneralModelChangeEvent` from `AsyncCustomNodeManager`;
   client-side per-node `INodeCache.InvalidateNode`. See
   [Model Change Tracking](ModelChangeTracking.md).
 - **Durable Subscriptions** — Subscriptions that persist across reconnects.
@@ -285,8 +285,7 @@ canonical URI string before claiming a facet):
 - **Complex Types** — Custom structures and enumerations; see
   [Complex Types](ComplexTypes.md).
 - **Async server NodeManagers** — TAP-based `AsyncCustomNodeManager` is the
-  recommended base for new NodeManagers, and every NodeManager shipped with
-  the stack has migrated to it. See [Async Server Support](AsyncServerSupport.md).
+  base for custom NodeManagers. See [Async Server Support](AsyncServerSupport.md).
 - **Session-less invocation** (Part 4 §6.3) - opt-in invocation of the permitted
   service sets through the existing identity/authorization pipeline; this does
   not enable session-less subscriptions. See [Session-less invocation](SessionlessInvocation.md).
@@ -528,7 +527,7 @@ Table 81).
 
 The stack supports the following security profiles for secure
 communication. The canonical set is defined in
-`src/Opc.Ua.Core/Security/Constants/SecurityPolicies.cs`.
+`src/Opc.Ua.Core/Security/SecurityPolicies.cs`.
 
 ### RSA-based security policies
 
@@ -724,7 +723,7 @@ The stack supports the following message encoding formats:
 - **UA JSON** — OPC UA JSON encoding for PubSub MQTT.
 - **UADP** — UA Data Protocol for PubSub.
 
-The 2.0 release ships a new JSON decoder / encoder, array / matrix
+Since 2.0 the stack ships a new JSON decoder / encoder, array / matrix
 abstractions, and a `ByteString` type. See the
 [2.0 migration guide — Encoders and Complex Types](migrate/2.0.x/encoders.md#encoders-and-decoders)
 for the encoder/decoder migration details and
@@ -788,10 +787,8 @@ companion node managers, contribute the facets and conformance units they
 actually wire. The `ConformanceUnitsManager` reads visible routed managers
 under their generation admissions and publishes the aggregate to
 `Server/ServerCapabilities/ConformanceUnits` and `ServerProfileArray`.
-Hidden managers are not read or advertised. A routed facade supplies its own
-contribution when it implements the interface; otherwise a contributor exposed
-by its synchronous manager or the stack's synchronous adapter is used.
-Applications can also register contributors independently of the lifecycle.
+Hidden managers are not read or advertised. A routed manager contributes only
+when it implements the interface itself. Applications can also register contributors independently of the lifecycle.
 The startup lifecycle republishes after the actual endpoint descriptions are
 installed, so security-dependent companion claims are evaluated against real
 endpoint policies rather than a placeholder registry.
@@ -834,7 +831,7 @@ for the variant selected by `--ctt`.
 
 ## Related Documentation
 
-- [What's New in 2.0](WhatsNewIn2.0.md) — Narrative tour of the
+- [What's New in 2.0](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/WhatsNewIn2.0.md) — Narrative tour of the
   1.5.378 → 2.0 changes, grouped by theme and layer.
 - [Migration Guide](MigrationGuide.md) — Prescriptive, per-API migration
   reference.

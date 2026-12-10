@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -674,57 +672,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
         }
 
-        [Test]
-        [Category("Integration")]
-        [Category("NativeTcp")]
-        public async Task SynchronousNativeBrowseUsesCurrentTargetViewWithoutRetentionAsync()
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            var target = await AddContinuationOwnerAsync(kSecondModelNamespaceUri, timeout.Token).ConfigureAwait(false);
-            target.Manager.RejectHandleLookupAfterDisposal = true;
-            ReferenceSynchronousNodeManager? source = null;
-            var factory = new Mock<IAsyncNodeManagerFactory>();
-            factory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal server, ApplicationConfiguration configuration, CancellationToken _) =>
-                {
-                    source = new ReferenceSynchronousNodeManager(server, configuration);
-                    return new ValueTask<IAsyncNodeManager>(source.ToAsyncNodeManager());
-                });
-            RequireRegistration(
-                (await CommitChangeAsync(
-                m_server.NodeManagerLifecycle, LifecycleChange.Add(
-                factory.Object), timeout.Token).ConfigureAwait(false)).Registrations[0]);
-            AssertLifecycleValue(source);
-            NodeId targetId = new(kValueNodeId, target.NamespaceIndex);
-            source.AddBrowseDependencyReferences(targetId);
-            ushort sourceNamespace = (ushort)m_server.CurrentInstance.NamespaceUris.GetIndex(kModelNamespaceUri);
-            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create()) { ReuseCachedCertificates = true };
-            await client.LoadClientConfigurationAsync(m_pkiRoot).ConfigureAwait(false);
-            using Opc.Ua.Client.ISession session = await client.ConnectAsync(
-                new Uri($"{Utils.UriSchemeOpcTcp}://localhost:{m_fixture.Port}"), SecurityPolicies.None)
-                .ConfigureAwait(false);
-            try
-            {
-                BrowseResult page = await BrowseContinuationRootAsync(
-                    session, sourceNamespace, 1, timeout.Token).ConfigureAwait(false);
-                Assert.That(page.ContinuationPoint.IsEmpty, Is.False);
-                LifecycleResult retired = await RetireBrowseDependenciesAsync(
-                    [target.Registration], timeout.Token).ConfigureAwait(false);
-                await retired.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
-                Assert.That(target.Manager.DisposeCount, Is.EqualTo(1));
-                List<ReferenceDescription> references = await DrainBrowsePointAsync(
-                    session, page, timeout.Token).ConfigureAwait(false);
-                Assert.That(references, Has.Count.EqualTo(3));
-                Assert.That(references.Any(reference => reference.NodeId == targetId), Is.False);
-                Assert.That(target.Manager.RejectedHandleLookups, Is.Zero);
-            }
-            finally
-            {
-                await session.CloseAsync(timeout.Token).ConfigureAwait(false);
-            }
-        }
-
         private async Task<LifecycleResult> RetireBrowseDependenciesAsync(
             ArrayOf<NodeManagerRegistration> registrations,
             CancellationToken cancellationToken)
@@ -1100,10 +1047,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ValueRank = ValueRanks.Scalar,
                     Value = 17
                 };
-                await AddPredefinedNodeAsync(SystemContext, target, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(target, cancellationToken).ConfigureAwait(false);
             }
 
-            public override async ValueTask<object?> GetManagerHandleAsync(
+            public override async ValueTask<NodeHandle?> GetManagerHandleAsync(
                 NodeId nodeId,
                 CancellationToken cancellationToken = default)
             {
@@ -1120,29 +1067,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             private int m_rejectedHandleLookups;
-        }
-
-        private sealed partial class ReferenceSynchronousNodeManager
-        {
-            public void AddBrowseDependencyReferences(NodeId targetId)
-            {
-                NodeState root = RequireLifecycleValue(Find(new NodeId(kRootNodeId, NamespaceIndexes[0])));
-                for (uint index = 0; index < 3; index++)
-                {
-                    var variable = new BaseDataVariableState(root)
-                    {
-                        NodeId = new NodeId(8200 + index, NamespaceIndexes[0]),
-                        BrowseName = new QualifiedName("Synchronous" + index, NamespaceIndexes[0]),
-                        ReferenceTypeId = ReferenceTypeIds.HasComponent,
-                        DataType = DataTypeIds.Int32,
-                        ValueRank = ValueRanks.Scalar,
-                        Value = 1
-                    };
-                    root.AddChild(variable);
-                    AddPredefinedNode(SystemContext, variable);
-                }
-                root.AddReference(ReferenceTypeIds.HasComponent, false, targetId);
-            }
         }
 
         private sealed class OpaqueLazyDependencyBrowser(

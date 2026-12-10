@@ -12,7 +12,6 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Opc.Ua.Configuration.Tests" />
-    <InternalsVisibleTo Include="Opc.Ua.MigrationAnalyzer.Core" />
     <InternalsVisibleTo Include="Opc.Ua.Client" />
     <InternalsVisibleTo Include="Opc.Ua.Server" />
   </ItemGroup>

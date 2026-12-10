@@ -94,7 +94,6 @@ namespace Opc.Ua.SourceGeneration
         public static string ListOfNodeIds => nameof(ListOfNodeIds);
         public static string ListOfOutputArguments => nameof(ListOfOutputArguments);
         public static string ListOfOutputArgumentsFromResult => nameof(ListOfOutputArgumentsFromResult);
-        public static string ListOfOutputDeclarations => nameof(ListOfOutputDeclarations);
         public static string ListOfProperties => nameof(ListOfProperties);
         public static string ListOfNonMandatoryChildren => nameof(ListOfNonMandatoryChildren);
         public static string ListOfRemoveChild => nameof(ListOfRemoveChild);
@@ -125,15 +124,12 @@ namespace Opc.Ua.SourceGeneration
             nameof(NodeSetImportFactoryProviderClassName);
         public static string Nillable => nameof(Nillable);
         public static string NodeClass => nameof(NodeClass);
-        public static string OnCallAsyncDeclaration => nameof(OnCallAsyncDeclaration);
-        public static string OnCallAsyncImplementation => nameof(OnCallAsyncImplementation);
         public static string OnCallDeclaration => nameof(OnCallDeclaration);
         public static string OnCallImplementation => nameof(OnCallImplementation);
         public static string Prefix => nameof(Prefix);
         public static string PropertyName => nameof(PropertyName);
         public static string OwnerClassName => nameof(OwnerClassName);
         public static string RequestParameters => nameof(RequestParameters);
-        public static string ResponseParameters => nameof(ResponseParameters);
         public static string ServerApi => nameof(ServerApi);
         public static string ServerStubs => nameof(ServerStubs);
         public static string ServiceSet => nameof(ServiceSet);
@@ -165,9 +161,6 @@ namespace Opc.Ua.SourceGeneration
 
         public static string ServerMethodAsync => nameof(ServerMethodAsync);
         public static string ClientMethodAsync => nameof(ClientMethodAsync);
-        public static string ClientMethodSync => nameof(ClientMethodSync);
-        public static string ClientMethodBegin => nameof(ClientMethodBegin);
-        public static string ClientMethodEnd => nameof(ClientMethodEnd);
         public static string CodeHeader => nameof(CodeHeader);
         public static string XmlHeader => nameof(XmlHeader);
         public static string ResourceName => nameof(ResourceName);

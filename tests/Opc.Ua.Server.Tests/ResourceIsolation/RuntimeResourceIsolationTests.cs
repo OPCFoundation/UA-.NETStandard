@@ -1642,7 +1642,9 @@ namespace Opc.Ua.Server.Tests
             await using var server = new StandardServer(NUnitTelemetryContext.Create());
             IServerRateLimiterProvider rateProvider = Mock.Of<IServerRateLimiterProvider>();
             server.RateLimiterProvider = rateProvider;
-            OpcUaServerHostedService.ApplyResourceIsolation(server, container, options);
+            server.ResourceIsolationOptions = options.ResourceIsolation;
+            server.UseServices(container);
+            server.ApplyServiceSettings();
             server.InitializeResourceIsolation(Configuration(), NUnitTelemetryContext.Create());
             Assert.That(server.ResourceIsolationClassifier, Is.SameAs(classifier));
             Assert.That(server.RateLimiterProvider, Is.SameAs(rateProvider));
@@ -1694,8 +1696,10 @@ namespace Opc.Ua.Server.Tests
             services.AddSingleton(custom);
             using ServiceProvider container = services.BuildServiceProvider();
             await using var server = new StandardServer(NUnitTelemetryContext.Create());
-            OpcUaServerHostedService.ApplyResourceIsolation(server, container,
-                container.GetRequiredService<IOptions<OpcUaServerOptions>>().Value);
+            server.ResourceIsolationOptions =
+                container.GetRequiredService<IOptions<OpcUaServerOptions>>().Value.ResourceIsolation;
+            server.UseServices(container);
+            server.ApplyServiceSettings();
             Assert.That(server.ResourceIsolationOptions.Mode, Is.EqualTo(ServerResourceIsolationMode.FairShare));
             Assert.That(server.ResourceIsolationProvider, Is.SameAs(custom));
             server.InitializeResourceIsolation(Configuration(), NUnitTelemetryContext.Create());

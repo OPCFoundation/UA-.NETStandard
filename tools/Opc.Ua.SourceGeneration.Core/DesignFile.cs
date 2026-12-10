@@ -45,7 +45,7 @@ namespace Opc.Ua.SourceGeneration
         /// (a <c>partial class</c> deriving from
         /// <c>Opc.Ua.Server.AsyncCustomNodeManager</c>) and a matching
         /// <c>{Namespace}NodeManagerFactory</c> implementing
-        /// <c>Opc.Ua.Server.INodeManagerFactory</c>.
+        /// <c>Opc.Ua.Server.IAsyncNodeManagerFactory</c>.
         /// <para>
         /// The generated manager exposes a
         /// <c>partial void Configure(INodeManagerBuilder builder)</c>

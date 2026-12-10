@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Diagnostics
 
 This document covers the diagnostics surface of the OPC UA .NET Standard
@@ -17,6 +22,7 @@ It replaces the previous `Observability.md` and `PacketCapture.md` docs.
   - [Using the telemetry context](#using-the-telemetry-context)
   - [Refactoring guidance](#refactoring-guidance)
   - [High-speed logging and source generators](#high-speed-logging-and-source-generators)
+  - [Sensitive data in logs (data classification)](#sensitive-data-in-logs-data-classification)
   - [Extensibility patterns](#extensibility-patterns)
   - [Metrics emitted by the stack](#metrics-emitted-by-the-stack)
   - [Wiring up a metrics exporter](#wiring-up-a-metrics-exporter)
@@ -68,15 +74,13 @@ design follows Microsoft's [guidance for library authors](https://learn.microsof
 
 The legacy `TraceLoggerProvider` enables source-generated log calls when
 a configured trace-file or Debug sink can receive them, even without a
-`Tracing.TraceEventHandler` subscriber. `TraceMask` still filters individual
+`Tracing.TraceEventHandler` subscriber. The provider's `TraceMask` filters individual
 messages. Trace events and file output can be enabled independently; file
 write failures report the actual path and error in Debug output.
 
 Ordinary `ILogger` event IDs, including source-generated class offsets, are
 identifiers rather than trace masks; their trace category comes from the log
-level. The obsolete `Utils.Trace(int traceMask, ...)` and
-`Utils.Log(int traceMask, ...)` APIs retain their explicit category, including
-combined masks, in `TraceEventArgs.TraceMask`. For direct `ILogger` compatibility
+level. Log through an `ITelemetryContext` logger. For direct `ILogger` compatibility
 calls, an `EventId` whose number **and name** match a `Utils.TraceMasks` constant
 (for example, `new EventId(Utils.TraceMasks.ServiceDetail, "ServiceDetail")`)
 also selects that legacy category. A matching number alone does not.
@@ -662,12 +666,10 @@ A handful of static utilities still exist and take the telemetry
 context as an additional argument. These are progressively being
 removed:
 
-- `CertificateFactory.Create / CreateCertificate / CreateCertificateWith{,PEM}PrivateKey`
-  are now `[Obsolete]` and forward to `Certificate.FromRawData(...)` /
-  `DefaultCertificateFactory.Instance.*` / `DefaultCertificateIssuer.Instance.*`.
-  Internal callers have migrated; new code should use the factory /
-  issuer interfaces (or their singletons) directly. See
-  [CertificateManager](CertificateManager.md).
+- Certificates are created and loaded through `Certificate.FromRawData(...)`,
+  the `ICertificateFactory` / `ICertificateIssuer` interfaces, or their
+  `DefaultCertificateFactory.Instance` / `DefaultCertificateIssuer.Instance`
+  singletons. See [CertificateManager](CertificateManager.md).
 - Any remaining public-static method that gained an `ITelemetryContext`
   parameter accepts it as the last optional argument with a default
   of `null` (or before `CancellationToken` for async methods).
@@ -765,7 +767,13 @@ Audit events are additionally gated by the `ReceiveEvents` permission: the serve
 
 OPC UA Part 5 §6 defines a `Server` object with a rich `ServerStatus`
 and `ServerDiagnostics` sub-tree. The stack populates these nodes
-automatically through `src/Opc.Ua.Server/Diagnostics/DiagnosticsNodeManager.cs`.
+automatically: `ServerNodeManager`
+(`src/Opc.Ua.Server/ServerNodeManager/ServerNodeManager.cs`), the single
+owner of namespace 0, hosts the `IServerDiagnostics` service
+(`src/Opc.Ua.Server/Diagnostics/ServerDiagnosticsService.cs`), which
+maintains the server, session and subscription diagnostics. Server code
+reaches it through `IServerInternal.Diagnostics` (or
+`IServerNodeManager.Diagnostics`).
 
 ### Enabling diagnostics
 
@@ -773,7 +781,9 @@ The runtime cost of maintaining the diagnostics tree (per-session,
 per-subscription counters) is gated by `ServerConfiguration.DiagnosticsEnabled`
 (default **true** in `OpcUaServerOptions`). Toggle it at runtime
 through the `Server.ServerDiagnostics.EnabledFlag` variable —
-writes flow through `DiagnosticsNodeManager.SetDiagnosticsEnabledAsync`,
+writes flow through `IServerDiagnostics.SetDiagnosticsEnabledAsync`
+(server code can call `server.Diagnostics.SetDiagnosticsEnabledAsync`
+directly),
 which atomically pauses or resumes the periodic scan loop.
 
 When disabled, the periodic scan stops and diagnostics-array reads return
@@ -1697,10 +1707,11 @@ unchanged.
   `IServiceCollection`.
 - [Sessions](Sessions.md) — the central
   `IClientChannelManager` that packet capture decorates.
-- [Migration Guide](MigrationGuide.md) — previous releases used
-  static `Utils.SetLogger` / `Utils.Trace*` instead of
-  `ITelemetryContext`. The migration appendix lists every breaking
-  change required to adopt the telemetry context.
+- [Migration Guide](MigrationGuide.md#removed-obsolete-api) — 1.x used the
+  static `Utils.SetLogger` / `Utils.Trace*` logger, which 2.0 marked
+  obsolete and 2.1 removes. [Replacing the static logger
+  surface](migrate/2.0.x/telemetry.md#replacing-the-static-logger-surface)
+  maps each removed member to `ITelemetryContext`.
 - [Certificate Manager](CertificateManager.md) — certificate
   factories and stores all take `ITelemetryContext` on construction.
 - [CryptoProvider](CryptoProvider.md) — the `opc.ua.crypto.*`

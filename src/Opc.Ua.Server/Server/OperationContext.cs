@@ -288,7 +288,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Identifies a local durable decision when its callback invokes node management.
         /// </summary>
-        public NodeManagerDecisionContext? PublicationDecision { get; init; }
+        internal NodeManagerDecisionContext? PublicationDecision { get; init; }
 
         /// <summary>
         /// Gets or sets the revocable permit for a node-management callback.
@@ -533,16 +533,6 @@ namespace Opc.Ua.Server
         /// Whether the results charged so far exceed the response byte budget.
         /// </summary>
         internal bool ResponseBudgetExceeded => Volatile.Read(ref ResponseBudget) == kResponseBudgetExceeded;
-
-        /// <summary>
-        /// Updates the status code (thread safe).
-        /// </summary>
-        /// <param name="statusCode">The status code.</param>
-        [Obsolete("Use RequestLifetime.TryCancel instead to update the status code and trigger cancellation if needed.")]
-        public void SetStatusCode(StatusCode statusCode)
-        {
-            RequestLifetime.TryCancel(statusCode);
-        }
 
         /// <summary>
         /// The identifier for the session (null if multiple sessions are associated with the operation).

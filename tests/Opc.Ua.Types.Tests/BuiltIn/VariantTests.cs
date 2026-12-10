@@ -11,7 +11,6 @@ using System.Xml;
 using NUnit.Framework;
 
 #pragma warning disable CA2263 // Prefer generic overload when type is known
-#pragma warning disable CS0618 // Type or member is obsolete
 #pragma warning disable NUnit4002 // Use Specific constraint
 #pragma warning disable UA_NETStandard_1
 
@@ -26,17 +25,13 @@ namespace Opc.Ua.Types.Tests.BuiltIn
     {
         internal static Variant CreateLegacyStorageValue(object value)
         {
-            return new Variant(value);
-        }
-
-        internal static Variant CreateLegacyStorageValue(object value, TypeInfo typeInfo)
-        {
-            return new Variant(value, typeInfo);
+            VariantHelper.TryCastFromWithReflectionFallback(value, out Variant variant);
+            return variant;
         }
 
         internal static object GetLegacyStorageValue(Variant value)
         {
-            return value.Value!;
+            return value.AsBoxedObject(Variant.BoxingBehavior.Legacy)!;
         }
 
         public sealed record VariantDescriptor(
@@ -521,20 +516,20 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         public void ScalarConstructor_SetsExpectedTypeInfo(Func<object> valueFactory, TypeInfo expectedTypeInfo)
         {
             object value = valueFactory();
-            var variant = new Variant(value);
+            var variant = CreateLegacyStorageValue(value);
 
             AssertTypeInfo(expectedTypeInfo, variant.TypeInfo);
-            AssertValueEquality(value, variant.Value!);
+            AssertValueEquality(value, variant.AsBoxedObject(Variant.BoxingBehavior.Legacy)!);
         }
 
         [TestCaseSource(nameof(ArrayConstructorCases))]
         public void ArrayConstructor_SetsExpectedTypeInfo(Func<object> valueFactory, TypeInfo expectedTypeInfo)
         {
             object value = valueFactory();
-            var variant = new Variant((Array)value);
+            var variant = CreateLegacyStorageValue((Array)value);
 
             AssertTypeInfo(expectedTypeInfo, variant.TypeInfo);
-            AssertValueEquality(value, variant.Value!);
+            AssertValueEquality(value, variant.AsBoxedObject(Variant.BoxingBehavior.Legacy)!);
         }
 
         [Test]
@@ -598,7 +593,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             Assert.That(variant.TypeInfo.BuiltInType, Is.EqualTo(BuiltInType.Enumeration));
             Assert.That(variant.GetInt32(), Is.EqualTo(Convert.ToInt32(value, CultureInfo.InvariantCulture)));
             Assert.That(variant.GetEnumeration<TestEnum>(), Is.EqualTo(value));
-            Assert.That(variant.Value, Is.EqualTo(value));
+            Assert.That(variant.AsBoxedObject(Variant.BoxingBehavior.Legacy), Is.EqualTo(value));
         }
 
         [Test]
@@ -614,26 +609,11 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         }
 
         [Test]
-        public void VariantConstructsArrayFromEnumerable()
-        {
-            IList source = new List<int> { 1, 2, 3 };
-            var typeInfo = TypeInfo.Create(BuiltInType.Int32, ValueRanks.OneDimension);
-#pragma warning disable CS0618 // Type or member is obsolete
-            var variant = new Variant(source, typeInfo);
-
-            AssertTypeInfo(typeInfo, variant.TypeInfo);
-            Assert.That(source, Is.EquivalentTo((int[])variant.Value!));
-#pragma warning restore CS0618 // Type or member is obsolete
-        }
-
-        [Test]
         [TestCaseSource(nameof(ArrayDescriptorCases))]
         public void TryGetArray_Succeeds(VariantDescriptor descriptor)
         {
             object values = descriptor.CreateValue();
-#pragma warning disable CS0618 // Type or member is obsolete
-            var variant = new Variant(values);
-#pragma warning restore CS0618 // Type or member is obsolete
+            var variant = CreateLegacyStorageValue(values);
             MethodInfo method = typeof(Variant).GetMethod(nameof(Variant.TryGetValue), Array(descriptor.ValueType.MakeByRefType()))!;
             object[] args = Array(CreateDefaultValue(descriptor.ValueType));
 
@@ -649,9 +629,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         public void GetScalar_ReturnsStoredValue(VariantDescriptor descriptor)
         {
             object value = descriptor.CreateValue();
-#pragma warning disable CS0618 // Type or member is obsolete
-            var variant = new Variant(value);
-#pragma warning restore CS0618 // Type or member is obsolete
+            var variant = CreateLegacyStorageValue(value);
             MethodInfo method = typeof(Variant).GetMethod(descriptor.GetMethodName, Array(descriptor.ValueType))!;
             object[] args = Array(CreateDefaultValue(descriptor.ValueType));
 
@@ -665,9 +643,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         public void GetArray_ReturnsStoredValue(VariantDescriptor descriptor)
         {
             object values = descriptor.CreateValue();
-#pragma warning disable CS0618 // Type or member is obsolete
-            var variant = new Variant(values);
-#pragma warning restore CS0618 // Type or member is obsolete
+            var variant = CreateLegacyStorageValue(values);
             MethodInfo method = typeof(Variant).GetMethod(descriptor.GetMethodName, Array(descriptor.ValueType))!;
             object[] args = Array(CreateDefaultValue(descriptor.ValueType));
 
@@ -707,9 +683,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         public void TryGet_Scalar_Succeeds(VariantDescriptor descriptor)
         {
             object value = descriptor.CreateValue();
-#pragma warning disable CS0618 // Type or member is obsolete
-            var variant = new Variant(value);
-#pragma warning restore CS0618 // Type or member is obsolete
+            var variant = CreateLegacyStorageValue(value);
             MethodInfo method = typeof(Variant).GetMethods().FirstOrDefault(m =>
             {
                 if (m.Name != nameof(Variant.TryGetValue))
@@ -742,9 +716,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         public void GenericTryGetArray_Succeeds(VariantDescriptor descriptor)
         {
             object values = descriptor.CreateValue();
-#pragma warning disable CS0618 // Type or member is obsolete
-            var variant = new Variant(values);
-#pragma warning restore CS0618 // Type or member is obsolete
+            var variant = CreateLegacyStorageValue(values);
             Type elementType = descriptor.ValueType.GetGenericArguments()[0] ?? descriptor.ValueType;
             MethodInfo method = typeof(Variant).GetMethod(nameof(Variant.TryGetArray))!
                 .MakeGenericMethod(elementType);
@@ -884,9 +856,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         public void VariantNullBehavesAsExpected()
         {
             Assert.That(Variant.Null.IsNull, Is.True);
-#pragma warning disable CS0618 // Type or member is obsolete
-            Assert.That(Variant.Null.Value, Is.Null);
-#pragma warning restore CS0618 // Type or member is obsolete
+            Assert.That(Variant.Null.AsBoxedObject(Variant.BoxingBehavior.Legacy), Is.Null);
             Assert.That(Variant.Null.GetHashCode(), Is.Zero);
         }
 
@@ -895,9 +865,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         {
             var variant = new Variant(42);
 
-#pragma warning disable CS0618 // Type or member is obsolete
-            Assert.That(variant.Value!.GetHashCode(), Is.EqualTo(variant.GetHashCode()));
-#pragma warning restore CS0618 // Type or member is obsolete
+            Assert.That(variant.AsBoxedObject(Variant.BoxingBehavior.Legacy)!.GetHashCode(), Is.EqualTo(variant.GetHashCode()));
         }
 
         [Test]
@@ -940,9 +908,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             Variant variant = InvokeVariantFrom(value);
 
             AssertTypeInfo(descriptor.TypeInfo, variant.TypeInfo);
-#pragma warning disable CS0618 // Type or member is obsolete
-            AssertValueEquality(value, variant.Value!);
-#pragma warning restore CS0618 // Type or member is obsolete
+            AssertValueEquality(value, variant.AsBoxedObject(Variant.BoxingBehavior.Legacy)!);
         }
 
         [TestCaseSource(nameof(ArrayDescriptorCases))]
@@ -952,47 +918,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             Variant variant = InvokeVariantFrom(value);
 
             AssertTypeInfo(descriptor.TypeInfo, variant.TypeInfo);
-#pragma warning disable CS0618 // Type or member is obsolete
-            AssertValueEquality(value, variant.Value!);
-#pragma warning restore CS0618 // Type or member is obsolete
-        }
-
-        /// <summary>
-        /// Initialize Variant from uint with StatusCode TypeInfo.
-        /// Tests that a Variant created from uint with StatusCode TypeInfo
-        /// can be properly cast to StatusCode.
-        /// </summary>
-        [Test]
-        public void VariantFromUIntWithStatusCodeTypeInfo()
-        {
-            // Test scalar StatusCode creation from uint
-            uint statusCodeValue = (uint)StatusCodes.Good;
-#pragma warning disable CS0618 // Type or member is obsolete
-            var variant = new Variant(statusCodeValue, TypeInfo.Scalars.StatusCode);
-
-            Assert.That(variant.TypeInfo.BuiltInType, Is.EqualTo(BuiltInType.StatusCode));
-            Assert.That(variant.Value, Is.Not.Null);
-
-            // Cast the Value to StatusCode
-            var statusCode = (StatusCode)variant.Value;
-            Assert.That(statusCode.Code, Is.EqualTo(StatusCodes.Good));
-
-            // Test with different status code values
-            uint badNodeIdValue = (uint)StatusCodes.BadNodeIdInvalid;
-            var variant2 = new Variant(badNodeIdValue, TypeInfo.Scalars.StatusCode);
-
-            Assert.That(variant2.TypeInfo.BuiltInType, Is.EqualTo(BuiltInType.StatusCode));
-            var statusCode2 = (StatusCode)variant2.Value!;
-            Assert.That(statusCode2.Code, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
-
-            // Test with custom status code value
-            const uint customValue = 0x80AB0000;
-            var variant3 = new Variant(customValue, TypeInfo.Scalars.StatusCode);
-
-            Assert.That(variant3.TypeInfo.BuiltInType, Is.EqualTo(BuiltInType.StatusCode));
-            var statusCode3 = (StatusCode)variant3.Value!;
-#pragma warning restore CS0618 // Type or member is obsolete
-            Assert.That(statusCode3.Code, Is.EqualTo(customValue));
+            AssertValueEquality(value, variant.AsBoxedObject(Variant.BoxingBehavior.Legacy)!);
         }
 
         /// <summary>
@@ -1015,9 +941,8 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             var variant = Variant.From(statusCodeValues);
 
             Assert.That(variant.TypeInfo.BuiltInType, Is.EqualTo(BuiltInType.StatusCode));
-#pragma warning disable CS0618 // Type or member is obsolete
-            Assert.That(variant.Value, Is.Not.Null);
-            Assert.That(variant.Value, Is.InstanceOf<StatusCode[]>());
+            Assert.That(variant.AsBoxedObject(Variant.BoxingBehavior.Legacy), Is.Not.Null);
+            Assert.That(variant.AsBoxedObject(Variant.BoxingBehavior.Legacy), Is.InstanceOf<StatusCode[]>());
 
             // Cast the Value to StatusCode array
             var statusCodes = (ArrayOf<StatusCode>)variant;
@@ -1033,7 +958,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             var variant2 = new Variant(emptyArray);
 
             Assert.That(variant2.TypeInfo.BuiltInType, Is.EqualTo(BuiltInType.StatusCode));
-            var emptyStatusCodes = (StatusCode[])variant2.Value!;
+            var emptyStatusCodes = (StatusCode[])variant2.AsBoxedObject(Variant.BoxingBehavior.Legacy)!;
             Assert.That(emptyStatusCodes, Is.Empty);
 
             // Test single element array
@@ -1041,8 +966,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             var variant3 = new Variant(singleElement);
 
             Assert.That(variant3.TypeInfo.BuiltInType, Is.EqualTo(BuiltInType.StatusCode));
-            var singleStatusCode = (StatusCode[])variant3.Value!;
-#pragma warning restore CS0618 // Type or member is obsolete
+            var singleStatusCode = (StatusCode[])variant3.AsBoxedObject(Variant.BoxingBehavior.Legacy)!;
             Assert.That(singleStatusCode, Has.Length.EqualTo(1));
             Assert.That(singleStatusCode[0], Is.EqualTo(StatusCodes.BadNodeIdInvalid));
         }

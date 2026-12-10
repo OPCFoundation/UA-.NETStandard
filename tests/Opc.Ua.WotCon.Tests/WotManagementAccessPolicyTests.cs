@@ -342,12 +342,12 @@ namespace Opc.Ua.WotCon.Tests
             Assert.That(file.Write, Is.Not.Null);
             WriteMethodState writeMethod = file.Write!;
             Assert.That(writeMethod.OnCall, Is.Not.Null);
-            ServiceResult write = writeMethod.OnCall!(
-                denied,
+            ServiceResult write = (await writeMethod.OnCall!(
+                new NodeCallbackContext(denied),
                 writeMethod,
                 file.NodeId,
                 1u,
-                ByteString.From([1, 2, 3]));
+                ByteString.From([1, 2, 3])).ConfigureAwait(false)).ServiceResult;
 
             Assert.That(ServiceResult.IsBad(write), Is.True);
             Assert.That(write.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadUserAccessDenied));
@@ -358,13 +358,12 @@ namespace Opc.Ua.WotCon.Tests
             // no valid handle is needed to prove the gate is wired.
             Assert.That(file.CloseAndUpdate, Is.Not.Null);
             CloseAndUpdateIWoTAssetTypeWoTFileMethodState closeAndUpdate = file.CloseAndUpdate!;
-            Assert.That(closeAndUpdate.OnCallAsync, Is.Not.Null);
-            ServiceResult close = (await closeAndUpdate.OnCallAsync!(
-                denied,
+            Assert.That(closeAndUpdate.OnCall, Is.Not.Null);
+            ServiceResult close = (await closeAndUpdate.OnCall!(
+                new NodeCallbackContext(denied),
                 closeAndUpdate,
                 file.NodeId,
-                1u,
-                default).ConfigureAwait(false)).ServiceResult;
+                1u).ConfigureAwait(false)).ServiceResult;
 
             Assert.That(ServiceResult.IsBad(close), Is.True);
             Assert.That(close.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadUserAccessDenied));
@@ -402,8 +401,8 @@ namespace Opc.Ua.WotCon.Tests
                 MockServer.Setup(s => s.MonitoredItemQueueFactory).Returns(m_monitoredItemQueueFactory);
 
                 var mockMaster = new Mock<IMasterNodeManager>();
-                var mockConfig = new Mock<IConfigurationNodeManager>();
-                mockMaster.Setup(m => m.ConfigurationNodeManager).Returns(mockConfig.Object);
+                var mockMetadata = new Mock<INamespaceMetadataService>();
+                MockServer.Setup(s => s.NamespaceMetadata).Returns(mockMetadata.Object);
                 MockServer.Setup(s => s.NodeManager).Returns(mockMaster.Object);
 
                 var serverSystemContext = new ServerSystemContext(MockServer.Object);

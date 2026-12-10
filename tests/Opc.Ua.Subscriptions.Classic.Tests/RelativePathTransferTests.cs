@@ -70,12 +70,13 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
             using ISession origin = await ClientFixture.ConnectAsync(
                 ServerUrl, SecurityPolicies.Basic256Sha256).ConfigureAwait(false);
             origin.DeleteSubscriptionsOnClose = false;
-            using var subscription = new Subscription(origin.DefaultSubscription)
+            using var subscription = new Subscription(origin.MessageContext.Telemetry)
             {
                 PublishingInterval = 100,
                 KeepAliveCount = 10,
                 LifetimeCount = 1000,
-                PublishingEnabled = true
+                PublishingEnabled = true,
+                Priority = 255
             };
             var item = new MonitoredItem(Telemetry)
             {

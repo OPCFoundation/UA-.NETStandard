@@ -62,7 +62,6 @@ namespace Opc.Ua.PubSub.Application
             m_actionResponders = [];
 
         private readonly PubSubApplicationOptions m_options = new();
-        private IUaPubSubDataStore? m_dataStore;
         private IDataSetSourceProvider? m_dataSetSourceProvider;
         private IDataSetSinkProvider? m_dataSetSinkProvider;
         private TimeProvider m_timeProvider = TimeProvider.System;
@@ -229,25 +228,6 @@ namespace Opc.Ua.PubSub.Application
             }
 
             m_dataSetSinkProvider = provider;
-            return this;
-        }
-
-        /// <summary>
-        /// Registers a legacy <see cref="IUaPubSubDataStore"/> as the
-        /// data source for every <c>PublishedDataSet</c> that does not
-        /// have an explicit <see cref="IPublishedDataSetSource"/>
-        /// registered via
-        /// <see cref="AddDataSetSource(string, IPublishedDataSetSource)"/>.
-        /// </summary>
-        /// <param name="dataStore">Legacy data store.</param>
-        /// <exception cref="ArgumentNullException"></exception>
-        public PubSubApplicationBuilder WithDataStore(IUaPubSubDataStore dataStore)
-        {
-            if (dataStore is null)
-            {
-                throw new ArgumentNullException(nameof(dataStore));
-            }
-            m_dataStore = dataStore;
             return this;
         }
 
@@ -750,10 +730,6 @@ namespace Opc.Ua.PubSub.Application
                 {
                     sources[name] = actionSource;
                     continue;
-                }
-                if (m_dataStore is not null)
-                {
-                    sources[name] = new DataStoreBackedPublishedDataSetSource(m_dataStore, pds);
                 }
             }
 

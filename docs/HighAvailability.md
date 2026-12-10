@@ -31,6 +31,7 @@ For distributed PubSub active/standby publishers and subscribers, see the PubSub
 - [Non-transparent failover modes and client actions (as per Part 4 §6.6.2.4.5)](#non-transparent-failover-modes-and-client-actions-as-per-part-4-66245)
 - [Manual failover and Maintenance (as per Part 4 §6.6.5)](#manual-failover-and-maintenance-as-per-part-4-665)
 - [HotAndMirrored and Transparent state mirroring](#hotandmirrored-and-transparent-state-mirroring)
+  - [Configure the freshness authority](#configure-the-freshness-authority)
   - [Active/passive address-space consistency](#activepassive-address-space-consistency)
   - [Strong active/passive historian](#strong-activepassive-historian)
 - [Client redundancy (as per Part 4 §6.6.3)](#client-redundancy-as-per-part-4-663)
@@ -336,7 +337,7 @@ To run Warm or Hot standbys on the *client* side, so that a second client proces
 
 ## Manual failover and Maintenance (as per Part 4 §6.6.5)
 
-OPC 10000-4 §6.6.5 allows a server to be taken out of the set by shutdown or by moving `ServiceLevel` to Maintenance, either through a vendor tool or `Server.RequestServerStateChange`. `AddRequestServerStateChange(...)` wires the standard method and validates administrative access through `IConfigurationNodeManager.HasApplicationSecureAdminAccess` unless `RequestServerStateChangeOptions.AdminAccessValidator` is supplied.
+OPC 10000-4 §6.6.5 allows a server to be taken out of the set by shutdown or by moving `ServiceLevel` to Maintenance, either through a vendor tool or `Server.RequestServerStateChange`. `AddRequestServerStateChange(...)` wires the standard method and validates administrative access through `IServerConfigurationService.HasApplicationSecureAdminAccess` (the `ServerConfiguration` service of the server's `IServerNodeManager`) unless `RequestServerStateChangeOptions.AdminAccessValidator` is supplied.
 
 The startup task updates `Server.ServiceLevel`, `Server.ServerStatus.State`, `Server.ServerStatus.SecondsTillShutdown`, `Server.ServerStatus.ShutdownReason`, and `Server.EstimatedReturnTime`. The current implementation publishes the requested maintenance/no-data state so clients back off; it does **not** install a transport-level hook that rejects newly created sessions.
 
@@ -1275,7 +1276,7 @@ replica that depends on it.
 
 ### Record context and plaintext ownership
 
-The 2.0 `IRecordProtector` contract requires a `ByteString context` on both `Protect`
+The `IRecordProtector` contract requires a `ByteString context` on both `Protect`
 and `TryUnprotect`. For stored records, use
 `RecordProtectionContext.Create(recordType, fullStoreKey)`: strict UTF-8 encoding
 of `recordType + "|" + fullStoreKey`. Type labels cannot contain `|`; keys retain

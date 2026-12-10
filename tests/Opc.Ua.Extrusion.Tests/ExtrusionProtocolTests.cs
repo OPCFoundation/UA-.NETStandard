@@ -66,8 +66,9 @@ namespace Opc.Ua.Extrusion.Tests
             Assert.That(device.Node.ClampClosed!.StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadWaitingForInitialData),
                 "Acknowledgement is not invented physical clamp feedback.");
-            ServiceResult wrong = await open.OnCallMethod2Async!(
-                caller, open, new NodeId("wrong-target", 1), [], [], CancellationToken.None).ConfigureAwait(false);
+            ServiceResult wrong = await open.OnCall!(
+                new NodeCallbackContext(caller, CancellationToken.None),
+                new MethodCall(open, new NodeId("wrong-target", 1), [], [])).ConfigureAwait(false);
             Assert.That(wrong.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadNodeIdInvalid));
             Assert.That(provider.Executions, Is.EqualTo(1));
         }
@@ -85,16 +86,24 @@ namespace Opc.Ua.Extrusion.Tests
             BaseVariableState pressure = filter.Node.BackflushPressure
                 ?? throw new AssertionException("The selected BackflushPressure was not created.");
             provider.Deny = true;
-            AttributeWriteResult denied = await pressure.OnWriteValueAsync!(m_fixture.Runtime.SystemContext,
-                pressure, NumericRange.Null, Variant.From(5.0), CancellationToken.None).ConfigureAwait(false);
+            var source = (CallbackValueSource)pressure.ValueSource;
+            var callContext = new NodeCallbackContext(m_fixture.Runtime.SystemContext, CancellationToken.None);
+            var write = new ValueWriteRequest(Variant.From(5.0), NumericRange.Null, StatusCodes.Good, DateTimeUtc.MinValue);
+            AttributeWriteResult denied = await source.Write!(callContext, pressure, write).ConfigureAwait(false);
             Assert.That(denied.Result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadUserAccessDenied));
             Assert.That(provider.Executions, Is.Zero);
             provider.Deny = false;
-            AttributeWriteResult accepted = await pressure.OnWriteValueAsync(m_fixture.Runtime.SystemContext,
-                pressure, NumericRange.Null, Variant.From(5.0), CancellationToken.None).ConfigureAwait(false);
+            AttributeWriteResult accepted = await source.Write(callContext, pressure, write).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(accepted.Result), Is.True);
-            AttributeReadResult read = await pressure.OnReadValueAsync!(m_fixture.Runtime.SystemContext,
-                pressure, NumericRange.Null, QualifiedName.Null, CancellationToken.None).ConfigureAwait(false);
+            ValueReadResult read = await source.Read!(
+                callContext,
+                pressure,
+                new ValueReadRequest(
+                    NumericRange.Null,
+                    QualifiedName.Null,
+                    pressure.WrappedValue,
+                    pressure.StatusCode,
+                    pressure.Timestamp)).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
                 Assert.That(read.Value.TryGetValue(out double value) && value == 5.0, Is.True);

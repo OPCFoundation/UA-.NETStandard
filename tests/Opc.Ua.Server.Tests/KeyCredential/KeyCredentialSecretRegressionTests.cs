@@ -418,9 +418,10 @@ namespace Opc.Ua.Server.Tests.KeyCredential
                     NodeId = KeyCredentialPushSubject.StandardConfigurationFolderNodeId
                 };
                 await m_subject.BindAsync(folder, Context).ConfigureAwait(false);
-                CreateCredentialMethodStateResult created = await folder.CreateCredential!.OnCallAsync!(
-                    Context, folder.CreateCredential, folder.NodeId, "Service", "urn:service",
-                    KeyCredentialBridgeOptions.DefaultProfileUri, [], CancellationToken.None).ConfigureAwait(false);
+                CreateCredentialMethodStateResult created = await folder.CreateCredential!.OnCall!(
+                    new NodeCallbackContext(Context),
+                    folder.CreateCredential, folder.NodeId, "Service", "urn:service",
+                    KeyCredentialBridgeOptions.DefaultProfileUri, []).ConfigureAwait(false);
                 var children = new System.Collections.Generic.List<BaseInstanceState>();
                 folder.GetChildren(Context, children);
                 Node = children.OfType<KeyCredentialConfigurationState>().Single(value => value.NodeId == created.CredentialNodeId);
@@ -432,9 +433,10 @@ namespace Opc.Ua.Server.Tests.KeyCredential
             public async Task<KeyCredentialUpdateMethodStateResult> UpdateAsync(
                 byte[] secret, string thumbprint, string policy, CancellationToken ct = default)
             {
-                return await Node.UpdateCredential!.OnCallAsync!(
-                    Context, Node.UpdateCredential, Node.NodeId, "credential-1",
-                    new ByteString(secret), thumbprint, policy, ct).ConfigureAwait(false);
+                return await Node.UpdateCredential!.OnCall!(
+                    new NodeCallbackContext(Context, ct),
+                    Node.UpdateCredential, Node.NodeId, "credential-1",
+                    new ByteString(secret), thumbprint, policy).ConfigureAwait(false);
             }
 
             /// <summary>
@@ -451,8 +453,9 @@ namespace Opc.Ua.Server.Tests.KeyCredential
             /// </summary>
             public async Task<GetEncryptingKeyMethodStateResult> GetKeyAsync(string policy)
             {
-                return await Node.GetEncryptingKey!.OnCallAsync!(
-                    Context, Node.GetEncryptingKey, Node.NodeId, "credential-1", policy, CancellationToken.None)
+                return await Node.GetEncryptingKey!.OnCall!(
+                    new NodeCallbackContext(Context),
+                    Node.GetEncryptingKey, Node.NodeId, "credential-1", policy)
                     .ConfigureAwait(false);
             }
 

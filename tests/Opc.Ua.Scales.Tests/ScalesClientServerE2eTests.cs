@@ -1733,7 +1733,7 @@ namespace Opc.Ua.Scales.Tests
             PropertyState<LocalizedText> text = variable.ValueAsText!;
             Assert.That(m_runtime.Manager.FindPredefinedNode(variable.NodeId), Is.SameAs(variable));
             Assert.That(m_runtime.Manager.FindPredefinedNode(text.NodeId), Is.SameAs(text));
-            Assert.That(variable.OnWriteValueAsync, Is.Not.Null);
+            Assert.That(variable.ValueSource, Is.SameAs(VariableValueSource.Stored));
             ArrayOf<EnumValueType> entries = variable.EnumValues!.Value;
             Assert.That(entries.Count, Is.GreaterThan(1));
             uint originalValue = variable.WrappedValue.GetUInt32();

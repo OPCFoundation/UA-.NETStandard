@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 // CA2000: system-under-test disposables are created per test and released at teardown;
 //   there is no cross-test resource leak. Suppressed file-level for the suite.
 #pragma warning disable CA2000 // Dispose objects before losing scope
@@ -38,12 +36,10 @@ namespace Opc.Ua.Server.Tests.Redundancy
         private const ushort NamespaceIndex = 1;
 
         /// <summary>
-        /// Verifies that startup seeds only the namespaces owned by synchronous and asynchronous node managers.
+        /// Verifies that startup seeds only the namespaces owned by the opted-in node manager.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task WiresSynchronizerAndSeedsOptedInNodeManagerAsync(
-            bool useAsyncNodeManager)
+        [Test]
+        public async Task WiresSynchronizerAndSeedsOptedInNodeManagerAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var messageContext = ServiceMessageContext.CreateEmpty(telemetry);
@@ -83,28 +79,15 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 DisplayName = new LocalizedText("Foreign")
             }).ConfigureAwait(false);
 
-            ILocalAddressSpaceSource source;
-            if (useAsyncNodeManager)
-            {
-                var nodeManager = new Mock<IAsyncNodeManager>();
-                nodeManager.SetupGet(m => m.NamespaceUris).Returns(["urn:test:wire"]);
-                nodeManager.As<ILocalAddressSpaceSource>()
-                    .Setup(s => s.CreateLocalAddressSpace())
-                    .Returns(addressSpace);
-                source = nodeManager.As<ILocalAddressSpaceSource>().Object;
-            }
-            else
-            {
-                var nodeManager = new Mock<INodeManager>();
-                nodeManager.SetupGet(m => m.NamespaceUris).Returns(["urn:test:wire"]);
-                nodeManager.As<ILocalAddressSpaceSource>()
-                    .Setup(s => s.CreateLocalAddressSpace())
-                    .Returns(addressSpace);
-                source = nodeManager.As<ILocalAddressSpaceSource>().Object;
-            }
+            var nodeManager = new Mock<IAsyncNodeManager>();
+            nodeManager.SetupGet(m => m.NamespaceUris).Returns(["urn:test:wire"]);
+            nodeManager.As<ILocalAddressSpaceSource>()
+                .Setup(s => s.CreateLocalAddressSpace())
+                .Returns(addressSpace);
+            ILocalAddressSpaceSource source = nodeManager.As<ILocalAddressSpaceSource>().Object;
 
             var masterNodeManager = new Mock<IMasterNodeManager>();
-            masterNodeManager.Setup(m => m.NodeManagers).Returns([]);
+            masterNodeManager.Setup(m => m.AsyncNodeManagers).Returns([]);
 
             var server = new Mock<IServerInternal>();
             server.Setup(s => s.Telemetry).Returns(telemetry);
@@ -181,7 +164,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 .Returns<NodeId>(nodeId => nodeId == ownedNodeId);
 
             var masterNodeManager = new Mock<IMasterNodeManager>();
-            masterNodeManager.Setup(m => m.NodeManagers).Returns([]);
+            masterNodeManager.Setup(m => m.AsyncNodeManagers).Returns([]);
             var server = new Mock<IServerInternal>();
             server.Setup(s => s.Telemetry).Returns(telemetry);
             server.Setup(s => s.MessageContext).Returns(messageContext);
@@ -229,16 +212,10 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 BrowseName = new QualifiedName(BrowseNames.Server),
                 DisplayName = new LocalizedText("Server")
             }).ConfigureAwait(false);
-            var diagnosticsNodeManager = new Mock<IDiagnosticsNodeManager>();
+            var serverNodeManager = new Mock<IServerNodeManager>();
             Mock<ILocalAddressSpaceSource> diagnosticsSource =
-                diagnosticsNodeManager.As<ILocalAddressSpaceSource>();
+                serverNodeManager.As<ILocalAddressSpaceSource>();
             diagnosticsSource
-                .Setup(value => value.CreateLocalAddressSpace())
-                .Returns(addressSpace);
-            var coreNodeManager = new Mock<ICoreNodeManager>();
-            Mock<ILocalAddressSpaceSource> coreSource =
-                coreNodeManager.As<ILocalAddressSpaceSource>();
-            coreSource
                 .Setup(value => value.CreateLocalAddressSpace())
                 .Returns(addressSpace);
             var server = new Mock<IServerInternal>();
@@ -248,7 +225,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             server.Setup(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
             server
                 .Setup(value => value.FindNodeManagers<ILocalAddressSpaceSource>())
-                .Returns([diagnosticsSource.Object, coreSource.Object]);
+                .Returns([diagnosticsSource.Object]);
             using var keyValueStore = new InMemorySharedKeyValueStore();
             await using var startup = new DistributedAddressSpaceStartupTask(
                 keyValueStore,
@@ -260,9 +237,8 @@ namespace Opc.Ua.Server.Tests.Redundancy
             Assert.That(
                 await store.TryGetNodeAsync(ObjectIds.Server).ConfigureAwait(false),
                 Is.Null,
-                "Replica-local core, diagnostics, and configuration nodes must never enter the shared address space.");
+                "Replica-local server (namespace 0) nodes must never enter the shared address space.");
             diagnosticsSource.Verify(value => value.CreateLocalAddressSpace(), Times.Never);
-            coreSource.Verify(value => value.CreateLocalAddressSpace(), Times.Never);
         }
 
         /// <summary>
@@ -294,7 +270,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 .Returns(secondSpace);
 
             var masterNodeManager = new Mock<IMasterNodeManager>();
-            masterNodeManager.Setup(m => m.NodeManagers).Returns([]);
+            masterNodeManager.Setup(m => m.AsyncNodeManagers).Returns([]);
             var server = new Mock<IServerInternal>();
             server.Setup(s => s.Telemetry).Returns(telemetry);
             server.Setup(s => s.MessageContext).Returns(messageContext);
@@ -358,7 +334,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 .Returns(true);
 
             var masterNodeManager = new Mock<IMasterNodeManager>();
-            masterNodeManager.Setup(m => m.NodeManagers).Returns([]);
+            masterNodeManager.Setup(m => m.AsyncNodeManagers).Returns([]);
             var server = new Mock<IServerInternal>();
             server.Setup(s => s.Telemetry).Returns(telemetry);
             server.Setup(s => s.MessageContext).Returns(messageContext);

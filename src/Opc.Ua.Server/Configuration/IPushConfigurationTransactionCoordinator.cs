@@ -14,7 +14,7 @@ namespace Opc.Ua.Server
     /// <remarks>
     /// <para>
     /// Exactly one Session may own the active transaction at a time.
-    /// <see cref="ConfigurationNodeManager"/> certificate handlers and the
+    /// <see cref="ServerConfigurationService"/> certificate handlers and the
     /// <see cref="TrustList"/> handlers instantiated with a coordinator
     /// stage their store/registry mutations as <see cref="PushConfigurationOperation"/>
     /// instances instead of applying them immediately. The staged
@@ -152,7 +152,7 @@ namespace Opc.Ua.Server
         /// may already reflect another Session's transaction started in the
         /// window after ownership is released. This mirrors the apply-local
         /// certificate-rotation collection used by
-        /// <see cref="ConfigurationNodeManager"/>.
+        /// <see cref="ServerConfigurationService"/>.
         /// </remarks>
         /// <param name="sessionId">
         /// The Session that owns the transaction being committed.
@@ -231,7 +231,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// A single staged store/registry mutation participating in the active
     /// PushManagement transaction. Instances are created by
-    /// <see cref="ConfigurationNodeManager"/> certificate handlers and by
+    /// <see cref="ServerConfigurationService"/> certificate handlers and by
     /// <see cref="TrustList"/> and registered with
     /// <see cref="IPushConfigurationTransactionCoordinator.Stage"/>.
     /// </summary>

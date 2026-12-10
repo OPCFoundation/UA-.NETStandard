@@ -12,7 +12,7 @@ bin-picking robot does not change this standalone sample's model or behavior.
 ## Run
 
 ```powershell
-dotnet run --project samples\Robotics\IntentEnabledRobot\IntentEnabledRobot.csproj -- --host localhost --port 62840
+dotnet run --project samples\Robotics\IntentEnabledRobot\IntentEnabledRobot.csproj --framework net10.0 -- --host localhost --port 62840
 ```
 
 Default endpoint: `opc.tcp://{host}:{port}/IntentEnabledRobot` with port `62840`.
@@ -30,7 +30,7 @@ UaLens's explicitly selected, managed .NET 10 sample launcher, which applies its
 own shorter lifetime bound. For example:
 
 ```powershell
-dotnet run --project samples\Robotics\IntentEnabledRobot\IntentEnabledRobot.csproj -- `
+dotnet run --project samples\Robotics\IntentEnabledRobot\IntentEnabledRobot.csproj --framework net10.0 -- `
     --host 127.0.0.1 --port 62840 --pki-root C:\Temp\IntentRobotPki `
     --autoaccept false --run-seconds 60
 ```

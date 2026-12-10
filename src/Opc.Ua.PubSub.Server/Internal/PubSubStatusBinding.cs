@@ -52,7 +52,7 @@ namespace Opc.Ua.PubSub.Server.Internal
 
         private readonly IPubSubApplication m_application;
         private readonly IPubSubDiagnostics m_diagnostics;
-        private readonly IDiagnosticsNodeManager m_diagnosticsNodeManager;
+        private readonly IServerNodeManager m_diagnosticsNodeManager;
         private readonly PubSubDiagnosticsExposure m_exposure;
         private readonly ILogger m_logger;
         private readonly Lock m_gate = new();
@@ -74,7 +74,7 @@ namespace Opc.Ua.PubSub.Server.Internal
         public PubSubStatusBinding(
             IPubSubApplication application,
             IPubSubDiagnostics diagnostics,
-            IDiagnosticsNodeManager diagnosticsNodeManager,
+            IServerNodeManager diagnosticsNodeManager,
             PubSubDiagnosticsExposure exposure,
             ITelemetryContext telemetry)
         {
@@ -138,7 +138,7 @@ namespace Opc.Ua.PubSub.Server.Internal
             else
             {
                 stateVar.Value = Variant.From(m_application.State.State);
-                stateVar.OnSimpleReadValue = OnReadStateValue;
+                stateVar.ValueSource = VariableValueSource.Callback(OnReadStateValue, null);
                 m_stateVariable = stateVar;
                 m_application.State.StateChanged += OnStateChanged;
             }
@@ -173,22 +173,24 @@ namespace Opc.Ua.PubSub.Server.Internal
                 m_disposed = true;
             }
             m_application.State.StateChanged -= OnStateChanged;
-            m_stateVariable?.OnSimpleReadValue = null;
+            m_stateVariable?.ValueSource = VariableValueSource.Stored;
             foreach (BoundCounter bound in m_boundCounters)
             {
-                bound.Variable.OnSimpleReadValue = null;
+                bound.Variable.ValueSource = VariableValueSource.Stored;
             }
         }
 
         private void BindCounter(BaseVariableState counter, PubSubDiagnosticsCounterKind kind)
         {
             counter.Value = Variant.From((uint)m_diagnostics.Read(kind));
-            counter.OnSimpleReadValue = (context, node, ref value) =>
-            {
-                long current = m_diagnostics.Read(kind);
-                value = Variant.From((uint)Math.Min(current, uint.MaxValue));
-                return ServiceResult.Good;
-            };
+            counter.ValueSource = VariableValueSource.Callback(
+                (NodeCallbackContext context, BaseVariableState node, ref Variant value) =>
+                {
+                    long current = m_diagnostics.Read(kind);
+                    value = Variant.From((uint)Math.Min(current, uint.MaxValue));
+                    return ServiceResult.Good;
+                },
+                null);
             lock (m_gate)
             {
                 m_boundCounters.Add(new BoundCounter(counter, kind));
@@ -196,8 +198,8 @@ namespace Opc.Ua.PubSub.Server.Internal
         }
 
         private ServiceResult OnReadStateValue(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext context,
+            BaseVariableState node,
             ref Variant value)
         {
             value = Variant.From(m_application.State.State);

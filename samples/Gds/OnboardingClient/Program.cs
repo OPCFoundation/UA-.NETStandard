@@ -58,17 +58,35 @@ try
         throw new ArgumentException("--externalAuthentication must be true or false.");
     }
     bool runExternalAuthentication = bool.TryParse(externalAuthentication, out bool external) && external;
-    string? fdoRendezvous = builder.Configuration["fdoRendezvous"];
-    if (fdoRendezvous != null)
+    ReadOnlySpan<string> fdoOptions =
+    [
+        "fdoVersion", "fdoRendezvous", "fdoOwner", "fdoDeviceGuid", "fdoManufacturerKeyHash",
+        "fdoAttestationStore", "fdoAttestationThumbprint", "fdoProvisioningRecord", "fdoProvisioningDirectory",
+        "fdoJournalDirectory", "fdoEnrollmentTrustedPath", "fdoEnrollmentIssuerPath"
+    ];
+    bool runFdo = false;
+    foreach (string key in fdoOptions)
+    {
+        if (builder.Configuration[key] != null)
+        {
+            runFdo = true;
+            break;
+        }
+    }
+#if ENABLE_FDO_ONBOARDING
+    Guid fdoInitialRecordId = Guid.Empty;
+#endif
+    if (runFdo)
     {
 #if ENABLE_FDO_ONBOARDING
         if (!runPull || softwareStatus != null || runExternalAuthentication)
         {
-            throw new ArgumentException("--fdoRendezvous requires --pull and cannot be combined with other modes.");
+            throw new ArgumentException("FDO requires --pull and cannot be combined with other authentication modes.");
         }
+        fdoInitialRecordId = FdoEnrollment.Configure(builder.Configuration, builder.Services);
         runExternalAuthentication = true;
 #else
-        throw new ArgumentException("Build with -p:EnableFdoOnboarding=true to use --fdoRendezvous.");
+        throw new ArgumentException("Build with -p:EnableFdoOnboarding=true to use FDO.");
 #endif
     }
     if (runExternalAuthentication && (!runPull ||
@@ -282,9 +300,11 @@ try
             }
         }
 #if ENABLE_FDO_ONBOARDING
-        if (fdoRendezvous != null)
+        ByteString fdoLeaf = default;
+        if (runFdo)
         {
-            await FdoEnrollment.RunAsync(builder.Configuration, host.Services, ct).ConfigureAwait(false);
+            fdoLeaf = await FdoEnrollment.RunAsync(builder.Configuration, host.Services, fdoInitialRecordId, ct)
+                .ConfigureAwait(false);
         }
 #endif
         Func<CancellationToken, Task<ManagedSession>> connect =
@@ -294,6 +314,15 @@ try
             .ConfigureAwait(false);
         await using var sessionLifetime = session.ConfigureAwait(false);
         selectedSession = session;
+#if ENABLE_FDO_ONBOARDING
+        if (fdoInitialRecordId != Guid.Empty)
+        {
+            int count = await FdoEnrollment.GetManagersAsync(
+                session, fdoLeaf, host.Services.GetRequiredService<ITelemetryContext>(), ct).ConfigureAwait(false);
+            Console.WriteLine($"PULL_DCA_EXTERNAL_AUTHENTICATED {count}");
+            return 0;
+        }
+#endif
         if (appliedPullRecovered)
         {
             DevicePullJournalCheckpoint installed = await host.Services.GetRequiredService<DevicePullJournal>()

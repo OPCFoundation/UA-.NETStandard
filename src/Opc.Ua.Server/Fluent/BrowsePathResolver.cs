@@ -46,7 +46,7 @@ namespace Opc.Ua.Server.Fluent
         /// <param name="rootResolver">
         /// Delegate that returns the root <see cref="NodeState"/> for a
         /// given <see cref="QualifiedName"/> (typically the predefined-nodes
-        /// dictionary of a <c>CustomNodeManager2</c>).
+        /// dictionary of an <c>AsyncCustomNodeManager</c>).
         /// </param>
         /// <exception cref="ArgumentNullException"/>
         /// <exception cref="ServiceResultException"/>

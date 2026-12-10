@@ -34,7 +34,7 @@ namespace Opc.Ua.Server.Tests
             m_mockServer = new Mock<IServerInternal>();
             m_mockLogger = new Mock<ILogger>();
             var mockMasterNodeManager = new Mock<IMasterNodeManager>();
-            var mockConfigurationNodeManager = new Mock<IConfigurationNodeManager>();
+            var mockServerNodeManager = new Mock<IServerNodeManager>();
 
             var namespaceTable = new NamespaceTable();
             namespaceTable.Append("http://test.org/UA/UserManagement/");
@@ -44,8 +44,8 @@ namespace Opc.Ua.Server.Tests
             m_mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(namespaceTable));
             m_mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             m_mockServer.Setup(s => s.NodeManager).Returns(mockMasterNodeManager.Object);
-            mockMasterNodeManager.Setup(m => m.ConfigurationNodeManager)
-                .Returns(mockConfigurationNodeManager.Object);
+            mockMasterNodeManager.Setup(m => m.ServerNodeManager)
+                .Returns(mockServerNodeManager.Object);
 
             var mockTelemetry = new Mock<ITelemetryContext>();
             m_mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
@@ -217,15 +217,14 @@ namespace Opc.Ua.Server.Tests
                     MessageSecurityMode.SignAndEncrypt,
                     BuildIdentity(UserTokenType.UserName, "operator", ObjectIds.WellKnownRole_Operator));
 
-                AddUserMethodStateResult result = await state.AddUser!.OnCallAsync!(
-                    context,
+                AddUserMethodStateResult result = await state.AddUser!.OnCall!(
+                    new NodeCallbackContext(context),
                     state.AddUser,
                     state.NodeId,
                     "alice",
                     "password",
                     (uint)UserConfigurationMask.None,
-                    "Alice",
-                    CancellationToken.None).ConfigureAwait(false);
+                    "Alice").ConfigureAwait(false);
 
                 Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
                 m_userManagement.Verify(
@@ -284,15 +283,14 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(binding, Is.Not.Null);
                 SessionSystemContext context = BuildAdminContext();
 
-                AddUserMethodStateResult addResult = await state.AddUser!.OnCallAsync!(
-                    context,
+                AddUserMethodStateResult addResult = await state.AddUser!.OnCall!(
+                    new NodeCallbackContext(context),
                     state.AddUser,
                     state.NodeId,
                     "alice",
                     "password",
                     (uint)UserConfigurationMask.None,
-                    "Alice",
-                    CancellationToken.None).ConfigureAwait(false);
+                    "Alice").ConfigureAwait(false);
 
                 Assert.That(ServiceResult.IsGood(addResult.ServiceResult), Is.True);
                 Assert.That(state.Users!.Value, Has.Count.EqualTo(1));
@@ -300,8 +298,8 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(state.Users.Value[0].UserConfiguration, Is.EqualTo((uint)UserConfigurationMask.None));
                 Assert.That(state.Users.Value[0].Description, Is.EqualTo("Alice"));
 
-                ModifyUserMethodStateResult modifyResult = await state.ModifyUser!.OnCallAsync!(
-                    context,
+                ModifyUserMethodStateResult modifyResult = await state.ModifyUser!.OnCall!(
+                    new NodeCallbackContext(context),
                     state.ModifyUser,
                     state.NodeId,
                     "alice",
@@ -310,8 +308,7 @@ namespace Opc.Ua.Server.Tests
                     true,
                     (uint)UserConfigurationMask.Disabled,
                     true,
-                    "Disabled",
-                    CancellationToken.None).ConfigureAwait(false);
+                    "Disabled").ConfigureAwait(false);
 
                 Assert.That(ServiceResult.IsGood(modifyResult.ServiceResult), Is.True);
                 Assert.That(state.Users!.Value, Has.Count.EqualTo(1));
@@ -321,12 +318,11 @@ namespace Opc.Ua.Server.Tests
                     Is.EqualTo((uint)UserConfigurationMask.Disabled));
                 Assert.That(state.Users.Value[0].Description, Is.EqualTo("Disabled"));
 
-                RemoveUserMethodStateResult removeResult = await state.RemoveUser!.OnCallAsync!(
-                    context,
+                RemoveUserMethodStateResult removeResult = await state.RemoveUser!.OnCall!(
+                    new NodeCallbackContext(context),
                     state.RemoveUser,
                     state.NodeId,
-                    "alice",
-                    CancellationToken.None).ConfigureAwait(false);
+                    "alice").ConfigureAwait(false);
 
                 Assert.That(ServiceResult.IsGood(removeResult.ServiceResult), Is.True);
                 Assert.That(state.Users!.Value, Is.Empty);
@@ -366,13 +362,12 @@ namespace Opc.Ua.Server.Tests
                     MessageSecurityMode.SignAndEncrypt,
                     BuildIdentity(UserTokenType.IssuedToken, "alice", ObjectIds.WellKnownRole_SecurityAdmin));
 
-                ChangePasswordMethodStateResult result = await state.ChangePassword!.OnCallAsync!(
-                    context,
+                ChangePasswordMethodStateResult result = await state.ChangePassword!.OnCall!(
+                    new NodeCallbackContext(context),
                     state.ChangePassword,
                     state.NodeId,
                     "old",
-                    "new",
-                    CancellationToken.None).ConfigureAwait(false);
+                    "new").ConfigureAwait(false);
 
                 Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
                 m_userManagement.Verify(
@@ -415,13 +410,12 @@ namespace Opc.Ua.Server.Tests
                     MessageSecurityMode.SignAndEncrypt,
                     BuildIdentity(UserTokenType.UserName, "alice", ObjectIds.WellKnownRole_Observer));
 
-                ChangePasswordMethodStateResult result = await state.ChangePassword!.OnCallAsync!(
-                    context,
+                ChangePasswordMethodStateResult result = await state.ChangePassword!.OnCall!(
+                    new NodeCallbackContext(context),
                     state.ChangePassword,
                     state.NodeId,
                     "old",
-                    "new",
-                    CancellationToken.None).ConfigureAwait(false);
+                    "new").ConfigureAwait(false);
 
                 Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
                 m_userManagement.Verify(m => m.ChangePassword("alice", "old", "new"), Times.Once);
@@ -464,12 +458,11 @@ namespace Opc.Ua.Server.Tests
                 UserManagementBinding.Bind(manager, m_userManagement.Object, sessionManager.Object);
             Assert.That(binding, Is.Not.Null);
 
-            RemoveUserMethodStateResult result = await state.RemoveUser!.OnCallAsync!(
-                BuildAdminContext(),
+            RemoveUserMethodStateResult result = await state.RemoveUser!.OnCall!(
+                new NodeCallbackContext(BuildAdminContext()),
                 state.RemoveUser,
                 state.NodeId,
-                "bob",
-                CancellationToken.None).ConfigureAwait(false);
+                "bob").ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
             m_mockServer.Verify(s => s.CloseSessionAsync(
@@ -938,13 +931,15 @@ namespace Opc.Ua.Server.Tests
         {
             if (remove)
             {
-                RemoveUserMethodStateResult result = await state.RemoveUser!.OnCallAsync!(
-                    context, state.RemoveUser, state.NodeId, "bob", cancellationToken).ConfigureAwait(false);
+                RemoveUserMethodStateResult result = await state.RemoveUser!.OnCall!(
+                    new NodeCallbackContext(context, cancellationToken),
+                    state.RemoveUser, state.NodeId, "bob").ConfigureAwait(false);
                 return result.ServiceResult;
             }
-            ModifyUserMethodStateResult modified = await state.ModifyUser!.OnCallAsync!(
-                context, state.ModifyUser, state.NodeId, "bob", false, string.Empty, true,
-                (uint)UserConfigurationMask.Disabled, false, string.Empty, cancellationToken).ConfigureAwait(false);
+            ModifyUserMethodStateResult modified = await state.ModifyUser!.OnCall!(
+                new NodeCallbackContext(context, cancellationToken),
+                state.ModifyUser, state.NodeId, "bob", false, string.Empty, true,
+                (uint)UserConfigurationMask.Disabled, false, string.Empty).ConfigureAwait(false);
             return modified.ServiceResult;
         }
     }

@@ -80,7 +80,7 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         /// <remarks>
         /// When the parent is owned by another node manager (e.g. the
-        /// Objects folder managed by the CoreNodeManager), the matching
+        /// Objects folder managed by the server node manager), the matching
         /// forward reference is published automatically at the end of
         /// <c>Configure</c> by the
         /// <c>FluentNodeManagerBase.CompleteConfigureAsync</c> pass —
@@ -102,7 +102,7 @@ namespace Opc.Ua.Server.Fluent
         /// reference to <see cref="ObjectIds.ObjectsFolder"/>. Shorthand
         /// for <c>OrganizedBy(ObjectIds.ObjectsFolder)</c>; see
         /// <see cref="OrganizedBy(INodeBuilder, NodeId)"/> for how the
-        /// forward edge reaches the CoreNodeManager.
+        /// forward edge reaches the server node manager.
         /// </summary>
         /// <param name="builder">The owning node builder.</param>
         /// <returns>The same builder, for chaining.</returns>
@@ -348,63 +348,33 @@ namespace Opc.Ua.Server.Fluent
             }
 
             /// <inheritdoc/>
-            public INodeBuilder OnRead(NodeValueEventHandler handler)
+            public INodeBuilder OnRead(ValueReadCallback handler)
             {
-                return SetVariable(v => v.OnReadValue = handler);
+                return Wire(node => FluentValueSlots.AddCallback(node, handler ?? throw new ArgumentNullException(nameof(handler)), null));
             }
 
             /// <inheritdoc/>
-            public INodeBuilder OnRead(NodeValueSimpleEventHandler handler)
+            public INodeBuilder OnWrite(ValueWriteCallback handler)
             {
-                return SetVariable(v => v.OnSimpleReadValue = handler);
+                return Wire(node => FluentValueSlots.AddCallback(node, null, handler ?? throw new ArgumentNullException(nameof(handler))));
             }
 
             /// <inheritdoc/>
-            public INodeBuilder OnWrite(NodeValueEventHandler handler)
+            public INodeBuilder WithValueSource(VariableValueSource source)
             {
-                return SetVariable(v => v.OnWriteValue = handler);
+                return Wire(node => FluentValueSlots.SetSource(node, source));
             }
 
             /// <inheritdoc/>
-            public INodeBuilder OnWrite(NodeValueSimpleEventHandler handler)
+            public INodeBuilder OnCall(MethodCallHandler handler)
             {
-                return SetVariable(v => v.OnSimpleWriteValue = handler);
+                return Wire(node => FluentValueSlots.SetCall(node, handler));
             }
 
             /// <inheritdoc/>
-            public INodeBuilder OnRead(NodeValueEventHandlerAsync handler)
+            public INodeBuilder UseMiddleware(AttributeMiddleware middleware)
             {
-                return SetVariable(v => v.OnReadValueAsync = handler);
-            }
-
-            /// <inheritdoc/>
-            public INodeBuilder OnRead(NodeValueSimpleEventHandlerAsync handler)
-            {
-                return SetVariable(v => v.OnSimpleReadValueAsync = handler);
-            }
-
-            /// <inheritdoc/>
-            public INodeBuilder OnWrite(NodeValueWriteEventHandlerAsync handler)
-            {
-                return SetVariable(v => v.OnWriteValueAsync = handler);
-            }
-
-            /// <inheritdoc/>
-            public INodeBuilder OnWrite(NodeValueSimpleWriteEventHandlerAsync handler)
-            {
-                return SetVariable(v => v.OnSimpleWriteValueAsync = handler);
-            }
-
-            /// <inheritdoc/>
-            public INodeBuilder OnCall(GenericMethodCalledEventHandler2 handler)
-            {
-                return SetMethod(m => m.OnCallMethod2 = handler);
-            }
-
-            /// <inheritdoc/>
-            public INodeBuilder OnCall(GenericMethodCalledEventHandler2Async handler)
-            {
-                return SetMethod(m => m.OnCallMethod2Async = handler);
+                return Wire(node => node.UseMiddleware(middleware));
             }
 
             /// <inheritdoc/>
@@ -534,39 +504,13 @@ namespace Opc.Ua.Server.Fluent
                 return new VariableBuilder<TValue>(Builder, variable);
             }
 
-            private AdHocNodeBuilder<TState> SetVariable(Action<BaseVariableState> wire)
-            {
-                FluentNodeRegistration.EnsureGraphAuthoringOpen(Builder);
-                if (Node is not BaseVariableState v)
-                {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadInvalidArgument,
-                        "Cannot wire variable callback on '{0}' (not a BaseVariableState).",
-                        Node.BrowseName);
-                }
-                wire(v);
-                return this;
-            }
-
             /// <summary>
-            /// Assigns an ordinary handler only while graph authoring is open and no complete handler is installed.
+            /// Wires a value source, call handler or middleware after checking that graph authoring is open.
             /// </summary>
-            /// <param name="wire">The ordinary method-handler assignment.</param>
-            /// <exception cref="ServiceResultException">
-            /// The node is not a method, the graph is sealed, or a complete-result handler is installed.
-            /// </exception>
-            private AdHocNodeBuilder<TState> SetMethod(Action<MethodState> wire)
+            private AdHocNodeBuilder<TState> Wire(Action<NodeState> wire)
             {
                 FluentNodeRegistration.EnsureGraphAuthoringOpen(Builder);
-                if (Node is not MethodState m)
-                {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadInvalidArgument,
-                        "Cannot wire method callback on '{0}' (not a MethodState).",
-                        Node.BrowseName);
-                }
-                m.ThrowIfCompleteHandlerRegistered();
-                wire(m);
+                wire(Node);
                 return this;
             }
         }

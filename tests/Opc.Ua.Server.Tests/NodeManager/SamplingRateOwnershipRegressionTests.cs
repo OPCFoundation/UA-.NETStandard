@@ -33,13 +33,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(retired.ApplyChanges(), Is.True);
                 }
 
-                using MonitoredItem first = CreateItem(server.Object, nodeManager.Object, 1, 125);
-                Assert.That(surviving.StartMonitoring(context, first), Is.True);
+                using DataChangeMonitoredItem first = CreateItem(server.Object, nodeManager.Object, 1, 125);
+                Assert.That(surviving.StartMonitoring(context, first.AsData()), Is.True);
                 Assert.That(first.SamplingInterval, Is.EqualTo(200));
 
                 using var later = new SamplingGroup(server.Object, nodeManager.Object, rates, context, 225);
-                using MonitoredItem second = CreateItem(server.Object, nodeManager.Object, 2, 225);
-                Assert.That(later.StartMonitoring(context, second), Is.True);
+                using DataChangeMonitoredItem second = CreateItem(server.Object, nodeManager.Object, 2, 225);
+                Assert.That(later.StartMonitoring(context, second.AsData()), Is.True);
                 Assert.Multiple(() =>
                 {
                     Assert.That(second.SamplingInterval, Is.EqualTo(300));
@@ -64,23 +64,23 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using OperationContext context = CreateContext();
                 using var manager = new SamplingGroupManager(
                     server.Object, nodeManager.Object, 10, 10, [new SamplingRateGroup(100, 100, 9)]);
-                using MonitoredItem first = CreateItem(server.Object, nodeManager.Object, 1, 125);
-                manager.StartMonitoring(context, first);
+                using DataChangeMonitoredItem first = CreateItem(server.Object, nodeManager.Object, 1, 125);
+                manager.StartMonitoring(context, first.AsData());
                 Assert.That(first.SamplingInterval, Is.EqualTo(200));
-                manager.StopMonitoring(first);
+                manager.StopMonitoring(first.AsData());
                 manager.ApplyChanges();
 
-                using MonitoredItem second = CreateItem(server.Object, nodeManager.Object, 2, 125);
-                using MonitoredItem third = CreateItem(server.Object, nodeManager.Object, 3, 175);
-                manager.StartMonitoring(context, second);
-                manager.StartMonitoring(context, third);
+                using DataChangeMonitoredItem second = CreateItem(server.Object, nodeManager.Object, 2, 125);
+                using DataChangeMonitoredItem third = CreateItem(server.Object, nodeManager.Object, 3, 175);
+                manager.StartMonitoring(context, second.AsData());
+                manager.StartMonitoring(context, third.AsData());
                 Assert.Multiple(() =>
                 {
                     Assert.That(second.SamplingInterval, Is.EqualTo(200));
                     Assert.That(third.SamplingInterval, Is.EqualTo(200));
                 });
-                manager.StopMonitoring(second);
-                manager.StopMonitoring(third);
+                manager.StopMonitoring(second.AsData());
+                manager.StopMonitoring(third.AsData());
                 manager.ApplyChanges();
             }
         }
@@ -99,13 +99,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Creates a reporting data-change item with the requested sampling interval for rate revision.
         /// </summary>
-        private static MonitoredItem CreateItem(
+        private static DataChangeMonitoredItem CreateItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
             uint id,
             double samplingInterval)
         {
-            return new MonitoredItem(
+            return new DataChangeMonitoredItem(
                 server,
                 nodeManager,
                 new NodeHandle(),

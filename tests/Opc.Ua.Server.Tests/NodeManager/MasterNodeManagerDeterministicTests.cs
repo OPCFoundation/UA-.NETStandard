@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -183,9 +181,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(
                 () => new MasterNodeManager(
                     null!,
-                    m_fixture.Config,
-                    null,
-                    Array.Empty<INodeManager>()),
+                    m_fixture.Config),
                 Throws.TypeOf<ArgumentNullException>()
                     .With.Property("ParamName").EqualTo("server"));
         }
@@ -196,47 +192,34 @@ namespace Opc.Ua.Server.Tests
             Assert.That(
                 () => new MasterNodeManager(
                     m_server.CurrentInstance,
-                    null!,
-                    null,
-                    Array.Empty<INodeManager>()),
+                    null!),
                 Throws.TypeOf<ArgumentNullException>()
                     .With.Property("ParamName").EqualTo("configuration"));
         }
 
         [Test]
-        public void Constructor_NoAdditionalManagers_RegistersConfigurationAndCore()
+        public void ConstructorWithoutAdditionalManagersRegistersOnlyServerNodeManager()
         {
             using MasterNodeManager sut = CreateMasterNodeManager();
 
-            Assert.That(sut.AsyncNodeManagers, Has.Count.EqualTo(2));
-            Assert.That(sut.NodeManagers, Has.Count.EqualTo(2));
+            Assert.That(sut.AsyncNodeManagers, Has.Count.EqualTo(1));
+            Assert.That(sut.AsyncNodeManagers[0], Is.SameAs(sut.ServerNodeManager));
         }
 
         /// <summary>
-        /// Cleanup callbacks after routing withdrawal must see an unresolved node rather than index a missing core.
+        /// Cleanup callbacks after routing withdrawal must see an unresolved node rather than index a missing system manager.
         /// </summary>
-        [TestCase(false, (ushort)0)]
-        [TestCase(true, (ushort)0)]
-        [TestCase(false, ushort.MaxValue)]
-        [TestCase(true, ushort.MaxValue)]
-        public async Task HandleResolutionAfterRoutingWithdrawalReturnsUnresolvedAsync(bool synchronous, ushort ns)
+        [TestCase((ushort)0)]
+        [TestCase(ushort.MaxValue)]
+        public async Task HandleResolutionAfterRoutingWithdrawalReturnsUnresolvedAsync(ushort ns)
         {
             MasterNodeManager manager = CreateMasterNodeManager();
             await manager.DisposeAsync().ConfigureAwait(false);
             var nodeId = new NodeId(1, ns);
-            if (synchronous)
-            {
-                object? handle = manager.GetManagerHandle(nodeId, out INodeManager? owner);
-                Assert.That(handle, Is.Null);
-                Assert.That(owner, Is.Null);
-            }
-            else
-            {
-                (object? handle, IAsyncNodeManager? owner) = await manager.GetManagerHandleAsync(nodeId)
-                    .ConfigureAwait(false);
-                Assert.That(handle, Is.Null);
-                Assert.That(owner, Is.Null);
-            }
+            (NodeHandle? handle, IAsyncNodeManager? owner) = await ((IMasterNodeManager)manager)
+                .GetManagerHandleAsync(nodeId).ConfigureAwait(false);
+            Assert.That(handle, Is.Null);
+            Assert.That(owner, Is.Null);
         }
 
         [Test]
@@ -249,8 +232,8 @@ namespace Opc.Ua.Server.Tests
             using (MasterNodeManager first = CreateMasterNodeManager())
             using (MasterNodeManager second = CreateMasterNodeManager())
             {
-                ServerSystemContext firstContext = ((CoreNodeManager)first.CoreNodeManager!).SystemContext;
-                ServerSystemContext secondContext = ((CoreNodeManager)second.CoreNodeManager!).SystemContext;
+                ServerSystemContext firstContext = ((AsyncCustomNodeManager)first.ServerNodeManager!).SystemContext;
+                ServerSystemContext secondContext = ((AsyncCustomNodeManager)second.ServerNodeManager!).SystemContext;
                 Assert.Multiple(() =>
                 {
                     Assert.That(firstContext.TypeTable, Is.Not.SameAs(originalTypes));
@@ -1374,7 +1357,7 @@ namespace Opc.Ua.Server.Tests
         public async Task DeleteMonitoredItemsAsyncDetachedItemReturnsGoodAsync()
         {
             using MasterNodeManager sut = CreateMasterNodeManager();
-            using MonitoredItem item = CreateDetachedMonitoredItem();
+            using var item = CreateDetachedMonitoredItem();
             var itemsToDelete = new List<IMonitoredItem> { item };
             var errors = new List<ServiceResult> { ServiceResult.Good };
 
@@ -1404,13 +1387,7 @@ namespace Opc.Ua.Server.Tests
             IAsyncNodeManager? currentOwner = owner.Object;
             item.SetupGet(monitoredItem => monitoredItem.NodeManager).Returns(() => currentOwner);
             item.As<IMonitoredItemGenerationBinding>().SetupGet(binding => binding.IsRemoved).Returns(true);
-            owner.Setup(manager => manager.DeleteMonitoredItemsAsync(
-                    It.IsAny<OperationContext>(),
-                    It.IsAny<IList<IMonitoredItem>>(),
-                    It.IsAny<IList<bool>>(),
-                    It.IsAny<IList<ServiceResult>>(),
-                    It.IsAny<CancellationToken>()))
-                .Callback((
+            owner.SetupDeleteMonitoredItems((
                     OperationContext _,
                     IList<IMonitoredItem> _,
                     IList<bool> processed,
@@ -1424,8 +1401,8 @@ namespace Opc.Ua.Server.Tests
                         processed[0] = true;
                         results[0] = StatusCodes.BadMonitoredItemIdInvalid;
                     }
-                })
-                .Returns(default(ValueTask));
+                    return default;
+                });
             var errors = new List<ServiceResult> { ServiceResult.Good };
 
             using OperationContext context = CreateContext();
@@ -1450,13 +1427,7 @@ namespace Opc.Ua.Server.Tests
             var item = new Mock<IMonitoredItem>();
             item.SetupGet(monitoredItem => monitoredItem.NodeManager).Returns(owner.Object);
             item.As<IMonitoredItemGenerationBinding>().SetupGet(binding => binding.IsRemoved).Returns(true);
-            owner.Setup(manager => manager.DeleteMonitoredItemsAsync(
-                    It.IsAny<OperationContext>(),
-                    It.IsAny<IList<IMonitoredItem>>(),
-                    It.IsAny<IList<bool>>(),
-                    It.IsAny<IList<ServiceResult>>(),
-                    It.IsAny<CancellationToken>()))
-                .Callback((
+            owner.SetupDeleteMonitoredItems((
                     OperationContext _,
                     IList<IMonitoredItem> _,
                     IList<bool> processed,
@@ -1465,8 +1436,8 @@ namespace Opc.Ua.Server.Tests
                 {
                     processed[0] = true;
                     results[0] = StatusCodes.BadMonitoredItemIdInvalid;
-                })
-                .Returns(default(ValueTask));
+                    return default;
+                });
             var errors = new List<ServiceResult> { ServiceResult.Good };
 
             using OperationContext context = CreateContext();
@@ -1484,7 +1455,7 @@ namespace Opc.Ua.Server.Tests
         public async Task ModifyMonitoredItemsAsyncDetachedItemUpdatesParametersAndKeepsBadDataAsync()
         {
             using MasterNodeManager sut = CreateMasterNodeManager();
-            using MonitoredItem item = CreateDetachedMonitoredItem();
+            using var item = CreateDetachedMonitoredItem();
             ((IMonitoredItemGenerationBinding)item).Invalidate(terminal: false);
             Assert.That(item.IsReadyToPublish, Is.True);
             var request = new MonitoredItemModifyRequest
@@ -1515,7 +1486,6 @@ namespace Opc.Ua.Server.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
-                Assert.That(request.Processed, Is.True);
                 Assert.That(item.ClientHandle, Is.EqualTo(43U));
                 Assert.That(item.SamplingInterval, Is.EqualTo(2000));
                 Assert.That(item.QueueSize, Is.EqualTo(4U));
@@ -1530,7 +1500,7 @@ namespace Opc.Ua.Server.Tests
         public async Task ModifyMonitoredItemsAsyncDetachedItemNegativeIntervalUsesPublishingIntervalAsync()
         {
             using MasterNodeManager sut = CreateMasterNodeManager();
-            using MonitoredItem item = CreateDetachedMonitoredItem();
+            using var item = CreateDetachedMonitoredItem();
             var subscription = new Mock<ISubscription>();
             subscription.SetupGet(value => value.PublishingInterval).Returns(750);
             item.SubscriptionCallback = subscription.Object;
@@ -1566,7 +1536,7 @@ namespace Opc.Ua.Server.Tests
         public async Task ModifyMonitoredItemsAsyncDetachedItemWithFilterReportsUnsupportedFilterAsync()
         {
             using MasterNodeManager sut = CreateMasterNodeManager();
-            using MonitoredItem item = CreateDetachedMonitoredItem();
+            using var item = CreateDetachedMonitoredItem();
             ((IMonitoredItemGenerationBinding)item).Invalidate(terminal: false);
             var request = new MonitoredItemModifyRequest
             {
@@ -1616,7 +1586,7 @@ namespace Opc.Ua.Server.Tests
                 Value = new Variant(new ExtensionObject(euRange))
             });
             using MasterNodeManager sut = CreateMasterNodeManager();
-            using MonitoredItem item = CreateDetachedMonitoredItem(
+            using var item = CreateDetachedMonitoredItem(
                 managerHandle: new NodeHandle(variable.NodeId, variable));
             ((IMonitoredItemGenerationBinding)item).Invalidate(terminal: false);
 
@@ -1704,7 +1674,7 @@ namespace Opc.Ua.Server.Tests
         public async Task SetMonitoringModeAsyncUnboundItemReportsOnlyConfirmedNodeLossAsync(bool lost)
         {
             using MasterNodeManager sut = CreateMasterNodeManager();
-            using MonitoredItem item = CreateDetachedMonitoredItem(MonitoringMode.Disabled);
+            using var item = CreateDetachedMonitoredItem(MonitoringMode.Disabled);
             var binding = (IMonitoredItemGenerationBinding)item;
             if (lost)
             {
@@ -1776,7 +1746,7 @@ namespace Opc.Ua.Server.Tests
         public async Task TransferMonitoredItemsAsyncUnboundItemReportsOnlyConfirmedNodeLossAsync(bool lost)
         {
             using MasterNodeManager sut = CreateMasterNodeManager();
-            using MonitoredItem item = CreateDetachedMonitoredItem();
+            using var item = CreateDetachedMonitoredItem();
             var binding = (IMonitoredItemGenerationBinding)item;
             if (lost)
             {
@@ -1828,15 +1798,7 @@ namespace Opc.Ua.Server.Tests
             int laterForwardCalls = 0;
             bool failNextDestinationCallback = true;
 
-            owner.Setup(nodeManager => nodeManager.TransferMonitoredItemsAsync(
-                    It.IsAny<OperationContext>(),
-                    It.IsAny<bool>(),
-                    It.IsAny<IList<IMonitoredItem>>(),
-                    It.IsAny<IList<bool>>(),
-                    It.IsAny<IList<ServiceResult>>(),
-                    It.IsAny<MonitoredItemTransferOptions>(),
-                    It.IsAny<CancellationToken>()))
-                .Callback<OperationContext, bool, IList<IMonitoredItem>, IList<bool>, IList<ServiceResult>, MonitoredItemTransferOptions, CancellationToken>(
+            owner.SetupTransferMonitoredItems(
                     (context, sendInitialValues, monitoredItems, processedItems, errors, transferOptions, _) =>
                     {
                         for (int ii = 0; ii < monitoredItems.Count; ii++)
@@ -1855,17 +1817,9 @@ namespace Opc.Ua.Server.Tests
                         }
                         observedOwner = context.Session;
                         ownerForwardCalls++;
-                    })
-                .Returns(default(ValueTask));
-            laterOwner.Setup(nodeManager => nodeManager.TransferMonitoredItemsAsync(
-                    It.IsAny<OperationContext>(),
-                    It.IsAny<bool>(),
-                    It.IsAny<IList<IMonitoredItem>>(),
-                    It.IsAny<IList<bool>>(),
-                    It.IsAny<IList<ServiceResult>>(),
-                    It.IsAny<MonitoredItemTransferOptions>(),
-                    It.IsAny<CancellationToken>()))
-                .Callback<OperationContext, bool, IList<IMonitoredItem>, IList<bool>, IList<ServiceResult>, MonitoredItemTransferOptions, CancellationToken>(
+                        return default;
+                    });
+            laterOwner.SetupTransferMonitoredItems(
                     (context, sendInitialValues, monitoredItems, processedItems, errors, transferOptions, _) =>
                     {
                         for (int ii = 0; ii < monitoredItems.Count; ii++)
@@ -1890,15 +1844,15 @@ namespace Opc.Ua.Server.Tests
                             failNextDestinationCallback = false;
                             throw new InvalidOperationException("Later owner failed.");
                         }
-                    })
-                .Returns(default(ValueTask));
+                        return default;
+                    });
 
             using MasterNodeManager sut = DeterministicServerMock.CreateIsolatedMasterNodeManager(
                 m_server.CurrentInstance,
                 m_fixture.Config,
                 additionalAsyncManagers: [owner.Object, laterOwner.Object]);
-            using MonitoredItem item = CreateMonitoredItem(owner.Object, sourceSession.Object, 2, 3, 42);
-            using MonitoredItem laterItem = CreateMonitoredItem(laterOwner.Object, sourceSession.Object, 4, 5, 84);
+            using var item = CreateMonitoredItem(owner.Object, sourceSession.Object, 2, 3, 42);
+            using DataChangeMonitoredItem laterItem = CreateMonitoredItem(laterOwner.Object, sourceSession.Object, 4, 5, 84);
 
             var failedErrors = new List<ServiceResult> { null!, null! };
             using var failedContext = new OperationContext(destinationSession.Object, DiagnosticsMasks.None);
@@ -1965,16 +1919,7 @@ namespace Opc.Ua.Server.Tests
             MonitoredItemTransferOptions? firstOptions = null;
             MonitoredItemTransferOptions? secondOptions = null;
 
-            firstOwner.Setup(nodeManager => nodeManager.TransferMonitoredItemsAsync(
-                    It.IsAny<OperationContext>(),
-                    It.IsAny<bool>(),
-                    It.IsAny<IList<IMonitoredItem>>(),
-                    It.IsAny<IList<bool>>(),
-                    It.IsAny<IList<ServiceResult>>(),
-                    It.IsAny<MonitoredItemTransferOptions>(),
-                    It.IsAny<CancellationToken>()))
-                .Callback<OperationContext, bool, IList<IMonitoredItem>, IList<bool>, IList<ServiceResult>,
-                    MonitoredItemTransferOptions, CancellationToken>(
+            firstOwner.SetupTransferMonitoredItems(
                     (context, _, monitoredItems, processedItems, errors, transferOptions, _) =>
                     {
                         firstContext = context;
@@ -1988,19 +1933,10 @@ namespace Opc.Ua.Server.Tests
                                 errors[ii] = ServiceResult.Good;
                             }
                         }
-                    })
-                .Returns(default(ValueTask));
+                        return default;
+                    });
 
-            secondOwner.Setup(nodeManager => nodeManager.TransferMonitoredItemsAsync(
-                    It.IsAny<OperationContext>(),
-                    It.IsAny<bool>(),
-                    It.IsAny<IList<IMonitoredItem>>(),
-                    It.IsAny<IList<bool>>(),
-                    It.IsAny<IList<ServiceResult>>(),
-                    It.IsAny<MonitoredItemTransferOptions>(),
-                    It.IsAny<CancellationToken>()))
-                .Callback<OperationContext, bool, IList<IMonitoredItem>, IList<bool>, IList<ServiceResult>,
-                    MonitoredItemTransferOptions, CancellationToken>(
+            secondOwner.SetupTransferMonitoredItems(
                     (context, _, monitoredItems, processedItems, errors, transferOptions, _) =>
                     {
                         secondContext = context;
@@ -2014,15 +1950,15 @@ namespace Opc.Ua.Server.Tests
                                 errors[ii] = ServiceResult.Good;
                             }
                         }
-                    })
-                .Returns(default(ValueTask));
+                        return default;
+                    });
 
             using MasterNodeManager sut = DeterministicServerMock.CreateIsolatedMasterNodeManager(
                 m_server.CurrentInstance,
                 m_fixture.Config,
                 additionalAsyncManagers: [firstOwner.Object, secondOwner.Object]);
-            using MonitoredItem firstItem = CreateMonitoredItem(firstOwner.Object, sourceSession.Object, 6, 7, 126);
-            using MonitoredItem secondItem = CreateMonitoredItem(secondOwner.Object, sourceSession.Object, 8, 9, 168);
+            using DataChangeMonitoredItem firstItem = CreateMonitoredItem(firstOwner.Object, sourceSession.Object, 6, 7, 126);
+            using DataChangeMonitoredItem secondItem = CreateMonitoredItem(secondOwner.Object, sourceSession.Object, 8, 9, 168);
             var errors = new List<ServiceResult> { null!, null! };
 
             await sut.TransferMonitoredItemsAsync(
@@ -2068,19 +2004,19 @@ namespace Opc.Ua.Server.Tests
                 });
         }
 
-        private MonitoredItem CreateDetachedMonitoredItem(
+        private DataChangeMonitoredItem CreateDetachedMonitoredItem(
             MonitoringMode monitoringMode = MonitoringMode.Reporting,
-            object? managerHandle = null)
+            NodeHandle? managerHandle = null)
         {
-            var monitoredItem = new MonitoredItem(
+            var monitoredItem = new DataChangeMonitoredItem(
                 m_server.CurrentInstance,
                 new Mock<IAsyncNodeManager>().Object,
-                managerHandle ?? new object(),
+                managerHandle ?? new NodeHandle(),
                 subscriptionId: 1,
                 id: 2,
                 itemToMonitor: new ReadValueId
                 {
-                    NodeId = (managerHandle as NodeHandle)?.NodeId ?? new NodeId("Detached", 2),
+                    NodeId = managerHandle?.NodeId ?? new NodeId("Detached", 2),
                     AttributeId = Attributes.Value
                 },
                 diagnosticsMasks: DiagnosticsMasks.None,
@@ -2098,17 +2034,17 @@ namespace Opc.Ua.Server.Tests
             return monitoredItem;
         }
 
-        private MonitoredItem CreateMonitoredItem(
+        private DataChangeMonitoredItem CreateMonitoredItem(
             IAsyncNodeManager nodeManager,
             ISession session,
             uint id,
             uint clientHandle,
             int value)
         {
-            var monitoredItem = new MonitoredItem(
+            var monitoredItem = new DataChangeMonitoredItem(
                 m_server.CurrentInstance,
                 nodeManager,
-                new object(),
+                new NodeHandle(),
                 subscriptionId: 1,
                 id: id,
                 itemToMonitor: new ReadValueId
@@ -2140,7 +2076,7 @@ namespace Opc.Ua.Server.Tests
             var notifications = new Queue<MonitoredItemNotification>();
             var diagnostics = new Queue<DiagnosticInfo>();
             using var context = new OperationContext(item);
-            item.Publish(
+            item.AsData().Publish(
                 context,
                 notifications,
                 diagnostics,

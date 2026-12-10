@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -103,7 +101,7 @@ namespace Opc.Ua.Server.Tests
                     Is.EqualTo(ObjectTypeIds.BaseObjectType));
 
                 using (var secondary = new MasterNodeManager(
-                    server.CurrentInstance, fixture.Config, null, Array.Empty<INodeManager>()))
+                    server.CurrentInstance, fixture.Config))
                 {
                     Assert.That(GetRoutingImage(secondary), Is.Not.SameAs(types));
                     Assert.That(GetRoutingImage(secondary).FindSuperType(ObjectTypeIds.FolderType),
@@ -140,7 +138,7 @@ namespace Opc.Ua.Server.Tests
                 var privateType = new NodeId(987654, ns);
                 TypeTable canonicalImage = GetRoutingImage(server.CurrentInstance.NodeManager);
                 using (var secondary = new MasterNodeManager(
-                    server.CurrentInstance, fixture.Config, null, Array.Empty<INodeManager>()))
+                    server.CurrentInstance, fixture.Config))
                 {
                     var preparation = new ChangePreparer(server.CurrentInstance);
                     using ChangePreparer.StagingServer staging = preparation.CreateServer();
@@ -185,7 +183,7 @@ namespace Opc.Ua.Server.Tests
                 ushort namespaceIndex = (ushort)server.CurrentInstance.NamespaceUris.GetIndex(
                     kDerivedManagerNamespace);
                 NodeId nodeId = new("DerivedMasterLookup", namespaceIndex);
-                var expectedHandle = new object();
+                var expectedHandle = new NodeHandle();
                 nodeManager.Setup(manager => manager.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()))
                     .ReturnsAsync(expectedHandle);
                 using var context = new OperationContext(
@@ -193,7 +191,7 @@ namespace Opc.Ua.Server.Tests
                 var routing = (IRequestRouting)master;
                 routing.PinRequest(context);
 
-                (object? handle, IAsyncNodeManager? actualOwner) = await routing.GetManagerHandleAsync(
+                (NodeHandle? handle, IAsyncNodeManager? actualOwner) = await routing.GetManagerHandleAsync(
                     context, nodeId, CancellationToken.None).ConfigureAwait(false);
 
                 Assert.That(handle, Is.SameAs(expectedHandle));
@@ -207,7 +205,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A derived master's legacy handle lookup override remains in the contextual dispatch path.
+        /// A derived master's handle lookup override remains in the contextual dispatch path.
         /// </summary>
         [Test]
         public async Task DerivedMasterLookupOverrideRemainsEffectiveAsync()
@@ -218,7 +216,7 @@ namespace Opc.Ua.Server.Tests
                 StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
                 var nodeManager = new Mock<IAsyncNodeManager>();
                 nodeManager.SetupGet(manager => manager.NamespaceUris).Returns([kDerivedManagerNamespace]);
-                var expectedHandle = new object();
+                var expectedHandle = new NodeHandle();
                 using var master = new OverridingMasterNodeManager(
                     server.CurrentInstance, fixture.Config, nodeManager.Object, expectedHandle);
                 using var context = new OperationContext(
@@ -228,7 +226,7 @@ namespace Opc.Ua.Server.Tests
                 ushort namespaceIndex = (ushort)server.CurrentInstance.NamespaceUris.GetIndex(
                     kDerivedManagerNamespace);
 
-                (object? handle, IAsyncNodeManager? owner) = await routing.GetManagerHandleAsync(
+                (NodeHandle? handle, IAsyncNodeManager? owner) = await routing.GetManagerHandleAsync(
                     context, new NodeId("DerivedMasterOverride", namespaceIndex), CancellationToken.None)
                     .ConfigureAwait(false);
 
@@ -243,10 +241,10 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A legacy lookup's captured context cannot retain its completed operation or superseded routing image.
+        /// A lookup override's captured context cannot retain its completed operation or superseded routing image.
         /// </summary>
         [Test]
-        public async Task CompletedLegacyLookupDoesNotRetainOperationInCapturedContextAsync()
+        public async Task CompletedLookupOverrideDoesNotRetainOperationInCapturedContextAsync()
         {
             var fixture = new ServerFixture<StandardServer>(telemetry => new StandardServer(telemetry));
             try
@@ -255,7 +253,7 @@ namespace Opc.Ua.Server.Tests
                 var manager = new Mock<IAsyncNodeManager>();
                 manager.SetupGet(value => value.NamespaceUris).Returns([kDerivedManagerNamespace]);
                 using var master = new OverridingMasterNodeManager(
-                    server.CurrentInstance, fixture.Config, manager.Object, new object());
+                    server.CurrentInstance, fixture.Config, manager.Object, new NodeHandle());
                 ushort namespaceIndex = checked((ushort)server.CurrentInstance.NamespaceUris.GetIndex(
                     kDerivedManagerNamespace));
                 (WeakReference<OperationContext> operation,
@@ -358,20 +356,20 @@ namespace Opc.Ua.Server.Tests
                 IServerInternal server,
                 ApplicationConfiguration configuration,
                 IAsyncNodeManager manager)
-                : base(server, configuration, null, [manager], null)
+                : base(server, configuration, manager)
             {
             }
         }
 
         /// <summary>
-        /// Returns a controlled owner through a legacy virtual lookup override.
+        /// Returns a controlled owner through an installed custom handle lookup.
         /// </summary>
         // TODO: Remove when CA1812 recognizes construction by the NUnit test methods.
         [System.Diagnostics.CodeAnalysis.SuppressMessage(
             "Performance",
             "CA1812:Avoid uninstantiated internal classes",
             Justification = "The test methods instantiate this private helper directly.")]
-        private sealed class OverridingMasterNodeManager : MasterNodeManager
+        private sealed class OverridingMasterNodeManager : MasterNodeManager, INodeManagerHandleLookup
         {
             /// <summary>
             /// Initializes a derived master with the supplied owner and handle.
@@ -384,15 +382,16 @@ namespace Opc.Ua.Server.Tests
                 IServerInternal server,
                 ApplicationConfiguration configuration,
                 IAsyncNodeManager manager,
-                object handle)
-                : base(server, configuration, null, [manager], null)
+                NodeHandle handle)
+                : base(server, configuration, manager)
             {
+                SetHandleLookup(this);
                 Manager = manager;
                 Handle = handle;
             }
 
             /// <summary>
-            /// Gets the number of legacy lookup calls.
+            /// Gets the number of lookup override calls.
             /// </summary>
             public int LookupCount { get; private set; }
 
@@ -402,16 +401,14 @@ namespace Opc.Ua.Server.Tests
             public ExecutionContext? CapturedContext { get; private set; }
 
             /// <inheritdoc/>
-            /// <remarks>Deliberately overrides the obsolete context-free override point.</remarks>
-#pragma warning disable CS0672 // Member overrides obsolete member
-            public override ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+            ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> INodeManagerHandleLookup.GetManagerHandleAsync(
+                OperationContext? context,
                 NodeId nodeId,
-                CancellationToken cancellationToken = default)
-#pragma warning restore CS0672 // Member overrides obsolete member
+                CancellationToken cancellationToken)
             {
                 LookupCount++;
                 CapturedContext = ExecutionContext.Capture();
-                return new ValueTask<(object?, IAsyncNodeManager?)>((Handle, Manager));
+                return new ValueTask<(NodeHandle?, IAsyncNodeManager?)>((Handle, Manager));
             }
 
             /// <summary>
@@ -422,13 +419,13 @@ namespace Opc.Ua.Server.Tests
             /// <summary>
             /// The handle returned by the override.
             /// </summary>
-            private object Handle { get; }
+            private NodeHandle Handle { get; }
         }
 
         /// <summary>
         /// Completes a scoped lookup without returning a strong reference to its service operation.
         /// </summary>
-        /// <param name="master">The master whose legacy override captures the execution context.</param>
+        /// <param name="master">The master whose override captures the execution context.</param>
         /// <param name="nodeId">The node to resolve.</param>
         /// <returns>Weak references to the completed operation and its routing image.</returns>
         /// <exception cref="InvalidOperationException">The read did not capture routes.</exception>

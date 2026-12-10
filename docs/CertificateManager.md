@@ -346,10 +346,10 @@ When a client rotates a server's application certificate through the standard `S
 
 The stack implements this contract in two pieces:
 
-1. **`ConfigurationNodeManager.ApplyChanges`** captures the old certificate per group at staging time, then schedules a deferred apply that (a) waits ~250 ms for the method response to flush, (b) re-syncs the registry from disk via `CertificateManager.UpdateAsync`, and (c) calls the new channel-cut hook on every transport listener.
+1. **`ApplyChanges`** (served by the `ServerConfigurationService` that the server node manager hosts for namespace 0) captures the old certificate per group at staging time, then schedules a deferred apply that (a) waits ~250 ms for the method response to flush, (b) re-syncs the registry from disk via `CertificateManager.UpdateAsync`, and (c) calls the new channel-cut hook on every transport listener.
 2. **`ITransportListenerCertificateRotation`** is an optional capability interface on `ITransportListener`. `TcpTransportListener` implements it by thumbprint-matching the per-channel `ServerCertificate` and force-closing only affected channels (listener socket stays bound). `HttpsTransportListener` implements it by cycling its Kestrel host (`Stop()` + `Start()`).
 
-Tests and hosts that need deterministic timing can await the deferred work via `IConfigurationNodeManager.DrainPendingApplyChangesAsync(CancellationToken)`.
+Tests and hosts that need deterministic timing can await the deferred work via `IServerConfigurationService.DrainPendingApplyChangesAsync(CancellationToken)`, reached through `server.ServerConfiguration` (`IServerInternal`).
 
 The commit installs the key-bearing certificate in the live registry before
 that deferred reload. Signing and token decryption can use the new key during
@@ -378,13 +378,13 @@ Server-base subclasses that want to observe rotation in custom ways can still su
 
 ### TrustList-Change Effects on Channels, Sessions and Subscriptions (OPC UA Part 12 §7.10.9)
 
-`ApplyChanges` also has to react to *TrustList* changes committed in the transaction, not just server-certificate rotation. Once the response has been delivered, `ConfigurationNodeManager` maps every committed TrustList to the certificate group it belongs to and applies the corresponding effect:
+`ApplyChanges` also has to react to *TrustList* changes committed in the transaction, not just server-certificate rotation. Once the response has been delivered, `ServerConfigurationService` maps every committed TrustList to the certificate group it belongs to and applies the corresponding effect:
 
 - **Application group TrustList (`opc.tcp` and binary WSS)** validates the *peer* (client application) certificate presented in `OpenSecureChannel` against the `Peers` store. If a committed change (typically a removal of a trusted certificate or issuer) means a currently-connected peer would no longer validate, that peer's SecureChannel is forced to renegotiate; peers whose certificate is still trusted — and peers on a group whose TrustList did not change — keep their channels, Sessions and Subscriptions.
 - **HTTPS group TrustList** validates certificates used by the request-scoped UA-HTTPS transport (`Https` store). UA-HTTPS has no long-lived, per-peer SecureChannel keyed by the client application certificate. The shared validator checks any client TLS certificate (mutual TLS) against the directory-backed trust stores at the next TLS handshake. Therefore, an HTTPS-group change does **not** trigger channel renegotiation or a connection teardown. Server-certificate rotation on HTTPS is separate; `ITransportListenerCertificateRotation` handles it with a Kestrel Stop/Start cycle.
 - **User-token group TrustList** validates X.509 user identity tokens. Every active Session that authenticated with a certificate user identity is re-validated against the updated user TrustList; a Session whose user certificate is no longer trusted is closed together with its Subscriptions (§7.10.9). Anonymous / username / issued-token Sessions are never disturbed.
 
-The effect fan-out runs after the same grace/flush boundary as certificate rotation and is awaitable through `IConfigurationNodeManager.DrainPendingApplyChangesAsync(CancellationToken)`.
+The effect fan-out runs after the same grace/flush boundary as certificate rotation and is awaitable through `IServerConfigurationService.DrainPendingApplyChangesAsync(CancellationToken)`.
 
 Both TCP listeners and the binary WebSocket listener retain the complete peer chain validated at
 `OpenSecureChannel`, including intermediates supplied only by the client.
@@ -442,7 +442,7 @@ Two seams make this behaviour injectable and testable:
    ```
 
 2. **`IPushConfigurationTrustListEffectHandler`** — an injectable provider
-   that performs the two effects above. `ConfigurationNodeManager` creates a
+   that performs the two effects above. `ServerConfigurationService` creates a
    `PushConfigurationTrustListEffectContext` containing the committed effects,
    live transport listeners, session manager, certificate validator, and
    session-close delegate. It dispatches the context to the handler after the
@@ -451,8 +451,8 @@ Two seams make this behaviour injectable and testable:
    The stack creates a default `PushConfigurationTrustListEffectHandler`.
    Hosts can register a custom handler through DI
    (`services.TryAddSingleton<IPushConfigurationTrustListEffectHandler, ...>()`)
-   or pass one directly to `MainNodeManagerFactory` or
-   `ConfigurationNodeManager`.
+   or pass one directly in `PushConfigurationDependencies.TrustListEffectHandler`
+   to `MainNodeManagerFactory` or `ServerNodeManager`.
 
 The default handler's SecureChannel renegotiation summary logs only the aggregate number of affected channels, not their identifiers or certificate contents.
 
@@ -460,16 +460,16 @@ The default handler's SecureChannel renegotiation summary logs only the aggregat
 
 The effect fan-out above is not limited to changes committed through `ApplyChanges`. Two additional mechanisms guarantee that a trust-material change — most importantly a CRL that revokes a connected client's certificate — takes effect immediately instead of at the client's next security-token renewal (default lifetime: one hour):
 
-- **Push commits invalidate the validator.** After the `ApplyChanges` response boundary, and before the §7.10.9 sweep re-validates any channel, `ConfigurationNodeManager` calls `ICertificateTrustListManager.NotifyTrustListChanged` for every committed scope. The certificate manager drops its cached validation cores — including the `UseValidatedCertificates` fast path, which additionally never skips the revocation check any more — so the sweep is guaranteed to observe the committed stores rather than a cached snapshot.
+- **Push commits invalidate the validator.** After the `ApplyChanges` response boundary, and before the §7.10.9 sweep re-validates any channel, `ServerConfigurationService` calls `ICertificateTrustListManager.NotifyTrustListChanged` for every committed scope. The certificate manager drops its cached validation cores — including the `UseValidatedCertificates` fast path, which additionally never skips the revocation check any more — so the sweep is guaranteed to observe the committed stores rather than a cached snapshot.
 - **Out-of-band changes trigger the same sweep.** The server subscribes to the certificate manager's `CertificateChanges` stream: any `TrustListUpdated` or `CrlUpdated` event — raised by `WriteTrustListAsync`, an `ITrustListTransaction` commit, or an HA shared-store update — is coalesced (a burst of events folds into one pass per scope union) and dispatched through the same `IPushConfigurationTrustListEffectHandler`. Notifications the manager raises about its own `ApplyChanges` commits are skipped, because the deferred apply already runs the precise committed-scope sweep. Two origins need explicit host action: a **legacy non-transactional `TrustList`** raises no event unless the host opts in by calling `TrustList.SetTrustListChangeNotifier(manager, scope)` after constructing it (nothing in the stack wires this automatically), and a bare file copied into a store directory raises no event at all and is only picked up by the next validation (bounded by the directory store's 30-second cache age for new channels).
 
 Session semantics are unchanged: an application-group change (certificate or CRL) cuts only the affected SecureChannels — the Session survives for the client's reconnect logic, and dies with its timeout when the reconnect is rejected — while a user-token-group change closes the invalidated Sessions together with their Subscriptions.
 
 ### PushManagement Transactions (OPC UA Part 12 §7.10.2-§7.10.11)
 
-`ConfigurationNodeManager` implements the full PushManagement transaction model: every `UpdateCertificate`, `CreateSelfSignedCertificate`, `DeleteCertificate` and TrustList (`AddCertificate` / `RemoveCertificate` / `Open`+`CloseAndUpdate`) call made within a Session is **staged**, not applied. Nothing takes effect until `ApplyChanges` is called; `CancelChanges` discards the staged work instead. This matches §7.10.2's *Transaction Lifecycle*: a transaction is created automatically on the first staging call, is owned exclusively by the Session that created it (every other Session's staging calls fail with `Bad_TransactionPending`), and is torn down by `ApplyChanges`, `CancelChanges`, or the owning Session closing.
+`ServerConfigurationService` implements the full PushManagement transaction model: every `UpdateCertificate`, `CreateSelfSignedCertificate`, `DeleteCertificate` and TrustList (`AddCertificate` / `RemoveCertificate` / `Open`+`CloseAndUpdate`) call made within a Session is **staged**, not applied. Nothing takes effect until `ApplyChanges` is called; `CancelChanges` discards the staged work instead. This matches §7.10.2's *Transaction Lifecycle*: a transaction is created automatically on the first staging call, is owned exclusively by the Session that created it (every other Session's staging calls fail with `Bad_TransactionPending`), and is torn down by `ApplyChanges`, `CancelChanges`, or the owning Session closing.
 
-Because the stack always implements the transaction model, every staging Method always reports `ApplyChangesRequired = TRUE` (§7.10.2) — there is no "immediate apply" mode when going through `ConfigurationNodeManager`. The following standard nodes are exposed under `ServerConfiguration` to support the model:
+Because the stack always implements the transaction model, every staging Method always reports `ApplyChangesRequired = TRUE` (§7.10.2) — there is no "immediate apply" mode when going through `ServerConfigurationService`. The following standard nodes are exposed under `ServerConfiguration` to support the model:
 
 | Node | Kind | Purpose |
 | --- | --- | --- |
@@ -507,9 +507,9 @@ await pushClient.ApplyChangesAsync();
 
 TrustList changes made with `AddCertificateAsync` / `RemoveCertificateAsync` / `UpdateTrustListAsync` share the *same* per-Session transaction as the CertificateGroup Methods above — a single `ApplyChanges` commits (or a single `CancelChanges` discards) both kinds of staged work together, and a `TrustList.Open` for writing is itself blocked with `Bad_TransactionPending` while another Session's transaction is active.
 
-**DI and replacement points.** Several collaborators drive the transaction model. `IPendingCertificateKeyStore`, `IPushCertificateKeyGenerator` and `IPushConfigurationTrustListEffectHandler` are registered as `TryAddSingleton` defaults by `AddServer(...)`/`OpcUaServerBuilderExtensions`, so applications can override any of them by registering their own implementation *before* calling `AddServer`. The `IPushConfigurationTransactionCoordinator` is deliberately **not** registered as a shared default: it holds mutable per-server transaction state, so each server's `ConfigurationNodeManager` owns its own instance and two servers built from one container never share (and corrupt) each other's transactions. A host that needs to observe or replace the coordinator can still register a custom `IPushConfigurationTransactionCoordinator` before `AddServer`, and it is honored as-is.
+**DI and replacement points.** Several collaborators drive the transaction model. `IPendingCertificateKeyStore`, `IPushCertificateKeyGenerator` and `IPushConfigurationTrustListEffectHandler` are registered as `TryAddSingleton` defaults by `AddServer(...)`/`OpcUaServerBuilderExtensions`, so applications can override any of them by registering their own implementation *before* calling `AddServer`. The `IPushConfigurationTransactionCoordinator` is deliberately **not** registered as a shared default: it holds mutable per-server transaction state, so each server's `ServerConfigurationService` owns its own instance and two servers built from one container never share (and corrupt) each other's transactions. A host that needs to observe or replace the coordinator can still register a custom `IPushConfigurationTransactionCoordinator` before `AddServer`, and it is honored as-is.
 
-- `IPushConfigurationTransactionCoordinator` (default: a private, per-server `PushConfigurationTransactionCoordinator` owned by `ConfigurationNodeManager`) owns transaction ownership, staged-operation bookkeeping, commit/rollback ordering and `TransactionDiagnostics`.
+- `IPushConfigurationTransactionCoordinator` (default: a private, per-server `PushConfigurationTransactionCoordinator` owned by the server's `ServerConfigurationService`) owns transaction ownership, staged-operation bookkeeping, commit/rollback ordering and `TransactionDiagnostics`.
 - `IPendingCertificateKeyStore` (default: `DirectoryPendingCertificateKeyStore`) persists the private key regenerated by `CreateSigningRequest(regeneratePrivateKey: true)` until a matching `UpdateCertificate` consumes it (§7.10.10), scoped to its own sub-folder per (CertificateGroup, CertificateType) and protected with the configured `ICertificatePasswordProvider`. Tests can swap in the volatile, in-memory `InMemoryPendingCertificateKeyStore` instead.
 
   Built-in stores implement `IPeekablePendingCertificateKeyStore`, an optional
@@ -537,13 +537,17 @@ TrustList changes made with `AddCertificateAsync` / `RemoveCertificateAsync` / `
 - `IPushCertificateKeyGenerator` (default: `AdditionalEntropyCertificateKeyGenerator`) generates the regenerated signing-request key pair, **mixing the caller-supplied §7.10.10 `Nonce` into the private key** (see *Method security and validation* below).
 - `IPushConfigurationTrustListEffectHandler` (default: `PushConfigurationTrustListEffectHandler`) applies the post-`ApplyChanges` TrustList effects required by §7.10.9.
 
-`ConfigurationNodeManager` and `MainNodeManagerFactory` also accept
+`ServerNodeManager` and `MainNodeManagerFactory` also accept
 `IPushConfigurationTransactionCoordinator`, `IPendingCertificateKeyStore`,
-`IPushCertificateKeyGenerator` and `IPushConfigurationTrustListEffectHandler`
-through constructor parameters. Passing null selects the manager's default
-implementation.
+`IPushCertificateKeyGenerator`, `IPushConfigurationTrustListEffectHandler`
+and `ServerConfigurationOptions` through a `PushConfigurationDependencies`
+constructor argument. A member left null selects the default implementation.
+The `PushConfigurationDependencies` object itself must be non-null for the
+server node manager to host a `ServerConfigurationService`; a
+`ServerNodeManager` constructed without it exposes no server configuration
+(`ServerConfiguration` is null).
 
-Two further collaborators are internal to the stack and not replaceable: the `NamespaceMetadataRegistry` behind the Part 5 `NamespaceMetadata` members of `IConfigurationNodeManager`, and the `CertificateAlarmScheduler` that refreshes and evaluates the §7.8.3 alarms. `ConfigurationNodeManager` itself is a partial class split into one `ConfigurationNodeManager.*.cs` file per concern (Push methods, push validation, certificate slots, ApplyChanges, trust material, certificate alarms, namespace metadata).
+Two further collaborators are internal to the stack and not replaceable: the `NamespaceMetadataRegistry` behind the Part 5 `NamespaceMetadata` support (`INamespaceMetadataService`, reached through `server.NamespaceMetadata`), and the `CertificateAlarmScheduler` that refreshes and evaluates the §7.8.3 alarms. `ServerConfigurationService` is a component hosted by the server node manager, not a node manager itself: it binds the `ServerConfiguration` nodes and composes the internal push engine (`ServerPushConfiguration`), which is split into one class per concern (`ServerCertificatePush` for the certificate methods, slots and validation, `PushConfigurationApplyChanges`, `PushConfigurationTrustMaterial`); certificate alarms live in `ServerConfigurationService.CertificateAlarms.cs`.
 
 **High-availability (distributed) transactions.** By default, each server
 replica has its own PushManagement transaction. Two administrators using
@@ -644,8 +648,8 @@ instances defined by OPC 10000-12 §7.8.3:
   when the group's TrustList has not been updated within its `UpdateFrequency`.
   A non-positive `UpdateFrequency` (the default) disables the staleness check.
 
-`ConfigurationNodeManager` creates and wires these alarms during
-`CreateAddressSpace` and starts periodic monitoring automatically once the
+`ServerConfigurationService` creates and wires these alarms while the server
+node manager creates its address space and starts periodic monitoring automatically once the
 server is fully running (`StandardServer.OnServerStarted`), so transition
 events are never emitted before the subscription infrastructure is ready.
 Monitoring is stopped and drained on shutdown. All thresholds, timestamps and
@@ -663,7 +667,7 @@ clears the alarm without waiting for the next tick.
 
 Beyond the mandatory Push Certificate Management Methods, the
 `ServerConfigurationType` (§7.10.3) defines several **Optional** members.
-`ConfigurationNodeManager` exposes each of them, but — per the specification's
+`ServerConfigurationService` exposes each of them, but — per the specification's
 "expose only when configured/known" rule — only materialises the optional
 address-space node when it is actually configured. When a member is not
 configured, its node is suppressed entirely (it does not appear in the address
@@ -678,8 +682,8 @@ space), and every other feature keeps working unchanged.
 | `ConfigurationFile` | Object | An `IApplicationConfigurationFileProvider` is configured | The provider (§7.10.20) |
 
 Everything is configured through a single `ServerConfigurationOptions` object,
-either fluently, via DI, or as a constructor argument on
-`ConfigurationNodeManager`/`MainNodeManagerFactory` for direct construction.
+either fluently, via DI, or as `PushConfigurationDependencies.Options` passed to
+`ServerNodeManager`/`MainNodeManagerFactory` for direct construction.
 
 ```csharp
 // Fluent (recommended)
@@ -696,11 +700,11 @@ builder
 
 The reset and configuration-file providers may also be registered as plain DI
 services (`services.AddSingleton<IServerConfigurationResetProvider, ...>()`);
-`DependencyInjectionStandardServer` resolves them and merges them into the
+The server resolves them from its services and merges them into the
 options. A DI-registered provider takes precedence over one set on the options.
 
 **`ResetToServerDefaults` (§7.10.13).** Resets the application security
-configuration to its vendor-specific default state. `ConfigurationNodeManager`
+configuration to its vendor-specific default state. `ServerConfigurationService`
 owns the standard concerns and only delegates the actual reset to the injected
 `IServerConfigurationResetProvider`:
 
@@ -733,7 +737,7 @@ public sealed class MyResetProvider : IServerConfigurationResetProvider
 
 **`ConfigurationFile` (§7.10.20).** An `ApplicationConfigurationFileType` (a
 `ConfigurationFileType`, §7.8.5) whose read/update flow is backed by an
-`IApplicationConfigurationFileProvider`. `ConfigurationNodeManager` wires the
+`IApplicationConfigurationFileProvider`. `ServerConfigurationService` wires the
 whole `FileType` surface (`Open`, `Read`, `Write`, `Close`, `SetPosition`,
 `GetPosition`, `CloseAndUpdate`, `ConfirmUpdate`) and owns:
 
@@ -979,7 +983,7 @@ issuer-store configuration is checked before any trusted-certificate or CRL
 write. A later backing-store failure can still leave partial writes; affected
 validation caches are invalidated in that case.
 
-> **Note:** `ITrustListTransaction`/`BeginUpdateAsync` above is a local, in-process staging API on `CertificateManager`. It is unrelated to the OPC UA PushManagement transaction model (`ApplyChanges`/`CancelChanges`, see *PushManagement Transactions* above), which is driven remotely by a Client over the `ServerConfiguration` address space and governs `TrustList`/`ServerConfiguration` Methods called through `ConfigurationNodeManager`.
+> **Note:** `ITrustListTransaction`/`BeginUpdateAsync` above is a local, in-process staging API on `CertificateManager`. It is unrelated to the OPC UA PushManagement transaction model (`ApplyChanges`/`CancelChanges`, see *PushManagement Transactions* above), which is driven remotely by a Client over the `ServerConfiguration` address space and governs `TrustList`/`ServerConfiguration` Methods served by `ServerConfigurationService`.
 
 An application that applies a TrustList it received by other means (for
 example a GDS push delivered through its own channel) can run the same
@@ -1215,15 +1219,11 @@ removed. New code uses `CertificateManager` directly (or the
 `ICertificateLifecycle`, and `ITrustListFileAccess` interfaces it
 implements).
 
-The static methods on `CertificateFactory`
-(`Create(ReadOnlyMemory<byte>)`, `CreateCertificate(...)`,
-`CreateSigningRequest(...)`, `RevokeCertificate(...)`,
-`CreateCertificateWith{,PEM}PrivateKey(...)`) are marked `[Obsolete]`
-and forward to `Certificate.FromRawData(...)`,
-`DefaultCertificateFactory.Instance.*`, and
-`DefaultCertificateIssuer.Instance.*` respectively. The
+Use `Certificate.FromRawData(...)`, `DefaultCertificateFactory.Instance.*`,
+and `DefaultCertificateIssuer.Instance.*` to create, load, sign and revoke
+certificates. The
 `CertificateFactory.DefaultKeySize` / `DefaultLifeTime` /
-`DefaultHashSize` constants are intentionally kept un-obsoleted because
+`DefaultHashSize` constants are intentionally kept because
 they remain the canonical default values used across configuration
 sites.
 
@@ -1236,7 +1236,7 @@ sites.
 | ApplicationAdmin privilege (Part 12 §7.2) | `GdsRole.ApplicationAdmin` + `GdsRoleBasedIdentity.AdministeredApplicationIds` |
 | KeyCredential management (Part 12 §8) | `IKeyCredentialRequestStore` / `InMemoryKeyCredentialRequestStore` |
 | Authorization services (Part 12 §9) | `AuthorizationServiceState` with `GetServiceDescription` / `RequestAccessToken` |
-| CreateSelfSignedCertificate (Part 12 §7.10.6) | `ConfigurationNodeManager.CreateSelfSignedCertificateAsync` |
+| CreateSelfSignedCertificate (Part 12 §7.10.6) | `ServerCertificatePush.CreateSelfSignedCertificateAsync` (push engine of `ServerConfigurationService`) |
 | Audit event redaction | `AuditEvents.RedactedPrivateKeyPassword` / `RedactedPrivateKey` — secrets never appear in audit payloads |
 | Push/Pull management (Part 12 §7.7) | `ICertificateLifecycle.UpdateApplicationCertificateAsync` |
 | TrustListType (Part 12 §7.5) | `ITrustListFileAccess` |

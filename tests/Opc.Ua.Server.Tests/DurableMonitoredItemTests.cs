@@ -1222,13 +1222,13 @@ namespace Opc.Ua.Server.Tests
                 var statuscode = new ServiceResult(StatusCodes.Good);
                 var dataValue = new DataValue(new Variant(true));
 
-                monitoredItem.QueueValue(dataValue, statuscode);
+                monitoredItem.AsData().QueueValue(dataValue, statuscode);
 
                 Assert.That(monitoredItem.ItemsInQueue, Is.EqualTo(1));
 
                 var result = new Queue<MonitoredItemNotification>();
                 var result2 = new Queue<DiagnosticInfo>();
-                monitoredItem.Publish(
+                monitoredItem.AsData().Publish(
                     new OperationContext(monitoredItem),
                     result,
                     result2,
@@ -1267,7 +1267,7 @@ namespace Opc.Ua.Server.Tests
             try
             {
                 IStoredMonitoredItem stored;
-                using (MonitoredItem source = CreateDurableMonitoredItem(
+                using (var source = CreateDurableMonitoredItem(
                     sourceFactory,
                     telemetry,
                     queueSize: 4))
@@ -1279,7 +1279,7 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(sourceBinding.TryClearSource(sourceBinding.SourceRevision), Is.True);
                     var notifications = new Queue<MonitoredItemNotification>();
                     var diagnostics = new Queue<DiagnosticInfo>();
-                    source.Publish(
+                    source.AsData().Publish(
                         new OperationContext(source),
                         notifications,
                         diagnostics,
@@ -1310,12 +1310,12 @@ namespace Opc.Ua.Server.Tests
                 server.Setup(value => value.NamespaceUris).Returns(new NamespaceTable());
                 server.Setup(value => value.TypeTree)
                     .Returns(new TypeTable(new NamespaceTable()));
-                using var restored = new MonitoredItem(
+                using var restored = new DataChangeMonitoredItem(
                     server.Object,
                     new Mock<IAsyncNodeManager>().Object,
-                    new object(),
+                    new NodeHandle(),
                     stored);
-                var restoredLifecycle = (IMonitoredItemGenerationBinding)restored;
+                DataChangeMonitoredItem restoredLifecycle = restored;
                 var restoredNotifications = new Queue<MonitoredItemNotification>();
                 if (disabledBeforeStore)
                 {
@@ -1375,12 +1375,12 @@ namespace Opc.Ua.Server.Tests
             Assert.That(monitoredItem.ItemsInQueue, Is.Zero);
 
             var eventState = new AuditUrlMismatchEventState(null);
-            monitoredItem.QueueEvent(eventState);
+            monitoredItem.AsEvent().QueueEvent(eventState);
 
             Assert.That(monitoredItem.ItemsInQueue, Is.EqualTo(1));
 
             var result = new Queue<QueuedEvent>();
-            monitoredItem.Publish(new OperationContext(monitoredItem), result, 1);
+            monitoredItem.AsEvent().Publish(new OperationContext(monitoredItem), result, 1);
 
             Assert.That(result, Is.Not.Empty);
             Assert.That(monitoredItem.ItemsInQueue, Is.Zero);
@@ -1411,11 +1411,11 @@ namespace Opc.Ua.Server.Tests
             var statuscode = new ServiceResult(StatusCodes.Good);
             var dataValue = new DataValue(new Variant(true));
 
-            monitoredItem.QueueValue(dataValue, statuscode);
+            monitoredItem.AsData().QueueValue(dataValue, statuscode);
 
             var result = new Queue<MonitoredItemNotification>();
             var result2 = new Queue<DiagnosticInfo>();
-            monitoredItem.Publish(
+            monitoredItem.AsData().Publish(
                 new OperationContext(monitoredItem),
                 result,
                 result2,
@@ -1451,19 +1451,19 @@ namespace Opc.Ua.Server.Tests
             Assert.That(monitoredItem.ItemsInQueue, Is.Zero);
 
             var eventState1 = new AuditUrlMismatchEventState(null);
-            monitoredItem.QueueEvent(eventState1);
+            monitoredItem.AsEvent().QueueEvent(eventState1);
             var eventState2 = new AuditUrlMismatchEventState(null);
-            monitoredItem.QueueEvent(eventState2);
+            monitoredItem.AsEvent().QueueEvent(eventState2);
 
             Assert.That(monitoredItem.ItemsInQueue, Is.EqualTo(2));
 
             var eventState3 = new AuditUrlMismatchEventState(null);
-            monitoredItem.QueueEvent(eventState3);
+            monitoredItem.AsEvent().QueueEvent(eventState3);
 
             Assert.That(monitoredItem.ItemsInQueue, Is.EqualTo(2));
 
             var result = new Queue<QueuedEvent>();
-            monitoredItem.Publish(new OperationContext(monitoredItem), result, 3);
+            monitoredItem.AsEvent().Publish(new OperationContext(monitoredItem), result, 3);
 
             Assert.That(result, Is.Not.Empty);
             QueuedEvent publishResult = result.LastOrDefault();
@@ -1567,7 +1567,7 @@ namespace Opc.Ua.Server.Tests
 
             var nodeMangerMock = new Mock<IAsyncNodeManager>();
 
-            return new MonitoredItem(
+            return MonitoredItem.Create(
                 serverMock.Object,
                 nodeMangerMock.Object,
                 null!,

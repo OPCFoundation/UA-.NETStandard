@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Migrating from 1.5.378 to 2.0.x
 
 > **Bundled plugin snapshot.** These thematic migration docs ship with the
@@ -22,7 +27,10 @@ find the sub-doc that matches the symptom you are seeing.
 > [Migration Guide](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/MigrationGuide.md). `UA0029` is currently a
 > runtime-shim/manual marker surfaced through `CS0618`, not an analyzer. The type-safety
 > subset (`UA0002`–`UA0008`, `UA0014`, `UA0019`) maps to
-> [`types.md`](types.md).
+> [`types.md`](types.md). These rules, the code fixes, the
+> `<Type>Collection` generator and the 1.5.378 shim ship in the **2.0.x**
+> versions of the package only; migrate to 2.0 with them before moving
+> on to 2.1.
 
 > **Pro TIP.** Point your favorite coding agent at the
 > [`opcua-v20-migration`](../../SKILL.md)
@@ -49,7 +57,7 @@ table; loading a single sub-doc keeps the context window small.
 | `OPCFoundation.NetStandard.Opc.Ua.*` package upgrade, TFM changes, Newtonsoft removal | [`packages.md`](packages.md) |
 | Source-generated `*Collection` shims, NodeManager generator, default of boolean properties, project structure | [`source-generation.md`](source-generation.md) |
 | `IEncodeableFactoryBuilder`, `IType`, JSON / XML / binary encoders, `EncodeableFactory.GlobalFactory`, `IJsonEncodeable`, `ComplexTypes` namespace move | [`encoders.md`](encoders.md) |
-| `CustomNodeManager`, `INodeManager` / `IAsyncNodeManager` implementations, core / diagnostics / configuration manager interfaces, master-manager services, NodeManager factories, service or transfer overrides and synchronous adapters, `NodeState` clone / read / write helpers, `OnAfterCreate(CancellationToken)`, `FindChild` / `CreateChild` NodeId assignment, `INodeManager3`, `INodeCache.InvalidateNode`, generics on `BaseVariableState` / `BaseVariableTypeState`, predefined-node processing, `lock (node)` on a `NodeState`, `CoreNodeManager.DataLock`, `NodeBrowser.DataLock` (analyzer `UA0027`) | [`node-states.md`](node-states.md) |
+| `CustomNodeManager`, `INodeManager` / `IAsyncNodeManager` implementations, `CoreNodeManager` / `DiagnosticsNodeManager` / `ConfigurationNodeManager` (replaced by `ServerNodeManager`), master-manager services, NodeManager factories, service or transfer overrides and synchronous adapters, `NodeState` clone / read / write helpers, `OnAfterCreate(CancellationToken)`, `FindChild` / `CreateChild` NodeId assignment, `INodeManager3`, `INodeCache.InvalidateNode`, generics on `BaseVariableState` / `BaseVariableTypeState`, predefined-node processing, `lock (node)` on a `NodeState`, `CoreNodeManager.DataLock`, `NodeBrowser.DataLock` (analyzer `UA0027`) | [`node-states.md`](node-states.md) |
 | `IUserIdentityTokenHandler`, `IClientIdentityProvider`, `IUserTokenAuthenticator`, `IAccessTokenProvider`, `ITokenIssuer`, `IIdentityClaims`, caller-supplied secrets, secret store | [`identity.md`](identity.md) |
 | `CertificateValidator`, ref-counted `Certificate` wrapper, `CertificateManager`, `ICertificateProvider`, obsoleted `X509Certificate2` direct-exposure APIs, PushManagement transactions (`ApplyChanges`-gated TrustList updates), caller-owned `CertificateStoreIdentifier.OpenStore` stores, non-suppressible `Bad_CertificateChainIncomplete` | [`certificates.md`](certificates.md) |
 | `ApplicationConfiguration` changes, Data-Contract serializer removal, `MinMetadataSamplingInterval` → `MinSupportedSamplingInterval`, `ParseExtension` / `UpdateExtension` signature, session / browser state persistence | [`configuration.md`](configuration.md) |
@@ -81,7 +89,7 @@ table; loading a single sub-doc keeps the context window small.
 - [Migration Guide landing page](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/MigrationGuide.md) — index across
   all versions, including the small `1.05.377` → `1.05.378` and
   `1.04` → `1.05` legacy notes.
-- [What's New in 2.0](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/WhatsNewIn2.0.md) — narrative tour of the
+- [What's New in 2.0](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/WhatsNewIn2.0.md) — narrative tour of the
   2.0 changes, grouped by theme and layer.
 - [Profiles](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/Profiles.md) — facet / profile coverage of the 2.0
   release.

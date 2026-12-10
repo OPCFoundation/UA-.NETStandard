@@ -387,7 +387,6 @@ namespace Microsoft.Extensions.DependencyInjection
             if (rolesSection.Exists())
             {
                 builder.Services.AddOptions<RoleConfigurationOptions>().Bind(rolesSection);
-                builder.Services.TryAddSingleton<OpcUaServerRoleManagerRegistration>();
                 builder.Services.TryAddSingleton(CreateConfiguredRoleManager);
             }
 
@@ -429,7 +428,6 @@ namespace Microsoft.Extensions.DependencyInjection
             }
 
             builder.Services.AddOptions<RoleConfigurationOptions>().Configure(configure);
-            builder.Services.TryAddSingleton<OpcUaServerRoleManagerRegistration>();
             builder.Services.TryAddSingleton(CreateConfiguredRoleManager);
             return builder;
         }
@@ -456,7 +454,6 @@ namespace Microsoft.Extensions.DependencyInjection
             }
 
             builder.Services.AddOptions<RoleConfigurationOptions>().Bind(section);
-            builder.Services.TryAddSingleton<OpcUaServerRoleManagerRegistration>();
             builder.Services.TryAddSingleton(CreateConfiguredRoleManager);
             return builder;
         }
@@ -624,7 +621,6 @@ namespace Microsoft.Extensions.DependencyInjection
             }
 
             builder.Services.Replace(ServiceDescriptor.Singleton(roleManager));
-            builder.Services.TryAddSingleton<OpcUaServerRoleManagerRegistration>();
             return builder;
         }
 
@@ -644,7 +640,6 @@ namespace Microsoft.Extensions.DependencyInjection
             }
 
             builder.Services.Replace(ServiceDescriptor.Singleton<IRoleManager, TManager>());
-            builder.Services.TryAddSingleton<OpcUaServerRoleManagerRegistration>();
             return builder;
         }
 
@@ -1035,7 +1030,7 @@ namespace Microsoft.Extensions.DependencyInjection
                 throw new ArgumentNullException(nameof(factory));
             }
 
-            builder.Services.AddSingleton(new OpcUaServerSessionManagerRegistration(factory));
+            AddComponentFactory(builder.Services, factory);
             return builder;
         }
 
@@ -1055,11 +1050,12 @@ namespace Microsoft.Extensions.DependencyInjection
             }
 
             builder.Services.AddTransient<TManager>();
-            builder.Services.AddSingleton(new OpcUaServerSessionManagerRegistration(
+            AddComponentFactory<ISessionManager>(
+                builder.Services,
                 (sp, server, configuration) => ActivatorUtilities.CreateInstance<TManager>(
                     sp,
                     server,
-                    configuration)));
+                    configuration));
             return builder;
         }
 
@@ -1080,7 +1076,7 @@ namespace Microsoft.Extensions.DependencyInjection
                 throw new ArgumentNullException(nameof(factory));
             }
 
-            builder.Services.AddSingleton(new OpcUaServerSubscriptionManagerRegistration(factory));
+            AddComponentFactory(builder.Services, factory);
             return builder;
         }
 
@@ -1100,12 +1096,55 @@ namespace Microsoft.Extensions.DependencyInjection
             }
 
             builder.Services.AddTransient<TManager>();
-            builder.Services.AddSingleton(new OpcUaServerSubscriptionManagerRegistration(
+            AddComponentFactory<ISubscriptionManager>(
+                builder.Services,
                 (sp, server, configuration) => ActivatorUtilities.CreateInstance<TManager>(
                     sp,
                     server,
-                    configuration)));
+                    configuration));
             return builder;
+        }
+
+        /// <summary>
+        /// Registers a component of the server, created with the services of the
+        /// container when the server starts (see <see cref="StandardServer.Services"/>).
+        /// </summary>
+        /// <remarks>
+        /// The first registration of a component wins; a registered
+        /// <see cref="IServerComponentFactory{TComponent}"/> wins over a registered
+        /// <typeparamref name="TComponent"/> instance.
+        /// </remarks>
+        /// <typeparam name="TComponent">The component, for example <see cref="ISessionManager"/>.</typeparam>
+        /// <param name="builder">The server builder.</param>
+        /// <param name="factory">Creates the component, or returns <c>null</c> for the default.</param>
+        /// <returns>The server builder.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="builder"/> or <paramref name="factory"/> is <c>null</c>.</exception>
+        public static IOpcUaServerBuilder AddServerComponent<TComponent>(
+            this IOpcUaServerBuilder builder,
+            Func<IServiceProvider, IServerInternal, ApplicationConfiguration, TComponent?> factory)
+            where TComponent : class
+        {
+            if (builder is null)
+            {
+                throw new ArgumentNullException(nameof(builder));
+            }
+            if (factory is null)
+            {
+                throw new ArgumentNullException(nameof(factory));
+            }
+
+            AddComponentFactory(builder.Services, factory);
+            return builder;
+        }
+
+        private static void AddComponentFactory<TComponent>(
+            IServiceCollection services,
+            Func<IServiceProvider, IServerInternal, ApplicationConfiguration, TComponent?> factory)
+            where TComponent : class
+        {
+            services.TryAddSingleton<IServerComponentFactory<TComponent>>(
+                sp => new ServerComponentFactory<TComponent>(
+                    (server, configuration) => factory(sp, server, configuration)));
         }
 
         /// <summary>
@@ -1663,11 +1702,11 @@ namespace Microsoft.Extensions.DependencyInjection
             // must therefore NOT be a shared singleton: two servers created
             // from the same container (e.g. via IOpcUaServerFactory) would
             // otherwise corrupt each other's transactions. It is deliberately
-            // left unregistered so each server's ConfigurationNodeManager owns
-            // its own instance (see ConfigurationNodeManager's coordinator
+            // left unregistered so each server's ServerConfigurationService owns
+            // its own instance (see ServerConfigurationService's coordinator
             // fallback). A host that wants to observe or replace it can still
             // register a custom IPushConfigurationTransactionCoordinator, which
-            // DependencyInjectionStandardServer honors as-is.
+            // StandardServer honors as-is.
             services.TryAddSingleton<IPendingCertificateKeyStore, DirectoryPendingCertificateKeyStore>();
             services
                 .TryAddSingleton<IPushCertificateKeyGenerator, AdditionalEntropyCertificateKeyGenerator>();
@@ -2417,23 +2456,6 @@ namespace Microsoft.Extensions.DependencyInjection
             public IOpcUaServerBuilder AddNodeManager(string namespaceUri, Action<INodeManagerBuilder> build)
             {
                 return RegisterFluentNodeManager(this, namespaceUri, build);
-            }
-
-#if NET5_0_OR_GREATER
-            [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory,
-                DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-                UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-            [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory)]
-#endif
-            public IOpcUaServerBuilder AddSyncNodeManager<
-                [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TFactory>()
-                where TFactory : class, INodeManagerFactory
-            {
-                Services.AddSingleton<TFactory>();
-                Services.AddSingleton(sp => new OpcUaServerNodeManagerRegistration(
-                    sp.GetRequiredService<TFactory>()));
-                return this;
             }
         }
 

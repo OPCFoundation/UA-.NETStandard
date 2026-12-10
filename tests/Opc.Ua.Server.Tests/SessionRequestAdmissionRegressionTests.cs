@@ -291,7 +291,7 @@ namespace Opc.Ua.Server.Tests
                 {
                     Assert.That(server.AdmittedReadView, Is.Not.Null,
                         "Application admission must see the request's explicit routing view.");
-                    Assert.That(server.AdmittedReadView!.VisibleNodeManagers, Has.Length.GreaterThanOrEqualTo(2));
+                    Assert.That(server.AdmittedReadView!.VisibleNodeManagers, Has.Length.GreaterThanOrEqualTo(1));
                     Assert.That(server.AdmittedReadContext, Is.Not.Null);
                     Assert.That(server.AdmittedReadContext!.RoutingSnapshot, Is.Null,
                         "Completion must release the request's view.");
@@ -490,6 +490,8 @@ namespace Opc.Ua.Server.Tests
             public AdmissionServer(ITelemetryContext telemetry)
                 : base(telemetry)
             {
+                Services.AddComponent<ISessionManager>(
+                    (server, configuration) => new ClosingWindowSessionManager(server, configuration));
             }
 
             public bool RejectCreateSession { get; set; }
@@ -509,12 +511,6 @@ namespace Opc.Ua.Server.Tests
             /// </summary>
             internal OperationContext? AdmittedPublishContext { get; private set; }
 
-            protected override ISessionManager CreateSessionManager(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                return new ClosingWindowSessionManager(server, configuration);
-            }
 
             protected override ValueTask OnRequestValidatedAsync(OperationContext context)
             {

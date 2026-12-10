@@ -5,6 +5,7 @@
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -19,11 +20,6 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task ReadSharesOneSystemContextPerNodeManagerAndRequestAsync()
         {
-            if (m_managerType == AsyncCustomNodeManagerType.CustomNodeManager2ViaAdapter)
-            {
-                Assert.Ignore("CustomNodeManager2 copies its own system context per call.");
-            }
-
             using ITestNodeManager first = CreateManager();
             using ITestNodeManager second = CreateManager();
             var firstContexts = new List<ISystemContext>();
@@ -116,22 +112,16 @@ namespace Opc.Ua.Server.Tests
             variable.AccessLevel = AccessLevels.CurrentRead;
             variable.UserAccessLevel = AccessLevels.CurrentRead;
             variable.Value = 1;
-            variable.OnReadValue = (
-                ISystemContext readContext,
-                NodeState node,
-                NumericRange indexRange,
-                QualifiedName dataEncoding,
-                ref Variant value,
-                ref StatusCode statusCode,
-                ref DateTimeUtc timestamp) =>
-            {
-                lock (contexts)
+            variable.ValueSource = VariableValueSource.Callback(
+                (NodeCallbackContext readContext, BaseVariableState node, ref Variant value) =>
                 {
-                    contexts.Add(readContext);
-                }
+                    lock (contexts)
+                    {
+                        contexts.Add(readContext.SystemContext);
+                    }
 
-                return ServiceResult.Good;
-            };
+                    return ServiceResult.Good;
+                });
 
             await manager.AddNodeAsync(context, default, variable).ConfigureAwait(false);
             return variable.NodeId;

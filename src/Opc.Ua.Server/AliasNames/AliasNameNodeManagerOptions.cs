@@ -62,7 +62,7 @@ namespace Opc.Ua.Server.AliasNames
         /// <see cref="IAliasNameStore"/> with the server-wide
         /// <see cref="IAliasNameStoreRegistry"/> resolved through
         /// <see cref="IAliasNameStoreRegistryProvider"/>. This is what
-        /// enables <c>DiagnosticsNodeManager</c>'s late binder to wire the
+        /// enables <c>ServerNodeManager</c>'s late binder to wire the
         /// standard well-known <c>Aliases.FindAlias</c> /
         /// <c>TagVariables.FindAlias</c> / <c>Topics.FindAlias</c> methods
         /// through this manager's store. Disable when an alternate

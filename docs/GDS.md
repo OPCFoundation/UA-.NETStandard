@@ -36,6 +36,7 @@ control.
   - [ICertificateGroup](#icertificategroup)
   - [IGdsUserDatabase](#igdsuserdatabase)
   - [IConfigurationDataStore](#iconfigurationdatastore)
+  - [Independent application push management](#independent-application-push-management)
 - [4. Roles and Authorization](#4-roles-and-authorization)
   - [GDS Roles (OPC 10000-12 §7.2)](#gds-roles-opc-10000-12-72)
   - [ApplicationSelfAdmin Privilege](#applicationselfadmin-privilege)
@@ -91,7 +92,7 @@ using Opc.Ua.Gds.Client;
 
 // Create and connect
 var gdsClient = new GlobalDiscoveryServerClient(appConfig);
-gdsClient.AdminCredentials = new UserIdentity("admin", "password");
+gdsClient.AdminCredentials = new UserIdentity("admin", "password"u8);
 await gdsClient.ConnectAsync("opc.tcp://gds-host:4840");
 
 // Register an application
@@ -152,7 +153,8 @@ if (restartNeeded)
 await pushClient.CreateSelfSignedCertificateAsync(
     pushClient.DefaultApplicationGroup,
     ObjectTypeIds.RsaSha256ApplicationCertificateType,
-    "CN=NewSubject", domainNames);
+    "CN=NewSubject", domainNames, ipAddresses: default,
+    lifetimeInDays: 365, keySizeInBits: 2048);
 ```
 
 For the connected server's own `ConfigurationFile`, use an explicitly
@@ -274,10 +276,10 @@ your storage backends:
 
 ```csharp
 // 1. Create storage backends
-IApplicationsDatabase database = JsonApplicationsDatabase.Load(
-    "gds-applications.json", telemetry);
-ICertificateGroup certGroup = new CertificateGroup(
-    gdsConfig.AuthoritiesStorePath, gdsConfig.CertificateGroups);
+JsonApplicationsDatabase database = JsonApplicationsDatabase.Load(
+    "gds-applications.json");
+// CertificateGroup(telemetry) is a factory; Create builds the group per configuration.
+ICertificateGroup certGroup = new CertificateGroup(telemetry);
 IUserDatabase userDb = JsonUserDatabase.Load(
     "gds-users.json", telemetry);
 
@@ -294,20 +296,37 @@ var app = new ApplicationInstance(telemetry)
     ApplicationType = ApplicationType.Server,
     ConfigSectionName = "Opc.Ua.GlobalDiscoveryServer"
 };
-var config = await app.LoadAsync("MyGds.Config.xml");
+var config = await app.LoadApplicationConfigurationAsync("MyGds.Config.xml", silent: false);
 await app.CheckApplicationInstanceCertificatesAsync(false);
 await app.StartAsync(gdsServer);
 ```
 
 ### Using GdsNodeManagerFactory
 
-For embedding GDS into an existing server:
+To embed the GDS address space into an existing server, register an
+`IAsyncNodeManagerFactory` whose `CreateAsync` returns an
+`ApplicationsNodeManager` (this is what `GlobalDiscoverySampleServer` does
+internally). With dependency injection, use `AddGdsServer(...)` instead; see
+[Dependency Injection](DependencyInjection.md#gds-server).
 
 ```csharp
-// In your server's CreateMasterNodeManagerAsync:
-var gdsConfig = configuration.ParseExtension<GlobalDiscoveryServerConfiguration>();
-var factory = new GdsNodeManagerFactory(gdsConfig);
-additionalNodeManagers.Add(factory.Create(server, configuration));
+public sealed class GdsNodeManagerFactory(
+    IApplicationsDatabase database,
+    ICertificateRequest request,
+    ICertificateGroup certificateGroup) : IAsyncNodeManagerFactory
+{
+    public ArrayOf<string> NamespacesUris =>
+        [Namespaces.OpcUaGds, ApplicationsNodeManager.ApplicationsNamespaceUri];
+
+    public ValueTask<IAsyncNodeManager> CreateAsync(
+        IServerInternal server,
+        ApplicationConfiguration configuration,
+        CancellationToken cancellationToken = default)
+    {
+        return new ValueTask<IAsyncNodeManager>(new ApplicationsNodeManager(
+            server, configuration, database, request, certificateGroup));
+    }
+}
 ```
 
 ### Extension Points
@@ -351,11 +370,11 @@ public class SqlApplicationsDatabase
         return _db.InsertApplication(application);
     }
 
-    public override void UpdateApplication(
+    public override NodeId UpdateApplication(
         ApplicationRecordDataType application)
     {
         ValidateApplication(application);
-        _db.UpdateApplication(application);
+        return _db.UpdateApplication(application);
     }
     // ... implement remaining abstract methods
 }
@@ -368,16 +387,17 @@ Implement to use an external CA (EST, ACME, EJBCA, etc.):
 ```csharp
 public class EstCertificateGroup : ICertificateGroup
 {
-    public async Task<(Certificate, byte[], CertificateCollection)>
-        NewKeyPairRequestAsync(
-            ApplicationRecordDataType application,
-            string subjectName,
-            string[] domainNames,
-            string privateKeyFormat,
-            string privateKeyPassword)
+    public async Task<X509Certificate2KeyPair> NewKeyPairRequestAsync(
+        ApplicationRecordDataType application,
+        NodeId certificateType,
+        string subjectName,
+        string[] domainNames,
+        string privateKeyFormat,
+        char[] privateKeyPassword,
+        CancellationToken ct = default)
     {
         // Call your EST server's /simpleenroll endpoint
-        // Return (signedCert, privateKey, issuerChain)
+        // Return the signed certificate and its private key
     }
     // ... implement remaining interface methods
 }
@@ -562,8 +582,7 @@ evidence across multiple applications remains required.
 when the secure-channel client certificate matches a certificate stored
 for the registered `ApplicationRecordDataType` found by the channel
 ApplicationUri. The provider is an `IIdentityAugmenter`, so it layers
-SelfAdmin on top of any accepted identity instead of using a custom
-`ImpersonateUser` callback.
+SelfAdmin on top of any accepted identity.
 
 For dependency-injection-hosted GDS servers the provider is registered with the symmetric
 builder extension:
@@ -623,8 +642,8 @@ it to the server.
 ```csharp
 // ── 1. Start the GDS Server ─────────────────────────
 
-var database = JsonApplicationsDatabase.Load("apps.json", telemetry);
-var certGroup = new CertificateGroup(authStorePath, certGroupConfigs);
+var database = JsonApplicationsDatabase.Load("apps.json");
+var certGroup = new CertificateGroup(telemetry);
 var userDb = JsonUserDatabase.Load("users.json", telemetry);
 
 var gds = new GlobalDiscoverySampleServer(
@@ -636,7 +655,7 @@ await app.StartAsync(gds);
 // ── 2. Client: Register and Get Certificate ─────────
 
 var gdsClient = new GlobalDiscoveryServerClient(clientConfig);
-gdsClient.AdminCredentials = new UserIdentity("admin", "password");
+gdsClient.AdminCredentials = new UserIdentity("admin", "password"u8);
 await gdsClient.ConnectAsync("opc.tcp://localhost:58810");
 
 // Register
@@ -826,18 +845,18 @@ fails before connecting; it does not persist private keys to its signing journal
 
 ## Push Management — ServerConfiguration (§7.10)
 
-`ConfigurationNodeManager` implements the full push transaction model: every certificate/TrustList Method **stages** work that only takes effect at `ApplyChanges`. Clause numbers are corrected to v1.05.07 (the 1.04 numbering was §7.7.x).
+`ServerConfigurationService` (a component hosted by the `ServerNodeManager`, the single owner of namespace 0; reach it through `IServerInternal.ServerConfiguration`) implements the full push transaction model: every certificate/TrustList Method **stages** work that only takes effect at `ApplyChanges`. Clause numbers are corrected to v1.05.07 (the 1.04 numbering was §7.7.x).
 
 | Section | Feature | Status | Source | Tests |
 |---------|---------|--------|--------|-------|
-| §7.10.5 | UpdateCertificate | ✅ | `ConfigurationNodeManager.UpdateCertificateAsync` (staged; ApplicationCertificate TrustList validation; supplied issuers ignored for app groups) | `ConfigurationNodeManagerPushTests` (`UpdateCertificateWith*`, `...IgnoresSuppliedIssuerCertificatesAsync`), `PushTest` (`UpdateCertificate*`) |
-| §7.10.6 | CreateSelfSignedCertificate | ✅ | `...CreateSelfSignedCertificateAsync` (occupied slot → `Bad_InvalidState`; subject/SAN/key-size validation) | `ConfigurationNodeManagerPushValidationTests` (`CreateDefaultApplicationCertificate*`, `ValidateKeySize*`), `ConfigurationNodeManagerPushTests` (`CreateSelfSignedCertificate*`) |
-| §7.10.7 | DeleteCertificate | ✅ | `...DeleteCertificateAsync` — empty slot → `Bad_InvalidState`; endpoint-reference check enforced at `ApplyChanges` | `ConfigurationNodeManagerPushTests` (`DeleteCertificate*`, `DeleteCertificateReferencedByEndpointIsRejectedByApplyChangesAsync`, `RotatedCertificateBecomesEndpointReferenced*`) |
-| §7.10.8 | GetCertificates | ✅ | `...GetCertificates` (null group → `DefaultApplicationGroup`; occupied slots only, aligned pairs) | `ConfigurationNodeManagerPushValidationTests.SelectOccupiedCertificateSlotsOmitsEmptySlotsAndPreservesOrder`, `ConfigurationNodeManagerPushTests.GetCertificates*`, `PushTest.GetCertificatesAsync` |
+| §7.10.5 | UpdateCertificate | ✅ | `ServerCertificatePush.UpdateCertificateAsync` (staged; ApplicationCertificate TrustList validation; supplied issuers ignored for app groups) | `ServerConfigurationServicePushTests` (`UpdateCertificateWith*`, `...IgnoresSuppliedIssuerCertificatesAsync`), `PushTest` (`UpdateCertificate*`) |
+| §7.10.6 | CreateSelfSignedCertificate | ✅ | `...CreateSelfSignedCertificateAsync` (occupied slot → `Bad_InvalidState`; subject/SAN/key-size validation) | `ServerConfigurationServicePushValidationTests` (`CreateDefaultApplicationCertificate*`, `ValidateKeySize*`), `ServerConfigurationServicePushTests` (`CreateSelfSignedCertificate*`) |
+| §7.10.7 | DeleteCertificate | ✅ | `...DeleteCertificateAsync` — empty slot → `Bad_InvalidState`; endpoint-reference check enforced at `ApplyChanges` | `ServerConfigurationServicePushTests` (`DeleteCertificate*`, `DeleteCertificateReferencedByEndpointIsRejectedByApplyChangesAsync`, `RotatedCertificateBecomesEndpointReferenced*`) |
+| §7.10.8 | GetCertificates | ✅ | `...GetCertificates` (null group → `DefaultApplicationGroup`; occupied slots only, aligned pairs) | `ServerConfigurationServicePushValidationTests.SelectOccupiedCertificateSlotsOmitsEmptySlotsAndPreservesOrder`, `ServerConfigurationServicePushTests.GetCertificates*`, `PushTest.GetCertificatesAsync` |
 | §7.10.9 | ApplyChanges | ✅ | `...ApplyChanges` (ordered commit + reverse rollback) | `PushConfigurationTransactionCoordinatorTests` (`ApplyChanges*`), `PushTest` (`ApplyChangesAsync`, `ApplyChangesForcesChannelRenegotiateAsync`) |
-| §7.10.10 | CreateSigningRequest | ✅ | `...CreateSigningRequestAsync` (nonce ≥ 32 bytes mixed in) | `ConfigurationNodeManagerPushTests` (`CreateSigningRequest*`, `...WithRegenerateAndShortNonceThrowsBadInvalidArgument`), `PushTest.CreateSigningRequest*` |
-| §7.10.11 | CancelChanges | ✅ | `...CancelChanges` (discard; `Bad_RequestCancelledByClient` diagnostics) | `PushConfigurationTransactionCoordinatorTests.CancelChanges*`, `ConfigurationNodeManagerPushTests.CancelChanges*` |
-| §7.10.12 | GetRejectedList | ✅ | `...GetRejectedList` | `ConfigurationNodeManagerPushTests.GetRejectedList*`, `PushTest.GetRejectedListAsync` |
+| §7.10.10 | CreateSigningRequest | ✅ | `...CreateSigningRequestAsync` (nonce ≥ 32 bytes mixed in) | `ServerConfigurationServicePushTests` (`CreateSigningRequest*`, `...WithRegenerateAndShortNonceThrowsBadInvalidArgument`), `PushTest.CreateSigningRequest*` |
+| §7.10.11 | CancelChanges | ✅ | `...CancelChanges` (discard; `Bad_RequestCancelledByClient` diagnostics) | `PushConfigurationTransactionCoordinatorTests.CancelChanges*`, `ServerConfigurationServicePushTests.CancelChanges*` |
+| §7.10.12 | GetRejectedList | ✅ | `...GetRejectedList` | `ServerConfigurationServicePushTests.GetRejectedList*`, `PushTest.GetRejectedListAsync` |
 
 Per-Method SecureChannel/Role enforcement (`Bad_SecurityModeInsufficient` for the channel vs `Bad_UserAccessDenied` for the Role), the §7.10.10 `Nonce` entropy requirement, and the §7.10.7 endpoint-reference rule are described in [CertificateManager.md → PushManagement Transactions → *Method security and validation*](CertificateManager.md#pushmanagement-transactions-opc-ua-part-12-7102-71011).
 
@@ -846,15 +865,15 @@ Per-Method SecureChannel/Role enforcement (`Bad_SecurityModeInsufficient` for th
 | Requirement | Status | Source | Tests |
 |-------------|--------|--------|-------|
 | §7.10.2 transaction lifecycle: single owning Session; other Sessions get `Bad_TransactionPending`; ownership cleared atomically on apply | ✅ | `PushConfigurationTransactionCoordinator` | `PushConfigurationTransactionCoordinatorTests` (`StageStartsTransactionOwnedByStagingSession`, `StageFromAnotherSessionThrowsBadTransactionPending`, `ApplyChangesClearsOwnershipAtomicallySoANewSessionCanImmediatelyStageAsync`) |
-| §7.10.2 `SupportsTransactions = true` exposed | ✅ | `ConfigurationNodeManager.CreateServerConfiguration` (the manager is split into `ConfigurationNodeManager.*.cs` concern files) | `ConfigurationNodeManagerPushTests.SupportsTransactionsIsExposedAndTrue` |
+| §7.10.2 `SupportsTransactions = true` exposed | ✅ | `ServerConfigurationService.CreateServerConfigurationAsync` (the push surface is split into `ServerPushConfiguration`, `ServerCertificatePush`, `PushConfigurationApplyChanges` and `PushConfigurationTrustMaterial`) | `ServerConfigurationServicePushTests.SupportsTransactionsIsExposedAndTrue` |
 | Staging blocked during an in-flight commit (`Bad_InvalidState` same-owner / `Bad_TransactionPending` other Session) | ✅ | coordinator commit guard | `PushConfigurationTransactionCoordinatorTests` (`StageFromOwningSessionDuringInFlightCommitReturnsBadInvalidStateThenSucceedsAsync`, `StagingFromAnotherSessionDuringAnInFlightCommit...`) |
 | §7.10.9 ordered commit, reverse-order rollback, `Bad_NothingToDo`, open-writer `Bad_InvalidState` | ✅ | coordinator prepare/commit/compensate | `PushConfigurationTransactionCoordinatorTests` (`ApplyChangesCommitsOperationsInRequestOrderAsync`, `ApplyChangesWithFailingCommitRollsBackEarlierOperationsInReverseOrderAsync`, `ApplyChangesWithNoActiveTransactionReturnsBadNothingToDoAsync`, `ApplyChangesWithOpenTrustListWriterReturnsBadInvalidStateWithoutClearingTransactionAsync`) |
 | §7.10.11 wrong-Session apply/cancel → `Bad_SessionIdInvalid`; Session-close cancels its transaction | ✅ | coordinator ownership checks | `PushConfigurationTransactionCoordinatorTests` (`ApplyChangesFromWrongSessionReturnsBadSessionIdInvalidAsync`, `CancelChangesFromWrongSessionReturnsBadSessionIdInvalid`, `CancelForSessionClose*`) |
-| §7.10.17 `TransactionDiagnostics` DataValue status: `Bad_OutOfService` before any transaction, `Bad_InvalidState` while active, `Good` after completion | ✅ | `ConfigurationNodeManager` diagnostics binding + coordinator snapshot | `ConfigurationNodeManagerPushTests` (`TransactionDiagnosticsReportBadOutOfServiceBeforeAnyTransactionAsync`, `...BadInvalidStateWhileTransactionActiveAsync`, `...GoodResultAfterCompletedTransactionAsync`), `PushConfigurationTransactionCoordinatorTests.GetSnapshot*` |
+| §7.10.17 `TransactionDiagnostics` DataValue status: `Bad_OutOfService` before any transaction, `Bad_InvalidState` while active, `Good` after completion | ✅ | `ServerConfigurationService` diagnostics binding + coordinator snapshot | `ServerConfigurationServicePushTests` (`TransactionDiagnosticsReportBadOutOfServiceBeforeAnyTransactionAsync`, `...BadInvalidStateWhileTransactionActiveAsync`, `...GoodResultAfterCompletedTransactionAsync`), `PushConfigurationTransactionCoordinatorTests.GetSnapshot*` |
 | §7.10.10 nonce entropy mixed into regenerated key (HMAC-DRBG) | ✅ | `AdditionalEntropyCertificateKeyGenerator` | `AdditionalEntropyCertificateKeyGeneratorTests.cs` |
 | §7.10.10 regenerated private key persisted across Sessions and restart | ✅ | `DirectoryPendingCertificateKeyStore` / `InMemoryPendingCertificateKeyStore` | `PendingCertificateKeyStoreTests.cs` |
-| Coordinator scoped per server (no cross-server sharing); injected coordinator honored | ✅ | `ConfigurationNodeManager` private per-server default | `ConfigurationNodeManagerPushTests` (`EachConfigurationNodeManagerOwnsADistinctDefaultCoordinator`, `AnInjectedCoordinatorIsSharedAcrossConfigurationNodeManagers`) |
-| Deferred post-apply effects drained/cancelled on shutdown | ✅ | `ConfigurationNodeManager.DeleteAddressSpaceAsync` / `Dispose` | `ConfigurationNodeManagerShutdownTests.cs` |
+| Coordinator scoped per server (no cross-server sharing); injected coordinator honored | ✅ | `ServerConfigurationService` private per-server default | `ServerConfigurationServicePushTests` (`EachServerConfigurationServiceOwnsADistinctDefaultCoordinator`, `AnInjectedCoordinatorIsSharedAcrossServerConfigurationServices`) |
+| Deferred post-apply effects drained/cancelled on shutdown | ✅ | `ServerNodeManager.DeleteAddressSpaceAsync` → `ServerConfigurationService.PrepareForShutdownAsync` / `Dispose` | `ServerConfigurationServiceShutdownTests.cs` |
 
 ### Optional ServerConfiguration surface (§7.10.13, §7.10.14, §7.10.20)
 
@@ -894,14 +913,14 @@ management server; `UpdateConfigurationFileAsync` targets the host itself.
 | §7.8.2 | `LastUpdateTime` set on init + after committed update | ✅ | `TrustList.cs` | `TrustListTransactionTests.cs` |
 | §7.8.2 | Writable / UserWritable; DefaultValidationOptions | ✅ | Set to true for GDS groups; generated from model CSV | `TrustListTests.cs` |
 | §7.8.2.1 | ActivityTimeout: a handle with no Method call for the node's `ActivityTimeout` (default 60 000 ms) is closed and its changes discarded; every Open/Read/Write restarts it | ✅ | `TrustList.cs` (per-handle timer on the server `TimeProvider`) | `TrustListTests` (`IdleWriteHandleIsClosedAfterActivityTimeout`, `ActivityTimeoutPropertyValueIsHonored`) |
-| §8.4.5 | `MaxTrustListSize` advertised honestly + resource-protection safety ceiling; oversize `Write`/`AddCertificate` → `Bad_RequestTooLarge`; `Read` clamped to the server-encoded stream | ✅ | `TrustList.cs` + `ServerConfigurationOptions.MaxTrustListSizeSafetyCeiling` | `TrustListValidationTest` (`NormalSizeTrustListAsync`, `WriteTrustListExceedsSizeLimit`, `TrustListJustUnderLimitAsync`), `ConfigurationNodeManagerPushTests.MaxTrustListSizeAdvertisesHonestFiniteEffectiveLimit` |
+| §8.4.5 | `MaxTrustListSize` advertised honestly + resource-protection safety ceiling; oversize `Write`/`AddCertificate` → `Bad_RequestTooLarge`; `Read` clamped to the server-encoded stream | ✅ | `TrustList.cs` + `ServerConfigurationOptions.MaxTrustListSizeSafetyCeiling` | `TrustListValidationTest` (`NormalSizeTrustListAsync`, `WriteTrustListExceedsSizeLimit`, `TrustListJustUnderLimitAsync`), `ServerConfigurationServicePushTests.MaxTrustListSizeAdvertisesHonestFiniteEffectiveLimit` |
 
 ### Certificate and TrustList alarms (§7.8.3)
 
 Each `CertificateGroup` exposes the two optional standard alarm instances
 with **full active/inactive transitions and events** (previously
-property-only). `ConfigurationNodeManager` creates and wires them in
-`CreateAddressSpace`. `StandardServer.OnServerStarted` starts periodic
+property-only). `ServerConfigurationService` creates and wires them
+when the `ServerNodeManager` builds its address space. `StandardServer.OnServerStarted` starts periodic
 monitoring every 60 s once the subscription infrastructure is ready. The
 injected `TimeProvider` supplies all thresholds and timers. See
 [CertificateManager.md → Certificate-Expiration and TrustList-Staleness Alarms](CertificateManager.md#certificate-expiration-and-trustlist-staleness-alarms-opc-ua-part-12-783).
@@ -915,9 +934,9 @@ injected `TimeProvider` supplies all thresholds and timers. See
 
 | Requirement | Status | Source | Tests |
 |-------------|--------|--------|-------|
-| Committed TrustList change forces SecureChannel renegotiation (application group) and revalidates certificate user identities / closes invalidated Sessions (user-token group) | ✅ | `PushConfigurationTrustListEffectHandler` + `ConfigurationNodeManager` | `ConfigurationNodeManagerTrustListEffectsTests` (`BuildTrustListEffects*`, `ApplyChangesDispatches*EffectFor*`, `ApplyChangesUsesCommittedTargetsNotAConcurrentSessionsStagedTargetsAsync`), `PushConfigurationTrustListEffectHandlerTests.cs` |
-| Origin-independent enforcement: any `TrustListUpdated`/`CrlUpdated` on the certificate manager (out-of-band store write, `WriteTrustListAsync`, `ITrustListTransaction` commit) triggers the same effect fan-out; a host running the legacy non-transactional TrustList must OPT IN by calling `SetTrustListChangeNotifier` — nothing in the stack wires it automatically | ✅ | `CertificateChangePump` consumed by `ConfigurationNodeManager` | `ConfigurationNodeManagerTrustListEffectsTests` (`OutOfBand*`, `BuildTrustListEffectsForScopes*`), `CertificateChangePumpTests` |
-| A CRL pushed through `CloseAndUpdate` + `ApplyChanges` disconnects a connected client whose certificate it revokes, without waiting for the security-token renewal | ✅ | commit → validator-cache invalidation → §7.10.9 sweep | `PushTest` (`PushedCrlDisconnectsRevokedClientAsync`), `ConfigurationNodeManagerTrustListEffectsTests` (`PushedCrlIsEnforcedByTheLiveValidatorAfterApplyChangesAsync`), `CertificateValidationCoreTests` (`ValidatedCertificateFastPathDoesNotSkipRevocationAsync`) |
+| Committed TrustList change forces SecureChannel renegotiation (application group) and revalidates certificate user identities / closes invalidated Sessions (user-token group) | ✅ | `PushConfigurationTrustListEffectHandler` + `ServerConfigurationService` | `ServerConfigurationServiceTrustListEffectsTests` (`BuildTrustListEffects*`, `ApplyChangesDispatches*EffectFor*`, `ApplyChangesUsesCommittedTargetsNotAConcurrentSessionsStagedTargetsAsync`), `PushConfigurationTrustListEffectHandlerTests.cs` |
+| Origin-independent enforcement: any `TrustListUpdated`/`CrlUpdated` on the certificate manager (out-of-band store write, `WriteTrustListAsync`, `ITrustListTransaction` commit) triggers the same effect fan-out; a host running the legacy non-transactional TrustList must OPT IN by calling `SetTrustListChangeNotifier` — nothing in the stack wires it automatically | ✅ | `CertificateChangePump` consumed by `PushConfigurationTrustMaterial` (`ServerConfigurationService`) | `ServerConfigurationServiceTrustListEffectsTests` (`OutOfBand*`, `BuildTrustListEffectsForScopes*`), `CertificateChangePumpTests` |
+| A CRL pushed through `CloseAndUpdate` + `ApplyChanges` disconnects a connected client whose certificate it revokes, without waiting for the security-token renewal | ✅ | commit → validator-cache invalidation → §7.10.9 sweep | `PushTest` (`PushedCrlDisconnectsRevokedClientAsync`), `ServerConfigurationServiceTrustListEffectsTests` (`PushedCrlIsEnforcedByTheLiveValidatorAfterApplyChangesAsync`), `CertificateValidationCoreTests` (`ValidatedCertificateFastPathDoesNotSkipRevocationAsync`) |
 
 ## Audit Events
 
@@ -944,7 +963,7 @@ injected `TimeProvider` supplies all thresholds and timers. See
 | Revoke | ✅ | `OnKeyCredentialRevoke` | `KeyCredentialRequestStoreTests` (`RevokeMarksCredentialAsRejectedAsync`, `RevokeUnknownCredentialThrows`) |
 | InMemoryKeyCredentialRequestStore | ✅ | `IKeyCredentialRequestStore.cs` | `KeyCredentialRequestStoreTests.cs` |
 | Client proxy | ✅ | `KeyCredentialServiceClient.cs` | `KeyCredentialRequestStoreTests.cs` |
-| KeyCredential Push binding | ✅ | `WithKeyCredentialPush` / `KeyCredentialPushSubject` | `ConfigurationNodeManagerPushTests` (`BindKeyCredentialPushWithExistingFolderBindsSubjectAsync`, `BindKeyCredentialPushWithNullSubjectThrowsArgumentNullException`) |
+| KeyCredential Push binding | ✅ | `WithKeyCredentialPush` / `KeyCredentialPushSubject` | `ServerConfigurationServicePushTests` (`BindKeyCredentialPushWithExistingFolderBindsSubjectAsync`, `BindKeyCredentialPushWithNullSubjectThrowsArgumentNullException`) |
 
 ## AuthorizationService (§9)
 
@@ -1050,5 +1069,5 @@ Every extension point a user needs to provide or override:
 | `IAccessTokenProvider` | Token issuance for AuthorizationService | `null` (Bad_NotSupported) | OAuth2/JWT provider |
 | `IConfigurationDataStore` | ManagedApplications config persistence | `InMemoryConfigurationDataStore` | File-system, database |
 | `IManagedApplicationsNodeManager` | ManagedApplications folder | `StubManagedApplicationsNodeManager` / `DefaultManagedApplicationsNodeManager` | Full push management |
-| `IConfigurationNodeManager` | Alarm monitoring | `ConfigurationNodeManager.StartAlarmMonitoring` | Custom thresholds/sources |
+| `IServerConfigurationService` | Alarm monitoring | `ServerConfigurationService.StartAlarmMonitoring` (via `IServerInternal.ServerConfiguration`) | Custom thresholds/sources |
 | `IUserDatabase` | User/password store | Existing in `GlobalDiscoverySampleServer` | LDAP, database |

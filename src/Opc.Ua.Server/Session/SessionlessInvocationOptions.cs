@@ -34,13 +34,6 @@ namespace Opc.Ua.Server
     /// </item>
     /// </list>
     /// <para>
-    /// An obsolete <c>ValidateSessionLessRequest</c> handler registered on
-    /// the session manager is a fallback, as the <c>ImpersonateUser</c> event
-    /// is for ActivateSession: the identity authenticators decide an Access
-    /// Token first, and the handler decides only what none of them handles,
-    /// before these options would.
-    /// </para>
-    /// <para>
     /// A request without a Session has no Session to account for. Its own
     /// budget, <see cref="MaxConcurrentRequests"/> and
     /// <see cref="MaxConcurrentRequestsPerChannel"/>, bounds how many of

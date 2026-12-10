@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Proposal: Keep OPC UA payload schemas readable by generic WoT consumers
 
 Status: Proposed specification update. This document does not change the specification or the exporter.

@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Exercises intentionally retained synchronous compatibility.
-// TODO: Remove the legacy cases when the synchronous API is removed.
-
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -146,7 +143,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Throws.ArgumentNullException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("factory"));
             Assert.That(() => LifecycleChange.Remove(null!), Throws.ArgumentNullException
                 .With.Property(nameof(ArgumentException.ParamName)).EqualTo("slot"));
-            Assert.That(() => ((INodeManagerFactory)null!).AsAsync(), Throws.ArgumentNullException);
             await Assert.ThrowsAsync<ArgumentException>(async () => await lifecycle.PrepareAsync([])
                 .ConfigureAwait(false)).ConfigureAwait(false);
             await Assert.ThrowsAsync<ArgumentNullException>(async () => await lifecycle.BeginShutdownAsync(null!)
@@ -450,39 +446,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(result.RetirementStatus, Is.EqualTo(status));
             }
             Assert.That(failed.Exception, Is.Not.Null);
-        }
-
-        /// <summary>
-        /// The explicit factory adapter preserves namespaces and refuses canceled creation before the sync factory.
-        /// </summary>
-        [Test]
-        [SetCulture("en-us")]
-        [SetUICulture("en-us")]
-        public async Task SlotChangeSetAsAsyncPreservesFactoryAndCancellationAsync()
-        {
-            const string NamespaceUri = "urn:opcfoundation.org:Tests:NodeManagerLifecycle";
-            var factory = new Mock<INodeManagerFactory>();
-            factory.SetupGet(value => value.NamespacesUris).Returns([NamespaceUri]);
-            var manager = new Mock<INodeManager>();
-            factory.Setup(value => value.Create(It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>()))
-                .Returns(manager.Object);
-            IAsyncNodeManagerFactory adapted = factory.Object.AsAsync();
-            Assert.That(adapted.NamespacesUris[0], Is.EqualTo(NamespaceUri));
-            var server = new Mock<IServerInternal>();
-            var configuration = new ApplicationConfiguration();
-            IAsyncNodeManager created = await adapted.CreateAsync(server.Object, configuration)
-                .ConfigureAwait(false);
-            Assert.That(created, Is.InstanceOf<AsyncNodeManagerAdapter>());
-            Assert.That(((AsyncNodeManagerAdapter)created).SyncNodeManager, Is.SameAs(manager.Object));
-            using var cancellation = new CancellationTokenSource();
-            await cancellation.CancelAsync().ConfigureAwait(false);
-            await Assert.ThatAsync(async () => await adapted.CreateAsync(
-                server.Object, configuration, cancellation.Token).ConfigureAwait(false),
-                Throws.InstanceOf<OperationCanceledException>()).ConfigureAwait(false);
-            factory.Verify(value => value.Create(It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>()),
-                Times.Once);
-            factory.Verify(value => value.Create(server.Object, configuration), Times.Once);
-            Assert.That(() => ((INodeManagerFactory)null!).AsAsync(), Throws.ArgumentNullException);
         }
 
         /// <summary>

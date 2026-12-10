@@ -17,7 +17,7 @@ namespace Opc.Ua.Server
     /// infer safety only from the browser's current output or the current hooks. The check must not
     /// mutate live state or run application callbacks.
     /// </remarks>
-    public interface INodeManagerOverrideBrowseCapability
+    internal interface INodeManagerOverrideBrowseCapability
     {
         /// <summary>
         /// Determines whether the manager supports a publication changing the supplied target owners.

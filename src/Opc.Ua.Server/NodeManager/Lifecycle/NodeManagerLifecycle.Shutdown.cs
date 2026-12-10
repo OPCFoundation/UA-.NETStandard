@@ -5,7 +5,7 @@ using System;
 
 namespace Opc.Ua.Server
 {
-    public sealed partial class NodeManagerLifecycle
+    internal sealed partial class NodeManagerLifecycle
     {
         /// <summary>
         /// Admits only removals belonging to an exact, independently serialized shutdown invocation.

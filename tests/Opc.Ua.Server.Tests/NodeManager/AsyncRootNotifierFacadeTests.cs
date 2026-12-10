@@ -1,33 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
-
-#pragma warning disable CS0618, UA0031 // Legacy adapter coverage; TODO: remove with synchronous manager support.
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -49,16 +21,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Publishes a root once and attaches the existing Server subscriber for direct and registered owners.
         /// </summary>
-        /// <param name="adapted">Whether to register the standard asynchronous adapter.</param>
-        /// <param name="forwarded">Whether to register a custom forwarding facade.</param>
         /// <param name="initiallyRegistered">Whether the owner appears in the initial routing view.</param>
-        [TestCase(false, false, false)]
-        [TestCase(false, false, true)]
-        [TestCase(true, false, true)]
-        [TestCase(false, true, true)]
+        [TestCase(false)]
+        [TestCase(true)]
         public async Task DirectAndInitiallyRegisteredOwnersPublishRootsAndAttachExistingSubscribersAsync(
-            bool adapted,
-            bool forwarded,
             bool initiallyRegistered)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
@@ -72,11 +38,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     EventNotifier = EventNotifiers.SubscribeToEvents
                 };
                 server.SetupGet(value => value.ServerObject).Returns(serverObject);
-                Mock<ICoreNodeManager> core = Mock.Get(server.Object.CoreNodeManager);
-                core.Setup(value => value.GetManagerHandleAsync(
+                var serverHandle = new NodeHandle(ObjectIds.Server, serverObject);
+                Mock<IServerNodeManager> serverNodeManager = Mock.Get(server.Object.ServerNodeManager!);
+                serverNodeManager.Setup(value => value.GetManagerHandleAsync(
                         ObjectIds.Server, It.IsAny<CancellationToken>()))
-                    .Returns(new ValueTask<object?>(serverObject));
-                core.Setup(value => value.AddReferencesAsync(
+                    .Returns(new ValueTask<NodeHandle?>(serverHandle));
+                serverNodeManager.Setup(value => value.AddReferencesAsync(
                         It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
                     .Callback<IDictionary<NodeId, IList<IReference>>, CancellationToken>((references, _) =>
                     {
@@ -91,20 +58,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     server.Object,
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                     false, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri);
-                IAsyncNodeManager registered = adapted
-                    ? new AsyncNodeManagerAdapter(manager.SyncNodeManager)
-                    : manager;
-                if (forwarded)
-                {
-                    registered = CreateForwardingFacade(manager);
-                }
+                IAsyncNodeManager registered = manager;
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
                     server, initiallyRegistered ? [registered] : []);
                 Assert.That(master.IsPublishedNodeManager(registered), Is.EqualTo(initiallyRegistered));
                 using var context = new OperationContext(
                     new RequestHeader(), null, RequestType.CreateMonitoredItems, RequestLifetime.None);
                 IEventMonitoredItem item = events.CreateMonitoredItem(
-                    context, core.Object, serverObject, 1, new MonitoredItemIdFactory(), TimestampsToReturn.Both, 1000,
+                    context, serverNodeManager.Object, serverHandle, 1, new MonitoredItemIdFactory(),
+                    TimestampsToReturn.Both, 1000,
                     new MonitoredItemCreateRequest
                     {
                         ItemToMonitor = new ReadValueId
@@ -136,9 +98,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ReferenceTypeIds.HasNotifier, false, root.NodeId), Is.True);
                 Assert.That(root.AreEventsMonitored, Is.True);
                 Assert.That(manager.MonitoredNodes[root.NodeId].EventMonitoredItems[item.Id], Is.SameAs(item));
-                core.Verify(value => value.AddReferencesAsync(
+                serverNodeManager.Verify(value => value.AddReferencesAsync(
                     It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()), Times.Once);
-                await manager.SubscribeToAllEventsAsync(context, 1, item, true).ConfigureAwait(false);
+                await manager.SubscribeToAllEventsAsync(context, 1, item, true, null).ConfigureAwait(false);
                 events.DeleteMonitoredItem(item.Id);
             }
         }
@@ -164,7 +126,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     false, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri);
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [manager]);
                 using ChangePreparer.StagingServer staging = new ChangePreparer(server.Object).CreateServer();
-                var candidate = new AsyncNodeManagerAdapter(manager.SyncNodeManager);
+                IAsyncNodeManager candidate = CreateForwardingFacade(manager);
                 staging.Attach(manager);
                 staging.RegisteredFacade = candidate;
                 staging.Bind();
@@ -183,36 +145,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Rejects ambiguous initial registrations instead of choosing one facade's generation ownership.
-        /// </summary>
-        [Test]
-        public async Task AmbiguousInitialFacadesDoNotChooseARootOwnerAsync()
-        {
-            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            using (queues)
-            {
-                await using var manager = new TestableAsyncCustomNodeManager(
-                    server.Object,
-                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    false, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri);
-                IAsyncNodeManager first = CreateForwardingFacade(manager);
-                IAsyncNodeManager second = CreateForwardingFacade(manager);
-                using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
-                    server, [first, second]);
-
-                Assert.That(master.IsPublishedNodeManager(first), Is.True);
-                Assert.That(master.IsPublishedNodeManager(second), Is.True);
-                Assert.Throws<InvalidOperationException>(() => master.GetPublishedRootNotifierOwner(manager));
-            }
-        }
-
-        /// <summary>
         /// Creates the custom facade shape used by initial asynchronous registrations.
         /// </summary>
         private static IAsyncNodeManager CreateForwardingFacade(TestableAsyncCustomNodeManager manager)
         {
             var facade = new Mock<IAsyncNodeManager>();
-            facade.SetupGet(value => value.SyncNodeManager).Returns(manager.SyncNodeManager);
             facade.SetupGet(value => value.NamespaceUris).Returns(manager.NamespaceUris);
             return facade.Object;
         }

@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Base Network Model
 
 The Part 22 runtime publishes provider-supplied network state through the
@@ -11,6 +16,15 @@ change its own state only; an accepted method call does not configure the host,
 reserve bandwidth or establish a real TSN stream. Production adapters implement
 `INetworkModelProvider` and supply the deployment's acquisition, persistence and
 network-control behavior.
+
+## Contents
+
+- [Host the model](#host-the-model)
+- [Supply acquisitions and own their lifetime](#supply-acquisitions-and-own-their-lifetime)
+- [Discover and use the typed client](#discover-and-use-the-typed-client)
+  - [Mapping results](#mapping-results)
+- [Run the simulated server/client scenario](#run-the-simulated-serverclient-scenario)
+- [Specification and implementation coverage](#specification-and-implementation-coverage)
 
 ## Host the model
 
@@ -66,7 +80,8 @@ For direct server construction, register a
 `NetworkModelNodeManagerFactory(provider, authorizeMappingEdits)` with
 `StandardServer.AddNodeManager`. Both registration paths use the same manager.
 The manager references the namespace-zero Resources tree rather than creating
-an application-specific replacement. DiagnosticsNodeManager retains ownership of
+an application-specific replacement. `ServerNodeManager`, the single owner of
+namespace 0, retains ownership of
 these entry points, including LLDP's existing local-system and port container
 nodes; the network manager updates local-system values and attaches provider
 instances beneath them.
@@ -266,7 +281,7 @@ acquisitions carry the matrix dimensions and identifier bytes again.
 ## Run the simulated server/client scenario
 
 ```powershell
-dotnet run --project samples\Network\NetworkModelSample -- 62588
+dotnet run --project samples\Network\NetworkModelSample --framework net10.0 -- 62588
 ```
 
 The sample starts a local server, connects a separate client over a secured

@@ -49,7 +49,7 @@ namespace Boiler
         partial void Configure(INodeManagerBuilder builder)
         {
             // (1) Legacy browse-path addressing with the lower-level
-            // ref-Variant callback. Use this when you need full control
+            // ValueReadCallback. Use this when you need full control
             // over the StatusCode / SourceTimestamp returned per read.
             builder
                 .Node("Boilers/Boiler #1/DrumX001/LIX001/Output")
@@ -121,8 +121,8 @@ namespace Boiler
             // (7) Typed traversal of a method node — the Halt method is
             // bound to an async lambda. The generator emits the typed
             // OnCall(Func<CancellationToken, ValueTask>) overload that
-            // erases the (ISystemContext, MethodState, NodeId, ArrayOf,
-            // List, CancellationToken)/ServiceResult plumbing entirely.
+            // erases the (NodeCallbackContext, MethodCall)/ServiceResult
+            // plumbing entirely.
             builder.Boilers.Boiler__1.Simulation.Halt
                 .OnCall(HaltSimulationAsync);
 
@@ -216,39 +216,31 @@ namespace Boiler
             }
         }
 
-        private ServiceResult GenerateDrumLevel(
-            ISystemContext context,
-            NodeState node,
-            NumericRange indexRange,
-            QualifiedName dataEncoding,
-            ref Variant value,
-            ref StatusCode statusCode,
-            ref DateTimeUtc timestamp)
+        private ValueTask<ValueReadResult> GenerateDrumLevel(
+            NodeCallbackContext context,
+            BaseVariableState node,
+            ValueReadRequest request)
         {
             // Slow saw-tooth between 40% and 60% to give clients something
             // to plot without needing a background timer in this single
             // file. Each Read advances the wave; suitable for a quickstart.
             long t = Interlocked.Increment(ref m_drumLevelTicks);
-            value = new Variant(50.0 + (10.0 * Math.Sin(t * 0.05)));
-            statusCode = StatusCodes.Good;
-            timestamp = DateTimeUtc.Now;
-            return ServiceResult.Good;
+            return new ValueTask<ValueReadResult>(new ValueReadResult(
+                new Variant(50.0 + (10.0 * Math.Sin(t * 0.05))),
+                StatusCodes.Good,
+                DateTimeUtc.Now));
         }
 
-        private ServiceResult GeneratePipeFlow(
-            ISystemContext context,
-            NodeState node,
-            NumericRange indexRange,
-            QualifiedName dataEncoding,
-            ref Variant value,
-            ref StatusCode statusCode,
-            ref DateTimeUtc timestamp)
+        private ValueTask<ValueReadResult> GeneratePipeFlow(
+            NodeCallbackContext context,
+            BaseVariableState node,
+            ValueReadRequest request)
         {
             long t = Interlocked.Increment(ref m_pipeFlowTicks);
-            value = new Variant(100.0 + (25.0 * Math.Cos(t * 0.07)));
-            statusCode = StatusCodes.Good;
-            timestamp = DateTimeUtc.Now;
-            return ServiceResult.Good;
+            return new ValueTask<ValueReadResult>(new ValueReadResult(
+                new Variant(100.0 + (25.0 * Math.Cos(t * 0.07))),
+                StatusCodes.Good,
+                DateTimeUtc.Now));
         }
 
         private double GenerateInputFlow()

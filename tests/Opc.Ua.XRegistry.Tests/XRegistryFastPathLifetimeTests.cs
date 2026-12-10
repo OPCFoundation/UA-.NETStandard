@@ -203,12 +203,11 @@ namespace Opc.Ua.XRegistry.Tests
                 .ConfigureAwait(false);
             var resource = (ResourceState)nm.Find(created.ResourceNodeId)!;
 
-            await resource.Write!.OnCallAsync!(
-                nm.SystemContext, resource.Write, resource.NodeId, created.FileHandle,
-                ByteString.From(document), CancellationToken.None).ConfigureAwait(false);
-            await resource.Close!.OnCallAsync!(
-                nm.SystemContext, resource.Close, resource.NodeId, created.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+            await resource.Write!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Write, resource.NodeId, created.FileHandle,
+                ByteString.From(document)).ConfigureAwait(false);
+            await resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Close, resource.NodeId, created.FileHandle).ConfigureAwait(false);
             return resource;
         }
 
@@ -220,16 +219,15 @@ namespace Opc.Ua.XRegistry.Tests
             ResourceState resource,
             byte[] document)
         {
-            OpenMethodStateResult opened = await resource.Open!.OnCallAsync!(
-                nm.SystemContext, resource.Open, resource.NodeId,
-                kWriteMode | kEraseExistingMode, CancellationToken.None)
+            OpenMethodStateResult opened = await resource.Open!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Open, resource.NodeId,
+                kWriteMode | kEraseExistingMode)
                 .ConfigureAwait(false);
-            await resource.Write!.OnCallAsync!(
-                nm.SystemContext, resource.Write, resource.NodeId, opened.FileHandle,
-                ByteString.From(document), CancellationToken.None).ConfigureAwait(false);
-            await resource.Close!.OnCallAsync!(
-                nm.SystemContext, resource.Close, resource.NodeId, opened.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+            await resource.Write!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Write, resource.NodeId, opened.FileHandle,
+                ByteString.From(document)).ConfigureAwait(false);
+            await resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Close, resource.NodeId, opened.FileHandle).ConfigureAwait(false);
         }
 
         private static NodeId FastPathNodeId(XRegistryRegistrationNodeManager nm, byte[] document)

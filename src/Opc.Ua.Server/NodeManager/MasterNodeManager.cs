@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // The master still accepts, routes and unwraps legacy synchronous node managers.
-
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -27,12 +25,10 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="server">The server hosting the NodeManagers.</param>
         /// <param name="configuration">The application configuration.</param>
-        /// <param name="dynamicNamespaceUri">The dynamic namespace URI, or null.</param>
         public MasterNodeManager(
             IServerInternal server,
-            ApplicationConfiguration configuration,
-            string? dynamicNamespaceUri)
-            : this(server, configuration, dynamicNamespaceUri, (null, null))
+            ApplicationConfiguration configuration)
+            : this(server, configuration, (IEnumerable<IAsyncNodeManager>?)null, default, null)
         {
         }
 
@@ -41,67 +37,27 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="server">The server hosting the NodeManagers.</param>
         /// <param name="configuration">The application configuration.</param>
-        /// <param name="dynamicNamespaceUri">The dynamic namespace URI, or null.</param>
         /// <param name="initialFactories">The application factories to publish through the initial Add pipeline.</param>
         public MasterNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
-            string? dynamicNamespaceUri,
             ArrayOf<IAsyncNodeManagerFactory> initialFactories)
-            : this(server, configuration, dynamicNamespaceUri, (null, null), initialFactories)
+            : this(server, configuration, (IEnumerable<IAsyncNodeManager>?)null, initialFactories, null)
         {
         }
 
         /// <summary>
-        /// Initializes the object with default values.
+        /// Creates a master with preconstructed managers for standalone dispatch only (tests).
+        /// Hosted managers are added through the initial factories.
         /// </summary>
         /// <param name="server">The server hosting the NodeManagers.</param>
         /// <param name="configuration">The application configuration.</param>
-        /// <param name="dynamicNamespaceUri">The dynamic NodeManager namespace URI, or <c>null</c>.</param>
-        /// <param name="additionalManagers">The synchronous NodeManagers to add.</param>
-        [Obsolete("Preconstructed managers support standalone dispatch only. Use InitialFactories for hosted managers.")]
-        public MasterNodeManager(
+        /// <param name="additionalManagers">The NodeManagers to add, or <c>null</c>.</param>
+        internal MasterNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
-            string? dynamicNamespaceUri,
-            params INodeManager[] additionalManagers)
-            : this(server, configuration, dynamicNamespaceUri, (null, additionalManagers))
-        {
-        }
-
-        /// <summary>
-        /// Initializes the object with default values.
-        /// </summary>
-        /// <param name="server">The server hosting the NodeManagers.</param>
-        /// <param name="configuration">The application configuration.</param>
-        /// <param name="dynamicNamespaceUri">The dynamic NodeManager namespace URI, or <c>null</c>.</param>
-        /// <param name="additionalManagers">The asynchronous NodeManagers to add.</param>
-        [Obsolete("Preconstructed managers support standalone dispatch only. Use InitialFactories for hosted managers.")]
-        public MasterNodeManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration,
-            string? dynamicNamespaceUri,
-            params IAsyncNodeManager[] additionalManagers)
-            : this(server, configuration, dynamicNamespaceUri, (additionalManagers, null))
-        {
-        }
-
-        /// <summary>
-        /// Initializes the object with default values.
-        /// </summary>
-        /// <param name="server">The server hosting the NodeManagers.</param>
-        /// <param name="configuration">The application configuration.</param>
-        /// <param name="dynamicNamespaceUri">The dynamic NodeManager namespace URI, or <c>null</c>.</param>
-        /// <param name="additionalManagers">The asynchronous NodeManagers to add, or <c>null</c>.</param>
-        /// <param name="additionalSyncManagers">The synchronous NodeManagers to add, or <c>null</c>.</param>
-        [Obsolete("Preconstructed managers support standalone dispatch only. Use InitialFactories for hosted managers.")]
-        public MasterNodeManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration,
-            string? dynamicNamespaceUri,
-            IEnumerable<IAsyncNodeManager>? additionalManagers,
-            IEnumerable<INodeManager>? additionalSyncManagers)
-            : this(server, configuration, dynamicNamespaceUri, (additionalManagers, additionalSyncManagers))
+            params IAsyncNodeManager[]? additionalManagers)
+            : this(server, configuration, additionalManagers, default, null)
         {
         }
 
@@ -115,7 +71,7 @@ namespace Opc.Ua.Server
             IServerInternal server,
             ApplicationConfiguration configuration,
             NodeManagerRoutingTable routingTable)
-            : this(server, configuration, null, (null, null), default,
+            : this(server, configuration, (IEnumerable<IAsyncNodeManager>?)null, default,
                 routingTable ?? throw new ArgumentNullException(nameof(routingTable)))
         {
         }
@@ -127,28 +83,25 @@ namespace Opc.Ua.Server
             INodeManagerHostBoundary hostBoundary,
             IServerInternal server,
             ApplicationConfiguration configuration,
-            string? dynamicNamespaceUri,
             ArrayOf<IAsyncNodeManagerFactory> initialFactories)
-            : this(server, configuration, dynamicNamespaceUri, initialFactories)
+            : this(server, configuration, initialFactories)
         {
             m_hostBoundary = hostBoundary ?? throw new ArgumentNullException(nameof(hostBoundary));
         }
 
         /// <summary>
-        /// Initializes system routing and optional standalone compatibility managers.
+        /// Initializes system routing.
         /// </summary>
         /// <param name="server">The hosting server.</param>
         /// <param name="configuration">The server configuration.</param>
-        /// <param name="dynamicNamespaceUri">The dynamic namespace URI, or null.</param>
         /// <param name="additionalManagers">Preconstructed managers for standalone dispatch only.</param>
         /// <param name="initialFactories">The configured factories whose declarations precede system namespaces.</param>
         /// <param name="routingTable">The explicit routing owner, or null to create one.</param>
         private MasterNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
-            string? dynamicNamespaceUri,
-            (IEnumerable<IAsyncNodeManager>? Async, IEnumerable<INodeManager>? Sync) additionalManagers,
-            ArrayOf<IAsyncNodeManagerFactory> initialFactories = default,
+            IEnumerable<IAsyncNodeManager>? additionalManagers,
+            ArrayOf<IAsyncNodeManagerFactory> initialFactories,
             NodeManagerRoutingTable? routingTable = null)
         {
             if (configuration == null)
@@ -159,24 +112,13 @@ namespace Opc.Ua.Server
             Server = server ?? throw new ArgumentNullException(nameof(server));
             m_logger = server.Telemetry.CreateLogger<MasterNodeManager>();
             GenerationReconciler = new GenerationReconciler(server);
+            Metrics = new NodeManagerMetrics(server.Telemetry);
 
             m_nodeManagers = routingTable ?? [];
             NodeManagerGenerationRegistry.BindHost(server, m_nodeManagers);
+            m_namespaces = new NodeManagerNamespaceRegistrar(server, m_nodeManagers);
             m_maxContinuationPointsPerBrowse = (uint)configuration.ServerConfiguration!
                 .MaxBrowseContinuationPoints;
-
-            // ensure the dynamic namespace uris.
-            int dynamicNamespaceIndex = 1;
-
-            if (!string.IsNullOrEmpty(dynamicNamespaceUri))
-            {
-                dynamicNamespaceIndex = server.NamespaceUris.GetIndex(dynamicNamespaceUri!);
-
-                if (dynamicNamespaceIndex == -1)
-                {
-                    dynamicNamespaceIndex = server.NamespaceUris.Append(dynamicNamespaceUri!);
-                }
-            }
 
             InitialFactories = initialFactories;
             foreach (IAsyncNodeManagerFactory initialFactory in initialFactories)
@@ -185,74 +127,42 @@ namespace Opc.Ua.Server
                 {
                     throw new ArgumentException("An initial factory cannot be null.", nameof(initialFactories));
                 }
-                if (initialFactory is LifecycleChangeExtensions.SyncFactoryAdapter)
+                foreach (string namespaceUri in initialFactory.NamespacesUris)
                 {
-                    foreach (string namespaceUri in initialFactory.NamespacesUris)
-                    {
-                        server.NamespaceUris.GetIndexOrAppend(namespaceUri);
-                    }
-                }
-            }
-            foreach (IAsyncNodeManagerFactory initialFactory in initialFactories)
-            {
-                if (initialFactory is not LifecycleChangeExtensions.SyncFactoryAdapter)
-                {
-                    foreach (string namespaceUri in initialFactory.NamespacesUris)
-                    {
-                        server.NamespaceUris.GetIndexOrAppend(namespaceUri);
-                    }
+                    server.NamespaceUris.GetIndexOrAppend(namespaceUri);
                 }
             }
 
             // need to build a table of NamespaceIndexes and their NodeManagers.
-            List<IAsyncNodeManager> registeredManagers;
+            List<IAsyncNodeManager> registeredManagers = [];
             var namespaceManagers = new Dictionary<int, List<IAsyncNodeManager>>
             {
-                [0] = [],
-                [1] = registeredManagers = []
+                [0] = registeredManagers
             };
 
-            // always add the diagnostics and configuration node manager to the start of the list.
-            IConfigurationNodeManager configurationAndDiagnosticsManager
-                = server.MainNodeManagerFactory.CreateConfigurationNodeManager();
+            // the server node manager owns namespace 0 and the diagnostics namespace; it is
+            // always the first manager.
+            IServerNodeManager serverNodeManager = server.MainNodeManagerFactory.CreateServerNodeManager();
 
             RegisterNodeManager(
-                configurationAndDiagnosticsManager,
+                serverNodeManager,
                 registeredManagers,
                 namespaceManagers);
-            m_configurationSlot =
-                Generations.GetRegistered(configurationAndDiagnosticsManager).Slot;
 
-            // add the core node manager second because the diagnostics node manager takes priority.
-            // always add the core node manager to the second of the list.
-            ICoreNodeManager coreNodeManager = server.MainNodeManagerFactory.CreateCoreNodeManager((ushort)dynamicNamespaceIndex);
-
-            m_nodeManagers.AddInitial(coreNodeManager);
-            m_coreSlot = Generations.GetRegistered(coreNodeManager).Slot;
-
-            // register core node manager for default UA namespace.
-            namespaceManagers[0].Add(coreNodeManager);
-
-            // register core node manager for built-in server namespace.
-            namespaceManagers[1].Add(coreNodeManager);
-
-            // add the custom NodeManagers provided by the application.
-            if (additionalManagers.Async != null)
+            // namespace 0 is owned by the server node manager whatever namespaces it declares.
+            if (!namespaceManagers[0].Contains(serverNodeManager))
             {
-                foreach (IAsyncNodeManager nodeManager in additionalManagers.Async)
+                namespaceManagers[0].Insert(0, serverNodeManager);
+            }
+            m_serverSlot = Generations.GetRegistered(serverNodeManager).Slot;
+            EventSources = new NodeManagerEventSources(m_nodeManagers, GenerationReconciler);
+
+            // add the preconstructed NodeManagers of a standalone master.
+            if (additionalManagers != null)
+            {
+                foreach (IAsyncNodeManager nodeManager in additionalManagers)
                 {
                     RegisterNodeManager(nodeManager, registeredManagers, namespaceManagers);
-                }
-            }
-            if (additionalManagers.Sync != null)
-            {
-                foreach (INodeManager nodeManager in additionalManagers.Sync)
-                {
-                    IAsyncNodeManager asyncNodeManager = nodeManager.ToAsyncNodeManager();
-                    RegisterNodeManager(
-                        asyncNodeManager,
-                        registeredManagers,
-                        namespaceManagers);
                 }
             }
 
@@ -270,7 +180,15 @@ namespace Opc.Ua.Server
             }
 
             m_serviceDispatch = new NodeManagerServiceDispatcher(
-                this, m_nodeManagers, server, configuration.ServerConfiguration, m_logger);
+                EventSources,
+                m_nodeManagers,
+                server,
+                configuration.ServerConfiguration,
+                m_maxContinuationPointsPerBrowse,
+                m_logger);
+            m_referenceCleanup = new NodeManagerReferenceCleanup(
+                server, m_nodeManagers, m_serviceDispatch,
+                new AddressSpaceMutationAdmission(m_dynamicMutationSemaphore));
         }
 
         /// <summary>
@@ -398,9 +316,10 @@ namespace Opc.Ua.Server
                 m_startupShutdownSemaphoreSlim.Release();
                 m_startupShutdownSemaphoreSlim.Dispose();
                 m_dynamicMutationSemaphore.Dispose();
-                m_namespaceRegistrationSemaphore.Dispose();
+                m_namespaces.Dispose();
                 m_deferredReferenceDrainCancellation.Dispose();
                 m_addReferenceSemaphore.Dispose();
+                Metrics.Close();
             }
             if (errors.Count > 0)
             {
@@ -468,15 +387,8 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public ICoreNodeManager? CoreNodeManager => m_coreSlot.Current?.NodeManager as ICoreNodeManager;
-
-        /// <inheritdoc/>
-        public IDiagnosticsNodeManager? DiagnosticsNodeManager
-            => m_configurationSlot.Current?.NodeManager as IDiagnosticsNodeManager;
-
-        /// <inheritdoc/>
-        public IConfigurationNodeManager? ConfigurationNodeManager
-            => m_configurationSlot.Current?.NodeManager as IConfigurationNodeManager;
+        public IServerNodeManager? ServerNodeManager
+            => m_serverSlot.Current?.NodeManager as IServerNodeManager;
 
         /// <summary>
         /// Gets the application factories that server startup publishes as initial Add changes.
@@ -487,8 +399,7 @@ namespace Opc.Ua.Server
         void IDynamicNodeManagerHost.ValidateStartupFactories()
         {
             if (m_nodeManagers.Any(manager =>
-                !ReferenceEquals(manager, m_configurationSlot.Current?.NodeManager) &&
-                !ReferenceEquals(manager, m_coreSlot.Current?.NodeManager)))
+                !ReferenceEquals(manager, m_serverSlot.Current?.NodeManager)))
             {
                 throw new InvalidOperationException(
                     "Hosted application NodeManagers must be registered through InitialFactories, not preconstructed.");
@@ -573,11 +484,11 @@ namespace Opc.Ua.Server
                     .ConfigureAwait(false);
             NodeManagerAdmissionCapability callbackCapabilities = GetAdmissionCapabilities(admission);
             IAsyncNodeManager[] activeNodeManagers = [.. m_nodeManagers];
-            NotificationDispatchLease[] dispatches =
-                GetSessionNotificationDispatches(activeNodeManagers);
+            NodeManagerEventSources.NotificationDispatchLease[] dispatches =
+                EventSources.GetSessionNotificationDispatches(activeNodeManagers);
             try
             {
-                foreach (NotificationDispatchLease dispatch in dispatches)
+                foreach (NodeManagerEventSources.NotificationDispatchLease dispatch in dispatches)
                 {
                     try
                     {
@@ -616,7 +527,7 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                DisposeNotificationDispatches(dispatches);
+                NodeManagerEventSources.DisposeNotificationDispatches(dispatches);
             }
         }
 
@@ -671,49 +582,70 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Notifies managers of the exact session that the stock activation path just validated.
         /// </summary>
+        /// <param name="context">The operation context of the activation.</param>
+        /// <param name="session">The activated session.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <param name="unchangedIdentity">
+        /// Whether the activation kept the session's identity: only generations that have not bound the session
+        /// yet receive the callback.
+        /// </param>
         internal ValueTask NotifyRegisteredSessionActivatedAsync(
             OperationContext context,
             ISession session,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool unchangedIdentity = false)
         {
-            return NotifySessionActivatedAsync(context, session.Id, session, cancellationToken);
+            return NotifySessionActivatedAsync(context, session.Id, session, cancellationToken, unchangedIdentity);
         }
 
         private async ValueTask NotifySessionActivatedAsync(
             OperationContext context,
             NodeId sessionId,
             ISession? protocolSession,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool unchangedIdentity = false)
         {
-            IAsyncNodeManager[] activeNodeManagers = [.. m_nodeManagers];
-            NotificationDispatchLease[] dispatches =
-                GetSessionNotificationDispatches(activeNodeManagers);
-            try
+            ISessionManager sessions = Server.SessionManager;
+            ISession? activatedSession;
+            if (protocolSession is not null)
             {
-                ISessionManager sessions = Server.SessionManager;
-                ISession? activatedSession;
-                if (protocolSession is not null)
+                if (SessionTermination.IsClosingOrClaimed(protocolSession) ||
+                    !SessionManager.ContainsRegisteredSession(sessions, protocolSession))
                 {
-                    if (SessionTermination.IsClosingOrClaimed(protocolSession) ||
-                        !SessionManager.ContainsRegisteredSession(sessions, protocolSession))
-                    {
-                        return;
-                    }
-                    activatedSession = protocolSession;
-                }
-                else
-                {
-                    activatedSession = sessions.GetSessions().FirstOrDefault(current => current.Id == sessionId);
-                }
-                if (activatedSession is null &&
-                    !sessionId.IsNull &&
-                    context.ActivationTargetSessionId == sessionId)
-                {
-                    // The protocol target was removed after StandardServer's activation check.
                     return;
                 }
+                activatedSession = protocolSession;
+            }
+            else if (context.Session is { } contextSession &&
+                contextSession.Id == sessionId &&
+                SessionManager.TryGetStockRegistration(sessions, contextSession, out bool registered))
+            {
+                // The caller's own stock session resolves by token lookup instead of a session listing.
+                activatedSession = registered ? contextSession : null;
+            }
+            else
+            {
+                activatedSession = sessions.GetSessions().FirstOrDefault(current => current.Id == sessionId);
+            }
+            if (activatedSession is null &&
+                !sessionId.IsNull &&
+                context.ActivationTargetSessionId == sessionId)
+            {
+                // The protocol target was removed after StandardServer's activation check.
+                return;
+            }
 
-                foreach (NotificationDispatchLease dispatch in dispatches)
+            // Mark the activation before taking the view of the managers: a commit that publishes a generation
+            // after this view binds the session to it, because publication does not visit idle sessions.
+            using GenerationReconciler.ActivationScope activation = activatedSession is not null
+                ? GenerationReconciler.BeginActivation(activatedSession)
+                : default;
+            IAsyncNodeManager[] activeNodeManagers = [.. m_nodeManagers];
+            NodeManagerEventSources.NotificationDispatchLease[] dispatches =
+                EventSources.GetSessionNotificationDispatches(activeNodeManagers);
+            try
+            {
+                foreach (NodeManagerEventSources.NotificationDispatchLease dispatch in dispatches)
                 {
                     try
                     {
@@ -722,7 +654,8 @@ namespace Opc.Ua.Server
                             await GenerationReconciler.ActivateSessionAsync(
                                 dispatch.Generation,
                                 activatedSession,
-                                cancellationToken).ConfigureAwait(false);
+                                cancellationToken,
+                                unchangedIdentity).ConfigureAwait(false);
                         }
                         else
                         {
@@ -742,7 +675,7 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                DisposeNotificationDispatches(dispatches);
+                NodeManagerEventSources.DisposeNotificationDispatches(dispatches);
             }
         }
 
@@ -853,7 +786,7 @@ namespace Opc.Ua.Server
                     throw new NodeManagerAlreadyRegisteredException();
                 }
                 preparationStarted = true;
-                SetPreparing(nodeManager, preparing: true);
+                m_namespaces.SetPreparing(nodeManager, preparing: true);
                 SetExistingEventSubscriptionSuppression(suppressionOwner, suppress: true);
                 Dictionary<NodeId, IList<IReference>> externalReferences = candidate.ExternalReferences;
                 ChangePreparer.StagingServer? stagingServer = ChangePreparer.GetServer(nodeManager);
@@ -883,7 +816,7 @@ namespace Opc.Ua.Server
             {
                 if (preparationStarted && !prepared)
                 {
-                    SetPreparing(nodeManager, preparing: false);
+                    m_namespaces.SetPreparing(nodeManager, preparing: false);
                 }
                 if (preparationStarted)
                 {
@@ -919,65 +852,11 @@ namespace Opc.Ua.Server
             await nodeManager.DeleteAddressSpaceAsync(ct).ConfigureAwait(false);
         }
 
-        async ValueTask IDynamicNodeManagerHost.RemoveDestroyedExternalReferencesAsync(
+        ValueTask IDynamicNodeManagerHost.RemoveDestroyedExternalReferencesAsync(
             IAsyncNodeManager nodeManager,
             CancellationToken ct)
         {
-            if (nodeManager is null)
-            {
-                throw new ArgumentNullException(nameof(nodeManager));
-            }
-
-            // Reclamation exclusively owns this detached manager's removed-reference list.
-            // Reference callbacks may publish dependencies, so no publication semaphore may be held.
-            IAsyncNodeManager resourceOwner = GetReferenceOwnerIdentity(nodeManager);
-            List<LocalReference> referencesToRemove = resourceOwner switch
-            {
-                AsyncCustomNodeManager asyncCustomNodeManager =>
-                    asyncCustomNodeManager.GetRemovedExternalReferences(),
-                _ when resourceOwner.SyncNodeManager is
-                    CustomNodeManager2 customNodeManager =>
-                    customNodeManager.GetRemovedExternalReferences(),
-                _ => []
-            };
-            if (!m_destroyedReferenceCleanup.TryGetValue(nodeManager, out DestroyedReferenceCleanupPlan? cleanup))
-            {
-                if (m_inheritedReferenceCleanup.TryGetValue(
-                    nodeManager, out Dictionary<(NodeId, NodeId, bool, NodeId), LocalReference>? inherited))
-                {
-                    foreach (LocalReference reference in referencesToRemove)
-                    {
-                        inherited[(reference.SourceId, reference.ReferenceTypeId,
-                            reference.IsInverse, reference.TargetId)] = reference;
-                    }
-                    referencesToRemove = [.. inherited.Values];
-                }
-                // Publication already reconciled these exact contributions. Replaying their removal could erase a
-                // replacement's same-identifier reference or invalidate an independent transaction's preparation.
-                ChangePreparer.GetServer(nodeManager)?.ExcludePreparedReferences(referencesToRemove);
-                if (referencesToRemove.Count > 0)
-                {
-                    cleanup = await PrepareDestroyedReferenceCleanupAsync(referencesToRemove, ct).ConfigureAwait(false);
-                    m_destroyedReferenceCleanup.Add(nodeManager, cleanup);
-                }
-            }
-            if (cleanup is not null)
-            {
-                await cleanup.CompleteAsync(ct).ConfigureAwait(false);
-                m_destroyedReferenceCleanup.Remove(nodeManager);
-                cleanup.Dispose();
-            }
-            m_inheritedReferenceCleanup.Remove(nodeManager);
-            if (resourceOwner is AsyncCustomNodeManager asyncManagerToClear)
-            {
-                asyncManagerToClear.ClearRemovedExternalReferences();
-            }
-            else if (resourceOwner.SyncNodeManager is
-                CustomNodeManager2 syncManagerToClear)
-            {
-                syncManagerToClear.ClearRemovedExternalReferences();
-            }
-            ChangePreparer.GetServer(nodeManager)?.ReleaseCapturedReferences();
+            return m_referenceCleanup.RemoveDestroyedExternalReferencesAsync(nodeManager, ct);
         }
 
         /// <summary>
@@ -1170,7 +1049,7 @@ namespace Opc.Ua.Server
             {
                 return owners;
             }
-            return view.VisibleNodeManagers.Length < 2 ? [] : [view.VisibleNodeManagers[1]];
+            return [];
         }
 
         /// <summary>
@@ -1656,14 +1535,14 @@ namespace Opc.Ua.Server
                     }
                     try
                     {
-                        object? handle = await candidate.Source.GetManagerHandleAsync(
+                        NodeHandle? handle = await candidate.Source.GetManagerHandleAsync(
                             candidate.Reference.SourceId, cancellationToken).ConfigureAwait(false);
                         if (handle is null)
                         {
                             continue;
                         }
                         first ??= candidate;
-                        if (handle is not NodeHandle { Validated: true, Node: not null })
+                        if (handle is not { Validated: true, Node: not null })
                         {
                             opaque = true;
                             break;
@@ -1728,7 +1607,7 @@ namespace Opc.Ua.Server
                     return true;
                 }
                 LocalReference reference = pending.Reference;
-                (object? handle, IAsyncNodeManager? source) = await m_serviceDispatch.GetManagerHandleAsync(
+                (NodeHandle? handle, IAsyncNodeManager? source) = await m_serviceDispatch.GetManagerHandleAsync(
                     context, reference.SourceId, cancellationToken).ConfigureAwait(false);
                 if (handle is null || source is null)
                 {
@@ -1765,7 +1644,7 @@ namespace Opc.Ua.Server
                 }
 
                 LocalReference reference = pending.Reference;
-                object? handle = await pending.Source.GetManagerHandleAsync(reference.SourceId, cancellationToken)
+                NodeHandle? handle = await pending.Source.GetManagerHandleAsync(reference.SourceId, cancellationToken)
                     .ConfigureAwait(false);
                 if (handle is null)
                 {
@@ -1774,10 +1653,10 @@ namespace Opc.Ua.Server
                 if (pending.SourceHandle is null)
                 {
                     pending.SourceHandle = handle;
-                    pending.SourceNode = handle is NodeHandle { Validated: true, Node: { } node } ? node : null;
+                    pending.SourceNode = handle is { Validated: true, Node: { } node } ? node : null;
                 }
                 else if (pending.SourceNode is { } captured &&
-                    (handle is not NodeHandle { Validated: true, Node: { } current } ||
+                    (handle is not { Validated: true, Node: { } current } ||
                         !ReferenceEquals(captured, current)))
                 {
                     return true;
@@ -1867,9 +1746,9 @@ namespace Opc.Ua.Server
             }
             if (source is not null)
             {
-                object? current = await sourceOwner.GetManagerHandleAsync(reference.SourceId, CancellationToken.None)
+                NodeHandle? current = await sourceOwner.GetManagerHandleAsync(reference.SourceId, CancellationToken.None)
                     .ConfigureAwait(false);
-                if (current is not NodeHandle { Validated: true, Node: { } currentNode } ||
+                if (current is not { Validated: true, Node: { } currentNode } ||
                     !ReferenceEquals(currentNode, source) ||
                     source.ReferenceExists(reference.ReferenceTypeId, reference.IsInverse, reference.TargetId))
                 {
@@ -1903,7 +1782,7 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
-            (object? targetHandle, IAsyncNodeManager? targetManager) =
+            (NodeHandle? targetHandle, IAsyncNodeManager? targetManager) =
                 await m_serviceDispatch.GetManagerHandleAsync(context, reference.TargetId, cancellationToken)
                     .ConfigureAwait(false);
             if (pending.Target is null)
@@ -2031,7 +1910,7 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Gets or sets the source handle captured before the first removal attempt.
             /// </summary>
-            public object? SourceHandle { get; set; }
+            public NodeHandle? SourceHandle { get; set; }
 
             /// <summary>
             /// Gets or sets the physical source node, when exposed by the handle.
@@ -2196,7 +2075,7 @@ namespace Opc.Ua.Server
                     return;
                 }
 
-                (object? handle, IAsyncNodeManager? currentOwner) =
+                (NodeHandle? handle, IAsyncNodeManager? currentOwner) =
                     await LookupManagerHandleAsync(notifierId, cancellationToken).ConfigureAwait(false);
                 if ((handle is not null && !ReferenceEquals(currentOwner, registeredFacade)) ||
                     owner.IsRootNotifier(notifierId) ||
@@ -2327,10 +2206,7 @@ namespace Opc.Ua.Server
         /// </summary>
         internal static IAsyncNodeManager GetReferenceOwnerIdentity(IAsyncNodeManager manager)
         {
-            IAsyncNodeManager identity = NodeManagerGenerationRegistry.GetIdentity(manager);
-            return identity.SyncNodeManager is SyncNodeManagerAdapter synchronous
-                ? NodeManagerGenerationRegistry.GetIdentity(synchronous.AsyncNodeManager)
-                : identity;
+            return NodeManagerGenerationRegistry.GetIdentity(manager);
         }
 
         async ValueTask IDynamicNodeManagerHost.AbortAsync(
@@ -2353,7 +2229,7 @@ namespace Opc.Ua.Server
             {
                 m_nodeManagers.RemoveNamespaceManager(prepared.NodeManager);
             }
-            SetPreparing(prepared.NodeManager, preparing: false);
+            m_namespaces.SetPreparing(prepared.NodeManager, preparing: false);
 
             try
             {
@@ -2392,17 +2268,7 @@ namespace Opc.Ua.Server
 
         void IDynamicNodeManagerHost.SetRetiredGenerationDrainObserver(Action? observer)
         {
-            m_retiredGenerationDrainObserver = observer;
-        }
-
-        /// <summary>
-        /// Signals the lifecycle drain observer that a retired generation may have released
-        /// its last monitored item. Service dispatch calls this instead of touching the
-        /// lifecycle-owned observer field directly.
-        /// </summary>
-        internal void NotifyRetiredGenerationDrainObserver()
-        {
-            m_retiredGenerationDrainObserver?.Invoke();
+            EventSources.SetRetiredGenerationDrainObserver(observer);
         }
 
         async ValueTask IDynamicNodeManagerHost
@@ -2438,91 +2304,6 @@ namespace Opc.Ua.Server
             }
             await generation.Gate.WaitForDrainAsync().WaitAsync(ct).ConfigureAwait(false);
             await GenerationReconciler.ReleaseRetiredEventsAsync(generation, ct).ConfigureAwait(false);
-        }
-
-        private NotificationDispatchLease[] GetSessionNotificationDispatches(
-            IReadOnlyList<IAsyncNodeManager> activeNodeManagers)
-        {
-            return GetActiveNotificationDispatches(activeNodeManagers, []);
-        }
-
-        /// <summary>
-        /// Acquires generation admissions for all-events callbacks on currently serving managers only.
-        /// </summary>
-        /// <param name="activeNodeManagers">The managers captured by the operation's routing view.</param>
-        internal NotificationDispatchLease[] GetAllEventNotificationDispatches(
-            IReadOnlyList<IAsyncNodeManager> activeNodeManagers)
-        {
-            return GetActiveNotificationDispatches(activeNodeManagers, []);
-        }
-
-        /// <summary>
-        /// Acquires generation admissions for condition refresh on currently serving managers only.
-        /// </summary>
-        /// <param name="activeNodeManagers">The managers captured by the operation's routing view.</param>
-        /// <param name="monitoredItems">The monitored items included in the operation.</param>
-        internal NotificationDispatchLease[] GetConditionRefreshDispatches(
-            IReadOnlyList<IAsyncNodeManager> activeNodeManagers,
-            IList<IEventMonitoredItem> monitoredItems)
-        {
-            return GetActiveNotificationDispatches(activeNodeManagers, [.. monitoredItems]);
-        }
-
-        /// <summary>
-        /// Acquires generation admissions for all-events unsubscribe on currently serving managers.
-        /// Retiring generations are handled separately through their exact event binding records.
-        /// </summary>
-        internal NotificationDispatchLease[] GetAllEventUnsubscribeDispatches()
-        {
-            return GetActiveNotificationDispatches([.. m_nodeManagers], []);
-        }
-
-        private NotificationDispatchLease[] GetActiveNotificationDispatches(
-            IReadOnlyList<IAsyncNodeManager> activeNodeManagers,
-            IEventMonitoredItem[] monitoredItems)
-        {
-            var dispatches = new List<NotificationDispatchLease>(activeNodeManagers.Count);
-            NodeManagerRoutingTable.RoutingSnapshot revision = m_nodeManagers.Revision;
-            try
-            {
-                foreach (IAsyncNodeManager nodeManager in activeNodeManagers)
-                {
-                    if (revision.TryGetGeneration(nodeManager, out NodeManagerGeneration? generation) &&
-                        generation!.Gate.TryEnter(out int slot))
-                    {
-                        var dispatch = new NotificationDispatchLease(
-                            this, nodeManager, generation, monitoredItems, slot);
-                        try
-                        {
-                            dispatches.Add(dispatch);
-                        }
-                        catch
-                        {
-                            dispatch.Dispose();
-                            throw;
-                        }
-                    }
-                }
-                return [.. dispatches];
-            }
-            catch
-            {
-                DisposeNotificationDispatches(dispatches);
-                throw;
-            }
-        }
-
-        /// <summary>
-        /// Releases all notification dispatch leases in the supplied collection.
-        /// </summary>
-        /// <param name="dispatches">The notification dispatch leases associated with the operation.</param>
-        internal static void DisposeNotificationDispatches(
-            IReadOnlyList<NotificationDispatchLease> dispatches)
-        {
-            foreach (NotificationDispatchLease dispatch in dispatches)
-            {
-                dispatch.Dispose();
-            }
         }
 
         /// <inheritdoc/>
@@ -2635,7 +2416,7 @@ namespace Opc.Ua.Server
             foreach (IMonitoredItem monitoredItem in monitoredItems)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var itemLifecycle = (IMonitoredItemGenerationBinding)monitoredItem;
+                IMonitoredItemGenerationBinding itemLifecycle = MonitoredItemBinding.Get(monitoredItem);
                 long sourceRevision = itemLifecycle.SourceRevision;
                 if (unresolvedOnly &&
                     (!itemLifecycle.IsSourceUnavailable ||
@@ -2665,7 +2446,7 @@ namespace Opc.Ua.Server
                     }
                 }
 
-                var binding = (IMonitoredItemGenerationBinding)monitoredItem;
+                IMonitoredItemGenerationBinding binding = MonitoredItemBinding.Get(monitoredItem);
                 var adoption = new MonitoredItemAdoption(unresolvedOnly ? sourceRevision : binding.SourceRevision);
                 ServiceResult attachResult;
                 try
@@ -2732,224 +2513,15 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager)]
-#endif
-        public void RegisterNamespaceManager(string namespaceUri, INodeManager nodeManager)
-        {
-            RegisterNamespaceManager(namespaceUri, nodeManager.ToAsyncNodeManager());
-        }
-
-        /// <inheritdoc/>
         public void RegisterNamespaceManager(string namespaceUri, IAsyncNodeManager nodeManager)
         {
-            if (string.IsNullOrEmpty(namespaceUri))
-            {
-                throw new ArgumentNullException(nameof(namespaceUri));
-            }
-
-            if (nodeManager == null)
-            {
-                throw new ArgumentNullException(nameof(nodeManager));
-            }
-
-            IAsyncNodeManager? preparingNodeManager =
-                GetPreparingNodeManager(nodeManager);
-            ChangePreparer.StagingServer? staging = ChangePreparer.GetServer(preparingNodeManager ?? nodeManager);
-            if (staging is { IsStaging: true })
-            {
-                staging.NamespaceUris.GetIndexOrAppend(namespaceUri);
-                staging.StageNamespaceRegistration(namespaceUri);
-                return;
-            }
-
-            ThrowIfNamespaceRegistrationFromGetter();
-            ChangeNamespaceRegistration(
-                namespaceUri, preparingNodeManager ?? nodeManager,
-                register: true, visible: preparingNodeManager is null);
-
-            ServerUrisVersion.Update(Server);
-        }
-
-        /// <inheritdoc/>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager)]
-#endif
-        public bool UnregisterNamespaceManager(string namespaceUri, INodeManager nodeManager)
-        {
-            return UnregisterNamespaceManager(namespaceUri, null, nodeManager);
+            m_namespaces.RegisterNamespaceManager(namespaceUri, nodeManager);
         }
 
         /// <inheritdoc/>
         public bool UnregisterNamespaceManager(string namespaceUri, IAsyncNodeManager nodeManager)
         {
-            return UnregisterNamespaceManager(namespaceUri, nodeManager, null);
-        }
-
-        private bool UnregisterNamespaceManager(
-            string namespaceUri,
-            IAsyncNodeManager? asyncNodeManager,
-            INodeManager? nodeManager)
-        {
-            if (string.IsNullOrEmpty(namespaceUri))
-            {
-                throw new ArgumentNullException(nameof(namespaceUri));
-            }
-
-            if (nodeManager == null && asyncNodeManager == null)
-            {
-                throw new ArgumentNullException(nameof(nodeManager));
-            }
-
-            IAsyncNodeManager candidate = asyncNodeManager ?? nodeManager!.ToAsyncNodeManager();
-            ChangePreparer.StagingServer? staging =
-                ChangePreparer.GetServer(GetPreparingNodeManager(candidate, nodeManager) ?? candidate);
-            if (staging is { IsStaging: true })
-            {
-                return staging.UnstageNamespaceRegistration(namespaceUri);
-            }
-
-            ThrowIfNamespaceRegistrationFromGetter();
-            return ChangeNamespaceRegistration(namespaceUri, candidate, register: false, visible: true);
-        }
-
-        /// <summary>
-        /// Applies unrelated aliases to both reserved images and waits only for conflicting namespace changes.
-        /// </summary>
-        private bool ChangeNamespaceRegistration(
-            string namespaceUri,
-            IAsyncNodeManager nodeManager,
-            bool register,
-            bool visible)
-        {
-            while (true)
-            {
-                SemaphoreSlim released;
-                NamespacePublication waiting;
-                m_namespaceRegistrationSemaphore.Wait();
-                try
-                {
-                    if (TryChangeNamespaceRegistration(
-                        namespaceUri, nodeManager, register, visible, out bool changed,
-                        out NamespacePublication? publication))
-                    {
-                        return changed;
-                    }
-                    waiting = publication;
-                    released = waiting.AddWaiter();
-                }
-                finally
-                {
-                    m_namespaceRegistrationSemaphore.Release();
-                }
-                using (released)
-                {
-                    try
-                    {
-                        released.Wait();
-                    }
-                    finally
-                    {
-                        m_namespaceRegistrationSemaphore.Wait();
-                        try
-                        {
-                            waiting.RemoveWaiter(released);
-                        }
-                        finally
-                        {
-                            m_namespaceRegistrationSemaphore.Release();
-                        }
-                    }
-                }
-            }
-        }
-
-        /// <summary>
-        /// Applies namespace changes asynchronously, without borrowing a thread for a conflicting decision wait.
-        /// </summary>
-        private async ValueTask<bool> ChangeNamespaceRegistrationAsync(
-            string namespaceUri,
-            IAsyncNodeManager nodeManager,
-            bool register,
-            bool visible,
-            CancellationToken cancellationToken)
-        {
-            while (true)
-            {
-                Task released;
-                await m_namespaceRegistrationSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
-                try
-                {
-                    if (TryChangeNamespaceRegistration(
-                        namespaceUri, nodeManager, register, visible, out bool changed,
-                        out NamespacePublication? publication))
-                    {
-                        return changed;
-                    }
-                    released = publication.WhenReleased;
-                }
-                finally
-                {
-                    m_namespaceRegistrationSemaphore.Release();
-                }
-                await released.WaitAsync(cancellationToken).ConfigureAwait(false);
-            }
-        }
-
-        /// <summary>
-        /// Attempts one namespace mutation or identifies the exact publication whose release makes it admissible.
-        /// </summary>
-        private bool TryChangeNamespaceRegistration(
-            string namespaceUri,
-            IAsyncNodeManager nodeManager,
-            bool register,
-            bool visible,
-            out bool changed,
-            [NotNullWhen(false)] out NamespacePublication? blockingPublication)
-        {
-            NamespacePublication? publication = m_namespacePublication;
-            int namespaceIndex = Server.NamespaceUris.GetIndex(namespaceUri);
-            if (publication is not null &&
-                (publication.ReservedUris.Contains(namespaceUri) ||
-                    publication.Routes.ConflictsWithNamespace(namespaceIndex, nodeManager)))
-            {
-                changed = false;
-                blockingPublication = publication;
-                return false;
-            }
-            blockingPublication = null;
-            if (register && namespaceIndex < 0)
-            {
-                namespaceIndex = publication is not null
-                    ? publication.Namespaces.GetIndexOrAppend(namespaceUri)
-                    : Server.NamespaceUris.GetIndexOrAppend(namespaceUri);
-            }
-            if (namespaceIndex < 0)
-            {
-                changed = false;
-            }
-            else if (publication is not null)
-            {
-                changed = publication.Routes.ChangeNamespace(namespaceIndex, nodeManager, register, visible);
-            }
-            else if (register)
-            {
-                m_nodeManagers.RegisterNamespace(namespaceIndex, nodeManager, visible);
-                changed = true;
-            }
-            else
-            {
-                changed = m_nodeManagers.UnregisterNamespace(namespaceIndex, nodeManager, null);
-            }
-            return true;
+            return m_namespaces.UnregisterNamespaceManager(namespaceUri, nodeManager);
         }
 
         private static void ValidatePreparedNodeManager(PreparedNodeManager prepared)
@@ -2969,10 +2541,6 @@ namespace Opc.Ua.Server
             {
                 asyncCustomNodeManager.SuppressExistingEventSubscriptions = suppress;
             }
-            else if (resourceOwner.SyncNodeManager is CustomNodeManager2 customNodeManager)
-            {
-                customNodeManager.SuppressExistingEventSubscriptions = suppress;
-            }
         }
 
         /// <summary>
@@ -2981,56 +2549,6 @@ namespace Opc.Ua.Server
         internal bool IsExactlyRegisteredNodeManager(IAsyncNodeManager nodeManager)
         {
             return m_nodeManagers.Revision.NodeManagers.Any(candidate => ReferenceEquals(candidate, nodeManager));
-        }
-
-        private IAsyncNodeManager? GetPreparingNodeManager(
-            IAsyncNodeManager nodeManager,
-            INodeManager? legacyNodeManager = null)
-        {
-            lock (m_preparingNodeManagersLock)
-            {
-                IAsyncNodeManager identity = NodeManagerGenerationRegistry.GetGenerationIdentity(nodeManager);
-                IAsyncNodeManager? exact = m_preparingNodeManagers.FirstOrDefault(candidate =>
-                    ReferenceEquals(NodeManagerGenerationRegistry.GetGenerationIdentity(candidate), identity));
-                if (exact is not null || legacyNodeManager is null)
-                {
-                    return exact;
-                }
-
-                // Only an explicit legacy call may match a candidate through its synchronous view.
-                IAsyncNodeManager? legacyMatch = null;
-                foreach (IAsyncNodeManager candidate in m_preparingNodeManagers)
-                {
-                    if (!ReferenceEquals(candidate.SyncNodeManager, legacyNodeManager))
-                    {
-                        continue;
-                    }
-                    if (legacyMatch is not null)
-                    {
-                        return null;
-                    }
-                    legacyMatch = candidate;
-                }
-                return legacyMatch;
-            }
-        }
-
-        private void SetPreparing(
-            IAsyncNodeManager nodeManager,
-            bool preparing)
-        {
-            lock (m_preparingNodeManagersLock)
-            {
-                if (preparing)
-                {
-                    m_preparingNodeManagers.Add(nodeManager);
-                }
-                else
-                {
-                    m_preparingNodeManagers.RemoveAll(candidate =>
-                        ReferenceEquals(candidate, nodeManager));
-                }
-            }
         }
 
         /// <summary>
@@ -3043,11 +2561,17 @@ namespace Opc.Ua.Server
         /// </summary>
         internal GenerationReconciler GenerationReconciler { get; }
 
+        /// <summary>
+        /// Gets the event-source emission collaborator: source generation admission,
+        /// notification-dispatch leases and retiring event generations.
+        /// </summary>
+        internal NodeManagerEventSources EventSources { get; }
+
         /// <inheritdoc/>
         GenerationReconciler IDynamicNodeManagerHost.GenerationReconciler => GenerationReconciler;
 
         /// <inheritdoc/>
-        ArrayOf<NodeManagerSlot> IDynamicNodeManagerHost.SystemSlots => [m_configurationSlot, m_coreSlot];
+        ArrayOf<NodeManagerSlot> IDynamicNodeManagerHost.SystemSlots => [m_serverSlot];
 
         /// <inheritdoc/>
         void IDynamicNodeManagerHost.SetLifetimeOwner(
@@ -3078,17 +2602,6 @@ namespace Opc.Ua.Server
         internal int ShutdownCompletedNodeManagerCount =>
             Volatile.Read(ref m_shutdownCompletedNodeManagerCount);
 
-        /// <inheritdoc/>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager)]
-#endif
-        public IReadOnlyList<INodeManager> NodeManagers
-            => [.. m_nodeManagers.Select(manager => manager.SyncNodeManager)];
-
         /// <summary>
         /// The namespace managers being managed
         /// </summary>
@@ -3106,95 +2619,6 @@ namespace Opc.Ua.Server
             out NodeManagerGeneration? generation)
         {
             return m_nodeManagers.Revision.TryGetGeneration(nodeManager, out generation);
-        }
-
-        /// <summary>
-        /// Retains an admitted node-manager generation while a control-plane callback is dispatched.
-        /// </summary>
-        internal sealed class NotificationDispatchLease : IDisposable
-        {
-            /// <summary>
-            /// Captures one generation admission and the monitored items covered by the dispatch.
-            /// </summary>
-            /// <param name="owner">The master node manager responsible for releasing this dispatch lease.</param>
-            /// <param name="nodeManager">The exact routed manager receiving the callback.</param>
-            /// <param name="generation">The generation admitted by the lease.</param>
-            /// <param name="monitoredItems">The monitored items included in the operation.</param>
-            /// <param name="slot">The striped generation gate slot released by this lease.</param>
-            public NotificationDispatchLease(
-                MasterNodeManager owner,
-                IAsyncNodeManager nodeManager,
-                NodeManagerGeneration generation,
-                IEventMonitoredItem[] monitoredItems,
-                int slot)
-            {
-                m_nodeManager = nodeManager;
-                Generation = generation;
-                MonitoredItems = monitoredItems;
-                var emission = new SourceEmissionAdmission(owner, generation, slot);
-                m_origin = emission.TransferToOrigin();
-            }
-
-            /// <summary>
-            /// Gets the node manager receiving the notification dispatch.
-            /// </summary>
-            /// <exception cref="ObjectDisposedException">The notification dispatch lease has been released.</exception>
-            public IAsyncNodeManager NodeManager => Volatile.Read(ref m_nodeManager) ??
-                throw new ObjectDisposedException(nameof(NotificationDispatchLease));
-
-            /// <summary>
-            /// Gets the exact generation protected by this lease.
-            /// </summary>
-            public NodeManagerGeneration Generation { get; }
-
-            /// <summary>
-            /// Gets the monitored items included in this dispatch.
-            /// </summary>
-            public IEventMonitoredItem[] MonitoredItems { get; }
-
-            /// <summary>
-            /// Gets whether the lease still retains its dispatch owner.
-            /// </summary>
-            public bool IsActive => m_origin.IsActive;
-
-            /// <summary>
-            /// Creates invocation-scoped targets that carry this dispatch's exact source admission.
-            /// </summary>
-            /// <param name="context">The request identity that authorized the refresh.</param>
-            /// <returns>The event targets for this callback.</returns>
-            internal IEventMonitoredItem[] CreateRefreshTargets(OperationContext context)
-            {
-                var targets = new IEventMonitoredItem[MonitoredItems.Length];
-                for (int ii = 0; ii < targets.Length; ii++)
-                {
-                    targets[ii] = new ConditionRefreshTarget(
-                        MonitoredItems[ii], m_origin, context.Session, context.NotificationAuthorization);
-                }
-                return targets;
-            }
-
-            /// <inheritdoc />
-            public void Dispose()
-            {
-                try
-                {
-                    m_origin.Dispose();
-                }
-                finally
-                {
-                    Interlocked.Exchange(ref m_nodeManager, null);
-                }
-            }
-
-            /// <summary>
-            /// The routed callback owner, released when the dispatch ends.
-            /// </summary>
-            private IAsyncNodeManager? m_nodeManager;
-
-            /// <summary>
-            /// Owns the dispatch admission and revokes any escaped refresh targets.
-            /// </summary>
-            private readonly SourceEmissionOrigin m_origin;
         }
 
         /// <summary>
@@ -3271,18 +2695,6 @@ namespace Opc.Ua.Server
             LifecycleDecisionWindow window = Interlocked.Exchange(ref m_lifecycleDecisionWindow, null) ??
                 throw new InvalidOperationException("No lifecycle decision window is active.");
             window.Completion.TrySetResult(true);
-        }
-
-        /// <summary>
-        /// Rejects serving namespace mutation from a legacy namespace getter.
-        /// </summary>
-        private void ThrowIfNamespaceRegistrationFromGetter()
-        {
-            if (Volatile.Read(ref m_namespacePublicationOwner)?.IsRoutePreparationThread == true)
-            {
-                throw new InvalidOperationException(
-                    "Namespace registration cannot change serving routes from a lifecycle publication callback.");
-            }
         }
 
         /// <summary>
@@ -3389,10 +2801,6 @@ namespace Opc.Ua.Server
         private bool m_deferredReferenceDrainStopped;
 
         private readonly SemaphoreSlim m_startupShutdownSemaphoreSlim = new(1, 1);
-        private readonly SemaphoreSlim m_namespaceRegistrationSemaphore = new(1, 1);
-
-        /// <summary>The exact reservation accepting unrelated aliases while its durable decision is pending.</summary>
-        private NamespacePublication? m_namespacePublication;
 
         /// <summary>
         /// Serializes the AddReferences data-model checks with the reference mutations they guard.
@@ -3404,15 +2812,23 @@ namespace Opc.Ua.Server
         /// </summary>
         internal NodeManagerGenerationRegistry Generations => m_nodeManagers.Generations;
 
+        /// <summary>
+        /// Gets the node manager instruments of this server.
+        /// </summary>
+        internal NodeManagerMetrics Metrics { get; }
+
         private readonly NodeManagerRoutingTable m_nodeManagers;
+
+        /// <summary>Namespace-manager registration and the publication reservation it waits for.</summary>
+        private readonly NodeManagerNamespaceRegistrar m_namespaces;
+
+        /// <summary>Removes the external references of destroyed node managers.</summary>
+        private readonly NodeManagerReferenceCleanup m_referenceCleanup;
 
         /// <summary>The boundary supplied before the host is bound to the server.</summary>
         private readonly INodeManagerHostBoundary? m_hostBoundary;
         private readonly Guid m_nodeManagementHostId = Guid.NewGuid();
         private LifecycleDecisionWindow? m_lifecycleDecisionWindow;
-
-        /// <summary>The publication owning namespace admission, including before the decision starts.</summary>
-        private LifecycleWriter.Mutation.DecisionWindow? m_namespacePublicationOwner;
 
         /// <summary>
         /// Couples the published host wait with the exact decision owner until reservations are released.
@@ -3433,14 +2849,9 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Identifies the system configuration and diagnostics role across view changes.
+        /// Identifies the server node manager, the owner of namespace 0, across view changes.
         /// </summary>
-        private readonly NodeManagerSlot m_configurationSlot;
-
-        /// <summary>
-        /// Identifies the core system role independently of manager enumeration order.
-        /// </summary>
-        private readonly NodeManagerSlot m_coreSlot;
+        private readonly NodeManagerSlot m_serverSlot;
 
         /// <summary>The canonical hosted lifetime; null only for standalone compatibility construction.</summary>
         private HostedLifetimeOwner? m_lifetimeOwner;
@@ -3449,16 +2860,10 @@ namespace Opc.Ua.Server
             new(RefEqualityComparer.Default);
 
         private int m_shutdownCompletedNodeManagerCount;
-        private readonly List<IAsyncNodeManager> m_preparingNodeManagers = [];
-        private readonly Lock m_preparingNodeManagersLock = new();
 
         private volatile Dictionary<IAsyncNodeManager, Dictionary<NodeId, IList<IReference>>>
             m_dynamicExternalReferences = new(RefEqualityComparer.Default);
         private Dictionary<NodeId, IList<IReference>>? m_foundationExternalReferences;
-
-        private readonly Lock m_retiringEventGenerationsLock = new();
-        private NodeManagerGeneration[] m_retiringEventGenerations = [];
-        private volatile Action? m_retiredGenerationDrainObserver;
 
         private bool m_disposed;
 
@@ -3471,83 +2876,6 @@ namespace Opc.Ua.Server
         /// Allows repeated asynchronous disposal calls to await the same cleanup work.
         /// </summary>
         private Task m_disposalTask = Task.CompletedTask;
-
-        /// <summary>
-        /// Keeps namespace admission and its synchronous waiters attached to one exact routing publication.
-        /// </summary>
-        private sealed class NamespacePublication
-        {
-            /// <summary>
-            /// Captures the reserved route image, string-table owner and unpublished namespace suffix.
-            /// </summary>
-            public NamespacePublication(
-                NodeManagerRoutingTable.PreparedRoutes routes,
-                StringTable.Publication namespaces,
-                IEnumerable<string> reservedUris)
-            {
-                Routes = routes;
-                Namespaces = namespaces;
-                ReservedUris = new HashSet<string>(reservedUris, StringComparer.Ordinal);
-            }
-
-            /// <summary>
-            /// Gets the exact routing reservation that accepts permitted alias mutations.
-            /// </summary>
-            public NodeManagerRoutingTable.PreparedRoutes Routes { get; }
-
-            /// <summary>
-            /// Gets the exact namespace reservation that preserves staged namespace indices.
-            /// </summary>
-            public StringTable.Publication Namespaces { get; }
-
-            /// <summary>
-            /// Gets the unpublished URI suffix whose registration must await the decision.
-            /// </summary>
-            public HashSet<string> ReservedUris { get; }
-
-            /// <summary>
-            /// Gets completion after all reservations belonging to the decision have been released.
-            /// </summary>
-            public Task WhenReleased => m_released.Task;
-
-            /// <summary>
-            /// Creates a synchronous compatibility waiter owned and disposed by its registration call.
-            /// </summary>
-            public SemaphoreSlim AddWaiter()
-            {
-                var waiter = new SemaphoreSlim(0, 1);
-                m_waiters.Add(waiter);
-                return waiter;
-            }
-
-            /// <summary>
-            /// Removes a completed or interrupted compatibility waiter before its caller disposes it.
-            /// </summary>
-            public void RemoveWaiter(SemaphoreSlim waiter)
-            {
-                m_waiters.Remove(waiter);
-            }
-
-            /// <summary>
-            /// Releases conflicting registration calls after publication or abandonment has released all reservations.
-            /// </summary>
-            public void ReleaseWaiters()
-            {
-                foreach (SemaphoreSlim waiter in m_waiters)
-                {
-                    waiter.Release();
-                }
-                m_waiters.Clear();
-                m_released.TrySetResult(true);
-            }
-
-            /// <summary>Waiters accessed only within the host's short namespace mutation admission.</summary>
-            private readonly List<SemaphoreSlim> m_waiters = [];
-
-            /// <summary>Completion for cancellable asynchronous namespace admission.</summary>
-            private readonly TaskCompletionSource<bool> m_released =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
-        }
     }
 
     /// <summary>

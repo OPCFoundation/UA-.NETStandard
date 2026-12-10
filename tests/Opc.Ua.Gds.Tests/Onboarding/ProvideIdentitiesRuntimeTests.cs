@@ -850,15 +850,14 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 .OfType<DeviceRegistrarState>().Single();
             registrar.BindToRuntime(harness.Runtime);
             MethodState method = registrar.ProvideIdentities!;
-            var outputs = new List<Variant> { default, default, default, default };
+            var outputs = new Variant[] { default, default, default, default };
             ArrayOf<string> tickets = ["signed-ticket"];
-            ServiceResult result = await method.OnCallMethod2Async!(
-                context, method, registrar.NodeId,
-                [
+            ServiceResult result = await method.OnCall!(
+                new NodeCallbackContext(context), new MethodCall(method, registrar.NodeId, [
                     Variant.From(new ByteString[] { SelectedCertificate }.ToArrayOf()),
                     Variant.From(ArrayOf<ByteString>.Empty),
                     Variant.From(tickets)
-                ], outputs, default).ConfigureAwait(false);
+                ], outputs)).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(outputs[0].TryGetValue(out ByteString certificate), Is.True);
             Assert.That(certificate, Is.EqualTo(SelectedCertificate));
@@ -897,10 +896,13 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var runtime = new Mock<IDeviceRegistrarRuntime>(MockBehavior.Strict);
             registrar.BindToRuntime(runtime.Object);
             MethodState method = registrar.ProvideIdentities!;
-            ServiceResult result = await method.OnCallMethod2Async!(
-                context, method, registrar.NodeId,
-                Enumerable.Repeat(Variant.From(42), count).ToArray().ToArrayOf(),
-                Enumerable.Repeat(default(Variant), outputCount).ToList(), default).ConfigureAwait(false);
+            ServiceResult result = await method.OnCall!(
+                new NodeCallbackContext(context),
+                new MethodCall(
+                    method,
+                    registrar.NodeId,
+                    Enumerable.Repeat(Variant.From(42), count).ToArray().ToArrayOf(),
+                    Enumerable.Repeat(default(Variant), outputCount).ToArray())).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(expected));
             runtime.VerifyNoOtherCalls();
         }
@@ -914,13 +916,12 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var runtime = new Mock<IDeviceRegistrarRuntime>(MockBehavior.Strict);
             registrar.BindToRuntime(runtime.Object);
             MethodState method = registrar.ProvideIdentities!;
-            ServiceResult result = await method.OnCallMethod2Async!(
-                context, method, registrar.NodeId,
-                [
+            ServiceResult result = await method.OnCall!(
+                new NodeCallbackContext(context), new MethodCall(method, registrar.NodeId, [
                     Variant.From(new ByteString[] { SelectedCertificate }.ToArrayOf()),
                     Variant.From(ArrayOf<ByteString>.Empty),
                     Variant.From(ArrayOf<string>.Empty)
-                ], [], default).ConfigureAwait(false);
+                ], [])).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
             runtime.VerifyNoOtherCalls();
         }
@@ -934,13 +935,12 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 .OfType<DeviceRegistrarState>().Single();
             registrar.BindToRuntime(harness.Runtime);
             MethodState method = registrar.ProvideIdentities!;
-            ServiceResult result = await method.OnCallMethod2Async!(
-                context, method, registrar.NodeId,
-                [
+            ServiceResult result = await method.OnCall!(
+                new NodeCallbackContext(context), new MethodCall(method, registrar.NodeId, [
                     Variant.From(new ByteString[] { SelectedCertificate }.ToArrayOf()),
                     default,
                     default
-                ], [default, default, default, default], default).ConfigureAwait(false);
+                ], [default, default, default, default])).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(result), Is.True);
             harness.Selector.Verify(s => s.SelectAsync(
                 It.IsAny<ArrayOf<ByteString>>(),

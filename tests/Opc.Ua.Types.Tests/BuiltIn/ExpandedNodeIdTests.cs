@@ -425,34 +425,6 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             Assert.That(id.NamespaceIndex, Is.EqualTo(4));
         }
 
-#pragma warning disable CS0618 // Type or member is obsolete
-        [Test]
-        public void ConstructorFromString()
-        {
-            var id = new ExpandedNodeId("i=100");
-            Assert.That(id.TryGetValue(out uint n), Is.True);
-            Assert.That(n, Is.EqualTo(100u));
-        }
-
-        [Test]
-        public void ConstructorObjectIdentifier()
-        {
-            var id = new ExpandedNodeId((object)42u, 5, "http://ns.org/", 3);
-            Assert.That(id.NamespaceUri, Is.EqualTo("http://ns.org/"));
-            Assert.That(id.ServerIndex, Is.EqualTo(3u));
-            // When namespaceUri is set, ns index forced to 0
-            Assert.That(id.NamespaceIndex, Is.Zero);
-        }
-
-        [Test]
-        public void ConstructorObjectIdentifierWithEmptyUri()
-        {
-            var id = new ExpandedNodeId((object)42u, 5, null, 0);
-            Assert.That(id.NamespaceUri, Is.Null);
-            Assert.That(id.NamespaceIndex, Is.EqualTo(5));
-        }
-#pragma warning restore CS0618 // Type or member is obsolete
-
         [Test]
         public void IsNullReturnsTrueForDefault()
         {
@@ -484,23 +456,6 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         public void IdTypeForNull()
         {
             Assert.That(ExpandedNodeId.Null.IdType, Is.EqualTo(IdType.Numeric));
-        }
-
-        [Test]
-        public void IdentifierForNull()
-        {
-#pragma warning disable CS0618 // Type or member is obsolete
-            Assert.That(ExpandedNodeId.Null.Identifier, Is.Null);
-#pragma warning restore CS0618 // Type or member is obsolete
-        }
-
-        [Test]
-        public void IdentifierForNonNull()
-        {
-#pragma warning disable CS0618 // Type or member is obsolete
-            var id = new ExpandedNodeId(42u);
-            Assert.That(id.Identifier, Is.EqualTo(42u));
-#pragma warning restore CS0618 // Type or member is obsolete
         }
 
         [Test]

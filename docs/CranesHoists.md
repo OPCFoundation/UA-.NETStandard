@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Cranes and Hoists
 
 The `Opc.Ua.CranesHoists*` libraries implement the released

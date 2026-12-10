@@ -283,11 +283,16 @@ namespace Opc.Ua.GranulateDrying.Server
             {
                 return;
             }
-            method.OnCallAsync = async (context, state, objectId, eventId, comment, ct) =>
+            method.OnCall = async (context, state, objectId, eventId, comment) =>
                 new AddCommentMethodStateResult
                 {
-                    ServiceResult = await ExecuteConditionAsync(context, alarm, method.BrowseName.Name ?? string.Empty,
-                        () => invoke(context, state, objectId, eventId, comment), ct).ConfigureAwait(false)
+                    ServiceResult = await ExecuteConditionAsync(
+                        context.SystemContext,
+                        alarm,
+                        method.BrowseName.Name ?? string.Empty,
+                        async () => (await invoke(context, state, objectId, eventId, comment).ConfigureAwait(false))
+                            .ServiceResult,
+                        context.CancellationToken).ConfigureAwait(false)
                 };
             method.OnReadUserExecutable = ReadUserExecutable;
             m_methods.Add(method);
@@ -298,13 +303,13 @@ namespace Opc.Ua.GranulateDrying.Server
         /// </summary>
         private void BindConditionSwitch(ConditionState alarm, MethodState? method)
         {
-            if (method?.OnCallMethod is not { } invoke)
+            if (method?.OnCall is not { } invoke)
             {
                 return;
             }
-            method.OnCallMethod2Async = (context, state, _, arguments, outputs, ct) =>
-                ExecuteConditionAsync(context, alarm, method.BrowseName.Name ?? string.Empty,
-                    () => invoke(context, state, arguments, outputs), ct);
+            method.OnCall = (context, call) =>
+                ExecuteConditionAsync(context.SystemContext, alarm, method.BrowseName.Name ?? string.Empty,
+                    () => invoke(context, call), context.CancellationToken);
             method.OnReadUserExecutable = ReadUserExecutable;
             m_methods.Add(method);
         }
@@ -316,7 +321,7 @@ namespace Opc.Ua.GranulateDrying.Server
             ISystemContext context,
             ConditionState alarm,
             string member,
-            Func<ServiceResult> invoke,
+            Func<ValueTask<ServiceResult>> invoke,
             CancellationToken cancellationToken)
         {
             using GranulateDryingOperationLifetime.Lease pending = Pending(cancellationToken);
@@ -331,7 +336,7 @@ namespace Opc.Ua.GranulateDrying.Server
                 };
                 WatchControlSession(command.SessionId);
                 await AuthorizeAsync(context, command, pending.Token).ConfigureAwait(false);
-                ServiceResult result = invoke();
+                ServiceResult result = await invoke().ConfigureAwait(false);
                 if (ServiceResult.IsGood(result))
                 {
                     ClaimControl(context, command.SessionId);

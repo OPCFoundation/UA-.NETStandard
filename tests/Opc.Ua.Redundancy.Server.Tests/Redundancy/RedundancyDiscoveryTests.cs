@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 // CA2007: tests run without a SynchronizationContext; ConfigureAwait(false)
 // adds noise without a behavioural benefit. Disabled file-level for the suite.
 #pragma warning disable CA2007
@@ -276,12 +274,6 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             public IOpcUaServerBuilder AddNodeManager<TFactory>()
                 where TFactory : class, IAsyncNodeManagerFactory
-            {
-                return this;
-            }
-
-            public IOpcUaServerBuilder AddSyncNodeManager<TFactory>()
-                where TFactory : class, INodeManagerFactory
             {
                 return this;
             }

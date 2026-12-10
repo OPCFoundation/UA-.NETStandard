@@ -341,9 +341,7 @@ namespace Opc.Ua.Client
             {
                 throw new ArgumentNullException(nameof(identity));
             }
-#pragma warning disable CS0618 // Legacy eager identity remains supported for compatibility.
             m_options = m_options with { Identity = identity };
-#pragma warning restore CS0618
             return this;
         }
 

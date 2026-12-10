@@ -39,15 +39,6 @@ namespace Opc.Ua
         /// <summary>
         /// Returns the certificates in the trust list.
         /// </summary>
-        [Obsolete("Use GetCertificatesAsync() instead.")]
-        public Task<CertificateCollection> GetCertificates()
-        {
-            return GetCertificatesAsync(null!);
-        }
-
-        /// <summary>
-        /// Returns the certificates in the trust list.
-        /// </summary>
         /// <returns>
         /// An owning collection that the caller must dispose. Its certificates
         /// are independent of the temporary resolver and store handles.

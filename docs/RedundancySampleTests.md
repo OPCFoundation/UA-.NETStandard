@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Redundant Sample Integration Tests
 
 The `Opc.Ua.Redundancy.Samples.Tests` project runs process-level integration
@@ -13,10 +18,9 @@ validation and **long-haul** soak tests for extended runs on dedicated CI jobs.
 
 ## Contents
 
-- [Redundant Sample Integration Tests](#redundant-sample-integration-tests)
-  - [Short-haul tests (pull-request validation)](#short-haul-tests-pull-request-validation)
-  - [Long-haul tests (manual / scheduled soak)](#long-haul-tests-manual--scheduled-soak)
-  - [Multi-replica leader-election failover](#multi-replica-leader-election-failover)
+- [Short-haul tests (pull-request validation)](#short-haul-tests-pull-request-validation)
+- [Long-haul tests (manual / scheduled soak)](#long-haul-tests-manual--scheduled-soak)
+- [Multi-replica leader-election failover](#multi-replica-leader-election-failover)
 
 ## Short-haul tests (pull-request validation)
 

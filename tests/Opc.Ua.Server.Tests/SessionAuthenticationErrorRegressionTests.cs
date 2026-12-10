@@ -153,7 +153,7 @@ namespace Opc.Ua.Server.Tests
             var error = new ServiceResult(statusCode, new LocalizedText("Authenticator rejection must survive."));
             var registry = new ServerIdentityRegistry(new UserNamePasswordAuthenticator(
                 (_, _) => throw new ServiceResultException(error)));
-            return AssertActivationRejectionAsync(registry, statusCode, error.LocalizedText.Text!);
+            return AssertActivationRejectionAsync(registry, statusCode, error.LocalizedText.Text!, verifyLockout: true);
         }
 
         [Test]
@@ -167,7 +167,8 @@ namespace Opc.Ua.Server.Tests
             ServerIdentityRegistry registry,
             StatusCode expectedStatus,
             string expectedMessage,
-            string? decryptionFailure = null)
+            string? decryptionFailure = null,
+            bool verifyLockout = false)
         {
             ServiceResultException error = await ActivateAsync(
                 registry,
@@ -192,7 +193,8 @@ namespace Opc.Ua.Server.Tests
                             : SecurityAlgorithms.Rsa15;
                     }
                     return token;
-                }).ConfigureAwait(false);
+                },
+                verifyLockout).ConfigureAwait(false);
 
             Assert.That(error.StatusCode, Is.EqualTo(expectedStatus));
             if (expectedMessage != null)
@@ -260,7 +262,8 @@ namespace Opc.Ua.Server.Tests
         private static async Task<ServiceResultException> ActivateAsync(
             ServerIdentityRegistry registry,
             string tokenSecurityPolicyUri,
-            Func<Certificate, ByteString, UserIdentityToken> createToken)
+            Func<Certificate, ByteString, UserIdentityToken> createToken,
+            bool verifyLockout = false)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var server = new Mock<IServerInternal>();
@@ -268,7 +271,9 @@ namespace Opc.Ua.Server.Tests
             server.Setup(value => value.NamespaceUris).Returns(new NamespaceTable());
             server.Setup(value => value.MessageContext).Returns(ServiceMessageContext.CreateEmpty(telemetry));
             server.Setup(value => value.IdentityRegistry).Returns(registry);
-            server.Setup(value => value.DiagnosticsNodeManager).Returns(Mock.Of<IDiagnosticsNodeManager>());
+            server.Setup(value => value.ServerNodeManager).Returns(Mock.Of<IServerNodeManager>());
+            server.Setup(value => value.Diagnostics).Returns(Mock.Of<IServerDiagnostics>());
+            server.Setup(value => value.Capabilities).Returns(Mock.Of<IServerCapabilitiesRegistry>());
             server.Setup(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
             var configuration = new ApplicationConfiguration
             {
@@ -276,7 +281,8 @@ namespace Opc.Ua.Server.Tests
                 {
                     MinSessionTimeout = 1000,
                     MaxSessionTimeout = 60000,
-                    MaxSessionCount = 10
+                    MaxSessionCount = 10,
+                    MaxFailedAuthenticationAttempts = verifyLockout ? 1 : 5
                 }
             };
             using Certificate certificate = CertificateBuilder.Create("CN=Authentication Error Regression")
@@ -315,7 +321,17 @@ namespace Opc.Ua.Server.Tests
                         new SignatureData(), [], default).ConfigureAwait(false));
 
                 Assert.That(created.Session.Activated, Is.False);
-                return error;
+                if (verifyLockout)
+                {
+                    ServiceResultException locked = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                        await manager.ActivateSessionAsync(
+                            context, created.AuthenticationToken, new SignatureData(),
+                            new ExtensionObject(createToken(certificate, created.ServerNonce)),
+                            new SignatureData(), [], default).ConfigureAwait(false));
+                    Assert.That(locked.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                    Assert.That(locked.Message, Does.Contain("Too many failed authentication attempts"));
+                }
+                return error!;
             }
             finally
             {

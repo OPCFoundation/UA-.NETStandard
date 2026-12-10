@@ -10,9 +10,6 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
 
-// The obsolete RequestCompleted is the direct way to complete a request in these tests.
-#pragma warning disable CS0618
-
 namespace Opc.Ua.Server.Tests
 {
     /// <summary>
@@ -215,10 +212,10 @@ namespace Opc.Ua.Server.Tests
                         using var lateLifetime = new RequestLifetime();
                         OperationContext late = CreateContext(uint.MaxValue, lateLifetime);
                         manager.RequestReceived(late);
-                        manager.RequestCompleted(contexts[index]);
+                        manager.CompleteAttachedRequest(contexts[index]);
                         Assert.That(manager.IsExecutingRequest(late), Is.True);
                         Assert.That(manager.IsExecutingRequest(contexts[index]), Is.False);
-                        manager.RequestCompleted(late);
+                        manager.CompleteAttachedRequest(late);
                     }
                 });
             }
@@ -226,7 +223,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(manager.TrackedRequestCount, Is.EqualTo(1));
             Assert.That(manager.IsExecutingRequest(contexts[count - 1]), Is.True);
-            manager.RequestCompleted(contexts[count - 1]);
+            manager.CompleteAttachedRequest(contexts[count - 1]);
             Assert.That(manager.TrackedRequestCount, Is.Zero);
             Assert.That(lifetimes.All(lifetime => lifetime.StatusCode == StatusCodes.Good), Is.True,
                 "completion marks each lifetime completed without cancelling it");
@@ -274,7 +271,7 @@ namespace Opc.Ua.Server.Tests
                     {
                         Interlocked.Increment(ref otherCancelled);
                     }
-                    manager.RequestCompleted(context);
+                    manager.CompleteAttachedRequest(context);
                 }
             });
 
@@ -292,7 +289,7 @@ namespace Opc.Ua.Server.Tests
             });
             foreach ((OperationContext context, RequestLifetime lifetime) in before)
             {
-                manager.RequestCompleted(context);
+                manager.CompleteAttachedRequest(context);
                 lifetime.Dispose();
             }
         }

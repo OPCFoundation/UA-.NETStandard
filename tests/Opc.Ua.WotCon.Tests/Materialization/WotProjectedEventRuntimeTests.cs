@@ -1350,8 +1350,12 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                         BrowseName = QualifiedName.From(name),
                         Executable = true,
                         UserExecutable = true,
-                        OnCall = (_, _, _, _, _) => new ServiceResult(StatusCodes.BadUnexpectedError)
+                        OnCall = (_, _, _, _, _) => new ValueTask<AddCommentMethodStateResult>(
+                            new ServiceResult(StatusCodes.BadUnexpectedError))
                     };
+                    // the factory's binding stands in for the built-in condition binding,
+                    // which the projected alias replaces.
+                    method.MarkOnCallAsDefault();
                     method.CreateOrReplaceInputArguments(builder.Context, null).Value =
                     [
                         new Argument
@@ -1415,19 +1419,16 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 server.SetupGet(s => s.Telemetry).Returns(context.Telemetry);
                 server.SetupGet(s => s.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
                 server.SetupGet(s => s.NodeManager).Returns(Mock.Of<IMasterNodeManager>());
-                var configurationManager = new Mock<IConfigurationNodeManager>();
-                var core = new Mock<ICoreNodeManager>();
+                var namespaceMetadata = new Mock<INamespaceMetadataService>();
+                var serverNodeManager = new Mock<IServerNodeManager>();
+                serverNodeManager.SetupGet(m => m.NamespaceMetadata).Returns(namespaceMetadata.Object);
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(f => f.CreateConfigurationNodeManager()).Returns(configurationManager.Object);
-                factory.Setup(f => f.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(core.Object);
+                factory.Setup(f => f.CreateServerNodeManager()).Returns(serverNodeManager.Object);
                 server.SetupGet(s => s.MainNodeManagerFactory).Returns(factory.Object);
-                server.SetupGet(s => s.ConfigurationNodeManager).Returns(configurationManager.Object);
-                server.SetupGet(s => s.CoreNodeManager).Returns(core.Object);
+                server.SetupGet(s => s.NamespaceMetadata).Returns(namespaceMetadata.Object);
                 Owner = new AliasServiceNodeManager(server.Object, context.NamespaceUris.GetString(nodes.Ns)!);
-#pragma warning disable CS0618 // Standalone dispatch needs this retained constructor. TODO: Migrate fixture construction.
                 m_master = new MasterNodeManager(server.Object,
-                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() }, null, [Owner]);
-#pragma warning restore CS0618
+                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() }, Owner);
                 server.SetupGet(s => s.NodeManager).Returns(m_master);
                 var identity = new RoleBasedIdentity(new UserIdentity("operator", []),
                     [Role.Operator], context.NamespaceUris);

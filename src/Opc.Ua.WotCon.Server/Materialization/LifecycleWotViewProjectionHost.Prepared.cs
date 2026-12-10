@@ -199,7 +199,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             ArrayOf<string> removals,
             WotCanonicalViewState? recovered = null,
             bool retire = false)
-            : IWotPreparedViewPublication, IAsyncNodeManagerFactory,
+            : IWotPreparedViewPublication, IWotPreparedViewRegistrationBinding, IAsyncNodeManagerFactory,
                 IWotPreparedViewSourceConsumer, IRegistrationBoundNodeManagerFactory
         {
             public ArrayOf<LifecycleChange> Changes
@@ -332,7 +332,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
                 foreach (NodeId nodeId in sourceIds)
                 {
-                    (object? handle, IAsyncNodeManager? source) = await m_sources
+                    (NodeHandle? handle, IAsyncNodeManager? source) = await m_sources
                         .FindAsync(server, nodeId, cancellationToken).ConfigureAwait(false);
                     if (handle is null || source is null)
                     {

@@ -332,7 +332,7 @@ namespace Opc.Ua.GranulateDrying.Server
                     m_methods.Add(method);
                     if (!m_boundMethods.Contains(method))
                     {
-                        method.OnCallMethod2Async ??= static (_, _, _, _, _, _) =>
+                        method.OnCall ??= static (_, _) =>
                             new ValueTask<ServiceResult>(StatusCodes.BadNotSupported);
                     }
                     method.OnReadUserExecutable = method.BrowseName.Name is "GetPage" or "GetCurrentPage"

@@ -340,7 +340,7 @@ namespace Opc.Ua.Subscriptions.Tests
                 // The configuration/diagnostics manager owns ServerStatus.State, not the core
                 // manager. Its generation registry contains the committed subscription-bound items.
                 if (CurrentInstance is not { } server ||
-                    server.DiagnosticsNodeManager is not { } nodeManager ||
+                    server.ServerNodeManager is not { } nodeManager ||
                     !NodeManagerGenerationRegistry.Of(server).TryGet(
                         nodeManager, out NodeManagerGeneration? generation) ||
                     generation is null)
@@ -521,22 +521,16 @@ namespace Opc.Ua.Subscriptions.Tests
             }
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        [Test]
         [CancelAfter(90_000)]
-        public async Task ConfirmedNotificationsAreAcknowledgedOnTheClassicEngineAsync(
-            bool wholeMessage, CancellationToken ct)
+        public async Task ConfirmedNotificationsAreAcknowledgedOnTheClassicEngineAsync(CancellationToken ct)
         {
             var observer = new RecordingObserver();
             ManagedSessionType session = await ConnectAsync(
                 nameof(ConfirmedNotificationsAreAcknowledgedOnTheClassicEngineAsync), observer, classic: true, ct)
                 .ConfigureAwait(false);
-            var handles = new ConcurrentQueue<AcknowledgementHandle>();
             var messages = new MessageCollectingHandler();
-            if (wholeMessage)
-            {
-                handles = messages.Handles;
-            }
+            ConcurrentQueue<AcknowledgementHandle> handles = messages.Handles;
             try
             {
                 var subscription = new ClassicSubscription(Telemetry)
@@ -545,17 +539,8 @@ namespace Opc.Ua.Subscriptions.Tests
                     PublishingInterval = 200,
                     KeepAliveCount = 10,
                     LifetimeCount = 100,
-                    NotificationMessageHandler = wholeMessage ? messages : null,
-#pragma warning disable CS0618 // The classic engine is exercised through its fast callback.
-                    FastDataChangeCallback = (owner, notification, _) =>
-                        {
-                            if (owner.TryGetAcknowledgementHandle(notification, out AcknowledgementHandle handle))
-                            {
-                                handles.Enqueue(handle);
-                            }
-                        }
+                    NotificationMessageHandler = messages
                 };
-#pragma warning restore CS0618
                 subscription.AddItem(new MonitoredItem(Telemetry)
                 {
                     StartNodeId = VariableIds.Server_ServerStatus_CurrentTime,

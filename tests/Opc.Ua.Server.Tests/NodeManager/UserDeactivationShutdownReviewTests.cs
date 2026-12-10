@@ -1,11 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.UserManagement;
@@ -55,12 +54,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .Returns(ServiceResult.Good);
             data.SetUserManagement(users.Object);
 
-            var configManager = new ClosingConfigurationNodeManager(data, configuration);
-            var coreManager = new Mock<ICoreNodeManager>();
-            coreManager.SetupGet(value => value.SyncNodeManager).Returns(Mock.Of<INodeManager>());
+            var configManager = new ClosingServerNodeManager(data, configuration);
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateConfigurationNodeManager()).Returns(configManager);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(coreManager.Object);
+            factory.Setup(value => value.CreateServerNodeManager()).Returns(configManager);
             data.SetMainNodeManagerFactory(factory.Object);
             using var abortDeadlock = new CancellationTokenSource();
             var master = new ClosingMasterNodeManager(data, configuration, configManager, abortDeadlock.Token);
@@ -89,7 +85,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             try
             {
                 await master.StartupAsync(CancellationToken.None).ConfigureAwait(false);
-                configManager.CreateServerConfiguration(data.DefaultSystemContext, configuration);
+                await configManager.ServerConfiguration!
+                    .CreateServerConfigurationAsync(data.DefaultSystemContext, configuration)
+                    .ConfigureAwait(false);
                 var state = (UserManagementState)configManager.Find(ObjectIds.UserManagement)!;
                 Assert.That(state, Is.Not.Null);
                 int snapshots = 0;
@@ -134,8 +132,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     It.IsAny<OperationContext>(), sessionId, true, CancellationToken.None), Times.Once);
                 sessions.Verify(value => value.CloseSessionAsync(sessionId, CancellationToken.None), Times.Once);
                 session.Verify(value => value.Dispose(), Times.Never);
-                coreManager.Verify(value => value.DeleteAddressSpaceAsync(CancellationToken.None),
-                    disposeMaster ? Times.Never() : Times.Once());
             }
             finally
             {
@@ -167,21 +163,28 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NamespaceUris = new NamespaceTable(),
                 ServerUris = new StringTable()
             };
-            RemoveUserMethodStateResult result = await state.RemoveUser!.OnCallAsync!(
-                context, state.RemoveUser, state.NodeId, "bob", CancellationToken.None).ConfigureAwait(false);
+            RemoveUserMethodStateResult result = await state.RemoveUser!.OnCall!(
+                new NodeCallbackContext(context),
+                state.RemoveUser, state.NodeId, "bob").ConfigureAwait(false);
             return result.ServiceResult;
         }
 
         /// <summary>
-        /// Observes whether session-closing callbacks run before the configuration address space is removed.
+        /// Observes whether session-closing callbacks run before the server address space, which hosts the
+        /// server configuration, is removed.
         /// </summary>
-        private sealed class ClosingConfigurationNodeManager : ConfigurationNodeManager
+        private sealed class ClosingServerNodeManager : ServerNodeManager
         {
             /// <summary>
-            /// Creates a configuration manager for the shutdown reentry scenario.
+            /// Creates a server node manager hosting the server configuration for the shutdown reentry scenario.
             /// </summary>
-            public ClosingConfigurationNodeManager(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration)
+            public ClosingServerNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+                : base(
+                      server,
+                      configuration,
+                      NullLogger.Instance,
+                      timeProvider: null,
+                      pushConfiguration: new PushConfigurationDependencies())
             {
             }
 
@@ -227,9 +230,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public ClosingMasterNodeManager(
                 IServerInternal server,
                 ApplicationConfiguration configuration,
-                ClosingConfigurationNodeManager configManager,
+                ClosingServerNodeManager configManager,
                 CancellationToken abortDeadlock)
-                : base(server, configuration, null, Array.Empty<IAsyncNodeManager>())
+                : base(server, configuration, Array.Empty<IAsyncNodeManager>())
             {
                 m_configManager = configManager;
                 m_abortDeadlock = abortDeadlock;
@@ -264,7 +267,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>
             /// Supplies the callback count used to detect successful gate reentry.
             /// </summary>
-            private readonly ClosingConfigurationNodeManager m_configManager;
+            private readonly ClosingServerNodeManager m_configManager;
 
             /// <summary>
             /// Allows teardown of a failing deadlock reproduction without changing the production caller's token.
