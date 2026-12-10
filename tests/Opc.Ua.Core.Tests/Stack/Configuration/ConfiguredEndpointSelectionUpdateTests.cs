@@ -56,6 +56,48 @@ namespace Opc.Ua.Core.Tests.Stack.Configuration
         }
 
         /// <summary>
+        /// The selection is compared once, with the first update. A second update
+        /// with the same reply, for example when the connect is retried with the
+        /// same endpoint, still selects from the application that was checked, also
+        /// on a copy of the endpoint.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RepeatedUpdateStaysOnTheCheckedApplication(bool copy)
+        {
+            EndpointDescription spoofedSign = Endpoint(
+                kSpoofedUri, MessageSecurityMode.Sign, SecurityPolicies.Basic256Sha256, 1);
+            ConfiguredEndpoint configured = Select(spoofedSign, [spoofedSign]);
+
+            for (int ii = 0; ii < 2; ii++)
+            {
+                ArrayOf<EndpointDescription> update =
+                [
+                    Endpoint(kSpoofedUri, MessageSecurityMode.Sign, SecurityPolicies.Basic256Sha256, 1),
+                    Endpoint(kRealUri, MessageSecurityMode.Sign, SecurityPolicies.Basic256Sha256, 5),
+                    Endpoint(kRealUri, MessageSecurityMode.SignAndEncrypt, SecurityPolicies.Basic256Sha256, 10)
+                ];
+
+                configured.ApplyDiscoveryUpdate(
+                    update,
+                    null,
+                    s_endpointUrl,
+                    s_endpointUrl,
+                    MessageSecurityMode.Sign,
+                    SecurityPolicies.Basic256Sha256);
+
+                Assert.That(configured.Description.Server.ApplicationUri, Is.EqualTo(kSpoofedUri));
+                if (copy)
+                {
+                    var copied = new ConfiguredEndpoint(
+                        null, CoreUtils.Clone(configured.Description)!, EndpointConfiguration.Create());
+                    copied.Update(configured);
+                    configured = copied;
+                }
+            }
+        }
+
+        /// <summary>
         /// An update without the endpoints of the checked application is refused.
         /// </summary>
         [Test]

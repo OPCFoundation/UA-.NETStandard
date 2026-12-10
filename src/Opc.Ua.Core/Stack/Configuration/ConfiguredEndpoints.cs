@@ -958,6 +958,7 @@ namespace Opc.Ua
             BinaryEncodingSupport = endpoint.BinaryEncodingSupport;
             DiscoveryEndpoints = endpoint.DiscoveryEndpoints;
             m_selectionEndpoints = endpoint.m_selectionEndpoints;
+            m_checkedApplicationUri = endpoint.m_checkedApplicationUri;
 
             if (endpoint.UserIdentity != null)
             {
@@ -1194,14 +1195,13 @@ namespace Opc.Ua
             MessageSecurityMode securityMode,
             string securityPolicyUri)
         {
-            string? validatedApplicationUri =
-                ValidateAgainstSelectionEndpoints(collection, applicationConfiguration);
+            ValidateAgainstSelectionEndpoints(collection, applicationConfiguration);
             DiscoveryEndpoints = collection;
 
-            // find list of matching endpoints, of the application the update
-            // was checked for.
+            // find list of matching endpoints, of the application the selection
+            // was checked for (by this or an earlier update).
             ArrayOf<EndpointDescription> matches = MatchEndpoints(
-                SelectValidatedApplication(collection, validatedApplicationUri),
+                SelectValidatedApplication(collection, m_checkedApplicationUri),
                 endpointUrl,
                 securityMode,
                 securityPolicyUri,

@@ -54,32 +54,28 @@ namespace Opc.Ua
         /// of the selected endpoint are compared, and
         /// <see cref="ClientConfiguration.VerifyServerEndpointsWithDiscovery"/>
         /// turns the check off. Only the endpoints of the selected Server
-        /// application are compared, so the update must then select its
-        /// endpoint from <see cref="SelectValidatedApplication"/>: an
-        /// endpoint of another application was never compared with the
-        /// selection.
+        /// application are compared, so this and every later update select
+        /// their endpoint from that application (<see cref="m_checkedApplicationUri"/>,
+        /// <see cref="SelectValidatedApplication"/>): an endpoint of another
+        /// application was never compared with the selection.
         /// </summary>
-        /// <returns>
-        /// The application URI the update was checked for, or null when no
-        /// check was made.
-        /// </returns>
         /// <exception cref="ServiceResultException">
         /// The update offers different security options than the selection.
         /// </exception>
-        private string? ValidateAgainstSelectionEndpoints(
+        private void ValidateAgainstSelectionEndpoints(
             ArrayOf<EndpointDescription> endpoints,
             ApplicationConfiguration? applicationConfiguration)
         {
             ArrayOf<EndpointDescription> selection = m_selectionEndpoints;
             if (selection.IsEmpty)
             {
-                return null;
+                return;
             }
 
             if (applicationConfiguration?.ClientConfiguration?.VerifyServerEndpointsWithDiscovery == false)
             {
                 m_selectionEndpoints = default;
-                return null;
+                return;
             }
 
             string? transportProfileUri = m_description?.TransportProfileUri;
@@ -97,7 +93,9 @@ namespace Opc.Ua
             }
 
             m_selectionEndpoints = default;
-            return applicationUri;
+
+            // kept for every later update: the selection is only compared once.
+            m_checkedApplicationUri = applicationUri;
         }
 
         /// <summary>
@@ -278,5 +276,13 @@ namespace Opc.Ua
         }
 
         private ArrayOf<EndpointDescription> m_selectionEndpoints;
+
+        /// <summary>
+        /// The Server application the selection was checked for. Every later
+        /// discovery update selects from this application only, also after a
+        /// failed connect: the selection is compared once, so another
+        /// application's endpoints were never compared with it.
+        /// </summary>
+        private string? m_checkedApplicationUri;
     }
 }
