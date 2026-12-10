@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-using System;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -21,6 +20,14 @@ namespace Opc.Ua.Server
     /// <para>
     /// A Browse point's generation identity is weak, but its cursor data or node handle can
     /// retain its NodeManager and other objects after the point is disposed.
+    /// </para>
+    /// <para>
+    /// The history members take the <see cref="OperationContext"/> the server passed to the
+    /// node manager. One session can carry several concurrent HistoryRead requests, and the
+    /// context identifies the request, the manager callback and the resumed read, so a point
+    /// is pinned to and attributed to its request and the slot of a resumed read stays
+    /// reserved (Part 4 §7.9). A store that wraps the session's own store passes the context
+    /// on unchanged.
     /// </para>
     /// </remarks>
     public interface ISessionContinuationPoints
@@ -46,32 +53,36 @@ namespace Opc.Ua.Server
         ContinuationPoint? RestoreBrowse(ByteString continuationPoint);
 
         /// <summary>
-        /// Saves a history continuation point, dropping and disposing the oldest when the
-        /// limit is reached. Ownership transfers to the session when this method is called;
-        /// the implementation disposes the point if it cannot retain it.
+        /// Saves a history continuation point for the HistoryRead request of an operation,
+        /// dropping and disposing the oldest when the limit is reached. Ownership transfers to
+        /// the session when this method is called; the implementation disposes the point if it
+        /// cannot retain it.
         /// </summary>
+        /// <param name="context">The context the server passed to the node manager.</param>
         /// <param name="continuationPoint">The continuation point.</param>
-        [Obsolete(HistoryContinuationDeprecation.ContextFreeSave)]
-        void SaveHistory(IHistoryContinuationPoint continuationPoint);
+        void SaveHistory(OperationContext context, IHistoryContinuationPoint continuationPoint);
 
         /// <summary>
-        /// Saves and durably mirrors a portable history continuation point. Ownership transfers
-        /// to the session when this method is called; the implementation disposes the point if
-        /// persistence fails.
+        /// Saves and durably mirrors a portable history continuation point for the HistoryRead
+        /// request of an operation. Ownership transfers to the session when this method is
+        /// called; the implementation disposes the point if persistence fails.
         /// </summary>
-        [Obsolete(HistoryContinuationDeprecation.ContextFreeSave)]
+        /// <param name="context">The context the server passed to the node manager.</param>
+        /// <param name="continuationPoint">The continuation point.</param>
+        /// <param name="cancellationToken">The token used to cancel persistence.</param>
         ValueTask SaveHistoryAsync(
+            OperationContext context,
             IHistoryContinuationPoint continuationPoint,
             CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Restores and removes an available history continuation point. The caller must
-        /// dispose it or save its next page.
+        /// Restores and removes an available history continuation point for the HistoryRead
+        /// request of an operation. The caller must dispose it or save its next page.
         /// </summary>
+        /// <param name="context">The context the server passed to the node manager.</param>
         /// <param name="continuationPoint">The identifier the client returned.</param>
         /// <returns>The continuation point, or <c>null</c> when it is not held.</returns>
-        [Obsolete(HistoryContinuationDeprecation.ContextFreeRestore)]
-        IHistoryContinuationPoint? RestoreHistory(ByteString continuationPoint);
+        IHistoryContinuationPoint? RestoreHistory(OperationContext context, ByteString continuationPoint);
 
         /// <summary>
         /// Releases and disposes a history continuation point without resuming it.
@@ -80,14 +91,18 @@ namespace Opc.Ua.Server
         bool ReleaseHistory(ByteString continuationPoint);
 
         /// <summary>
-        /// Atomically claims and removes a portable history continuation point, transferring
-        /// ownership to the caller. The caller must dispose it, save a successor, or restore it
-        /// when the resumed operation does not complete.
+        /// Atomically claims and removes a portable history continuation point for the
+        /// HistoryRead request of an operation, transferring ownership to the caller. The caller
+        /// must dispose it, save a successor, or save it again when the resumed operation does
+        /// not complete.
         /// </summary>
-        [Obsolete(HistoryContinuationDeprecation.ContextFreeRestore)]
+        /// <param name="context">The context the server passed to the node manager.</param>
+        /// <param name="continuationPoint">The identifier the client returned.</param>
+        /// <param name="cancellationToken">The token used to cancel a portable claim.</param>
+        /// <returns>The continuation point, or <c>null</c> when it is not held.</returns>
         ValueTask<IHistoryContinuationPoint?> RestoreHistoryAsync(
+            OperationContext context,
             ByteString continuationPoint,
             CancellationToken cancellationToken = default);
-
     }
 }

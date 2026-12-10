@@ -171,6 +171,17 @@ namespace Opc.Ua.Configuration
         public ICertificatePasswordProvider? CertificatePasswordProvider { get; set; }
 
         /// <summary>
+        /// The providers of the custom certificate store types the application's configuration
+        /// names.
+        /// </summary>
+        /// <remarks>
+        /// Add them before the configuration is loaded or built: they are added to
+        /// <see cref="ApplicationConfiguration.CertificateStoreProviders"/> before the
+        /// configuration validates its stores.
+        /// </remarks>
+        public IList<ICertificateStoreProvider> CertificateStoreProviders { get; } = [];
+
+        /// <summary>
         /// Generates the key pair behind a new application instance certificate.
         /// </summary>
         /// <remarks>
@@ -686,13 +697,14 @@ namespace Opc.Ua.Configuration
             try
             {
                 // load the configuration file.
+                _ = applyTraceSettings;
                 return await ApplicationConfiguration
                     .LoadAsync(
                         new FileInfo(filePath),
                         applicationType,
                         configurationType,
-                        applyTraceSettings,
                         m_telemetry,
+                        CertificateStoreProviders,
                         certificatePasswordProvider,
                         ct)
                     .ConfigureAwait(false);
@@ -738,13 +750,14 @@ namespace Opc.Ua.Configuration
             try
             {
                 // load the configuration file.
+                _ = applyTraceSettings;
                 return await ApplicationConfiguration
                     .LoadAsync(
                         stream,
                         applicationType,
                         configurationType,
-                        applyTraceSettings,
                         m_telemetry,
+                        CertificateStoreProviders,
                         certificatePasswordProvider,
                         ct)
                     .ConfigureAwait(false);

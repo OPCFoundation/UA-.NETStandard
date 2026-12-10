@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # OPC UA .NET Standard — Security.Certificates
 
 `OPCFoundation.NetStandard.Opc.Ua.Security.Certificates` is the
@@ -16,7 +21,7 @@ Reference this package directly when you need to:
   the standard `ApplicationInstance` flow,
 - consume the `CertificateManager` provider model from a non-server /
   non-client process (e.g. an out-of-band PKI tool),
-- implement a custom `ICertificateStoreType`.
+- implement a custom `ICertificateStoreProvider`.
 
 The package is referenced transitively from `Opc.Ua.Core` so server
 and client consumers do not need a separate reference.

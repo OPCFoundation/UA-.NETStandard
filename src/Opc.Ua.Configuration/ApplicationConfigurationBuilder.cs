@@ -95,8 +95,8 @@ namespace Opc.Ua.Configuration
         {
             pkiRoot = DefaultPKIRoot(pkiRoot);
             rejectedRoot = rejectedRoot == null ? pkiRoot : DefaultPKIRoot(rejectedRoot);
-            string pkiRootType = CertificateStoreIdentifier.DetermineStoreType(pkiRoot);
-            string rejectedRootType = CertificateStoreIdentifier.DetermineStoreType(rejectedRoot);
+            string pkiRootType = DetermineStoreType(pkiRoot);
+            string rejectedRootType = DetermineStoreType(rejectedRoot);
             ApplicationConfiguration.SecurityConfiguration = new SecurityConfiguration
             {
                 // app cert store
@@ -154,11 +154,11 @@ namespace Opc.Ua.Configuration
             string issuerRoot,
             string? rejectedRoot = null)
         {
-            string appStoreType = CertificateStoreIdentifier.DetermineStoreType(appRoot);
-            string issuerRootType = CertificateStoreIdentifier.DetermineStoreType(issuerRoot);
-            string trustedRootType = CertificateStoreIdentifier.DetermineStoreType(trustedRoot);
+            string appStoreType = DetermineStoreType(appRoot);
+            string issuerRootType = DetermineStoreType(issuerRoot);
+            string trustedRootType = DetermineStoreType(trustedRoot);
             rejectedRoot ??= DefaultPKIRoot(null);
-            string rejectedRootType = CertificateStoreIdentifier.DetermineStoreType(rejectedRoot);
+            string rejectedRootType = DetermineStoreType(rejectedRoot);
             ApplicationConfiguration.SecurityConfiguration = new SecurityConfiguration
             {
                 // app cert store
@@ -196,8 +196,8 @@ namespace Opc.Ua.Configuration
             string trustedRoot,
             string issuerRoot)
         {
-            string trustedRootType = CertificateStoreIdentifier.DetermineStoreType(trustedRoot);
-            string issuerRootType = CertificateStoreIdentifier.DetermineStoreType(issuerRoot);
+            string trustedRootType = DetermineStoreType(trustedRoot);
+            string issuerRootType = DetermineStoreType(issuerRoot);
 
             // User trusted & issuer
             ApplicationConfiguration.SecurityConfiguration.TrustedUserCertificates
@@ -220,8 +220,8 @@ namespace Opc.Ua.Configuration
             string trustedRoot,
             string issuerRoot)
         {
-            string trustedRootType = CertificateStoreIdentifier.DetermineStoreType(trustedRoot);
-            string issuerRootType = CertificateStoreIdentifier.DetermineStoreType(issuerRoot);
+            string trustedRootType = DetermineStoreType(trustedRoot);
+            string issuerRootType = DetermineStoreType(issuerRoot);
 
             // Https trusted & issuer
             ApplicationConfiguration.SecurityConfiguration.TrustedHttpsCertificates
@@ -269,6 +269,14 @@ namespace Opc.Ua.Configuration
             if (ApplicationConfiguration.ServerConfiguration?.SecurityPolicies.Count == 0)
             {
                 AddSecurityPolicies();
+            }
+
+            foreach (ICertificateStoreProvider provider in m_applicationInstance.CertificateStoreProviders)
+            {
+                if (!ApplicationConfiguration.CertificateStoreProviders.Contains(provider))
+                {
+                    ApplicationConfiguration.CertificateStoreProviders.Add(provider);
+                }
             }
 
             try
@@ -1392,6 +1400,17 @@ namespace Opc.Ua.Configuration
                 return true;
             }
             return false;
+        }
+
+        /// <summary>
+        /// Detects the store type of a path, letting the application instance's store
+        /// providers claim it before the built-in store types.
+        /// </summary>
+        private string DetermineStoreType(string storePath)
+        {
+            return CertificateStoreIdentifier.DetermineStoreType(
+                storePath,
+                m_applicationInstance.CertificateStoreProviders);
         }
 
         /// <summary>

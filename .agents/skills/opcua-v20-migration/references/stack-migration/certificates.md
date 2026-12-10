@@ -3,6 +3,11 @@ SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 SPDX-License-Identifier: MIT
 -->
 
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Certificates and ICertificateProvider
 
 > **When to read this:** Read this for the new ref-counted `Certificate` wrapper, the segregated-interface `CertificateManager` design, the `ICertificateProvider` cache, and the obsoleted `X509Certificate2` direct-exposure APIs.
@@ -329,7 +334,7 @@ The following static factory methods remain `[Obsolete]` forwarders and emit
 | `CertificateFactory.RevokeCertificate(...)` | `DefaultCertificateIssuer.Instance.RevokeCertificates(...)` |
 | `CertificateFactory.CreateCertificateWithPEMPrivateKey(...)` | `DefaultCertificateFactory.Instance.CreateWithPEMPrivateKey(...)` |
 | `CertificateFactory.CreateCertificateWithPrivateKey(...)` | `DefaultCertificateFactory.Instance.CreateWithPrivateKey(...)` |
-| `CertificateStoreType.RegisterCertificateStoreType(...)` | Register `ICertificateStoreProvider` through dependency injection or pass it to `CertificateManager`. This obsolete registration API is not a factory forwarder. |
+| `CertificateStoreType.RegisterCertificateStoreType(...)` | Register `ICertificateStoreProvider` through dependency injection, pass it to `CertificateManager`, or add it to `ApplicationInstance.CertificateStoreProviders`. The registration API is removed in 2.1. |
 
 #### Removed certificate APIs
 

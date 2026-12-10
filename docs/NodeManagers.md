@@ -3,6 +3,11 @@ SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 SPDX-License-Identifier: MIT
 -->
 
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Node Managers
 
 A node manager exposes part of a server's address space: variables, methods,
@@ -1292,15 +1297,16 @@ this request, the manager callback and the resumed read to the
 `SessionContinuationPoints.HistoryFlow`. Calls through
 `SaveHistoryContinuationPoint`, `RestoreHistoryContinuationPoint` and their
 asynchronous variants use that explicit flow. So do the historian and every
-other in-tree caller. The obsolete, context-free
-`ISessionContinuationPoints` save and restore methods have no request: a save
-is not pinned or reserved, and its returned token binds to the callback only
-once; a restore reserves no slot and cannot see the point the dispatcher
-checked out for a resumed read.
+other in-tree caller. The `ISessionContinuationPoints` history members take
+the `OperationContext` too, so a custom store passes the request on. A save
+through a context that belongs to no HistoryRead request is not pinned or
+reserved, and its returned token binds to the callback only once; such a
+restore reserves no slot and cannot see the point the dispatcher checked out
+for a resumed read.
 `HistoryReadContinuationDispatchTests.ContextBoundSaveDoesNotNeedExecutionContextFlowAsync`
 and `ContextBoundRestoreDoesNotNeedExecutionContextFlowAsync` run the node
 manager's work without the caller's execution context. Their test cases show
-that the context-bound calls keep the request and the obsolete calls lose it.
+that the context-bound calls keep the request and request-free calls lose it.
 `AmbientMessageContext` is deliberately separate: it carries deserialization
 and telemetry context, not lifecycle admission or route selection. Its ordinary
 execution-context flow is not suppressed or treated as a revocable lifetime lease.

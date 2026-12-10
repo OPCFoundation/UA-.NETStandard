@@ -1537,9 +1537,9 @@ namespace Opc.Ua.Gds.Server
             {
                 try
                 {
-                    using ICertificateStore store = m_configuration.SecurityConfiguration
+                    using ICertificateStore? store = m_configuration.SecurityConfiguration
                         .TrustedIssuerCertificates
-                        .OpenStore(Server.Telemetry);
+                        .OpenStore(Server.Telemetry, StoreResolver);
                     using CertificateCollection issuerCerts = await EnumerateCertificatesAsync(
                         store,
                         cancellationToken).ConfigureAwait(false);
@@ -3576,6 +3576,23 @@ namespace Opc.Ua.Gds.Server
             {
                 throw new AggregateException("GDS resource disposal failed.", failures);
             }
+        }
+
+        /// <summary>
+        /// Opens stores through the store providers of the server's certificate manager.
+        /// </summary>
+        private ICertificateStoreResolver? StoreResolver =>
+            m_configuration.CertificateManager as ICertificateStoreResolver;
+
+        /// <summary>
+        /// Opens a store through <see cref="StoreResolver"/>.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The identifier has no store path.</exception>
+        private ICertificateStore OpenStore(CertificateStoreIdentifier storeIdentifier)
+        {
+            return storeIdentifier.OpenStore(Server.Telemetry, StoreResolver) ??
+                throw ServiceResultException.ConfigurationError(
+                    "The certificate store {0} cannot be opened.", storeIdentifier);
         }
 
         private readonly bool m_autoApprove;

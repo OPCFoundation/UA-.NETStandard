@@ -9,59 +9,111 @@ using NUnit.Framework;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Tests;
 
-#pragma warning disable CS0618 // Tests exercise obsolete methods intentionally
-
 namespace Opc.Ua.Core.Tests.Security.Certificates
 {
     /// <summary>
-    /// Tests for the CertificateFactory class.
+    /// Tests for custom certificate store types supplied by an <see cref="ICertificateStoreProvider"/>.
     /// </summary>
     [TestFixture]
     [Category("CertificateStore")]
     [SetCulture("en-us")]
     public class CertificateStoreTypeTest
     {
-        [OneTimeSetUp]
-        protected void OneTimeSetUp()
-        {
-            CertificateStoreType.RegisterCertificateStoreType("testStoreType", new TestStoreType());
-        }
-
         [Test]
         public async Task CertificateStoreTypeConfigTestAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            var fileInfo = new FileInfo(
-                Path.Combine(
-                    TestContext.CurrentContext.TestDirectory,
-                    "Security",
-                    "Certificates",
-                    "CertificateStoreTypeTestConfig.xml"));
             ApplicationConfiguration appConfig = await ApplicationConfiguration
-                .LoadAsync(fileInfo, ApplicationType.Client, systemType: null, telemetry)
+                .LoadAsync(
+                    GetConfigFile(),
+                    ApplicationType.Client,
+                    systemType: null,
+                    telemetry,
+                    [new TestStoreProvider()])
                 .ConfigureAwait(false);
             int instancesCreatedWhileLoadingConfig = TestCertStore.InstancesCreated;
             Assert.That(instancesCreatedWhileLoadingConfig, Is.GreaterThan(0));
+            var resolver = appConfig.CertificateManager as ICertificateStoreResolver;
+            Assert.That(resolver, Is.Not.Null);
             CertificateTrustList trustedIssuers = appConfig.SecurityConfiguration
                 .TrustedIssuerCertificates;
-            using ICertificateStore trustedIssuersStore = trustedIssuers.OpenStore(telemetry);
-            trustedIssuersStore.Close();
+            using (ICertificateStore? trustedIssuersStore = trustedIssuers.OpenStore(telemetry, resolver))
+            {
+                Assert.That(trustedIssuersStore, Is.InstanceOf<TestCertStore>());
+                trustedIssuersStore!.Close();
+            }
             int instancesCreatedWhileOpeningAuthRootStore = TestCertStore.InstancesCreated;
             Assert.That(
                 instancesCreatedWhileLoadingConfig,
                 Is.LessThan(instancesCreatedWhileOpeningAuthRootStore));
 
+            // The identifier infers Directory for the path; the resolver lets the provider claim it.
             var certificateStoreIdentifier = new CertificateStoreIdentifier(
                 TestCertStore.StoreTypePrefix + @"CurrentUser\Disallowed");
-            using ICertificateStore store = certificateStoreIdentifier.OpenStore(telemetry);
+            using ICertificateStore? store = certificateStoreIdentifier.OpenStore(telemetry, resolver);
+            Assert.That(store, Is.InstanceOf<TestCertStore>());
             Assert.That(
                 instancesCreatedWhileOpeningAuthRootStore,
                 Is.LessThan(TestCertStore.InstancesCreated));
         }
+
+        [Test]
+        public void ConfigNamingCustomStoreTypeFailsWithoutProvider()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            Assert.That(
+                () => ApplicationConfiguration
+                    .LoadAsync(GetConfigFile(), ApplicationType.Client, systemType: null, telemetry),
+                Throws.InstanceOf<ServiceResultException>());
+        }
+
+        [Test]
+        public void CreateStoreRejectsStoreTypeThatIsNotBuiltIn()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            Assert.That(
+                () => CertificateStoreIdentifier.CreateStore(TestStoreProvider.Name, telemetry),
+                Throws.ArgumentException);
+        }
+
+        [Test]
+        public void CreateStoreUsesProviderForItsStoreType()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            using ICertificateStore store = CertificateStoreIdentifier.CreateStore(
+                TestStoreProvider.Name,
+                telemetry,
+                [new TestStoreProvider()]);
+            Assert.That(store, Is.InstanceOf<TestCertStore>());
+        }
+
+        [Test]
+        public void OpenStoreWithoutResolverOpensOnlyBuiltInStoreTypes()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var identifier = new CertificateStoreIdentifier(
+                TestCertStore.StoreTypePrefix + @"CurrentUser\Disallowed",
+                TestStoreProvider.Name);
+            Assert.That(() => identifier.OpenStore(telemetry, storeResolver: null), Throws.ArgumentException);
+        }
+
+        private static FileInfo GetConfigFile()
+        {
+            return new FileInfo(
+                Path.Combine(
+                    TestContext.CurrentContext.TestDirectory,
+                    "Security",
+                    "Certificates",
+                    "CertificateStoreTypeTestConfig.xml"));
+        }
     }
 
-    internal sealed class TestStoreType : ICertificateStoreType
+    internal sealed class TestStoreProvider : ICertificateStoreProvider
     {
+        public const string Name = "testStoreType";
+
+        public string StoreTypeName => Name;
+
         public ICertificateStore CreateStore(ITelemetryContext telemetry)
         {
             return new TestCertStore(telemetry);
