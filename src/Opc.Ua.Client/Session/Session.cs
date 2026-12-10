@@ -901,28 +901,6 @@ namespace Opc.Ua.Client
             {
                 context.DeferNotificationBodies = true;
             }
-            if (m_recycleNotificationBodies &&
-                NullableTransportChannel?.MessageContext is ServiceMessageContext { RecycleNotificationBodies: false } recycleContext)
-            {
-                recycleContext.RecycleNotificationBodies = true;
-            }
-        }
-
-        /// <summary>
-        /// Rent the arrays of the deferred notification bodies from a pool, for a
-        /// subscription manager that recycles them after the dispatch (pooled
-        /// notifications). Applied to the transport like
-        /// <see cref="DeferNotificationDecoding"/>, which it requires; a session only
-        /// ever turns it on.
-        /// </summary>
-        internal bool RecycleNotificationBodies
-        {
-            get => m_recycleNotificationBodies;
-            set
-            {
-                m_recycleNotificationBodies = value;
-                ApplyDeferNotificationDecoding();
-            }
         }
 
         /// <summary>
@@ -7932,7 +7910,6 @@ namespace Opc.Ua.Client
         /// <summary>Namespace provenance of subscriptions loaded before the session reconnects.</summary>
         private ServiceMessageContext? m_restoredSubscriptionContext;
         private bool m_deferNotificationDecoding = true;
-        private bool m_recycleNotificationBodies;
         private bool m_notificationHandlerAttached;
         private readonly SessionSystemContext m_systemContext;
 #pragma warning disable CA2213 // Disposed in DisposeAsyncCore/Dispose

@@ -3918,14 +3918,6 @@ namespace Opc.Ua.Client.Subscriptions
                                 moreNotifications = true;
                             }
                         }
-
-                        // The worker is done with the response. Its notification
-                        // message lives on with the subscription, which recycles it
-                        // after the dispatch; the rest goes back to the pools now.
-                        if (m_outer.PoolNotifications)
-                        {
-                            RecyclePublishResponse(response);
-                        }
                     }
                     catch (OperationCanceledException)
                     {
@@ -4140,21 +4132,6 @@ namespace Opc.Ua.Client.Subscriptions
                     availableSequenceNumbers,
                     stringTable,
                     moreNotifications);
-            }
-
-            /// <summary>
-            /// Returns a Publish response and its header to their pools once the
-            /// worker read them. Resetting the response detaches its notification
-            /// message, which the subscription it was dispatched to recycles after
-            /// the handlers ran; a message that was not dispatched is left to the
-            /// garbage collector. Arrays the worker passed on, such as the string
-            /// table and the available sequence numbers, are not mutated.
-            /// </summary>
-            private static void RecyclePublishResponse(PublishResponse response)
-            {
-                ResponseHeader header = response.ResponseHeader;
-                response.Reuse();
-                header.Reuse();
             }
 
             /// <summary>

@@ -457,36 +457,4 @@ namespace Opc.Ua
         /// </summary>
         bool HasField(string fieldName);
     }
-
-    /// <summary>
-    /// Helpers the generated <c>Decode</c> of a structure calls.
-    /// </summary>
-    public static class DecoderExtensions
-    {
-        /// <summary>
-        /// Reads a mandatory structure field. The binary decoder decodes it into
-        /// <paramref name="existing"/>, the value the structure's initialization
-        /// created for the field, when it is exactly a <typeparamref name="T"/>;
-        /// other decoders read a new value as
-        /// <see cref="IDecoder.ReadEncodeable{T}(string)"/> does.
-        /// </summary>
-        /// <remarks>
-        /// Decoding a structure therefore mutates the instance its field referenced
-        /// before instead of replacing it. Only call it with an instance that no other
-        /// object references.
-        /// </remarks>
-        /// <typeparam name="T">The type of the field.</typeparam>
-        /// <param name="decoder">The decoder.</param>
-        /// <param name="fieldName">The name of the field.</param>
-        /// <param name="existing">The current value of the field.</param>
-        public static T ReadEncodeableInto<T>(this IDecoder decoder, string? fieldName, T? existing)
-            where T : class, IEncodeable, new()
-        {
-            if (decoder is BinaryDecoder binaryDecoder)
-            {
-                return binaryDecoder.ReadEncodeableInto(fieldName, existing);
-            }
-            return decoder.ReadEncodeable<T>(fieldName);
-        }
-    }
 }

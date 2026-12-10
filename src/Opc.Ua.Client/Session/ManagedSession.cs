@@ -1905,8 +1905,6 @@ namespace Opc.Ua.Client
                         if (m_poolNotifications)
                         {
                             v2Manager.PoolNotifications = true;
-                            // the manager returns the arrays of the bodies it dispatched.
-                            session.RecycleNotificationBodies = true;
                         }
                     }
 

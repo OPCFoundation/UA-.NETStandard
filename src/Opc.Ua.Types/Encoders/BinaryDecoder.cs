@@ -631,44 +631,6 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Lends the decoder of the thread, or a new one while it is lent, to a body
-        /// in <paramref name="buffer"/>. Give it back with
-        /// <see cref="ReturnThreadDecoder"/>, or after a failure with
-        /// <see cref="DropThreadDecoder"/>.
-        /// </summary>
-        internal static BinaryDecoder RentThreadDecoder(
-            ArraySegment<byte> buffer,
-            IServiceMessageContext context)
-        {
-            BinaryDecoder? decoder = t_messageDecoder;
-            if (decoder == null)
-            {
-                return new BinaryDecoder(buffer, context);
-            }
-            t_messageDecoder = null;
-            decoder.BeginMessage(buffer, context);
-            return decoder;
-        }
-
-        /// <summary>
-        /// Gives a decoder from <see cref="RentThreadDecoder"/> back to the thread.
-        /// </summary>
-        internal static void ReturnThreadDecoder(BinaryDecoder decoder)
-        {
-            decoder.EndMessage();
-            t_messageDecoder = decoder;
-        }
-
-        /// <summary>
-        /// Drops a decoder from <see cref="RentThreadDecoder"/> that failed: it may be
-        /// left in any state.
-        /// </summary>
-        internal static void DropThreadDecoder(BinaryDecoder decoder)
-        {
-            decoder.Dispose();
-        }
-
-        /// <summary>
         /// Lends the decoder of the thread to a message in a buffer.
         /// </summary>
         private void BeginMessage(ArraySegment<byte> buffer, IServiceMessageContext context)
@@ -732,8 +694,6 @@ namespace Opc.Ua
             m_segmentStart = 0;
             m_inputLength = 0;
             ReturnStraddleBuffer();
-            BorrowInputBuffers = false;
-            BufferLease = null;
             // the logger is only used on error paths; a thread keeps no logger of a
             // channel that may be gone. The context stays until the next message.
             m_logger = null;
@@ -748,7 +708,6 @@ namespace Opc.Ua
             m_encodeablesLeft = kEncodeableAllowance;
             m_preallocatedBytes = 0;
             m_baseStreamExposed = false;
-            RentedArrays = null;
 #if DEBUG
             m_lentToThread = 0;
 #endif
@@ -770,7 +729,6 @@ namespace Opc.Ua
 
         [ThreadStatic]
         private static BinaryDecoder? t_messageDecoder;
-        private uint m_rentedArraysNestingLevel;
 #if DEBUG
         private int m_lentToThread;
 #endif
@@ -805,43 +763,6 @@ namespace Opc.Ua
 
         /// <inheritdoc/>
         public EncodingType EncodingType => EncodingType.Binary;
-
-        /// <summary>
-        /// Whether decoded ByteStrings, binary ExtensionObject bodies and
-        /// arrays of fixed-width numbers reference the input buffers instead
-        /// of copies of them. Off by default.
-        /// </summary>
-        /// <remarks>
-        /// <para>
-        /// When on, the decoded values are views into the buffers the decoder
-        /// reads. The caller must keep the buffers unchanged, and must not
-        /// return them to a pool, while any decoded value is in use. Copy a
-        /// value that outlives the buffers first, for example with
-        /// <c>ToArray()</c>.
-        /// </para>
-        /// <para>
-        /// Only a decoder that reads buffers borrows them. A value that spans
-        /// two buffers is still copied. Arrays of numbers wider than a byte are
-        /// only borrowed by little-endian x86, x64 and Arm64 processes, which
-        /// read the wire order and unaligned values natively.
-        /// </para>
-        /// </remarks>
-        public bool BorrowInputBuffers { get; set; }
-
-        /// <summary>
-        /// Lends the buffers for decoded ByteStrings, binary ExtensionObject
-        /// bodies and arrays of fixed-width numbers of at least
-        /// <see cref="DecoderBufferLease.MinimumLength"/> bytes, instead of
-        /// new arrays. None by default.
-        /// </summary>
-        /// <remarks>
-        /// The decoded values in rented buffers must not be used after the
-        /// lease returned them. Only values whose length the decoder can check
-        /// against the rest of the input are rented, a value read from a stream
-        /// without a length is not. A value that <see cref="BorrowInputBuffers"/>
-        /// borrows is not rented.
-        /// </remarks>
-        public DecoderBufferLease? BufferLease { get; set; }
 
         /// <inheritdoc/>
         public IServiceMessageContext Context { get; private set; }
@@ -1222,95 +1143,13 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Reads the <paramref name="length"/> bytes of a ByteString, as a view
-        /// into the input when <see cref="BorrowInputBuffers"/> allows it.
+        /// Reads the <paramref name="length"/> bytes of a ByteString.
         /// </summary>
         /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadDecodingError"/></exception>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private ByteString ReadByteStringBytes(int length)
         {
-            if (BorrowInputBuffers && length > 0 &&
-                TryBorrowBytes(length, out ArraySegment<byte> bytes))
-            {
-                return new ByteString(
-                    new ReadOnlyMemory<byte>(bytes.Array, bytes.Offset, bytes.Count));
-            }
-            if (BufferLease != null && length >= BufferLease.MinimumLength &&
-                TryReadRented(BufferLease, length, out ReadOnlyMemory<byte> rented))
-            {
-                return new ByteString(rented);
-            }
             return ByteString.From(SafeReadBytes(length));
-        }
-
-        /// <summary>
-        /// Reads <paramref name="length"/> fixed-width values into a buffer
-        /// rented from <paramref name="lease"/>. Returns false, before it
-        /// reads anything, when the length of the rest of the input is unknown.
-        /// </summary>
-        /// <typeparam name="T">The numeric element type.</typeparam>
-        /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadDecodingError"/>
-        /// when the rest of the input is shorter than the values.</exception>
-        private bool TryReadRented<T>(
-            DecoderBufferLease lease,
-            int length,
-            out ReadOnlyMemory<T> values,
-            [CallerMemberName] string? functionName = null)
-            where T : unmanaged
-        {
-            long remaining = GetRemainingLength();
-            if (remaining < 0)
-            {
-                // a length the decoder cannot check could rent any size.
-                values = default;
-                return false;
-            }
-
-            long byteLength = (long)length * Unsafe.SizeOf<T>();
-            if (byteLength > remaining)
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadDecodingError,
-                    "Reading {0} bytes of {1} reached end of stream after {2} bytes.",
-                    byteLength,
-                    functionName ?? string.Empty,
-                    remaining);
-            }
-
-            // the lease returns the buffer also if the read fails.
-            T[] buffer = lease.Rent<T>(length);
-            Span<T> span = buffer.AsSpan(0, length);
-            ReadRawBytes(MemoryMarshal.AsBytes(span), functionName);
-            if (Unsafe.SizeOf<T>() > 1 && !BitConverter.IsLittleEndian)
-            {
-                ReverseFixedWidthElements(span);
-            }
-            values = new ReadOnlyMemory<T>(buffer, 0, length);
-            return true;
-        }
-
-        /// <summary>
-        /// Reads the next <paramref name="length"/> bytes as a range of the
-        /// input array when they lie in the buffer being read. Leaves the
-        /// position unchanged and returns false otherwise.
-        /// </summary>
-        private bool TryBorrowBytes(int length, out ArraySegment<byte> bytes)
-        {
-            if (m_hasBuffer)
-            {
-                SynchronizeBufferPosition();
-                if (length <= GetSegmentAvailable() &&
-                    MemoryMarshal.TryGetArray(
-                        m_buffer.Slice(m_bufferPosition, length),
-                        out bytes))
-                {
-                    m_bufferPosition += length;
-                    SynchronizeBaseStreamPosition();
-                    return true;
-                }
-            }
-            bytes = default;
-            return false;
         }
 
         /// <inheritdoc/>
@@ -1995,112 +1834,6 @@ namespace Opc.Ua
             return encodeable;
         }
 
-        /// <summary>
-        /// Reads a structure field into <paramref name="existing"/> instead of a new
-        /// instance, when it is exactly a <typeparamref name="T"/>. The generated
-        /// <c>Decode</c> of a structure passes the instance that its own initialization
-        /// created for the field, which no other object references, so decoding a
-        /// structure does not allocate the default value of the field only to replace it.
-        /// The limits are checked as for <see cref="ReadEncodeable{T}(string)"/>.
-        /// </summary>
-        /// <typeparam name="T">The type of the field.</typeparam>
-        /// <param name="fieldName">The name of the field.</param>
-        /// <param name="existing">The current value of the field, or null.</param>
-        public T ReadEncodeableInto<T>(string? fieldName, T? existing)
-            where T : class, IEncodeable, new()
-        {
-            if (existing == null || existing.GetType() != typeof(T))
-            {
-                return ReadEncodeable<T>(fieldName);
-            }
-            CountEncodeable();
-            CheckAndIncrementNestingLevel();
-            try
-            {
-                existing.Decode(this);
-            }
-            finally
-            {
-                m_nestingLevel--;
-            }
-            return existing;
-        }
-
-        /// <summary>
-        /// When set, the arrays of structures that the decoder reads at the nesting
-        /// level of <see cref="RentStructureArrays"/> are rented from
-        /// <see cref="ArrayPool{T}.Shared"/> and recorded here, so that their owner can
-        /// return them once nothing reads the decoded value any more. Arrays nested
-        /// deeper, such as those in the value of a Variant, are allocated as usual: a
-        /// copy of a notification by value keeps them. Used for the deferred bodies of
-        /// Publish notifications only.
-        /// </summary>
-        internal RentedArrays? RentedArrays { get; private set; }
-
-        /// <summary>
-        /// Rents the arrays of structures read at the current nesting level into
-        /// <paramref name="rentedArrays"/> until the message ends.
-        /// </summary>
-        internal void RentStructureArrays(RentedArrays rentedArrays)
-        {
-            RentedArrays = rentedArrays;
-            m_rentedArraysNestingLevel = m_nestingLevel;
-        }
-
-        /// <summary>
-        /// Reads an array of structures into a rented array, when the array may be
-        /// allocated at its full length. The limits that apply to an allocated array
-        /// apply unchanged: the length is validated before, and an array that would
-        /// exceed the preallocation budget is read as usual.
-        /// </summary>
-        /// <typeparam name="T">The element type.</typeparam>
-        /// <typeparam name="TReader">Reads a single element.</typeparam>
-        private ArrayOf<T> ReadRentedArray<T, TReader>(
-            RentedArrays rentedArrays,
-            TReader reader,
-            [CallerMemberName] string callerMemberName = "")
-            where TReader : struct, IElementReader<T>
-        {
-            int length = ReadArrayLength(reader.MinElementSize, callerMemberName);
-            if (length == -1)
-            {
-                return default;
-            }
-            if (length == 0)
-            {
-                return ArrayOf.Empty<T>();
-            }
-            long bytes = (long)length * Unsafe.SizeOf<T>();
-            if (GetInitialArrayCapacity<T>(length) < length)
-            {
-                long remaining = GetRemainingLength();
-                if (remaining < 0 ||
-                    m_preallocatedBytes + bytes > kMaxPreallocatedBytesPerRemainingByte * remaining)
-                {
-                    return ReadArrayElements<T, TReader>(length, reader);
-                }
-            }
-
-            T[] values = ArrayPool<T>.Shared.Rent(length);
-            rentedArrays.Add(values, length);
-            long preallocatedBytes = m_preallocatedBytes;
-            m_preallocatedBytes = preallocatedBytes + bytes;
-            try
-            {
-                for (int ii = 0; ii < length; ii++)
-                {
-                    values[ii] = reader.Read(this);
-                }
-            }
-            finally
-            {
-                m_preallocatedBytes = preallocatedBytes;
-            }
-            // not AsMemory: its Memory to ReadOnlyMemory conversion can be
-            // miscompiled by the optimizing .NET Framework JIT, see ArrayOf(T[]).
-            return new ArrayOf<T>(new ReadOnlyMemory<T>(values, 0, length));
-        }
-
         /// <inheritdoc/>
         public T ReadEncodeableAsExtensionObject<T>(string? fieldName)
             where T : IEncodeable
@@ -2315,11 +2048,6 @@ namespace Opc.Ua
         public ArrayOf<T> ReadEncodeableArray<T>(string? fieldName)
             where T : IEncodeable, new()
         {
-            RentedArrays? rentedArrays = RentedArrays;
-            if (rentedArrays != null && m_nestingLevel == m_rentedArraysNestingLevel)
-            {
-                return ReadRentedArray<T, EncodeableElementReader<T>>(rentedArrays, default);
-            }
             return ReadArray<T, EncodeableElementReader<T>>(default);
         }
 
@@ -3262,41 +2990,8 @@ namespace Opc.Ua
                 return default;
             }
 
-            if (BorrowInputBuffers && length > 0 &&
-                (Unsafe.SizeOf<T>() == 1 || s_canBorrowWideValues) &&
-                TryBorrowBytes(length * Unsafe.SizeOf<T>(), out ArraySegment<byte> bytes))
-            {
-                // ReadArrayLength checked the length against the remaining
-                // bytes, so the byte count does not overflow.
-                if (typeof(T) == typeof(byte))
-                {
-                    return new ArrayOf<T>(new ReadOnlyMemory<T>(
-                        (T[])(object)bytes.Array!,
-                        bytes.Offset,
-                        bytes.Count));
-                }
-                return new ArrayOf<T>(new ReinterpretedMemoryManager<T>(bytes).Memory);
-            }
-
-            if (BufferLease != null && length > 0 &&
-                (long)length * Unsafe.SizeOf<T>() >= BufferLease.MinimumLength &&
-                TryReadRented(BufferLease, length, out ReadOnlyMemory<T> rented, callerMemberName))
-            {
-                return new ArrayOf<T>(rented);
-            }
-
             return ReadFixedWidthArray<T>(length);
         }
-
-        /// <summary>
-        /// Whether arrays of numbers wider than a byte can be read where they
-        /// are: the process reads the little-endian wire order and unaligned
-        /// values natively.
-        /// </summary>
-        private static readonly bool s_canBorrowWideValues =
-            BitConverter.IsLittleEndian &&
-            RuntimeInformation.ProcessArchitecture is
-                Architecture.X64 or Architecture.X86 or Architecture.Arm64;
 
         /// <summary>
         /// Reads a fixed-width unmanaged numeric array from raw little-endian bytes.

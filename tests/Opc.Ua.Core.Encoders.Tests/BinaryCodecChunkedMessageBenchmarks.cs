@@ -170,42 +170,6 @@ namespace Opc.Ua.Core.Encoders.Tests
         }
 
         /// <summary>
-        /// The decoding from the chunks with ByteStrings and numeric arrays
-        /// that lie in one chunk read as views into it instead of copies.
-        /// </summary>
-        [Benchmark]
-        public int DecodeChunksBorrowed()
-        {
-            using var decoder = new BinaryDecoder(m_chunks, m_context) { BorrowInputBuffers = true };
-            ReadResponse response = decoder.DecodeMessage<ReadResponse>();
-            return m_sink = response.Results.Count;
-        }
-
-        /// <summary>
-        /// The borrowed decoding from the chunks, with the values that span
-        /// chunks decoded into buffers rented from a lease, which returns them
-        /// once the response is no longer used.
-        /// </summary>
-        [Benchmark]
-        public int DecodeChunksRented()
-        {
-            try
-            {
-                using var decoder = new BinaryDecoder(m_chunks, m_context)
-                {
-                    BorrowInputBuffers = true,
-                    BufferLease = m_lease
-                };
-                ReadResponse response = decoder.DecodeMessage<ReadResponse>();
-                return m_sink = response.Results.Count;
-            }
-            finally
-            {
-                m_lease.ReturnAll();
-            }
-        }
-
-        /// <summary>
         /// Both encodings write the same bytes, and both decodings read them.
         /// </summary>
         [Test]
@@ -231,9 +195,6 @@ namespace Opc.Ua.Core.Encoders.Tests
 
                 Assert.That(DecodeStream(), Is.EqualTo(m_response.Results.Count));
                 Assert.That(DecodeChunks(), Is.EqualTo(m_response.Results.Count));
-                Assert.That(DecodeChunksBorrowed(), Is.EqualTo(m_response.Results.Count));
-                Assert.That(DecodeChunksRented(), Is.EqualTo(m_response.Results.Count));
-                Assert.That(m_lease.Count, Is.Zero);
                 Assert.That(EncodeIntoBuffers(), Is.EqualTo(m_encodedLength));
                 Assert.That(EncodeBinaryWriter(), Is.EqualTo(m_encodedLength));
             }
@@ -351,7 +312,6 @@ namespace Opc.Ua.Core.Encoders.Tests
         private BinaryWriter m_sendWriter = null!;
         private BufferCollection m_chunks = null!;
         private int m_encodedLength;
-        private readonly DecoderBufferLease m_lease = new();
         private static byte[][]? s_ballast;
 
         private static byte[][] CreateBallast(int megabytes)
