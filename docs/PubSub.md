@@ -2253,7 +2253,10 @@ below maps Part 14 sections to the type / file that implements them.
 
 ## Cross-references
 
-- [Migration sub-doc — `migrate/2.0.x/pubsub.md`](migrate/2.0.x/pubsub.md)
+- [Migration Guide — PubSub API removed in 2.1](MigrationGuide.md#removed-obsolete-api)
+  (`IUaPubSubDataStore`, `DataStoreBackedPublishedDataSetSource`, `WithDataStore`
+  and the obsolete `JsonActionNetworkMessage` members)
+- [Migration sub-doc for 1.5.378 to 2.0 — `migrate/2.0.x/pubsub.md`](migrate/2.0.x/pubsub.md)
 - [External server adapter](#binding-pubsub-to-an-external-opc-ua-server-client-session-adapters)
 - [Dependency Injection](DependencyInjection.md)
 - [Native AOT](NativeAoT.md)

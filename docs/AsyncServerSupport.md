@@ -5,16 +5,14 @@ SPDX-License-Identifier: MIT
 
 # Support of the TAP (Task Asynchronous Pattern) for server operations
 
-The OPC UA .NET Standard stack has long supported asynchronous server
-operations through the APM (Asynchronous Programming Model). APM uses
-`IAsyncResult` and the Begin/End pattern. .NET Framework 1.0 introduced
-this pattern, which remains supported in .NET 10.
+This guide is for server developers who write custom node managers. It
+explains how the server runs requests with the Task Asynchronous Pattern
+(TAP, `async`/`await`), how `AsyncCustomNodeManager` locks and notifies, and
+how to write a node manager that awaits I/O without blocking a request worker.
 
-The stack also supports TAP for server operations. TAP uses task-based APIs
-with `async`/`await` and is the recommended pattern for asynchronous server code.
-
-Server applications can implement node managers with TAP to await I/O without
-blocking a request worker.
+Earlier versions also dispatched server operations through the APM
+(`IAsyncResult`, Begin/End) pattern and synchronous node managers. Both are
+gone in 2.1: every service call reaches the node managers asynchronously.
 
 The server library provides these TAP features:
 
@@ -24,7 +22,8 @@ The server library provides these TAP features:
 
 Node managers derive from `AsyncCustomNodeManager` or use
 `FluentNodeManagerBase` / the `[NodeManager]` source generator. To move an
-existing synchronous node manager, see the [Migration Guide](MigrationGuide.md).
+existing synchronous node manager, see the [Migration Guide](MigrationGuide.md)
+and [Node managers in 2.1](migrate/2.1/node-managers.md).
 
 ## Contents
 
@@ -60,11 +59,24 @@ existing synchronous node manager, see the [Migration Guide](MigrationGuide.md).
 
 ## Async method calls
 
-`AsyncCustomNodeManager` dispatches method calls asynchronously. Generated method
-state classes expose asynchronous callbacks such as
-`UpdateCertificateMethodState.OnCallAsync`; the server uses these callbacks
-when the node manager dispatches calls asynchronously. For a generic method handler,
-use `MethodState.OnCallMethod2Async`.
+`AsyncCustomNodeManager` dispatches method calls asynchronously. A method has
+one call binding, `MethodState.OnCall`, a `MethodCallHandler` that returns
+`ValueTask<ServiceResult>`. Generated method state classes add a typed `OnCall`
+whose handler receives the decoded input arguments and returns a typed result,
+for example `UpdateCertificateMethodState.OnCall`. Wrap a synchronous handler
+with `MethodCall.FromSync`:
+
+```csharp
+method.OnCall = async (context, call) =>
+{
+    Variant result = await ComputeAsync(call.InputArguments, context.CancellationToken)
+        .ConfigureAwait(false);
+    call.OutputArguments[0] = result;
+    return ServiceResult.Good;
+};
+```
+
+See [Value sources and method binding](migrate/2.1/node-managers.md#value-sources-and-method-binding).
 
 ## AsyncCustomNodeManager
 
@@ -210,8 +222,9 @@ successful write, `AsyncCustomNodeManager.WriteAsync` flushes changes by
 awaiting `handle.Node.ClearChangeMasksAsync(...)`.
 
 The asynchronous sink reads each monitored attribute through
-`NodeState.ReadAttributeAsync`. When registered, an asynchronous
-`OnReadValueAsync` or `OnSimpleReadValueAsync` handler supplies the value. The
+`NodeState.ReadAttributeAsync`. For a variable, the value comes from its
+`ValueSource` (stored, callback or external; see
+[Value sources](NodeManagers.md#value-sources)). The
 sink then enqueues that snapshot through the bounded per-node channel and
 awaits completion. It reads the value before enqueueing the change, so each
 notification captures the node value at the time of the change. Awaiting both
@@ -220,9 +233,8 @@ operations keeps the producing thread from blocking.
 The synchronous `ClearChangeMasks` and `ReportEvent` methods also drive the
 asynchronous sinks. They complete inline when the node is synchronously
 readable and the channel has capacity. They block the calling thread only
-while an asynchronous read is in flight or the channel is full. Synchronous
-node managers continue to work without changes, but may block in those two
-cases.
+while an asynchronous read is in flight or the channel is full. Prefer the
+asynchronous methods in code that can await.
 
 Each monitored item's queue controls overflow and discard behavior,
 including FIFO/LIFO `DiscardOldest` and the `Overflow` status bit. The shared

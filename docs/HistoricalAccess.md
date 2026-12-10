@@ -54,7 +54,7 @@ SPDX-License-Identifier: MIT
 - [Capability discovery](#capability-discovery)
 - [Auditing](#auditing)
 - [Part 11 profile conformance catalog](#part-11-profile-conformance-catalog)
-- [Limitations and roadmap](#limitations-and-roadmap)
+- [Limitations](#limitations)
 
 ## Overview
 
@@ -624,7 +624,7 @@ allows past start times and server revision; it does not require
 every server to read history or prescribe where aggregation is implemented.
 This stack supports historical initialization when the resolved provider can
 supply it. `AggregationFilterHandler` owns calculator changes, bounded live
-buffering, overlap identities, and aggregate output. `MonitoredItem` delegates
+buffering, overlap identities, and aggregate output. `DataChangeMonitoredItem` delegates
 that work while retaining its normal filtering, notification, and lifecycle
 responsibilities.
 The effective filter has one `IMonitoringFilter` owner: protocol filters expose
@@ -1574,7 +1574,7 @@ the client and integration suites. `HistoricalAccessProfileEvidenceCatalog`
 maps every one of the 37 profiles to production modules, automated tests, and
 the in-repository reference samples.
 
-## Limitations and roadmap
+## Limitations
 
 - **Eventual active/active history is unsupported** — ordered history,
   modification chains, deletes, events, and atomic batches have no CRDT merge

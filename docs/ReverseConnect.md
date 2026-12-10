@@ -10,10 +10,12 @@ SPDX-License-Identifier: MIT
 The stack supports Reverse Connect through these components:
 
 - The C# stack implements the `ReverseHello` message for clients and servers.
-- The server library provides server-initiated connections through
-  `ReverseConnectServer`. The regular dependency-injection server uses this
-  support automatically. Configuration options control client locations
-  and timeouts, and the API lets applications manage client connections.
+- The server library provides server-initiated connections through the
+  `StandardServer.ReverseConnect` component (`IReverseConnectService`). Every
+  server starts it when `ServerConfiguration.ReverseConnect` is set; a server
+  that never configures or uses reverse connect does not create it.
+  Configuration options control client locations and timeouts, and the API
+  lets applications manage client connections.
 - The client library provides `ReverseConnectManager` to accept
   `ReverseHello` messages. Applications can register for connections by
   callback or wait for a message matching a server endpoint and application
@@ -28,16 +30,15 @@ The stack supports Reverse Connect through these components:
 
 ## Contents
 
-- [Reverse Connect](#reverse-connect)
-  - [Overview](#overview)
-  - [Reverse Connect Handshake](#reverse-connect-handshake)
-  - [Sharing a listener across multiple Servers](#sharing-a-listener-across-multiple-servers)
-  - [Server-side dependency injection](#server-side-dependency-injection)
-  - [Dependency-injection lifecycle](#dependency-injection-lifecycle)
-  - [Configuration Extensions](#configuration-extensions)
-  - [WSS reverse-connect (`opc.wss://`)](#wss-reverse-connect-opcwss)
-  - [Kestrel-hosted opc.tcp reverse-connect (opt-in)](#kestrel-hosted-opctcp-reverse-connect-opt-in)
-  - [Known limitations and issues](#known-limitations-and-issues)
+- [Overview](#overview)
+- [Reverse Connect Handshake](#reverse-connect-handshake)
+- [Sharing a listener across multiple Servers](#sharing-a-listener-across-multiple-servers)
+- [Server-side dependency injection](#server-side-dependency-injection)
+- [Dependency-injection lifecycle](#dependency-injection-lifecycle)
+- [Configuration Extensions](#configuration-extensions)
+- [WSS reverse-connect (`opc.wss://`)](#wss-reverse-connect-opcwss)
+- [Kestrel-hosted opc.tcp reverse-connect (opt-in)](#kestrel-hosted-opctcp-reverse-connect-opt-in)
+- [Known limitations and issues](#known-limitations-and-issues)
 
 ## Reverse Connect Handshake
 
@@ -46,11 +47,11 @@ More details on the reverse connect handshake can be found in the OPC UA spec Pa
 The *ReverseHello* message allows Servers behind firewalls to initiate communication with Clients. This requires that the Server be pre-configured with the location of the Client. The Server adds a configuration option that can be used to initiate a *ReverseHello* with the Client running behind a firewall.
 
 Once the reverse connection is established, the Server will automatically re-establish the connection if it is closed. Most servers continue sending `ReverseHello` messages after a client connects.
-This implementation offers three behaviors: continue sending messages, allow
-only one connection, or stop sending after the server reaches its maximum
-session count. In single-connection mode, a rejected connection suspends
-further messages for a configurable timeout. A client rejects an unsupported
-or unwanted connection with `BadTcpMessageTypeInvalid`.
+This implementation keeps sending `ReverseHello` messages to each enabled
+client while no connection attempt to that client is pending. A client rejects
+an unsupported or unwanted connection with `BadTcpMessageTypeInvalid`; the
+server then suspends further messages to that client for the configured
+`RejectTimeout` (60 seconds by default).
 
 To accept reverse connections, configure a client `ReverseConnectManager` to
 invoke registered callbacks or hold incoming connections open for a
@@ -203,10 +204,10 @@ Start the service and register waiting connections with `StartServiceAsync` and 
 
 ## Server-side dependency injection
 
-The regular `AddServer(...)` host uses
-`DependencyInjectionStandardServer`, which derives from
-`ReverseConnectServer`. Configured outbound reverse connections start
-and stop with the hosted server. Existing DI hooks for node managers,
+The regular `AddServer(...)` host uses a `StandardServer`, whose
+`ReverseConnect` component runs the configured outbound reverse
+connections. They start and stop with the hosted server. Existing DI
+hooks for node managers,
 session and subscription services, identity, and startup tasks coexist
 with reverse connect; an application does not need a server subclass.
 Queued callbacks from disposed or superseded retry timers are ignored,
@@ -264,10 +265,19 @@ services.AddOpcUa().AddServer(options =>
 });
 ```
 
-The ordinary `StandardServer` is unchanged. Applications constructing
-servers manually still choose `ReverseConnectServer` explicitly when
-they need server-initiated connections; setting reverse-connect
-configuration alone does not add that behavior to `StandardServer`.
+Applications that construct a `StandardServer` without a host get the
+same behaviour: the server starts the connections listed in
+`ServerConfiguration.ReverseConnect` once it is running, and
+`server.ReverseConnect.AddReverseConnection(...)`,
+`RemoveReverseConnection(...)` and `GetReverseConnections()` manage
+connections at run time:
+
+```csharp
+var server = new StandardServer(telemetry);
+await application.StartAsync(server);
+server.ReverseConnect.AddReverseConnection(new Uri("opc.tcp://client.example.com:65300"));
+```
+
 See [Dependency Injection](DependencyInjection.md#server-side-reverse-connect)
 for the complete options shape and other hosted-server customization.
 
@@ -367,24 +377,21 @@ TCP path but layered over TLS + WebSocket:
   `ReverseHello` arrives. The application takes ownership of the
   `ITransportWaitingConnection` exactly as it would for the TCP path.
 
-`ReverseConnectManager.AddEndpoint` gained an additive overload to
-support TLS-terminating listeners:
+`ReverseConnectManager.AddEndpoint` has an overload that takes the
+application configuration, for TLS-terminating listeners:
 
 ``` csharp
-// Old: works for opc.tcp:// (no TLS state needed at bind time).
+// opc.tcp:// needs no TLS state at bind time.
 manager.AddEndpoint(new Uri("opc.tcp://localhost:65300"));
 
-// New: also works for opc.wss:// because the CertificateManager is
-// supplied at AddEndpoint time (m_appConfig is otherwise only set
-// when StartService runs - too late for WSS listeners that need the
-// server certificate at bind time).
+// opc.wss:// needs the certificate when the listener binds, which is before
+// StartServiceAsync supplies the configuration, so pass it here.
 manager.AddEndpoint(new Uri("opc.wss://localhost:65300"), config);
 await manager.StartServiceAsync(config, cancellationToken)
     .ConfigureAwait(false);
 ```
 
-The original single-parameter `AddEndpoint(Uri)` is unchanged for
-back-compat (opc.tcp consumers do not need the new overload).
+The single-parameter `AddEndpoint(Uri)` is enough for `opc.tcp` endpoints.
 
 ## Kestrel-hosted opc.tcp reverse-connect (opt-in)
 

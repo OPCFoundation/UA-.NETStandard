@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # PA-DIM devices, signals and analysers
 
 The Process Automation Device Information Model (PA-DIM), OPC 30081 version
@@ -12,6 +17,19 @@ model and its required IRDI dictionary. The runtime projects reference that
 assembly; they do not generate competing type definitions or copy dictionary
 entries into device instances. Model availability alone does not establish
 support for every PA-DIM facet.
+
+## Contents
+
+- [Host a standalone device](#host-a-standalone-device)
+- [Device and signal families](#device-and-signal-families)
+- [Engineering metadata ownership and notifications](#engineering-metadata-ownership-and-notifications)
+- [Calibration and condition members](#calibration-and-condition-members)
+- [Device health and diagnostic alarms](#device-health-and-diagnostic-alarms)
+- [Simulation, damping and configuration](#simulation-damping-and-configuration)
+- [Physical operations and authorization](#physical-operations-and-authorization)
+- [Discover and observe from a client](#discover-and-observe-from-a-client)
+- [Example and support boundaries](#example-and-support-boundaries)
+- [Facet requirements and evidence](#facet-requirements-and-evidence)
 
 ## Host a standalone device
 

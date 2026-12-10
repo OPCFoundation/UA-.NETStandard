@@ -480,16 +480,10 @@ namespace Opc.Ua.Server.Tests.Diagnostics
             public AuditCaptureServer(ITelemetryContext telemetry)
                 : base(telemetry)
             {
+                Services.AddSingleton<IAuditEventSink>(Sink);
             }
 
             public CapturingAuditEventSink Sink { get; } = new();
-
-            protected override IAuditEventSink CreateAuditEventSink(
-                IServerInternal server,
-                IAuditEventSink addressSpaceSink)
-            {
-                return CompositeAuditEventSink.Combine(addressSpaceSink, [Sink]);
-            }
         }
 
         /// <summary>

@@ -1111,7 +1111,7 @@ namespace Opc.Ua.Client.Tests
             /// </summary>
             public void DialClient(Uri clientUrl, int timeout)
             {
-                m_server.AddReverseConnection(clientUrl, timeout);
+                m_server.ReverseConnect.AddReverseConnection(clientUrl, timeout);
             }
 
             /// <summary>

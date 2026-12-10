@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # xRegistry — abstract registry base model
 
 The **xRegistry** libraries implement the generic, registry-agnostic *abstract registry base model*

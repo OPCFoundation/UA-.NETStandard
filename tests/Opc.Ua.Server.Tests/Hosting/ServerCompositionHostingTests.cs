@@ -292,7 +292,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(info.ManufacturerName, Is.Empty);
             Assert.That(info.BuildDate, Is.EqualTo((DateTimeUtc)DateTime.MinValue));
             Assert.That(fixture.Context.CurrentState, Is.EqualTo(ServerState.Running));
-            Assert.That(fixture.Server, Is.InstanceOf<ReverseConnectServer>());
+            Assert.That(fixture.Server, Is.InstanceOf<StandardServer>());
         }
 
         [Test]
@@ -1006,7 +1006,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         [TestCase("aliases")]
         [TestCase("instance")]
         [TestCase("post-configure")]
-        public void CustomStandardServerRejectsUnsupportedCompositionHooks(string hook)
+        public void CustomStandardServerAcceptsCompositionHooks(string hook)
         {
             var services = new ServiceCollection();
             services.AddLogging();
@@ -1031,13 +1031,10 @@ namespace Opc.Ua.Server.Tests.Hosting
             }
             using ServiceProvider provider = services.BuildServiceProvider();
 
-            Assert.That(
-                () => provider.GetRequiredService<IOpcUaServerFactory>()
-                    .CreateServer(NUnitTelemetryContext.Create(isServer: true), TimeProvider.System),
-                Throws.InvalidOperationException.With.Message.Contains("custom OPC UA server")
-                    .And.Message.Contains("ConfigureServerProperties")
-                    .And.Message.Contains("ConfigureResources")
-                    .And.Message.Contains("ConfigureAliasNames"));
+            // every server type reads these settings from the container, so none is rejected.
+            using StandardServer server = provider.GetRequiredService<IOpcUaServerFactory>()
+                .CreateServer(NUnitTelemetryContext.Create(isServer: true), TimeProvider.System);
+            Assert.That(server.Services.Parent, Is.Not.Null);
         }
 
         [Test]
@@ -1465,7 +1462,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             await using ConfiguredAsyncDisposable cleanup = fixture.ConfigureAwait(false);
             await fixture.StartAsync().ConfigureAwait(false);
 
-            Assert.That(fixture.Server, Is.InstanceOf<ReverseConnectServer>());
+            Assert.That(fixture.Server, Is.InstanceOf<StandardServer>());
             Assert.That(fixture.Server.CurrentInstance.SessionManager, Is.SameAs(sessionManager));
             fixture.Transport.Listener.Verify(listener => listener.CreateReverseConnection(
                 It.IsAny<Uri>(), It.IsAny<int>()), Times.Never);
@@ -1480,7 +1477,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             fixture.Transport.Listener.Verify(listener => listener.CreateReverseConnection(enabled, 3210), Times.Once);
             fixture.Transport.Listener.Verify(listener => listener.CreateReverseConnection(
                 disabled, It.IsAny<int>()), Times.Never);
-            var reverseServer = (ReverseConnectServer)fixture.Server;
+            IReverseConnectService reverseServer = fixture.Server.ReverseConnect;
             Assert.That(reverseServer.GetReverseConnections()[enabled].LastState,
                 Is.EqualTo(ReverseConnectState.Connecting));
             Assert.That(ReadBuildInfo(fixture.Context).ProductName, Is.EqualTo("CompositionServer"));
@@ -1507,8 +1504,8 @@ namespace Opc.Ua.Server.Tests.Hosting
 
             clock.Advance(TimeSpan.FromMinutes(1));
 
-            Assert.That(fixture.Server, Is.InstanceOf<ReverseConnectServer>());
-            Assert.That(((ReverseConnectServer)fixture.Server).GetReverseConnections(), Is.Empty);
+            Assert.That(fixture.Server, Is.InstanceOf<StandardServer>());
+            Assert.That(fixture.Server.ReverseConnect.GetReverseConnections(), Is.Empty);
             fixture.Transport.Listener.Verify(listener => listener.CreateReverseConnection(
                 It.IsAny<Uri>(), It.IsAny<int>()), Times.Never);
             Assert.That(fixture.Context.CurrentState, Is.EqualTo(ServerState.Running));
@@ -1819,9 +1816,14 @@ namespace Opc.Ua.Server.Tests.Hosting
             }
         }
 
-        private sealed class ResourceHookServer(IServiceProvider services) : DependencyInjectionStandardServer(
-            services, NUnitTelemetryContext.Create(isServer: true), TimeProvider.System)
+        private sealed class ResourceHookServer : StandardServer
         {
+            public ResourceHookServer(IServiceProvider services)
+                : base(NUnitTelemetryContext.Create(isServer: true), TimeProvider.System)
+            {
+                UseServices(services);
+            }
+
             public ResourceManager CreateResources(ApplicationConfiguration configuration)
             {
                 return CreateResourceManager(Mock.Of<IServerInternal>(), configuration);
@@ -2177,9 +2179,9 @@ namespace Opc.Ua.Server.Tests.Hosting
             Exception actual = await fixture.StartAndCaptureFailureAsync().ConfigureAwait(false);
             Assert.That(actual, Is.SameAs(expected));
             Assert.That(fixture.ExecuteTask.IsFaulted, Is.True);
-            Assert.That(fixture.Server, Is.InstanceOf<ReverseConnectServer>());
-            var server = (ReverseConnectServer)fixture.Server;
-            Assert.That(server.GetReverseConnections()[client].LastState, Is.EqualTo(ReverseConnectState.Closed));
+            Assert.That(fixture.Server, Is.InstanceOf<StandardServer>());
+            StandardServer server = fixture.Server;
+            Assert.That(server.ReverseConnect.GetReverseConnections()[client].LastState, Is.EqualTo(ReverseConnectState.Closed));
 
             // Do not call StopAsync first: ExecuteTask must already have completed its cleanup.
             clock.Advance(TimeSpan.FromSeconds(10));
@@ -2188,7 +2190,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 It.IsAny<Uri>(), It.IsAny<int>()), Times.Never);
             fixture.Transport.Listener.Verify(listener => listener.CloseAsync(
                 It.IsAny<CancellationToken>()), Times.AtLeastOnce);
-            Assert.That(server.GetReverseConnections()[client].LastState, Is.EqualTo(ReverseConnectState.Closed));
+            Assert.That(server.ReverseConnect.GetReverseConnections()[client].LastState, Is.EqualTo(ReverseConnectState.Closed));
             Assert.That(fixture.Logs.Errors, Does.Contain(expected));
         }
 
@@ -2233,8 +2235,8 @@ namespace Opc.Ua.Server.Tests.Hosting
             await fixture.StartAsync().ConfigureAwait(false);
 
             Assert.That(overrides, Is.EqualTo(1));
-            Assert.That(fixture.Server, Is.InstanceOf<ReverseConnectServer>());
-            var reverse = (ReverseConnectServer)fixture.Server;
+            Assert.That(fixture.Server, Is.InstanceOf<StandardServer>());
+            IReverseConnectService reverse = fixture.Server.ReverseConnect;
             Assert.That(reverse.GetReverseConnections().Keys, Is.EquivalentTo([enabled, disabled]));
             Assert.That(reverse.GetReverseConnections()[enabled].ConfigEntry, Is.True);
             Assert.That(reverse.GetReverseConnections()[enabled].Timeout, Is.EqualTo(2345));

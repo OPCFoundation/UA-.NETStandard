@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Plastics and rubber common capabilities
 
 OPC 40083 defines capabilities reused by plastics and rubber machinery. It does

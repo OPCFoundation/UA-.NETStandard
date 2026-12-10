@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # FileSystemClient — a `System.IO`-style async client for OPC UA file systems
 
 `FileSystemClient` (in `src/Opc.Ua.Client/FileSystem/`, namespace

@@ -228,7 +228,7 @@ fires.
 // 1) Wait until a predicate matches, then return the matching item.
 DataValueChange completed = await streaming
     .SubscribeDataChangesAsync(buildProgressVariable)
-    .TakeUntilAsync(c => (double)c.Value.Value >= 100.0)
+    .TakeUntilAsync(c => c.Value.WrappedValue.TryGetValue(out double progress) && progress >= 100.0)
     .LastAsync(ct);
 
 // 2) Cap by wall-clock time. Completes silently when the timeout elapses.

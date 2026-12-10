@@ -1,7 +1,5 @@
-<!--
-SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
-SPDX-License-Identifier: MIT
--->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 
 # WoT Connectivity protocol bindings
 
@@ -29,6 +27,7 @@ This document starts with the bindings that ship today and how to register them,
   - [Intentionally unsupported operations](#intentionally-unsupported-operations)
   - [Transport security](#transport-security)
   - [Operation coverage (OPC UA executor)](#operation-coverage-opc-ua-executor)
+  - [Source-Thing Call receiver selection](#source-thing-call-receiver-selection)
   - [Event field selection (`tm:ref` and `uav:eventSelectClauses`)](#event-field-selection-tmref-and-uaveventselectclauses)
   - [Constraining an `auto` endpoint selection (`uav:minimumSecurity`)](#constraining-an-auto-endpoint-selection-uavminimumsecurity)
 - [Adding your own binding](#adding-your-own-binding)

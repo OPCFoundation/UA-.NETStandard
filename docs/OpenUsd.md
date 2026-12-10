@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # OPC UA — OpenUSD
 
 This guide covers the client- and server-side libraries that bridge an OPC UA address space to an

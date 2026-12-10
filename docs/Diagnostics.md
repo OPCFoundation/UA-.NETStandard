@@ -22,6 +22,7 @@ It replaces the previous `Observability.md` and `PacketCapture.md` docs.
   - [Using the telemetry context](#using-the-telemetry-context)
   - [Refactoring guidance](#refactoring-guidance)
   - [High-speed logging and source generators](#high-speed-logging-and-source-generators)
+  - [Sensitive data in logs (data classification)](#sensitive-data-in-logs-data-classification)
   - [Extensibility patterns](#extensibility-patterns)
   - [Metrics emitted by the stack](#metrics-emitted-by-the-stack)
   - [Wiring up a metrics exporter](#wiring-up-a-metrics-exporter)
@@ -73,7 +74,7 @@ design follows Microsoft's [guidance for library authors](https://learn.microsof
 
 The legacy `TraceLoggerProvider` enables source-generated log calls when
 a configured trace-file or Debug sink can receive them, even without a
-`Tracing.TraceEventHandler` subscriber. `TraceMask` still filters individual
+`Tracing.TraceEventHandler` subscriber. The provider's `TraceMask` filters individual
 messages. Trace events and file output can be enabled independently; file
 write failures report the actual path and error in Debug output.
 
@@ -1706,10 +1707,11 @@ unchanged.
   `IServiceCollection`.
 - [Sessions](Sessions.md) — the central
   `IClientChannelManager` that packet capture decorates.
-- [Migration Guide](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/MigrationGuide.md) — previous releases used
-  static `Utils.SetLogger` / `Utils.Trace*` instead of
-  `ITelemetryContext`. The migration appendix lists every breaking
-  change required to adopt the telemetry context.
+- [Migration Guide](MigrationGuide.md#removed-obsolete-api) — 1.x used the
+  static `Utils.SetLogger` / `Utils.Trace*` logger, which 2.0 marked
+  obsolete and 2.1 removes. [Replacing the static logger
+  surface](migrate/2.0.x/telemetry.md#replacing-the-static-logger-surface)
+  maps each removed member to `ITelemetryContext`.
 - [Certificate Manager](CertificateManager.md) — certificate
   factories and stores all take `ITelemetryContext` on construction.
 - [CryptoProvider](CryptoProvider.md) — the `opc.ua.crypto.*`

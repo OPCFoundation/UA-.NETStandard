@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Alarms and Address-Space Model Changes
 
 > **When to read this:** Read this for `AlarmConditionState` state-transition behaviour, the auto-emitted `GeneralModelChangeEvent` from `CustomNodeManager.CreateNode/DeleteNode`, and the address-space `ModelChangeAggregator` migration.

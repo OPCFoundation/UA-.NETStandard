@@ -30,6 +30,9 @@ a server yet, start with [Getting started](GettingStarted.md).
   - [Extensibility](#extensibility)
   - [Operational behaviour](#operational-behaviour)
     - [Reading & Writing](#reading--writing)
+    - [Value sources](#value-sources)
+    - [Attribute middleware](#attribute-middleware)
+    - [Write cache suppression](#write-cache-suppression)
     - [Method Calls](#method-calls)
     - [Browsing and path translation](#browsing-and-path-translation)
     - [Runtime subtype replacement (`ReplaceInstanceAsync`)](#runtime-subtype-replacement-replaceinstanceasync)
@@ -50,6 +53,8 @@ a server yet, start with [Getting started](GettingStarted.md).
   - [Startup registration](#startup-registration)
   - [Awaited readiness](#awaited-readiness)
     - [Concurrent operations, cancellation and failure](#concurrent-operations-cancellation-and-failure)
+    - [Execution-context scopes](#execution-context-scopes)
+    - [Session binding and shutdown ordering](#session-binding-and-shutdown-ordering)
     - [Initializing managers in a custom host](#initializing-managers-in-a-custom-host)
   - [Registration generations](#registration-generations)
   - [Runtime registration](#runtime-registration)
@@ -67,7 +72,9 @@ a server yet, start with [Getting started](GettingStarted.md).
     - [Continuation points](#continuation-points)
     - [Namespaces](#namespaces)
     - [DataTypes](#datatypes)
+    - [Retrying committed reconciliation](#retrying-committed-reconciliation)
     - [Invocation publication units](#invocation-publication-units)
+    - [Lifecycle interfaces](#lifecycle-interfaces)
     - [Prepared Session and all-events bindings](#prepared-session-and-all-events-bindings)
     - [Prepared external references](#prepared-external-references)
     - [Change notifications](#change-notifications)
@@ -1279,7 +1286,7 @@ events are available. Public lifecycle operations remain unavailable until the s
 
 The protected system roles participate in the initial batch's binding and awaited readiness,
 including when no application factories are registered. They retain their stable slot identities
-but are not included in the public application `Registrations` or `Slots` collections.
+but are not included in the public application `Slots` collection.
 
 A `CreateMasterNodeManagerAsync` override composes registered
 factories with `GetInitialNodeManagerFactories()` and passes the result to the
@@ -1412,7 +1419,7 @@ their materialization before accepting clients, so discovery by browsing sees th
   Initial startup readiness receives the startup token instead: cancellation must release awaited
   initialization so the server can shut down the published managers and their dependencies.
 - A readiness failure after publication leaves the registration live and is reported in the committed
-  result's `CleanupFailure`. Its `Registrations`, `Revision`, and `Slots` remain authoritative;
+  result's `CleanupFailure`. Its `ChangedSlots`, `Revision`, and `Slots` remain authoritative;
   do not retry an addition as a new registration. Because its readiness never completed, the
   generation stays unreadable to external clients. Retry unfinished readiness
   through `result.RetryReconciliationAsync`, or remove the registration.
@@ -1589,13 +1596,10 @@ retrying server shutdown alone does not repeat the failed disposal. An explicit 
 including transport closure and failure propagation. Ordinary server stop drives the lifecycle
 directly; it does not route through this master entry point.
 
-`ServerBase.StopAsync` reports exceptions from `OnServerStoppingAsync`
-differently from version 2.0.1. In 2.0.1, the server stored the exception in
-`ServerError` and the stop returned successfully if subsequent listener and
-service-host cleanup finished. The current implementation stores the exception
-and rethrows it if that cleanup finishes. A later call starts a new attempt
-after the shared stop task faults. The release-compatibility disposition remains
-open.
+`ServerBase.StopAsync` stores an exception from `OnServerStoppingAsync` in
+`ServerError` and rethrows it once the listener and service-host cleanup
+finishes. (Version 2.0.1 stored the exception and returned successfully.) A
+later call starts a new attempt after the shared stop task faults.
 
 The hosted master is borrowed from its owning server: stop and dispose the server
 rather than disposing the master directly. Direct master disposal is rejected while serving or

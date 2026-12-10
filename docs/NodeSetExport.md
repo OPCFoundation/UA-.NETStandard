@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Client-based NodeSet Export
 
 The OPC UA .NET Standard client library can export a server's address space
@@ -198,7 +201,17 @@ explicitly before exporting again.
 public static void ExportNodesToNodeSet2(
     ISystemContext context,
     IList<INode> nodes,
-    Stream outputStream)
+    Stream outputStream,
+    string? version = null,
+    DateTime? lastModified = null)
+
+public static void ExportNodesToNodeSet2(
+    ISystemContext context,
+    IList<INode> nodes,
+    Stream outputStream,
+    NodeSetExportOptions options,
+    string? version = null,
+    DateTime? lastModified = null)
 ```
 
 **Parameters:**
@@ -206,6 +219,8 @@ public static void ExportNodesToNodeSet2(
 - `context` - System context containing namespace and server URI information
 - `nodes` - List of nodes to export
 - `outputStream` - Stream to write the NodeSet2 XML to
+- `options` - Export options; the first overload uses `NodeSetExportOptions.Default`
+- `version`, `lastModified` - Optional model version and modification time
 
 **Exceptions:**
 
@@ -236,10 +251,11 @@ public void ExportNodesToNodeSet2(
 
 For complete examples of using the NodeSet export functionality, see:
 
-- `tests/Opc.Ua.Client.Tests/NodeSetExportTest.cs` - Unit tests demonstrating various export scenarios
+- `tests/Opc.Ua.Client.Tests/CoreClientUtilsNodeSetExportTests.cs` and
+  `tests/Opc.Ua.Sessions.Tests/NodeSetExportTest.cs` - Tests demonstrating various export scenarios
 - `samples/Reference/ConsoleReferenceClient/ClientSamples.cs` - Integration in the reference client
 
 ## See Also
 
 - [OPC UA Specification Part 6 - Mappings](https://reference.opcfoundation.org/Core/Part6/v105/)
-- NodeSet2 XML Schema: `src/Opc.Ua.Core/Schema/UANodeSet.xsd`
+- NodeSet2 XML Schema: `src/Opc.Ua.Types/Schema/UANodeSet.xsd`

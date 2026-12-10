@@ -173,4 +173,4 @@ Call `session.Historian().GetServerCapabilitiesAsync(...)` to discover supported
 
 - OPC 10000-13 (Aggregates) v1.05.07: https://reference.opcfoundation.org/Core/Part13/v105/docs/
 - [Historical Access (Part 11)](HistoricalAccess.md)
-- [Migration Guide](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/MigrationGuide.md)
+- [Migration Guide](MigrationGuide.md)
