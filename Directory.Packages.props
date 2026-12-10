@@ -161,6 +161,13 @@ SPDX-License-Identifier: MIT
     <PackageVersion Include="System.Collections.Immutable" Version="$(RoslynRuntimeVersion)" />
     <PackageVersion Include="System.Reflection.Metadata" Version="$(RoslynRuntimeVersion)" />
     <PackageVersion Include="System.Text.Json" Version="11.0.1" />
+    <!-- Transitive pins: Microsoft.IdentityModel.Tokens brings in
+         Microsoft.Bcl.Cryptography 10.0.2 and Fdo brings in System.Formats.Cbor
+         10.0.15, both flagged by GHSA-jhxf-6qff-p2jg (NU1903). Cbor stays on
+         the band of the ASP.NET Core shared framework, which also carries it. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
+    <PackageVersion Include="System.Formats.Cbor" Version="11.0.1" Condition="'$(TargetFramework)' == 'net11.0'" />
+    <PackageVersion Include="System.Formats.Cbor" Version="10.0.16" Condition="'$(TargetFramework)' != 'net11.0'" />
     <PackageVersion Include="System.Private.Uri" Version="4.3.2" />
     <PackageVersion Include="System.Runtime.InteropServices.RuntimeInformation" Version="4.3.0" />
     <PackageVersion Include="System.Security.Cryptography.Cng" Version="5.0.0" />
