@@ -75,9 +75,12 @@ namespace Opc.Ua
             }
 
             string? transportProfileUri = m_description?.TransportProfileUri;
+            string? applicationUri = m_description?.Server?.ApplicationUri;
             if (!HaveSameSecurityOptions(
-                FilterByTransportProfile(selection, transportProfileUri),
-                FilterByTransportProfile(endpoints, transportProfileUri)))
+                FilterByServerApplication(
+                    FilterByTransportProfile(selection, transportProfileUri), applicationUri),
+                FilterByServerApplication(
+                    FilterByTransportProfile(endpoints, transportProfileUri), applicationUri)))
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadSecurityChecksFailed,
@@ -121,47 +124,85 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Compares the security mode, security policy, transport profile,
-        /// security level and user token policies of two endpoint lists,
-        /// ignoring order and URLs.
+        /// Selects the endpoints of the Server application
+        /// <paramref name="applicationUri"/>: a discovery response may describe
+        /// more than one Server, CreateSession returns the endpoints of one. An
+        /// unknown application keeps every endpoint.
         /// </summary>
-        private static bool HaveSameSecurityOptions(
+        internal static ArrayOf<EndpointDescription> FilterByServerApplication(
+            ArrayOf<EndpointDescription> endpoints,
+            string? applicationUri)
+        {
+            if (string.IsNullOrEmpty(applicationUri) || endpoints.IsEmpty)
+            {
+                return endpoints;
+            }
+
+            var matching = new List<EndpointDescription>(endpoints.Count);
+            for (int ii = 0; ii < endpoints.Count; ii++)
+            {
+                EndpointDescription? endpoint = endpoints[ii];
+                if (endpoint != null &&
+                    string.Equals(
+                        endpoint.Server?.ApplicationUri,
+                        applicationUri,
+                        System.StringComparison.Ordinal))
+                {
+                    matching.Add(endpoint);
+                }
+            }
+            return matching.Count == endpoints.Count ? endpoints : matching.ToArray();
+        }
+
+        /// <summary>
+        /// Compares the security mode, security policy, transport profile,
+        /// security level and user token policies of two endpoint lists as
+        /// sets, ignoring order and URLs: the same option listed once per host
+        /// name or network interface counts once. Every option of each list
+        /// must be in the other one.
+        /// </summary>
+        internal static bool HaveSameSecurityOptions(
             ArrayOf<EndpointDescription> first,
             ArrayOf<EndpointDescription> second)
         {
-            if (first.Count != second.Count)
-            {
-                return false;
-            }
+            return ContainsAllSecurityOptions(first, second) &&
+                ContainsAllSecurityOptions(second, first);
+        }
 
-            var unmatched = new List<EndpointDescription?>(second.Count);
-            for (int ii = 0; ii < second.Count; ii++)
+        private static bool ContainsAllSecurityOptions(
+            ArrayOf<EndpointDescription> endpoints,
+            ArrayOf<EndpointDescription> candidates)
+        {
+            for (int ii = 0; ii < endpoints.Count; ii++)
             {
-                unmatched.Add(second[ii]);
-            }
+                EndpointDescription? endpoint = endpoints[ii];
+                if (endpoint == null)
+                {
+                    continue;
+                }
 
-            for (int ii = 0; ii < first.Count; ii++)
-            {
-                EndpointDescription? endpoint = first[ii];
-                int match = unmatched.FindIndex(candidate =>
-                    candidate != null &&
-                    endpoint != null &&
-                    candidate.SecurityMode == endpoint.SecurityMode &&
-                    candidate.SecurityLevel == endpoint.SecurityLevel &&
-                    string.Equals(
-                        candidate.SecurityPolicyUri,
-                        endpoint.SecurityPolicyUri,
-                        System.StringComparison.Ordinal) &&
-                    string.Equals(
-                        candidate.TransportProfileUri,
-                        endpoint.TransportProfileUri,
-                        System.StringComparison.Ordinal) &&
-                    HaveSameUserTokenPolicies(candidate.UserIdentityTokens, endpoint.UserIdentityTokens));
-                if (match < 0)
+                bool found = false;
+                for (int jj = 0; jj < candidates.Count && !found; jj++)
+                {
+                    EndpointDescription? candidate = candidates[jj];
+                    found = candidate != null &&
+                        candidate.SecurityMode == endpoint.SecurityMode &&
+                        candidate.SecurityLevel == endpoint.SecurityLevel &&
+                        string.Equals(
+                            candidate.SecurityPolicyUri,
+                            endpoint.SecurityPolicyUri,
+                            System.StringComparison.Ordinal) &&
+                        string.Equals(
+                            candidate.TransportProfileUri,
+                            endpoint.TransportProfileUri,
+                            System.StringComparison.Ordinal) &&
+                        HaveSameUserTokenPolicies(candidate.UserIdentityTokens, endpoint.UserIdentityTokens);
+                }
+
+                if (!found)
                 {
                     return false;
                 }
-                unmatched.RemoveAt(match);
             }
 
             return true;
