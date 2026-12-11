@@ -168,8 +168,11 @@ namespace Opc.Ua.Types.Buffers.Tests
             Assert.That(() => writer.GetSpan(-1), Throws.TypeOf<ArgumentOutOfRangeException>());
 
             writer.Advance(8);
-            _ = writer.GetSpan(16);
-            Assert.That(() => writer.Advance(65), Throws.InvalidOperationException);
+            // the scratch span: an advance past the span, not only past the
+            // array behind it, is rejected.
+            int exposed = writer.GetSpan(16).Length;
+            Assert.That(exposed, Is.GreaterThanOrEqualTo(16));
+            Assert.That(() => writer.Advance(exposed + 1), Throws.InvalidOperationException);
             stream.ReleaseBuffers();
         }
 

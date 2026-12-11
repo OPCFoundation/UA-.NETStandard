@@ -585,7 +585,7 @@ namespace Opc.Ua.Bindings
             {
                 return m_currentBuffer.AsSpan(m_currentPosition, bytesLeft);
             }
-            return m_scratchBuffer.AsSpan(0, sizeHint);
+            return m_scratchBuffer.AsSpan();
         }
 
         private Memory<byte> GetMemory(int sizeHint)
@@ -595,7 +595,7 @@ namespace Opc.Ua.Bindings
             {
                 return m_currentBuffer.AsMemory(m_currentPosition, bytesLeft);
             }
-            return m_scratchBuffer.AsMemory(0, sizeHint);
+            return m_scratchBuffer.AsMemory();
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

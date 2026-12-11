@@ -78,7 +78,14 @@ namespace Opc.Ua.Types.Tests.Encoders
         public void PositionCountsFromTheStartOfTheMessage([Values(1, 3, 16)] int bufferSize)
         {
             ServiceMessageContext context = CreateContext();
-            byte[] message = Encode(context);
+            byte[] message;
+            using (var encoder = new BinaryEncoder(context))
+            {
+                encoder.WriteBoolean(null, true);
+                encoder.WriteString(null, string.Concat(Enumerable.Repeat("üb€r-", 20)));
+                encoder.WriteInt64(null, -1234567890123456789);
+                message = encoder.CloseAndReturnBuffer()!;
+            }
 
             using var expected = new BinaryDecoder(message, context);
             using var actual = new BinaryDecoder(Split(message, bufferSize, withEmpty: false), context);
@@ -88,11 +95,14 @@ namespace Opc.Ua.Types.Tests.Encoders
             sink.WriteBoolean(null, actual.ReadBoolean(null));
             expected.ReadBoolean(null);
             Assert.That(actual.Position, Is.EqualTo(expected.Position));
-            sink.WriteString(null, actual.ReadString(null));
-            expected.ReadString(null);
+            string? text = actual.ReadString(null);
+            Assert.That(text, Is.EqualTo(expected.ReadString(null)));
+            Assert.That(text, Has.Length.EqualTo(100));
+            sink.WriteString(null, text);
             Assert.That(actual.Position, Is.EqualTo(expected.Position));
-            sink.WriteInt64(null, actual.ReadInt64(null));
-            expected.ReadInt64(null);
+            long value = actual.ReadInt64(null);
+            Assert.That(value, Is.EqualTo(expected.ReadInt64(null)));
+            sink.WriteInt64(null, value);
             Assert.That(actual.Position, Is.EqualTo(expected.Position));
         }
 

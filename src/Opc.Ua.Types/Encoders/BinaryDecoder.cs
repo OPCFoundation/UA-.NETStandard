@@ -109,7 +109,7 @@ namespace Opc.Ua
                     segments.Add(segment);
                 }
             }
-            InitializeSegments(segments.ToArray());
+            InitializeSegments(segments.ToArray(), segments.Count);
         }
 
         /// <summary>
@@ -150,7 +150,13 @@ namespace Opc.Ua
             }
             m_inputLength = CheckMessageLength(length);
 
-            var segments = new ReadOnlyMemory<byte>[count];
+            // a thread decoder keeps the table from message to message.
+            ReadOnlyMemory<byte>[]? segments = m_segmentTable;
+            if (segments == null || segments.Length < count)
+            {
+                segments = new ReadOnlyMemory<byte>[count];
+                m_segmentTable = segments;
+            }
             count = 0;
             for (int ii = 0; ii < chunks.Count; ii++)
             {
@@ -160,23 +166,25 @@ namespace Opc.Ua
                     segments[count++] = new ReadOnlyMemory<byte>(chunk.Array, chunk.Offset, chunk.Count);
                 }
             }
-            InitializeSegments(segments);
+            InitializeSegments(segments, count);
         }
 
         /// <summary>
-        /// Starts reading at the first of <paramref name="segments"/>, none of
+        /// Starts reading at the first <paramref name="count"/> of
+        /// <paramref name="segments"/>, none of
         /// which is empty. One segment is read like a single buffer.
         /// </summary>
-        private void InitializeSegments(ReadOnlyMemory<byte>[] segments)
+        private void InitializeSegments(ReadOnlyMemory<byte>[] segments, int count)
         {
-            if (segments.Length == 0)
+            if (count == 0)
             {
                 return;
             }
             m_buffer = segments[0];
-            if (segments.Length > 1)
+            if (count > 1)
             {
                 m_segments = segments;
+                m_segmentCount = count;
             }
         }
 
@@ -395,8 +403,9 @@ namespace Opc.Ua
             if (m_segments != null)
             {
                 int offset = 0;
-                foreach (ReadOnlyMemory<byte> segment in m_segments)
+                for (int ii = 0; ii < m_segmentCount; ii++)
                 {
+                    ReadOnlyMemory<byte> segment = m_segments[ii];
                     segment.Span.CopyTo(buffer.AsSpan(offset));
                     offset += segment.Length;
                 }
@@ -689,7 +698,21 @@ namespace Opc.Ua
             m_reader?.Dispose();
             m_reader = null!;
             m_buffer = default;
+            if (m_segmentTable != null)
+            {
+                // the table keeps no chunk of a message that was released, and
+                // only a table of a few chunks is kept for the next message.
+                if (m_segmentTable.Length > kMaxRetainedSegments)
+                {
+                    m_segmentTable = null;
+                }
+                else
+                {
+                    Array.Clear(m_segmentTable, 0, m_segmentTable.Length);
+                }
+            }
             m_segments = null;
+            m_segmentCount = 0;
             m_segmentIndex = 0;
             m_segmentStart = 0;
             m_inputLength = 0;
@@ -3411,7 +3434,7 @@ namespace Opc.Ua
                 int available = m_buffer.Length - m_bufferPosition;
                 if (available <= 0)
                 {
-                    if (m_segments == null || m_segmentIndex + 1 >= m_segments.Length)
+                    if (m_segments == null || m_segmentIndex + 1 >= m_segmentCount)
                     {
                         // the caller checked the length: this is a defect.
                         throw ServiceResultException.Create(
@@ -3455,7 +3478,7 @@ namespace Opc.Ua
                 m_buffer = segments[0];
             }
             while (position - m_segmentStart > m_buffer.Length &&
-                m_segmentIndex + 1 < segments.Length)
+                m_segmentIndex + 1 < m_segmentCount)
             {
                 MoveToNextSegment();
             }
@@ -4062,6 +4085,9 @@ namespace Opc.Ua
         private ReadOnlyMemory<byte> m_buffer;
         private int m_bufferPosition;
         private ReadOnlyMemory<byte>[]? m_segments;
+        private int m_segmentCount;
+        // The segments table of a thread decoder, reused for every message.
+        private ReadOnlyMemory<byte>[]? m_segmentTable;
         private int m_segmentIndex;
         private int m_segmentStart;
         private int m_inputLength;
@@ -4106,6 +4132,7 @@ namespace Opc.Ua
         // byte, see ReadArrayElements.
         private long m_preallocatedBytes;
         private const int kMaxPreallocatedBytesPerRemainingByte = 8;
+        private const int kMaxRetainedSegments = 256;
 
         // The reserved Variant built-in type ids, OPC 10000-6 5.2.2.16.
         private const int kFirstReservedVariantTypeId = 26;
