@@ -101,6 +101,36 @@ namespace Opc.Ua.Server
         public int MaxHistoryValues { get; set; } =
             ServerConfiguration.DefaultMaxHistoryContinuationPointValues;
 
+        /// <summary>
+        /// Finds the built-in store a session store is or delegates to.
+        /// </summary>
+        /// <remarks>
+        /// The store is the built-in store, or an <see cref="IDelegatingSessionContinuationPoints"/>
+        /// whose chain of <see cref="IDelegatingSessionContinuationPoints.InnerContinuationPoints"/>
+        /// leads to it within <see cref="kMaxDelegationDepth"/> steps. The request and slot-reservation
+        /// scopes of a HistoryRead are opened on the store returned; the calls of the service still go
+        /// through <paramref name="points"/>.
+        /// </remarks>
+        /// <param name="points">The session's store, or null.</param>
+        /// <returns>The built-in store, or null for a custom store or no store.</returns>
+        internal static SessionContinuationPoints? Resolve(ISessionContinuationPoints? points)
+        {
+            for (int depth = 0; depth <= kMaxDelegationDepth; depth++)
+            {
+                switch (points)
+                {
+                    case SessionContinuationPoints session:
+                        return session;
+                    case IDelegatingSessionContinuationPoints delegating:
+                        points = delegating.InnerContinuationPoints;
+                        break;
+                    default:
+                        return null;
+                }
+            }
+            return null;
+        }
+
         /// <inheritdoc/>
         public event Action? BrowseContinuationPointsReleased;
 
@@ -3749,6 +3779,11 @@ namespace Opc.Ua.Server
                 return new HistoryFlow(Request, Dispatch, read);
             }
         }
+
+        /// <summary>
+        /// The most wrappers <see cref="Resolve"/> follows, so a cycle of wrappers ends.
+        /// </summary>
+        private const int kMaxDelegationDepth = 16;
 
         private readonly Func<NodeId> m_sessionIdProvider;
         private readonly int m_maxHistory;

@@ -446,7 +446,7 @@ namespace Opc.Ua.Server
                 tempNonce = null; // ownership transferred to session
 
                 // bound the values the history continuation points of the session may buffer.
-                if (session.ContinuationPoints is SessionContinuationPoints sessionContinuationPoints)
+                if (SessionContinuationPoints.Resolve(session.ContinuationPoints) is { } sessionContinuationPoints)
                 {
                     sessionContinuationPoints.MaxHistoryValues = m_maxHistoryContinuationPointValues;
                 }
