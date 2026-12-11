@@ -97,6 +97,55 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             Assert.That(() => identifier.OpenStore(telemetry, storeResolver: null), Throws.ArgumentException);
         }
 
+        [Test]
+        public void CertificateManagerLetsAProviderClaimAPathTypedDirectory()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            using var manager = new CertificateManager(telemetry, [new TestStoreProvider()]);
+
+            using ICertificateStore store = manager.OpenCertificateStore(
+                TestCertStore.StoreTypePrefix + @"CurrentUser\Disallowed",
+                CertificateStoreType.Directory,
+                noPrivateKeys: false);
+
+            Assert.That(store, Is.InstanceOf<TestCertStore>());
+        }
+
+        [Test]
+        public void ProviderResolverLetsAProviderClaimAPathTypedDirectory()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var resolver = new CertificateStoreProviderResolver([new TestStoreProvider()], telemetry);
+
+            using ICertificateStore store = resolver.OpenCertificateStore(
+                TestCertStore.StoreTypePrefix + @"CurrentUser\Disallowed",
+                CertificateStoreType.Directory);
+
+            Assert.That(store, Is.InstanceOf<TestCertStore>());
+        }
+
+        [Test]
+        public void ProviderResolverKeepsDirectoryForAPathNoProviderClaims()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var resolver = new CertificateStoreProviderResolver([new TestStoreProvider()], telemetry);
+            string path = Path.Combine(Path.GetTempPath(), "CertificateStoreTypeTest", Guid.NewGuid().ToString("N"));
+
+            try
+            {
+                using ICertificateStore store = resolver.OpenCertificateStore(path, CertificateStoreType.Directory);
+
+                Assert.That(store.StoreType, Is.EqualTo(CertificateStoreType.Directory));
+            }
+            finally
+            {
+                if (Directory.Exists(path))
+                {
+                    Directory.Delete(path, recursive: true);
+                }
+            }
+        }
+
         private static FileInfo GetConfigFile()
         {
             return new FileInfo(

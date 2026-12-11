@@ -224,10 +224,12 @@ unchanged until you implement `ICertificateStoreProvider` directly.
 request to every history member: `SaveHistory(context, point)`,
 `SaveHistoryAsync(context, point, ct)`, `RestoreHistory(context, token)` and
 `RestoreHistoryAsync(context, token, ct)`. The context identifies the request,
-the node manager callback and the resumed read, so a point a custom store
-hands on to the built-in `SessionContinuationPoints` is pinned to its request
-and keeps the Part 4 §7.9 slot reservation. A custom store implements the new
-signatures and passes the context on unchanged. Node managers keep calling
+the node manager callback and the resumed read. A custom store implements the
+new signatures; a store that wraps the built-in `SessionContinuationPoints`
+passes the context on unchanged. The dispatcher pins history points to their
+request and keeps the Part 4 §7.9 slot reservation of a resumed read only when
+the session store is the built-in `SessionContinuationPoints` itself, as in
+2.0. Node managers keep calling
 `OperationContext.SaveHistoryContinuationPoint[Async]` and
 `RestoreHistoryContinuationPoint[Async]`.
 

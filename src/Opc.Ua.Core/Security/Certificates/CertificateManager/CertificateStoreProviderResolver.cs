@@ -36,7 +36,12 @@ namespace Opc.Ua
             {
                 throw new ArgumentException("Store path must not be null or empty.", nameof(storePath));
             }
-            storeType ??= CertificateStoreIdentifier.DetermineStoreType(storePath, m_providers);
+            // Directory is also the type a configuration infers for any path it
+            // does not recognize, so a provider that claims the path wins over it.
+            if (storeType == null || storeType == CertificateStoreType.Directory)
+            {
+                storeType = CertificateStoreIdentifier.DetermineStoreType(storePath, m_providers);
+            }
             ICertificateStore store = CertificateStoreIdentifier.CreateStore(storeType, m_telemetry, m_providers);
             try
             {
