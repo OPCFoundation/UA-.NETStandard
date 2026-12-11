@@ -39,6 +39,7 @@ namespace Opc.Ua.Server.Tests
             m_otherClientCertificate = CreateCertificate("CN=OtherSessionSecurityClient");
 
             m_server = new Mock<IServerInternal>();
+            m_server.As<ISecurityPolicyRegistryProvider>();
             m_server.Setup(s => s.Telemetry).Returns(m_telemetry);
             m_server.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
             m_server.Setup(s => s.SubscriptionStore).Returns((ISubscriptionStore)null!);
@@ -661,12 +662,12 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task ActivateSessionWrapsUnexpectedAuthenticationFailuresAsync()
+        public async Task OnlyCredentialRejectionsCountTowardSessionLockoutAsync()
         {
             EndpointDescription endpoint = CreateEndpoint(
                 MessageSecurityMode.SignAndEncrypt,
                 includeUserName: true);
-            using SecuritySessionManager manager = CreateManager();
+            using SecuritySessionManager manager = CreateManager(maxFailedAuthenticationAttempts: 1);
             CreatedSession created = await CreateSessionAsync(
                 manager,
                 endpoint,
@@ -677,21 +678,22 @@ namespace Opc.Ua.Server.Tests
                 created.ClientNonce,
                 created.ServerNonce,
                 m_clientCertificate);
-            manager.FailNextAuthentication(
-                new InvalidOperationException("identity store unavailable"));
 
-            // A non-ServiceResultException from an identity provider must surface
-            // as Bad_IdentityTokenInvalid rather than escaping as an internal fault.
-            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
-                async () => await manager.ActivateSessionAsync(
-                    created.Context,
-                    created.Result.AuthenticationToken,
-                    signature,
-                    CreateUserNameToken("alice"),
-                    null,
-                    [],
-                    default).ConfigureAwait(false)))!;
+            async Task<ServiceResultException> RejectActivationAsync()
+            {
+                return (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await manager.ActivateSessionAsync(
+                        created.Context,
+                        created.Result.AuthenticationToken,
+                        signature,
+                        CreateUserNameToken("alice"),
+                        null,
+                        [],
+                        default).ConfigureAwait(false)))!;
+            }
 
+            manager.FailNextAuthentication(new InvalidOperationException("identity store unavailable"));
+            ServiceResultException exception = await RejectActivationAsync().ConfigureAwait(false);
             Assert.Multiple(() =>
             {
                 Assert.That(
@@ -701,6 +703,14 @@ namespace Opc.Ua.Server.Tests
                     exception.InnerException,
                     Is.TypeOf<InvalidOperationException>());
             });
+
+            manager.FailNextAuthentication(new ServiceResultException(StatusCodes.BadIdentityTokenInvalid));
+            exception = await RejectActivationAsync().ConfigureAwait(false);
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadIdentityTokenInvalid));
+
+            exception = await RejectActivationAsync().ConfigureAwait(false);
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(exception.Message, Does.Contain("Too many failed authentication attempts"));
         }
 
         [Test]
@@ -1340,6 +1350,305 @@ namespace Opc.Ua.Server.Tests
             Assert.That(other.Session.Activated, Is.True);
         }
 
+        [Test]
+        public async Task SecuredSaturatedTrackingAllowsTrackedAccountAndStillLimitsInvalidSignaturesAsync()
+        {
+            EndpointDescription endpoint = CreateEndpoint(MessageSecurityMode.SignAndEncrypt, includeUserName: true);
+            var acceptedSignature = new SignatureData { Signature = ByteString.From([1]) };
+            var rejectedSignature = new SignatureData { Signature = ByteString.From([2]) };
+            Mock<ISecurityPolicyRegistry> policies = MockApplicationSignatureVerification(rejectedSignature);
+            using SecuritySessionManager manager = CreateManager(maxFailedAuthenticationAttempts: 2);
+            CreatedSession created = await CreateSessionAsync(
+                manager, endpoint, "client-channel", m_clientCertificate).ConfigureAwait(false);
+
+            async Task RecordAccountFailureAsync(string userName)
+            {
+                manager.FailNextAuthentication(new ServiceResultException(StatusCodes.BadIdentityTokenRejected));
+                ServiceResultException failure = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await manager.ActivateSessionAsync(
+                        created.Context, created.Result.AuthenticationToken, acceptedSignature,
+                        CreateUserNameToken(userName), null!, [], default).ConfigureAwait(false)))!;
+                Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadIdentityTokenRejected));
+            }
+
+            async Task AssertApplicationSignatureRejectedAsync()
+            {
+                ServiceResultException failure = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await manager.ActivateSessionAsync(
+                        created.Context, created.Result.AuthenticationToken, rejectedSignature,
+                        CreateUserNameToken("user-0"), null!, [], default).ConfigureAwait(false)))!;
+                Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadApplicationSignatureInvalid));
+            }
+
+            for (int i = 0; i < 256; i++)
+            {
+                await RecordAccountFailureAsync($"user-{i}").ConfigureAwait(false);
+            }
+
+            ServiceResultException rejected = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                await manager.ActivateSessionAsync(
+                    created.Context, created.Result.AuthenticationToken, acceptedSignature,
+                    new ExtensionObject(new UserNameIdentityToken { PolicyId = "unknown" }),
+                    null!, [], default).ConfigureAwait(false)))!;
+            Assert.That(rejected.StatusCode, Is.EqualTo(StatusCodes.BadIdentityTokenInvalid));
+
+            rejected = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                await manager.ActivateSessionAsync(
+                    created.Context, created.Result.AuthenticationToken, acceptedSignature,
+                    CreateUserNameToken("untracked"), null!, [], default).ConfigureAwait(false)))!;
+            Assert.That(rejected.Message, Does.Contain("tracking is temporarily at capacity"));
+
+            await AssertApplicationSignatureRejectedAsync().ConfigureAwait(false);
+            (_, _, ServiceResult result) = await manager.ActivateSessionAsync(
+                created.Context, created.Result.AuthenticationToken, acceptedSignature,
+                CreateUserNameToken("user-0"), null!, [], default).ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(created.Result.Session.Activated, Is.True);
+
+            await RecordAccountFailureAsync("replacement").ConfigureAwait(false);
+            await AssertApplicationSignatureRejectedAsync().ConfigureAwait(false);
+            await AssertApplicationSignatureRejectedAsync().ConfigureAwait(false);
+
+            policies.Invocations.Clear();
+            rejected = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                await manager.ActivateSessionAsync(
+                    created.Context, created.Result.AuthenticationToken, acceptedSignature,
+                    CreateUserNameToken("user-1"), null!, [], default).ConfigureAwait(false)))!;
+            Assert.That(rejected.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(rejected.Message, Does.Contain("Too many failed authentication attempts"));
+            policies.Verify(p => p.VerifySignatureData(
+                It.IsAny<SignatureData>(), It.IsAny<string>(), It.IsAny<Certificate>(), It.IsAny<byte[]>()), Times.Never);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task AnonymousActivationDoesNotResetOriginFailuresAsync(bool userSignatureFailure)
+        {
+            const string certificatePolicyId = "certificate";
+            EndpointDescription endpoint = CreateEndpoint(MessageSecurityMode.SignAndEncrypt);
+            endpoint.UserIdentityTokens = endpoint.UserIdentityTokens.AddItem(new UserTokenPolicy
+            {
+                PolicyId = certificatePolicyId,
+                TokenType = UserTokenType.Certificate,
+                SecurityPolicyUri = SecurityPolicies.Basic256Sha256
+            });
+            var acceptedSignature = new SignatureData { Signature = ByteString.From([1]) };
+            var rejectedSignature = new SignatureData { Signature = ByteString.From([2]) };
+            Mock<ISecurityPolicyRegistry> policies = MockApplicationSignatureVerification(rejectedSignature);
+            policies.Setup(p => p.VerifySignatureData(
+                rejectedSignature, It.IsAny<SecurityPolicyInfo>(), It.IsAny<Certificate>(), It.IsAny<byte[]>()))
+                .Returns(false);
+            using SecuritySessionManager manager = CreateManager(maxFailedAuthenticationAttempts: 2);
+            CreatedSession created = await CreateSessionAsync(
+                manager, endpoint, "client-channel", m_clientCertificate).ConfigureAwait(false);
+
+            ExtensionObject token = userSignatureFailure
+                ? new ExtensionObject(new X509IdentityToken
+                {
+                    PolicyId = certificatePolicyId,
+                    CertificateData = m_clientCertificate.RawData.ToByteString()
+                })
+                : default;
+            StatusCode expected = userSignatureFailure
+                ? StatusCodes.BadUserSignatureInvalid
+                : StatusCodes.BadApplicationSignatureInvalid;
+
+            async Task AssertSignatureRejectedAsync()
+            {
+                ServiceResultException rejected = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await manager.ActivateSessionAsync(
+                        created.Context, created.Result.AuthenticationToken,
+                        userSignatureFailure ? acceptedSignature : rejectedSignature, token,
+                        userSignatureFailure ? rejectedSignature : null, [], default).ConfigureAwait(false)))!;
+                Assert.That(rejected.StatusCode, Is.EqualTo(expected));
+            }
+
+            await AssertSignatureRejectedAsync().ConfigureAwait(false);
+            (_, _, ServiceResult result) = await manager.ActivateSessionAsync(
+                created.Context, created.Result.AuthenticationToken, acceptedSignature,
+                default, null, [], default).ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(created.Result.Session.Activated, Is.True);
+            await AssertSignatureRejectedAsync().ConfigureAwait(false);
+
+            ServiceResultException locked = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                await manager.ActivateSessionAsync(
+                    created.Context, created.Result.AuthenticationToken, acceptedSignature,
+                    default, null, [], default).ConfigureAwait(false)))!;
+            Assert.That(locked.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(locked.Message, Does.Contain("Too many failed authentication attempts"));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task InvalidUserTokenValidationLocksOutOriginWithoutChargingAccountAsync(bool certificateToken)
+        {
+            EndpointDescription endpoint = CreateEndpoint(MessageSecurityMode.SignAndEncrypt, includeUserName: true);
+            endpoint.UserIdentityTokens = endpoint.UserIdentityTokens.AddItem(new UserTokenPolicy
+            {
+                PolicyId = "invalid-test",
+                TokenType = certificateToken ? UserTokenType.Certificate : UserTokenType.UserName,
+                SecurityPolicyUri = SecurityPolicies.Basic256Sha256
+            });
+            using SecuritySessionManager manager = CreateManager(maxFailedAuthenticationAttempts: 2);
+            CreatedSession created = await CreateSessionAsync(
+                manager, endpoint, "client-channel", m_clientCertificate).ConfigureAwait(false);
+            SignatureData clientSignature = CreateClientSignature(
+                created.Context, created.ClientNonce, created.ServerNonce, m_clientCertificate);
+            SignatureData invalidClientSignature = CreateClientSignature(
+                created.Context, created.ClientNonce, created.ServerNonce, m_otherClientCertificate);
+            ExtensionObject invalidToken = certificateToken
+                ? new ExtensionObject(new X509IdentityToken
+                {
+                    PolicyId = "invalid-test",
+                    CertificateData = m_clientCertificate.RawData.ToByteString()
+                })
+                : new ExtensionObject(new UserNameIdentityToken
+                {
+                    PolicyId = "invalid-test",
+                    UserName = "alice",
+                    Password = ByteString.From([1, 2, 3])
+                });
+            var invalidUserSignature = new SignatureData
+            {
+                Algorithm = SecurityAlgorithms.RsaSha256,
+                Signature = ByteString.From(new byte[256])
+            };
+            StatusCode expected = certificateToken
+                ? StatusCodes.BadUserSignatureInvalid
+                : StatusCodes.BadIdentityTokenInvalid;
+
+            async Task<StatusCode> RejectAsync(SignatureData signature, ExtensionObject token, SignatureData? userSignature)
+            {
+                ServiceResultException rejected = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await manager.ActivateSessionAsync(
+                        created.Context, created.Result.AuthenticationToken, signature, token,
+                        userSignature!, [], default).ConfigureAwait(false)))!;
+                return rejected.StatusCode;
+            }
+
+            Assert.That(await RejectAsync(clientSignature, invalidToken, invalidUserSignature).ConfigureAwait(false),
+                Is.EqualTo(expected));
+            Assert.That(await RejectAsync(invalidClientSignature, default, null).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadApplicationSignatureInvalid));
+            manager.FailNextAuthentication(new ServiceResultException(StatusCodes.BadIdentityTokenRejected));
+            Assert.That(await RejectAsync(clientSignature, CreateUserNameToken("alice"), null).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadIdentityTokenRejected));
+
+            (_, ByteString nonce, ServiceResult result) = await manager.ActivateSessionAsync(
+                created.Context, created.Result.AuthenticationToken, clientSignature,
+                CreateUserNameToken("alice"), null!, [], default).ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+            clientSignature = CreateClientSignature(created.Context, created.ClientNonce, nonce, m_clientCertificate);
+
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.That(await RejectAsync(clientSignature, invalidToken, invalidUserSignature).ConfigureAwait(false),
+                    Is.EqualTo(expected));
+            }
+            Assert.That(await RejectAsync(clientSignature, invalidToken, invalidUserSignature).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(await RejectAsync(clientSignature, CreateUserNameToken("alice"), null).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadUserAccessDenied));
+
+            OperationContext otherContext = CreateContext(endpoint, "other-channel", m_otherClientCertificate);
+            ByteString otherNonce = ByteString.From(CreateBytes(32, 0x42));
+            CreateSessionResult other = await manager.CreateSessionAsync(
+                otherContext, m_serverCertificate, "OtherApplication", otherNonce,
+                new ApplicationDescription
+                {
+                    ApplicationUri = "urn:test:other-application",
+                    ApplicationType = ApplicationType.Client
+                },
+                endpoint.EndpointUrl, m_otherClientCertificate.AddRef(), [], 60_000, 64 * 1024, default)
+                .ConfigureAwait(false);
+            SignatureData otherSignature = CreateClientSignature(
+                otherContext, otherNonce, other.ServerNonce, m_otherClientCertificate);
+            (_, _, ServiceResult otherResult) = await manager.ActivateSessionAsync(
+                otherContext, other.AuthenticationToken, otherSignature,
+                CreateUserNameToken("alice"), null!, [], default).ConfigureAwait(false);
+            Assert.That(otherResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+
+            manager.ClearAuthenticationLockouts();
+            (_, _, result) = await manager.ActivateSessionAsync(
+                created.Context, created.Result.AuthenticationToken, clientSignature,
+                CreateUserNameToken("alice"), null!, [], default).ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+        }
+
+        [TestCase(SecurityPolicies.Basic256Sha256, true)]
+        [TestCase(SecurityPolicies.None, false)]
+        [TestCase("None", false)]
+        public async Task UserCertificateLockoutUsesCertificateOnlyWithProofOfPossessionAsync(
+            string userTokenSecurityPolicyUri,
+            bool verifiesPossession)
+        {
+            EndpointDescription endpoint = CreateEndpoint(MessageSecurityMode.SignAndEncrypt, includeUserName: true);
+            endpoint.UserIdentityTokens = endpoint.UserIdentityTokens.AddItem(new UserTokenPolicy
+            {
+                PolicyId = "certificate",
+                TokenType = UserTokenType.Certificate,
+                SecurityPolicyUri = userTokenSecurityPolicyUri
+            });
+            using SecuritySessionManager manager = CreateManager(maxFailedAuthenticationAttempts: 1);
+            CreatedSession created = await CreateSessionAsync(
+                manager, endpoint, "client-channel", m_clientCertificate).ConfigureAwait(false);
+            SignatureData clientSignature = CreateClientSignature(
+                created.Context, created.ClientNonce, created.ServerNonce, m_clientCertificate);
+            SecurityPolicyInfo policy = SecurityPolicies.Default.GetInfo(SecurityPolicies.Basic256Sha256)!;
+            SecureChannelContext channel = created.Context.ChannelContext!;
+            byte[] dataToSign = policy.GetUserTokenSignatureData(
+                channel.ChannelThumbprint.ToArrayOrNull(),
+                created.ServerNonce.ToArray(),
+                m_serverCertificate.RawData,
+                channel.ServerChannelCertificate.ToArrayOrNull(),
+                m_clientCertificate.RawData,
+                channel.ClientChannelCertificate.ToArrayOrNull(),
+                created.ClientNonce.ToArray(),
+                endpoint.SecurityMode);
+
+            async Task ActivateAsync(Certificate userCertificate)
+            {
+                SignatureData? userSignature = verifiesPossession
+                    ? await SecurityPolicies.Default.CreateSignatureDataAsync(
+                        policy, userCertificate, dataToSign, CancellationToken.None).ConfigureAwait(false)
+                    : null;
+                var identity = new ExtensionObject(new X509IdentityToken
+                {
+                    PolicyId = "certificate",
+                    CertificateData = userCertificate.RawData.ToByteString()
+                });
+                await manager.ActivateSessionAsync(
+                    created.Context, created.Result.AuthenticationToken, clientSignature,
+                    identity, userSignature, [], default).ConfigureAwait(false);
+            }
+
+            manager.FailNextAuthentication(new ServiceResultException(StatusCodes.BadIdentityTokenRejected));
+            ServiceResultException rejected = (await Assert.ThrowsAsync<ServiceResultException>(
+                () => ActivateAsync(m_clientCertificate)))!;
+            Assert.That(rejected.StatusCode, Is.EqualTo(StatusCodes.BadIdentityTokenRejected));
+            ServiceResultException locked = (await Assert.ThrowsAsync<ServiceResultException>(
+                () => ActivateAsync(m_clientCertificate)))!;
+            Assert.That(locked.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+
+            if (verifiesPossession)
+            {
+                await ActivateAsync(m_otherClientCertificate).ConfigureAwait(false);
+            }
+            else
+            {
+                locked = (await Assert.ThrowsAsync<ServiceResultException>(
+                    () => ActivateAsync(m_otherClientCertificate)))!;
+                Assert.That(locked.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(locked.Message, Does.Contain("Too many failed authentication attempts"));
+
+                await manager.ActivateSessionAsync(
+                    created.Context, created.Result.AuthenticationToken, clientSignature,
+                    CreateUserNameToken("alice"), null, [], default).ConfigureAwait(false);
+            }
+            Assert.That(created.Result.Session.Activated, Is.True);
+        }
+
         private SecuritySessionManager CreateManager(
             Func<IUserIdentityTokenHandler, string>? canonicalize = null,
             int maxFailedAuthenticationAttempts = 0)
@@ -1443,6 +1752,22 @@ namespace Opc.Ua.Server.Tests
                 securityPolicy,
                 signingCertificate,
                 dataToSign);
+        }
+
+        private Mock<ISecurityPolicyRegistry> MockApplicationSignatureVerification(SignatureData rejectedSignature)
+        {
+            var policies = new Mock<ISecurityPolicyRegistry>();
+            policies.Setup(p => p.GetInfo(It.IsAny<string>()))
+                .Returns((string uri) => SecurityPolicies.Default.GetInfo(uri));
+            policies.Setup(p => p.VerifySignatureData(
+                It.IsAny<SignatureData>(), It.IsAny<string>(), It.IsAny<Certificate>(), It.IsAny<byte[]>()))
+                .Returns(true);
+            policies.Setup(p => p.VerifySignatureData(
+                rejectedSignature, It.IsAny<string>(), It.IsAny<Certificate>(), It.IsAny<byte[]>()))
+                .Throws(new ServiceResultException(StatusCodes.BadApplicationSignatureInvalid));
+            m_server.As<ISecurityPolicyRegistryProvider>().Setup(p => p.SecurityPolicyRegistry)
+                .Returns(policies.Object);
+            return policies;
         }
 
         private OperationContext CreateContext(
