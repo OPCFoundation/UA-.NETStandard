@@ -86,6 +86,15 @@ Restored:
 - **Configuration.** `AddSecurityConfiguration(string subjectName, …)` called
   on the `ApplicationConfigurationBuilder` class; 2.0.3 marked it obsolete only
   on the builder interface.
+- **Certificate store types.** The `ICertificateStoreType` interface and
+  `CertificateStoreType.GetCertificateStoreTypeByName` /
+  `RegisteredStoreTypeNames`. 2.1 has no store-type registry, and only the
+  obsolete `RegisterCertificateStoreType`, which is not restored, filled it, so
+  the lookups find no store type. `ToCertificateStoreProvider(storeTypeName)`
+  wraps an existing `ICertificateStoreType` implementation as the
+  `ICertificateStoreProvider` that 2.1 resolves custom stores with; add it to
+  `ApplicationInstance.CertificateStoreProviders` or register it with the
+  `CertificateManager`.
 
 Things to know:
 

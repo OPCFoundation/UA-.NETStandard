@@ -610,8 +610,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var cache = new Mock<ISessionContinuationPoints>(MockBehavior.Strict);
             IHistoryContinuationPoint? savedContinuation = null;
             cache.Setup(value => value.SaveHistoryAsync(
-                    It.IsAny<IHistoryContinuationPoint>(), It.IsAny<CancellationToken>()))
-                .Callback<IHistoryContinuationPoint, CancellationToken>((point, _) => savedContinuation = point)
+                    It.IsAny<OperationContext>(), It.IsAny<IHistoryContinuationPoint>(), It.IsAny<CancellationToken>()))
+                .Callback<OperationContext, IHistoryContinuationPoint, CancellationToken>((_, point, _) => savedContinuation = point)
                 .Returns(default(ValueTask));
             var session = new Mock<ISession>();
             session.SetupGet(value => value.ContinuationPoints).Returns(cache.Object);
@@ -644,7 +644,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(firstPage.DataValues.Count, Is.EqualTo(1));
             Assert.That(paged.ContinuationPoint.IsEmpty, Is.False);
             cache.Verify(value => value.SaveHistoryAsync(
-                It.IsAny<IHistoryContinuationPoint>(), It.IsAny<CancellationToken>()), Times.Once);
+                It.IsAny<OperationContext>(), It.IsAny<IHistoryContinuationPoint>(), It.IsAny<CancellationToken>()), Times.Once);
             cache.VerifyNoOtherCalls();
             savedContinuation?.Dispose();
             LifecycleResult retired = await RetireContinuationOwnerAsync(

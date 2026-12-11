@@ -22,14 +22,6 @@ namespace Opc.Ua.Configuration.Tests
     [SetCulture("en-us")]
     public class CertificateStoreTypeTest
     {
-        [OneTimeSetUp]
-        protected void OneTimeSetUp()
-        {
-            CertificateStoreType.RegisterCertificateStoreType(
-                TestCertStore.StoreTypePrefix,
-                new TestStoreType());
-        }
-
         [SetUp]
         public void SetUp()
         {
@@ -51,6 +43,7 @@ namespace Opc.Ua.Configuration.Tests
             var application = new ApplicationInstance(telemetry) { ApplicationName = "Application" };
             await using (application.ConfigureAwait(false))
             {
+                application.CertificateStoreProviders.Add(new TestStoreProvider());
                 string appStorePath = m_tempPath + Path.DirectorySeparatorChar + "own";
                 string trustedStorePath = m_tempPath + Path.DirectorySeparatorChar + "trusted";
                 string issuerStorePath = m_tempPath + Path.DirectorySeparatorChar + "issuer";
@@ -81,14 +74,23 @@ namespace Opc.Ua.Configuration.Tests
 
                 int instancesCreatedWhileLoadingConfig = TestCertStore.InstancesCreated;
                 Assert.That(instancesCreatedWhileLoadingConfig, Is.GreaterThan(0));
+                Assert.That(
+                    appConfig.SecurityConfiguration.TrustedPeerCertificates.StoreType,
+                    Is.EqualTo(TestStoreProvider.Name));
 
-                await OpenCertStoreAsync(appConfig.SecurityConfiguration.TrustedIssuerCertificates, telemetry)
+                var resolver = appConfig.CertificateManager as ICertificateStoreResolver;
+                Assert.That(resolver, Is.Not.Null);
+                await OpenCertStoreAsync(
+                    appConfig.SecurityConfiguration.TrustedIssuerCertificates, telemetry, resolver)
                     .ConfigureAwait(false);
-                await OpenCertStoreAsync(appConfig.SecurityConfiguration.TrustedPeerCertificates, telemetry)
+                await OpenCertStoreAsync(
+                    appConfig.SecurityConfiguration.TrustedPeerCertificates, telemetry, resolver)
                     .ConfigureAwait(false);
-                await OpenCertStoreAsync(appConfig.SecurityConfiguration.UserIssuerCertificates!, telemetry)
+                await OpenCertStoreAsync(
+                    appConfig.SecurityConfiguration.UserIssuerCertificates!, telemetry, resolver)
                     .ConfigureAwait(false);
-                await OpenCertStoreAsync(appConfig.SecurityConfiguration.TrustedUserCertificates!, telemetry)
+                await OpenCertStoreAsync(
+                    appConfig.SecurityConfiguration.TrustedUserCertificates!, telemetry, resolver)
                     .ConfigureAwait(false);
 
                 int instancesCreatedWhileOpeningAuthRootStore = TestCertStore.InstancesCreated;
@@ -97,16 +99,55 @@ namespace Opc.Ua.Configuration.Tests
                     Is.LessThan(instancesCreatedWhileOpeningAuthRootStore));
                 var certificateStoreIdentifier = new CertificateStoreIdentifier(
                     TestCertStore.StoreTypePrefix + trustedUserStorePath);
-                using ICertificateStore store = certificateStoreIdentifier.OpenStore(telemetry);
+                using ICertificateStore? store = certificateStoreIdentifier.OpenStore(telemetry, resolver);
+                Assert.That(store, Is.InstanceOf<TestCertStore>());
                 Assert.That(
                     instancesCreatedWhileOpeningAuthRootStore,
                     Is.LessThan(TestCertStore.InstancesCreated));
             }
         }
 
-        private static async Task OpenCertStoreAsync(CertificateTrustList trustList, ITelemetryContext telemetry)
+        [Test]
+        public async Task CustomRootKeepsItsAddressWithoutADefaultLeafAsync()
         {
-            using ICertificateStore trustListStore = trustList.OpenStore(telemetry);
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var application = new ApplicationInstance(telemetry) { ApplicationName = "Application" };
+            await using (application.ConfigureAwait(false))
+            {
+                application.CertificateStoreProviders.Add(new DirectoryStoreProvider());
+                application.CertificateStoreProviders.Add(new TestStoreProvider());
+                string root = TestCertStore.StoreTypePrefix + m_tempPath + Path.DirectorySeparatorChar + "production-ca";
+
+                ApplicationConfigurationBuilder builder = (ApplicationConfigurationBuilder)application
+                    .Build(
+                        applicationUri: "urn:localhost:CertStoreTypeTest",
+                        productUri: "uri:opcfoundation.org:Tests:CertStoreTypeTest");
+                builder
+                    .AsClient()
+                    .AddSecurityConfigurationStores(
+                        subjectName: "CN=CertStoreTypeTest, O=OPC Foundation",
+                        appRoot: root,
+                        trustedRoot: root,
+                        issuerRoot: root);
+
+                SecurityConfiguration security = builder.ApplicationConfiguration.SecurityConfiguration;
+                Assert.Multiple(() =>
+                {
+                    Assert.That(security.ApplicationCertificates[0].StorePath, Is.EqualTo(root));
+                    Assert.That(security.ApplicationCertificates[0].StoreType, Is.EqualTo(TestStoreProvider.Name));
+                    Assert.That(security.TrustedPeerCertificates.StorePath, Is.EqualTo(root));
+                    Assert.That(security.TrustedIssuerCertificates.StorePath, Is.EqualTo(root));
+                });
+            }
+        }
+
+        private static async Task OpenCertStoreAsync(
+            CertificateTrustList trustList,
+            ITelemetryContext telemetry,
+            ICertificateStoreResolver? resolver)
+        {
+            using ICertificateStore trustListStore = trustList.OpenStore(telemetry, resolver)!;
+            Assert.That(trustListStore, Is.InstanceOf<TestCertStore>());
             using CertificateCollection certs = await trustListStore.EnumerateAsync()
                 .ConfigureAwait(false);
             X509CRLCollection crls = await trustListStore.EnumerateCRLsAsync()
@@ -117,8 +158,12 @@ namespace Opc.Ua.Configuration.Tests
         private string m_tempPath;
     }
 
-    internal sealed class TestStoreType : ICertificateStoreType
+    internal sealed class TestStoreProvider : ICertificateStoreProvider
     {
+        public const string Name = "testStoreType";
+
+        public string StoreTypeName => Name;
+
         public ICertificateStore CreateStore(ITelemetryContext telemetry)
         {
             return new TestCertStore(telemetry);
