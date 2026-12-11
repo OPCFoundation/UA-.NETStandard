@@ -26,10 +26,11 @@ namespace Opc.Ua.Server
     /// node manager. One session can carry several concurrent HistoryRead requests, and the
     /// context identifies the request, the manager callback and the resumed read. The
     /// dispatcher pins a point to its request and keeps the slot of a resumed read reserved
-    /// (Part 4 §7.9) only when the session store is the built-in
-    /// <see cref="SessionContinuationPoints"/> itself. A custom store, also one that wraps the
-    /// built-in store and passes the context on, gets the callback attribution but no request
-    /// pinning or slot reservation.
+    /// (Part 4 §7.9) when the session store is the built-in store of a <see cref="Session"/>, or
+    /// a wrapper that implements <see cref="IDelegatingSessionContinuationPoints"/> to expose the
+    /// built-in store it passes its calls and their context on to. The dispatcher opens those
+    /// scopes on the built-in store and still makes every call through the wrapper. Any other
+    /// custom store gets no request pinning or slot reservation.
     /// </para>
     /// </remarks>
     public interface ISessionContinuationPoints

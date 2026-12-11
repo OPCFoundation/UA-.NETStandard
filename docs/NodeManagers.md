@@ -1293,8 +1293,11 @@ this request, the manager callback and the resumed read to the
 `SaveHistoryContinuationPoint`, `RestoreHistoryContinuationPoint` and their
 asynchronous variants use that explicit flow. So do the historian and every
 other in-tree caller. The `ISessionContinuationPoints` history members take
-the `OperationContext` too, so a custom store passes the request on, but the
-dispatcher opens the request scope only for the built-in store itself. A save
+the `OperationContext` too, so a custom store passes the request on. The
+dispatcher opens the request scope on the built-in store, also when the session
+store is a wrapper that exposes it through
+`IDelegatingSessionContinuationPoints.InnerContinuationPoints`; the calls still
+go through the wrapper. Any other custom store gets no request scope. A save
 through a context that belongs to no HistoryRead request is not pinned or
 reserved, and its returned token binds to the callback only once; such a
 restore reserves no slot and cannot see the point the dispatcher checked out
