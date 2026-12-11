@@ -51,7 +51,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
     internal sealed class LifecyclePolledNodeManager : AsyncCustomNodeManager
     {
         public LifecyclePolledNodeManager(IServerInternal server, ApplicationConfiguration configuration, int count)
-            : base(server, configuration, useSamplingGroups: true, LifecyclePolledFactory.Namespace)
+            : base(server, configuration, samplingPolicy: ValueSamplingPolicy.Always, LifecyclePolledFactory.Namespace)
         {
             m_count = count;
         }

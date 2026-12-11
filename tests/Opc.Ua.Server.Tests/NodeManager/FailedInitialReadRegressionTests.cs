@@ -137,7 +137,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 : base(
                     server,
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    samplingGroups,
+                    samplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never,
                     NullLogger.Instance,
                     "urn:tests:initial-read-cleanup")
             {

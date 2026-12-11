@@ -49,7 +49,7 @@ namespace Opc.Ua.Server
         protected AsyncCustomNodeManager(
             IServerInternal server,
             params string[] namespaceUris)
-            : this(server, null!, false, namespaceUris)
+            : this(server, null!, ValueSamplingPolicy.Auto, namespaceUris)
         {
         }
 
@@ -71,7 +71,7 @@ namespace Opc.Ua.Server
             IServerInternal server,
             ApplicationConfiguration configuration,
             params string[] namespaceUris)
-            : this(server, configuration, false, namespaceUris)
+            : this(server, configuration, ValueSamplingPolicy.Auto, namespaceUris)
         {
         }
 
@@ -83,7 +83,7 @@ namespace Opc.Ua.Server
             ApplicationConfiguration configuration,
             ILogger logger,
             params string[] namespaceUris)
-            : this(server, configuration, false, logger, namespaceUris)
+            : this(server, configuration, ValueSamplingPolicy.Auto, logger, namespaceUris)
         {
         }
 
@@ -93,12 +93,16 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// The node manager logs under the full name of its concrete type.
         /// </remarks>
+        /// <param name="server">The server.</param>
+        /// <param name="configuration">The application configuration.</param>
+        /// <param name="samplingPolicy">Which data-change items the shared sampler polls.</param>
+        /// <param name="namespaceUris">The namespaces of the node manager.</param>
         protected AsyncCustomNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
-            bool useSamplingGroups,
+            ValueSamplingPolicy samplingPolicy,
             params string[] namespaceUris)
-            : this(server, configuration, useSamplingGroups, null!, namespaceUris)
+            : this(server, configuration, samplingPolicy, null!, namespaceUris)
         {
         }
 
@@ -109,13 +113,19 @@ namespace Opc.Ua.Server
         /// When <paramref name="logger"/> is <c>null</c> the node manager logs
         /// under the full name of its concrete type.
         /// </remarks>
+        /// <param name="server">The server.</param>
+        /// <param name="configuration">The application configuration.</param>
+        /// <param name="samplingPolicy">Which data-change items the shared sampler polls.</param>
+        /// <param name="logger">The logger, or <c>null</c>.</param>
+        /// <param name="namespaceUris">The namespaces of the node manager.</param>
         protected AsyncCustomNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
-            bool useSamplingGroups,
+            ValueSamplingPolicy samplingPolicy,
             ILogger logger,
             params string[] namespaceUris)
         {
+            SamplingPolicy = samplingPolicy;
             // set defaults.
             MaxQueueSize = 1000;
             MaxDurableQueueSize = 200000; //default value in deprecated Conformance Unit Subscription Durable StorageLevel High
@@ -162,18 +172,14 @@ namespace Opc.Ua.Server
             // from their browse path unless a sub-class picks another rule.
             m_nodeIdFactory = ResolveNodeIdFactory(server, DefaultNamespaceIndex);
 
-            // create a monitored item manager that owns sampling groups / monitoredNodes
-            if (useSamplingGroups)
-            {
-                m_monitoredItemManager = new SamplingGroupMonitoredItemManager(
-                    this,
-                    server,
-                    configuration!);
-            }
-            else
-            {
-                m_monitoredItemManager = new MonitoredNodeMonitoredItemManager(this, server);
-            }
+            // push-first monitoring with a shared sampler for the values that cannot be pushed.
+            m_monitoredItemManager = new ValueMonitoringManager(
+                this,
+                server,
+                configuration,
+                samplingPolicy,
+                SystemContext,
+                m_logger);
 
             PredefinedNodes = [];
             RootNotifiers = [];
@@ -451,7 +457,16 @@ namespace Opc.Ua.Server
                         m_disposeAsyncCoreActive = false;
                     }
                 }
-                await DisposeOwnedResourceAsync(m_writeSemaphore, PredefinedNodes.Clear, errors).ConfigureAwait(false);
+                // admitted operations (writes included) have drained: no node lock is held.
+                try
+                {
+                    PredefinedNodes.Clear();
+                }
+                catch (Exception ex)
+                {
+                    m_logger.NodeManagerDeferredCleanupFailed(ex);
+                    errors.Add(ex);
+                }
                 await DisposeOwnedResourceAsync(m_monitoredItemSemaphore,
                     () => m_monitoredItemManager?.Dispose(), errors).ConfigureAwait(false);
                 m_valuePublicationShutdown.Dispose();
@@ -995,6 +1010,49 @@ namespace Opc.Ua.Server
         public double MinSupportedSamplingInterval { get; set; }
 
         /// <summary>
+        /// Which data-change monitored items the shared sampler of the node manager polls;
+        /// every other item receives the changes its value source pushes.
+        /// </summary>
+        public ValueSamplingPolicy SamplingPolicy { get; }
+
+        /// <summary>
+        /// The monitored value of a variable of this node manager whose value source has a
+        /// <see cref="VariableValueSource.Monitor"/>, or <c>null</c> while no monitored item
+        /// monitors it. Report changes of the value with <see cref="MonitoredValue.ReportAsync"/>.
+        /// </summary>
+        /// <param name="variableId">The variable.</param>
+        public MonitoredValue? GetMonitoredValue(NodeId variableId)
+        {
+            return (m_monitoredItemManager as ValueMonitoringManager)?.Registry.Find(variableId);
+        }
+
+        /// <summary>
+        /// Whether a monitored item of this manager holds a reference on the component cache:
+        /// pushed items do, items of the shared sampler do not.
+        /// </summary>
+        private bool HoldsComponentCacheReference(IMonitoredItem? item)
+        {
+            return m_monitoredItemManager switch
+            {
+                ValueMonitoringManager monitoring => monitoring.HoldsComponentCacheReference(item),
+                MonitoredNodeMonitoredItemManager => true,
+                _ => false
+            };
+        }
+
+        /// <summary>
+        /// Sends the start and stop notifications of the value sources whose monitoring
+        /// changed. Called after every monitored-item batch.
+        /// </summary>
+        private async ValueTask NotifyValueMonitorsAsync(CancellationToken cancellationToken)
+        {
+            if (m_monitoredItemManager is ValueMonitoringManager monitoring)
+            {
+                await monitoring.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// The root for the alias assigned to the node manager.
         /// </summary>
         public string AliasRoot { get; set; } = null!;
@@ -1051,12 +1109,14 @@ namespace Opc.Ua.Server
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
             await NodeManagerEventSources.GetItemSourceGeneration(Server, this, binding)
                 .CompleteSourceReleasesAsync(monitoredItem, cancellationToken).ConfigureAwait(false);
-            return await ReleaseMonitoredItemSourceAsync(
+            ServiceResult released = await ReleaseMonitoredItemSourceAsync(
                 context,
                 monitoredItem,
                 lifecycle,
                 sourceRevision,
                 cancellationToken).ConfigureAwait(false);
+            await NotifyValueMonitorsAsync(cancellationToken).ConfigureAwait(false);
+            return released;
         }
 
         /// <inheritdoc/>
@@ -1121,6 +1181,7 @@ namespace Opc.Ua.Server
                     throw;
                 }
             }
+            await NotifyValueMonitorsAsync(cancellationToken).ConfigureAwait(false);
             return result;
         }
 
@@ -3128,6 +3189,7 @@ namespace Opc.Ua.Server
                     CancellationToken.None).ConfigureAwait(false);
                 throw failure;
             }
+            await NotifyValueMonitorsAsync(cancellationToken).ConfigureAwait(false);
             return detachedItems;
         }
 
@@ -3190,6 +3252,7 @@ namespace Opc.Ua.Server
                     (failures ??= []).Add(failure);
                 }
             }
+            await NotifyValueMonitorsAsync(CancellationToken.None).ConfigureAwait(false);
             if (failures != null)
             {
                 throw new AggregateException("Monitored-item restoration failed.", failures);
@@ -6101,23 +6164,23 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
-                // the reads of one provider, in request order.
-                IExternalValueProvider provider = externalReads[ii].Source.Provider;
+                // the reads of one value I/O, in request order.
+                IValueIo provider = externalReads[ii].Source.Io;
                 var indexes = new List<int>();
                 for (int jj = ii; jj < externalReads.Count; jj++)
                 {
-                    if (!done[jj] && ReferenceEquals(externalReads[jj].Source.Provider, provider))
+                    if (!done[jj] && ReferenceEquals(externalReads[jj].Source.Io, provider))
                     {
                         indexes.Add(jj);
                         done[jj] = true;
                     }
                 }
 
-                var batch = new ExternalValueRead[indexes.Count];
+                var batch = new ValueIoRead[indexes.Count];
                 for (int jj = 0; jj < batch.Length; jj++)
                 {
                     ExternalReadOperation read = externalReads[indexes[jj]];
-                    batch[jj] = new ExternalValueRead(
+                    batch[jj] = new ValueIoRead(
                         (BaseVariableState)read.Access.Node, read.Source.Address, read.Request);
                 }
 
@@ -6439,69 +6502,100 @@ namespace Opc.Ua.Server
             // request; created by the first validation.
             IDictionary<NodeId, NodeState>? operationCache = null;
 
-            using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
-            using (await AcquireSemaphoreAsync(m_writeSemaphore, cancellationToken).ConfigureAwait(false))
-            {
-                for (int ii = 0; ii < operations.Length; ii++)
-                {
-                    WriteOperation operation = operations.Span[ii];
-                    WriteValue nodeToWrite = operation.Request;
-                    NumericRange indexRange = operation.IndexRange;
+            // Value writes of external variables, written with one call of each value I/O.
+            List<ExternalWriteOperation>? externalWrites = null;
 
-                    // index range is not supported.
-                    if (nodeToWrite.AttributeId != Attributes.Value &&
-                        !string.IsNullOrEmpty(nodeToWrite.IndexRange))
+            using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                WriteOperation operation = operations.Span[ii];
+                WriteValue nodeToWrite = operation.Request;
+                NumericRange indexRange = operation.IndexRange;
+
+                // index range is not supported.
+                if (nodeToWrite.AttributeId != Attributes.Value &&
+                    !string.IsNullOrEmpty(nodeToWrite.IndexRange))
+                {
+                    operation.SetError(StatusCodes.BadWriteNotSupported);
+                    continue;
+                }
+
+                NodeState? node = operation.Node;
+                bool inMemory = node != null;
+                if (node == null)
+                {
+                    if (operation.Handle is not { } handle)
                     {
-                        operation.SetError(StatusCodes.BadWriteNotSupported);
                         continue;
                     }
 
-                    NodeState? node = operation.Node;
-                    bool inMemory = node != null;
-                    if (node == null)
+                    // validates the node and writes the value to the underlying system.
+                    (NodeState? source, ServiceResult? error) = await ValidateNodeForOperationAsync(
+                        systemContext,
+                        handle,
+                        operationCache ??= new Dictionary<NodeId, NodeState>(),
+                        cancellationToken).ConfigureAwait(false);
+
+                    if (source == null)
                     {
-                        if (operation.Handle is not { } handle)
-                        {
-                            continue;
-                        }
-
-                        // validates the node and writes the value to the underlying system.
-                        (NodeState? source, ServiceResult? error) = await ValidateNodeForOperationAsync(
-                            systemContext,
-                            handle,
-                            operationCache ??= new Dictionary<NodeId, NodeState>(),
-                            cancellationToken).ConfigureAwait(false);
-
-                        if (source == null)
-                        {
-                            operation.SetError(error ?? StatusCodes.BadNodeIdUnknown);
-                            continue;
-                        }
-                        node = source;
+                        operation.SetError(error ?? StatusCodes.BadNodeIdUnknown);
+                        continue;
                     }
+                    node = source;
+                }
 
-                    // the middleware of the node manager runs around the write.
-                    DataValue valueToWrite = nodeToWrite.Value;
-                    AttributeAccess access = default;
-                    if (middleware != null)
+                // the middleware of the node manager runs around the write.
+                DataValue valueToWrite = nodeToWrite.Value;
+                AttributeAccess access = default;
+                if (middleware != null)
+                {
+                    access = new AttributeAccess(
+                        new NodeCallbackContext(systemContext, cancellationToken),
+                        node,
+                        nodeToWrite.AttributeId,
+                        indexRange,
+                        QualifiedName.Null);
+                    ServiceResult? rejected = AttributeMiddlewarePipeline.OnWriting(
+                        middleware, access, ref valueToWrite);
+                    if (rejected != null)
                     {
-                        access = new AttributeAccess(
-                            new NodeCallbackContext(systemContext, cancellationToken),
-                            node,
-                            nodeToWrite.AttributeId,
-                            indexRange,
-                            QualifiedName.Null);
-                        ServiceResult? rejected = AttributeMiddlewarePipeline.OnWriting(
-                            middleware, access, ref valueToWrite);
-                        if (rejected != null)
-                        {
-                            AttributeMiddlewarePipeline.OnWritten(middleware, access, valueToWrite, rejected);
-                            operation.SetError(rejected);
-                            continue;
-                        }
+                        AttributeMiddlewarePipeline.OnWritten(middleware, access, valueToWrite, rejected);
+                        operation.SetError(rejected);
+                        continue;
                     }
+                }
 
-                    ServiceResult? result;
+                // a Value write of an external variable goes into the batch of its value I/O.
+                if (nodeToWrite.AttributeId == Attributes.Value &&
+                    node is BaseVariableState { ValueSource: ExternalValueSource { Writable: true } external } variable &&
+                    variable.Middleware.Count == 0 &&
+                    node is not PropertyState)
+                {
+                    ExternalWriteOperation? deferred = await PrepareExternalWriteAsync(
+                        systemContext,
+                        operation,
+                        ii,
+                        inMemory,
+                        variable,
+                        external,
+                        valueToWrite,
+                        access,
+                        middleware,
+                        cancellationToken).ConfigureAwait(false);
+                    if (deferred != null)
+                    {
+                        (externalWrites ??= []).Add(deferred);
+                    }
+                    continue;
+                }
+
+                // operations on one node are serialized; different nodes are written concurrently.
+                ServiceResult? result;
+                NodeOperationLocks.Releaser nodeLock = RequiresNodeWriteLock(node, nodeToWrite, valueToWrite)
+                    ? await m_nodeWriteLocks.AcquireAsync(node.NodeId, cancellationToken).ConfigureAwait(false)
+                    : default;
+                using (nodeLock)
+                {
                     if (inMemory)
                     {
                         result = await WriteNodeAsync(systemContext, nodeToWrite, indexRange, valueToWrite, node, cancellationToken)
@@ -6521,12 +6615,213 @@ namespace Opc.Ua.Server
                         await node.ClearChangeMasksAsync(systemContext, false, cancellationToken)
                             .ConfigureAwait(false);
                     }
-
-                    AttributeMiddlewarePipeline.OnWritten(middleware, access, valueToWrite, result ?? ServiceResult.Good);
-                    operation.SetError(result);
                 }
+
+                AttributeMiddlewarePipeline.OnWritten(middleware, access, valueToWrite, result ?? ServiceResult.Good);
+                operation.SetError(result);
+            }
+
+            if (externalWrites != null)
+            {
+                await WriteExternalValuesAsync(
+                    systemContext, middleware, operations, externalWrites, cancellationToken).ConfigureAwait(false);
             }
         }
+
+        /// <summary>
+        /// Whether a write must hold the lock of its node. A plain write of a stored Value
+        /// commits atomically inside the variable and needs none; everything that reads
+        /// before it writes does: an index range or OptionSet merge, the old value of an
+        /// audit event, the semantic-change check of a Property, a callback or middleware
+        /// of the node (which may assume writes of its node never overlap), and every
+        /// other attribute.
+        /// </summary>
+        private bool RequiresNodeWriteLock(NodeState node, WriteValue nodeToWrite, DataValue valueToWrite)
+        {
+            return !(nodeToWrite.AttributeId == Attributes.Value &&
+                node is BaseVariableState { ValueSource: StoredValueSource } variable &&
+                node is not PropertyState &&
+                variable.Middleware.Count == 0 &&
+                string.IsNullOrEmpty(nodeToWrite.IndexRange) &&
+                valueToWrite.WrappedValue.TypeInfo.BuiltInType != BuiltInType.ExtensionObject &&
+                Server?.Auditing != true);
+        }
+
+        /// <summary>
+        /// Runs the checks of a Value write of an external variable before its value I/O is
+        /// called: the OptionSet merge, the old value for the audit event and the checks of the
+        /// variable. Completes the operation when the write is rejected.
+        /// </summary>
+        /// <returns>The prepared write, or <c>null</c> when the operation is complete.</returns>
+        private async ValueTask<ExternalWriteOperation?> PrepareExternalWriteAsync(
+            ServerSystemContext systemContext,
+            WriteOperation operation,
+            int index,
+            bool inMemory,
+            BaseVariableState variable,
+            ExternalValueSource external,
+            DataValue valueToWrite,
+            AttributeAccess access,
+            AttributeMiddleware[]? middleware,
+            CancellationToken cancellationToken)
+        {
+            WriteValue nodeToWrite = operation.Request;
+            NumericRange indexRange = operation.IndexRange;
+            Variant oldValue = default;
+            if (inMemory)
+            {
+                // an OptionSet write is validated and merged with the stored bits (Part 3 8.40).
+                ServiceResult? optionSetResult = OptionSetWriteMerge.Apply(
+                    systemContext,
+                    variable,
+                    indexRange,
+                    ref valueToWrite);
+                if (optionSetResult != null)
+                {
+                    AttributeMiddlewarePipeline.OnWritten(middleware, access, valueToWrite, optionSetResult);
+                    operation.SetError(optionSetResult);
+                    return null;
+                }
+
+                if (Server?.Auditing == true)
+                {
+                    // the old value for the audit event, read before the batch.
+                    (_, DataValue oldDataValue) = await variable.ReadAttributeAsync(
+                        systemContext,
+                        Attributes.Value,
+                        indexRange,
+                        QualifiedName.Null,
+                        new DataValue(),
+                        cancellationToken).ConfigureAwait(false);
+                    oldValue = oldDataValue.WrappedValue;
+                }
+            }
+
+            ServiceResult? rejected = variable.PrepareValueWrite(
+                systemContext,
+                indexRange,
+                valueToWrite,
+                out ValueWriteRequest request,
+                out Action? afterCommit);
+            if (rejected != null)
+            {
+                if (inMemory)
+                {
+                    Server?.ReportAuditWriteUpdateEvent(
+                        systemContext, nodeToWrite, oldValue, rejected.StatusCode, m_logger);
+                }
+                AttributeMiddlewarePipeline.OnWritten(middleware, access, valueToWrite, rejected);
+                operation.SetError(rejected);
+                return null;
+            }
+
+            return new ExternalWriteOperation(
+                index, inMemory, variable, external, request, afterCommit, valueToWrite, oldValue, access);
+        }
+
+        /// <summary>
+        /// Writes the values of the external variables with one call of each value I/O, then
+        /// completes their operations in request order: stores the accepted values, reports
+        /// the audit events and the changes to monitored items.
+        /// </summary>
+        private async ValueTask WriteExternalValuesAsync(
+            ServerSystemContext systemContext,
+            AttributeMiddleware[]? middleware,
+            ReadOnlyMemory<WriteOperation> operations,
+            List<ExternalWriteOperation> externalWrites,
+            CancellationToken cancellationToken)
+        {
+            var callbackContext = new NodeCallbackContext(systemContext, cancellationToken);
+            var results = new AttributeWriteResult[externalWrites.Count];
+            var done = new bool[externalWrites.Count];
+            for (int ii = 0; ii < externalWrites.Count; ii++)
+            {
+                if (done[ii])
+                {
+                    continue;
+                }
+
+                // the writes of one value I/O, in request order.
+                IValueIo io = externalWrites[ii].Source.Io;
+                var indexes = new List<int>();
+                for (int jj = ii; jj < externalWrites.Count; jj++)
+                {
+                    if (!done[jj] && ReferenceEquals(externalWrites[jj].Source.Io, io))
+                    {
+                        indexes.Add(jj);
+                        done[jj] = true;
+                    }
+                }
+
+                var batch = new ValueIoWrite[indexes.Count];
+                for (int jj = 0; jj < batch.Length; jj++)
+                {
+                    ExternalWriteOperation write = externalWrites[indexes[jj]];
+                    batch[jj] = new ValueIoWrite(write.Variable, write.Source.Address, write.Request);
+                }
+
+                try
+                {
+                    await io.WriteAsync(callbackContext, batch).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is not OperationCanceledException ||
+                    !cancellationToken.IsCancellationRequested)
+                {
+                    ServiceResult error = ServiceResult.Create(
+                        e, StatusCodes.BadUnexpectedError, "Failed to write the external values.");
+                    for (int jj = 0; jj < batch.Length; jj++)
+                    {
+                        batch[jj].Result = new AttributeWriteResult(error);
+                    }
+                }
+
+                for (int jj = 0; jj < batch.Length; jj++)
+                {
+                    results[indexes[jj]] = batch[jj].Result;
+                }
+            }
+
+            for (int ii = 0; ii < externalWrites.Count; ii++)
+            {
+                ExternalWriteOperation write = externalWrites[ii];
+                WriteOperation operation = operations.Span[write.Index];
+                ServiceResult result = write.Variable.CompleteValueWrite(write.Request, results[ii], write.AfterCommit);
+                if (write.InMemory)
+                {
+                    Server?.ReportAuditWriteUpdateEvent(
+                        systemContext,
+                        operation.Request,
+                        write.OldValue,
+                        result.StatusCode,
+                        m_logger);
+                }
+
+                if (ServiceResult.IsGood(result))
+                {
+                    // updates to source finished - report changes to monitored items.
+                    await write.Variable.ClearChangeMasksAsync(systemContext, write.InMemory, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
+                AttributeMiddlewarePipeline.OnWritten(middleware, write.Access, write.Value, result);
+                operation.SetError(result);
+            }
+        }
+
+        /// <summary>
+        /// A Value write of a variable with an external source, deferred to the batch of its
+        /// value I/O.
+        /// </summary>
+        private sealed record class ExternalWriteOperation(
+            int Index,
+            bool InMemory,
+            BaseVariableState Variable,
+            ExternalValueSource Source,
+            ValueWriteRequest Request,
+            Action? AfterCommit,
+            DataValue Value,
+            Variant OldValue,
+            AttributeAccess Access);
 
         /// <summary>
         /// Writes one attribute of an in-memory node: merges an OptionSet, audits the
@@ -6612,13 +6907,10 @@ namespace Opc.Ua.Server
                     previousPropertyValue);
             }
 
-            //not needed for sampling groups
-            if (m_monitoredItemManager is MonitoredNodeMonitoredItemManager)
-            {
-                // updates to source finished - report changes to monitored items.
-                await node.ClearChangeMasksAsync(systemContext, true, cancellationToken)
-                    .ConfigureAwait(false);
-            }
+            // updates to source finished - report changes to pushed monitored items (sampled
+            // items see the change at their next sample).
+            await node.ClearChangeMasksAsync(systemContext, true, cancellationToken)
+                .ConfigureAwait(false);
 
             return error;
         }
@@ -8106,7 +8398,8 @@ namespace Opc.Ua.Server
             List<(HistoryUpdateOperation Operation, NodeHandle Handle)>? deferred = null;
 
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
-            using (await AcquireSemaphoreAsync(m_writeSemaphore, cancellationToken).ConfigureAwait(false))
+            // No manager-wide lock: classifying the operations reads only the nodes, and the
+            // history provider orders the updates of a node (the historian locks per node).
             {
                 for (int ii = 0; ii < operations.Length; ii++)
                 {
@@ -9590,6 +9883,9 @@ namespace Opc.Ua.Server
                 m_monitoredItemManager.ApplyChanges();
             }
 
+            // tell the value sources which values are monitored now.
+            await NotifyValueMonitorsAsync(cancellationToken).ConfigureAwait(false);
+
             // do any post processing.
             OnCreateMonitoredItemsComplete(systemContext, monitoredItems);
             await OnCreateMonitoredItemsCompleteAsync(
@@ -9653,7 +9949,7 @@ namespace Opc.Ua.Server
                             context,
                             handle,
                             restoredItem,
-                            m_monitoredItemManager is MonitoredNodeMonitoredItemManager);
+                            HoldsComponentCacheReference(restoredItem));
                         monitoredItem = null;
                     }
                 }
@@ -9733,6 +10029,9 @@ namespace Opc.Ua.Server
             {
                 m_monitoredItemManager.ApplyChanges();
             }
+
+            // tell the value sources which values are monitored now.
+            await NotifyValueMonitorsAsync(cancellationToken).ConfigureAwait(false);
 
             // do any post processing.
             OnCreateMonitoredItemsComplete(systemContext, createdItems);
@@ -9862,7 +10161,7 @@ namespace Opc.Ua.Server
                 context,
                 handle,
                 itemToCreate.ItemToMonitor.AttributeId,
-                GetGroupSamplingInterval(samplingInterval),
+                GetGroupSamplingInterval(handle.Node, itemToCreate.ItemToMonitor.AttributeId, samplingInterval),
                 revisedQueueSize,
                 parameters.Filter,
                 cancellationToken).ConfigureAwait(false);
@@ -9873,8 +10172,6 @@ namespace Opc.Ua.Server
             }
             filterResult = validateMonitoringFilterResult.FilterResult;
 
-            bool componentCacheReferenceAdded =
-                m_monitoredItemManager is MonitoredNodeMonitoredItemManager;
             ISampledDataChangeMonitoredItem dataChangeMonitoredItem;
             using (await AcquireSemaphoreAsync(m_monitoredItemSemaphore, cancellationToken).ConfigureAwait(false))
             {
@@ -9934,6 +10231,8 @@ namespace Opc.Ua.Server
                 }
             }
 
+            // pushed items hold a component-cache reference, sampled items do not.
+            bool componentCacheReferenceAdded = HoldsComponentCacheReference(dataChangeMonitoredItem);
             bool created = false;
             try
             {
@@ -10670,11 +10969,33 @@ namespace Opc.Ua.Server
         /// Returns the sampling interval a data item with the revised sampling interval gets
         /// once a sampling group rounds it to a supported rate.
         /// </summary>
-        private double GetGroupSamplingInterval(double samplingInterval)
+        private double GetGroupSamplingInterval(NodeState? node, uint attributeId, double samplingInterval)
         {
-            return m_monitoredItemManager is SamplingGroupMonitoredItemManager samplingGroups
-                ? samplingGroups.GetGroupSamplingInterval(samplingInterval)
-                : samplingInterval;
+            return m_monitoredItemManager switch
+            {
+                ValueMonitoringManager monitoring =>
+                    monitoring.GetGroupSamplingInterval(node, attributeId, samplingInterval),
+                SamplingGroupMonitoredItemManager samplingGroups =>
+                    samplingGroups.GetGroupSamplingInterval(samplingInterval),
+                _ => samplingInterval
+            };
+        }
+
+        /// <summary>
+        /// Returns the sampling interval an existing item gets for the revised sampling
+        /// interval: rounded to a sampling group rate when the shared sampler polls it.
+        /// </summary>
+        private double GetGroupSamplingInterval(IMonitoredItem item, double samplingInterval)
+        {
+            return m_monitoredItemManager switch
+            {
+                ValueMonitoringManager monitoring when monitoring.IsSampledItem(item) &&
+                    monitoring.Sampler is { } sampler =>
+                    sampler.GetGroupSamplingInterval(samplingInterval),
+                SamplingGroupMonitoredItemManager samplingGroups =>
+                    samplingGroups.GetGroupSamplingInterval(samplingInterval),
+                _ => samplingInterval
+            };
         }
 
         /// <summary>
@@ -10854,6 +11175,9 @@ namespace Opc.Ua.Server
                 }
             }
 
+            // tell the value sources which values are monitored now.
+            await NotifyValueMonitorsAsync(cancellationToken).ConfigureAwait(false);
+
             // do any post processing.
             await OnModifyMonitoredItemsCompleteAsync(systemContext, modifiedItems, cancellationToken).ConfigureAwait(false);
         }
@@ -10917,7 +11241,7 @@ namespace Opc.Ua.Server
                 context,
                 handle,
                 datachangeItem.AttributeId,
-                GetGroupSamplingInterval(samplingInterval),
+                GetGroupSamplingInterval(monitoredItem, samplingInterval),
                 revisedQueueSize,
                 parameters.Filter,
                 cancellationToken).ConfigureAwait(false);
@@ -11138,6 +11462,9 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
+                    // only pushed items hold a component-cache reference; items of the
+                    // shared sampler never took one (see create).
+                    bool holdsComponentCacheReference = HoldsComponentCacheReference(monitoredItem);
                     ServiceResult error = await DeleteMonitoredItemAsync(systemContext,
                                                                          monitoredItem,
                                                                          handle,
@@ -11149,9 +11476,7 @@ namespace Opc.Ua.Server
                     {
                         deletedItems.Add(monitoredItem);
 
-                        // only MonitoredNode items hold a component-cache reference;
-                        // sampling-group items never took one (see create).
-                        if (m_monitoredItemManager is MonitoredNodeMonitoredItemManager)
+                        if (holdsComponentCacheReference)
                         {
                             RemoveNodeFromComponentCache(systemContext, handle);
                         }
@@ -11159,6 +11484,9 @@ namespace Opc.Ua.Server
                 }
                 m_monitoredItemManager.ApplyChanges();
             }
+
+            // tell the value sources which values are monitored now.
+            await NotifyValueMonitorsAsync(cancellationToken).ConfigureAwait(false);
 
             // do any post processing.
             await OnDeleteMonitoredItemsCompleteAsync(systemContext, deletedItems, cancellationToken).ConfigureAwait(false);
@@ -11258,6 +11586,9 @@ namespace Opc.Ua.Server
                 }
             }
 
+            // tell the value sources which values are monitored now.
+            await NotifyValueMonitorsAsync(cancellationToken).ConfigureAwait(false);
+
             // do any post processing.
             await OnMonitoredItemsTransferredAsync(systemContext, transferredItems, cancellationToken).ConfigureAwait(false);
         }
@@ -11330,6 +11661,9 @@ namespace Opc.Ua.Server
             {
                 m_monitoredItemManager.ApplyChanges();
             }
+
+            // tell the value sources which values are monitored now.
+            await NotifyValueMonitorsAsync(cancellationToken).ConfigureAwait(false);
 
             // do any post processing.
             await OnSetMonitoringModeCompleteAsync(systemContext, changedItems, cancellationToken).ConfigureAwait(false);
@@ -12752,9 +13086,10 @@ namespace Opc.Ua.Server
         // API has no token.
         private readonly AsyncLocal<NodeManagerOperationContext?> m_operationContext = new();
         /// <summary>
-        /// The synchronaization primitive used to synchronize write operations;
+        /// The per-node locks of Write: operations on the same node are serialized, writes
+        /// of different nodes run concurrently. There is no manager-wide write lock.
         /// </summary>
-        protected SemaphoreSlim m_writeSemaphore = new(1, 1);
+        private readonly NodeOperationLocks m_nodeWriteLocks = new();
 
         /// <summary>
         /// The synchronaization primitive used to protect access to operations affecting the MonitoredItems owned by the NodeManager.

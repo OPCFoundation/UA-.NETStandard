@@ -134,7 +134,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             ApplicationConfiguration configuration,
             CounterValues counters,
             string namespaceUri)
-            : base(server, configuration, useSamplingGroups: true, namespaceUri)
+            : base(server, configuration, samplingPolicy: ValueSamplingPolicy.Always, namespaceUri)
         {
             m_counters = counters;
         }

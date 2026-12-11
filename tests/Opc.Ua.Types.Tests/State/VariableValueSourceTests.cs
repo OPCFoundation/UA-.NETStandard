@@ -586,7 +586,7 @@ namespace Opc.Ua.Types.Tests.State
         /// <summary>
         /// An external value provider that records each batch.
         /// </summary>
-        private sealed class RecordingProvider : IExternalValueProvider
+        private sealed class RecordingProvider : IValueIo
         {
             public Variant Value { get; set; }
 
@@ -598,9 +598,9 @@ namespace Opc.Ua.Types.Tests.State
 
             public List<BaseVariableState> Variables { get; } = [];
 
-            public ValueTask ReadAsync(NodeCallbackContext context, Memory<ExternalValueRead> reads)
+            public ValueTask ReadAsync(NodeCallbackContext context, Memory<ValueIoRead> reads)
             {
-                Span<ExternalValueRead> span = reads.Span;
+                Span<ValueIoRead> span = reads.Span;
                 for (int ii = 0; ii < span.Length; ii++)
                 {
                     Addresses.Add(span[ii].Address);
@@ -613,9 +613,9 @@ namespace Opc.Ua.Types.Tests.State
                 return default;
             }
 
-            public ValueTask WriteAsync(NodeCallbackContext context, Memory<ExternalValueWrite> writes)
+            public ValueTask WriteAsync(NodeCallbackContext context, Memory<ValueIoWrite> writes)
             {
-                Span<ExternalValueWrite> span = writes.Span;
+                Span<ValueIoWrite> span = writes.Span;
                 for (int ii = 0; ii < span.Length; ii++)
                 {
                     Addresses.Add(span[ii].Address);

@@ -78,7 +78,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 : base(
                     server,
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    true,
+                    ValueSamplingPolicy.Always,
                     NullLogger.Instance,
                     "urn:tests:sampling-cache-async")
             {

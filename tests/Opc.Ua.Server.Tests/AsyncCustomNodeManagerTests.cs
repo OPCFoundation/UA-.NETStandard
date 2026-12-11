@@ -11196,7 +11196,21 @@ namespace Opc.Ua.Server.Tests
            bool useSamplingGroups,
            ILogger logger,
            params string[] namespaceUris)
-           : base(server, configuration, useSamplingGroups, logger, namespaceUris)
+           : base(server, configuration, useSamplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never, logger, namespaceUris)
+        {
+            m_testServer = server;
+        }
+
+        /// <summary>
+        /// Creates a testable asynchronous node manager with an explicit sampling policy.
+        /// </summary>
+        public TestableAsyncCustomNodeManager(
+           IServerInternal server,
+           ApplicationConfiguration configuration,
+           ValueSamplingPolicy samplingPolicy,
+           ILogger logger,
+           params string[] namespaceUris)
+           : base(server, configuration, samplingPolicy, logger, namespaceUris)
         {
             m_testServer = server;
         }
@@ -11209,7 +11223,7 @@ namespace Opc.Ua.Server.Tests
            ApplicationConfiguration configuration,
            bool useSamplingGroups,
            params string[] namespaceUris)
-           : base(server, configuration, useSamplingGroups, namespaceUris)
+           : base(server, configuration, useSamplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never, namespaceUris)
         {
             m_testServer = server;
         }

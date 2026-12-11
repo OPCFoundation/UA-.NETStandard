@@ -103,9 +103,9 @@ namespace Opc.Ua.Server.Fluent
         protected FluentNodeManagerBase(
             IServerInternal server,
             ApplicationConfiguration configuration,
-            bool useSamplingGroups,
+            ValueSamplingPolicy samplingPolicy,
             params string[] namespaceUris)
-            : base(server, configuration, useSamplingGroups, namespaceUris)
+            : base(server, configuration, samplingPolicy, namespaceUris)
         {
             Configuration = configuration;
             EventSources = new EventSourceRegistry(this, m_logger);
@@ -119,10 +119,10 @@ namespace Opc.Ua.Server.Fluent
         protected FluentNodeManagerBase(
             IServerInternal server,
             ApplicationConfiguration configuration,
-            bool useSamplingGroups,
+            ValueSamplingPolicy samplingPolicy,
             ILogger logger,
             params string[] namespaceUris)
-            : base(server, configuration, useSamplingGroups, logger, namespaceUris)
+            : base(server, configuration, samplingPolicy, logger, namespaceUris)
         {
             Configuration = configuration;
             EventSources = new EventSourceRegistry(this, m_logger);

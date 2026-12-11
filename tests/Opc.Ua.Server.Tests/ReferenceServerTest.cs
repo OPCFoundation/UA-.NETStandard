@@ -62,7 +62,7 @@ namespace Opc.Ua.Server.Tests
                 AllNodeManagers = true,
                 OperationLimits = true,
                 DurableSubscriptionsEnabled = false,
-                UseSamplingGroupsInReferenceNodeManager = false,
+                ReferenceNodeManagerSamplingPolicy = ValueSamplingPolicy.Auto,
                 AutoAccept = true
             };
             await m_fixture.LoadConfigurationAsync().ConfigureAwait(false);
@@ -2079,7 +2079,7 @@ namespace Opc.Ua.Server.Tests
                 for (int i = 1; i < queueSize; i++)
                 {
                     //If sampling groups are used, samplingInterval needs to be waited before values are queued
-                    if (m_fixture.UseSamplingGroupsInReferenceNodeManager)
+                    if (m_fixture.ReferenceNodeManagerSamplingPolicy == ValueSamplingPolicy.Always)
                     {
                         await Task.Delay((int)(100.0 * 1.7)).ConfigureAwait(false);
                     }

@@ -316,6 +316,11 @@ namespace Opc.Ua
         /// Event identifier offset for service-dispatch reference resolution.
         /// </summary>
         public const int NodeManagerServiceDispatcher = 690;
+
+        /// <summary>
+        /// Event identifier offset for value monitoring (start/stop notifications of value sources).
+        /// </summary>
+        public const int ValueMonitoring = 760;
     }
 
     /// <summary>

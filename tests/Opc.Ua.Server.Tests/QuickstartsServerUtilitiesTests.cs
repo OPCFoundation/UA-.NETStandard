@@ -118,10 +118,10 @@ namespace Opc.Ua.Server.Tests
         {
             using var server = new ReferenceServer(NUnitTelemetryContext.Create());
 
-            Quickstarts.Servers.Utils.UseSamplingGroupsInReferenceNodeManager(server);
+            Quickstarts.Servers.Utils.SetReferenceNodeManagerSamplingPolicy(server, ValueSamplingPolicy.Always);
             Quickstarts.Servers.Utils.EnableProvisioningMode(server);
 
-            Assert.That(server.UseSamplingGroupsInReferenceNodeManager, Is.True);
+            Assert.That(server.ReferenceNodeManagerSamplingPolicy, Is.EqualTo(ValueSamplingPolicy.Always));
             Assert.That(server.ProvisioningMode, Is.True);
         }
     }

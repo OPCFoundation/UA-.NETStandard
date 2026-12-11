@@ -286,7 +286,7 @@ namespace Opc.Ua.Di.Tests
             /// Creates a manager without any namespace of its own.
             /// </summary>
             public BaseModelNodeManager(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, useSamplingGroups: true)
+                : base(server, configuration, samplingPolicy: ValueSamplingPolicy.Always)
             {
             }
 

@@ -79,7 +79,7 @@ namespace Opc.Ua.Server.TestFramework
 
         public bool UseTracing { get; }
         public bool DurableSubscriptionsEnabled { get; set; }
-        public bool UseSamplingGroupsInReferenceNodeManager { get; set; }
+        public ValueSamplingPolicy ReferenceNodeManagerSamplingPolicy { get; set; }
         public bool ProvisioningMode { get; set; }
         public ActivityListener ActivityListener { get; private set; } = null!;
 
@@ -410,10 +410,10 @@ namespace Opc.Ua.Server.TestFramework
             {
                 Quickstarts.Servers.Utils.AddDefaultNodeManagers(standardServer);
             }
-            if (UseSamplingGroupsInReferenceNodeManager &&
+            if (ReferenceNodeManagerSamplingPolicy != ValueSamplingPolicy.Auto &&
                 server is ReferenceServer referenceServer)
             {
-                Quickstarts.Servers.Utils.UseSamplingGroupsInReferenceNodeManager(referenceServer);
+                Quickstarts.Servers.Utils.SetReferenceNodeManagerSamplingPolicy(referenceServer, ReferenceNodeManagerSamplingPolicy);
             }
             if (ProvisioningMode &&
                 server is ReferenceServer provisioningReferenceServer)

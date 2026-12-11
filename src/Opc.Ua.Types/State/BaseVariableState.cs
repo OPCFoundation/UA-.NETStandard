@@ -2066,7 +2066,7 @@ namespace Opc.Ua
         /// </summary>
         /// <remarks>
         /// A node manager that reads the values of several variables from one
-        /// <see cref="IExternalValueProvider"/> calls this method, then
+        /// <see cref="IValueIo"/> calls this method, then
         /// <see cref="CreateValueReadRequest"/>, then the provider for all reads and
         /// <see cref="CompleteValueRead"/> for each.
         /// </remarks>
@@ -2310,6 +2310,154 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Prepares a Value write that a node manager passes to the value I/O of the
+        /// variable together with the writes of other variables: runs every check of a
+        /// write (access level, user access level, status and timestamp write rules, data
+        /// type, <see cref="ValidateValueWrite"/>, index range support) and applies the copy
+        /// policy.
+        /// </summary>
+        /// <remarks>
+        /// A node manager that writes the values of several variables with one
+        /// <see cref="IValueIo.WriteAsync"/> calls this method for each, then the value I/O
+        /// for all prepared writes, then <see cref="CompleteValueWrite"/> for each. Node
+        /// middleware does not run; write a variable with node middleware through
+        /// <see cref="NodeState.WriteAttributeAsync"/>.
+        /// </remarks>
+        /// <param name="context">The context of the write.</param>
+        /// <param name="indexRange">The elements to replace, or a null range for the whole value.</param>
+        /// <param name="value">The value, status code and source timestamp to write.</param>
+        /// <param name="request">The request to pass to the value I/O.</param>
+        /// <param name="afterCommit">The dependent-state update to pass to
+        /// <see cref="CompleteValueWrite"/>.</param>
+        /// <returns><c>null</c> if the write may reach the value I/O, otherwise the error.</returns>
+        public ServiceResult? PrepareValueWrite(
+            ISystemContext context,
+            NumericRange indexRange,
+            DataValue value,
+            out ValueWriteRequest request,
+            out Action? afterCommit)
+        {
+            request = default;
+            afterCommit = null;
+            try
+            {
+                if (value.ServerTimestamp != DateTimeUtc.MinValue)
+                {
+                    return ServiceResult.Create(
+                        StatusCodes.BadWriteNotSupported,
+                        "Cannot write to server timestamp");
+                }
+
+                Variant valueToWrite = value.WrappedValue;
+                AttributeWriteResult validation = CheckValueWrite(
+                    context, indexRange, valueToWrite, value.StatusCode, value.SourceTimestamp);
+                if (ServiceResult.IsBad(validation.Result))
+                {
+                    return validation.Result;
+                }
+
+                VariableValueSource? source = m_valueSource;
+                if (source == null || !source.HasWriter)
+                {
+                    return ServiceResult.Create(
+                        StatusCodes.BadConfigurationError,
+                        "The value source of the variable does not write.");
+                }
+
+                if (!indexRange.IsNull && !source.AcceptsIndexRangeWrites)
+                {
+                    return StatusCodes.BadWriteNotSupported;
+                }
+
+                if (CopyPolicy is VariableCopyPolicy.CopyOnWrite or VariableCopyPolicy.Always)
+                {
+                    valueToWrite = CoreUtils.Clone(valueToWrite);
+                }
+
+                request = new ValueWriteRequest(valueToWrite, indexRange, value.StatusCode, value.SourceTimestamp);
+                afterCommit = validation.AfterOrdinaryCacheCommit;
+                return null;
+            }
+            catch (Exception e)
+            {
+                return WriteError(e);
+            }
+        }
+
+        /// <summary>
+        /// Completes a Value write prepared with <see cref="PrepareValueWrite"/> from what the
+        /// value I/O returned: stores the accepted value unless the result suppresses the
+        /// cache update, and sets the Value change mask.
+        /// </summary>
+        /// <param name="request">The request passed to the value I/O.</param>
+        /// <param name="result">What the value I/O returned.</param>
+        /// <param name="afterCommit">The dependent-state update returned by
+        /// <see cref="PrepareValueWrite"/>.</param>
+        /// <returns>The result of the write.</returns>
+        public ServiceResult CompleteValueWrite(
+            in ValueWriteRequest request,
+            AttributeWriteResult result,
+            Action? afterCommit)
+        {
+            return CommitSourceWrite(request, result, afterCommit).Result ?? ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// The checks of a Value write before the source: access level, user access level,
+        /// status and timestamp write rules, data type and <see cref="ValidateValueWrite"/>.
+        /// </summary>
+        private AttributeWriteResult CheckValueWrite(
+            ISystemContext context,
+            NumericRange indexRange,
+            Variant valueToWrite,
+            StatusCode statusCode,
+            DateTimeUtc sourceTimestamp)
+        {
+            // check the access level for the variable.
+            uint accessLevel;
+            byte userAccessLevel;
+            lock (m_attributeLock)
+            {
+                accessLevel = m_accessLevel;
+                userAccessLevel = m_userAccessLevel;
+            }
+
+            if ((accessLevel & AccessLevels.CurrentWrite) == 0)
+            {
+                return new AttributeWriteResult(StatusCodes.BadNotWritable);
+            }
+
+            // check the user access level for the variable.
+            OnReadUserAccessLevel?.Invoke(context, this, ref userAccessLevel);
+
+            if ((userAccessLevel & AccessLevels.CurrentWrite) == 0)
+            {
+                return new AttributeWriteResult(StatusCodes.BadUserAccessDenied);
+            }
+
+            // only the status code and timestamp the AccessLevel allows may be written.
+            ServiceResult? statusOrTimestampResult = CheckStatusAndTimestampWritable(
+                statusCode,
+                sourceTimestamp,
+                userAccessLevel);
+
+            if (statusOrTimestampResult != null)
+            {
+                return new AttributeWriteResult(statusOrTimestampResult);
+            }
+
+            // verify the data type before any source sees the value (Part 4 5.11.4.2).
+            ServiceResult? typeResult = CheckValueType(context, valueToWrite, indexRange);
+
+            if (typeResult != null)
+            {
+                return new AttributeWriteResult(typeResult);
+            }
+
+            return ValidateValueWrite(context, indexRange, valueToWrite);
+        }
+
+        /// <summary>
         /// Writes the Value attribute: checks access, status, timestamp and data type,
         /// validates (<see cref="ValidateValueWrite"/>), passes the value to the source
         /// and stores it.
@@ -2326,50 +2474,8 @@ namespace Opc.Ua
         {
             try
             {
-                // check the access level for the variable.
-                uint accessLevel;
-                byte userAccessLevel;
-                lock (m_attributeLock)
-                {
-                    accessLevel = m_accessLevel;
-                    userAccessLevel = m_userAccessLevel;
-                }
-
-                if ((accessLevel & AccessLevels.CurrentWrite) == 0)
-                {
-                    return new ValueTask<AttributeWriteResult>(
-                        new AttributeWriteResult(StatusCodes.BadNotWritable));
-                }
-
-                // check the user access level for the variable.
-                OnReadUserAccessLevel?.Invoke(context, this, ref userAccessLevel);
-
-                if ((userAccessLevel & AccessLevels.CurrentWrite) == 0)
-                {
-                    return new ValueTask<AttributeWriteResult>(
-                        new AttributeWriteResult(StatusCodes.BadUserAccessDenied));
-                }
-
-                // only the status code and timestamp the AccessLevel allows may be written.
-                ServiceResult? statusOrTimestampResult = CheckStatusAndTimestampWritable(
-                    statusCode,
-                    sourceTimestamp,
-                    userAccessLevel);
-
-                if (statusOrTimestampResult != null)
-                {
-                    return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(statusOrTimestampResult));
-                }
-
-                // verify the data type before any source sees the value (Part 4 5.11.4.2).
-                ServiceResult? typeResult = CheckValueType(context, valueToWrite, indexRange);
-
-                if (typeResult != null)
-                {
-                    return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(typeResult));
-                }
-
-                AttributeWriteResult validation = ValidateValueWrite(context, indexRange, valueToWrite);
+                AttributeWriteResult validation = CheckValueWrite(
+                    context, indexRange, valueToWrite, statusCode, sourceTimestamp);
                 if (ServiceResult.IsBad(validation.Result))
                 {
                     return new ValueTask<AttributeWriteResult>(validation);

@@ -163,7 +163,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 IServerInternal server,
                 ApplicationConfiguration configuration,
                 ILogger logger)
-                : base(server, configuration, false, logger, DeterministicServerMock.TestNamespaceUri)
+                : base(server, configuration, ValueSamplingPolicy.Never, logger, DeterministicServerMock.TestNamespaceUri)
             {
                 UnresolvableNodeId = new NodeId("Sampled", NamespaceIndex);
                 m_node = new BaseDataVariableState(null);

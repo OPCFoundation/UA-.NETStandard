@@ -31,7 +31,7 @@ namespace Opc.Ua.AMB.Tests
             {
                 BrowseName = new QualifiedName("Value"),
                 ValueSource = external
-                    ? new ExternalValueSource(new Mock<IExternalValueProvider>().Object) { Writable = false }
+                    ? new ExternalValueSource(new Mock<IValueIo>().Object) { Writable = false }
                     : new CallbackValueSource(null, static (_, _, _) =>
                         new ValueTask<AttributeWriteResult>(new AttributeWriteResult(StatusCodes.Good)))
             };
