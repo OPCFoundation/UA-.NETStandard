@@ -128,7 +128,7 @@ namespace Opc.Ua.Pumps.Server
                                 captureOptions: captureOptions,
                                 cancellationToken: cancellationToken).ConfigureAwait(false);
                             activation.RegisterForNode(variables[i].NodeId);
-                            await runtime.Manager.AddPredefinedNodeAsync(variables[i], cancellationToken)
+                            await runtime.Manager.AddressSpace.AddNodeAsync(variables[i], cancellationToken)
                                 .ConfigureAwait(false);
                         }
                         ValidatePump(runtime, pump);
@@ -224,7 +224,7 @@ namespace Opc.Ua.Pumps.Server
                             captureOptions: captureOptions,
                             cancellationToken: cancellationToken).ConfigureAwait(false);
                         activation.RegisterForNode(pump.NodeId);
-                        await runtime.Manager.AddPredefinedNodeAsync(pump.Pump, cancellationToken).ConfigureAwait(false);
+                        await runtime.Manager.AddressSpace.AddNodeAsync(pump.Pump, cancellationToken).ConfigureAwait(false);
                         ValidatePump(runtime, pump);
                         activation.Commit();
                     }
@@ -506,8 +506,7 @@ namespace Opc.Ua.Pumps.Server
                 if (original is null &&
                     node.FindChild(m_runtime.SystemContext, new QualifiedName(name)) is BaseInstanceState added)
                 {
-                    await m_runtime.Manager.DeleteNodeAsync(
-                        m_runtime.Manager.SystemContext, added.NodeId, CancellationToken.None).ConfigureAwait(false);
+                    await m_runtime.Manager.AddressSpace.RemoveNodeAsync(added.NodeId, CancellationToken.None).ConfigureAwait(false);
                     node.RemoveReference(
                         ReferenceTypeIds.HasHistoricalConfiguration, false, added.NodeId);
                     node.RemoveReference(ReferenceTypeIds.HasProperty, false, added.NodeId);

@@ -49,16 +49,16 @@ namespace Opc.Ua.XRegistry.Server
         /// Loads the source-generated xRegistry companion model. The model is compiled into the
         /// assembly by the OPC UA model source generator, so no NodeSet2 XML is parsed at runtime.
         /// </summary>
-        /// <param name="context">The system context.</param>
-        /// <param name="cancellationToken">Cancels model loading.</param>
-        /// <returns>The predefined nodes of the xRegistry base model.</returns>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        /// <param name="definition">The definition builder.</param>
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            return new ValueTask<NodeStateCollection>(
-                new NodeStateCollection().AddOpcUaXRegistry(context));
+            base.DefineAddressSpace(definition);
+            definition
+                .AddNodes(static context => new NodeStateCollection().AddOpcUaXRegistry(context))
+                .Configure((_, cancellationToken) => XRegistryNodeManagerStartup.RunAsync(
+                    InitializeAddressSpaceAsync,
+                    base.DeleteAddressSpaceAsync,
+                    cancellationToken));
         }
 
         /// <summary>
@@ -66,31 +66,14 @@ namespace Opc.Ua.XRegistry.Server
         /// deterministically from the raw content-id bytes (§6.4) so a decoder that received the id
         /// on the wire can reach the resource document in one Read.
         /// </summary>
-        /// <param name="externalReferences">External reference sink (unused).</param>
-        /// <param name="cancellationToken">Cancels address-space creation.</param>
         /// <exception cref="InvalidOperationException">
         /// A seed resource is published but no <see cref="XRegistryServerOptions.ContentIdProvider"/>
         /// is configured.
         /// </exception>
-        public override ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return XRegistryNodeManagerStartup.RunAsync(
-                externalReferences,
-                InitializeAddressSpaceAsync,
-                base.DeleteAddressSpaceAsync,
-                cancellationToken);
-        }
-
         private async ValueTask InitializeAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken)
-                .ConfigureAwait(false);
 
             if (!m_publishSeed || m_seedDocument.IsNull)
             {
@@ -123,7 +106,7 @@ namespace Opc.Ua.XRegistry.Server
                 Value = new Variant(m_seedDocument)
             };
 
-            await AddPredefinedNodeAsync(resource, cancellationToken)
+            await AddressSpace.AddNodeAsync(resource, cancellationToken)
                 .ConfigureAwait(false);
         }
 

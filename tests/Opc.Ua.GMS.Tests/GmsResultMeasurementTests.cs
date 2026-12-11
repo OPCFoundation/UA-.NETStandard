@@ -638,16 +638,16 @@ namespace Opc.Ua.GMS.Tests
                     new GmsModelProvider().AddPredefinedNodes(nodes, owner.SystemContext);
                     foreach (NodeState node in nodes)
                     {
-                        await owner.AddPredefinedNodeAsync(node).ConfigureAwait(false);
+                        await owner.AddressSpace.AddNodeAsync(node).ConfigureAwait(false);
                     }
                     return owner;
                 }
-                await owner.AddPredefinedNodeAsync(new FolderState(null)
+                await owner.AddressSpace.AddNodeAsync(new FolderState(null)
                 {
                     NodeId = NodeId.Create(Di.Objects.DeviceSet, Di.Namespaces.OpcUaDi, context.NamespaceUris),
                     BrowseName = new QualifiedName("DeviceSet")
                 }).ConfigureAwait(false);
-                await owner.AddPredefinedNodeAsync(new FolderState(null)
+                await owner.AddressSpace.AddNodeAsync(new FolderState(null)
                 {
                     NodeId = NodeId.Create(Machinery.Objects.Machines, Machinery.Namespaces.Machinery,
                         context.NamespaceUris),

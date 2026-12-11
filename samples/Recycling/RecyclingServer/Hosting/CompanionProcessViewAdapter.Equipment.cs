@@ -184,7 +184,7 @@ namespace Opc.Ua.Recycling
             running.ValueRank = ValueRanks.Scalar;
             running.FalseState!.Value = new LocalizedText("Stopped");
             running.TrueState!.Value = new LocalizedText("Running");
-            await context.Manager.AddPredefinedNodeAsync(running, cancellationToken).ConfigureAwait(false);
+            await context.Manager.AddressSpace.AddNodeAsync(running, cancellationToken).ConfigureAwait(false);
             var temperature = (BaseVariableState)pump.Measurements.Child(Pumps.BrowseNames.FluidTemperature)!;
             running.Description = new LocalizedText("Synthetic actual pump status from committed electrical demand.");
             temperature.Description = new LocalizedText(

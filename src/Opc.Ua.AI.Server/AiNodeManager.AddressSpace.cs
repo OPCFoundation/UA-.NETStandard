@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.AI;
 using Opc.Ua.AI.Inference;
+using Opc.Ua.Server;
 using AIRefs = Opc.Ua.AI.ReferenceTypeIds;
 using BrowseNames = Opc.Ua.AI.BrowseNames;
 using ObjectIds = Opc.Ua.ObjectIds;
@@ -18,21 +19,18 @@ namespace Opc.Ua.AI.Server
 {
     public sealed partial class AINodeManager
     {
-        /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Builds the AI address space once the predefined nodes are indexed.
+        /// </summary>
+        private ValueTask ConfigureAIAddressSpaceAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
         {
-            ArgumentNullException.ThrowIfNull(externalReferences);
-
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken)
-                .ConfigureAwait(false);
-
             lock (m_sync)
             {
                 try
                 {
-                    CreateAIAddressSpace(externalReferences);
+                    CreateAIAddressSpace();
                 }
                 catch (Exception ex)
                 {
@@ -43,10 +41,10 @@ namespace Opc.Ua.AI.Server
                     throw;
                 }
             }
+            return default;
         }
 
-        private void CreateAIAddressSpace(
-            IDictionary<NodeId, IList<IReference>> externalReferences)
+        private void CreateAIAddressSpace()
         {
             // The model already declares the entry point - ns=2;i=7001, parented to
             // the Server Object - so it is adopted rather than built again. Creating
@@ -81,29 +79,13 @@ namespace Opc.Ua.AI.Server
 
             // One call: AddPredefinedNode walks the children, so the tree has to be
             // finished before it is registered, not registered as it is built.
-            AddPredefinedNodeSynchronously(m_root);
+            AddressSpace.AddNode(m_root);
         }
 
         /// <summary>
         /// The release of the companion specification this Server implements.
         /// </summary>
         public const string SpecificationVersion = ModelVersions.Target;
-
-        private static void AddExternalReference(
-            NodeId sourceId,
-            NodeId referenceType,
-            bool isInverse,
-            NodeId targetId,
-            IDictionary<NodeId, IList<IReference>> externalReferences)
-        {
-            if (!externalReferences.TryGetValue(sourceId, out IList<IReference>? references))
-            {
-                references = new List<IReference>();
-                externalReferences[sourceId] = references;
-            }
-
-            references.Add(new NodeStateReference(referenceType, isInverse, targetId));
-        }
 
         /// <summary>
         /// Publishes the models this Server can run.

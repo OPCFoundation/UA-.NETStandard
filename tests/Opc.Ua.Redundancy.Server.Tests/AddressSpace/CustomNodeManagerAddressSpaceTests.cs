@@ -33,8 +33,8 @@ namespace Opc.Ua.Server.Tests.Redundancy
             BaseDataVariableState child = NewVariable("child", root);
             BaseDataVariableState secondRoot = NewVariable("second-root", null);
             root.AddChild(child);
-            await nodeManager.AddPredefinedNodePublicAsync(nodeManager.SystemContext, root).ConfigureAwait(false);
-            await nodeManager.AddPredefinedNodePublicAsync(nodeManager.SystemContext, secondRoot).ConfigureAwait(false);
+            await nodeManager.AddressSpace.AddNodeAsync(root).ConfigureAwait(false);
+            await nodeManager.AddressSpace.AddNodeAsync(secondRoot).ConfigureAwait(false);
 
             var source = (ILocalAddressSpaceSource)nodeManager;
             ILocalAddressSpace addressSpace = source.CreateLocalAddressSpace();
@@ -107,11 +107,6 @@ namespace Opc.Ua.Server.Tests.Redundancy
             public TestNodeManager(IServerInternal server, params string[] namespaceUris)
                 : base(server, namespaceUris)
             {
-            }
-
-            public ValueTask AddPredefinedNodePublicAsync(ISystemContext context, NodeState node)
-            {
-                return AddPredefinedNodeAsync(context, node, PredefinedNodeRegistration.TopLevel);
             }
         }
     }

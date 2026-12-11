@@ -2363,13 +2363,21 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             }
 
             /// <inheritdoc/>
-            /// <param name="externalReferences">The external references.</param>
-            /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+                base.DefineAddressSpace(definition);
+                definition.Configure(AddVariablesAsync);
+            }
+
+            /// <summary>
+            /// Adds the First, Second and Third variables.
+            /// </summary>
+            /// <param name="activation">The activation the step runs in.</param>
+            /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
+            private async ValueTask AddVariablesAsync(
+                AddressSpaceActivationContext activation,
+                CancellationToken cancellationToken)
+            {
                 foreach (string name in new[] { "First", "Second", "Third" })
                 {
                     var node = new BaseDataVariableState(null)
@@ -2385,7 +2393,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                         AccessLevel = AccessLevels.CurrentRead,
                         UserAccessLevel = AccessLevels.CurrentRead
                     };
-                    await AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(node, cancellationToken).ConfigureAwait(false);
                 }
             }
 

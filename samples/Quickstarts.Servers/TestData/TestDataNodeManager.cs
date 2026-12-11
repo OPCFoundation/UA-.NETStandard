@@ -47,10 +47,19 @@ namespace TestData
             IServerInternal server,
             ApplicationConfiguration configuration,
             string[] namespaceUris)
-            : base(server, configuration, server.Telemetry.CreateLogger<TestDataNodeManager>())
+            : base(server, configuration, server.Telemetry.CreateLogger<TestDataNodeManager>(), namespaceUris)
         {
-            // update the namespaces.
-            NamespaceUris = namespaceUris;
+            // ensure the namespace used by the node manager is in the server's namespace table.
+            m_typeNamespaceIndex = Server.NamespaceUris.GetIndexOrAppend(Namespaces.TestData);
+            m_namespaceIndex = Server.NamespaceUris
+                .GetIndexOrAppend(Namespaces.TestData + "Instance");
+
+            // counter identifiers in the instance namespace. The factory's
+            // counter starts far above any authored identifier, which is
+            // what NextUnusedId used to be configured for.
+            NodeIdFactory = NodeIdFactory
+                .WithMode(NodeIdAssignmentMode.Counter)
+                .WithDefaultNamespaceIndex(m_namespaceIndex);
 
             Server.Factory.Builder.AddTestData().Commit();
 
@@ -141,28 +150,12 @@ namespace TestData
         /// <summary>
         /// Does any initialization required before the address space can be used.
         /// </summary>
-        /// <remarks>
-        /// The externalReferences is an out parameter that allows the node manager to link to nodes
-        /// in other node managers. For example, the 'Objects' node is managed by the server node manager (ServerNodeManager) and
-        /// should have a reference to the root folder node(s) exposed by this node manager.
-        /// </remarks>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        /// <param name="activation">The activation.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        private ValueTask InitializeTestDataAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
         {
-            // ensure the namespace used by the node manager is in the server's namespace table.
-            m_typeNamespaceIndex = Server.NamespaceUris.GetIndexOrAppend(Namespaces.TestData);
-            m_namespaceIndex = Server.NamespaceUris
-                .GetIndexOrAppend(Namespaces.TestData + "Instance");
-
-            // counter identifiers in the instance namespace. The factory's
-            // counter starts far above any authored identifier, which is
-            // what NextUnusedId used to be configured for.
-            NodeIdFactory = NodeIdFactory
-                .WithMode(NodeIdAssignmentMode.Counter)
-                .WithDefaultNamespaceIndex(m_namespaceIndex);
-
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
 
 #if CONDITION_SAMPLES
             // start monitoring the system status.
@@ -254,15 +247,43 @@ namespace TestData
                     m_system.GetRandomVector(),
                     null!);
             }
+            return default;
         }
 
         /// <summary>
-        /// Loads a node set from a file or resource and adds them to the set of predefined nodes.
+        /// Loads the TestData model and upgrades its passive instances to the model's
+        /// active node classes.
         /// </summary>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(ISystemContext context,
-            CancellationToken cancellationToken = default)
+        /// <param name="definition">The definition builder.</param>
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            return new ValueTask<NodeStateCollection>(new NodeStateCollection().AddTestData(context));
+            base.DefineAddressSpace(definition);
+            definition.AddNodes(static context => new NodeStateCollection().AddTestData(context));
+            Upgrade(definition, ObjectTypes.TestSystemConditionType, static parent => new TestSystemConditionState(parent));
+            Upgrade(definition, ObjectTypes.ScalarValueObjectType, static parent => new ScalarValueObjectState(parent));
+            Upgrade(definition, ObjectTypes.StructureValueObjectType, static parent => new StructureValueObjectState(parent));
+            Upgrade(definition, ObjectTypes.AnalogScalarValueObjectType, static parent => new AnalogScalarValueObjectState(parent));
+            Upgrade(definition, ObjectTypes.ArrayValueObjectType, static parent => new ArrayValueObjectState(parent));
+            Upgrade(definition, ObjectTypes.AnalogArrayValueObjectType, static parent => new AnalogArrayValueObjectState(parent));
+            Upgrade(definition, ObjectTypes.UserScalarValueObjectType, static parent => new UserScalarValueObjectState(parent));
+            Upgrade(definition, ObjectTypes.UserArrayValueObjectType, static parent => new UserArrayValueObjectState(parent));
+            Upgrade(definition, ObjectTypes.MethodTestType, static parent => new MethodTestState(parent));
+            Upgrade(definition, VariableTypes.ScalarStructureVariableType, static parent => new ScalarStructureVariableState(parent));
+            Upgrade(definition, VariableTypes.VectorVariableType, static parent => new VectorVariableState(parent));
+            definition.Configure(InitializeTestDataAsync);
+        }
+
+        private static void Upgrade<TState>(
+            AddressSpaceDefinitionBuilder definition,
+            uint typeId,
+            Func<NodeState?, TState> create)
+            where TState : NodeState
+        {
+            definition.OnInstanceOf<TState>(
+                new ExpandedNodeId(typeId, Namespaces.TestData),
+                static (_, _) => { },
+                create,
+                includeSubtypes: false);
         }
 
         /// <summary>
@@ -277,164 +298,6 @@ namespace TestData
         protected override IHistorianProvider? GetHistorianProvider(NodeState node)
         {
             return m_system.Historian;
-        }
-
-        /// <summary>
-        /// Replaces the generic node with a node specific to the model.
-        /// </summary>
-        protected override ValueTask<NodeState> AddBehaviourToPredefinedNodeAsync(
-            ISystemContext context,
-            NodeState predefinedNode,
-            CancellationToken cancellationToken = default)
-        {
-            if (predefinedNode is BaseObjectState passiveNode)
-            {
-                NodeId typeId = passiveNode.TypeDefinitionId;
-
-                if (!IsNodeIdInNamespace(typeId) || !typeId.TryGetValue(out uint typeIdNumeric))
-                {
-                    return new ValueTask<NodeState>(predefinedNode);
-                }
-
-                switch (typeIdNumeric)
-                {
-                    case ObjectTypes.TestSystemConditionType:
-                    {
-                        if (passiveNode is not TestSystemConditionState activeNode)
-                        {
-                            activeNode = new TestSystemConditionState(passiveNode.Parent);
-                            activeNode.Create(context, passiveNode);
-
-                            passiveNode.Parent?.ReplaceChild(context, activeNode);
-                        }
-                        return new ValueTask<NodeState>(activeNode);
-                    }
-                    case ObjectTypes.ScalarValueObjectType:
-                    {
-                        if (passiveNode is not ScalarValueObjectState activeNode)
-                        {
-                            activeNode = new ScalarValueObjectState(passiveNode.Parent);
-                            activeNode.Create(context, passiveNode);
-
-                            passiveNode.Parent?.ReplaceChild(context, activeNode);
-                        }
-                        return new ValueTask<NodeState>(activeNode);
-                    }
-                    case ObjectTypes.StructureValueObjectType:
-                    {
-                        if (passiveNode is not StructureValueObjectState activeNode)
-                        {
-                            activeNode = new StructureValueObjectState(passiveNode.Parent);
-                            activeNode.Create(context, passiveNode);
-
-                            passiveNode.Parent?.ReplaceChild(context, activeNode);
-                        }
-                        return new ValueTask<NodeState>(activeNode);
-                    }
-                    case ObjectTypes.AnalogScalarValueObjectType:
-                    {
-                        if (passiveNode is not AnalogScalarValueObjectState activeNode)
-                        {
-                            activeNode = new AnalogScalarValueObjectState(passiveNode.Parent);
-                            activeNode.Create(context, passiveNode);
-
-                            passiveNode.Parent?.ReplaceChild(context, activeNode);
-                        }
-                        return new ValueTask<NodeState>(activeNode);
-                    }
-                    case ObjectTypes.ArrayValueObjectType:
-                    {
-                        if (passiveNode is not ArrayValueObjectState activeNode)
-                        {
-                            activeNode = new ArrayValueObjectState(passiveNode.Parent);
-                            activeNode.Create(context, passiveNode);
-
-                            passiveNode.Parent?.ReplaceChild(context, activeNode);
-                        }
-                        return new ValueTask<NodeState>(activeNode);
-                    }
-                    case ObjectTypes.AnalogArrayValueObjectType:
-                    {
-                        if (passiveNode is not AnalogArrayValueObjectState activeNode)
-                        {
-                            activeNode = new AnalogArrayValueObjectState(passiveNode.Parent);
-                            activeNode.Create(context, passiveNode);
-
-                            passiveNode.Parent?.ReplaceChild(context, activeNode);
-                        }
-                        return new ValueTask<NodeState>(activeNode);
-                    }
-                    case ObjectTypes.UserScalarValueObjectType:
-                    {
-                        if (passiveNode is not UserScalarValueObjectState activeNode)
-                        {
-                            activeNode = new UserScalarValueObjectState(passiveNode.Parent);
-                            activeNode.Create(context, passiveNode);
-
-                            passiveNode.Parent?.ReplaceChild(context, activeNode);
-                        }
-                        return new ValueTask<NodeState>(activeNode);
-                    }
-                    case ObjectTypes.UserArrayValueObjectType:
-                    {
-                        if (passiveNode is not UserArrayValueObjectState activeNode)
-                        {
-                            activeNode = new UserArrayValueObjectState(passiveNode.Parent);
-                            activeNode.Create(context, passiveNode);
-
-                            passiveNode.Parent?.ReplaceChild(context, activeNode);
-                        }
-                        return new ValueTask<NodeState>(activeNode);
-                    }
-                    case ObjectTypes.MethodTestType:
-                    {
-                        if (passiveNode is not MethodTestState activeNode)
-                        {
-                            activeNode = new MethodTestState(passiveNode.Parent);
-                            activeNode.Create(context, passiveNode);
-
-                            passiveNode.Parent?.ReplaceChild(context, activeNode);
-                        }
-                        return new ValueTask<NodeState>(activeNode);
-                    }
-                }
-            }
-            else if (predefinedNode is BaseVariableState variableNode)
-            {
-                NodeId typeId = variableNode.TypeDefinitionId;
-
-                if (!IsNodeIdInNamespace(typeId) || !typeId.TryGetValue(out uint typeIdNumeric))
-                {
-                    return new ValueTask<NodeState>(predefinedNode);
-                }
-
-                switch (typeIdNumeric)
-                {
-                    case VariableTypes.ScalarStructureVariableType:
-                    {
-                        if (variableNode is not ScalarStructureVariableState activeNode)
-                        {
-                            activeNode = new ScalarStructureVariableState(variableNode.Parent);
-                            activeNode.Create(context, variableNode);
-
-                            variableNode.Parent?.ReplaceChild(context, activeNode);
-                        }
-                        return new ValueTask<NodeState>(activeNode);
-                    }
-                    case VariableTypes.VectorVariableType:
-                    {
-                        if (variableNode is not VectorVariableState activeNode)
-                        {
-                            activeNode = new VectorVariableState(variableNode.Parent);
-                            activeNode.Create(context, variableNode);
-
-                            variableNode.Parent?.ReplaceChild(context, activeNode);
-                        }
-                        return new ValueTask<NodeState>(activeNode);
-                    }
-                }
-            }
-            return new ValueTask<NodeState>(predefinedNode);
         }
 
         /// <summary>

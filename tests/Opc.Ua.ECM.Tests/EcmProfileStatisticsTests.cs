@@ -235,7 +235,7 @@ namespace Opc.Ua.ECM.Tests
                 BrowseName = new QualifiedName("Device", manager.InstanceNamespaceIndex),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.BaseObjectType
             };
-            await manager.AddPredefinedNodeAsync(parent);
+            await manager.AddressSpace.AddNodeAsync(parent);
 
             EcmMeasurementBinding binding = await manager.CreateMeasurementAsync(
                 new QualifiedName("Meter", manager.InstanceNamespaceIndex),
@@ -297,7 +297,7 @@ namespace Opc.Ua.ECM.Tests
                 BrowseName = new QualifiedName("Device", manager.InstanceNamespaceIndex),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.BaseObjectType
             };
-            await manager.AddPredefinedNodeAsync(parent);
+            await manager.AddressSpace.AddNodeAsync(parent);
             EcmMeasurementBinding binding = await manager.CreateMeasurementAsync(
                 new QualifiedName("Meter", manager.InstanceNamespaceIndex),
                 provider,
@@ -353,7 +353,7 @@ namespace Opc.Ua.ECM.Tests
                 BrowseName = new QualifiedName("Device", manager.InstanceNamespaceIndex),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.BaseObjectType
             };
-            await manager.AddPredefinedNodeAsync(parent);
+            await manager.AddressSpace.AddNodeAsync(parent);
             EcmMeasurementBinding binding = await manager.CreateMeasurementAsync(
                 new QualifiedName("Meter", manager.InstanceNamespaceIndex),
                 provider,
@@ -400,7 +400,7 @@ namespace Opc.Ua.ECM.Tests
                 BrowseName = new QualifiedName("Device", manager.InstanceNamespaceIndex),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.BaseObjectType
             };
-            await manager.AddPredefinedNodeAsync(parent);
+            await manager.AddressSpace.AddNodeAsync(parent);
             EcmMeasurementBinding binding = await manager.CreateMeasurementAsync(
                 new QualifiedName("Meter", manager.InstanceNamespaceIndex),
                 provider,
@@ -434,7 +434,7 @@ namespace Opc.Ua.ECM.Tests
                 BrowseName = new QualifiedName("Device", manager.InstanceNamespaceIndex),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.BaseObjectType
             };
-            await manager.AddPredefinedNodeAsync(parent);
+            await manager.AddressSpace.AddNodeAsync(parent);
 
             await Assert.ThatAsync(
                 async () => await manager.CreateMeasurementAsync(
@@ -463,7 +463,7 @@ namespace Opc.Ua.ECM.Tests
                 BrowseName = new QualifiedName("Device", manager.InstanceNamespaceIndex),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.BaseObjectType
             };
-            await manager.AddPredefinedNodeAsync(parent);
+            await manager.AddressSpace.AddNodeAsync(parent);
 
             await Assert.ThatAsync(
                 async () => await manager.CreateMeasurementAsync(
@@ -500,7 +500,7 @@ namespace Opc.Ua.ECM.Tests
                 BrowseName = new QualifiedName("Device", manager.InstanceNamespaceIndex),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.BaseObjectType
             };
-            await manager.AddPredefinedNodeAsync(parent);
+            await manager.AddressSpace.AddNodeAsync(parent);
 
             await Assert.ThatAsync(
                 async () => await manager.CreateMeasurementAsync(
@@ -1429,7 +1429,7 @@ namespace Opc.Ua.ECM.Tests
                 BrowseName = new QualifiedName("Device", manager.InstanceNamespaceIndex),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.BaseObjectType
             };
-            await manager.AddPredefinedNodeAsync(parent);
+            await manager.AddressSpace.AddNodeAsync(parent);
             return parent;
         }
 

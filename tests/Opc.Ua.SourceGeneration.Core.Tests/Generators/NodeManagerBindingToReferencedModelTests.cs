@@ -48,7 +48,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
 
             // The predefined nodes come from the referenced assembly's
             // model composer — the whole point of the mode.
-            Assert.That(mgr, Does.Contain("LoadPredefinedNodesAsync"));
+            Assert.That(mgr, Does.Contain("definition.AddNodes("));
             Assert.That(mgr, Does.Match(
                 @"global::TestModel\.TestModelExtensions\.AddTestModel\("));
         }

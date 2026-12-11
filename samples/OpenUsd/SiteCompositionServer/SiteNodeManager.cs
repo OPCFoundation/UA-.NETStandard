@@ -97,36 +97,30 @@ namespace SiteComposition
         private ushort SiteNamespaceIndex => NamespaceIndexes[0];
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            base.DefineAddressSpace(definition);
+            definition.AddNodes(CreatePredefinedNodes);
+        }
+
+        private static NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
             var nodes = new NodeStateCollection();
             nodes.AddOpcUaXRegistry(context);
             nodes.AddOpcUaOpenUsd(context);
-            return new ValueTask<NodeStateCollection>(nodes);
+            return nodes;
         }
 
         /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override async ValueTask ConfigureAsync(
+            INodeManagerBuilder builder,
+            CancellationToken cancellationToken)
         {
-            await LoadPredefinedNodesAsync(SystemContext, externalReferences, cancellationToken)
-                .ConfigureAwait(false);
-
-            NodeManagerBuilder builder = CreateFluentBuilder(SiteNamespaceIndex);
             MaterialiseSiteTopology(builder);
             await MaterialiseOpenUsdFacilityAsync(cancellationToken).ConfigureAwait(false);
             await MaterialiseCrossServerCompositionAsync(cancellationToken).ConfigureAwait(false);
 
-            LinkOpenUsdRootToServer(externalReferences);
-
-            // Registers the site subtree and mirrors its inverse Organizes
-            // reference to the Objects folder into externalReferences.
-            await RegisterAuthoredNodesAsync(builder, cancellationToken).ConfigureAwait(false);
-            await CompleteConfigureAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-            await builder.SealAsync(cancellationToken).ConfigureAwait(false);
+            await LinkOpenUsdRootToServerAsync(cancellationToken).ConfigureAwait(false);
 
             m_log.SiteAddressSpaceReady(
                 m_options.PumpServerEndpointUrl ?? "(none)",
@@ -138,7 +132,7 @@ namespace SiteComposition
         /// real server rather than a bare stage host.
         /// </summary>
         /// <param name="builder">The fluent builder staging the site subtree.</param>
-        private void MaterialiseSiteTopology(NodeManagerBuilder builder)
+        private void MaterialiseSiteTopology(INodeManagerBuilder builder)
         {
             var areas = new FolderState(null)
             {
@@ -231,7 +225,7 @@ namespace SiteComposition
             // to register its own subtree - otherwise it browses from nowhere and a
             // connector reports that the server publishes no representation at all.
             SystemContext.AssignInstanceChildNodeIds(site);
-            await AddPredefinedNodeAsync(site, cancellationToken)
+            await AddressSpace.AddNodeAsync(site, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -315,7 +309,7 @@ namespace SiteComposition
                 UsdAssetDelivery.AttachStageAssets(SystemContext, m_siteStage, ns, served, "site");
 
                 SystemContext.AssignInstanceChildNodeIds(root);
-                await AddPredefinedNodeAsync(root, cancellationToken)
+                await AddressSpace.AddNodeAsync(root, cancellationToken)
                     .ConfigureAwait(false);
                 m_openUsdRoot = root;
             }
@@ -363,20 +357,19 @@ namespace SiteComposition
         /// <summary>
         /// Makes the OpenUSD facility browsable from the Server Object.
         /// </summary>
-        /// <param name="externalReferences">The shared reference dictionary.</param>
-        private void LinkOpenUsdRootToServer(IDictionary<NodeId, IList<IReference>> externalReferences)
+        /// <param name="cancellationToken">The cancellation token.</param>
+        private async ValueTask LinkOpenUsdRootToServerAsync(CancellationToken cancellationToken)
         {
             if (m_openUsdRoot == null)
             {
                 return;
             }
-            if (!externalReferences.TryGetValue(Opc.Ua.ObjectIds.Server, out IList<IReference>? refs))
-            {
-                refs = new List<IReference>();
-                externalReferences[Opc.Ua.ObjectIds.Server] = refs;
-            }
-            refs.Add(new NodeStateReference(
-                ReferenceTypeIds.HasComponent, false, m_openUsdRoot.NodeId));
+            await AddressSpace.AddReferenceAsync(
+                Opc.Ua.ObjectIds.Server,
+                ReferenceTypeIds.HasComponent,
+                false,
+                m_openUsdRoot.NodeId,
+                cancellationToken).ConfigureAwait(false);
         }
 
     }

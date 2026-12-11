@@ -118,11 +118,15 @@ namespace Opc.Ua.AMB.Server
         public ArrayOf<string> ServerProfiles => AmbConformance.EvaluateProfiles(ConformanceUnits);
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            return new ValueTask<NodeStateCollection>(new NodeStateCollection().AddOpcUaAMB(context));
+            base.DefineAddressSpace(definition);
+            definition.AddNodes(CreatePredefinedNodes);
+        }
+
+        private NodeStateCollection CreatePredefinedNodes(ISystemContext context)
+        {
+            return new NodeStateCollection().AddOpcUaAMB(context);
         }
 
         /// <inheritdoc/>

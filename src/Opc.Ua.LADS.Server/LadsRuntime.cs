@@ -808,17 +808,18 @@ namespace Opc.Ua.LADS.Server
     internal sealed class LadsNodeOperations : ILadsNodeOperations
     {
         /// <inheritdoc/>
-        public ValueTask AddAsync(
+        public async ValueTask AddAsync(
             DiNodeManager manager, BaseInstanceState node, CancellationToken cancellationToken)
         {
-            return manager.AddPredefinedNodeAsync(node, cancellationToken);
+            // the runtime versions the owning set itself.
+            await manager.AddressSpace.AddNodeAsync(node, new AddNodeOptions { EmitModelChange = false }, cancellationToken).ConfigureAwait(false);
         }
 
         /// <inheritdoc/>
         public async ValueTask RemoveAsync(
             DiNodeManager manager, BaseInstanceState node, CancellationToken cancellationToken)
         {
-            bool removed = await manager.DeleteNodeAsync(manager.SystemContext, node.NodeId, cancellationToken)
+            bool removed = await manager.AddressSpace.RemoveNodeAsync(node.NodeId, cancellationToken)
                 .ConfigureAwait(false);
             if (!removed && ReferenceEquals(manager.FindPredefinedNode(node.NodeId), node))
             {

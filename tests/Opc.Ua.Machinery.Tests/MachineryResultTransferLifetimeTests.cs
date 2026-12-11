@@ -721,7 +721,7 @@ namespace Opc.Ua.Machinery.Tests
             /// </summary>
             public async Task InitializeAsync()
             {
-                await Manager.AddPredefinedNodeAsync(Transfer);
+                await Manager.AddressSpace.AddNodeAsync(Transfer);
                 InitialNodeCount = Manager.NodeCount;
             }
 
@@ -823,7 +823,7 @@ namespace Opc.Ua.Machinery.Tests
             public Func<FileState, CancellationToken, ValueTask>? RegisteringFile { get; set; }
 
             /// <summary>
-            /// Gets or sets a barrier after a file and its descendants have been indexed.
+            /// Gets or sets a barrier after a file has been indexed, while its children are registered.
             /// </summary>
             public Func<FileState, CancellationToken, ValueTask>? RegisteredFile { get; set; }
 
@@ -848,17 +848,39 @@ namespace Opc.Ua.Machinery.Tests
             public int NodeCount => PredefinedNodes.Count;
 
             /// <inheritdoc/>
-            protected override async ValueTask AddPredefinedNodeAsync(
-                ISystemContext context, NodeState node, PredefinedNodeRegistration registration, CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                // the file hook runs before the file is indexed; the hook of its Size
+                // property runs once the file itself is indexed and its children are
+                // being registered, so the barrier holds a partially indexed file.
+                definition.OnInstanceOf(
+                    global::Opc.Ua.ObjectTypeIds.FileType,
+                    new InstanceHook<BaseObjectState>(OnRegisteringFileAsync),
+                    includeSubtypes: false);
+                definition.OnInstanceOf(
+                    global::Opc.Ua.VariableTypeIds.PropertyType,
+                    new InstanceHook<BaseVariableState>(OnRegisteringFilePropertyAsync),
+                    includeSubtypes: false);
+            }
+
+            private async ValueTask OnRegisteringFileAsync(InstanceHookContext context, BaseObjectState node)
             {
                 if (node is FileState staged && RegisteringFile != null)
                 {
-                    await RegisteringFile(staged, cancellationToken);
+                    await RegisteringFile(staged, context.CancellationToken);
                 }
-                await base.AddPredefinedNodeAsync(context, node, registration, cancellationToken);
-                if (node is FileState file && RegisteredFile != null)
+            }
+
+            private async ValueTask OnRegisteringFilePropertyAsync(
+                InstanceHookContext context,
+                BaseVariableState node)
+            {
+                if (node.Parent is FileState file &&
+                    node.BrowseName.Name == global::Opc.Ua.BrowseNames.Size &&
+                    RegisteredFile != null)
                 {
-                    await RegisteredFile(file, cancellationToken);
+                    await RegisteredFile(file, context.CancellationToken);
                 }
             }
 

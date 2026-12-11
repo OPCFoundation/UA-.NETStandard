@@ -320,7 +320,7 @@ namespace Opc.Ua.Server
         ValueTask IAliasNameMaterializerHost.RegisterNodeAsync(
             NodeState node, CancellationToken cancellationToken)
         {
-            return AddPredefinedNodeAsync(node, cancellationToken);
+            return new ValueTask(AddressSpace.AddNodeAsync(node, cancellationToken).AsTask());
         }
 
         /// <inheritdoc/>
@@ -328,7 +328,7 @@ namespace Opc.Ua.Server
             NodeId nodeId,
             CancellationToken cancellationToken)
         {
-            await DeleteNodeAsync(SystemContext, nodeId, cancellationToken)
+            await AddressSpace.RemoveNodeAsync(nodeId, cancellationToken)
                 .ConfigureAwait(false);
         }
 

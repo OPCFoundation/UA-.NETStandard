@@ -138,7 +138,7 @@ namespace Opc.Ua.Vision.Server
         }
 
         /// <summary>
-        /// Registers a node, giving it and its children the reference type and
+        /// Gives the children of every registered instance the reference type and
         /// type definition an instance node is not valid without.
         /// </summary>
         /// <remarks>
@@ -158,23 +158,38 @@ namespace Opc.Ua.Vision.Server
         /// which is how this was found.
         /// </para>
         /// </remarks>
-        /// <param name="context">
-        /// The system context to resolve default type definitions against.
-        /// </param>
-        /// <param name="node">The node to register.</param>
-        /// <param name="registration">The registration the node is part of.</param>
-        /// <param name="cancellationToken">Cancels the registration.</param>
-        protected override ValueTask AddPredefinedNodeAsync(
-            ISystemContext context,
-            NodeState node,
-            PredefinedNodeRegistration registration,
-            CancellationToken cancellationToken = default)
+        /// <param name="definition">The definition builder.</param>
+        private static void NormalizeRegisteredInstances(AddressSpaceDefinitionBuilder definition)
         {
-            if (node != null)
+            // Instance hooks run parent first, so a child whose type definition is
+            // filled in here is matched, and normalized, when its own turn comes.
+            definition
+                .OnInstanceOf<NodeState>(
+                    Opc.Ua.ObjectTypeIds.BaseObjectType,
+                    static (hook, node) => NormalizeChildren(hook.SystemContext, node))
+                .OnInstanceOf<NodeState>(
+                    Opc.Ua.VariableTypeIds.BaseVariableType,
+                    static (hook, node) => NormalizeChildren(hook.SystemContext, node));
+        }
+
+        private static void NormalizeChildren(ISystemContext context, NodeState node)
+        {
+            var children = new List<BaseInstanceState>();
+            node.GetChildren(context, children);
+            for (int ii = 0; ii < children.Count; ii++)
             {
-                NormalizeInstanceMetadata(context, node);
+                BaseInstanceState child = children[ii];
+                if (child.ReferenceTypeId.IsNull)
+                {
+                    child.ReferenceTypeId = child is PropertyState
+                        ? ReferenceTypeIds.HasProperty
+                        : ReferenceTypeIds.HasComponent;
+                }
+                if (child.TypeDefinitionId.IsNull)
+                {
+                    child.TypeDefinitionId = child.GetDefaultTypeDefinitionId(context);
+                }
             }
-            return base.AddPredefinedNodeAsync(context, node!, registration, cancellationToken);
         }
 
         internal static void NormalizeInstanceMetadata(ISystemContext context, NodeState node)
@@ -226,26 +241,38 @@ namespace Opc.Ua.Vision.Server
         }
 
         /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            await LoadPredefinedNodesAsync(SystemContext, externalReferences, cancellationToken)
-                .ConfigureAwait(false);
+            base.DefineAddressSpace(definition);
+            NormalizeRegisteredInstances(definition);
+            definition
+                .AddNodes(CreatePredefinedNodes)
+                .Configure(ConfigureVisionActivationAsync)
+                .OnActivated(CompleteVisionAsync);
+        }
+
+        private async ValueTask ConfigureVisionActivationAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
+        {
             RegisterEncodeables(SystemContext);
-            m_root = await GetOrCreateRootAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+            m_root = await GetOrCreateRootAsync(cancellationToken).ConfigureAwait(false);
             if (m_runner != null)
             {
                 await m_runner.RunAsync(this, m_root, m_options, cancellationToken).ConfigureAwait(false);
             }
-            PublishServerProfiles();
-            m_dispatcherLogger.NodeManagerReady();
         }
 
-        /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        private ValueTask CompleteVisionAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
+        {
+            PublishServerProfiles();
+            m_dispatcherLogger.NodeManagerReady();
+            return default;
+        }
+
+        private NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
             if (context == null)
             {
@@ -256,7 +283,7 @@ namespace Opc.Ua.Vision.Server
             {
                 m_providers[ii].AddPredefinedNodes(nodes, context);
             }
-            return new ValueTask<NodeStateCollection>(nodes);
+            return nodes;
         }
 
         /// <summary>
@@ -383,7 +410,6 @@ namespace Opc.Ua.Vision.Server
         }
 
         private async ValueTask<VisionRootState> GetOrCreateRootAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
             CancellationToken cancellationToken)
         {
             var rootId = ExpandedNodeId.ToNodeId(
@@ -395,15 +421,13 @@ namespace Opc.Ua.Vision.Server
                 return existing;
             }
             VisionRootState root = CreateRoot();
-            await AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
-            if (!externalReferences.TryGetValue(ObjectIds.Server, out IList<IReference>? references))
-            {
-                externalReferences[ObjectIds.Server] = references = [];
-            }
-            references.Add(new NodeStateReference(
+            await AddressSpace.AddNodeAsync(root, cancellationToken).ConfigureAwait(false);
+            await AddressSpace.AddReferenceAsync(
+                ObjectIds.Server,
                 ReferenceTypeIds.HasComponent,
                 false,
-                root.NodeId));
+                root.NodeId,
+                cancellationToken).ConfigureAwait(false);
             return root;
         }
 
@@ -412,7 +436,7 @@ namespace Opc.Ua.Vision.Server
             root.CreateOrReplaceSensors(SystemContext, null);
             if (root.Sensors is FolderState sensors && FindPredefinedNode<NodeState>(sensors.NodeId) == null)
             {
-                await AddPredefinedNodeAsync(sensors, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(sensors, cancellationToken).ConfigureAwait(false);
             }
         }
 

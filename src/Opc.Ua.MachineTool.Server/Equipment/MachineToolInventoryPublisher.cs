@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Di.Server;
 using Opc.Ua.Machinery.Server;
+using Opc.Ua.Server;
 using Opc.Ua.Server.NodeManager;
 
 namespace Opc.Ua.MachineTool.Server
@@ -364,7 +365,11 @@ namespace Opc.Ua.MachineTool.Server
                     addition.Registered = true;
                     if (!ReferenceEquals(Context.Manager.FindPredefinedNode(addition.Node.NodeId), addition.Node))
                     {
-                        await Context.Manager.AddPredefinedNodeAsync(addition.Node, cancellationToken)
+                        // the batch publishes one model change on commit.
+                        await Context.Manager.AddressSpace.AddNodeAsync(
+                                addition.Node,
+                                new AddNodeOptions { EmitModelChange = false },
+                                cancellationToken)
                             .ConfigureAwait(false);
                     }
                 }
@@ -547,8 +552,10 @@ namespace Opc.Ua.MachineTool.Server
             if ((owned.Registered || m_owned.ContainsKey(owned.Node.NodeId)) &&
                 ReferenceEquals(Context.Manager.FindPredefinedNode(owned.Node.NodeId), owned.Node))
             {
-                await Context.Manager.DeleteNodeAsync(
-                    Context.Manager.SystemContext, owned.Node.NodeId, emitModelChange: false, CancellationToken.None)
+                await Context.Manager.AddressSpace.RemoveNodeAsync(
+                        owned.Node.NodeId,
+                        new RemoveNodeOptions { EmitModelChange = false },
+                        CancellationToken.None)
                     .ConfigureAwait(false);
             }
             var errors = new List<Exception>();

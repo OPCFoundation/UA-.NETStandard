@@ -649,29 +649,11 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Registers a node, and everything below it, with the NodeManager so
-        /// it can be browsed and read.
-        /// </summary>
-        /// <remarks>
-        /// Synchronous because the fluent authoring surface builds a graph
-        /// inside a caller's <c>Configure</c> delegate, which has nowhere to
-        /// await. A NodeManager that cannot register synchronously is free
-        /// to make this a no-op.
-        /// <see cref="AsyncCustomNodeManager"/> assigns missing instance
-        /// NodeIds and raises the same per-node added notifications as its
-        /// asynchronous registration, but cannot attach asynchronous
-        /// behaviour: nodes that need it are registered with
-        /// <c>AddPredefinedNodeAsync</c>.
-        /// </remarks>
-        /// <param name="node">The node to register.</param>
-        void AddNode(NodeState node);
-
-        /// <summary>
         /// Registers a node as a root notifier, so events it reports reach
         /// subscribers of the Server object.
         /// </summary>
         /// <remarks>
-        /// Synchronous for the same reason as <see cref="AddNode"/>.
+        /// Synchronous so it can run under the caller's locks.
         /// </remarks>
         /// <param name="notifier">The notifier to register.</param>
         void AddRootNotifier(NodeState notifier);

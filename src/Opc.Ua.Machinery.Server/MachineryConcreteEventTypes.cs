@@ -92,8 +92,8 @@ namespace Opc.Ua.Machinery.Server
                     IsAbstract = false,
                     IsPartOfTypeHierarchy = true
                 };
-                await manager
-                    .AddPredefinedNodeAsync(eventType, cancellationToken)
+                await manager.AddressSpace
+                    .AddNodeAsync(eventType, cancellationToken)
                     .ConfigureAwait(false);
                 return nodeId;
             }

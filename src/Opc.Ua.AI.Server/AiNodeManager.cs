@@ -137,9 +137,14 @@ namespace Opc.Ua.AI.Server
         public NodeId LearningJobId => m_learningJob?.NodeId ?? NodeId.Null;
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            base.DefineAddressSpace(definition);
+            definition.AddNodes(CreatePredefinedNodes);
+            definition.Configure(ConfigureAIAddressSpaceAsync);
+        }
+
+        private NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
             // In dependency order. The AI types subtype xRegistry ones, so loading
             // only the AI model would leave every one of those supertypes dangling
@@ -147,7 +152,7 @@ namespace Opc.Ua.AI.Server
             var nodes = new NodeStateCollection();
             nodes.AddOpcUaXRegistry(context);
             nodes.AddOpcUaAI(context);
-            return new ValueTask<NodeStateCollection>(SortBySupertype(nodes));
+            return SortBySupertype(nodes);
         }
 
         /// <summary>
@@ -215,32 +220,6 @@ namespace Opc.Ua.AI.Server
             }
 
             sorted.Add(node);
-        }
-
-        /// <inheritdoc/>
-        protected override async ValueTask AddPredefinedNodeAsync(
-            ISystemContext context,
-            NodeState node,
-            PredefinedNodeRegistration registration,
-            CancellationToken cancellationToken = default)
-        {
-            try
-            {
-                await base.AddPredefinedNodeAsync(context, node, registration, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                // The type table reports a rejected node as a bare status code with
-                // no indication of which node it was, which makes a model that fails
-                // to load nearly impossible to diagnose. Naming the node costs
-                // nothing on the path that works.
-                throw new ServiceResultException(
-                    StatusCodes.BadNodeIdInvalid,
-                    FormattableString.Invariant(
-                        $"Could not add {node.BrowseName} ({node.NodeId}): {ex.Message}"),
-                    ex);
-            }
         }
 
         /// <summary>

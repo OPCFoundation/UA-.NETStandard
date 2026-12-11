@@ -29,7 +29,7 @@ namespace Opc.Ua.AMB.Server.Assets
             {
                 node.NodeId = handle.Owner.New(handle.Context, node);
             }
-            handle.Owner.AddNode(node);
+            handle.AddressSpace.AddNode(node);
         }
 
         /// <summary>

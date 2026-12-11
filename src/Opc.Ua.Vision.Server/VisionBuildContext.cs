@@ -119,7 +119,7 @@ namespace Opc.Ua.Vision.Server
                 NormalizeInstanceMetadata(node);
                 if (Manager.FindPredefinedNode<NodeState>(node.NodeId) == null)
                 {
-                    await Manager.AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
+                    await Manager.AddressSpace.AddNodeAsync(node, cancellationToken).ConfigureAwait(false);
                 }
             }
             m_pendingRegistrations.Clear();

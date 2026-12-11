@@ -33,11 +33,16 @@ namespace Opc.Ua.SourceGeneration
                 /// <c>{{Tokens.NamespaceUri}}</c> namespace.
                 /// </summary>
                 /// <remarks>
-                /// Implement <c>partial void Configure(INodeManagerBuilder builder)</c>
-                /// in a sibling partial to wire per-node callbacks using the
-                /// fluent API in <c>Opc.Ua.Server.Fluent</c>. Wiring that has to
-                /// await — materialising instances, reading a store — goes into
-                /// an override of
+                /// The generated <c>DefineAddressSpace</c> describes the model's
+                /// predefined nodes and the fluent wiring into the manager's
+                /// immutable address space definition; the host activates it in
+                /// one step. Implement
+                /// <c>partial void Configure(INodeManagerBuilder builder)</c> in a
+                /// sibling partial to wire per-node callbacks using the fluent API
+                /// in <c>Opc.Ua.Server.Fluent</c>, and
+                /// <c>partial void Define(AddressSpaceDefinitionBuilder definition)</c>
+                /// to add instance hooks, bindings or activation steps. Wiring that
+                /// has to await goes into an override of
                 /// <c>ConfigureAsync(INodeManagerBuilder, CancellationToken)</c>,
                 /// which runs first so <c>Configure</c> sees the nodes it created.
                 /// </remarks>
@@ -46,8 +51,6 @@ namespace Opc.Ua.SourceGeneration
                     global::Opc.Ua.Server.Fluent.FluentNodeManagerBase,
                     global::Opc.Ua.Server.Nodes.INodeSetImportFactoryProvider
                 {
-                    private global::Opc.Ua.Server.Fluent.NodeManagerBuilder? __m_builder;
-
                     /// <summary>
                     /// The namespace URIs this manager owns, in the order they
                     /// are reported to the master node manager. The first entry
@@ -147,205 +150,39 @@ namespace Opc.Ua.SourceGeneration
                         global::System.Collections.Generic.List<
                             global::Opc.Ua.Server.Nodes.INodeSetImportFactory> factories);
 
-                    /// <inheritdoc/>
-                    protected override global::System.Threading.Tasks.ValueTask<global::Opc.Ua.NodeStateCollection> LoadPredefinedNodesAsync(
-                        global::Opc.Ua.ISystemContext context,
-                        global::System.Threading.CancellationToken cancellationToken = default)
+                    /// <summary>
+                    /// Describes this manager's address space: the model's
+                    /// predefined nodes and the <c>Configure</c> partials as a
+                    /// fluent configure step, followed by whatever the
+                    /// <c>Define</c> partial adds.
+                    /// </summary>
+                    /// <param name="definition">The definition builder.</param>
+                    protected override void DefineAddressSpace(
+                        global::Opc.Ua.Server.AddressSpaceDefinitionBuilder definition)
                     {
-                        return new global::System.Threading.Tasks.ValueTask<global::Opc.Ua.NodeStateCollection>(
-                            global::{{Tokens.Prefix}}.{{Tokens.Namespace}}Extensions.Add{{Tokens.Namespace}}(
-                                new global::Opc.Ua.NodeStateCollection(),
-                                context));
-                    }
-
-                    /// <inheritdoc/>
-                    public override async global::System.Threading.Tasks.ValueTask CreateAddressSpaceAsync(
-                        global::System.Collections.Generic.IDictionary<global::Opc.Ua.NodeId,
-                            global::System.Collections.Generic.IList<global::Opc.Ua.IReference>> externalReferences,
-                        global::System.Threading.CancellationToken cancellationToken = default)
-                    {
-                        await LoadPredefinedNodesAsync(SystemContext, externalReferences, cancellationToken).ConfigureAwait(false);
-
-                        ushort __nsIndex = Server.NamespaceUris.GetIndexOrAppend({{Tokens.NamespaceUri}});
-
-                        __m_builder = new global::Opc.Ua.Server.Fluent.NodeManagerBuilder(
-                            SystemContext,
-                            this,
-                            __nsIndex,
-                            __FindRootByBrowseName,
-                            __FindRootByNodeId,
-                            __FindByTypeDefinitionId,
-                            __FindByDataTypeId);
-
-                        // Attach the FluentNodeManagerBase event-source registry
-                        // to the builder so Publish(...) extensions can resolve
-                        // it before the user's Configure partial(s) run.
-                        AttachToBuilder(__m_builder);
-
-                        // The awaitable wiring seam. Runs before the synchronous
-                        // Configure partial(s) so instances it materialises are in
-                        // the address space by the time they wire callbacks.
-                        await ConfigureAsync(__m_builder, cancellationToken).ConfigureAwait(false);
-
-                        Configure(__m_builder);
-                        Configure(new {{Tokens.NodeManagerClassName}}TypedBuilder(__m_builder));
-
-                        // Register nodes created by the Configure partial(s)
-                        // through the builder's Add* methods before the
-                        // reverse-reference pass runs, so their references to
-                        // externally owned nodes are mirrored too.
-                        await RegisterAuthoredNodesAsync(__m_builder, cancellationToken).ConfigureAwait(false);
-
-                        // Mirror references from configure-created nodes to
-                        // nodes owned by other node managers (e.g. the Objects
-                        // folder) into the externalReferences dictionary.
-                        await CompleteConfigureAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-
-                        // Seals the builder, replays NotifyNodeAdded for every
-                        // predefined node so per-node lifecycle hooks fire
-                        // deterministically, and only then completes the
-                        // registrations Configure could not await (root
-                        // notifiers) and starts the simulations, so no
-                        // simulated value change can precede the OnNodeAdded
-                        // handler of its own node.
-                        await SealConfigurationAsync(__m_builder, cancellationToken).ConfigureAwait(false);
-                    }
-
-                    /// <inheritdoc/>
-                    protected override void OnPredefinedNodeAdded(
-                        global::Opc.Ua.ISystemContext context,
-                        global::Opc.Ua.NodeState node)
-                    {
-                        base.OnPredefinedNodeAdded(context, node);
-                        // nodes registered before the seal are notified by
-                        // its replay; notify only the ones added after it.
-                        if (__m_builder is { } __b)
-                        {
-                            NotifyPredefinedNodeAdded(__b, context, node);
-                        }
-                    }
-
-                    /// <inheritdoc/>
-                    protected override async global::System.Threading.Tasks.ValueTask RemovePredefinedNodeAsync(
-                        global::Opc.Ua.ISystemContext context,
-                        global::Opc.Ua.NodeState node,
-                        global::System.Collections.Generic.List<global::Opc.Ua.Server.LocalReference> referencesToRemove,
-                        global::System.Threading.CancellationToken cancellationToken = default)
-                    {
-                        if (__m_builder is { } __b)
-                        {
-                            __b.Dispatcher.NotifyNodeRemoved(context, node);
-                        }
-                        await base.RemovePredefinedNodeAsync(context, node, referencesToRemove, cancellationToken).ConfigureAwait(false);
-                    }
-
-                    private global::Opc.Ua.NodeState __FindRootByBrowseName(global::Opc.Ua.QualifiedName browseName)
-                    {
-                        if (browseName == null)
-                        {
-                            return null;
-                        }
-                        foreach (global::Opc.Ua.NodeState __node in PredefinedNodes.Values)
-                        {
-                            if (__node.BrowseName == browseName)
+                        base.DefineAddressSpace(definition);
+                        definition.AddNodes(
+                            static (global::Opc.Ua.ISystemContext context) =>
+                                global::{{Tokens.Prefix}}.{{Tokens.Namespace}}Extensions.Add{{Tokens.Namespace}}(
+                                    new global::Opc.Ua.NodeStateCollection(),
+                                    context));
+                        global::Opc.Ua.Server.Fluent.FluentAddressSpaceDefinitionExtensions.ConfigureFluent(
+                            definition,
+                            (global::Opc.Ua.Server.Fluent.INodeManagerBuilder __builder) =>
                             {
-                                return __node;
-                            }
-                        }
-                        return null;
+                                Configure(__builder);
+                                Configure(new {{Tokens.NodeManagerClassName}}TypedBuilder(__builder));
+                            });
+                        Define(definition);
                     }
 
-                    private global::Opc.Ua.NodeState __FindRootByNodeId(global::Opc.Ua.NodeId nodeId)
-                    {
-                        if (nodeId.IsNull)
-                        {
-                            return null;
-                        }
-                        return PredefinedNodes.TryGetValue(nodeId, out global::Opc.Ua.NodeState __node) ? __node : null;
-                    }
-
-                    private global::System.Collections.Generic.IReadOnlyList<global::Opc.Ua.NodeState> __FindByTypeDefinitionId(
-                        global::Opc.Ua.NodeId typeDefinitionId)
-                    {
-                        if (typeDefinitionId == null || typeDefinitionId.IsNull)
-                        {
-                            return global::System.Array.Empty<global::Opc.Ua.NodeState>();
-                        }
-
-                        var __matches = new global::System.Collections.Generic.List<global::Opc.Ua.NodeState>();
-                        var __queue = new global::System.Collections.Generic.Queue<global::Opc.Ua.NodeState>();
-                        var __seen = new global::System.Collections.Generic.HashSet<global::Opc.Ua.NodeState>();
-                        var __scratch = new global::System.Collections.Generic.List<global::Opc.Ua.BaseInstanceState>();
-                        foreach (global::Opc.Ua.NodeState __root in PredefinedNodes.Values)
-                        {
-                            if (__root != null && __seen.Add(__root))
-                            {
-                                __queue.Enqueue(__root);
-                            }
-                        }
-                        while (__queue.Count > 0)
-                        {
-                            global::Opc.Ua.NodeState __current = __queue.Dequeue();
-                            if (__current is global::Opc.Ua.BaseInstanceState __instance &&
-                                __instance.TypeDefinitionId == typeDefinitionId)
-                            {
-                                __matches.Add(__current);
-                            }
-                            __scratch.Clear();
-                            __current.GetChildren(SystemContext, __scratch);
-                            for (int __i = 0; __i < __scratch.Count; __i++)
-                            {
-                                global::Opc.Ua.BaseInstanceState __child = __scratch[__i];
-                                if (__child != null && __seen.Add(__child))
-                                {
-                                    __queue.Enqueue(__child);
-                                }
-                            }
-                        }
-                        return __matches;
-                    }
-
-                    private global::Opc.Ua.ArrayOf<global::Opc.Ua.NodeState> __FindByDataTypeId(
-                        global::Opc.Ua.NodeId dataTypeId)
-                    {
-                        if (dataTypeId == null || dataTypeId.IsNull)
-                        {
-                            return [];
-                        }
-
-                        var __matches = new global::System.Collections.Generic.List<global::Opc.Ua.NodeState>();
-                        var __queue = new global::System.Collections.Generic.Queue<global::Opc.Ua.NodeState>();
-                        var __seen = new global::System.Collections.Generic.HashSet<global::Opc.Ua.NodeState>();
-                        var __scratch = new global::System.Collections.Generic.List<global::Opc.Ua.BaseInstanceState>();
-                        foreach (global::Opc.Ua.NodeState __root in PredefinedNodes.Values)
-                        {
-                            if (__root != null && __seen.Add(__root))
-                            {
-                                __queue.Enqueue(__root);
-                            }
-                        }
-                        while (__queue.Count > 0)
-                        {
-                            global::Opc.Ua.NodeState __current = __queue.Dequeue();
-                            if (__current is global::Opc.Ua.BaseVariableState __variable &&
-                                __variable.DataType == dataTypeId)
-                            {
-                                __matches.Add(__current);
-                            }
-                            __scratch.Clear();
-                            __current.GetChildren(SystemContext, __scratch);
-                            for (int __i = 0; __i < __scratch.Count; __i++)
-                            {
-                                global::Opc.Ua.BaseInstanceState __child = __scratch[__i];
-                                if (__child != null && __seen.Add(__child))
-                                {
-                                    __queue.Enqueue(__child);
-                                }
-                            }
-                        }
-                        return new global::Opc.Ua.ArrayOf<global::Opc.Ua.NodeState>(
-                            __matches.ToArray());
-                    }
+                    /// <summary>
+                    /// User extensibility hook. Implement in a sibling
+                    /// <c>partial</c> to add instance hooks
+                    /// (<c>definition.OnInstanceOf&lt;T&gt;</c>), node bindings and
+                    /// configure or activated steps to the definition.
+                    /// </summary>
+                    partial void Define(global::Opc.Ua.Server.AddressSpaceDefinitionBuilder definition);
                 }
             }
             """);

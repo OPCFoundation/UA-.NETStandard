@@ -73,7 +73,7 @@ namespace Opc.Ua.CranesHoists.Tests
             Assert.That(created.Identification.ProductInstanceUri!.Value, Is.EqualTo("urn:crane:test:CR-1"));
             Assert.That(fixture.ReservedCount, Is.Zero);
 
-            await fixture.Manager.DeleteNodeAsync(fixture.Manager.SystemContext, originalId).ConfigureAwait(false);
+            await fixture.Manager.AddressSpace.RemoveNodeAsync(originalId).ConfigureAwait(false);
             Assert.That(machinery.MachinesFolder.ReferenceExists(
                 Opc.Ua.ReferenceTypeIds.Organizes,
                 false,
@@ -231,7 +231,8 @@ namespace Opc.Ua.CranesHoists.Tests
             ArrayOf<QualifiedName> before = fixture.Manager.ConformanceUnits;
             var name = new QualifiedName("CancelledCrane", robotics.InstanceNamespaceIndex);
             CraneMotionDeviceSystemState? failed = null;
-            await Assert.ThrowsAsync<OperationCanceledException>(async () =>
+            // the editor's gate surfaces the cancellation as a TaskCanceledException.
+            await Assert.ThatAsync(async () =>
                 await robotics.AddMotionDeviceSystemAsync(
                     name,
                     static (context, parent, browseName) =>
@@ -245,7 +246,8 @@ namespace Opc.Ua.CranesHoists.Tests
                             machine => machine.WithIdentification(failed.Identification!, Identify)));
                         system.WithRegistrationParticipant(new CancellingParticipant(
                             fixture.Manager, failed, cancellation, afterPublication));
-                    }, cancellation.Token).ConfigureAwait(false));
+                    }, cancellation.Token).ConfigureAwait(false),
+                Throws.InstanceOf<OperationCanceledException>()).ConfigureAwait(false);
             Assert.That(fixture.Manager.FindPredefinedNode(failed!.NodeId), Is.Null);
             Assert.That(fixture.ReservedCount, Is.Zero, fixture.ReservedNames);
             Assert.That(fixture.Manager.ConformanceUnits, Is.EqualTo(before));
@@ -280,7 +282,7 @@ namespace Opc.Ua.CranesHoists.Tests
             BaseObjectState existing = robotics.Context.CreateInstanceOfBaseObjectType(
                 robotics.DeviceSet, new QualifiedName("Existing", robotics.InstanceNamespaceIndex));
             robotics.DeviceSet.AddChild(existing);
-            await fixture.Manager.AddPredefinedNodeAsync(existing).ConfigureAwait(false);
+            await fixture.Manager.AddressSpace.AddNodeAsync(existing).ConfigureAwait(false);
             ServiceResultException error = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await robotics.AddMotionDeviceSystemAsync(
                     new QualifiedName("ConflictingCrane", robotics.InstanceNamespaceIndex),
@@ -375,7 +377,7 @@ namespace Opc.Ua.CranesHoists.Tests
             {
                 await BuildAsync().ConfigureAwait(false);
                 Assert.That(resource.DisposeCount, Is.Zero);
-                await fixture.Manager.DeleteNodeAsync(fixture.Manager.SystemContext, root!.NodeId)
+                await fixture.Manager.AddressSpace.RemoveNodeAsync(root!.NodeId)
                     .ConfigureAwait(false);
             }
             Assert.That(resource.DisposeCount, Is.EqualTo(1));

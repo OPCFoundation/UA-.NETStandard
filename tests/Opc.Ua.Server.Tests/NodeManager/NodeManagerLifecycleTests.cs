@@ -9039,9 +9039,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             public override bool AllowNodeManagement => true;
 
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                definition.Configure(AddRootAsync);
+            }
+
+            private async ValueTask AddRootAsync(
+                AddressSpaceActivationContext activation,
+                CancellationToken cancellationToken)
             {
                 ushort namespaceIndex = NamespaceIndexes[0];
                 NodeId externalParentId =
@@ -9097,13 +9103,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     variable.AddChild(euRange);
                 }
                 root.AddChild(variable);
-                await AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
-                MasterNodeManager.CreateExternalReference(
-                    externalReferences,
-                    externalParentId,
-                    externalReferenceTypeId,
-                    false,
-                    root.NodeId);
+                // the activation's reverse-reference pass publishes the forward end of
+                // the inverse reference to the external parent.
+                await activation.Editor.AddNodeAsync(root, cancellationToken).ConfigureAwait(false);
             }
 
             public ValueTask<ArrayOf<LocalReference>> PrepareReloadAsync(
@@ -9411,7 +9413,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Value = 42
                     };
                     root.AddChild(child);
-                    await AddPredefinedNodeAsync(child, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(child, cancellationToken).ConfigureAwait(false);
                 }
             }
 

@@ -531,9 +531,13 @@ namespace Opc.Ua.History.Tests
                 m_provider = new InMemoryHistorianProvider();
             }
 
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                definition.Configure((_, ct) => AddTestNodesAsync(ct));
+            }
+
+            private async ValueTask AddTestNodesAsync(CancellationToken cancellationToken)
             {
                 var notifier = new BaseObjectState(null);
                 notifier.CreateAsPredefinedNode(SystemContext, cancellationToken);
@@ -559,7 +563,7 @@ namespace Opc.Ua.History.Tests
                         DeleteEvent = true,
                         EventTypes = [ObjectTypeIds.BaseEventType]
                     });
-                await AddPredefinedNodeAsync(notifier,
+                await AddressSpace.AddNodeAsync(notifier,
                     cancellationToken).ConfigureAwait(false);
 
                 var variable = new BaseDataVariableState(null);
@@ -577,7 +581,7 @@ namespace Opc.Ua.History.Tests
                 variable.AccessLevel = AccessLevels.CurrentRead | AccessLevels.HistoryRead | AccessLevels.HistoryWrite;
                 variable.UserAccessLevel = variable.AccessLevel;
                 m_provider.Register(variable.NodeId, HistorianNodeCapabilities.ReadWrite);
-                await AddPredefinedNodeAsync(variable,
+                await AddressSpace.AddNodeAsync(variable,
                     cancellationToken).ConfigureAwait(false);
             }
 
@@ -595,7 +599,7 @@ namespace Opc.Ua.History.Tests
                         systemContext: SystemContext,
                         capabilities: HistorianNodeCapabilities.ReadWrite,
                         autoCapture: false);
-                await AddPredefinedNodeAsync(variable, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(variable, cancellationToken).ConfigureAwait(false);
             }
 
             protected override IHistorianProvider? GetHistorianProvider(NodeState node)

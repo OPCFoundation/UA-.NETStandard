@@ -35,7 +35,7 @@ a server yet, start with [Getting started](GettingStarted.md).
     - [Write cache suppression](#write-cache-suppression)
     - [Method Calls](#method-calls)
     - [Browsing and path translation](#browsing-and-path-translation)
-    - [Runtime subtype replacement (`IPredefinedNodeSubtypeReplacer`)](#runtime-subtype-replacement-ipredefinednodesubtypereplacer)
+    - [Runtime subtype replacement (`ReplaceInstanceAsync`)](#runtime-subtype-replacement-replaceinstanceasync)
   - [Monitoring and subscriptions](#monitoring-and-subscriptions)
     - [Sampling interval revision](#sampling-interval-revision)
     - [Final-value publication before node removal](#final-value-publication-before-node-removal)
@@ -43,6 +43,12 @@ a server yet, start with [Getting started](GettingStarted.md).
   - [Security](#security)
   - [Threading contract for nodes and browsers](#threading-contract-for-nodes-and-browsers)
   - [Delivery and callback lifecycle](#delivery-and-callback-lifecycle)
+- [Declaring the address space](#declaring-the-address-space)
+  - [The definition and its builder](#the-definition-and-its-builder)
+  - [Activation order](#activation-order)
+  - [Instance hooks](#instance-hooks)
+  - [Node hooks and bindings](#node-hooks-and-bindings)
+  - [The address space editor](#the-address-space-editor)
 - [Registering node managers](#registering-node-managers)
   - [Startup registration](#startup-registration)
   - [Awaited readiness](#awaited-readiness)
@@ -348,7 +354,7 @@ public override async ValueTask ReadAsync(
 
 Handles are typed. `GetManagerHandleAsync` returns a `NodeHandle`, and every place that passes a handle back to a manager (`GetNodeMetadataAsync`, `TranslateBrowsePathAsync`, `DeleteReferenceAsync`, `IsNodeInViewAsync`, `GetPermissionMetadataAsync`, `SubscribeToEventsAsync`, `ContinuationPoint.NodeToBrowse`, `IMonitoredItem.ManagerHandle`) takes one. A manager that needs its own per-node state derives a class from `NodeHandle` or keeps it in `NodeHandle.ParsedNodeId`. A handle can come from another manager (a browse continuation point, metadata or event subscription call): check ownership with `IsHandleInNamespace` before casting to a derived handle type.
 
-The master node manager also merges references across managers. Each manager receives the shared `externalReferences` table while `CreateAddressSpaceAsync` runs. After all managers have created their nodes and historical-access advertisement has been reconciled, the master calls `AddReferencesAsync(externalReferences, ...)` on every manager. `MasterNodeManager.CreateExternalReference` is the helper most custom managers use to put a cross-manager reference in that table. The target manager then materialises the reference on the node it owns, so a node owned by one manager can be browseable from a parent, folder, metadata object, or notifier owned by another manager. Attaching a child only in the source manager is not enough when the source and target owners differ.
+The master node manager also merges references across managers. Each manager receives the shared `externalReferences` table while `CreateAddressSpaceAsync` runs. After all managers have created their nodes and historical-access advertisement has been reconciled, the master calls `AddReferencesAsync(externalReferences, ...)` on every manager. An `AsyncCustomNodeManager` fills that table from its activation: its reverse-reference pass, and every `activation.Editor.AddReferenceAsync` or `AddNodeAsync` with a `ParentId` owned by another manager inside a configure step, stage the cross-manager reference there (see [Declaring the address space](#declaring-the-address-space)). `MasterNodeManager.CreateExternalReference` remains the helper for managers that implement `IAsyncNodeManager` directly. The target manager then materialises the reference on the node it owns, so a node owned by one manager can be browseable from a parent, folder, metadata object, or notifier owned by another manager. Attaching a child only in the source manager is not enough when the source and target owners differ.
 
 At runtime, the same reference handling is used for lifecycle-managed managers. A prepared manager builds its address space while hidden from client routing, the master adds its external references during commit, and rollback/removal removes the cross-manager references that were added for that generation.
 
@@ -397,7 +403,7 @@ configuration work that can call back into the server. Session-closing
 notifications and the address space remain available until accepted user
 deactivations and deferred configuration effects complete.
 
-The server node manager owns every namespace-0 node; there is no separate import step. Other managers attach their nodes to namespace-0 nodes through external references (`MasterNodeManager.CreateExternalReference`, or `MasterNodeManager.AddReferencesAsync` at runtime), and a manager that adds nodes to namespace 0 or the diagnostics namespace does so through the server node manager's `AddPredefinedNodeAsync`.
+The server node manager owns every namespace-0 node; there is no separate import step. Other managers attach their nodes to namespace-0 nodes through external references (`MasterNodeManager.CreateExternalReference`, or `MasterNodeManager.AddReferencesAsync` at runtime), and a manager that adds nodes to namespace 0 or the diagnostics namespace does so through the server node manager's editor (`AddressSpace.AddNodeAsync`).
 
 ### Services hosted by the server node manager
 
@@ -624,24 +630,24 @@ canceled, any earlier retained pages that were not returned to the client
 are released too. Successful continuation pages remain owned by the
 session until resumed, released, or expired.
 
-#### Runtime subtype replacement (`IPredefinedNodeSubtypeReplacer`)
+#### Runtime subtype replacement (`ReplaceInstanceAsync`)
 
-`AsyncCustomNodeManager` implements the `IPredefinedNodeSubtypeReplacer` capability interface. It swaps an already-registered predefined instance node for a **differently-typed instance** (typically a generated subtype) at runtime, while preserving the node's identity in the address space:
+`AsyncCustomNodeManager` implements the `IAddressSpaceEditorProvider` capability interface; its `AddressSpace` editor (see [The address space editor](#the-address-space-editor)) has `ReplaceInstanceAsync`. It swaps an already-registered instance node for a **differently-typed instance** (typically a generated subtype) at runtime, while preserving the node's identity in the address space:
 
 * the replacement inherits the existing node's `NodeId`, `BrowseName`, `SymbolicName`, `DisplayName` and `ReferenceTypeId`;
 * children shared by both types (matched by `BrowseName` at any depth) keep the existing child's `NodeId` and value, so well-known instance NodeIds survive the swap;
 * children that only exist on the replacement take their `NodeId` from a caller-supplied `BrowseName → NodeId` map, or a freshly minted one;
-* the old subtree is removed and the new one registered in the manager's `PredefinedNodes` index, and a `ModelChange` is emitted (subject to `ModelChangeEmissionEnabled`) so live clients observe the new type definition and members.
+* the old subtree is removed and the new one runs the registration pipeline (instance hooks included) into the manager's `PredefinedNodes` index, and a `ModelChange` is emitted (subject to `ModelChangeEmissionEnabled`) so live clients observe the new type definition and members.
 
 **When to use it.** Reach for this capability when a well-known instance node's concrete type is a *runtime* decision — for example modelling `Server.ServerRedundancy` as `TransparentRedundancyType` vs `NonTransparentRedundancyType` from configuration, and changing that mode live (see `Opc.Ua.Redundancy.Server.ServerRedundancyController`). It is the right tool whenever you would otherwise mutate a node's `TypeDefinitionId` in place and hand-build the subtype-specific children.
 
-**When not to use it.** If you only need to re-index an already-reparented replacement of the *same* type (e.g. promoting a passive nodeset node to a typed proxy), the lighter `ReplacePredefinedNode(nodeId, node)` index-only swap is sufficient — this is what `RoleStateBinding` and the `ServerConfigurationService` passive→typed promotion do today. If you are *creating* a new node subtree, use `AddNodeAsync` / `AddPredefinedNodeAsync` or the fluent `CreateInstance<TState>(...)` builder instead.
+**When not to use it.** If you only need to re-index an already-reparented replacement of the *same* type (e.g. promoting a passive nodeset node to a typed proxy), an [instance hook](#instance-hooks) with a `create` factory upgrades the node as it is registered. (Inside `Opc.Ua.Server`, `RoleStateBinding` and the `ServerConfigurationService` passive→typed promotion still use the internal index-only `ReplacePredefinedNode(nodeId, node)` swap.) If you are *creating* a new node subtree, use `AddressSpace.AddNodeAsync` / `AddressSpace.CreateInstanceAsync` or the fluent `CreateInstance<TState>(...)` builder instead.
 
-Create the replacement with the generated `CreateInstanceOf<Type>` factory, then hand it to the capability:
+Create the replacement with the generated `CreateInstanceOf<Type>` factory, then hand it to the editor of the manager that owns the node:
 
 ```csharp
-// server.ServerNodeManager (or any AsyncCustomNodeManager) exposes the capability.
-if (server.ServerNodeManager is IPredefinedNodeSubtypeReplacer replacer)
+// server.ServerNodeManager (or any AsyncCustomNodeManager) exposes the editor.
+if (server.ServerNodeManager is IAddressSpaceEditorProvider provider)
 {
     ISystemContext context = server.DefaultSystemContext;
     ServerObjectState serverObject = server.ServerObject;
@@ -650,21 +656,25 @@ if (server.ServerNodeManager is IPredefinedNodeSubtypeReplacer replacer)
     // Build the target subtype instance (typed, generated).
     NonTransparentRedundancyState subtype = context.CreateInstanceOfNonTransparentRedundancyType();
 
-    await replacer.ReplacePredefinedInstanceSubtypeAsync(
-        context,
+    await provider.AddressSpace.ReplaceInstanceAsync(
         existing,
         subtype,
-        // well-known NodeIds for members that only exist on the subtype
-        newChildNodeIds: new Dictionary<QualifiedName, NodeId>
+        new ReplaceInstanceOptions
         {
-            [new QualifiedName(BrowseNames.ServerUriArray, 0)]
-                = VariableIds.Server_ServerRedundancy_ServerUriArray
+            // well-known NodeIds for members that only exist on the subtype
+            NewChildNodeIds = new Dictionary<QualifiedName, NodeId>
+            {
+                [new QualifiedName(BrowseNames.ServerUriArray, 0)]
+                    = VariableIds.Server_ServerRedundancy_ServerUriArray
+            },
+            // keep the parent's typed backing slot in sync (setters don't reparent)
+            OnReplaced = node => serverObject.ServerRedundancy = (ServerRedundancyState)node
         },
-        // keep the parent's typed backing slot in sync (setters don't reparent)
-        onReplaced: node => serverObject.ServerRedundancy = (ServerRedundancyState)node,
         cancellationToken);
 }
 ```
+
+When the owner is not known up front, `server.FindNodeManagers<IAddressSpaceEditorProvider>()` lists the candidates; the owner is the one whose `AddressSpace.Find(nodeId)` returns the node.
 
 The operation is deliberately exposed as a capability interface method rather than a construction-time fluent builder: the fluent `INodeBuilder` surface models building a node *before* it is registered, whereas subtype replacement mutates a node that is already live in the address space. Callers that already hold a fluent builder can still create the replacement instance with `CreateInstance<TState>(...)` and then pass the built node to the capability.
 
@@ -811,7 +821,7 @@ keep its values unchanged, and await the owning manager's barrier before deletio
 await manager.WaitForValuePublicationAsync(
     [job], TimeSpan.FromSeconds(10), cancellationToken);
 cancellationToken.ThrowIfCancellationRequested();
-await manager.DeleteNodeAsync(manager.SystemContext, job.NodeId, cancellationToken);
+await manager.AddressSpace.RemoveNodeAsync(job.NodeId, cancellationToken);
 ```
 
 Completion means final Value notifications entered **responses to real Publish
@@ -999,6 +1009,246 @@ first-subscriber callbacks can still reenter monitoring operations.
 Virtual monitored sources register the same shutdown behavior as concrete
 sources; every live materialized instance is released at teardown.
 
+## Declaring the address space
+
+An `AsyncCustomNodeManager` describes its address space once, declaratively,
+and the host activates that description in one step. After activation every
+change goes through one editor, `NodeManager.AddressSpace`. The design is
+tracked in issue
+[#4735](https://github.com/OPCFoundation/UA-.NETStandard/issues/4735); the
+[2.1 migration notes](migrate/2.1/node-managers.md#declarative-address-space-build-and-the-address-space-editor)
+map the removed 2.0 methods to it.
+
+```text
+DefineAddressSpace(AddressSpaceDefinitionBuilder)   describe (sync, no I/O)
+        |  Build()
+        v
+AddressSpaceDefinition (immutable)                   sources, hooks, bindings, steps
+        |  CreateAddressSpaceAsync (host, once, not virtual)
+        v
+activation                                           namespaces -> sources (+ instance hooks)
+        |                                            -> configure steps -> authored nodes
+        |                                            -> node hooks/bindings -> references
+        |                                            -> seal -> activated steps
+        v
+IAddressSpaceEditor (NodeManager.AddressSpace)       every later add / remove / reference change
+```
+
+### The definition and its builder
+
+Override `protected virtual void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)`
+and call the base implementation **first**, so the hooks and steps of a base
+class (for example the fluent `ConfigureAsync` pass of `FluentNodeManagerBase`)
+run before those of the derived class. The method only describes: it must not
+touch the address space or do I/O. The manager calls it once, the first time
+`Definition` is read (at the latest by `CreateAddressSpaceAsync`), and freezes
+the builder into an immutable `AddressSpaceDefinition`; reading `Definition`
+from inside `DefineAddressSpace` throws `InvalidOperationException`.
+
+```csharp
+protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+{
+    base.DefineAddressSpace(definition);
+    definition
+        .AddNodes(context => new NodeStateCollection().AddBoiler(context))
+        .OnInstanceOf<BoilerState>(ObjectTypeIds.BoilerType,
+            (ctx, boiler) => StartSimulationAsync(ctx.SystemContext, boiler, ctx.CancellationToken),
+            create: parent => new BoilerState(parent))
+        .OnNode<MethodState>(MethodIds.Server_ResendData, (ctx, m) => m.OnCall = OnResendData)
+        .BindValue(VariableIds.Foo, VariableValueSource.Callback(read, write))
+        .BindMethod(MethodIds.Bar, handler)
+        .UseMiddleware(VariableIds.Baz, middleware)
+        .Configure(async (activation, ct) => await activation.Editor.AddNodeAsync(folder, ct))
+        .OnActivated((activation, ct) => StartTimersAsync(ct));
+}
+```
+
+| Builder member | Adds |
+| --- | --- |
+| `AddNodes(Func<ISystemContext, NodeStateCollection>)` | a node source, such as the generated `Add{Model}(context)`; an overload takes an async factory, another a `NodeSource` (`NodeSource.FromFactory`, `FromAsyncFactory`, `FromResource`) |
+| `AddNodeSetResource(Assembly, string)` | the nodes of an embedded `.uanodes` / NodeSet resource |
+| `OnInstanceOf<TState>(typeId, hook, create?, includeSubtypes)` | an [instance hook](#instance-hooks) |
+| `OnNode<TState>(nodeId, hook, optional)` | a [node hook](#node-hooks-and-bindings) |
+| `BindValue(variableId, source, optional)`, `BindMethod(methodId, handler, optional)`, `UseMiddleware(nodeId, middleware, optional)` | node hooks that set `ValueSource`, `OnCall` or attribute middleware |
+| `Configure(step)` | a step that runs against the indexed address space |
+| `OnActivated(step)` | a step that runs after the seal |
+| `ConfigureFluent(builder => ...)` (extension in `Opc.Ua.Server.Fluent`) | a configure step that receives the activation's fluent `INodeManagerBuilder`; the manager must derive from `FluentNodeManagerBase` |
+
+Steps are `AddressSpaceActivationStep` delegates,
+`(AddressSpaceActivationContext activation, CancellationToken ct) => ValueTask`.
+The context carries `NodeManager`, `Definition`, `SystemContext`,
+`NamespaceIndexes` and `Editor` (the manager's `AddressSpace`).
+
+Type and node ids are `ExpandedNodeId`s. One carrying a namespace URI is
+resolved against the server namespace table at activation, so a definition
+needs no namespace indexes. The manager's namespaces come from its constructor
+(`namespaceUris`); `SetNamespaces`, `SetNamespaceIndexes` and the
+`NamespaceUris` setter no longer exist. A fluent manager that resolves
+unqualified browse paths in another namespace overrides
+`DefaultBrowseNamespaceIndex`. A source-generated manager emits
+`DefineAddressSpace` itself and calls `partial void Define(AddressSpaceDefinitionBuilder definition)`
+last, so a sibling partial adds its hooks and steps there (see
+[The generated activation pipeline](#the-generated-activation-pipeline)).
+
+### Activation order
+
+The host calls `CreateAddressSpaceAsync(externalReferences, ct)` once per
+manager. It is not virtual; a manager changes what is activated only through
+its definition. The steps run in this order:
+
+1. **Bind namespaces.** The manager's namespace URIs are added to the server
+   namespace table (idempotent; the constructor already did it for routing).
+2. **Register node sources.** Every source is loaded in order; the type nodes
+   among their roots enter the type tree first, so instance hooks match
+   subtypes the manager defines itself. Each root then runs the registration
+   pipeline: NodeId repair, create lifecycle, **instance hooks** (pre-order),
+   indexing, children, `OnPredefinedNodeAdded` (children before parent).
+3. **Configure steps**, in registration order: `FluentNodeManagerBase`'s
+   `ConfigureAsync` pass first, then a generated manager's `Configure`
+   partials, then the steps of overrides. Steps may use `activation.Editor`.
+4. **Authored nodes** (fluent): the activation builder's staged nodes and
+   NodeSet imports are registered.
+5. **Node hooks and bindings**, in registration order (see below).
+6. **References to other managers**: the reverse-reference pass stages
+   references to nodes of other managers into `externalReferences`; the host
+   publishes them once every manager is activated.
+7. **Seal** (fluent): no more graph authoring, `NotifyNodeAdded` replay,
+   staged root notifiers and simulations start.
+8. **Activated steps**, only when every earlier step succeeded. The editor is
+   in runtime mode from here: edits emit model change events.
+
+A failure in any step propagates out of `CreateAddressSpaceAsync`; the
+lifecycle's abort path disposes the candidate manager.
+
+### Instance hooks
+
+```csharp
+public delegate ValueTask InstanceHook<in TState>(InstanceHookContext context, TState node)
+    where TState : NodeState;
+
+definition.OnInstanceOf<PumpState>(
+    PumpTypeIds.PumpType,
+    (ctx, pump) => pump.Start.OnCall = StartPump,      // sync overload: Action<InstanceHookContext, TState>
+    create: parent => new PumpState(parent),
+    includeSubtypes: true);
+```
+
+- **Match.** A `BaseInstanceState` that is not part of the type hierarchy
+  (instance declarations inside types are not instances) whose
+  `TypeDefinitionId` is the hook's type or, with `includeSubtypes` (the
+  default), a subtype of it in the server type tree. A hook whose type
+  namespace is not registered is inactive and logged at debug level.
+- **When.** At activation for every node a source produced, and at runtime for
+  every node added later through the editor or the AddNodes service.
+  `InstanceHookContext.IsActivation` tells them apart; the context also carries
+  `NodeManager`, `SystemContext`, `CancellationToken` and `CallbackContext`.
+- **Upgrade.** When the matched node is not a `TState`, `create(parent)` builds
+  the active node, which is initialized from the passive one
+  (`NodeState.Create(context, source)`) and swapped into the parent with
+  `ReplaceChild`; later hooks and indexing see the replacement. Without
+  `create`, a mismatch fails the registration with `BadConfigurationError`.
+- **Order.** Per node, hooks run in registration order, base class hooks first.
+  Nodes run pre-order: a parent's hooks run before its children are visited,
+  so the children of a replaced parent are the ones visited. A hook sees its
+  node with its final NodeId and its children, not yet indexed.
+- **Restrictions.** A hook may change the node and its subtree: bind value
+  sources, set `OnCall`, add middleware, add children. It must not call the
+  editor: a re-entrant edit throws `InvalidOperationException`, because the
+  subtree is indexed right after the hook. The synchronous
+  `AddressSpace.AddNode` requires every matching hook to complete
+  synchronously and fails with `BadConfigurationError` otherwise; use
+  `AddNodeAsync` for subtrees whose hooks await.
+
+### Node hooks and bindings
+
+`OnNode<TState>(nodeId, hook, optional)` is the single-node variant;
+`BindValue`, `BindMethod` and `UseMiddleware` are node hooks too. They run
+**once**, in registration order, in step 5 of the activation: after the
+configure steps and the fluent authored nodes, so they can target nodes the
+fluent configuration created, with the node and its children already indexed.
+
+They fail closed: a node hook whose node is not in the manager's address space
+fails activation with `BadConfigurationError`, unless it was registered with
+`optional: true`. A node of the wrong class fails the same way. Node hooks are
+not re-run for nodes added at runtime, and not re-applied when a node is
+removed and re-added under the same NodeId. A hook that must add children, or
+must apply to runtime instances too, belongs in an instance hook. Calling the
+editor from a node hook throws like it does from an instance hook.
+
+```csharp
+definition
+    .BindValue(MyIds.Line1_Speed, VariableValueSource.Callback(ReadSpeed, WriteSpeed))
+    .BindMethod(MyIds.Line1_Reset, ResetAsync)
+    .OnNode<BaseObjectState>(MyIds.Diagnostics, (_, node) => node.EventNotifier = EventNotifiers.SubscribeToEvents,
+        optional: true);
+```
+
+### The address space editor
+
+`AsyncCustomNodeManager.AddressSpace` (`IAddressSpaceEditor`, also handed to
+configure steps as `activation.Editor`) is the only way to change a manager's
+address space during and after activation. The node-management services and
+`ILocalAddressSpace` are adapters over the same core.
+
+| Member | Does |
+| --- | --- |
+| `Find(nodeId)` | the node with that NodeId, or null |
+| `AddNodeAsync(node, ct)`, `AddNodeAsync(node, AddNodeOptions, ct)` | adds a subtree; returns the registered root (the node or an instance hook's replacement) |
+| `AddNode(node, AddNodeOptions?)` | synchronous add for callers that cannot await: hooks must complete synchronously, a parent of another manager is not supported, and pending monitored-item sources of other managers are not resolved |
+| `CreateInstanceAsync(parentId, referenceTypeId, browseName, instance, ct)` | creates an instance from its type under a parent of this manager and adds it |
+| `RemoveNodeAsync(nodeId, ct)`, `RemoveNodeAsync(nodeId, RemoveNodeOptions, ct)` | removes a subtree; returns whether it existed |
+| `ReplaceInstanceAsync(existing, replacement, ReplaceInstanceOptions?, ct)` | swaps an instance for another type under the same NodeId (see [Runtime subtype replacement](#runtime-subtype-replacement-replaceinstanceasync)) |
+| `AddReferenceAsync(sourceId, referenceTypeId, isInverse, targetId, ct)` | adds a reference; either end may belong to another manager, the end this manager owns must exist |
+| `RemoveReferenceAsync(sourceId, referenceTypeId, isInverse, targetId, ct)` | removes a reference in both directions |
+
+`AddNodeOptions` has `ParentId` and `ReferenceTypeId` (attach under a parent of
+this or another manager; `HasComponent` by default), `NodeIds`
+(`NodeIdAssignment.Preserve`, the default, keeps the caller's ids and repairs
+only missing or colliding ones; `Assign` runs `AssignNodeIds` over the
+subtree) and `EmitModelChange`. `RemoveNodeOptions` has `EmitModelChange`.
+
+```csharp
+NodeState added = await AddressSpace.AddNodeAsync(
+    device,
+    new AddNodeOptions { ParentId = ObjectIds.ObjectsFolder, ReferenceTypeId = ReferenceTypeIds.Organizes },
+    ct);
+
+await AddressSpace.RemoveNodeAsync(
+    added.NodeId,
+    new RemoveNodeOptions { EmitModelChange = false },
+    ct);
+```
+
+The contract, for every operation:
+
+- **Consistency.** Added subtrees run the registration pipeline, instance hooks
+  included. The parent's forward reference is added locally, or through the
+  owning manager when the parent belongs to another manager (staged into
+  `externalReferences` during activation). Removal releases monitored items
+  (final values first), root notifiers, NodeId reservations and the references
+  other managers hold, exactly as the DeleteNodes service does, and raises
+  `OnPredefinedNodeRemoved` for every removed node. Fluent managers see
+  `NotifyNodeAdded` / `NotifyNodeRemoved` for every operation once the builder
+  is sealed.
+- **Model change events.** Emitted after activation when
+  `ModelChangeEmissionEnabled` is `true`; `EmitModelChange = false` suppresses
+  the event for one operation (`null` and `true` follow the manager setting).
+  Never emitted during activation: no client can have seen the earlier state.
+- **Serialization.** Operations on one manager are serialized by an edit gate
+  held for the whole operation, so two adds under the same parent, or an add
+  racing the removal of its parent, are ordered. The gate is independent of the
+  manager's node lock and of service reads, which see a node once it is
+  indexed. Operations on different managers do not share a gate.
+- **Re-entrancy.** Calling the editor of the same manager from an instance
+  hook, a node hook or `OnPredefinedNodeAdded` is a re-entrant edit and throws
+  `InvalidOperationException` instead of deadlocking. Change the node passed to
+  the hook instead.
+
+`AsyncCustomNodeManager` implements `IAddressSpaceEditorProvider`, so code
+outside a manager finds the editor by capability:
+`server.FindNodeManagers<IAddressSpaceEditorProvider>()` lists the candidates,
+and the owner of a node is the one whose `AddressSpace.Find(nodeId)` returns it.
+
 ## Registering node managers
 
 A NodeManager owns a part of the server address space. This section explains the three points at
@@ -1097,8 +1347,9 @@ public interface INodeManagerReadinessNotification
 }
 ```
 
-Create the manager's own address space in `CreateAddressSpaceAsync` and register dependent runtime
-managers in `OnServerReadyAsync`, when the server can process lifecycle operations. The async and
+Describe the manager's own address space in `DefineAddressSpace` (see
+[Declaring the address space](#declaring-the-address-space); the host activates it with
+`CreateAddressSpaceAsync`) and register dependent runtime managers in `OnServerReadyAsync`, when the server can process lifecycle operations. The async and
 sync adapters forward the callback. Readiness runs:
 
 - **At startup**, after the initial address spaces are built; startup awaits every initial manager.
@@ -1277,7 +1528,7 @@ This state is passed explicitly instead of through an ambient slot:
 | State | Explicit carrier |
 | --- | --- |
 | HistoryRead request, manager callback and resumed read | the `OperationContext` history flow; `SaveHistoryContinuationPoint[Async]`, `RestoreHistoryContinuationPoint[Async]` |
-| `AddPredefinedNodeAsync` registration scope, AddNodes NodeId, driving address-space operation | the `PredefinedNodeRegistration` overload of `AddPredefinedNodeAsync` |
+| Registration scope, AddNodes NodeId, driving address-space operation | the `PredefinedNodeRegistration` the registration pipeline passes down a subtree (activation, the address space editor and the AddNodes service) |
 | All-events root change and dispatch binding | the `SubscribeToEventsAsync` overload with `AllEventsRootChange`; `IAllEventsSubscriptionAsyncNodeManager` with `AllEventsBinding` |
 | Custom lookup context | `INodeManagerHandleLookup.GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)` |
 | Session-close callback permit | the `OperationContext` passed to `SessionClosingAsync`; context-free re-entry does not borrow the closing admission |
@@ -1889,11 +2140,12 @@ gate drains; reclamation then disposes it before destroying the address space. N
 fences order logical item finalization without acquiring a separate lifetime retention.
 Consumer disposal failures fault the retirement task and remain owned for cleanup retry.
 
-For runtime edits through the local address space of an `AsyncCustomNodeManager`, await
-`((ILocalAddressSpaceSource)manager).CreateLocalAddressSpace().AddOrUpdateNodeAsync(node, ct)`.
+For runtime edits of an `AsyncCustomNodeManager`, await `manager.AddressSpace.AddNodeAsync(node, ct)`
+(the `ILocalAddressSpace.AddOrUpdateNodeAsync` adapter writes through the same editor).
 The complete subtree is indexed before its unresolved items in that manager's stable slot are
-checked for recovery; other unresolved nodes are not retried. Use `CreateNodeAsync` when creating
-an instance under a parent with child-id assignment and model-change emission.
+checked for recovery; other unresolved nodes are not retried. Use `AddressSpace.CreateInstanceAsync`
+when creating an instance under a parent with child-id assignment and model-change emission.
+The synchronous `AddressSpace.AddNode` skips the recovery step.
 
 Both asynchronous paths index nodes before recovery. If recovery is canceled or fails, the call
 can throw after nodes have been registered. Inspect the address space before retrying.
@@ -2268,12 +2520,12 @@ ownership model of `AsyncCustomNodeManager`; a custom external
 reference store is rejected before the decision.
 
 For an indexed node owned by an `AsyncCustomNodeManager`, use
-`AddExternalReferenceAsync` to link an externally owned source to it:
+`AddressSpace.AddReferenceAsync` to link an externally owned source to it:
 
 ```csharp
-await manager.AddExternalReferenceAsync(
-    node, ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, isInverse: false,
-    cancellationToken: ct);
+await manager.AddressSpace.AddReferenceAsync(
+    ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, isInverse: false,
+    node.NodeId, ct);
 ```
 
 The method adds the reciprocal reference on `node`. For a private candidate it
@@ -2526,30 +2778,26 @@ the generator **additionally** emits, in either the `{ModelNamespace}`
 namespace (legacy MSBuild mode) or the user class's namespace
 (attribute mode):
 
-- `public partial class {Ns}NodeManager : AsyncCustomNodeManager` (legacy)
-  or `public partial class {UserClass} : AsyncCustomNodeManager` (attribute)
+- `public partial class {Ns}NodeManager : FluentNodeManagerBase` (legacy)
+  or `public partial class {UserClass} : FluentNodeManagerBase` (attribute);
+  `FluentNodeManagerBase` derives from `AsyncCustomNodeManager`
   - Constructor `(IServerInternal, ApplicationConfiguration)`.
   - Pre-registers the model namespace URI.
-  - `LoadPredefinedNodesAsync` returns
-    `new NodeStateCollection().Add{Ns}(context)` wrapped in a
-    `ValueTask<NodeStateCollection>`.
-  - `CreateAddressSpaceAsync` `await`s `LoadPredefinedNodesAsync`,
-    then builds a fluent `INodeManagerBuilder`, `await`s
-    `ConfigureAsync(builder, ct)` (the awaitable wiring seam — see
-    below), invokes `Configure(builder)`, `await`s
-    `CompleteConfigureAsync` (re-running the reverse-reference pass so
-    nodes created inside `Configure` publish their references to nodes
-    owned by other managers — e.g. an inverse `Organizes` to the ns=0
-    `Objects` folder — into the `externalReferences` dictionary), and
-    `await`s `SealConfigurationAsync(builder, ct)` — which seals the
-    builder, replays `NotifyNodeAdded` for every predefined node so
-    per-node lifecycle hooks fire deterministically, and only then
-    completes the registrations `Configure` could not await and starts
-    the simulations.
-  - `AddPredefinedNodeAsync` / `RemovePredefinedNodeAsync` overrides
-    forward to base and then dispatch the lifecycle notification.
-  - `OnMonitoredItemCreated` (still synchronous on the base) dispatches
-    the per-node hook.
+  - `DefineAddressSpace(AddressSpaceDefinitionBuilder)` (see
+    [Declaring the address space](#declaring-the-address-space)) calls the
+    base first (which adds the `ConfigureAsync` pass), adds the model's
+    nodes with `definition.AddNodes(context => new NodeStateCollection().Add{Ns}(context))`,
+    adds the `Configure` partials as one `ConfigureFluent` step, and
+    finally calls `partial void Define(AddressSpaceDefinitionBuilder definition)`
+    so a sibling partial can add instance hooks, node bindings and
+    configure or activated steps. The host activates the definition with
+    the non-virtual `CreateAddressSpaceAsync`; the generator no longer
+    emits `CreateAddressSpaceAsync`, `LoadPredefinedNodesAsync`,
+    `OnPredefinedNodeAdded` / `RemovePredefinedNodeAsync` overrides or
+    per-node resolvers.
+  - The lifecycle notifications (`NotifyNodeAdded`, `NotifyNodeRemoved`)
+    and `OnMonitoredItemCreated` are dispatched by `FluentNodeManagerBase`
+    for every node the activation or the editor registers.
   - Declares `partial void Configure(INodeManagerBuilder builder);` for
     synchronous user wiring, and inherits
     `protected virtual ValueTask ConfigureAsync(INodeManagerBuilder builder, CancellationToken cancellationToken)`
@@ -2583,37 +2831,47 @@ generated async factory binds to it directly.
 
 #### The generated activation pipeline
 
-The order the generated `CreateAddressSpaceAsync` runs in is part of the
-contract — the ordering test in `NodeManagerGeneratorTests` pins it — so
-it is worth seeing whole:
+A generated manager has no activation code of its own: the host calls
+the non-virtual `AsyncCustomNodeManager.CreateAddressSpaceAsync`, which
+activates the definition the generated `DefineAddressSpace` described
+(see [Activation order](#activation-order) for the general steps). The
+order of the generated definition — base first, then the model's nodes,
+then the `Configure` partials, then `Define` — is pinned by
+`NodeManagerGeneratorTests`. Together they run like this:
 
 ```mermaid
 sequenceDiagram
     autonumber
+    participant H as Host
     participant M as Generated NodeManager
     participant U as Your partial or override
-    participant B as NodeManagerBuilder
+    participant B as Activation NodeManagerBuilder
 
-    M->>M: await LoadPredefinedNodesAsync
-    Note over M: LoadPredefinedNodesAsync has<br/>populated PredefinedNodes
-    M->>B: construct, then AttachToBuilder
+    H->>M: CreateAddressSpaceAsync(externalReferences, ct)
+    M->>U: DefineAddressSpace (once): base, AddNodes(Add{Ns}),<br/>ConfigureFluent(Configure partials), Define(definition)
+    M->>M: bind namespaces
+    M->>M: register Add{Ns} nodes (types first),<br/>running instance hooks
+    Note over M: PredefinedNodes is populated
 
     M->>U: await ConfigureAsync(builder, ct)
     Note over U: the awaitable seam — materialise<br/>instances, read a store, await I/O
     M->>U: Configure(builder), Configure(typedBuilder)
     Note over U: synchronous wiring, against nodes<br/>ConfigureAsync has already created
+    M->>U: configure steps added in Define
 
-    M->>M: await RegisterAuthoredNodesAsync(builder, ct)
+    M->>B: register authored nodes and NodeSet imports
     Note over M: staged nodes reach the address space
-    M->>M: await CompleteConfigureAsync(externalReferences, ct)
-    Note over M: reverse-reference pass, so authored nodes<br/>publish edges to other managers
+    M->>U: OnNode hooks and Bind* bindings
+    M->>M: reverse-reference pass into externalReferences
+    Note over M: authored nodes publish edges to other managers
 
-    Note over M,B: await SealConfigurationAsync(builder, ct)
+    Note over M,B: seal
     M->>B: SealGraphAuthoring
     Note over B: no further authoring, nothing activated yet
     M->>U: replay NotifyNodeAdded for every predefined node
     M->>B: CompleteSealAsync
     Note over B: drain staged root notifiers,<br/>then start the simulations
+    M->>U: OnActivated steps
 ```
 
 Both ends of the seal matter. Sealing before the replay stops an
@@ -2688,8 +2946,9 @@ declare them on the attribute:
 The generated constructor passes them to the base manager together with
 the model namespace and the generated factory advertises them in
 `NamespacesUris`, so the master node manager routes requests for those
-namespaces to this manager from the moment it is built. Calling
-`SetNamespaces` later is not sufficient — the master builds its
+namespaces to this manager from the moment it is built. The namespace
+list is fixed by the constructor: there is no `SetNamespaces` or
+`NamespaceUris` setter to extend it later, and the master builds its
 namespace routing from what the manager reported when it was
 constructed.
 
@@ -2889,7 +3148,7 @@ different namespace.
 `Node<TState>(TState node)` is the one addressing mode that does not
 consult the predefined-node graph. Use it for nodes that appear *after*
 `Configure` has run — a service object a host contributes at runtime, a
-subtree replaced in `AddBehaviourToPredefinedNodeAsync`, a device
+subtree replaced through `AddressSpace.ReplaceInstanceAsync`, a device
 discovered while the server is up — so the same fluent wiring recipe
 applies to statically declared and runtime-created nodes alike:
 
@@ -2920,7 +3179,7 @@ The builder exposes:
 to your concrete manager type if you need direct access.
 
 Ordinary `Node(...)` / `Variable(...)` resolution happens **once**
-during `CreateAddressSpaceAsync`, against the in-memory predefined-node
+during the activation's configure steps, against the in-memory predefined-node
 tree. Virtual node families are registered during the same phase but
 materialize individual nodes per service operation as described below.
 There is no reflection, no `Activator.CreateInstance`, no
@@ -3116,12 +3375,12 @@ supported and runs before the new async create-complete hook.
 Anything a NodeSet can declare, `Configure` can declare identically —
 including references whose target is owned by **another** node manager,
 such as the ns=0 `Objects` folder managed by the `ServerNodeManager`.
-Write the inverse reference on your node; after the `Configure`
-partials return, the manager re-runs its reverse-reference pass
-(`FluentNodeManagerBase.CompleteConfigureAsync`) and publishes the
-matching forward edge into the `externalReferences` dictionary that the
-master node manager distributes once every manager's address space is
-built.
+Write the inverse reference on your node; after every configure step
+has returned and the authored nodes are registered, the activation runs
+its reverse-reference pass and publishes the matching forward edge into
+the `externalReferences` dictionary that the master node manager
+distributes once every manager's address space is built (see
+[Activation order](#activation-order)).
 
 Two helpers make the common placement declarative, and a manager-level
 `CreateInstance<TState>` creates root-level (parentless) instances,
@@ -3132,8 +3391,8 @@ through the manager's `INodeIdFactory`:
 partial void Configure(INodeManagerBuilder builder)
 {
     // Instantiate a second boiler at runtime and place it under the
-    // ns=0 Objects folder — no LoadPredefinedNodesAsync override, no
-    // manual externalReferences bookkeeping.
+    // ns=0 Objects folder — no extra node source, no manual
+    // externalReferences bookkeeping.
     builder.CreateInstance(
             new QualifiedName("Boiler #2", NamespaceIndexes[1]),
             p => new BoilerState(p))
@@ -3149,8 +3408,9 @@ partial void Configure(INodeManagerBuilder builder)
 Inverse `HasNotifier` references to external notifiers get root-notifier
 registration through the same pass. This covers **startup-time**
 configuration only — for nodes created after startup use
-`IMasterNodeManager.AddReferencesAsync`, which dispatches to the live
-owning manager.
+`AddressSpace.AddReferenceAsync` (or `AddNodeAsync` with an
+`AddNodeOptions.ParentId` owned by another manager), which publishes the
+external end through the live owning manager.
 
 #### Creating nodes from scratch — the `Add*` surface
 
@@ -3200,9 +3460,9 @@ Three properties make this usable straight from `Configure`:
   carry their declaration ids: those are rebased at `Add` time rather
   than at registration, so they too are final when the builder returns.
 - **Creation is staged, not immediate.** Created nodes are held until
-  the manager calls `RegisterAuthoredNodesAsync`, which the generated
-  `CreateAddressSpaceAsync` emits after the `Configure` partials and
-  before `CompleteConfigureAsync`. That ordering lets a node
+  the activation registers the builder's authored nodes, after every
+  configure step (including the `Configure` partials) and before the
+  node hooks and the reverse-reference pass. That ordering lets a node
   name a sibling created moments earlier and gets references to
   externally owned nodes (the `Objects` folder above) mirrored into
   `externalReferences` by the same reverse-reference pass described in
@@ -3222,11 +3482,12 @@ throws `BadNodeIdInvalid`, and a parent in one of the manager's *own*
 namespaces that was never created throws `BadNodeIdUnknown`.
 
 A hand-written manager deriving from `FluentNodeManagerBase` gets the
-whole pipeline without writing it: the base `CreateAddressSpaceAsync`
-loads the predefined nodes, builds a builder for the manager's
-`NamespaceIndex`, awaits `ConfigureAsync(builder, ct)`, registers the
-authored nodes, runs `CompleteConfigureAsync` and seals the builder. The
-manager only overrides `ConfigureAsync`:
+whole pipeline without writing it: the base `DefineAddressSpace` adds a
+configure step that awaits `ConfigureAsync(builder, ct)` with the
+activation's builder (created for `DefaultBrowseNamespaceIndex`, the
+manager's `NamespaceIndex` unless overridden); the activation then
+registers the authored nodes, publishes references and seals the
+builder. The manager only overrides `ConfigureAsync`:
 
 ```csharp
 public sealed class MyNodeManager : FluentNodeManagerBase
@@ -3247,15 +3508,27 @@ public sealed class MyNodeManager : FluentNodeManagerBase
 }
 ```
 
-Hand-written managers that need a different order (for example work
-between completing and sealing, as `DiNodeManager` does) override
-`CreateAddressSpaceAsync` *without* calling the base implementation,
-load their predefined nodes through `LoadPredefinedNodesAsync`, drive
-`CreateFluentBuilder` themselves and get the same surface by calling
-`FluentNodeManagerBase.RegisterAuthoredNodesAsync(builder)` in the same
-position — after the configuration delegate, before
-`CompleteConfigureAsync`. A builder that created nothing registers
-nothing, so the call is safe to make unconditionally.
+The order is fixed; managers no longer override `CreateAddressSpaceAsync`
+to change it. A manager that loads predefined nodes or wires more steps
+overrides `DefineAddressSpace`, calls the base first and adds node
+sources with `AddNodes`, further fluent wiring with
+`definition.ConfigureFluent(builder => ...)` (it receives the same
+activation builder), work that needs the indexed address space with
+`Configure`, and work that must follow the seal (starting timers,
+polling devices) with `OnActivated`:
+
+```csharp
+protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+{
+    base.DefineAddressSpace(definition);
+    definition
+        .AddNodes(context => new NodeStateCollection().AddDevices(context))
+        .ConfigureFluent(builder => builder.Node(DeviceIds.Pump).OnNodeAdded(OnPumpAdded))
+        .OnActivated((activation, ct) => StartPollingAsync(ct));
+}
+```
+
+A builder that created nothing registers nothing.
 
 ### Typed model-traversal — the `Configure(I{Manager}NodeManagerBuilder)` partial
 
@@ -3890,7 +4163,7 @@ Like `AddObject`, `CreateInstance<TState>` registers the materialised
 subtree with the owning node manager. The same registration behaviour
 is used by the fluent state-machine creators, so generated instances
 created from a builder can be browsed, read, and monitored without a
-separate `AddPredefinedNodeAsync` call.
+separate `AddressSpace.AddNodeAsync` call.
 
 For **root-level** instances (no parent node in this manager),
 `INodeManagerBuilder.CreateInstance<TState>(name, factory)` accepts a
@@ -4117,17 +4390,20 @@ library references**. Each companion spec is built once into its
 own model library (a `src/Opc.Ua.{Spec}/` project that
 consumes the ModelDesign XML and emits an `AddOpcUa{Spec}`
 extension method); the consumer adds project references and calls
-the generated extensions directly in dependency order:
+the generated extensions directly in dependency order from one node source:
 
 ```csharp
-protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-    ISystemContext context, CancellationToken ct = default)
+protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
 {
-    var nodes = new NodeStateCollection();
-    nodes.AddOpcUaDi(context);
-    nodes.AddOpcUaMachinery(context);
-    nodes.AddOpcUaPumps(context);
-    return new ValueTask<NodeStateCollection>(nodes);
+    base.DefineAddressSpace(definition);
+    definition.AddNodes(context =>
+    {
+        var nodes = new NodeStateCollection();
+        nodes.AddOpcUaDi(context);
+        nodes.AddOpcUaMachinery(context);
+        nodes.AddOpcUaPumps(context);
+        return nodes;
+    });
 }
 ```
 
@@ -4302,20 +4578,22 @@ deviceSet.AddChild(pump);
 pump.AddOperational(SystemContext);                     // optional child
 pump.CreateChild(SystemContext, someBrowseName);        // CreateOrReplace<Child>
 
-await AddPredefinedNodeAsync(SystemContext, pump, cancellationToken);
+await AddressSpace.AddNodeAsync(pump, cancellationToken);
 ```
 
 The generated factory intentionally returns a graph whose create lifecycle
 has not completed. Node manager registration completes
 `OnBeforeCreate`/`OnAfterCreate` and clears change masks before the graph is
-indexed. Asynchronous predefined-node registration repairs typed instance
+indexed. Asynchronous registration (`AddressSpace.AddNodeAsync` with the
+default `NodeIdAssignment.Preserve`) repairs typed instance
 subtrees which still carry null, foreign-namespace, or
 type-declaration-colliding NodeIds first, so lifecycle callbacks see the
 identifiers which enter the address space. NodeIds explicitly assigned in a
-namespace owned by the manager are preserved. Synchronous registration keeps
-the caller's identifiers; fluent helpers which materialise typed subtrees,
-such as the state-machine creators, assign their instance child NodeIds before
-registration. The behavior hook then receives a created node.
+namespace owned by the manager are preserved. Synchronous registration
+(`AddressSpace.AddNode`) keeps the caller's identifiers; fluent helpers which
+materialise typed subtrees, such as the state-machine creators, assign their
+instance child NodeIds before registration. Instance hooks then receive a
+created node.
 `NodeState.IsCreated` reports whether an individual node has completed that
 lifecycle.
 
@@ -4348,8 +4626,8 @@ Notes:
   NodeIds `CreateInstanceOf<Type>` rebases in a single pass afterwards.
   The same parameter is available to you if you need that behaviour.
 * `CreateInstanceOf<Type>` assigns identity but does not call
-  `CreateAsPredefinedNode`. `AddPredefinedNodeAsync`, `AddNodeAsync`, and the
-  synchronous predefined-node registration paths complete the lifecycle
+  `CreateAsPredefinedNode`. Activation and every `AddressSpace` add
+  (`AddNodeAsync`, `AddNode`, `CreateInstanceAsync`) complete the lifecycle
   automatically.
 * Assignment only happens when the context carries an
   `ISystemContext.NodeIdFactory`. `AsyncCustomNodeManager` supplies one

@@ -2120,7 +2120,7 @@ namespace Opc.Ua.ECM.Tests
                 BrowseName = new QualifiedName(name, manager.InstanceNamespaceIndex),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.BaseObjectType
             };
-            await manager.AddPredefinedNodeAsync(parent);
+            await manager.AddressSpace.AddNodeAsync(parent);
             return parent;
         }
 
@@ -2138,7 +2138,7 @@ namespace Opc.Ua.ECM.Tests
                 BrowseName = new QualifiedName("AccuracyDomains", ecmNamespace),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.FolderType
             };
-            await manager.AddPredefinedNodeAsync(folder);
+            await manager.AddressSpace.AddNodeAsync(folder);
         }
 
         /// <summary>

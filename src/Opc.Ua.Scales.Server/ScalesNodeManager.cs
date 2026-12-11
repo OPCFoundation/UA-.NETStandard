@@ -147,9 +147,7 @@ namespace Opc.Ua.Scales.Server
         }
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
             var nodes = new NodeStateCollection();
             nodes.AddOpcUaDi(context);
@@ -157,7 +155,7 @@ namespace Opc.Ua.Scales.Server
             nodes.AddOpcUaMachinery(context);
             nodes.AddOpcUaPackML(context);
             nodes.AddOpcUaScales(context);
-            return new ValueTask<NodeStateCollection>(nodes);
+            return nodes;
         }
 
         /// <inheritdoc/>

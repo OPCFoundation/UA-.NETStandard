@@ -550,7 +550,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public async Task StartAsync()
             {
-                await Owner.AddNodeAsync(Owner.SystemContext, NodeId.Null, Node).ConfigureAwait(false);
+                await Owner.AddressSpace.AddNodeAsync(Node, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
                 m_context = m_session == null
                     ? new OperationContext(m_item.Object)
                     : new OperationContext(

@@ -39,11 +39,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await manager.RegisterAsync(root).AsTask().WaitAsync(kDeadline).ConfigureAwait(false);
 
             Assert.That(announced, Is.EqualTo(new NodeState[] { root }));
-            Assert.That(manager.Registrations, Is.EqualTo(new[]
-            {
-                (Node: (NodeState)root, IsNested: false, ReservedNodeId: NodeId.Null),
-                (Node: (NodeState)child, IsNested: true, ReservedNodeId: NodeId.Null)
-            }));
+            // one registration of the subtree: the child completes inside the root's.
+            Assert.That(manager.Registrations, Is.EqualTo(new NodeState[] { child, root }));
             Assert.That(addressSpace.TryGetNode(child.NodeId, out NodeState? indexedChild), Is.True);
             Assert.That(indexedChild, Is.SameAs(child));
         }
@@ -93,9 +90,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(Volatile.Read(ref rootNotifications), Is.EqualTo(1));
             Assert.That(Volatile.Read(ref independentNotifications), Is.EqualTo(1));
             Assert.That(
-                manager.Registrations.Where(entry => ReferenceEquals(entry.Node, independent))
-                    .Select(entry => entry.IsNested),
-                Is.EqualTo(s_topLevelOnly));
+                manager.Registrations.Count(entry => ReferenceEquals(entry, independent)),
+                Is.EqualTo(1));
         }
 
         /// <summary>
@@ -114,8 +110,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NodeId = requested,
                 BrowseName = new QualifiedName("Intruder", manager.NamespaceIndexes[0])
             };
+            bool probed = false;
             manager.RegistrationProbe = node =>
             {
+                probed = true;
                 Assert.That(node.NodeId, Is.EqualTo(requested));
                 manager.Index(intruder);
                 return default;
@@ -130,10 +128,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ILocalAddressSpace addressSpace = ((ILocalAddressSpaceSource)manager).CreateLocalAddressSpace();
             Assert.That(addressSpace.TryGetNode(requested, out NodeState? indexed), Is.True);
             Assert.That(indexed, Is.SameAs(intruder), "The reserved subtree must not replace another node.");
+            Assert.That(probed, Is.True, "The AddNodes registration must reach the instance hooks.");
             Assert.That(
-                manager.Registrations.Where(entry => entry.Node.NodeId == requested)
-                    .Select(entry => (entry.IsNested, entry.ReservedNodeId)),
-                Is.EqualTo(new[] { (false, requested) }));
+                manager.Registrations.Where(entry => entry.NodeId == requested),
+                Is.Empty,
+                "The refused registration must not complete.");
         }
 
         /// <summary>
@@ -244,7 +243,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(removed, Is.Empty);
                     break;
                 case "direct-remove":
-                    Assert.That(await manager.DeleteNodeAsync(manager.SystemContext, root.NodeId).AsTask()
+                    Assert.That(await manager.AddressSpace.RemoveNodeAsync(root.NodeId).AsTask()
                         .WaitAsync(kDeadline).ConfigureAwait(false), Is.True);
                     Assert.That(added, Is.Empty);
                     Assert.That(removed, Is.EquivalentTo(new[] { root.NodeId, child.NodeId }));
@@ -466,7 +465,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             return new BaseObjectState(null)
             {
                 NodeId = new NodeId(name, manager.NamespaceIndexes[0]),
-                BrowseName = new QualifiedName(name, manager.NamespaceIndexes[0])
+                BrowseName = new QualifiedName(name, manager.NamespaceIndexes[0]),
+                TypeDefinitionId = ObjectTypeIds.BaseObjectType
             };
         }
 
@@ -606,16 +606,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public override bool AllowNodeManagement => true;
 
             /// <summary>
-            /// Gets every registration the framework made, in order.
+            /// Gets every node the framework registered, in completion order (children first).
             /// </summary>
-            public ConcurrentQueue<(NodeState Node, bool IsNested, NodeId ReservedNodeId)> Registrations { get; } = new();
+            public ConcurrentQueue<NodeState> Registrations { get; } = new();
 
             /// <summary>
             /// Starts a top-level asynchronous registration.
             /// </summary>
-            public ValueTask RegisterAsync(NodeState node)
+            public async ValueTask RegisterAsync(NodeState node)
             {
-                return AddPredefinedNodeAsync(SystemContext, node, PredefinedNodeRegistration.TopLevel);
+                await RegisterSubtreeAsync(SystemContext, node, PredefinedNodeRegistration.TopLevel, default)
+                    .ConfigureAwait(false);
             }
 
             /// <summary>
@@ -654,29 +655,28 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <inheritdoc/>
-            protected override ValueTask AddPredefinedNodeAsync(
-                ISystemContext context,
-                NodeState node,
-                PredefinedNodeRegistration registration,
-                CancellationToken cancellationToken = default)
+            protected override void OnPredefinedNodeAdded(ISystemContext context, NodeState node)
             {
-                Registrations.Enqueue((node, registration.IsNested, registration.ReservedNodeId));
-                return base.AddPredefinedNodeAsync(context, node, registration, cancellationToken);
+                base.OnPredefinedNodeAdded(context, node);
+                Registrations.Enqueue(node);
             }
 
             /// <inheritdoc/>
-            protected override async ValueTask<NodeState> AddBehaviourToPredefinedNodeAsync(
-                ISystemContext context,
-                NodeState predefinedNode,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                Func<NodeState, ValueTask>? probe = RegistrationProbe;
-                RegistrationProbe = null;
-                if (probe is not null)
-                {
-                    await probe(predefinedNode).ConfigureAwait(false);
-                }
-                return predefinedNode;
+                base.DefineAddressSpace(definition);
+                // the instance hook runs inside the registration, before the node is indexed.
+                definition.OnInstanceOf<BaseObjectState>(
+                    ObjectTypeIds.BaseObjectType,
+                    async (_, node) =>
+                    {
+                        Func<NodeState, ValueTask>? probe = RegistrationProbe;
+                        RegistrationProbe = null;
+                        if (probe is not null)
+                        {
+                            await probe(node).ConfigureAwait(false);
+                        }
+                    });
             }
 
             /// <summary>The test-owned queue factory.</summary>
@@ -688,8 +688,5 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
         /// <summary>The values observed by the sibling whose frame expired and the still-active sibling.</summary>
         private static readonly int[] s_siblingScopeValues = [0, 2];
-
-        /// <summary>The nesting of a single top-level registration.</summary>
-        private static readonly bool[] s_topLevelOnly = [false];
     }
 }

@@ -725,7 +725,7 @@ namespace Opc.Ua.Scales.Tests
                         // Receiving the sentinel proves the server-wide monitored item already exists.
                         stopping.Cancel();
                         await signaler;
-                        await m_runtime.Manager.AddPredefinedNodeAsync(parent, timeout.Token);
+                        await m_runtime.Manager.AddressSpace.AddNodeAsync(parent, timeout.Token);
                         lateScale = await m_runtime.CreateScaleAsync(
                             new QualifiedName("LateScale", m_runtime.InstanceNamespaceIndex), ScaleKind.Simple,
                             builder => ScalesNodeManagerTests.FullScale(builder, "LATE"), parent, timeout.Token);
@@ -761,13 +761,13 @@ namespace Opc.Ua.Scales.Tests
                 await signaler;
                 if (lateScale != null)
                 {
-                    await m_runtime.Manager.DeleteNodeAsync(m_runtime.Manager.SystemContext, lateScale.NodeId);
+                    await m_runtime.Manager.AddressSpace.RemoveNodeAsync(lateScale.NodeId);
                 }
                 if (latePump != null)
                 {
-                    await m_runtime.Manager.DeleteNodeAsync(m_runtime.Manager.SystemContext, latePump.NodeId);
+                    await m_runtime.Manager.AddressSpace.RemoveNodeAsync(latePump.NodeId);
                 }
-                await m_runtime.Manager.DeleteNodeAsync(m_runtime.Manager.SystemContext, parent.NodeId);
+                await m_runtime.Manager.AddressSpace.RemoveNodeAsync(parent.NodeId);
             }
             Assert.That(sources, Has.Count.EqualTo(m_composed ? 2 : 1));
         }

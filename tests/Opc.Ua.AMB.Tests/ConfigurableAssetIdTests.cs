@@ -227,7 +227,7 @@ namespace Opc.Ua.AMB.Tests
                 {
                     device = builder.Device;
                     device.AddAssetId(builder.Context);
-                    builder.Manager.AddNode(device.AssetId!);
+                    builder.Manager.AddressSpace.AddNode(device.AssetId!);
                     device.AssetId!.ValueSource = VariableValueSource.Callback(
                         null,
                         (NodeCallbackContext _, BaseVariableState _, ref Variant value) =>

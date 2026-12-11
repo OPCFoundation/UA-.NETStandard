@@ -78,8 +78,7 @@ namespace Opc.Ua.Pumps.Tests
             Assert.That(Has("Pump PumpType Mandatory Nodes"), Is.True);
             manufacturer.AccessLevel = originalAccess;
             Assert.That(Has("Pump Identification"), Is.True);
-            await m_fixture.Manager.DeleteNodeAsync(
-                m_fixture.Manager.SystemContext, pump.Pump.Identification!.NodeId, CancellationToken.None);
+            await m_fixture.Manager.AddressSpace.RemoveNodeAsync(pump.Pump.Identification!.NodeId, CancellationToken.None);
             Assert.That(Has("Pump Identification"), Is.False);
             Assert.That(Has("Pump PumpType Mandatory Nodes"), Is.False);
             Assert.That(Has("Base System"), Is.True);
@@ -147,8 +146,7 @@ namespace Opc.Ua.Pumps.Tests
             Assert.That(Has("Pump Connection Port"), Is.True);
             Assert.That(Has("Pump Drive Port"), Is.True);
             Assert.That(Has("Pump Control"), Is.True);
-            await m_fixture.Manager.DeleteNodeAsync(
-                m_fixture.Manager.SystemContext, inlet.Node.NodeId, CancellationToken.None);
+            await m_fixture.Manager.AddressSpace.RemoveNodeAsync(inlet.Node.NodeId, CancellationToken.None);
             Assert.That(Has("Pump Connection Port"), Is.False);
         }
 
@@ -173,8 +171,7 @@ namespace Opc.Ua.Pumps.Tests
             await m_fixture.Manager.Runtime.AddDiagnosticAlarmAsync(
                 fluid, cavitation, "Cavitation", Di.DeviceHealthEnumeration.OFF_SPEC);
             Assert.That(Has("Supervision Health Status"), Is.True);
-            await m_fixture.Manager.DeleteNodeAsync(
-                m_fixture.Manager.SystemContext, alarm.Alarm.NodeId, CancellationToken.None);
+            await m_fixture.Manager.AddressSpace.RemoveNodeAsync(alarm.Alarm.NodeId, CancellationToken.None);
             Assert.That(Has("Supervision Health Status"), Is.False);
         }
 
@@ -191,8 +188,7 @@ namespace Opc.Ua.Pumps.Tests
             PumpAlarmBinding binding = await m_fixture.Manager.Runtime.AddMeasurementAlarmAsync(
                 pump.Measurements, variable, "FlowLimit", new PumpMeasurementLimits { High = 10 });
             Assert.That(Has("Limit Alarm Status"), Is.True);
-            await m_fixture.Manager.DeleteNodeAsync(
-                m_fixture.Manager.SystemContext, binding.Alarm.NodeId, CancellationToken.None);
+            await m_fixture.Manager.AddressSpace.RemoveNodeAsync(binding.Alarm.NodeId, CancellationToken.None);
             Assert.That(Has("Limit Alarm Status"), Is.False);
         }
 
@@ -261,8 +257,7 @@ namespace Opc.Ua.Pumps.Tests
             await m_fixture.Manager.Runtime.WithRetainedIdentificationAsync(
                 secondPump, PersistentStore().Object, WritableIdentityPermissions);
             Assert.That(Advertises(conformance.ServerProfiles, PumpBaseServerProfile), Is.True);
-            await m_fixture.Manager.DeleteNodeAsync(
-                m_fixture.Manager.SystemContext, secondPump.NodeId, CancellationToken.None);
+            await m_fixture.Manager.AddressSpace.RemoveNodeAsync(secondPump.NodeId, CancellationToken.None);
             Assert.That(Advertises(conformance.ServerProfiles, PumpBaseServerProfile), Is.True);
 
             for (int i = 0; i < PumpBaseServerProfilePrerequisites.Count; i++)

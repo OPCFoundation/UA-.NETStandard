@@ -130,13 +130,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await harness.ChangeAsync().ConfigureAwait(false);
             Assert.That(harness.Owner.RoleValidations, Is.EqualTo(1));
 
-            await harness.Owner.AddPredefinedNodeAsync(harness.CreateReplacement(denyRead: false))
+            await harness.Owner.AddressSpace.AddNodeAsync(harness.CreateReplacement(denyRead: false))
                 .ConfigureAwait(false);
             await harness.ChangeAsync().ConfigureAwait(false);
             await harness.ChangeAsync().ConfigureAwait(false);
             Assert.That(harness.Owner.RoleValidations, Is.EqualTo(2), "replacing A retires the cached grant");
 
-            await harness.Owner.AddPredefinedNodeAsync(harness.CreateReplacement(denyRead: true))
+            await harness.Owner.AddressSpace.AddNodeAsync(harness.CreateReplacement(denyRead: true))
                 .ConfigureAwait(false);
             await harness.ChangeAsync().ConfigureAwait(false);
             Assert.That(harness.Owner.RoleValidations, Is.EqualTo(3), "replacing B retires the cached grant");
@@ -228,7 +228,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public static async Task<Harness> CreateAsync()
             {
                 var harness = new Harness();
-                await harness.Owner.AddNodeAsync(harness.Owner.SystemContext, NodeId.Null, harness.Node)
+                await harness.Owner.AddressSpace.AddNodeAsync(harness.Node, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign })
                     .ConfigureAwait(false);
                 harness.Monitored.Add(harness.m_item.Object);
                 return harness;

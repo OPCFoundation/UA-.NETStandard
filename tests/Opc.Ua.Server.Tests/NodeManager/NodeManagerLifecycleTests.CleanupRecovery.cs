@@ -454,7 +454,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     NodeId = new NodeId("RecoverySentinel", published.NamespaceIndex),
                     BrowseName = new QualifiedName("RecoverySentinel", published.NamespaceIndex)
                 };
-                await published.AddPredefinedNodeAsync(sentinel).ConfigureAwait(false);
+                await published.AddressSpace.AddNodeAsync(sentinel).ConfigureAwait(false);
                 var directory = new DirectoryObjectState(
                     published.SystemContext,
                     FileSystemNodeId.BuildRoot(published.NamespaceIndex),

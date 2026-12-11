@@ -870,7 +870,7 @@ namespace Opc.Ua.WotCon.Server.Assets
                 variable.StatusCode = StatusCodes.BadNodeIdUnknown;
                 entry.Asset.RemoveReference(variable.ReferenceTypeId, isInverse: false, variable.NodeId);
                 variable.RemoveReference(variable.ReferenceTypeId, isInverse: true, entry.Asset.NodeId);
-                await m_manager.DeleteNodeAsync(m_manager.SystemContext, variable.NodeId, ct).ConfigureAwait(false);
+                await m_manager.AddressSpace.RemoveNodeAsync(variable.NodeId, ct).ConfigureAwait(false);
                 entry.Asset.RemoveChild(variable);
             }
             entry.Properties.Clear();
@@ -883,7 +883,7 @@ namespace Opc.Ua.WotCon.Server.Assets
                 method.UserExecutable = false;
                 entry.Asset.RemoveReference(method.ReferenceTypeId, isInverse: false, method.NodeId);
                 method.RemoveReference(method.ReferenceTypeId, isInverse: true, entry.Asset.NodeId);
-                await m_manager.DeleteNodeAsync(m_manager.SystemContext, method.NodeId, ct).ConfigureAwait(false);
+                await m_manager.AddressSpace.RemoveNodeAsync(method.NodeId, ct).ConfigureAwait(false);
                 entry.Asset.RemoveChild(method);
             }
             entry.Actions.Clear();

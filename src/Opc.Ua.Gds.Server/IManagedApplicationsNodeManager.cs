@@ -59,41 +59,16 @@ namespace Opc.Ua.Gds.Server
             : base(
                   server,
                   configuration,
-                  server.Telemetry.CreateLogger<StubManagedApplicationsNodeManager>())
+                  server.Telemetry.CreateLogger<StubManagedApplicationsNodeManager>(),
+                  // The ManagedApplications folder lives under the
+                  // ServerConfiguration object in the base UA namespace.
+                  Namespaces.OpcUa)
         {
-            // The ManagedApplications folder lives under the
-            // ServerConfiguration object in the base UA namespace.
-            NamespaceUris = [Namespaces.OpcUa];
         }
 
         /// <inheritdoc/>
         public IConfigurationDataStore? ConfigurationDataStore => null;
 
-        /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
-        {
-            // The ManagedApplications folder and its
-            // ApplicationConfigurationFolderType are defined in the
-            // base UA nodeset (StandardTypes.xml). They're loaded
-            // by the server node manager. This stub node manager does
-            // not contribute additional predefined nodes.
-            return new ValueTask<NodeStateCollection>([]);
-        }
-
-        /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
-        {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-
-            // The ManagedApplications folder is already part of the
-            // core UA nodeset. Future implementations would browse it
-            // here and populate ApplicationConfigurationType instances
-            // from a configuration database.
-        }
     }
 
     /// <summary>
@@ -146,15 +121,11 @@ namespace Opc.Ua.Gds.Server
             : base(
                   server,
                   configuration,
-                  server.Telemetry.CreateLogger<DefaultManagedApplicationsNodeManager>())
+                  server.Telemetry.CreateLogger<DefaultManagedApplicationsNodeManager>(),
+                  ManagedApplicationsNamespaceUri)
         {
             ConfigurationDataStore = dataStore ?? throw new System.ArgumentNullException(nameof(dataStore));
             m_managementConfiguration = configuration;
-            // Namespace 0 is reserved for the OPC UA namespace (OPC 10000-5
-            // §6.3.1): the application nodes are minted in an own namespace,
-            // only the reference from the ns=0 ManagedApplications folder is
-            // added through the external references.
-            NamespaceUris = [ManagedApplicationsNamespaceUri];
         }
 
         /// <summary>
@@ -167,11 +138,11 @@ namespace Opc.Ua.Gds.Server
             : base(
                   server,
                   configuration,
-                  server.Telemetry.CreateLogger<DefaultManagedApplicationsNodeManager>())
+                  server.Telemetry.CreateLogger<DefaultManagedApplicationsNodeManager>(),
+                  ManagedApplicationsNamespaceUri)
         {
             m_pushProvider = pushProvider ?? throw new System.ArgumentNullException(nameof(pushProvider));
             m_managementConfiguration = configuration;
-            NamespaceUris = [ManagedApplicationsNamespaceUri];
         }
 
         /// <summary>
@@ -185,22 +156,17 @@ namespace Opc.Ua.Gds.Server
         public IConfigurationDataStore? ConfigurationDataStore { get; }
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            // The ManagedApplications folder is defined in the base
-            // UA nodeset and loaded by the server node manager. We don't
-            // contribute additional predefined nodes here.
-            return new ValueTask<NodeStateCollection>([]);
+            base.DefineAddressSpace(definition);
+            definition.Configure(CreateManagedApplicationsAsync);
         }
 
-        /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        private async ValueTask CreateManagedApplicationsAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
         {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+            IDictionary<NodeId, IList<IReference>> externalReferences = activation.ExternalReferences;
 
             if (m_pushProvider != null)
             {
@@ -268,7 +234,7 @@ namespace Opc.Ua.Gds.Server
 
             appNode.IsNonUaApplication?.Value = info.IsNonUaApplication;
 
-            await AddPredefinedNodeAsync(appNode).ConfigureAwait(false);
+            await AddressSpace.AddNodeAsync(appNode).ConfigureAwait(false);
 
             // Wire an Organizes reference from the ManagedApplications
             // folder to this node via the external-references dictionary

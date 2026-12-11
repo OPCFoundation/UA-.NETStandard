@@ -1047,12 +1047,14 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
         }
 
         /// <inheritdoc/>
-        public override ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            m_probe.RecordPreparation(Server.NodeManager.AsyncNodeManagers.Contains(this));
-            return base.CreateAddressSpaceAsync(externalReferences, cancellationToken);
+            base.DefineAddressSpace(definition);
+            definition.Configure((_, _) =>
+            {
+                m_probe.RecordPreparation(Server.NodeManager.AsyncNodeManagers.Contains(this));
+                return default;
+            });
         }
 
         /// <inheritdoc/>

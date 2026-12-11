@@ -217,7 +217,7 @@ namespace Opc.Ua.AutoID.Server
                 identification.AddReference(Opc.Ua.Types.ReferenceTypeIds.HasProperty, false, property.NodeId);
                 property.AddReference(Opc.Ua.Types.ReferenceTypeIds.HasProperty, true, identification.NodeId);
             }
-            await m_manager.AddPredefinedNodeAsync(identification, cancellationToken).ConfigureAwait(false);
+            await m_manager.AddressSpace.AddNodeAsync(identification, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>

@@ -66,7 +66,7 @@ namespace Opc.Ua.AMB.Server
                 types = AmbAlarmTypes.Build(Server.NamespaceUris, TypeNamespaceIndex, nodes);
                 foreach (BaseObjectTypeState node in nodes)
                 {
-                    await AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(node, cancellationToken).ConfigureAwait(false);
                 }
                 Volatile.Write(ref m_alarmTypes, types);
                 return types;

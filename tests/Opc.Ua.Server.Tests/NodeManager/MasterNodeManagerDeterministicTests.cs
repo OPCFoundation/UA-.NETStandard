@@ -96,7 +96,9 @@ namespace Opc.Ua.Server.Tests
         /// Builds the audit finding #9 path: AuditConditionEnableEventType (i=2803) has 26
         /// inverse AlwaysGeneratesEvent references from Methods named Enable, each of which
         /// points back to i=2803, so every inverse/forward pair multiplies the leaves by 26
-        /// unless the walk deduplicates its states.
+        /// unless the walk deduplicates its states. The server also adds the Enable Methods
+        /// of its certificate alarms (diagnostics namespace), so the tests count the 26 of
+        /// the standard model.
         /// </summary>
         private static BrowsePath CreateEnableFanOutPath(int elements)
         {
@@ -146,7 +148,10 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(targets.Add(target.TargetId), Is.True, $"{target.TargetId} is returned twice");
                 Assert.That(target.RemainingPathIndex, Is.EqualTo(uint.MaxValue));
             }
-            Assert.That(targets, Has.Count.EqualTo(26), "the 26 Enable Methods, each once");
+            Assert.That(
+                targets.Count(t => t.NamespaceIndex == 0),
+                Is.EqualTo(26),
+                $"the 26 standard Enable Methods, each once: {string.Join(", ", targets)}");
         }
 
         /// <summary>
@@ -172,7 +177,9 @@ namespace Opc.Ua.Server.Tests
             Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.BadQueryTooComplex));
             Assert.That(results[0].Targets, Is.Empty);
             Assert.That(results[1].StatusCode, Is.EqualTo(StatusCodes.Good), "the next path is translated");
-            Assert.That(results[1].Targets, Has.Count.EqualTo(26));
+            Assert.That(
+                results[1].Targets.ToArray()!.Count(t => t.TargetId.NamespaceIndex == 0),
+                Is.EqualTo(26));
         }
 
         [Test]

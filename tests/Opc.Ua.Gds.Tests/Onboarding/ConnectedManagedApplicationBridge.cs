@@ -59,9 +59,18 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Ua.BrowseNames.ApplyChanges or Ua.BrowseNames.Write or Ua.BrowseNames.CloseAndUpdate);
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            base.DefineAddressSpace(definition);
+            definition.AddNodes(CreateNodesAsync);
+        }
+
+        /// <summary>
+        /// Creates the non-singleton device with its forwarding managed application.
+        /// </summary>
+        private ValueTask<NodeStateCollection> CreateNodesAsync(
             ISystemContext context,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             ushort ns = context.NamespaceUris.GetIndexOrAppend(NamespaceUri);

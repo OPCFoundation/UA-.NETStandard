@@ -69,67 +69,72 @@ namespace Opc.Ua.XRegistry.Server
         /// Loads the source-generated xRegistry companion model. The model is compiled into the
         /// assembly by the OPC UA model source generator, so no NodeSet2 XML is parsed at runtime.
         /// </summary>
-        /// <param name="context">The system context.</param>
-        /// <param name="cancellationToken">Cancels model loading.</param>
-        /// <returns>The predefined nodes of the xRegistry base model.</returns>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        /// <param name="definition">The definition builder.</param>
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            return new ValueTask<NodeStateCollection>(
-                new NodeStateCollection().AddOpcUaXRegistry(context));
+            base.DefineAddressSpace(definition);
+            definition
+                .AddNodes(static context => new NodeStateCollection().AddOpcUaXRegistry(context))
+                .Configure(InitializeRegistryAsync)
+                .OnActivated(CompleteStartupAsync);
         }
 
         /// <summary>
         /// Materializes the registry root from the compiled model. Groups and resource versions are
         /// then created at runtime through the model's own lifecycle Methods.
         /// </summary>
-        /// <param name="externalReferences">External reference sink (unused).</param>
+        /// <param name="activation">The activation.</param>
         /// <param name="cancellationToken">Cancels address-space creation.</param>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        private async ValueTask InitializeRegistryAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
         {
-            using OperationLease operation = BeginOperation(cancellationToken, requireAddressSpace: false);
+            bool started = false;
             try
             {
+                using OperationLease operation = BeginOperation(cancellationToken, requireAddressSpace: false);
                 await XRegistryNodeManagerStartup.RunAsync(
-                    externalReferences,
                     InitializeAddressSpaceAsync,
                     RollbackStartupAsync,
                     cancellationToken).ConfigureAwait(false);
-                lock (m_lifetimeGate)
-                {
-                    m_addressSpaceReady = true;
-                }
+                started = true;
             }
             finally
             {
-                lock (m_lifetimeGate)
+                if (!started)
                 {
-                    m_starting = false;
+                    lock (m_lifetimeGate)
+                    {
+                        m_starting = false;
+                    }
                 }
             }
         }
 
+        private ValueTask CompleteStartupAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
+        {
+            lock (m_lifetimeGate)
+            {
+                m_addressSpaceReady = true;
+                m_starting = false;
+            }
+            return default;
+        }
+
         private async ValueTask InitializeAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
             CancellationToken cancellationToken)
         {
             await using (await EnterGateAsync(cancellationToken).ConfigureAwait(false))
             {
-                await InitializeAddressSpaceLockedAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+                await InitializeAddressSpaceLockedAsync(cancellationToken).ConfigureAwait(false);
             }
         }
 
         private async ValueTask InitializeAddressSpaceLockedAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
             CancellationToken cancellationToken)
         {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken)
-                .ConfigureAwait(false);
-
             ushort ns = (ushort)Server.NamespaceUris.GetIndex(m_namespaceUri);
 
             await CreateRegistryRootAsync(ns, cancellationToken).ConfigureAwait(false);
@@ -138,17 +143,12 @@ namespace Opc.Ua.XRegistry.Server
                 m_eventEmitter = new XRegistryEventEmitter(SystemContext, m_eventSourceUrl);
                 m_registry.EventNotifier = EventNotifiers.SubscribeToEvents;
                 await AddRootNotifierAsync(m_registry, cancellationToken).ConfigureAwait(false);
-                if (!externalReferences.TryGetValue(
-                        Ua.ObjectIds.Server,
-                        out IList<IReference>? serverReferences))
-                {
-                    externalReferences[Ua.ObjectIds.Server] =
-                        serverReferences = [];
-                }
-                serverReferences.Add(new NodeStateReference(
+                await AddressSpace.AddReferenceAsync(
+                    m_registry.NodeId,
                     ReferenceTypeIds.HasNotifier,
-                    false,
-                    m_registry.NodeId));
+                    true,
+                    Ua.ObjectIds.Server,
+                    cancellationToken).ConfigureAwait(false);
             }
         }
 
@@ -276,7 +276,7 @@ namespace Opc.Ua.XRegistry.Server
             registry.GetOrCreateGroup?.OnCall = (c, m, o, groupId) =>
                 OnGetOrCreateGroupAsync(c.SystemContext, m, o, groupId, c.CancellationToken);
 
-            await AddPredefinedNodeAsync(registry, cancellationToken)
+            await AddressSpace.AddNodeAsync(registry, cancellationToken)
                 .ConfigureAwait(false);
             m_registry = registry;
         }
@@ -441,7 +441,7 @@ namespace Opc.Ua.XRegistry.Server
                     true,
                     m_registry.NodeId);
             }
-            await AddPredefinedNodeAsync(group, cancellationToken).ConfigureAwait(false);
+            await AddressSpace.AddNodeAsync(group, cancellationToken).ConfigureAwait(false);
             m_groups[groupId] = group;
 
             group.CreateResource?.OnCall = (c, m, o, resourceId, versionId, requestFileOpen) =>
@@ -752,12 +752,12 @@ namespace Opc.Ua.XRegistry.Server
                 {
                     group.AddChild(logical);
                     AddResourceNotifier(group, logical);
-                    await AddPredefinedNodeAsync(logical).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(logical).ConfigureAwait(false);
                     m_logicalResources.Add(identity, logical);
                 }
                 logical.Versions!.AddChild(resource);
                 AddResourceNotifier(logical, resource);
-                await AddPredefinedNodeAsync(resource).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(resource).ConfigureAwait(false);
                 published = true;
                 return resource;
             }
@@ -1965,7 +1965,7 @@ namespace Opc.Ua.XRegistry.Server
                 Value = new Variant(ByteString.From(document))
             };
 
-            await AddPredefinedNodeAsync(node).ConfigureAwait(false);
+            await AddressSpace.AddNodeAsync(node).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -3490,7 +3490,7 @@ namespace Opc.Ua.XRegistry.Server
             attribute.UserAccessLevel = AccessLevels.CurrentRead;
             labels.AddChild(attribute);
             m_dynamicAttributes.Add(attribute.NodeId, attribute);
-            await AddPredefinedNodeAsync(attribute).ConfigureAwait(false);
+            await AddressSpace.AddNodeAsync(attribute).ConfigureAwait(false);
             return true;
         }
 
@@ -3667,7 +3667,7 @@ namespace Opc.Ua.XRegistry.Server
                     return;
                 }
                 // Capture the exact instance under the gate, but await callbacks outside it.
-                deletion = DeleteNodeAsync(SystemContext, node.NodeId);
+                deletion = AddressSpace.RemoveNodeAsync(node.NodeId);
             }
             finally
             {
@@ -3698,32 +3698,6 @@ namespace Opc.Ua.XRegistry.Server
             }
 
             private readonly HashSet<NodeState> m_nodes = [];
-        }
-
-        /// <inheritdoc/>
-        protected override async ValueTask RemovePredefinedNodeAsync(
-            ISystemContext context,
-            NodeState node,
-            List<LocalReference> referencesToRemove,
-            CancellationToken cancellationToken = default)
-        {
-            ValueTask removal;
-            await m_gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                if (!ReferenceEquals(Find(node.NodeId), node))
-                {
-                    return;
-                }
-                // The base unindexes before its first await. A replacement with the same
-                // content-id can then be published without the old removal deleting it.
-                removal = base.RemovePredefinedNodeAsync(context, node, referencesToRemove, cancellationToken);
-            }
-            finally
-            {
-                m_gate.Release();
-            }
-            await removal.ConfigureAwait(false);
         }
 
         private OperationLease BeginOperation(

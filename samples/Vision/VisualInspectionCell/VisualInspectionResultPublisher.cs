@@ -88,12 +88,12 @@ namespace Vision.VisualInspectionCell
                     }
                 }
             }
-            await target.NodeManager.AddPredefinedNodeAsync(state, cancellationToken).ConfigureAwait(false);
+            await target.NodeManager.AddressSpace.AddNodeAsync(state, cancellationToken).ConfigureAwait(false);
             for (int ii = 0; ii < evicted.Count; ii++)
             {
                 if (target.SystemContext is ServerSystemContext serverContext)
                 {
-                    _ = await target.NodeManager.DeleteNodeAsync(serverContext, evicted[ii], cancellationToken)
+                    _ = await target.NodeManager.AddressSpace.RemoveNodeAsync(evicted[ii], cancellationToken)
                         .ConfigureAwait(false);
                 }
             }

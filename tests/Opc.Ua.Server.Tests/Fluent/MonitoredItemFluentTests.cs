@@ -1053,7 +1053,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 variable.Value = 0;
                 variable.AccessLevel = AccessLevels.CurrentReadOrWrite;
                 variable.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
-                await AddPredefinedNodeAsync(variable).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(variable).ConfigureAwait(false);
 
                 NodeManagerBuilder builder = CreateFluentBuilder(namespaceIndex);
                 configure(builder);

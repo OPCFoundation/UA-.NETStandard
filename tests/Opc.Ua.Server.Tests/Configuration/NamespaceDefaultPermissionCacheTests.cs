@@ -406,8 +406,7 @@ namespace Opc.Ua.Server.Tests.Configuration
 
             var namespaces = (NamespacesState)metadata.Parent!;
             namespaces.RemoveChild(metadata);
-            await m_serverNodeManager!.DeleteNodeAsync(
-                m_serverNodeManager.SystemContext, metadata.NodeId).ConfigureAwait(false);
+            await m_serverNodeManager!.AddressSpace.RemoveNodeAsync(metadata.NodeId).ConfigureAwait(false);
             namespaces.ClearChangeMasks(m_server!.DefaultSystemContext, false);
 
             Assert.That(Cache.TryGet(namespaceIndex, out _), Is.False);

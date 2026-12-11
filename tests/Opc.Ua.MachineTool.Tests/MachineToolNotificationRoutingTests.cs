@@ -37,7 +37,7 @@ namespace Opc.Ua.MachineTool.Tests
                 EventNotifier = EventNotifiers.SubscribeToEvents
             };
             runtime.State.AddChild(alternate);
-            await fixture.Context.Manager.AddPredefinedNodeAsync(alternate).ConfigureAwait(false);
+            await fixture.Context.Manager.AddressSpace.AddNodeAsync(alternate).ConfigureAwait(false);
             MessagesState messages = runtime.Notifications!.State;
             messages.AddNotifier(fixture.Context.Context, ReferenceTypeIds.HasNotifier, true, alternate);
             alternate.AddNotifier(fixture.Context.Context, ReferenceTypeIds.HasNotifier, false, messages);

@@ -100,18 +100,27 @@ namespace IndustrialAutomationSample
                 .Build(m_lightSource);
             m_lightSource.AudioSignalName = new QualifiedName("Warning", ns);
             await m_stacklight.RefreshAsync(ct).ConfigureAwait(false);
-            await setup.Manager.AddNodeAsync(setup.Manager.SystemContext, Device, stack, ct).ConfigureAwait(false);
+            await setup.Manager.AddressSpace.AddNodeAsync(
+                stack,
+                new AddNodeOptions { ParentId = Device, NodeIds = NodeIdAssignment.Assign },
+                ct).ConfigureAwait(false);
 
             (m_aggregate, BaseObjectState aggregate, BaseDataVariableState aggregateQuantity) =
                 CreateStatistics(context, device.Device, new QualifiedName("Aggregate", ns), m_aggregateSource, false);
             AggregateQuantity = aggregateQuantity.NodeId;
             await m_aggregate.RefreshAsync(ct).ConfigureAwait(false);
-            await setup.Manager.AddNodeAsync(setup.Manager.SystemContext, Device, aggregate, ct).ConfigureAwait(false);
+            await setup.Manager.AddressSpace.AddNodeAsync(
+                aggregate,
+                new AddNodeOptions { ParentId = Device, NodeIds = NodeIdAssignment.Assign },
+                ct).ConfigureAwait(false);
             (m_rolling, BaseObjectState rolling, BaseDataVariableState rollingQuantity) =
                 CreateStatistics(context, device.Device, new QualifiedName("Rolling", ns), m_rollingSource, true);
             RollingQuantity = rollingQuantity.NodeId;
             await m_rolling.RefreshAsync(ct).ConfigureAwait(false);
-            await setup.Manager.AddNodeAsync(setup.Manager.SystemContext, Device, rolling, ct).ConfigureAwait(false);
+            await setup.Manager.AddressSpace.AddNodeAsync(
+                rolling,
+                new AddNodeOptions { ParentId = Device, NodeIds = NodeIdAssignment.Assign },
+                ct).ConfigureAwait(false);
 
             var source = new CalibrationSource(ns);
             CalibrationTargetState target = context.CreateInstanceOfCalibrationTargetType(
@@ -119,7 +128,10 @@ namespace IndustrialAutomationSample
             target.ReferenceTypeId = Opc.Ua.ReferenceTypeIds.HasComponent;
             m_calibration = new IaCalibrationTarget(context, target, source);
             await m_calibration.RefreshAsync(ct).ConfigureAwait(false);
-            await setup.Manager.AddNodeAsync(setup.Manager.SystemContext, Device, target, ct).ConfigureAwait(false);
+            await setup.Manager.AddressSpace.AddNodeAsync(
+                target,
+                new AddNodeOptions { ParentId = Device, NodeIds = NodeIdAssignment.Assign },
+                ct).ConfigureAwait(false);
         }
 
         /// <summary>

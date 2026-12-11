@@ -209,9 +209,11 @@ namespace Opc.Ua.Redundancy.Server
             }
 
             NodeId targetTypeDefinition = GetTypeDefinitionId(options.Mode);
-            IPredefinedNodeSubtypeReplacer? replacer = server.FindNodeManagers<IPredefinedNodeSubtypeReplacer>().FirstOrDefault();
+            IAddressSpaceEditor? editor = server.FindNodeManagers<IAddressSpaceEditorProvider>()
+                .Select(m => m.AddressSpace)
+                .FirstOrDefault(a => ReferenceEquals(a.Find(redundancy.NodeId), redundancy));
 
-            if (replacer != null && !redundancy.TypeDefinitionId.Equals(targetTypeDefinition))
+            if (editor != null && !redundancy.TypeDefinitionId.Equals(targetTypeDefinition))
             {
                 ServerRedundancyState subtype = options.Mode switch
                 {
@@ -231,13 +233,15 @@ namespace Opc.Ua.Redundancy.Server
                 // published and its well-known NodeId is preserved by the swap.
                 subtype.AddRedundantServerArray(context);
 
-                BaseInstanceState replaced = await replacer
-                    .ReplacePredefinedInstanceSubtypeAsync(
-                        context,
+                BaseInstanceState replaced = await editor
+                    .ReplaceInstanceAsync(
                         redundancy,
                         subtype,
-                        BuildSubtypeChildNodeIds(options.Mode),
-                        node => serverObject.ServerRedundancy = (ServerRedundancyState)node,
+                        new ReplaceInstanceOptions
+                        {
+                            NewChildNodeIds = BuildSubtypeChildNodeIds(options.Mode),
+                            OnReplaced = node => serverObject.ServerRedundancy = (ServerRedundancyState)node
+                        },
                         cancellationToken)
                     .ConfigureAwait(false);
 

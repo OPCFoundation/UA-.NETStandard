@@ -340,69 +340,59 @@ namespace Opc.Ua.Server.Fluent
         }
 
         /// <summary>
-        /// Loads the predefined nodes and runs the fluent configure
-        /// pipeline: builds a builder for <see cref="AsyncCustomNodeManager.NamespaceIndex"/>,
-        /// hands it to <see cref="ConfigureAsync"/>, registers the nodes it
-        /// staged, mirrors their references to externally owned nodes into
-        /// <paramref name="externalReferences"/> and seals the builder.
+        /// Adds the fluent configure pass to the definition: a builder for
+        /// <see cref="AsyncCustomNodeManager.NamespaceIndex"/>, handed to
+        /// <see cref="ConfigureAsync"/>. The builder's authored nodes and NodeSet
+        /// imports are registered after every configure step, and the builder is
+        /// sealed when the activation seals.
         /// </summary>
         /// <remarks>
-        /// <para>
-        /// A hand-written manager therefore only overrides
-        /// <see cref="ConfigureAsync"/> to author its address space.
-        /// </para>
-        /// <para>
-        /// A manager that needs a different order - extra steps between
-        /// completing and sealing, a builder for another namespace, or work
-        /// after sealing - overrides this method without calling the base
-        /// implementation, loads its predefined nodes through
-        /// <see cref="AsyncCustomNodeManager.LoadPredefinedNodesAsync(ISystemContext, IDictionary{NodeId, IList{IReference}}, CancellationToken)"/>
-        /// and drives <see cref="CreateFluentBuilder"/>,
-        /// <see cref="RegisterAuthoredNodesAsync"/>,
-        /// <see cref="CompleteConfigureAsync"/> and
-        /// <see cref="SealConfigurationAsync"/> itself. Calling the base
-        /// implementation as well would run a second, empty pipeline and
-        /// seal the manager-owned registries early.
-        /// </para>
+        /// Overrides call the base implementation first. Generated managers add their
+        /// <c>Configure</c> partials as a following step through
+        /// <c>FluentAddressSpaceDefinitionExtensions.ConfigureFluent</c>.
         /// </remarks>
-        /// <param name="externalReferences">
-        /// The dictionary of references to add to external targets.
-        /// </param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        /// <param name="definition">The definition builder.</param>
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            if (externalReferences == null)
-            {
-                throw new ArgumentNullException(nameof(externalReferences));
-            }
-
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken)
-                .ConfigureAwait(false);
-
-            NodeManagerBuilder builder = CreateFluentBuilder(NamespaceIndex);
-
-            await ConfigureAsync(builder, cancellationToken).ConfigureAwait(false);
-
-            await RegisterAuthoredNodesAsync(builder, cancellationToken).ConfigureAwait(false);
-            await CompleteConfigureAsync(externalReferences, cancellationToken)
-                .ConfigureAwait(false);
-            await SealConfigurationAsync(builder, cancellationToken).ConfigureAwait(false);
+            base.DefineAddressSpace(definition);
+            definition.Configure((_, cancellationToken) => ConfigureAsync(ActivationBuilder, cancellationToken));
         }
 
         /// <summary>
-        /// Asynchronous counterpart of the <c>Configure(INodeManagerBuilder)</c>
-        /// hook, invoked once per manager activation with the same builder
-        /// immediately <em>before</em> the synchronous <c>Configure</c>
-        /// callbacks run.
+        /// The namespace index the activation's fluent builder resolves unqualified
+        /// browse-path segments in. Defaults to <see cref="AsyncCustomNodeManager.NamespaceIndex"/>.
+        /// </summary>
+        protected virtual ushort DefaultBrowseNamespaceIndex => NamespaceIndex;
+
+        /// <summary>
+        /// The fluent builder of the current activation; created on first use.
+        /// </summary>
+        internal NodeManagerBuilder ActivationBuilder
+        {
+            get
+            {
+                lock (m_attachedBuildersLock)
+                {
+                    if (m_activationBuilder != null)
+                    {
+                        return m_activationBuilder;
+                    }
+                }
+                NodeManagerBuilder builder = CreateFluentBuilder(DefaultBrowseNamespaceIndex);
+                lock (m_attachedBuildersLock)
+                {
+                    m_activationBuilder ??= builder;
+                    return m_activationBuilder;
+                }
+            }
+        }
+
+        /// <summary>
+        /// The awaitable fluent wiring seam: runs once per activation as the first
+        /// configure step, with the activation's builder, before the generated
+        /// <c>Configure</c> partials.
         /// </summary>
         /// <remarks>
-        /// <para>
-        /// Hand-written managers that rely on
-        /// <see cref="CreateAddressSpaceAsync"/> author their whole address
-        /// space here; there is no separate synchronous pass for them.
-        /// </para>
         /// <para>
         /// This is the seam for wiring that has to await: materialising
         /// instances from a store or a companion-spec factory, reading a
@@ -410,19 +400,8 @@ namespace Opc.Ua.Server.Fluent
         /// asynchronous. Because it runs before the synchronous
         /// <c>Configure</c> pass, nodes it creates are already in the
         /// address space when <c>Configure</c> wires callbacks against
-        /// them, and everything it stages on the builder is picked up by
-        /// the <c>RegisterAuthoredNodes</c> / reverse-reference /
-        /// <see cref="NodeManagerBuilder.SealAsync"/> steps that follow.
-        /// </para>
-        /// <para>
-        /// The hook is a <c>virtual</c> method rather than a second
-        /// <c>partial</c> declaration because a <c>partial</c> method can be
-        /// either optional (<c>partial void</c>, no return value) or
-        /// awaitable (an extended partial method, which must be
-        /// implemented) — not both. Generated managers therefore keep
-        /// <c>partial void Configure(INodeManagerBuilder)</c> for
-        /// synchronous wiring and override this method for asynchronous
-        /// wiring; a manager can use either or both.
+        /// them, and everything it stages on the builder is registered
+        /// before the activation publishes references and seals.
         /// </para>
         /// <para>
         /// The default implementation does nothing. Overrides do not need
@@ -441,49 +420,89 @@ namespace Opc.Ua.Server.Fluent
             return default;
         }
 
-        /// <summary>
-        /// Re-runs the reverse-reference collection pass after the user's
-        /// <c>Configure</c> callbacks return so that nodes registered
-        /// during <c>Configure</c> publish their references to nodes
-        /// owned by other node managers (e.g. an inverse
-        /// <c>Organizes</c> reference to the Objects folder) into
-        /// <paramref name="externalReferences"/>, exactly like nodes
-        /// declared in a NodeSet do. Inverse <c>HasNotifier</c>
-        /// references to external notifiers additionally register the
-        /// source as a root notifier.
-        /// </summary>
-        /// <remarks>
-        /// The source-generated <c>CreateAddressSpaceAsync</c> and the base
-        /// <see cref="CreateAddressSpaceAsync"/> invoke this once between the
-        /// <c>Configure</c> callbacks and <see cref="NodeManagerBuilder.SealAsync"/>;
-        /// hand-written managers that drive
-        /// <see cref="CreateFluentBuilder"/> themselves should do the
-        /// same. Timing is safe because the master node manager
-        /// distributes <paramref name="externalReferences"/> only after
-        /// every manager's <c>CreateAddressSpaceAsync</c> has returned.
-        /// The pass is idempotent, so running it after an earlier
-        /// <c>LoadPredefinedNodesAsync</c> sweep adds no duplicates.
-        /// </remarks>
-        /// <param name="externalReferences">
-        /// The dictionary of references to add to external targets that
-        /// was handed to <c>CreateAddressSpaceAsync</c>.
-        /// </param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        protected async ValueTask CompleteConfigureAsync(
+        /// <inheritdoc/>
+        private protected override async ValueTask OnCompleteAuthoringAsync(
             IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken)
+        {
+            await base.OnCompleteAuthoringAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+            foreach (NodeManagerBuilder builder in GetAttachedBuilders())
+            {
+                await builder.RegisterAuthoredNodesAsync(RegisterAuthoredNodeAsync, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            await CompleteNodeSetImportsAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc/>
+        private protected override async ValueTask OnSealAddressSpaceAsync(CancellationToken cancellationToken)
+        {
+            await base.OnSealAddressSpaceAsync(cancellationToken).ConfigureAwait(false);
+            NodeManagerBuilder? builder;
+            lock (m_attachedBuildersLock)
+            {
+                builder = m_activationBuilder;
+            }
+            if (builder != null)
+            {
+                await SealConfigurationAsync(builder, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc/>
+        protected override void OnPredefinedNodeAdded(ISystemContext context, NodeState node)
+        {
+            base.OnPredefinedNodeAdded(context, node);
+
+            // nodes registered before the seal are notified by its replay; notify only
+            // the ones added after it.
+            NodeManagerBuilder? builder;
+            lock (m_attachedBuildersLock)
+            {
+                builder = m_activationBuilder;
+            }
+            if (builder is { IsGraphAuthoringSealed: true })
+            {
+                builder.Dispatcher.NotifyNodeAdded(context, node);
+            }
+        }
+
+        /// <inheritdoc/>
+        protected override void OnPredefinedNodeRemoved(ISystemContext context, NodeState node)
+        {
+            base.OnPredefinedNodeRemoved(context, node);
+            NodeManagerBuilder? builder;
+            lock (m_attachedBuildersLock)
+            {
+                builder = m_activationBuilder;
+            }
+            builder?.Dispatcher.NotifyNodeRemoved(context, node);
+        }
+
+        /// <summary>
+        /// Registers a root a builder staged.
+        /// </summary>
+        private async ValueTask RegisterAuthoredNodeAsync(NodeState node, CancellationToken cancellationToken)
+        {
+            await RegisterSubtreeAsync(
+                SystemContext,
+                node,
+                PredefinedNodeRegistration.TopLevel,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Completes imports and publishes references for an authoring pass that runs
+        /// after activation (published authoring).
+        /// </summary>
+        private async ValueTask CompletePublishedAuthoringAsync(
+            IDictionary<NodeId, IList<IReference>> externalReferences,
+            CancellationToken cancellationToken)
         {
             await CompleteNodeSetImportsAsync(externalReferences, cancellationToken)
                 .ConfigureAwait(false);
             await AddReverseReferencesAsync(externalReferences, cancellationToken)
                 .ConfigureAwait(false);
-
-            // Behaviors are deliberately NOT activated here. Sealing is the single
-            // activation point, and it is the later of the two: a manager that replays
-            // NotifyNodeAdded does so between SealGraphAuthoring and CompleteSealAsync,
-            // so activating at completion time would start a simulation loop before the
-            // replay it is supposed to follow. Every caller of this method seals
-            // afterwards, so nothing is left unactivated by the omission.
         }
 
         /// <summary>
@@ -492,7 +511,7 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         /// <remarks>
         /// <para>
-        /// <see cref="CompleteConfigureAsync"/> calls this, so a manager that already
+        /// The activation calls this, so a manager that already
         /// routes through it needs no extra call. A manager that indexes its address
         /// space by hand calls this once the graph is fully indexed and before it starts
         /// driving nodes, since behaviors may only observe nodes that already exist.
@@ -695,7 +714,7 @@ namespace Opc.Ua.Server.Fluent
         /// <see cref="NodeManagerBuilder"/> is not a subclass, so it cannot reach the
         /// protected activation entry point directly. Sealing is the one point every
         /// manager passes through, which is what makes activation reliable rather than
-        /// dependent on the manager also calling <see cref="CompleteConfigureAsync"/>.
+        /// dependent on the manager also calling the activation.
         /// </remarks>
         internal ValueTask ActivateNodeBehaviorsFromSealAsync(
             CancellationToken cancellationToken)
@@ -772,11 +791,15 @@ namespace Opc.Ua.Server.Fluent
                 var referencesToRemove = new List<LocalReference>();
                 await builder.CompleteNodeSetImportsAsync(
                     existingNodes,
-                    (node, ct) => AddPredefinedNodeAsync(
-                        SystemContext,
-                        node,
-                        externalReferences,
-                        ct),
+                    async (node, ct) =>
+                    {
+                        await RegisterSubtreeAsync(
+                            SystemContext,
+                            node,
+                            PredefinedNodeRegistration.TopLevel,
+                            ct).ConfigureAwait(false);
+                        AddExternalParentReferenceIfNeeded(SystemContext, node, externalReferences);
+                    },
                     (node, ct) => RemovePredefinedNodeAsync(
                         SystemContext,
                         node,
@@ -838,92 +861,20 @@ namespace Opc.Ua.Server.Fluent
         }
 
         /// <summary>
-        /// Registers every node staged by the builder's <c>Add*</c> methods
-        /// with this manager.
-        /// </summary>
-        /// <remarks>
-        /// Call this once, after the user's <c>Configure</c> delegates return
-        /// and before <see cref="CompleteConfigureAsync"/>, so that the
-        /// reverse-reference pass sees the newly registered nodes and mirrors
-        /// their references to nodes owned by other managers (typically the
-        /// Objects folder) into <c>externalReferences</c>. A builder that
-        /// staged no nodes registers nothing, so the call is safe to make
-        /// unconditionally. The source-generated
-        /// <c>CreateAddressSpaceAsync</c> emits it for you.
-        /// </remarks>
-        /// <param name="builder">The builder whose staged nodes to register.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        /// <exception cref="ArgumentNullException">
-        /// <paramref name="builder"/> is <c>null</c>.
-        /// </exception>
-        protected ValueTask RegisterAuthoredNodesAsync(
-            NodeManagerBuilder builder,
-            CancellationToken cancellationToken = default)
-        {
-            if (builder == null)
-            {
-                throw new ArgumentNullException(nameof(builder));
-            }
-
-            return builder.RegisterAuthoredNodesAsync(
-                (node, ct) => AddPredefinedNodeAsync(node, ct),
-                cancellationToken);
-        }
-
-        /// <summary>
         /// Registers a published authoring pass, resuming at the interrupted root after failure or cancellation.
         /// </summary>
         /// <remarks>
         /// Completed roots are not replayed and graph authoring stays closed after the first attempt.
         /// The interrupted subtree may have been partially indexed; its registration must be idempotent.
-        /// Ordinary private startup preparation continues to use the one-shot
-        /// <see cref="RegisterAuthoredNodesAsync"/> path and aborts on failure.
+        /// Activation registers its builders' roots in one pass and aborts on failure.
         /// </remarks>
         /// <param name="builder">The builder whose staged roots to register.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
-        protected ValueTask ResumeAuthoredNodesRegistrationAsync(
+        private ValueTask ResumeAuthoredNodesRegistrationAsync(
             NodeManagerBuilder builder,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken)
         {
-            if (builder is null)
-            {
-                throw new ArgumentNullException(nameof(builder));
-            }
-            return builder.ResumeAuthoredNodesRegistrationAsync(
-                (node, ct) => AddPredefinedNodeAsync(node, ct),
-                cancellationToken);
-        }
-
-        /// <summary>
-        /// Raises <c>NotifyNodeAdded</c> on <paramref name="builder"/> for a
-        /// node registered after <see cref="SealConfigurationAsync"/> sealed it.
-        /// </summary>
-        /// <remarks>
-        /// Call it from <c>OnPredefinedNodeAdded</c>. A node registered before
-        /// the seal is skipped: the seal replays the notification for every
-        /// predefined node, so notifying it here as well would run its
-        /// <c>OnNodeAdded</c> handler twice, the first time before
-        /// configuration has finished.
-        /// </remarks>
-        /// <param name="builder">The builder the Configure pass used.</param>
-        /// <param name="context">The system context of the registration.</param>
-        /// <param name="node">The registered node.</param>
-        /// <exception cref="ArgumentNullException">
-        /// <paramref name="builder"/> is <c>null</c>.
-        /// </exception>
-        protected void NotifyPredefinedNodeAdded(
-            NodeManagerBuilder builder,
-            ISystemContext context,
-            NodeState node)
-        {
-            if (builder == null)
-            {
-                throw new ArgumentNullException(nameof(builder));
-            }
-            if (builder.IsGraphAuthoringSealed)
-            {
-                builder.Dispatcher.NotifyNodeAdded(context, node);
-            }
+            return builder.ResumeAuthoredNodesRegistrationAsync(RegisterAuthoredNodeAsync, cancellationToken);
         }
 
         /// <summary>
@@ -933,28 +884,18 @@ namespace Opc.Ua.Server.Fluent
         /// the simulations it registered.
         /// </summary>
         /// <remarks>
-        /// Call this once the address space is complete - after
-        /// <see cref="RegisterAuthoredNodesAsync"/> and
-        /// <see cref="CompleteConfigureAsync"/>. Both ends of the order
-        /// matter: sealing first stops a lifecycle handler from authoring
-        /// nodes that nothing would register any more, and activating last
-        /// keeps a simulated value change from preceding the
-        /// <c>OnNodeAdded</c> handler of its own node. The source-generated
-        /// <c>CreateAddressSpaceAsync</c> emits this call for you.
+        /// Runs as the seal step of the activation, once the address space is
+        /// complete. Both ends of the order matter: sealing first stops a lifecycle
+        /// handler from authoring nodes that nothing would register any more, and
+        /// activating last keeps a simulated value change from preceding the
+        /// <c>OnNodeAdded</c> handler of its own node.
         /// </remarks>
         /// <param name="builder">The builder the Configure pass used.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
-        /// <exception cref="ArgumentNullException">
-        /// <paramref name="builder"/> is <c>null</c>.
-        /// </exception>
-        protected ValueTask SealConfigurationAsync(
+        private ValueTask SealConfigurationAsync(
             NodeManagerBuilder builder,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken)
         {
-            if (builder == null)
-            {
-                throw new ArgumentNullException(nameof(builder));
-            }
             if (m_publishedConfiguration is { IsComplete: false } pending &&
                 ReferenceEquals(pending.Builder, builder))
             {
@@ -1842,7 +1783,7 @@ namespace Opc.Ua.Server.Fluent
                 if (m_references is null)
                 {
                     var externalReferences = new Dictionary<NodeId, IList<IReference>>();
-                    await m_owner.CompleteConfigureAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+                    await m_owner.CompletePublishedAuthoringAsync(externalReferences, cancellationToken).ConfigureAwait(false);
                     m_references = new Queue<KeyValuePair<NodeId, IList<IReference>>>(externalReferences);
                 }
                 while (m_references.Count != 0)
@@ -1881,6 +1822,7 @@ namespace Opc.Ua.Server.Fluent
 
         private readonly Lock m_attachedBuildersLock = new();
         private readonly List<NodeManagerBuilder> m_attachedBuilders = [];
+        private NodeManagerBuilder? m_activationBuilder;
         private readonly Lock m_behaviorActivationsLock = new();
         private readonly List<NodeBehaviorActivation> m_behaviorActivations = [];
 

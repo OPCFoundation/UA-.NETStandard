@@ -210,7 +210,7 @@ namespace Opc.Ua.AMB.Server.DocumentationLinks
             handle.Asset.AddChild(addIn);
             NodeId previous = context.AssignInstanceNodeId(addIn);
             context.AssignInstanceChildNodeIds(addIn, previous);
-            handle.Owner.AddNode(addIn);
+            handle.AddressSpace.AddNode(addIn);
 
             var links = new AssetDocumentationLinks(
                 handle,
@@ -423,7 +423,7 @@ namespace Opc.Ua.AMB.Server.DocumentationLinks
                     OnWriteAsync(entry, context.SystemContext, request.Value, context.CancellationToken));
                 variable.OnReadUserAccessLevel = OnReadUserAccessLevel;
             }
-            m_handle.Owner.AddNode(variable);
+            m_handle.AddressSpace.AddNode(variable);
             lock (m_lock)
             {
                 m_links.Add(entry);
@@ -692,7 +692,7 @@ namespace Opc.Ua.AMB.Server.DocumentationLinks
 
                 if (m_handle.Owner is AsyncCustomNodeManager owner)
                 {
-                    await owner.DeleteNodeAsync(owner.SystemContext, variableToBeDeleted, cancellationToken)
+                    await owner.AddressSpace.RemoveNodeAsync(variableToBeDeleted, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 m_addIn.RemoveChild(entry.Variable);

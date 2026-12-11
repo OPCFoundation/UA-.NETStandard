@@ -8,7 +8,7 @@ namespace Opc.Ua.Server
     /// diagnostics namespace. The server features it hosts are typed services reached
     /// through the properties of this interface.
     /// </summary>
-    public interface IServerNodeManager : IAsyncNodeManager, INodeIdFactory
+    public interface IServerNodeManager : IAsyncNodeManager, INodeIdFactory, IAddressSpaceEditorProvider
     {
         /// <summary>
         /// The Part 5 §6.3.3-§6.3.6 server, session and subscription diagnostics.

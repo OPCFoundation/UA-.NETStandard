@@ -137,7 +137,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
                 Assert.That(validations, Is.EqualTo(1), "the verdict for the unknown event type is cached");
 
                 long version = NodeState.RolePermissionsVersion;
-                await manager.AddPredefinedNodeAsync(restricted).ConfigureAwait(false);
+                await manager.AddressSpace.AddNodeAsync(restricted).ConfigureAwait(false);
                 Volatile.Write(ref registered, true);
                 Assert.That(NodeState.RolePermissionsVersion, Is.EqualTo(version));
 
@@ -170,7 +170,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
                 NodeId = nodeId,
                 BrowseName = new QualifiedName("Replaced", 1)
             };
-            await manager.AddPredefinedNodeAsync(original).ConfigureAwait(false);
+            await manager.AddressSpace.AddNodeAsync(original).ConfigureAwait(false);
             MonitoredReadInputs originalInputs = MonitoredReadInputs.Capture(null, original);
             long version = NodeState.RolePermissionsVersion;
 
@@ -179,15 +179,15 @@ namespace Opc.Ua.Server.Tests.Diagnostics
                 NodeId = new NodeId("unrelated-variable", 1),
                 BrowseName = new QualifiedName("Unrelated", 1)
             };
-            await manager.AddPredefinedNodeAsync(unrelated).ConfigureAwait(false);
-            await manager.AddPredefinedNodeAsync(original).ConfigureAwait(false);
+            await manager.AddressSpace.AddNodeAsync(unrelated).ConfigureAwait(false);
+            await manager.AddressSpace.AddNodeAsync(original).ConfigureAwait(false);
             Assert.That(originalInputs.IsCurrent(null, original), Is.True,
                 "a new NodeId or the same instance keeps the verdicts");
             Assert.That(NodeState.RolePermissionsVersion, Is.EqualTo(version),
                 "a new NodeId or the same instance keeps the verdicts");
 
             BaseInstanceState restricted = CreateRestrictedNode(manager, nodeId);
-            await manager.AddPredefinedNodeAsync(restricted).ConfigureAwait(false);
+            await manager.AddressSpace.AddNodeAsync(restricted).ConfigureAwait(false);
             Assert.That(NodeState.RolePermissionsVersion, Is.GreaterThan(version),
                 "registering another instance retires every cached verdict");
             Assert.That(originalInputs.IsCurrent(null, original), Is.False,

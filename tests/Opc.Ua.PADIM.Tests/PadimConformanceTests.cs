@@ -1176,7 +1176,7 @@ namespace Opc.Ua.PADIM.Tests
             var provider = new Mock<IPadimValueProvider>(MockBehavior.Strict);
             device.BindValue(primary, "primary", provider.Object);
             BindRequiredValueMembers(device, primary, provider.Object);
-            await device.Manager.AddPredefinedNodeAsync(primary);
+            await device.Manager.AddressSpace.AddNodeAsync(primary);
             Assert.Multiple(() =>
             {
                 Assert.That(device.Manager.FindPredefinedNode(primary.NodeId), Is.SameAs(primary));

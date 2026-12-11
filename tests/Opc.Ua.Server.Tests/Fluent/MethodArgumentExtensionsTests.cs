@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Generic;
+using System.Linq;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Fluent;
+using Opc.Ua.Server.Tests.NodeManager;
 
 namespace Opc.Ua.Server.Tests.Fluent
 {
@@ -229,23 +232,34 @@ namespace Opc.Ua.Server.Tests.Fluent
         [Test]
         public void AddArgumentsRegistersNewlyCreatedPropertiesWithNodeManager()
         {
-            var nodeManager = new Mock<IAsyncNodeManager>();
-            var registeringBuilder = new NodeManagerBuilder(
-                context,
-                nodeManager: nodeManager.Object,
-                defaultNamespaceIndex: ns,
-                rootResolver: _ => null!,
-                nodeIdResolver: id => (id == method.NodeId ? method : null)!,
-                typeIdResolver: _ => []);
-            INodeBuilder methodBuilder = registeringBuilder.Node(method.NodeId);
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            using (var nodeManager = new RecordingNodeManager(server.Object))
+            {
+                // the method must be owned by the manager its new children register with.
+                nodeManager.AddressSpace.AddNode(method.Parent!);
+                nodeManager.Added.Clear();
+                var registeringBuilder = new NodeManagerBuilder(
+                    context,
+                    nodeManager: nodeManager,
+                    defaultNamespaceIndex: ns,
+                    rootResolver: _ => null!,
+                    nodeIdResolver: id => (id == method.NodeId ? method : null)!,
+                    typeIdResolver: _ => []);
+                INodeBuilder methodBuilder = registeringBuilder.Node(method.NodeId);
 
-            methodBuilder.AddInputArguments(new Argument("A", DataTypeIds.Int32, ValueRanks.Scalar, "a"));
-            methodBuilder.AddOutputArguments(new Argument("B", DataTypeIds.Int32, ValueRanks.Scalar, "b"));
-            // replacing existing argument lists must not register them again
-            methodBuilder.AddInputArguments(new Argument("C", DataTypeIds.Int32, ValueRanks.Scalar, "c"));
+                methodBuilder.AddInputArguments(new Argument("A", DataTypeIds.Int32, ValueRanks.Scalar, "a"));
+                methodBuilder.AddOutputArguments(new Argument("B", DataTypeIds.Int32, ValueRanks.Scalar, "b"));
+                // replacing existing argument lists must not register them again
+                methodBuilder.AddInputArguments(new Argument("C", DataTypeIds.Int32, ValueRanks.Scalar, "c"));
 
-            nodeManager.Verify(m => m.AddNode(method.InputArguments!), Times.Once);
-            nodeManager.Verify(m => m.AddNode(method.OutputArguments!), Times.Once);
+                Assert.That(
+                    nodeManager.Added.Count(node => ReferenceEquals(node, method.InputArguments)),
+                    Is.EqualTo(1));
+                Assert.That(
+                    nodeManager.Added.Count(node => ReferenceEquals(node, method.OutputArguments)),
+                    Is.EqualTo(1));
+            }
         }
 
         private static void AssertArgumentsAreEqual(Argument actual, Argument expected)
@@ -266,6 +280,25 @@ namespace Opc.Ua.Server.Tests.Fluent
             Assert.That(arguments.TypeDefinitionId, Is.EqualTo(VariableTypeIds.PropertyType));
             Assert.That(arguments.DataType, Is.EqualTo(DataTypeIds.Argument));
             Assert.That(arguments.ValueRank, Is.EqualTo(ValueRanks.OneDimension));
+        }
+
+        /// <summary>
+        /// Records the nodes the fluent builder registers.
+        /// </summary>
+        private sealed class RecordingNodeManager : AsyncCustomNodeManager
+        {
+            public RecordingNodeManager(IServerInternal server)
+                : base(server, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
+            {
+            }
+
+            public List<NodeState> Added { get; } = [];
+
+            protected override void OnPredefinedNodeAdded(ISystemContext context, NodeState node)
+            {
+                base.OnPredefinedNodeAdded(context, node);
+                Added.Add(node);
+            }
         }
     }
 }

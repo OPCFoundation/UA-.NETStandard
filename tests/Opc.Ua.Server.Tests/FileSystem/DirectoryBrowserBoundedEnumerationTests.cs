@@ -602,7 +602,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 NodeId = new NodeId("CursorAdmissionSentinel", m_manager.NamespaceIndex),
                 BrowseName = new QualifiedName("CursorAdmissionSentinel", m_manager.NamespaceIndex)
             };
-            await m_manager.AddPredefinedNodeAsync(sentinelNode).ConfigureAwait(false);
+            await m_manager.AddressSpace.AddNodeAsync(sentinelNode).ConfigureAwait(false);
             using INodeBrowser first = CreateBrowser();
             using INodeBrowser second = CreateBrowser();
             using INodeBrowser late = CreateBrowser();
@@ -853,7 +853,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 NodeId = new NodeId("FaultedCursorCleanupSentinel", m_manager.NamespaceIndex),
                 BrowseName = new QualifiedName("FaultedCursorCleanupSentinel", m_manager.NamespaceIndex)
             };
-            await m_manager.AddPredefinedNodeAsync(sentinelNode).ConfigureAwait(false);
+            await m_manager.AddressSpace.AddNodeAsync(sentinelNode).ConfigureAwait(false);
             using INodeBrowser browser = CreateBrowser();
             var failure = new InvalidOperationException("The tracked cleanup task failed.");
             try
@@ -906,7 +906,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             });
             sentinelNode.NodeId = new NodeId("CursorDeletionSentinel", m_manager.NamespaceIndex);
             sentinelNode.BrowseName = new QualifiedName("CursorDeletionSentinel", m_manager.NamespaceIndex);
-            await m_manager.AddPredefinedNodeAsync(sentinelNode).ConfigureAwait(false);
+            await m_manager.AddressSpace.AddNodeAsync(sentinelNode).ConfigureAwait(false);
             Assert.That(m_manager.FindPredefinedNode<BaseObjectState>(sentinelNode.NodeId), Is.SameAs(sentinelNode));
 
             var points = new SessionContinuationPoints(() => new NodeId(99, 1), 10, 10, null);
@@ -1022,7 +1022,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             });
             sentinelNode.NodeId = new NodeId("CursorRetirementSentinel", m_manager.NamespaceIndex);
             sentinelNode.BrowseName = new QualifiedName("CursorRetirementSentinel", m_manager.NamespaceIndex);
-            await m_manager.AddPredefinedNodeAsync(sentinelNode).ConfigureAwait(false);
+            await m_manager.AddressSpace.AddNodeAsync(sentinelNode).ConfigureAwait(false);
             Assert.That(m_manager.FindPredefinedNode<BaseObjectState>(sentinelNode.NodeId), Is.SameAs(sentinelNode));
             var points = new SessionContinuationPoints(() => new NodeId(99, 1), 10, 10, null);
             var session = new Mock<ISession>();
