@@ -2079,6 +2079,11 @@ namespace Opc.Ua.Client.Subscriptions
             ReleaseDeferredBodies(message, recycle);
             if (recycle)
             {
+                // the generated reset does not know the handwritten properties
+                // the session set on the message: a message rented next, such as
+                // by a new PublishResponse, starts without them.
+                message.MoreNotifications = false;
+                message.StringTable = default;
                 message.Reuse();
             }
 
