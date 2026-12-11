@@ -376,8 +376,9 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Whether a Read service call may read through <see cref="ReadPooledAsync"/>:
-        /// only when <see cref="ReadAsync"/> is not overridden, because an override may keep
-        /// the results it got from the base implementation.
+        /// only when <see cref="ReadAsync"/> is neither overridden nor reimplemented for
+        /// <see cref="IMasterNodeManager"/>, because either may keep the results it got from the base
+        /// implementation.
         /// </summary>
         internal bool PoolsReadResults
         {
@@ -388,7 +389,10 @@ namespace Opc.Ua.Server
                 {
                     Func<OperationContext, double, TimestampsToReturn, ArrayOf<ReadValueId>, CancellationToken,
                         ValueTask<(ArrayOf<DataValue> values, ArrayOf<DiagnosticInfo> diagnosticInfos)>> read = ReadAsync;
-                    state = IsOverridden(read) ? 2 : 1;
+                    Func<OperationContext, double, TimestampsToReturn, ArrayOf<ReadValueId>, CancellationToken,
+                        ValueTask<(ArrayOf<DataValue> values, ArrayOf<DiagnosticInfo> diagnosticInfos)>> dispatched =
+                            ((IMasterNodeManager)this).ReadAsync;
+                    state = IsOverridden(read, dispatched) ? 2 : 1;
                     Volatile.Write(ref m_poolsReadResults, state);
                 }
                 return state == 1;
@@ -422,7 +426,8 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Whether ActivateSession may notify the node managers through
         /// <see cref="NotifyRegisteredSessionActivatedAsync"/>: only when <see cref="SessionActivatedAsync"/> is
-        /// not overridden, so an override still sees every activation.
+        /// neither overridden nor reimplemented for <see cref="IMasterNodeManager"/>, so such an implementation
+        /// still sees every activation.
         /// </summary>
         internal bool NotifiesRegisteredSessions
         {
@@ -432,7 +437,9 @@ namespace Opc.Ua.Server
                 if (state == 0)
                 {
                     Func<OperationContext, NodeId, CancellationToken, ValueTask> activated = SessionActivatedAsync;
-                    state = IsOverridden(activated) ? 2 : 1;
+                    Func<OperationContext, NodeId, CancellationToken, ValueTask> dispatched =
+                        ((IMasterNodeManager)this).SessionActivatedAsync;
+                    state = IsOverridden(activated, dispatched) ? 2 : 1;
                     Volatile.Write(ref m_notifiesRegisteredSessions, state);
                 }
                 return state == 1;
@@ -440,16 +447,19 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Whether a delegate to one of this class's virtual methods binds an override. A delegate to a virtual
+        /// Whether one of this class's virtual methods is overridden or reimplemented. A delegate to a virtual
         /// method binds the most derived override, which is declared on another type than the method's base
-        /// definition. When the method cannot be inspected, it is treated as overridden.
+        /// definition; a delegate through <see cref="IMasterNodeManager"/> binds the method the interface
+        /// dispatches to, which differs when a subclass reimplements the interface member. When the methods
+        /// cannot be inspected, the method is treated as overridden.
         /// </summary>
-        private static bool IsOverridden(Delegate method)
+        private static bool IsOverridden(Delegate viaClass, Delegate viaInterface)
         {
             try
             {
-                MethodInfo bound = method.Method;
-                return bound.DeclaringType != bound.GetBaseDefinition().DeclaringType;
+                MethodInfo bound = viaClass.Method;
+                return bound.DeclaringType != bound.GetBaseDefinition().DeclaringType ||
+                    !viaInterface.Method.Equals(bound);
             }
             catch (Exception)
             {

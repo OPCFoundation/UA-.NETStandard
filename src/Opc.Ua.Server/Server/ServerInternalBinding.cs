@@ -75,9 +75,10 @@ namespace Opc.Ua.Server
         /// The capabilities of the server's bound master node manager, or <see langword="null"/>.
         /// </summary>
         /// <remarks>
-        /// The stack's master node manager binds its <see cref="IMasterNodeManagerServices"/> to its server when it
-        /// is created, so they resolve without depending on the master's class. They resolve only while that
-        /// master is the server's bound <see cref="IServerInternal.NodeManager"/>. A server whose master is a
+        /// The stack's master node manager registers its <see cref="IMasterNodeManagerServices"/> under its own
+        /// identity when it is created, so they resolve without depending on the master's class. They are looked
+        /// up for the server's bound <see cref="IServerInternal.NodeManager"/>, so other masters created for the
+        /// same server never displace them. A server whose master is a
         /// custom <see cref="IMasterNodeManager"/> gets <see langword="null"/>, and callers fall back to the public
         /// <see cref="IMasterNodeManager"/> members: such a server has no managed-node reservation table, no
         /// root-notifier routing, no source-generation routing and no history continuation admission.
@@ -89,11 +90,7 @@ namespace Opc.Ua.Server
             {
                 return data.BoundMasterServices;
             }
-            IMasterNodeManager? bound = serving.NodeManager;
-            IMasterNodeManagerServices? services = bound is null
-                ? null
-                : NodeManagerGenerationRegistry.Of(serving).MasterServices;
-            return ReferenceEquals(services, bound) ? services : null;
+            return NodeManagerGenerationRegistry.ServicesOf(serving.NodeManager);
         }
 
         /// <summary>

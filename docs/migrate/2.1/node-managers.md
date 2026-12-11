@@ -330,6 +330,7 @@ same node throws `Bad_ConfigurationError`, as before.
   events, and no history continuation admission. Node managers fall back to
   the public `IMasterNodeManager` members (`AddReferencesAsync`,
   `RemoveReferencesAsync`, `GetManagerHandleAsync`, `SessionActivatedAsync`).
-- A class derived from `MasterNodeManager` that does not override
-  `SessionActivatedAsync` gets the same per-generation session activation
-  callbacks as `MasterNodeManager` itself.
+- A class derived from `MasterNodeManager` that neither overrides
+  `SessionActivatedAsync` nor reimplements `IMasterNodeManager.SessionActivatedAsync`
+  gets the same per-generation session activation callbacks as
+  `MasterNodeManager` itself.

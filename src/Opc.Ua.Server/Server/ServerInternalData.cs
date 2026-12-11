@@ -626,10 +626,9 @@ namespace Opc.Ua.Server
         public void SetNodeManager(IMasterNodeManager nodeManager)
         {
             ThrowIfBindPhaseComplete();
-            // The stack's master binds itself to the server's registry when it is created; a custom
-            // IMasterNodeManager, or a master created for another server, leaves BoundMasterServices null.
-            IMasterNodeManagerServices? master = NodeManagerGenerationRegistry.Of(this).MasterServices;
-            Volatile.Write(ref m_master, ReferenceEquals(master, nodeManager) ? master : null);
+            // The stack's master registers its capabilities when it is created; a custom IMasterNodeManager
+            // has none, which leaves BoundMasterServices null.
+            Volatile.Write(ref m_master, NodeManagerGenerationRegistry.ServicesOf(nodeManager));
             m_nodeManager = nodeManager;
             m_serverNodeManager = nodeManager.ServerNodeManager!;
             m_diagnostics = nodeManager.ServerNodeManager?.Diagnostics!;
