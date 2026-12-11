@@ -576,7 +576,11 @@ namespace Opc.Ua.Gds.Server
                 // the group: SelfAdmin / ApplicationAdmin may only read it.
                 new TrustList.SecureAccess(
                     (context, _) => AuthorizationHelper.HasTrustListWriteAccess(context)),
-                Server.Telemetry);
+                Server.Telemetry,
+                coordinator: null,
+                maxTrustListSize: 0,
+                TrustList.DefaultMaxTrustListSizeSafetyCeiling,
+                StoreResolver);
             if (DeviceRegistrarCertificateAuthorization != null)
             {
                 trustList.SetReadAuthorization(AuthorizeOnboardingTrustListReadAsync);

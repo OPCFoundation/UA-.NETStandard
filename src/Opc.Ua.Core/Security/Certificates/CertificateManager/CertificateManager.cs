@@ -1088,7 +1088,10 @@ namespace Opc.Ua
             }
             try
             {
-                string storeType = string.IsNullOrEmpty(identifier.StoreType)
+                // Resolve Directory too, the way OpenCertificateStore does, so a
+                // provider that claims the path is never served from a snapshot.
+                string storeType = string.IsNullOrEmpty(identifier.StoreType) ||
+                    identifier.StoreType == CertificateStoreType.Directory
                     ? ResolveStoreType(identifier.StorePath!)
                     : identifier.StoreType!;
                 if (storeType != CertificateStoreType.Directory)

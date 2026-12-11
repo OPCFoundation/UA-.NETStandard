@@ -860,7 +860,12 @@ namespace Microsoft.Extensions.DependencyInjection
                     sp => sp.GetRequiredService<LinqApplicationsDatabase>());
                 Services.TryAddSingleton<ICertificateRequest>(
                     sp => sp.GetRequiredService<LinqApplicationsDatabase>());
-                Services.TryAddSingleton<ICertificateGroup, CertificateGroup>();
+                // The group opens custom authorities stores through the application's
+                // certificate manager when the container has one.
+                Services.TryAddSingleton<ICertificateGroup>(sp => new CertificateGroup(
+                    sp.GetRequiredService<ITelemetryContext>(),
+                    sp.GetService<ICertificateStoreResolver>() ??
+                        sp.GetService<ICertificateManager>() as ICertificateStoreResolver));
                 Services.TryAddSingleton<LinqUserDatabase>();
                 Services.TryAddSingleton<IUserDatabase>(
                     sp => sp.GetRequiredService<LinqUserDatabase>());

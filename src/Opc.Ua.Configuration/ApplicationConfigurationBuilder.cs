@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -1183,11 +1184,11 @@ namespace Opc.Ua.Configuration
         /// <param name="trustListType">The trust list type.</param>
         /// <param name="pkiRoot">A PKI root for which the store path is needed.</param>
         /// <exception cref="NotSupportedException"></exception>
-        private static string DefaultCertificateStorePath(
+        private string DefaultCertificateStorePath(
             TrustlistType trustListType,
             string pkiRoot)
         {
-            string pkiRootType = CertificateStoreIdentifier.DetermineStoreType(pkiRoot);
+            string pkiRootType = DetermineStoreType(pkiRoot);
             if (pkiRootType.Equals(
                 CertificateStoreType.Directory,
                 StringComparison.OrdinalIgnoreCase))
@@ -1408,9 +1409,11 @@ namespace Opc.Ua.Configuration
         /// </summary>
         private string DetermineStoreType(string storePath)
         {
+            // The built-in directory provider is a catch-all, not a path-specific provider.
             return CertificateStoreIdentifier.DetermineStoreType(
                 storePath,
-                m_applicationInstance.CertificateStoreProviders);
+                m_applicationInstance.CertificateStoreProviders.Where(
+                    static provider => provider is not DirectoryStoreProvider));
         }
 
         /// <summary>

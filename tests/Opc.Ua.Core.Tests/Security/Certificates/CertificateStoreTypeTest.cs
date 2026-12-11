@@ -125,6 +125,20 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         }
 
         [Test]
+        public void ProviderResolverSkipsTheDirectoryCatchAllWhenInferringTheType()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var resolver = new CertificateStoreProviderResolver(
+                [new DirectoryStoreProvider(), new TestStoreProvider()],
+                telemetry);
+
+            using ICertificateStore store = resolver.OpenCertificateStore(
+                TestCertStore.StoreTypePrefix + @"CurrentUser\Disallowed");
+
+            Assert.That(store, Is.InstanceOf<TestCertStore>());
+        }
+
+        [Test]
         public void ProviderResolverKeepsDirectoryForAPathNoProviderClaims()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();

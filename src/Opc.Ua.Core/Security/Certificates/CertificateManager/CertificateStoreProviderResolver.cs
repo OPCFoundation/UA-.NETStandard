@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Opc.Ua
 {
@@ -40,7 +41,11 @@ namespace Opc.Ua
             // does not recognize, so a provider that claims the path wins over it.
             if (storeType == null || storeType == CertificateStoreType.Directory)
             {
-                storeType = CertificateStoreIdentifier.DetermineStoreType(storePath, m_providers);
+                // The built-in directory provider is a catch-all, not a path-specific
+                // provider; it still creates the store once the type is Directory.
+                storeType = CertificateStoreIdentifier.DetermineStoreType(
+                    storePath,
+                    m_providers.Where(static provider => provider is not DirectoryStoreProvider));
             }
             ICertificateStore store = CertificateStoreIdentifier.CreateStore(storeType, m_telemetry, m_providers);
             try

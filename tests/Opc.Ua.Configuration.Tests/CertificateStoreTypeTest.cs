@@ -107,6 +107,40 @@ namespace Opc.Ua.Configuration.Tests
             }
         }
 
+        [Test]
+        public async Task CustomRootKeepsItsAddressWithoutADefaultLeafAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var application = new ApplicationInstance(telemetry) { ApplicationName = "Application" };
+            await using (application.ConfigureAwait(false))
+            {
+                application.CertificateStoreProviders.Add(new DirectoryStoreProvider());
+                application.CertificateStoreProviders.Add(new TestStoreProvider());
+                string root = TestCertStore.StoreTypePrefix + m_tempPath + Path.DirectorySeparatorChar + "production-ca";
+
+                ApplicationConfigurationBuilder builder = (ApplicationConfigurationBuilder)application
+                    .Build(
+                        applicationUri: "urn:localhost:CertStoreTypeTest",
+                        productUri: "uri:opcfoundation.org:Tests:CertStoreTypeTest");
+                builder
+                    .AsClient()
+                    .AddSecurityConfigurationStores(
+                        subjectName: "CN=CertStoreTypeTest, O=OPC Foundation",
+                        appRoot: root,
+                        trustedRoot: root,
+                        issuerRoot: root);
+
+                SecurityConfiguration security = builder.ApplicationConfiguration.SecurityConfiguration;
+                Assert.Multiple(() =>
+                {
+                    Assert.That(security.ApplicationCertificates[0].StorePath, Is.EqualTo(root));
+                    Assert.That(security.ApplicationCertificates[0].StoreType, Is.EqualTo(TestStoreProvider.Name));
+                    Assert.That(security.TrustedPeerCertificates.StorePath, Is.EqualTo(root));
+                    Assert.That(security.TrustedIssuerCertificates.StorePath, Is.EqualTo(root));
+                });
+            }
+        }
+
         private static async Task OpenCertStoreAsync(
             CertificateTrustList trustList,
             ITelemetryContext telemetry,
