@@ -958,6 +958,7 @@ namespace Opc.Ua
             BinaryEncodingSupport = endpoint.BinaryEncodingSupport;
             DiscoveryEndpoints = endpoint.DiscoveryEndpoints;
             m_selectionEndpoints = endpoint.m_selectionEndpoints;
+            m_checkedApplicationUri = endpoint.m_checkedApplicationUri;
 
             if (endpoint.UserIdentity != null)
             {
@@ -1155,22 +1156,13 @@ namespace Opc.Ua
                 ArrayOf<EndpointDescription> collection = await client
                     .GetEndpointsAsync(default, ct)
                     .ConfigureAwait(false);
-                ValidateAgainstSelectionEndpoints(collection, applicationConfiguration);
-                DiscoveryEndpoints = collection;
-
-                // find list of matching endpoints.
-                ArrayOf<EndpointDescription> matches = MatchEndpoints(
+                ApplyDiscoveryUpdate(
                     collection,
+                    applicationConfiguration,
                     endpointUrl,
+                    discoveryUrl,
                     securityMode,
-                    securityPolicyUri,
-                    m_description.TransportProfileUri);
-
-                // select best match
-                EndpointDescription match = SelectBestMatch(matches, discoveryUrl);
-
-                // update the endpoint.
-                Update(match);
+                    securityPolicyUri);
             }
 
             finally
@@ -1187,6 +1179,39 @@ namespace Opc.Ua
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Updates the endpoint from the endpoints a discovery request returned.
+        /// </summary>
+        /// <exception cref="ServiceResultException">
+        /// The endpoints differ from the selection, or none matches.
+        /// </exception>
+        internal void ApplyDiscoveryUpdate(
+            ArrayOf<EndpointDescription> collection,
+            ApplicationConfiguration? applicationConfiguration,
+            Uri endpointUrl,
+            Uri? discoveryUrl,
+            MessageSecurityMode securityMode,
+            string securityPolicyUri)
+        {
+            ValidateAgainstSelectionEndpoints(collection, applicationConfiguration);
+            DiscoveryEndpoints = collection;
+
+            // find list of matching endpoints, of the application the selection
+            // was checked for (by this or an earlier update).
+            ArrayOf<EndpointDescription> matches = MatchEndpoints(
+                SelectValidatedApplication(collection, m_checkedApplicationUri),
+                endpointUrl,
+                securityMode,
+                securityPolicyUri,
+                m_description.TransportProfileUri);
+
+            // select best match
+            EndpointDescription match = SelectBestMatch(matches, discoveryUrl);
+
+            // update the endpoint.
+            Update(match);
         }
 
         /// <summary>
@@ -1509,7 +1534,7 @@ namespace Opc.Ua
         /// </summary>
         private static EndpointDescription SelectBestMatch(
             ArrayOf<EndpointDescription> matches,
-            Uri discoveryUrl)
+            Uri? discoveryUrl)
         {
             // choose first in list by default.
             EndpointDescription match = matches[0];

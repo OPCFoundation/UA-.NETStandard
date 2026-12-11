@@ -189,6 +189,28 @@ ISession session = await factory.CreateAsync(...);
 When `SubscriptionEngineFactory` is `null`, `Session` falls back to
 `ClassicSubscriptionEngineFactory` — preserving the historical default.
 
+### Comparing CreateSession endpoints with discovery
+
+An endpoint selected with `CoreClientUtils.SelectEndpointAsync` keeps the
+`GetEndpoints` response it was selected from. CreateSession compares that
+list with the signed `ServerEndpoints` of the response (OPC 10000-4
+§5.7.2.2), so a discovery reply that was changed to hide stronger options is
+refused with `BadSecurityChecksFailed`. The comparison:
+
+- only looks at endpoints with the transport profile of the channel, and at
+  discovery endpoints of the selected Server application
+  (`Server.ApplicationUri`);
+- compares the security options (security mode, policy, transport profile,
+  security level and user token policies) as sets in both directions and
+  ignores the `EndpointUrl`. A server that lists the same options once per
+  host name or network interface in one response is accepted; a removed,
+  added or changed option is not.
+
+When the lists differ, the session logs both of them (event
+`ClientEventIds.Session + 74`). A client configured with a fixed security
+mode and policy may turn the comparison off with
+`ClientConfiguration.VerifyServerEndpointsWithDiscovery = false`.
+
 ## 2. `SessionReconnectHandler` — legacy reconnect driver
 
 `SessionReconnectHandler` (`src/Opc.Ua.Client/Session/Reconnect/SessionReconnectHandler.cs`)
