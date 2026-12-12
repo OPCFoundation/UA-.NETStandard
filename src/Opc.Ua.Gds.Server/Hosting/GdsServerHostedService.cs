@@ -303,6 +303,8 @@ namespace Opc.Ua.Gds.Server.Hosting
                 m_services.GetService<SecretStoreDeviceRegistrarPushEnrollmentProvider>();
             m_server.DeviceRegistrarFactory = registrar?.Factory;
             m_server.ManagedApplicationPushProvider = m_services.GetService<IManagedApplicationPushProvider>();
+            m_server.HostedStoreResolver = m_services.GetService<ICertificateStoreResolver>() ??
+                m_services.GetService<ICertificateManager>() as ICertificateStoreResolver;
 
             if (m_services.GetService<ITransportBindingRegistry>() is { } transportBindings)
             {
@@ -827,6 +829,7 @@ namespace Opc.Ua.Gds.Server.Hosting
                         m_accessTokenProvider, m_keyCredentialStore,
                         applications =>
                         {
+                            applications.HostedStoreResolver = HostedStoreResolver;
                             applications.DeviceRegistrarCertificateAuthorization =
                                 DeviceRegistrarCertificateAuthorization;
                             applications.CertificateRequestIssuanceStore = CertificateRequestIssuanceStore;

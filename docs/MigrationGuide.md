@@ -24,6 +24,8 @@ migrations, is
   - [Breaking changes at a glance](#breaking-changes-at-a-glance)
   - [Removed obsolete API](#removed-obsolete-api)
   - [Kept for now](#kept-for-now)
+  - [Custom certificate store types](#custom-certificate-store-types)
+  - [Custom history continuation stores](#custom-history-continuation-stores)
   - [Behaviour changes in 2.1](#behaviour-changes-in-21)
   - [Node manager service contract](#node-manager-service-contract)
   - [Variable value sources and method binding](#variable-value-sources-and-method-binding)
@@ -112,6 +114,8 @@ Every other row concerns servers.
 | Session callbacks are bound per node manager generation | sets up per-session state in `SessionActivatedAsync` of a node manager that is added or reloaded at run time | [Session callbacks](#session-callbacks-of-a-published-node-manager-generation) |
 | Most NodeManager lifecycle types are internal | uses `NodeManagerRegistration`, `INodeManagerCallbackLifecycle`, `NodeManagerDecisionContext` or the cleanup recovery types | [NodeManager lifecycle public surface](#nodemanager-lifecycle-public-surface-in-21) |
 | `ReadValueId` and `WriteValue` are value types | treats them as references (`null` elements, mutating a list element or `ItemToMonitor.NodeId` in place), or reads `ParsedIndexRange` / `WriteValue.Handle` | [Value-type ReadValueId and WriteValue](#value-type-readvalueid-and-writevalue-in-21) |
+| Custom certificate store types are `ICertificateStoreProvider` instances | registers a store type with `CertificateStoreType.RegisterCertificateStoreType`, or opens a custom store with `CertificateStoreIdentifier.OpenStore(telemetry)` | [Custom certificate store types](#custom-certificate-store-types) |
+| History continuation point stores receive the `OperationContext` | implements `ISessionContinuationPoints` | [Custom history continuation stores](#custom-history-continuation-stores) |
 | The migration analyzer drops the 1.x rules | still migrates 1.x code | [Migration analyzer](#migration-analyzer) |
 
 ### Removed obsolete API
@@ -152,18 +156,82 @@ below.
 | GDS | `CertificateGroup()`, `GlobalDiscoverySampleServer` without telemetry, `BindToTicketStore` (2 arguments), client `RequestAccessTokenAsync`, `OnboardingClient` `ByteString` ticket overloads | Telemetry constructors, the validator overload, `StartRequestTokenAsync` + `FinishRequestTokenAsync`, the `ArrayOf<string>` overloads | [GDS client](migrate/2.0.x/sessions-subscriptions.md#removal-of-obsolete-gds-apis), [onboarding tickets](#correcting-preview-onboarding-ticket-apis) |
 | PubSub | `IUaPubSubDataStore`, `DataStoreBackedPublishedDataSetSource`, `WithDataStore`, `JsonActionNetworkMessage` `Action` / `Parameters` / `RequestId` / `ResponseId` / `IsResponse` | `IPublishedDataSetSource`, `NetworkMessage.Messages` / `CorrelationData` | [PubSub](migrate/2.0.x/pubsub.md) |
 | AutoID, generator | `AddAutoIdToMachinery`, generated `…Endpoint()` constructors, generated companion `StandardFields` | `AddAutoIdModel`, the telemetry constructors, `GetStandardFields(NamespaceTable)` | [source generation](migrate/2.0.x/source-generation.md) |
+| Certificates | `CertificateStoreType.RegisterCertificateStoreType`, `GetCertificateStoreTypeByName`, `RegisteredStoreTypeNames`, `ICertificateStoreType` | `ICertificateStoreProvider`, registered through dependency injection, `CertificateManagerOptions.AddStoreProvider`, `ApplicationConfiguration.CertificateStoreProviders` or `ApplicationInstance.CertificateStoreProviders` | [Custom certificate store types](#custom-certificate-store-types) |
+| Server | `ISessionContinuationPoints.SaveHistory`, `SaveHistoryAsync`, `RestoreHistory`, `RestoreHistoryAsync` without a context | The overloads that take the `OperationContext` first | [Custom history continuation stores](#custom-history-continuation-stores) |
+
+The `[Obsolete]` on `Lock.EnterScope` in the pre-.NET 5 `System.Threading.Lock`
+polyfill is gone as well. It was a warning about thread aborts on .NET
+Framework, not a removal notice; the method's remarks now describe that
+limit.
 
 ### Kept for now
 
-These members stay `[Obsolete]` in 2.1 because the runtime or a protocol
-still needs them:
+This member stays `[Obsolete]` in 2.1 because a protocol still needs it:
 
 | Member | Why it stays |
 | --- | --- |
-| `ISessionContinuationPoints.SaveHistory` / `RestoreHistory` without a context (and `…Async`) | A custom store created through `SessionManager.CreateSession` has no other way to persist history continuation points yet. |
-| GDS server `RequestAccessTokenAsync` (`IAccessTokenProvider`, `AuthorizationServiceManager`, `InMemoryAccessTokenProvider`) | The GDS serves the Part 12 `RequestAccessToken` method through it. |
-| `CertificateStoreType.RegisterCertificateStoreType` | It fills the store-type registry that `CertificateStoreIdentifier.OpenStore` uses. |
-| `Lock.EnterScope` in the pre-.NET 5 `System.Threading.Lock` polyfill | It warns about thread aborts on .NET Framework; it has no replacement. |
+| GDS server `RequestAccessTokenAsync` (`IAccessTokenProvider`, `ICallerIdentityAccessTokenProvider`, `AuthorizationServiceManager`, `InMemoryAccessTokenProvider`) | The GDS serves the Part 12 `RequestAccessToken` method through it, so v1.04 clients keep working. |
+
+### Custom certificate store types
+
+The static store-type registry is gone. A custom store type is an
+`ICertificateStoreProvider`: its `StoreTypeName` is the type a configuration
+names, and `SupportsStorePath` claims the paths it handles. Give the provider
+to whatever opens the stores:
+
+- **Dependency injection.** Register it as an `ICertificateStoreProvider`
+  service; a `CertificateManager` the container creates receives every
+  registered provider.
+- **A certificate manager you build.** Pass it to the `CertificateManager`
+  constructor, or call `CertificateManagerOptions.AddStoreProvider` in
+  `CertificateManagerFactory.Create`.
+- **A configuration loaded or built without dependency injection.** Add it to
+  `ApplicationInstance.CertificateStoreProviders` before you load or build the
+  configuration, or pass it to the new `ApplicationConfiguration.LoadAsync`
+  overloads that take `storeProviders`. Validation opens the configured stores
+  through it, and the `CertificateManager` the configuration creates on demand
+  receives it in `ApplicationConfiguration.CertificateStoreProviders`.
+
+`CertificateStoreIdentifier.OpenStore(ITelemetryContext)` and
+`CertificateStoreIdentifier.CreateStore(string, ITelemetryContext)` now open
+only the built-in `Directory` and `X509Store` types and throw
+`ArgumentException` for any other type. To open a custom store from an
+identifier, use the new `OpenStore(ITelemetryContext, ICertificateStoreResolver)`
+overload with the application's `CertificateManager` as the resolver. The GDS
+`CertificateGroup` takes the resolver as a constructor argument.
+
+```csharp
+// 2.0
+CertificateStoreType.RegisterCertificateStoreType("Vault", new VaultStoreType());
+using ICertificateStore store = identifier.OpenStore(telemetry);
+
+// 2.1
+application.CertificateStoreProviders.Add(new VaultStoreProvider()); // StoreTypeName => "Vault"
+ApplicationConfiguration configuration = await application
+    .LoadApplicationConfigurationAsync(silent: false);
+using ICertificateStore? store = identifier.OpenStore(
+    telemetry, configuration.CertificateManager as ICertificateStoreResolver);
+```
+
+The compatibility shim of the [migration analyzer](#migration-analyzer)
+package restores `ICertificateStoreType` and wraps an existing implementation
+with `ToCertificateStoreProvider("Vault")`, so a 2.0 store type plugs in
+unchanged until you implement `ICertificateStoreProvider` directly.
+
+### Custom history continuation stores
+
+`ISessionContinuationPoints` passes the `OperationContext` of the HistoryRead
+request to every history member: `SaveHistory(context, point)`,
+`SaveHistoryAsync(context, point, ct)`, `RestoreHistory(context, token)` and
+`RestoreHistoryAsync(context, token, ct)`. The context identifies the request,
+the node manager callback and the resumed read. A custom store implements the
+new signatures; a store that wraps the built-in `SessionContinuationPoints`
+passes the context on unchanged. The dispatcher pins history points to their
+request and keeps the Part 4 §7.9 slot reservation of a resumed read only when
+the session store is the built-in `SessionContinuationPoints` itself, as in
+2.0. Node managers keep calling
+`OperationContext.SaveHistoryContinuationPoint[Async]` and
+`RestoreHistoryContinuationPoint[Async]`.
 
 ### Behaviour changes in 2.1
 
@@ -782,11 +850,13 @@ extension members that call the 2.1 replacements: the `BaseVariableState`
 value slots (`OnSimpleReadValue`, `OnReadValueAsync`, ...), the
 `MethodState` call slots (`OnCallMethod`, `OnCallMethod2`, ...) and the
 synchronous `MethodState.Call`, the data change and event members that moved
-off the server `MonitoredItem`, and `AddSecurityConfiguration(string, ...)` on
-the `ApplicationConfigurationBuilder` class. Code that built against 2.0.3
+off the server `MonitoredItem`, `AddSecurityConfiguration(string, ...)` on
+the `ApplicationConfigurationBuilder` class, and the certificate store-type
+lookups (`ICertificateStoreType`, `GetCertificateStoreTypeByName`,
+`RegisteredStoreTypeNames`). Code that built against 2.0.3
 without warnings then builds against 2.1, and the warnings name the
 replacements. API that 2.0.3 already marked `[Obsolete]` is not restored.
-Overrides, constructors and removed types cannot be shimmed. The shim is a
+Overrides, constructors and interface members cannot be shimmed. The shim is a
 compile asset of a development dependency, so the `PackageReference` must
 include `compile` in `IncludeAssets`. The
 [package readme](../tools/Opc.Ua.MigrationAnalyzer/NugetREADME.md) lists what

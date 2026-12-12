@@ -144,16 +144,6 @@ namespace Opc.Ua
                 return CertificateStoreType.SharedKeyValue;
             }
 
-            foreach (string storeTypeName in CertificateStoreType.RegisteredStoreTypeNames)
-            {
-                ICertificateStoreType? storeType = CertificateStoreType
-                    .GetCertificateStoreTypeByName(storeTypeName);
-                if (storeType != null && storeType.SupportsStorePath(storePath))
-                {
-                    return storeTypeName;
-                }
-            }
-
             return CertificateStoreType.Directory;
         }
 
@@ -168,9 +158,9 @@ namespace Opc.Ua
         /// </param>
         /// <returns>The name of the store type that handles the path.</returns>
         /// <remarks>
-        /// The parameterless overload can only see the built-in store types and
-        /// the legacy static registry, so a store type registered through
-        /// dependency injection is invisible to it. Configuration that relies on
+        /// The overload without providers can only see the built-in store types,
+        /// so a store type registered through dependency injection is invisible
+        /// to it. Configuration that relies on
         /// auto-detection for such a store must either go through this overload
         /// or state the store type explicitly.
         /// </remarks>
@@ -223,9 +213,16 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Returns an object that can be used to access the store.
+        /// Returns an object that can be used to access a built-in store type.
         /// </summary>
-        /// <exception cref="ArgumentException"></exception>
+        /// <remarks>
+        /// Only <see cref="CertificateStoreType.X509Store"/> and
+        /// <see cref="CertificateStoreType.Directory"/> are built in. Other store
+        /// types come from an <see cref="ICertificateStoreProvider"/>: pass the
+        /// providers to <see cref="CreateStore(string, ITelemetryContext, IEnumerable{ICertificateStoreProvider})"/>
+        /// or open the store through an <see cref="ICertificateStoreResolver"/>.
+        /// </remarks>
+        /// <exception cref="ArgumentException">The store type is not built in.</exception>
         public static ICertificateStore CreateStore(string storeTypeName, ITelemetryContext telemetry)
         {
             if (string.IsNullOrEmpty(storeTypeName))
@@ -233,26 +230,14 @@ namespace Opc.Ua
                 return new CertificateIdentifierCollectionStore(telemetry);
             }
 
-            ICertificateStore store;
-            switch (storeTypeName)
+            return storeTypeName switch
             {
-                case CertificateStoreType.X509Store:
-                    store = new X509CertificateStore(telemetry);
-                    break;
-                case CertificateStoreType.Directory:
-                    store = new DirectoryCertificateStore(telemetry);
-                    break;
-                default:
-                    ICertificateStoreType? storeType = CertificateStoreType
-                        .GetCertificateStoreTypeByName(storeTypeName);
-                    if (storeType != null)
-                    {
-                        store = storeType.CreateStore(telemetry);
-                        break;
-                    }
-                    throw new ArgumentException($"Invalid store type name: {storeTypeName}");
-            }
-            return store;
+                CertificateStoreType.X509Store => new X509CertificateStore(telemetry),
+                CertificateStoreType.Directory => new DirectoryCertificateStore(telemetry),
+                _ => throw new ArgumentException(
+                    $"Invalid store type name: {storeTypeName}. Register an ICertificateStoreProvider " +
+                    "for it and open the store through an ICertificateStoreResolver.")
+            };
         }
 
         /// <summary>
@@ -289,42 +274,61 @@ namespace Opc.Ua
             return store;
         }
 
+        /// <summary>
+        /// Returns an object to access the store, resolving its type through the
+        /// store providers of an application when a resolver is supplied.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// With a resolver, such as the application's <see cref="CertificateManager"/>,
+        /// the store can be any type an <see cref="ICertificateStoreProvider"/> registered
+        /// with it handles. Without one only the built-in store types open, as with
+        /// <see cref="OpenStore(ITelemetryContext)"/>.
+        /// </para>
+        /// <para>
+        /// A <see cref="CertificateStoreType.Directory"/> store type is passed to the
+        /// resolver as unspecified, because the identifier infers it for any path no
+        /// built-in type claims; the resolver then lets its providers claim the path first.
+        /// </para>
+        /// </remarks>
+        /// <param name="telemetry">The telemetry context for built-in store types.</param>
+        /// <param name="storeResolver">The resolver of the application, or <c>null</c>.</param>
+        /// <returns>
+        /// A store the caller owns and must dispose, or <c>null</c> when the identifier
+        /// has no store path.
+        /// </returns>
+        public ICertificateStore? OpenStore(
+            ITelemetryContext telemetry,
+            ICertificateStoreResolver? storeResolver)
+        {
+            if (storeResolver == null)
+            {
+                return OpenStore(telemetry);
+            }
+            if (string.IsNullOrEmpty(StorePath))
+            {
+                return null;
+            }
+            string? storeType =
+                string.IsNullOrEmpty(StoreType) || StoreType == CertificateStoreType.Directory
+                    ? null
+                    : StoreType;
+            return storeResolver.OpenCertificateStore(StorePath!, storeType, m_noPrivateKeys);
+        }
+
         private readonly bool m_noPrivateKeys;
     }
 
     /// <summary>
     /// The type of certificate store.
     /// </summary>
+    /// <remarks>
+    /// <see cref="X509Store"/> and <see cref="Directory"/> are built in. Other store types
+    /// are supplied by an <see cref="ICertificateStoreProvider"/> registered through
+    /// dependency injection or with <see cref="CertificateManagerOptions.AddStoreProvider"/>.
+    /// </remarks>
     public static class CertificateStoreType
     {
-        /// <summary>
-        /// Registers a new certificate store type that con be specified in config files.
-        /// </summary>
-        /// <param name="storeTypeName">The name of the store type.</param>
-        /// <param name="storeType">Store type</param>
-        [Obsolete("Use ICertificateStoreProvider registered via DI instead.")]
-        public static void RegisterCertificateStoreType(
-            string storeTypeName,
-            ICertificateStoreType storeType)
-        {
-            s_registeredStoreTypes.Add(storeTypeName, storeType);
-        }
-
-        /// <summary>
-        /// Returns the registered type for a custom certificate store.
-        /// </summary>
-        public static ICertificateStoreType? GetCertificateStoreTypeByName(string storeTypeName)
-        {
-            s_registeredStoreTypes.TryGetValue(storeTypeName, out ICertificateStoreType? result);
-            return result;
-        }
-
-        /// <summary>
-        /// Returns the collection of registered certificate store keys.
-        /// </summary>
-        public static IReadOnlyCollection<string> RegisteredStoreTypeNames
-            => s_registeredStoreTypes.Keys;
-
         /// <summary>
         /// A windows certificate store.
         /// </summary>
@@ -347,7 +351,5 @@ namespace Opc.Ua
         /// <c>kv:pki/trusted</c>).
         /// </summary>
         public const string SharedKeyValueScheme = "kv:";
-
-        private static readonly Dictionary<string, ICertificateStoreType> s_registeredStoreTypes = [];
     }
 }

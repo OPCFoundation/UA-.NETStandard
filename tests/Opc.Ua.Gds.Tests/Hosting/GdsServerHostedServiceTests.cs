@@ -37,6 +37,97 @@ namespace Opc.Ua.Gds.Tests.Hosting
     public sealed partial class GdsServerHostedServiceTests
     {
         /// <summary>
+        /// Verifies hosted issuer lookup uses the same custom store resolver as the certificate group.
+        /// </summary>
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        public async Task HostedGroupAndNodeManagerUseSameAuthoritiesStoreAsync(int registration)
+        {
+            string testRoot = Path.Combine(Path.GetTempPath(), "gds-host-" + Guid.NewGuid().ToString("N"));
+            string authoritiesPath = Path.Combine(testRoot, "authorities");
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
+            int storesOpened = 0;
+            var storeProvider = new Mock<ICertificateStoreProvider>();
+            storeProvider.SetupGet(provider => provider.StoreTypeName).Returns("Custom");
+            storeProvider.Setup(provider => provider.SupportsStorePath(authoritiesPath)).Returns(true);
+            storeProvider.Setup(provider => provider.CreateStore(It.IsAny<ITelemetryContext>()))
+                .Returns((ITelemetryContext context) =>
+                {
+                    storesOpened++;
+                    return new DirectoryStoreProvider().CreateStore(context);
+                });
+            using var resolver = new CertificateManager(
+                telemetry, [storeProvider.Object, new DirectoryStoreProvider(), new X509StoreProvider()]);
+            using var otherManager = new CertificateManager(telemetry);
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton(telemetry);
+            if (registration == 0)
+            {
+                services.AddSingleton<ICertificateManager>(resolver);
+            }
+            else
+            {
+                services.AddSingleton<ICertificateStoreResolver>(resolver);
+                if (registration == 2)
+                {
+                    services.AddSingleton<ICertificateManager>(otherManager);
+                }
+            }
+            services.AddOpcUa()
+                .AddGdsServer(options =>
+                {
+                    options.ApplicationName = "GdsStoreResolverTest";
+                    options.ApplicationUri = "urn:localhost:gds-store-resolver-test";
+                    options.ProductUri = "urn:localhost:gds-store-resolver-test:product";
+                    options.PkiRoot = Path.Combine(testRoot, "pki");
+                    options.AuthoritiesStorePath = authoritiesPath;
+                    options.ApplicationCertificatesStorePath = authoritiesPath;
+                    options.IncludeUnsecurePolicyNone = true;
+                    options.EndpointUrls.Add(
+                        "opc.tcp://localhost:" +
+                        GetAvailablePort().ToString(CultureInfo.InvariantCulture) +
+                        "/GdsStoreResolverTest");
+                })
+                .AddInMemoryStores();
+
+            using ServiceProvider provider = services.BuildServiceProvider();
+            var hostedService = (GdsServerHostedService)provider.GetServices<IHostedService>().Single();
+            try
+            {
+                await hostedService.StartAsync(CancellationToken.None).ConfigureAwait(false);
+                await WaitForAnonymousAuthenticationAsync(hostedService).ConfigureAwait(false);
+                ApplicationsNodeManager directory = GetServer(hostedService).CurrentInstance.NodeManager
+                    .AsyncNodeManagers.OfType<ApplicationsNodeManager>().Single();
+                using ICertificateStore store = resolver.OpenCertificateStore(authoritiesPath);
+                using CertificateCollection authorities = await store.EnumerateAsync(CancellationToken.None)
+                    .ConfigureAwait(false);
+                Assert.That(authorities, Is.Not.Empty);
+                MethodInfo isSigned = typeof(ApplicationsNodeManager).GetMethod(
+                    "IsSignedByCertificateGroupAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                int previousStoresOpened = storesOpened;
+                var result = (Task<bool>)isSigned.Invoke(directory, [authorities[0], CancellationToken.None])!;
+                Assert.That(await result.ConfigureAwait(false), Is.True);
+                Assert.That(storesOpened, Is.EqualTo(previousStoresOpened + 1));
+                MethodInfo isRegistered = typeof(GlobalDiscoverySampleServer).GetMethod(
+                    "IsApplicationCertificateRegistered", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                previousStoresOpened = storesOpened;
+                Assert.That((bool)isRegistered.Invoke(GetServer(hostedService), [authorities[0]])!, Is.True);
+                Assert.That(storesOpened, Is.EqualTo(previousStoresOpened + 2));
+            }
+            finally
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await hostedService.StopAsync(cts.Token).ConfigureAwait(false);
+                if (Directory.Exists(testRoot))
+                {
+                    Directory.Delete(testRoot, recursive: true);
+                }
+            }
+        }
+
+        /// <summary>
         /// Both teardown paths cancel and join an admitted source read before disposing its shared resources.
         /// </summary>
         [TestCase(false)]

@@ -77,6 +77,36 @@ namespace Opc.Ua
         public string? SourceFilePath { get; private set; }
 
         /// <summary>
+        /// The providers of the custom certificate store types the configuration names.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The list is runtime state and is not serialized. Validation opens the configured
+        /// stores through these providers before the built-in store types, and the
+        /// <see cref="CertificateManager"/> this configuration creates on demand receives them
+        /// too. A manager assigned to <see cref="CertificateManager"/> uses its own providers.
+        /// </para>
+        /// <para>
+        /// Add the providers before the configuration is validated: pass them to
+        /// <see cref="LoadAsync(FileInfo, ApplicationType, Type, ITelemetryContext, IEnumerable{ICertificateStoreProvider}, ICertificatePasswordProvider, CancellationToken)"/>,
+        /// or add them here before calling <see cref="ValidateAsync(ApplicationType, CancellationToken)"/>.
+        /// A configuration created from a template shares the template's list.
+        /// </para>
+        /// </remarks>
+        public IList<ICertificateStoreProvider> CertificateStoreProviders => m_certificateStoreProviders;
+
+        /// <summary>
+        /// Returns a resolver over <see cref="CertificateStoreProviders"/>, or <c>null</c>
+        /// when the list is empty.
+        /// </summary>
+        private CertificateStoreProviderResolver? CreateCertificateStoreProviderResolver(ITelemetryContext telemetry)
+        {
+            return m_certificateStoreProviders.Count == 0
+                ? null
+                : new CertificateStoreProviderResolver(m_certificateStoreProviders, telemetry);
+        }
+
+        /// <summary>
         /// Gets or sets the certificate manager that owns this application's
         /// certificates and trust lists.
         /// </summary>
@@ -255,7 +285,17 @@ namespace Opc.Ua
                     CertificateManager? created = null;
                     try
                     {
-                        created = CertificateManagerFactory.Create(SecurityConfiguration, telemetry);
+                        ICertificateStoreProvider[] storeProviders = [.. m_certificateStoreProviders];
+                        created = CertificateManagerFactory.Create(
+                            SecurityConfiguration,
+                            telemetry,
+                            options =>
+                            {
+                                foreach (ICertificateStoreProvider provider in storeProviders)
+                                {
+                                    options.AddStoreProvider(provider);
+                                }
+                            });
                         lock (m_certificateManagerLock)
                         {
                             releasedDuringCreation = m_certificateManagerLeaseReleased ||
@@ -762,7 +802,7 @@ namespace Opc.Ua
         /// <param name="ct">Cancellation token to cancel action</param>
         /// <returns>Application configuration</returns>
         /// <exception cref="ServiceResultException"></exception>
-        public static async Task<ApplicationConfiguration> LoadAsync(
+        public static Task<ApplicationConfiguration> LoadAsync(
             FileInfo file,
             ApplicationType applicationType,
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type? systemType,
@@ -771,6 +811,40 @@ namespace Opc.Ua
             ICertificatePasswordProvider? certificatePasswordProvider = null,
             CancellationToken ct = default)
         {
+            // Retained for binary/source compatibility with 1.5.378 callers.
+            _ = applyTraceSettings;
+            return LoadAsync(file, applicationType, systemType, telemetry, [], certificatePasswordProvider, ct);
+        }
+
+        /// <summary>
+        /// Loads the application configuration from a file and validates it, opening the
+        /// certificate stores it names through the supplied store providers.
+        /// </summary>
+        /// <param name="file">The file.</param>
+        /// <param name="applicationType">Type of the application.</param>
+        /// <param name="systemType">Type of the system.</param>
+        /// <param name="telemetry">The telemetry context to use to create obvservability instruments</param>
+        /// <param name="storeProviders">
+        /// The providers of the custom store types the configuration names. They are added to
+        /// <see cref="CertificateStoreProviders"/> before validation.
+        /// </param>
+        /// <param name="certificatePasswordProvider">The certificate password provider.</param>
+        /// <param name="ct">Cancellation token to cancel action</param>
+        /// <returns>Application configuration</returns>
+        /// <exception cref="ServiceResultException"></exception>
+        public static async Task<ApplicationConfiguration> LoadAsync(
+            FileInfo file,
+            ApplicationType applicationType,
+            [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type? systemType,
+            ITelemetryContext? telemetry,
+            IEnumerable<ICertificateStoreProvider> storeProviders,
+            ICertificatePasswordProvider? certificatePasswordProvider = null,
+            CancellationToken ct = default)
+        {
+            if (file == null)
+            {
+                throw new ArgumentNullException(nameof(file));
+            }
             ApplicationConfiguration configuration;
 
             try
@@ -780,8 +854,8 @@ namespace Opc.Ua
                     stream,
                     applicationType,
                     systemType,
-                    applyTraceSettings,
                     telemetry,
+                    storeProviders,
                     certificatePasswordProvider,
                     ct).ConfigureAwait(false);
             }
@@ -815,7 +889,7 @@ namespace Opc.Ua
         /// <param name="ct">Cancellation token to cancel action</param>
         /// <returns>Application configuration</returns>
         /// <exception cref="ServiceResultException"></exception>
-        public static async Task<ApplicationConfiguration> LoadAsync(
+        public static Task<ApplicationConfiguration> LoadAsync(
             Stream stream,
             ApplicationType applicationType,
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type? systemType,
@@ -826,6 +900,38 @@ namespace Opc.Ua
         {
             // Retained for binary/source compatibility with 1.5.378 callers.
             _ = applyTraceSettings;
+            return LoadAsync(stream, applicationType, systemType, telemetry, [], certificatePasswordProvider, ct);
+        }
+
+        /// <summary>
+        /// Loads the application configuration from a stream and validates it, opening the
+        /// certificate stores it names through the supplied store providers.
+        /// </summary>
+        /// <param name="stream">The stream.</param>
+        /// <param name="applicationType">Type of the application.</param>
+        /// <param name="systemType">Type of the system.</param>
+        /// <param name="telemetry">The telemetry context to use to create obvservability instruments</param>
+        /// <param name="storeProviders">
+        /// The providers of the custom store types the configuration names. They are added to
+        /// <see cref="CertificateStoreProviders"/> before validation.
+        /// </param>
+        /// <param name="certificatePasswordProvider">The certificate password provider.</param>
+        /// <param name="ct">Cancellation token to cancel action</param>
+        /// <returns>Application configuration</returns>
+        /// <exception cref="ServiceResultException"></exception>
+        public static async Task<ApplicationConfiguration> LoadAsync(
+            Stream stream,
+            ApplicationType applicationType,
+            [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type? systemType,
+            ITelemetryContext? telemetry,
+            IEnumerable<ICertificateStoreProvider> storeProviders,
+            ICertificatePasswordProvider? certificatePasswordProvider = null,
+            CancellationToken ct = default)
+        {
+            if (storeProviders == null)
+            {
+                throw new ArgumentNullException(nameof(storeProviders));
+            }
             systemType ??= typeof(ApplicationConfiguration);
 
             ApplicationConfiguration? configuration = null;
@@ -872,6 +978,12 @@ namespace Opc.Ua
                 if (certificatePasswordProvider != null)
                 {
                     configuration.SecurityConfiguration.CertificatePasswordProvider = certificatePasswordProvider;
+                }
+                foreach (ICertificateStoreProvider provider in storeProviders)
+                {
+                    configuration.CertificateStoreProviders.Add(
+                        provider ?? throw new ArgumentException(
+                            "Store providers must not be null.", nameof(storeProviders)));
                 }
                 await configuration.ValidateAsync(applicationType, ct).ConfigureAwait(false);
             }
@@ -1031,7 +1143,10 @@ namespace Opc.Ua
 
             try
             {
-                SecurityConfiguration.Validate(m_telemetry, validationManager as ICertificateStoreResolver);
+                SecurityConfiguration.Validate(
+                    m_telemetry,
+                    validationManager as ICertificateStoreResolver ??
+                        CreateCertificateStoreProviderResolver(m_telemetry));
             }
             catch (ServiceResultException)
             {
@@ -1333,6 +1448,7 @@ namespace Opc.Ua
         /// The currently configured certificate manager.
         /// </summary>
         private ICertificateManager? m_certificateManager;
+        private List<ICertificateStoreProvider> m_certificateStoreProviders = [];
 
         /// <summary>
         /// Shares pending initialization across application instances without holding ownership locks across callbacks.
