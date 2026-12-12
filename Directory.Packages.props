@@ -17,7 +17,8 @@ SPDX-License-Identifier: MIT
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="Aspire.Hosting.AppHost" Version="13.6.5" />
+    <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.1" />
+    <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.1" />
     <PackageVersion Include="Avalonia.Fonts.Inter" Version="12.1.6" />
     <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.1.6" />
     <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
@@ -223,8 +224,9 @@ SPDX-License-Identifier: MIT
     <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="10.0.15" />
   </ItemGroup>
   <!-- The patched Aspire host requires these framework patches. Keep its tool-only
-       minimum separate from the stack's unchanged dependency baseline. -->
-  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Opc.Ua.Lens.AppHost'">
+       minimum separate from the stack's unchanged dependency baseline. On net11.0
+       Aspire depends on the 11.0 band, which the baseline above already pins. -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Opc.Ua.Lens.AppHost' AND '$(TargetFramework)' != 'net11.0'">
     <PackageVersion Update="Microsoft.Extensions.Configuration;
                             Microsoft.Extensions.Configuration.Abstractions;
                             Microsoft.Extensions.Configuration.EnvironmentVariables;
@@ -240,6 +242,6 @@ SPDX-License-Identifier: MIT
                             Microsoft.Extensions.Caching.Abstractions;
                             Microsoft.Extensions.Options;
                             Microsoft.Extensions.Options.ConfigurationExtensions"
-                    Version="10.0.14" />
+                    Version="10.0.16" />
   </ItemGroup>
 </Project>
