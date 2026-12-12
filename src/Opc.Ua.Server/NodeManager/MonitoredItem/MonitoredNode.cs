@@ -173,15 +173,15 @@ namespace Opc.Ua.Server
                         return m_generation;
                     }
                     NodeManagerGeneration? generation;
-                    if (m_server.TryGetNodeManager() is MasterNodeManager master)
+                    if (m_server.TryGetSourceGenerationRouting() is { } sourceRouting)
                     {
                         var staging = m_server as ChangePreparer.StagingServer;
                         generation = staging?.GetForwardedSource(m_nodeManager);
                         if (generation is null &&
                             ((staging is { IsStaging: true } or { IsDetached: true } &&
                                 m_nodeManager is AsyncCustomNodeManager raw && ReferenceEquals(raw.Server, staging)) ||
-                                (!master.EventSources.TryGetSourceGeneration(m_nodeManager, out generation) &&
-                                    !master.EventSources.TryGetLegacySourceGeneration(m_nodeManager, out generation))))
+                                (!sourceRouting.EventSources.TryGetSourceGeneration(m_nodeManager, out generation) &&
+                                    !sourceRouting.EventSources.TryGetLegacySourceGeneration(m_nodeManager, out generation))))
                         {
                             return null;
                         }
@@ -2666,8 +2666,8 @@ namespace Opc.Ua.Server
                 currentGeneration is null ||
                 currentGeneration.Gate.State != NodeManagerGenerationState.Live ||
                 (currentGeneration.ForwardingFacade is not null &&
-                    (m_server.TryGetNodeManager() is not MasterNodeManager master ||
-                        !master.EventSources.TryGetVisibleForwardingFacade(currentGeneration, out _))))
+                    (m_server.TryGetSourceGenerationRouting() is not { } sourceRouting ||
+                        !sourceRouting.EventSources.TryGetVisibleForwardingFacade(currentGeneration, out _))))
             {
                 return false;
             }
@@ -2715,7 +2715,7 @@ namespace Opc.Ua.Server
 
             NodeManagerGenerationReference? generation = Generation;
             return generation is null
-                ? m_server.TryGetNodeManager() is not MasterNodeManager
+                ? m_server.TryGetSourceGenerationRouting() is null
                 : ReferenceEquals(itemGeneration.RoutingOwner, generation.RoutingOwner);
         }
 

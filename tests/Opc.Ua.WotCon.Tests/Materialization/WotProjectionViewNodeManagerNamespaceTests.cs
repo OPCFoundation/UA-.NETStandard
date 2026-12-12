@@ -36,8 +36,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             var master = new Mock<IMasterNodeManager>();
             master.Setup(value => value.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>((null, null)));
-            master.Setup(value => value.RegisterNamespaceManager(viewNamespaceUri, It.IsAny<IAsyncNodeManager>()))
-                .Throws(new InvalidOperationException("Registration reached the master."));
+            master.Setup(value => value.RegisterNamespaceManagerAsync(
+                    viewNamespaceUri, It.IsAny<IAsyncNodeManager>(), It.IsAny<CancellationToken>()))
+                .Returns((string _, IAsyncNodeManager _, CancellationToken token) =>
+                    token.IsCancellationRequested
+                        ? new ValueTask(Task.FromCanceled(token))
+                        : new ValueTask(Task.FromException(
+                            new InvalidOperationException("Registration reached the master."))));
             WotProjectionViewNodeManager manager = CreateManager(namespaces, master.Object);
             var request = new WotViewProjectionRequest(
                 "closure",
@@ -63,7 +68,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 async () => await manager.ApplyViewAsync(request).ConfigureAwait(false),
                 Throws.InvalidOperationException.With.Message.EqualTo("Registration reached the master."));
             master.Verify(
-                value => value.RegisterNamespaceManager(viewNamespaceUri, manager),
+                value => value.RegisterNamespaceManagerAsync(viewNamespaceUri, manager, CancellationToken.None),
                 Times.Once);
             Assert.That(manager.NamespaceUris, Has.No.Member(viewNamespaceUri));
         }

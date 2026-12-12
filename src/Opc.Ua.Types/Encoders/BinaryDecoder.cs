@@ -68,10 +68,124 @@ namespace Opc.Ua
                 throw new ArgumentException("The range exceeds the buffer.", nameof(count));
             }
             m_buffer = new ReadOnlyMemory<byte>(buffer, start, count);
+            m_inputLength = count;
             m_hasBuffer = true;
             // Decoding reads the buffer directly; the stream over it is only created when
             // BaseStream exposes it (see CreateBufferReader).
             m_reader = null!;
+        }
+
+        /// <summary>
+        /// Creates a decoder that reads from a sequence of buffers, for example
+        /// the chunks of a message.
+        /// </summary>
+        /// <remarks>
+        /// The buffers are read where they are: a value that spans two buffers
+        /// is read across the boundary, and the buffers are not gathered into
+        /// one first. The buffers must not change while the decoder reads them.
+        /// </remarks>
+        /// <exception cref="ServiceResultException">with
+        /// <see cref="StatusCodes.BadEncodingLimitsExceeded"/> for a sequence
+        /// longer than <see cref="int.MaxValue"/> bytes.</exception>
+        public BinaryDecoder(
+            ReadOnlySequence<byte> buffers,
+            IServiceMessageContext context)
+        {
+            Context = context ?? throw new ArgumentNullException(nameof(context));
+            m_inputLength = CheckMessageLength(buffers.Length);
+            m_hasBuffer = true;
+            m_reader = null!;
+            if (buffers.IsSingleSegment)
+            {
+                m_buffer = buffers.First;
+                return;
+            }
+
+            var segments = new List<ReadOnlyMemory<byte>>();
+            foreach (ReadOnlyMemory<byte> segment in buffers)
+            {
+                if (!segment.IsEmpty)
+                {
+                    segments.Add(segment);
+                }
+            }
+            InitializeSegments(segments.ToArray(), segments.Count);
+        }
+
+        /// <summary>
+        /// Creates a decoder that reads from the chunks a message was received
+        /// in, see <see cref="BinaryDecoder(ReadOnlySequence{byte}, IServiceMessageContext)"/>.
+        /// </summary>
+        internal BinaryDecoder(
+            IReadOnlyList<ArraySegment<byte>> chunks,
+            IServiceMessageContext context)
+        {
+            if (chunks == null)
+            {
+                throw new ArgumentNullException(nameof(chunks));
+            }
+            Context = context ?? throw new ArgumentNullException(nameof(context));
+            m_hasBuffer = true;
+            m_reader = null!;
+            InitializeChunks(chunks);
+        }
+
+        /// <summary>
+        /// Starts reading at the first of the non-empty <paramref name="chunks"/>.
+        /// </summary>
+        /// <exception cref="ServiceResultException">with
+        /// <see cref="StatusCodes.BadEncodingLimitsExceeded"/> for chunks
+        /// longer than <see cref="int.MaxValue"/> bytes.</exception>
+        private void InitializeChunks(IReadOnlyList<ArraySegment<byte>> chunks)
+        {
+            long length = 0;
+            int count = 0;
+            for (int ii = 0; ii < chunks.Count; ii++)
+            {
+                if (chunks[ii].Count > 0)
+                {
+                    length += chunks[ii].Count;
+                    count++;
+                }
+            }
+            m_inputLength = CheckMessageLength(length);
+
+            // a thread decoder keeps the table from message to message.
+            ReadOnlyMemory<byte>[]? segments = m_segmentTable;
+            if (segments == null || segments.Length < count)
+            {
+                segments = new ReadOnlyMemory<byte>[count];
+                m_segmentTable = segments;
+            }
+            count = 0;
+            for (int ii = 0; ii < chunks.Count; ii++)
+            {
+                ArraySegment<byte> chunk = chunks[ii];
+                if (chunk.Count > 0)
+                {
+                    segments[count++] = new ReadOnlyMemory<byte>(chunk.Array, chunk.Offset, chunk.Count);
+                }
+            }
+            InitializeSegments(segments, count);
+        }
+
+        /// <summary>
+        /// Starts reading at the first <paramref name="count"/> of
+        /// <paramref name="segments"/>, none of
+        /// which is empty. One segment is read like a single buffer.
+        /// </summary>
+        private void InitializeSegments(ReadOnlyMemory<byte>[] segments, int count)
+        {
+            if (count == 0)
+            {
+                return;
+            }
+            m_buffer = segments[0];
+            if (count > 1)
+            {
+                m_segments = segments;
+                m_segmentCount = count;
+            }
         }
 
         /// <summary>
@@ -126,6 +240,7 @@ namespace Opc.Ua
                 }
                 m_reader?.Dispose();
                 m_reader = null!;
+                ReturnStraddleBuffer();
             }
         }
 
@@ -220,7 +335,7 @@ namespace Opc.Ua
                 if (m_hasBuffer && (!m_baseStreamExposed || m_reader != null))
                 {
                     SynchronizeBufferPosition();
-                    return m_bufferPosition;
+                    return m_segmentStart + m_bufferPosition;
                 }
 
                 Stream stream = BaseStream;
@@ -267,8 +382,43 @@ namespace Opc.Ua
         /// </summary>
         private BinaryReader CreateBufferReader()
         {
-            MemoryMarshal.TryGetArray(m_buffer, out ArraySegment<byte> segment);
+            if (m_segments != null || !MemoryMarshal.TryGetArray(m_buffer, out ArraySegment<byte> segment))
+            {
+                // a stream needs one array: gather the buffers into one, the
+                // only time the buffers of a sequence are copied.
+                GatherSegments();
+                MemoryMarshal.TryGetArray(m_buffer, out segment);
+            }
             return new BinaryReader(new MemoryStream(segment.Array!, segment.Offset, segment.Count, false));
+        }
+
+        /// <summary>
+        /// Copies the buffers of the input into one array and continues reading
+        /// there, at the same position.
+        /// </summary>
+        private void GatherSegments()
+        {
+            int position = m_segmentStart + m_bufferPosition;
+            byte[] buffer = new byte[m_inputLength];
+            if (m_segments != null)
+            {
+                int offset = 0;
+                for (int ii = 0; ii < m_segmentCount; ii++)
+                {
+                    ReadOnlyMemory<byte> segment = m_segments[ii];
+                    segment.Span.CopyTo(buffer.AsSpan(offset));
+                    offset += segment.Length;
+                }
+            }
+            else
+            {
+                m_buffer.Span.CopyTo(buffer);
+            }
+            m_segments = null;
+            m_segmentIndex = 0;
+            m_segmentStart = 0;
+            m_buffer = buffer;
+            m_bufferPosition = position;
         }
 
         /// <summary>
@@ -348,6 +498,55 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Decodes a message from a sequence of buffers, for example the chunks
+        /// of a message.
+        /// </summary>
+        /// <remarks>
+        /// The buffers are decoded where they are, a value that spans two of
+        /// them is read across the boundary. The decoded message does not
+        /// reference the buffers.
+        /// </remarks>
+        /// <typeparam name="T">The type of the message to read</typeparam>
+        public static T DecodeMessage<T>(
+            ReadOnlySequence<byte> buffers,
+            IServiceMessageContext context) where T : IEncodeable
+        {
+            using var decoder = new BinaryDecoder(buffers, context);
+            return decoder.DecodeMessage<T>();
+        }
+
+        /// <summary>
+        /// Decodes a message from the chunks it was received in, see
+        /// <see cref="DecodeMessage{T}(ReadOnlySequence{byte}, IServiceMessageContext)"/>.
+        /// </summary>
+        /// <typeparam name="T">The type of the message to read</typeparam>
+        internal static T DecodeMessage<T>(
+            IReadOnlyList<ArraySegment<byte>> chunks,
+            IServiceMessageContext context) where T : IEncodeable
+        {
+            using var decoder = new BinaryDecoder(chunks, context);
+            return decoder.DecodeMessage<T>();
+        }
+
+        /// <summary>
+        /// Checks the length of a message in a sequence of buffers.
+        /// </summary>
+        /// <exception cref="ServiceResultException">with
+        /// <see cref="StatusCodes.BadEncodingLimitsExceeded"/> for a message
+        /// longer than <see cref="int.MaxValue"/> bytes.</exception>
+        private static int CheckMessageLength(long length)
+        {
+            if (length > int.MaxValue)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadEncodingLimitsExceeded,
+                    "The message of {0} bytes is too long to decode.",
+                    length);
+            }
+            return (int)length;
+        }
+
+        /// <summary>
         /// Decodes a message in one buffer with a decoder the thread keeps for the
         /// messages it decodes, one at a time: the channels decode every message they
         /// receive in a single chunk this way.
@@ -381,6 +580,48 @@ namespace Opc.Ua
                 decoder.BeginMessage(buffer, context);
             }
 
+            return DecodeLentMessage<T>(decoder);
+        }
+
+        /// <summary>
+        /// Decodes a message from the chunks it was received in with the decoder
+        /// of the thread, see
+        /// <see cref="DecodeMessageWithThreadDecoder{T}(ArraySegment{byte}, IServiceMessageContext)"/>.
+        /// </summary>
+        /// <typeparam name="T">The type of the message.</typeparam>
+        /// <param name="chunks">The chunks that hold the message.</param>
+        /// <param name="context">The message context.</param>
+        internal static T DecodeMessageWithThreadDecoder<T>(
+            IReadOnlyList<ArraySegment<byte>> chunks,
+            IServiceMessageContext context)
+            where T : IEncodeable
+        {
+            if (chunks.Count == 1)
+            {
+                return DecodeMessageWithThreadDecoder<T>(chunks[0], context);
+            }
+
+            BinaryDecoder? decoder = t_messageDecoder;
+            if (decoder == null)
+            {
+                decoder = new BinaryDecoder(chunks, context);
+            }
+            else
+            {
+                t_messageDecoder = null;
+                decoder.BeginMessage(chunks, context);
+            }
+
+            return DecodeLentMessage<T>(decoder);
+        }
+
+        /// <summary>
+        /// Decodes the message the decoder was lent to and gives the decoder back
+        /// to the thread.
+        /// </summary>
+        /// <typeparam name="T">The type of the message.</typeparam>
+        private static T DecodeLentMessage<T>(BinaryDecoder decoder) where T : IEncodeable
+        {
             T message;
             try
             {
@@ -414,6 +655,30 @@ namespace Opc.Ua
             }
 
             m_buffer = new ReadOnlyMemory<byte>(buffer.Array, buffer.Offset, buffer.Count);
+            m_inputLength = buffer.Count;
+#if DEBUG
+            m_lentToThread = Environment.CurrentManagedThreadId;
+#endif
+        }
+
+        /// <summary>
+        /// Lends the decoder of the thread to a message in several chunks.
+        /// </summary>
+        private void BeginMessage(
+            IReadOnlyList<ArraySegment<byte>> chunks,
+            IServiceMessageContext context)
+        {
+            if (!ReferenceEquals(Context, context))
+            {
+                Context = context ?? throw new ArgumentNullException(nameof(context));
+                m_logger = null;
+            }
+            if (chunks == null)
+            {
+                throw new ArgumentNullException(nameof(chunks));
+            }
+
+            InitializeChunks(chunks);
 #if DEBUG
             m_lentToThread = Environment.CurrentManagedThreadId;
 #endif
@@ -433,6 +698,25 @@ namespace Opc.Ua
             m_reader?.Dispose();
             m_reader = null!;
             m_buffer = default;
+            if (m_segmentTable != null)
+            {
+                // the table keeps no chunk of a message that was released, and
+                // only a table of a few chunks is kept for the next message.
+                if (m_segmentTable.Length > kMaxRetainedSegments)
+                {
+                    m_segmentTable = null;
+                }
+                else
+                {
+                    Array.Clear(m_segmentTable, 0, m_segmentTable.Length);
+                }
+            }
+            m_segments = null;
+            m_segmentCount = 0;
+            m_segmentIndex = 0;
+            m_segmentStart = 0;
+            m_inputLength = 0;
+            ReturnStraddleBuffer();
             // the logger is only used on error paths; a thread keeps no logger of a
             // channel that may be gone. The context stays until the next message.
             m_logger = null;
@@ -648,6 +932,12 @@ namespace Opc.Ua
             }
 
             // length is always >= 1 here
+            if (m_hasBuffer)
+            {
+                // decoded from the message buffer, without copying the bytes first.
+                return DecodeUtf8String(SafeReadSpan(length, nameof(ReadString)));
+            }
+
 #if NET6_0_OR_GREATER
             const int maxStackAlloc = 1024;
             if (length > maxStackAlloc)
@@ -665,18 +955,7 @@ namespace Opc.Ua
 
                 // throws decoding error if length is not met
                 int utf8StringLength = SafeReadCharBytes(bytes);
-
-                // If 0 terminated, decrease length to remove 0 terminators before converting to string
-                while (utf8StringLength > 0 && bytes[utf8StringLength - 1] == 0)
-                {
-                    utf8StringLength--;
-                }
-
-                // short strings repeat across the values of a message (event source names,
-                // messages, locales, string node ids): reuse the instance decoded last.
-                return utf8StringLength <= DecodedStringCache.MaxUtf8Length
-                    ? DecodedStringCache.GetOrAdd(bytes[..utf8StringLength])
-                    : Encoding.UTF8.GetString(bytes[..utf8StringLength]);
+                return DecodeUtf8String(bytes[..utf8StringLength]);
             }
             finally
             {
@@ -686,11 +965,6 @@ namespace Opc.Ua
                 }
             }
 #else
-            if (m_hasBuffer)
-            {
-                return DecodeUtf8String(SafeReadSpan(length, nameof(ReadString)));
-            }
-
             // Does not allocate a declared length the message cannot hold.
             CheckRemainingBytes(length, nameof(ReadString));
             if (GetRemainingLength() < 0)
@@ -722,7 +996,26 @@ namespace Opc.Ua
 #endif
         }
 
-#if !NET6_0_OR_GREATER
+#if NET6_0_OR_GREATER
+        /// <summary>
+        /// Decodes an UTF-8 string from the message buffer, without the zero
+        /// bytes that may terminate it.
+        /// </summary>
+        private static string DecodeUtf8String(ReadOnlySpan<byte> bytes)
+        {
+            int utf8StringLength = bytes.Length;
+            while (utf8StringLength > 0 && bytes[utf8StringLength - 1] == 0)
+            {
+                utf8StringLength--;
+            }
+
+            // short strings repeat across the values of a message (event source names,
+            // messages, locales, string node ids): reuse the instance decoded last.
+            return utf8StringLength <= DecodedStringCache.MaxUtf8Length
+                ? DecodedStringCache.GetOrAdd(bytes[..utf8StringLength])
+                : Encoding.UTF8.GetString(bytes[..utf8StringLength]);
+        }
+#else
         /// <summary>
         /// Decodes an UTF-8 string from the message buffer through a pooled
         /// array, there is no span overload of Encoding.GetString here.
@@ -869,6 +1162,16 @@ namespace Opc.Ua
                     length);
             }
 
+            return ReadByteStringBytes(length);
+        }
+
+        /// <summary>
+        /// Reads the <paramref name="length"/> bytes of a ByteString.
+        /// </summary>
+        /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadDecodingError"/></exception>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private ByteString ReadByteStringBytes(int length)
+        {
             return ByteString.From(SafeReadBytes(length));
         }
 
@@ -1482,7 +1785,7 @@ namespace Opc.Ua
                 // read the bytes of the body.
                 return new ExtensionObject(
                     extension.TypeId,
-                    ByteString.From(SafeReadBytes(length)));
+                    ReadByteStringBytes(length));
             }
 
             // any unread data indicates a decoding error.
@@ -2434,7 +2737,7 @@ namespace Opc.Ua
             if (m_hasBuffer)
             {
                 SynchronizeBufferPosition();
-                return Math.Max(0, m_buffer.Length - m_bufferPosition);
+                return Math.Max(0, m_inputLength - m_segmentStart - m_bufferPosition);
             }
             Stream stream = m_reader.BaseStream;
             return stream.CanSeek ? Math.Max(0, stream.Length - stream.Position) : -1;
@@ -2834,9 +3137,9 @@ namespace Opc.Ua
                 return;
             }
 
-            if (TryReadBufferBytes(destination.Length, out ReadOnlySpan<byte> source, functionName))
+            if (m_hasBuffer)
             {
-                source.CopyTo(destination);
+                ReadBufferBytes(destination, functionName);
                 return;
             }
 
@@ -2881,7 +3184,18 @@ namespace Opc.Ua
 
             if (m_hasBuffer)
             {
-                return SafeReadSpan(length, functionName).ToArray();
+                SynchronizeBufferPosition();
+                if (length <= GetSegmentAvailable())
+                {
+                    return SafeReadSpan(length, functionName).ToArray();
+                }
+
+                // the bytes span buffers: copy them into the result directly,
+                // which checks the length before it is allocated.
+                CheckBufferRemaining(length, functionName);
+                byte[] bytes = new byte[length];
+                CopyAcrossSegments(bytes, functionName);
+                return bytes;
             }
 
             return SafeReadStreamBytes(length, functionName);
@@ -2974,9 +3288,31 @@ namespace Opc.Ua
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private int SafeReadBufferBytes(Span<byte> bytes, string? functionName)
         {
-            ReadOnlySpan<byte> source = SafeReadSpan(bytes.Length, functionName);
-            source.CopyTo(bytes);
+            ReadBufferBytes(bytes, functionName);
             return bytes.Length;
+        }
+
+        /// <summary>
+        /// Copies the next bytes of a buffer decoder into
+        /// <paramref name="destination"/>, across buffers if needed.
+        /// </summary>
+        /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadDecodingError"/></exception>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void ReadBufferBytes(Span<byte> destination, string? functionName)
+        {
+            SynchronizeBufferPosition();
+
+            int length = destination.Length;
+            if (length <= GetSegmentAvailable())
+            {
+                m_buffer.Span.Slice(m_bufferPosition, length).CopyTo(destination);
+                m_bufferPosition += length;
+                SynchronizeBaseStreamPosition();
+                return;
+            }
+
+            CheckBufferRemaining(length, functionName);
+            CopyAcrossSegments(destination, functionName);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2985,17 +3321,10 @@ namespace Opc.Ua
             AssertUsedByMessageThread();
             SynchronizeBufferPosition();
 
-            int available = m_bufferPosition <= m_buffer.Length
-                ? m_buffer.Length - m_bufferPosition
-                : 0;
-            if (length > available)
+            if (length > GetSegmentAvailable())
             {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadDecodingError,
-                    "Reading {0} bytes of {1} reached end of stream after {2} bytes.",
-                    length,
-                    functionName ?? string.Empty,
-                    available);
+                CheckBufferRemaining(length, functionName);
+                return ReadStraddledSpan(length, functionName);
             }
 
             ReadOnlySpan<byte> bytes = m_buffer.Span.Slice(m_bufferPosition, length);
@@ -3013,15 +3342,156 @@ namespace Opc.Ua
             AssertUsedByMessageThread();
             SynchronizeBufferPosition();
 
-            if (m_bufferPosition > m_buffer.Length || length > m_buffer.Length - m_bufferPosition)
+            if (length > GetSegmentAvailable())
             {
-                throw CreateDecodingError(dataTypeName, functionName);
+                if (m_segments == null || length > GetRemainingLength())
+                {
+                    throw CreateDecodingError(dataTypeName, functionName);
+                }
+                return ReadStraddledSpan(length, functionName);
             }
 
             ReadOnlySpan<byte> bytes = m_buffer.Span.Slice(m_bufferPosition, length);
             m_bufferPosition += length;
             SynchronizeBaseStreamPosition();
             return bytes;
+        }
+
+        /// <summary>
+        /// The bytes left in the buffer the decoder is reading.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private int GetSegmentAvailable()
+        {
+            return m_bufferPosition <= m_buffer.Length
+                ? m_buffer.Length - m_bufferPosition
+                : 0;
+        }
+
+        /// <summary>
+        /// Rejects a read of <paramref name="length"/> bytes that the rest of
+        /// the buffers cannot hold.
+        /// </summary>
+        /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadDecodingError"/></exception>
+        private void CheckBufferRemaining(int length, string? functionName)
+        {
+            long remaining = GetRemainingLength();
+            if (length > remaining)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadDecodingError,
+                    "Reading {0} bytes of {1} reached end of stream after {2} bytes.",
+                    length,
+                    functionName ?? string.Empty,
+                    remaining);
+            }
+        }
+
+        /// <summary>
+        /// Reads <paramref name="length"/> contiguous bytes that do not fit in
+        /// what is left of the current buffer, which the caller checked the rest
+        /// of the buffers hold. A value that starts in the next buffer is read
+        /// from there; one that spans two buffers is copied into the straddle
+        /// buffer, which holds it until the next read that straddles.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private ReadOnlySpan<byte> ReadStraddledSpan(int length, string? functionName)
+        {
+            while (m_bufferPosition >= m_buffer.Length)
+            {
+                MoveToNextSegment();
+            }
+
+            if (length <= m_buffer.Length - m_bufferPosition)
+            {
+                ReadOnlySpan<byte> bytes = m_buffer.Span.Slice(m_bufferPosition, length);
+                m_bufferPosition += length;
+                return bytes;
+            }
+
+            byte[]? straddle = m_straddleBuffer;
+            if (straddle == null || straddle.Length < length)
+            {
+                ReturnStraddleBuffer();
+                m_straddleBuffer = straddle =
+                    ArrayPool<byte>.Shared.Rent(Math.Max(length, kMinStraddleBufferSize));
+            }
+            Span<byte> span = straddle.AsSpan(0, length);
+            CopyAcrossSegments(span, functionName);
+            return span;
+        }
+
+        /// <summary>
+        /// Copies the next bytes into <paramref name="destination"/> buffer by
+        /// buffer, after the caller checked that the buffers hold them.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void CopyAcrossSegments(Span<byte> destination, string? functionName)
+        {
+            int copied = 0;
+            while (copied < destination.Length)
+            {
+                int available = m_buffer.Length - m_bufferPosition;
+                if (available <= 0)
+                {
+                    if (m_segments == null || m_segmentIndex + 1 >= m_segmentCount)
+                    {
+                        // the caller checked the length: this is a defect.
+                        throw ServiceResultException.Create(
+                            StatusCodes.BadDecodingError,
+                            "Reading {0} bytes of {1} reached end of stream after {2} bytes.",
+                            destination.Length,
+                            functionName ?? string.Empty,
+                            copied);
+                    }
+                    MoveToNextSegment();
+                    continue;
+                }
+                int count = Math.Min(available, destination.Length - copied);
+                m_buffer.Span.Slice(m_bufferPosition, count).CopyTo(destination[copied..]);
+                m_bufferPosition += count;
+                copied += count;
+            }
+            SynchronizeBaseStreamPosition();
+        }
+
+        /// <summary>
+        /// Continues reading at the start of the next buffer.
+        /// </summary>
+        private void MoveToNextSegment()
+        {
+            m_segmentStart += m_buffer.Length;
+            m_buffer = m_segments![++m_segmentIndex];
+            m_bufferPosition = 0;
+        }
+
+        /// <summary>
+        /// Moves to the buffer that holds <paramref name="position"/>.
+        /// </summary>
+        private void SeekSegment(int position)
+        {
+            ReadOnlyMemory<byte>[] segments = m_segments!;
+            if (position < m_segmentStart)
+            {
+                m_segmentIndex = 0;
+                m_segmentStart = 0;
+                m_buffer = segments[0];
+            }
+            while (position - m_segmentStart > m_buffer.Length &&
+                m_segmentIndex + 1 < m_segmentCount)
+            {
+                MoveToNextSegment();
+            }
+            m_bufferPosition = position - m_segmentStart;
+        }
+
+        private void ReturnStraddleBuffer()
+        {
+            if (m_straddleBuffer != null)
+            {
+                ArrayPool<byte>.Shared.Return(m_straddleBuffer);
+                m_straddleBuffer = null;
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -3066,6 +3536,11 @@ namespace Opc.Ua
         {
             if (m_hasBuffer)
             {
+                if (m_segments != null)
+                {
+                    SeekSegment(position);
+                    return;
+                }
                 m_bufferPosition = position;
                 if (m_baseStreamExposed)
                 {
@@ -3501,7 +3976,7 @@ namespace Opc.Ua
         {
             if (m_hasBuffer)
             {
-                return m_buffer.Length;
+                return m_inputLength;
             }
             Stream? stream = m_reader?.BaseStream;
             if (stream == null)
@@ -3604,8 +4079,22 @@ namespace Opc.Ua
         private BinaryReader m_reader;
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
+        // The buffer being read, one of m_segments when the input is a sequence
+        // of buffers, and the position in it. m_segmentStart is the position of
+        // the buffer in the input.
         private ReadOnlyMemory<byte> m_buffer;
         private int m_bufferPosition;
+        private ReadOnlyMemory<byte>[]? m_segments;
+        private int m_segmentCount;
+        // The segments table of a thread decoder, reused for every message.
+        private ReadOnlyMemory<byte>[]? m_segmentTable;
+        private int m_segmentIndex;
+        private int m_segmentStart;
+        private int m_inputLength;
+
+        // Holds a value read as one span that spans two buffers, see ReadStraddledSpan.
+        private byte[]? m_straddleBuffer;
+        private const int kMinStraddleBufferSize = 64;
         private long m_synchronizedStreamPosition;
         private uint m_nestingLevel;
         private uint m_nodeDepth;
@@ -3643,6 +4132,7 @@ namespace Opc.Ua
         // byte, see ReadArrayElements.
         private long m_preallocatedBytes;
         private const int kMaxPreallocatedBytesPerRemainingByte = 8;
+        private const int kMaxRetainedSegments = 256;
 
         // The reserved Variant built-in type ids, OPC 10000-6 5.2.2.16.
         private const int kFirstReservedVariantTypeId = 26;
