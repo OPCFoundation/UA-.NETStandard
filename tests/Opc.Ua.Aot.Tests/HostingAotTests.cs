@@ -705,7 +705,7 @@ namespace Opc.Ua.Aot.Tests
             {
                 await HostedService.StartAsync(CancellationToken.None).ConfigureAwait(false);
                 Task completed = await Task.WhenAny(m_ready.Task, ExecuteTask)
-                    .WaitAsync(TimeSpan.FromSeconds(60)).ConfigureAwait(false);
+                    .WaitAsync(AotServerFixtureSupport.HostedServerStartupTimeout).ConfigureAwait(false);
                 await completed.ConfigureAwait(false);
                 if (completed != m_ready.Task)
                 {
