@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Buffers;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -341,6 +342,66 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(decoded.TryGetValue(out EventNotificationList? _), Is.False);
             Assert.That(decoded.TryGetAsBinary(out ByteString bytes), Is.True);
             Assert.That(bytes.ToArray(), Is.EqualTo(body));
+        }
+
+        [Test]
+        public void TruncatedBodyReturnsPartiallyFilledArrayAndDecoderRecovers()
+        {
+            ServiceMessageContext context = CreateContext(defer: true);
+            context.RecycleNotificationBodies = true;
+            byte[] valid = EncodeBody(context, CreateEvents(2));
+            byte[] truncated = valid[..^1];
+            ExtensionObject malformed = Decode(context, EncodeRaw(truncated));
+            ExtensionObject complete = Decode(context, EncodeRaw(valid));
+            EventFieldList[] expected = ArrayPool<EventFieldList>.Shared.Rent(2);
+            expected.AsSpan(0, 2).Clear();
+            ArrayPool<EventFieldList>.Shared.Return(expected);
+
+            var rentedArrays = new RentedArrays();
+            using (var decoder = new BinaryDecoder(truncated, context))
+            {
+                decoder.RentStructureArrays(rentedArrays);
+                try
+                {
+                    Assert.Catch(() => new EventNotificationList().Decode(decoder));
+                    Assert.That(expected[0].EventFields.Count, Is.EqualTo(2));
+                    Assert.That(expected[0].EventFields[0].TryGetValue(out string? text), Is.True);
+                    Assert.That(text, Is.EqualTo("event 0"));
+                }
+                finally
+                {
+                    rentedArrays.ReturnRentedArrays();
+                }
+            }
+
+            try
+            {
+                Assert.That(malformed.TryGetValue(out EventNotificationList? _), Is.False);
+                Assert.That(malformed.TryGetAsBinary(out ByteString bytes), Is.True);
+                Assert.That(bytes.ToArray(), Is.EqualTo(truncated));
+                EventFieldList[] returned = ArrayPool<EventFieldList>.Shared.Rent(2);
+                try
+                {
+                    Assert.That(returned, Is.SameAs(expected));
+                    Assert.That(returned[0].EventFields.IsNull, Is.True);
+                    Assert.That(returned[1].EventFields.IsNull, Is.True);
+                }
+                finally
+                {
+                    ArrayPool<EventFieldList>.Shared.Return(returned);
+                }
+
+                Assert.That(complete.TryGetValue(out EventNotificationList? events), Is.True);
+                Assert.That(events!.Events.Count, Is.EqualTo(2));
+                Assert.That(events.Events[1].ClientHandle, Is.EqualTo(1u));
+                Assert.That(events.Events[1].EventFields[0].TryGetValue(out string? text), Is.True);
+                Assert.That(text, Is.EqualTo("event 1"));
+            }
+            finally
+            {
+                malformed.ReleaseDeferredBody(true);
+                complete.ReleaseDeferredBody(true);
+            }
         }
 
         [Test]
