@@ -350,7 +350,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             ServiceMessageContext context = CreateContext(defer: true);
             context.RecycleNotificationBodies = true;
             byte[] valid = EncodeBody(context, CreateEvents(2));
-            byte[] truncated = valid[..^1];
+            byte[] truncated = valid.AsSpan(0, valid.Length - 1).ToArray();
             ExtensionObject malformed = Decode(context, EncodeRaw(truncated));
             ExtensionObject complete = Decode(context, EncodeRaw(valid));
             EventFieldList[] expected = ArrayPool<EventFieldList>.Shared.Rent(2);
