@@ -241,6 +241,7 @@ namespace Opc.Ua.Server.Tests
             using MasterNodeManager master = CreateMaster([monitored.NodeManager]);
             bool ambientDuringAuthorization = false;
             int authorizationCalls = 0;
+            NodeManagerGeneration? retired = null;
             Mock.Get(monitored.NodeManager).Setup(manager => manager.ValidateEventRolePermissionsAsync(
                     It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
                 .Returns((IEventMonitoredItem _, IFilterTarget _, CancellationToken _) =>
@@ -252,6 +253,8 @@ namespace Opc.Ua.Server.Tests
                     if (authorizationCalls == 1)
                     {
                         NodeManagerGeneration generation = master.Generations.GetOrCreate(monitored.NodeManager);
+                        // Published before Retire, whose interlocked transition makes it visible to disposal.
+                        Volatile.Write(ref retired, generation);
                         generation.Gate.Retire();
                         if (rebind)
                         {
@@ -272,6 +275,13 @@ namespace Opc.Ua.Server.Tests
             await monitored.OnReportEventAsync(m_systemContext, monitored.Node, CreateEvent(EventSeverity.High))
                 .ConfigureAwait(false);
             await monitored.DisposeAsync().ConfigureAwait(false);
+            // When the consumer retired the generation before disposal started, DisposeAsync transfers
+            // disposal to the retiring generation and returns while the consumer still holds the event's
+            // admission; that admission is released only after delivery, so wait for the gate to drain.
+            if (Volatile.Read(ref retired) is { } retiredGeneration)
+            {
+                await retiredGeneration.Gate.WaitForDrainAsync().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            }
 
             Assert.Multiple(() =>
             {
