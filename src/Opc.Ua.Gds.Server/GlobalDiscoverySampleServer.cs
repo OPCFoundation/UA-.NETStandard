@@ -229,6 +229,11 @@ namespace Opc.Ua.Gds.Server
             return default;
         }
 
+        /// <summary>
+        /// Gets or sets the hosted GDS store resolver, when supplied separately.
+        /// </summary>
+        internal ICertificateStoreResolver? HostedStoreResolver { get; set; }
+
         private bool IsApplicationCertificateRegistered(Certificate applicationInstanceCertificate)
         {
             if (applicationInstanceCertificate == null)
@@ -243,7 +248,8 @@ namespace Opc.Ua.Gds.Server
                 configuration.ApplicationCertificatesStorePath!);
             using (ICertificateStore applicationsStore =
                 certificateStoreIdentifier.OpenStore(
-                    MessageContext.Telemetry, Configuration.CertificateManager as ICertificateStoreResolver)!)
+                    MessageContext.Telemetry,
+                    HostedStoreResolver ?? Configuration.CertificateManager as ICertificateStoreResolver)!)
             {
                 using CertificateCollection matchingCerts = applicationsStore
                     .FindByThumbprintAsync(applicationInstanceCertificate.Thumbprint)
@@ -260,7 +266,8 @@ namespace Opc.Ua.Gds.Server
                 configuration.AuthoritiesStorePath!);
             using ICertificateStore authoritiesStore =
                 certificateStoreIdentifier.OpenStore(
-                    MessageContext.Telemetry, Configuration.CertificateManager as ICertificateStoreResolver)!;
+                    MessageContext.Telemetry,
+                    HostedStoreResolver ?? Configuration.CertificateManager as ICertificateStoreResolver)!;
             IEnumerable<X509CRL> certificateRevocationLists = authoritiesStore
                 .EnumerateCRLsAsync()
                 .GetAwaiter()

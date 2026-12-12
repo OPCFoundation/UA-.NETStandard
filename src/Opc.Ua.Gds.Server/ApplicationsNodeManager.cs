@@ -3583,10 +3583,15 @@ namespace Opc.Ua.Gds.Server
         }
 
         /// <summary>
-        /// Opens stores through the store providers of the server's certificate manager.
+        /// Gets or sets the hosted GDS store resolver, when supplied separately.
+        /// </summary>
+        internal ICertificateStoreResolver? HostedStoreResolver { get; set; }
+
+        /// <summary>
+        /// Opens stores through the hosted resolver or the server's certificate manager.
         /// </summary>
         private ICertificateStoreResolver? StoreResolver =>
-            m_configuration.CertificateManager as ICertificateStoreResolver;
+            HostedStoreResolver ?? m_configuration.CertificateManager as ICertificateStoreResolver;
 
         /// <summary>
         /// Opens a store through <see cref="StoreResolver"/>.
