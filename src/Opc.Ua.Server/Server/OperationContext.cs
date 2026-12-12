@@ -1059,16 +1059,12 @@ namespace Opc.Ua.Server
         ref int IRequestTableEntry.TableSlot => ref m_tableSlot;
 
         /// <summary>
-        /// Captures built-in Session identity and epoch atomically, retaining support for custom sessions.
+        /// Captures the Session identity and epoch atomically.
         /// </summary>
         private static (IUserIdentity Identity, NotificationAuthorization? Authorization, string? ClientUserId)
             CaptureNotificationContext(ISession session)
         {
-            return session is Session concreteSession
-                ? concreteSession.CaptureNotificationContext()
-                : (session.EffectiveIdentity,
-                    Opc.Ua.Server.NotificationAuthorization.Capture(session),
-                    ClientUserIdResolver.ResolveSession(session));
+            return SessionRuntime.Of(session).CaptureNotificationContext();
         }
 
         private readonly string? m_sessionClientUserId;

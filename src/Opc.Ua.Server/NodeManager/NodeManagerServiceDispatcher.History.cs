@@ -37,7 +37,7 @@ namespace Opc.Ua.Server
             var results = new HistoryReadResult[nodesToRead.Count];
             HashSet<ByteString>? clientTokens = CaptureClientHistoryTokens(nodesToRead);
             SessionContinuationPoints? sessionContinuationPoints = !releaseContinuationPoints
-                ? context.Session?.ContinuationPoints as SessionContinuationPoints
+                ? HistoryContinuationStore.RequestBoundOf(context.Session)
                 : null;
             // Protect both captured-generation resumes and new pages for the full request.
             using IDisposable? historyRequest = sessionContinuationPoints?.BeginHistoryRequest(nodesToRead);

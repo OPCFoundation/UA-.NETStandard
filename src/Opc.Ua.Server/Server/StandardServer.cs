@@ -2584,9 +2584,10 @@ namespace Opc.Ua.Server
         /// </summary>
         private void CountRejectedServiceRequest(OperationContext context, StatusCode statusCode)
         {
-            (context.Session as Session)?.UpdateRejectedRequestCounters(
-                context.RequestType,
-                statusCode);
+            if (context.Session is ISession session)
+            {
+                SessionRuntime.Of(session).UpdateRejectedRequestCounters(context.RequestType, statusCode);
+            }
 
             ServerInternal.UpdateServerDiagnostics(diagnostics =>
             {

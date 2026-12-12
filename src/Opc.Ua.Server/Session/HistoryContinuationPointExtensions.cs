@@ -38,14 +38,7 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(continuationPoint));
             }
             ISessionContinuationPoints points = GetContinuationPointsForSave(context, continuationPoint);
-            if (points is SessionContinuationPoints session)
-            {
-                session.SaveHistory(continuationPoint, context.HistoryFlow);
-                return;
-            }
-#pragma warning disable CS0618 // A custom store has no request-bound overload.
-            points.SaveHistory(continuationPoint);
-#pragma warning restore CS0618
+            HistoryContinuationStore.Of(points).SaveHistory(continuationPoint, context.HistoryFlow);
         }
 
         /// <summary>
@@ -124,14 +117,8 @@ namespace Opc.Ua.Server
             IHistoryContinuationPoint continuationPoint,
             CancellationToken cancellationToken)
         {
-            if (points is SessionContinuationPoints session)
-            {
-                return session.SaveHistoryAsync(
-                    continuationPoint, context?.HistoryFlow ?? default, cancellationToken);
-            }
-#pragma warning disable CS0618 // A custom store has no request-bound overload.
-            return points.SaveHistoryAsync(continuationPoint, cancellationToken);
-#pragma warning restore CS0618
+            return HistoryContinuationStore.Of(points).SaveHistoryAsync(
+                continuationPoint, context?.HistoryFlow ?? default, cancellationToken);
         }
 
         /// <summary>
@@ -142,14 +129,7 @@ namespace Opc.Ua.Server
             OperationContext? context,
             IHistoryContinuationPoint continuationPoint)
         {
-            if (points is SessionContinuationPoints session)
-            {
-                session.SaveHistory(continuationPoint, context?.HistoryFlow ?? default);
-                return;
-            }
-#pragma warning disable CS0618 // A custom store has no request-bound overload.
-            points.SaveHistory(continuationPoint);
-#pragma warning restore CS0618
+            HistoryContinuationStore.Of(points).SaveHistory(continuationPoint, context?.HistoryFlow ?? default);
         }
 
         /// <summary>
@@ -160,13 +140,9 @@ namespace Opc.Ua.Server
             OperationContext? context,
             ByteString continuationPoint)
         {
-            if (points is SessionContinuationPoints session)
-            {
-                return session.RestoreHistory(continuationPoint, context?.HistoryFlow ?? default);
-            }
-#pragma warning disable CS0618 // A custom store has no request-bound overload.
-            return points?.RestoreHistory(continuationPoint);
-#pragma warning restore CS0618
+            return points == null
+                ? null
+                : HistoryContinuationStore.Of(points).RestoreHistory(continuationPoint, context?.HistoryFlow ?? default);
         }
 
         /// <summary>
@@ -179,14 +155,8 @@ namespace Opc.Ua.Server
             ByteString continuationPoint,
             CancellationToken cancellationToken)
         {
-            if (points is SessionContinuationPoints session)
-            {
-                return session.RestoreHistoryAsync(
-                    continuationPoint, context?.HistoryFlow ?? default, cancellationToken);
-            }
-#pragma warning disable CS0618 // A custom store has no request-bound overload.
-            return points.RestoreHistoryAsync(continuationPoint, cancellationToken);
-#pragma warning restore CS0618
+            return HistoryContinuationStore.Of(points).RestoreHistoryAsync(
+                continuationPoint, context?.HistoryFlow ?? default, cancellationToken);
         }
 
         /// <summary>

@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -127,18 +126,7 @@ namespace Opc.Ua.Server
         /// <returns><c>true</c> for the first caller only.</returns>
         public static bool TryClaimClose(ISession session)
         {
-            if (session is Session serverSession)
-            {
-                return serverSession.MarkClosing();
-            }
-
-            // A custom ISession has no closing mark the server can set; claim on the instance.
-            if (session.IsClosing)
-            {
-                return false;
-            }
-            StrongBox<int> claim = s_closeClaims.GetValue(session, _ => new StrongBox<int>());
-            return Interlocked.Exchange(ref claim.Value, 1) == 0;
+            return SessionRuntime.Of(session).TryClaimClose();
         }
 
         /// <summary>
@@ -151,14 +139,7 @@ namespace Opc.Ua.Server
         /// </summary>
         public static bool IsClosingOrClaimed(ISession session)
         {
-            if (session.IsClosing)
-            {
-                return true;
-            }
-
-            return session is not Session &&
-                s_closeClaims.TryGetValue(session, out StrongBox<int>? claim) &&
-                Volatile.Read(ref claim.Value) != 0;
+            return SessionRuntime.Of(session).IsClosingOrClaimed;
         }
 
         /// <summary>
@@ -187,7 +168,5 @@ namespace Opc.Ua.Server
             await server.CloseSessionAsync(null!, session.Id, deleteSubscriptions, cancellationToken)
                 .ConfigureAwait(false);
         }
-
-        private static readonly ConditionalWeakTable<ISession, StrongBox<int>> s_closeClaims = new();
     }
 }

@@ -782,11 +782,6 @@ namespace Opc.Ua.Server
             ISession session,
             AdditionalParametersType? parameters)
         {
-            if (session is not Session serverSession)
-            {
-                return parameters;
-            }
-
             // An ECDHKey entry is already the answer: a new key, or a rejected
             // ECDHPolicyUri (Bad_SecurityPolicyRejected), for which a pending
             // replacement stays with the session for a later activation.
@@ -801,7 +796,7 @@ namespace Opc.Ua.Server
                 }
             }
 
-            if (serverSession.TakeUnsentEphemeralKey() is not EphemeralKeyType key)
+            if (SessionRuntime.Of(session).TakeUnsentEphemeralKey() is not EphemeralKeyType key)
             {
                 return parameters;
             }

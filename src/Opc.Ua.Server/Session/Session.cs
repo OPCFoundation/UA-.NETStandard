@@ -17,7 +17,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// A generic session manager object for a server.
     /// </summary>
-    public class Session : ISession
+    public class Session : ISession, ISessionRuntime
     {
         /// <summary>
         /// Initializes a new instance of the <see cref="Session"/> class.
@@ -751,6 +751,98 @@ namespace Opc.Ua.Server
         {
             return Interlocked.Exchange(ref m_closing, 1) == 0;
         }
+
+        /// <inheritdoc/>
+        NotificationAuthorization? ISessionRuntime.NotificationAuthorization => NotificationAuthorization;
+
+        /// <inheritdoc/>
+        (IUserIdentity Identity, NotificationAuthorization? Authorization, string? ClientUserId)
+            ISessionRuntime.CaptureNotificationContext()
+        {
+            return CaptureNotificationContext();
+        }
+
+        /// <inheritdoc/>
+        bool ISessionRuntime.IsNotificationAuthorizationCurrent(NotificationAuthorization? authorization)
+        {
+            return authorization != null && ReferenceEquals(authorization, NotificationAuthorization);
+        }
+
+        /// <inheritdoc/>
+        T ISessionRuntime.ExecuteNotificationOperation<T>(Func<T> operation)
+        {
+            return ExecuteNotificationOperation(operation);
+        }
+
+        /// <inheritdoc/>
+        EndpointDescription? ISessionRuntime.BoundEndpointDescription => BoundEndpointDescription;
+
+        /// <inheritdoc/>
+        string? ISessionRuntime.ClientUserId => ClientUserId;
+
+        /// <inheritdoc/>
+        bool ISessionRuntime.HaveCredentialsExpired()
+        {
+            return HaveCredentialsExpired();
+        }
+
+        /// <inheritdoc/>
+        void ISessionRuntime.UpdateRejectedRequestCounters(RequestType requestType, StatusCode statusCode)
+        {
+            UpdateRejectedRequestCounters(requestType, statusCode);
+        }
+
+        /// <inheritdoc/>
+        bool ISessionRuntime.TryClaimClose()
+        {
+            return MarkClosing();
+        }
+
+        /// <inheritdoc/>
+        bool ISessionRuntime.IsClosingOrClaimed => IsClosing;
+
+        /// <inheritdoc/>
+        bool ISessionRuntime.Activate(
+            OperationContext context,
+            IUserIdentityTokenHandler identityToken,
+            IUserIdentity identity,
+            IUserIdentity effectiveIdentity,
+            ArrayOf<string> localeIds,
+            Nonce serverNonce,
+            long expectedIdentityGeneration)
+        {
+            return ActivateWithRoleGeneration(
+                context, identityToken, identity, effectiveIdentity, localeIds, serverNonce,
+                expectedIdentityGeneration);
+        }
+
+        /// <inheritdoc/>
+        EphemeralKeyType? ISessionRuntime.TakeUnsentEphemeralKey()
+        {
+            return TakeUnsentEphemeralKey();
+        }
+
+        /// <inheritdoc/>
+        EphemeralKeyType? ISessionRuntime.TakeReplacementEphemeralKey()
+        {
+            return TakeUnsentEphemeralKey();
+        }
+
+        /// <inheritdoc/>
+        bool ISessionRuntime.CanCreateEphemeralKey(string securityPolicyUri)
+        {
+            return CanCreateEphemeralKey(securityPolicyUri);
+        }
+
+        /// <inheritdoc/>
+        bool ISessionRuntime.TryGetRegistration(SessionManager manager, out bool registered)
+        {
+            registered = IsRegisteredWith(manager);
+            return true;
+        }
+
+        /// <inheritdoc/>
+        ByteString ISessionRuntime.ServerNonceData => GetServerNonceData();
 
         /// <summary>
         /// Set the ECC security policy URI
@@ -2214,7 +2306,7 @@ namespace Opc.Ua.Server
                 total += requests;
                 errors += failed;
                 unauthorized += (uint)(pending >> kUnauthorizedShift);
-                ServiceCounterDataType? counter = GetServiceCounter((RequestType)ii);
+                ServiceCounterDataType? counter = GetServiceCounter(SessionDiagnostics, (RequestType)ii);
                 if (counter != null)
                 {
                     counter.TotalCount += requests;
@@ -2259,17 +2351,22 @@ namespace Opc.Ua.Server
         /// <param name="statusCode">The status code the service rejected the request with.</param>
         internal void UpdateRejectedRequestCounters(RequestType requestType, StatusCode statusCode)
         {
-            bool authorizationError =
-                statusCode == StatusCodes.BadUserAccessDenied ||
+            AddPendingRequestCounts(
+                requestType,
+                IsAuthorizationError(statusCode)
+                    ? (1L << kErrorShift) + (1L << kUnauthorizedShift)
+                    : 1L << kErrorShift);
+        }
+
+        /// <summary>
+        /// Whether a rejection also counts as an unauthorized request.
+        /// </summary>
+        internal static bool IsAuthorizationError(StatusCode statusCode)
+        {
+            return statusCode == StatusCodes.BadUserAccessDenied ||
                 statusCode == StatusCodes.BadIdentityTokenInvalid ||
                 statusCode == StatusCodes.BadIdentityTokenRejected ||
                 statusCode == StatusCodes.BadSecurityModeInsufficient;
-
-            AddPendingRequestCounts(
-                requestType,
-                authorizationError
-                    ? (1L << kErrorShift) + (1L << kUnauthorizedShift)
-                    : 1L << kErrorShift);
         }
 
         /// <summary>
@@ -2310,38 +2407,40 @@ namespace Opc.Ua.Server
         /// The per-service counter of a request type, or <c>null</c> for the services that
         /// only count in TotalRequestCount.
         /// </summary>
-        private ServiceCounterDataType? GetServiceCounter(RequestType requestType)
+        internal static ServiceCounterDataType? GetServiceCounter(
+            SessionDiagnosticsDataType diagnostics,
+            RequestType requestType)
         {
             return requestType switch
             {
-                RequestType.Read => SessionDiagnostics.ReadCount,
-                RequestType.HistoryRead => SessionDiagnostics.HistoryReadCount,
-                RequestType.Write => SessionDiagnostics.WriteCount,
-                RequestType.HistoryUpdate => SessionDiagnostics.HistoryUpdateCount,
-                RequestType.Call => SessionDiagnostics.CallCount,
-                RequestType.CreateMonitoredItems => SessionDiagnostics.CreateMonitoredItemsCount,
-                RequestType.ModifyMonitoredItems => SessionDiagnostics.ModifyMonitoredItemsCount,
-                RequestType.SetMonitoringMode => SessionDiagnostics.SetMonitoringModeCount,
-                RequestType.SetTriggering => SessionDiagnostics.SetTriggeringCount,
-                RequestType.DeleteMonitoredItems => SessionDiagnostics.DeleteMonitoredItemsCount,
-                RequestType.CreateSubscription => SessionDiagnostics.CreateSubscriptionCount,
-                RequestType.ModifySubscription => SessionDiagnostics.ModifySubscriptionCount,
-                RequestType.SetPublishingMode => SessionDiagnostics.SetPublishingModeCount,
-                RequestType.Publish => SessionDiagnostics.PublishCount,
-                RequestType.Republish => SessionDiagnostics.RepublishCount,
-                RequestType.TransferSubscriptions => SessionDiagnostics.TransferSubscriptionsCount,
-                RequestType.DeleteSubscriptions => SessionDiagnostics.DeleteSubscriptionsCount,
-                RequestType.AddNodes => SessionDiagnostics.AddNodesCount,
-                RequestType.AddReferences => SessionDiagnostics.AddReferencesCount,
-                RequestType.DeleteNodes => SessionDiagnostics.DeleteNodesCount,
-                RequestType.DeleteReferences => SessionDiagnostics.DeleteReferencesCount,
-                RequestType.Browse => SessionDiagnostics.BrowseCount,
-                RequestType.BrowseNext => SessionDiagnostics.BrowseNextCount,
-                RequestType.TranslateBrowsePathsToNodeIds => SessionDiagnostics.TranslateBrowsePathsToNodeIdsCount,
-                RequestType.QueryFirst => SessionDiagnostics.QueryFirstCount,
-                RequestType.QueryNext => SessionDiagnostics.QueryNextCount,
-                RequestType.RegisterNodes => SessionDiagnostics.RegisterNodesCount,
-                RequestType.UnregisterNodes => SessionDiagnostics.UnregisterNodesCount,
+                RequestType.Read => diagnostics.ReadCount,
+                RequestType.HistoryRead => diagnostics.HistoryReadCount,
+                RequestType.Write => diagnostics.WriteCount,
+                RequestType.HistoryUpdate => diagnostics.HistoryUpdateCount,
+                RequestType.Call => diagnostics.CallCount,
+                RequestType.CreateMonitoredItems => diagnostics.CreateMonitoredItemsCount,
+                RequestType.ModifyMonitoredItems => diagnostics.ModifyMonitoredItemsCount,
+                RequestType.SetMonitoringMode => diagnostics.SetMonitoringModeCount,
+                RequestType.SetTriggering => diagnostics.SetTriggeringCount,
+                RequestType.DeleteMonitoredItems => diagnostics.DeleteMonitoredItemsCount,
+                RequestType.CreateSubscription => diagnostics.CreateSubscriptionCount,
+                RequestType.ModifySubscription => diagnostics.ModifySubscriptionCount,
+                RequestType.SetPublishingMode => diagnostics.SetPublishingModeCount,
+                RequestType.Publish => diagnostics.PublishCount,
+                RequestType.Republish => diagnostics.RepublishCount,
+                RequestType.TransferSubscriptions => diagnostics.TransferSubscriptionsCount,
+                RequestType.DeleteSubscriptions => diagnostics.DeleteSubscriptionsCount,
+                RequestType.AddNodes => diagnostics.AddNodesCount,
+                RequestType.AddReferences => diagnostics.AddReferencesCount,
+                RequestType.DeleteNodes => diagnostics.DeleteNodesCount,
+                RequestType.DeleteReferences => diagnostics.DeleteReferencesCount,
+                RequestType.Browse => diagnostics.BrowseCount,
+                RequestType.BrowseNext => diagnostics.BrowseNextCount,
+                RequestType.TranslateBrowsePathsToNodeIds => diagnostics.TranslateBrowsePathsToNodeIdsCount,
+                RequestType.QueryFirst => diagnostics.QueryFirstCount,
+                RequestType.QueryNext => diagnostics.QueryNextCount,
+                RequestType.RegisterNodes => diagnostics.RegisterNodesCount,
+                RequestType.UnregisterNodes => diagnostics.UnregisterNodesCount,
                 _ => null
             };
         }

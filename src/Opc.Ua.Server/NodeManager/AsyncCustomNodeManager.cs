@@ -7266,7 +7266,7 @@ namespace Opc.Ua.Server
         private IHistorianProvider? ResolveHistoryReadProvider(ServerSystemContext context, NodeState node)
         {
             OperationContext? operation = context.OperationContext;
-            return (operation?.Session?.ContinuationPoints as SessionContinuationPoints)?
+            return HistoryContinuationStore.RequestBoundOf(operation?.Session)?
                 .GetRestoredHistoryProvider(node.NodeId, operation!.HistoryFlow) ?? ResolveHistorianProvider(node);
         }
 

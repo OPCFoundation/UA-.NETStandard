@@ -2049,7 +2049,7 @@ namespace Opc.Ua.Server
                     DiagnosticInfo? diagnosticInfo = null;
 
                     if (!nodesToRead[ii].ContinuationPoint.IsEmpty &&
-                        context.Session?.ContinuationPoints is SessionContinuationPoints holder)
+                        HistoryContinuationStore.RequestBoundOf(context.Session) is { } holder)
                     {
                         if (eventFilterTooLarge && !releaseContinuationPoints)
                         {
@@ -2243,7 +2243,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             SessionContinuationPoints? continuationPoints = !releaseContinuationPoints
-                ? context.Session?.ContinuationPoints as SessionContinuationPoints
+                ? HistoryContinuationStore.RequestBoundOf(context.Session)
                 : null;
             IDisposable? currentRequest = continuationPoints is not null
                 ? historyRequest ?? throw new InvalidOperationException("The history request is unavailable.")
@@ -2338,7 +2338,7 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                if (continuationPoints is SessionContinuationPoints)
+                if (HistoryContinuationStore.Of(continuationPoints).RequestBound != null)
                 {
                     InvalidOperationException failure = CreateUnattributedHistoryContinuationFailure();
                     m_logger.HistoryContinuationReleaseFailed(failure);

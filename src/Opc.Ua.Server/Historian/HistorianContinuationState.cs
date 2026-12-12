@@ -322,7 +322,8 @@ namespace Opc.Ua.Server.Historian
                 {
                     return;
                 }
-                if (delegateToSession && m_sessionOwner is SessionContinuationPoints owner)
+                if (delegateToSession && m_sessionOwner is not null &&
+                    HistoryContinuationStore.Of(m_sessionOwner).RequestBound is { } owner)
                 {
                     session = owner;
                     releaseOwner = null;

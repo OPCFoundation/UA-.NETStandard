@@ -303,7 +303,7 @@ namespace Opc.Ua.Server
         /// </summary>
         public static EndpointDescription? GetEndpoint(ISession? session)
         {
-            return session is Session native ? native.BoundEndpointDescription : session?.EndpointDescription;
+            return session == null ? null : SessionRuntime.Of(session).BoundEndpointDescription;
         }
 
         /// <summary>
@@ -404,9 +404,9 @@ namespace Opc.Ua.Server
 
             // read without the session's lock; a context captured under it is reused only when
             // every input it captured is still current.
-            // A custom session has no epoch object to compare; its identity refresh generation is.
-            NotificationAuthorization? authorization = (session as Session)?.NotificationAuthorization;
-            long generation = session is Session ? 0 : session.CaptureIdentityRefreshSnapshot().Generation;
+            // the epoch covers the grants, the identity refresh generation a refresh that kept them.
+            NotificationAuthorization? authorization = SessionRuntime.Of(session).NotificationAuthorization;
+            long generation = session.CaptureIdentityRefreshSnapshot().Generation;
             IUserIdentity effectiveIdentity = session.EffectiveIdentity;
             EndpointDescription? endpoint = GetEndpoint(session);
             string secureChannelId = session.SecureChannelId ?? string.Empty;
@@ -420,7 +420,7 @@ namespace Opc.Ua.Server
                 ReferenceEquals(current.Endpoint, endpoint) &&
                 current.SecureChannelId == secureChannelId &&
                 current.Context.PreferredLocales == session.PreferredLocales &&
-                (session is not Session || ReferenceEquals(current.Authorization, authorization)))
+                ReferenceEquals(current.Authorization, authorization))
             {
                 return current.Context;
             }

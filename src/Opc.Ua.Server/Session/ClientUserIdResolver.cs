@@ -104,16 +104,7 @@ namespace Opc.Ua.Server
         /// </returns>
         public static string? ResolveSession(ISession? session)
         {
-            if (session is Session serverSession)
-            {
-                return serverSession.ClientUserId;
-            }
-            if (session?.IdentityToken == null || session.Identity == null)
-            {
-                return null;
-            }
-            TryResolve(session.IdentityToken, session.Identity, out string? clientUserId);
-            return clientUserId;
+            return session == null ? null : SessionRuntime.Of(session).ClientUserId;
         }
 
         /// <summary>

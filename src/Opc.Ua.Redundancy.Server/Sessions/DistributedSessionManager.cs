@@ -115,7 +115,7 @@ namespace Opc.Ua.Redundancy.Server
             CancellationToken cancellationToken)
         {
             m_committedActivations.TryGetValue(session, out SharedSessionEntry? localActivation);
-            ByteString localNonce = session is Session concrete ? concrete.GetServerNonceData() : default;
+            ByteString localNonce = SessionRuntime.Of(session).ServerNonceData;
             SharedSessionEntry? current;
             try
             {
@@ -498,7 +498,7 @@ namespace Opc.Ua.Redundancy.Server
                 bool authoritative = UsesAuthoritativeActivation(session.EndpointDescription);
                 ByteString committedNonce = m_committedActivations.TryGetValue(session, out SharedSessionEntry? current)
                     ? current.ServerNonce
-                    : session is Session localSession ? localSession.GetServerNonceData() : default;
+                    : SessionRuntime.Of(session).ServerNonceData;
                 try
                 {
                     await CloseMirroredSessionAsync(
@@ -603,12 +603,7 @@ namespace Opc.Ua.Redundancy.Server
             {
                 return !isRestoredSession;
             }
-            if (session is not Session localSession)
-            {
-                return false;
-            }
-
-            ByteString previousNonce = localSession.GetServerNonceData();
+            ByteString previousNonce = SessionRuntime.Of(session).ServerNonceData;
             if (!IsValidSessionNonce(previousNonce))
             {
                 return false;
@@ -699,20 +694,17 @@ namespace Opc.Ua.Redundancy.Server
             SharedSessionEntry entry,
             CancellationToken cancellationToken)
         {
-            if (session is Session restoredSession)
+            try
             {
-                try
-                {
-                    // The continuation points of every earlier owner are mirrored under
-                    // the SessionId the session keeps across failovers.
-                    await restoredSession
-                        .LoadMirroredContinuationPointsAsync(entry.SessionId, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    m_logger.FailedToLoadMirroredContinuationPoints(ex, session.Id);
-                }
+                // The continuation points of every earlier owner are mirrored under
+                // the SessionId the session keeps across failovers.
+                await SessionRuntime.Of(session)
+                    .LoadMirroredContinuationPointsAsync(entry.SessionId, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                m_logger.FailedToLoadMirroredContinuationPoints(ex, session.Id);
             }
 
             if (m_logger.IsEnabled(LogLevel.Information))

@@ -793,8 +793,9 @@ namespace Opc.Ua.Server
                 (session is null ||
                 (context.ChannelContext?.SecureChannelId ?? string.Empty) ==
                     (session.SecureChannelId ?? string.Empty)) &&
-                (session is not Session concreteSession ||
-                    ReferenceEquals(context.NotificationAuthorization, concreteSession.NotificationAuthorization));
+                (session is null ||
+                    ReferenceEquals(
+                        context.NotificationAuthorization, SessionRuntime.Of(session).NotificationAuthorization));
         }
 
         /// <summary>
@@ -812,8 +813,7 @@ namespace Opc.Ua.Server
                 ReferenceEquals(verdict.ReadNode, node) &&
                 verdict.Epoch == PermissionEpoch &&
                 IsCurrentOwner(item, context) &&
-                (item.Session is Session ||
-                    verdict.IdentityGeneration == (item.Session?.CaptureIdentityRefreshSnapshot().Generation ?? 0)) &&
+                verdict.IdentityGeneration == (item.Session?.CaptureIdentityRefreshSnapshot().Generation ?? 0) &&
                 MonitoredReadVerdict.TryReuse(
                     verdict.Read, m_server, m_nodeManager, node, item.AttributeId,
                     MonitoredReadInputs.Capture(item.Session, node), out result);
@@ -852,15 +852,13 @@ namespace Opc.Ua.Server
                     }
                     MonitoredReadInputs inputs = MonitoredReadInputs.Capture(item.Session, node);
                     long epoch = PermissionEpoch;
-                    long identityGeneration = item.Session is Session
-                        ? 0 : item.Session?.CaptureIdentityRefreshSnapshot().Generation ?? 0;
+                    long identityGeneration = item.Session?.CaptureIdentityRefreshSnapshot().Generation ?? 0;
                     m_metrics?.VerdictValidated(NodeManagerMetrics.SampledPath);
                     (ServiceResult result, MonitoredReadVerdict? verdict) = await MonitoredReadVerdict.ValidateAsync(
                         m_server, m_nodeManager, node, systemContext, item.AttributeId, inputs, cancellationToken)
                         .ConfigureAwait(false);
                     if (IsCurrentOwner(item, readContext) &&
-                        (item.Session is Session ||
-                            identityGeneration == (item.Session?.CaptureIdentityRefreshSnapshot().Generation ?? 0)) &&
+                        identityGeneration == (item.Session?.CaptureIdentityRefreshSnapshot().Generation ?? 0) &&
                         inputs.IsCurrent(item.Session, node) &&
                         epoch == PermissionEpoch)
                     {

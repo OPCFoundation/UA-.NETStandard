@@ -3845,14 +3845,8 @@ namespace Opc.Ua.Server.Historian
         {
             try
             {
-                if (continuationPoints is SessionContinuationPoints sessionPoints)
-                {
-                    sessionPoints.DisposeHistoryReadPoint(state, checkSessionOwnership: true);
-                }
-                else
-                {
-                    state.Dispose();
-                }
+                HistoryContinuationStore.Of(continuationPoints)
+                    .DisposeHistoryReadPoint(state, checkSessionOwnership: true);
             }
             catch (Exception cleanupFailure) when (
                 cleanupFailure is not OutOfMemoryException &&

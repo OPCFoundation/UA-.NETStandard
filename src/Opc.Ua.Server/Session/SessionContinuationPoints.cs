@@ -17,7 +17,8 @@ namespace Opc.Ua.Server
     /// (save/restore/load/clear) instead of managing the store, lists, and dictionaries inline.
     /// </summary>
     internal sealed class SessionContinuationPoints :
-        ISessionContinuationPoints
+        ISessionContinuationPoints,
+        IHistoryContinuationStore
     {
         /// <summary>
         /// Creates a local-only continuation-point holder.
@@ -100,6 +101,53 @@ namespace Opc.Ua.Server
         /// </summary>
         public int MaxHistoryValues { get; set; } =
             ServerConfiguration.DefaultMaxHistoryContinuationPointValues;
+
+        /// <inheritdoc/>
+        SessionContinuationPoints? IHistoryContinuationStore.RequestBound => this;
+
+        /// <inheritdoc/>
+        int IHistoryContinuationStore.MaxHistoryValues
+        {
+            set => MaxHistoryValues = value;
+        }
+
+        /// <inheritdoc/>
+        void IHistoryContinuationStore.SaveHistory(IHistoryContinuationPoint continuationPoint, HistoryFlow flow)
+        {
+            SaveHistory(continuationPoint, flow);
+        }
+
+        /// <inheritdoc/>
+        ValueTask IHistoryContinuationStore.SaveHistoryAsync(
+            IHistoryContinuationPoint continuationPoint,
+            HistoryFlow flow,
+            CancellationToken cancellationToken)
+        {
+            return SaveHistoryAsync(continuationPoint, flow, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        IHistoryContinuationPoint? IHistoryContinuationStore.RestoreHistory(ByteString continuationPoint, HistoryFlow flow)
+        {
+            return RestoreHistory(continuationPoint, flow);
+        }
+
+        /// <inheritdoc/>
+        ValueTask<IHistoryContinuationPoint?> IHistoryContinuationStore.RestoreHistoryAsync(
+            ByteString continuationPoint,
+            HistoryFlow flow,
+            CancellationToken cancellationToken)
+        {
+            return RestoreHistoryAsync(continuationPoint, flow, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        void IHistoryContinuationStore.DisposeHistoryReadPoint(
+            Historian.HistorianContinuationState state,
+            bool checkSessionOwnership)
+        {
+            DisposeHistoryReadPoint(state, checkSessionOwnership);
+        }
 
         /// <inheritdoc/>
         public event Action? BrowseContinuationPointsReleased;

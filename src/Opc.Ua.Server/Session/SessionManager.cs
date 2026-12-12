@@ -446,9 +446,10 @@ namespace Opc.Ua.Server
                 tempNonce = null; // ownership transferred to session
 
                 // bound the values the history continuation points of the session may buffer.
-                if (session.ContinuationPoints is SessionContinuationPoints sessionContinuationPoints)
+                if (session.ContinuationPoints is { } continuationPoints)
                 {
-                    sessionContinuationPoints.MaxHistoryValues = m_maxHistoryContinuationPointValues;
+                    HistoryContinuationStore.Of(continuationPoints).MaxHistoryValues =
+                        m_maxHistoryContinuationPointValues;
                 }
 
                 // A client certificate whose validation error was accepted establishes
@@ -989,22 +990,9 @@ namespace Opc.Ua.Server
                     activationState.Impersonated = impersonated;
                     try
                     {
-                        if (session is Session concreteSession)
-                        {
-                            contextChanged = concreteSession.ActivateWithRoleGeneration(
-                                context, newIdentity!, identity, effectiveIdentity, localeIds,
-                                serverNonceObject, roleGeneration);
-                        }
-                        else
-                        {
-                            bool rolesChanged = roleGeneration != session.CaptureIdentityRefreshSnapshot().Generation;
-                            contextChanged = session.Activate(
-                                context, newIdentity!, identity, effectiveIdentity, localeIds, serverNonceObject);
-                            if (rolesChanged)
-                            {
-                                session.MarkIdentityStale();
-                            }
-                        }
+                        contextChanged = SessionRuntime.Of(session).Activate(
+                            context, newIdentity!, identity, effectiveIdentity, localeIds,
+                            serverNonceObject, roleGeneration);
                     }
                     catch
                     {
@@ -1800,7 +1788,7 @@ namespace Opc.Ua.Server
                     }
                     catch (ServiceResultException error)
                     {
-                        (session as Session)?.UpdateRejectedRequestCounters(requestType, error.StatusCode);
+                        SessionRuntime.Of(session).UpdateRejectedRequestCounters(requestType, error.StatusCode);
                         throw;
                     }
                 }
@@ -1835,7 +1823,7 @@ namespace Opc.Ua.Server
                     catch (ServiceResultException error)
                     {
                         context.Dispose();
-                        (session as Session)?.UpdateRejectedRequestCounters(requestType, error.StatusCode);
+                        SessionRuntime.Of(session).UpdateRejectedRequestCounters(requestType, error.StatusCode);
                         throw;
                     }
                 }
@@ -3542,10 +3530,8 @@ namespace Opc.Ua.Server
         {
             if (manager is SessionManager stock &&
                 stock.GetType() == typeof(SessionManager) &&
-                session is Session stockSession &&
-                stockSession.GetType() == typeof(Session))
+                SessionRuntime.Of(session).TryGetRegistration(stock, out registered))
             {
-                registered = stockSession.IsRegisteredWith(stock);
                 return true;
             }
             registered = false;

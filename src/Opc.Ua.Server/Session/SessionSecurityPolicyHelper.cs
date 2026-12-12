@@ -194,22 +194,16 @@ namespace Opc.Ua.Server
                 // The key the activation installed for a used key; taken here so a
                 // later activation cannot return it. A rejected policy request leaves
                 // it pending (see remarks).
-                EphemeralKeyType? unsentKey = (session as Session)?.TakeUnsentEphemeralKey();
-
+                ISessionRuntime runtime = SessionRuntime.Of(session);
                 EphemeralKeyType? key;
                 if (policyAccepted)
                 {
+                    _ = runtime.TakeUnsentEphemeralKey();
                     key = acceptedKey;
-                }
-                else if (session is Session)
-                {
-                    key = unsentKey;
                 }
                 else
                 {
-                    // a session implementation without key-use tracking: hand out a
-                    // new key so a used one is always replaced.
-                    key = session.GetNewEphemeralKey();
+                    key = runtime.TakeReplacementEphemeralKey();
                 }
 
                 if (key != null)
@@ -240,8 +234,7 @@ namespace Opc.Ua.Server
             [NotNullWhen(true)] out EphemeralKeyType? key)
         {
             key = null;
-            if (session is Session serverSession &&
-                !serverSession.CanCreateEphemeralKey(policyUri))
+            if (!SessionRuntime.Of(session).CanCreateEphemeralKey(policyUri))
             {
                 return false;
             }

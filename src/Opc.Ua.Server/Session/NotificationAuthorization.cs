@@ -61,37 +61,24 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Captures a built-in epoch or a principal-and-grants snapshot for a custom Session implementation.
+        /// Captures the current epoch of the session.
         /// </summary>
         internal static NotificationAuthorization? Capture(ISession? session)
         {
-            if (session is Session concreteSession)
-            {
-                return concreteSession.NotificationAuthorization;
-            }
-            return session?.IdentityToken != null && session.Identity != null
-                ? new NotificationAuthorization(
-                    session.IdentityToken, session.Identity, session.EffectiveIdentity ?? session.Identity,
-                    session.ClientApplicationUri)
-                : null;
+            return session == null ? null : SessionRuntime.Of(session).NotificationAuthorization;
         }
 
         /// <summary>
-        /// Checks provenance at the final admission boundary, failing closed while built-in grants are stale.
+        /// Checks provenance at the final admission boundary, failing closed while grants are stale.
         /// </summary>
         internal static bool IsCurrent(ISession? session, NotificationAuthorization? authorization)
         {
-            if (session?.IsIdentityStale == true)
+            if (session == null)
             {
-                return false;
+                return authorization == null;
             }
-            NotificationAuthorization? current = Capture(session);
-            if (session is Session)
-            {
-                return authorization != null && ReferenceEquals(authorization, current);
-            }
-            return ReferenceEquals(authorization, current) ||
-                (authorization != null && current != null && authorization.IsEquivalentTo(current, sameSession: true));
+            return !session.IsIdentityStale &&
+                SessionRuntime.Of(session).IsNotificationAuthorizationCurrent(authorization);
         }
 
         /// <summary>The authenticated token type.</summary>

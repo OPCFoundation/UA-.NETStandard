@@ -2089,13 +2089,14 @@ namespace Opc.Ua.Server
         /// <typeparam name="T">The operation's result type.</typeparam>
         private T ExecuteNotificationOperation<T>(Func<T> operation)
         {
-            return Session is Session session
-                ? session.ExecuteNotificationOperation(() =>
+            ISession? session = Session;
+            return session != null
+                ? SessionRuntime.Of(session).ExecuteNotificationOperation(() =>
                 {
                     EnsureNotificationAuthorization();
                     return operation();
                 })
-                : ExecuteCustomNotificationOperation(operation);
+                : ExecuteSessionlessNotificationOperation(operation);
         }
 
         /// <summary>
@@ -2111,10 +2112,10 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Checks custom Session implementations' principal and grants without changing their activation contract.
+        /// Runs a notification operation of a subscription without an owning Session.
         /// </summary>
         /// <typeparam name="T">The operation's result type.</typeparam>
-        private T ExecuteCustomNotificationOperation<T>(Func<T> operation)
+        private T ExecuteSessionlessNotificationOperation<T>(Func<T> operation)
         {
             EnsureNotificationAuthorization();
             return operation();
