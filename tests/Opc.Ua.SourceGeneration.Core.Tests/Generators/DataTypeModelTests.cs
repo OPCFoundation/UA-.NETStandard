@@ -164,6 +164,29 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
         }
 
         /// <summary>
+        /// A mandatory structure field is decoded into the instance the
+        /// structure already holds, unless that decode can leave a value of
+        /// the previous message in place: a structure with optional fields,
+        /// own or inherited, decodes only the fields its encoding mask sets,
+        /// and a union only its active member.
+        /// </summary>
+        [Test]
+        public void OnlyFullyDecodedStructureFieldsAreDecodedInPlace()
+        {
+            string[] decodedInPlace = m_dataTypes
+                .Split('\n')
+                .Where(l => l.Contains("ReadEncodeableInto<", StringComparison.Ordinal))
+                .ToArray();
+
+            Assert.That(
+                decodedInPlace.Count(l => l.Contains("\"Plain\"", StringComparison.Ordinal)),
+                Is.EqualTo(1));
+            Assert.That(decodedInPlace, Has.None.Contains("\"OwnOptional\""));
+            Assert.That(decodedInPlace, Has.None.Contains("\"InheritedOptional\""));
+            Assert.That(decodedInPlace, Has.None.Contains("\"Union\""));
+        }
+
+        /// <summary>
         /// E-2: Reuse() called through a reference typed as the (pooled)
         /// base class has to return a derived instance to the pool of its
         /// runtime type, not to the pool of the base.
@@ -494,6 +517,14 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                   <opc:Field Name="D" DataType="ua:Double" />
                   <opc:Field Name="F" DataType="ua:Float" />
                   <opc:Field Name="OptD" DataType="ua:Double" IsOptional="true" />
+                </opc:Fields>
+              </opc:DataType>
+              <opc:DataType SymbolicName="Holder" BaseType="ua:Structure">
+                <opc:Fields>
+                  <opc:Field Name="Plain" DataType="BaseA" />
+                  <opc:Field Name="OwnOptional" DataType="Samples" />
+                  <opc:Field Name="InheritedOptional" DataType="OptDerived" />
+                  <opc:Field Name="Union" DataType="Choice" />
                 </opc:Fields>
               </opc:DataType>
               <opc:DataType SymbolicName="NumberChoice" BaseType="ua:Union" IsUnion="true">

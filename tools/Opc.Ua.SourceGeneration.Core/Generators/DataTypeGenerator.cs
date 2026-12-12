@@ -1628,7 +1628,30 @@ namespace Opc.Ua.SourceGeneration
                 !type.IsValueType &&
                 !type.IsPartOfOpcUaTypesLibrary() &&
                 IsGeneratedInThisModel(type) &&
+                !DecodesOnlyPartOfItsFields(type) &&
                 !IsRecursiveStructureField(field);
+        }
+
+        /// <summary>
+        /// True when decoding into an existing instance of the type can leave
+        /// a field of the previous message in place: a union decodes only its
+        /// active member, and a structure with optional fields (its own or
+        /// inherited) only the fields its encoding mask sets. Such a value is
+        /// decoded into a new instance instead.
+        /// </summary>
+        private static bool DecodesOnlyPartOfItsFields(DataTypeDesign type)
+        {
+            for (DataTypeDesign? current = type;
+                current != null && current.IsStructure;
+                current = current.BaseTypeNode as DataTypeDesign)
+            {
+                if (current.IsUnion ||
+                    (current.Fields != null && current.Fields.Any(f => f.IsOptional)))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>
