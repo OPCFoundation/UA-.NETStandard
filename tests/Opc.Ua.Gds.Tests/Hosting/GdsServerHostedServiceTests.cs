@@ -103,7 +103,7 @@ namespace Opc.Ua.Gds.Tests.Hosting
                 using ICertificateStore store = resolver.OpenCertificateStore(authoritiesPath);
                 using CertificateCollection authorities = await store.EnumerateAsync(CancellationToken.None)
                     .ConfigureAwait(false);
-                Assert.That(authorities.Count, Is.GreaterThan(0));
+                Assert.That(authorities, Is.Not.Empty);
                 MethodInfo isSigned = typeof(ApplicationsNodeManager).GetMethod(
                     "IsSignedByCertificateGroupAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
                 int previousStoresOpened = storesOpened;
@@ -113,7 +113,7 @@ namespace Opc.Ua.Gds.Tests.Hosting
                 MethodInfo isRegistered = typeof(GlobalDiscoverySampleServer).GetMethod(
                     "IsApplicationCertificateRegistered", BindingFlags.Instance | BindingFlags.NonPublic)!;
                 previousStoresOpened = storesOpened;
-                Assert.That(isRegistered.Invoke(GetServer(hostedService), [authorities[0]]), Is.EqualTo(true));
+                Assert.That((bool)isRegistered.Invoke(GetServer(hostedService), [authorities[0]])!, Is.True);
                 Assert.That(storesOpened, Is.EqualTo(previousStoresOpened + 2));
             }
             finally
