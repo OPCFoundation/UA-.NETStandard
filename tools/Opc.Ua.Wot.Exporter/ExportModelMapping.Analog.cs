@@ -17,6 +17,7 @@ namespace Opc.Ua.Wot.Exporter
         /// <summary>
         /// Separates established native engineering bounds, migrating only unenriched legacy payload projections.
         /// </summary>
+        /// <exception cref="FormatException">Native engineering ranges are ambiguous or inconsistent.</exception>
         private void ApplyEngineeringRange(
             JsonObject property, string href, string pointer, List<string> diagnostics)
         {
@@ -52,20 +53,36 @@ namespace Opc.Ua.Wot.Exporter
                         continue;
                     }
                     range[member] = number;
-                    if (legacyProjection && property[member] is { } existing &&
+                    if (legacyProjection &&
+                        property[member] is { } existing &&
                         double.TryParse(existing.ToJsonString(), CultureInfo.InvariantCulture, out double bound) &&
                         bound == number)
                     {
                         property.Remove(member);
                     }
                 }
-                if (range["minimum"] is { } minimum && range["maximum"] is { } maximum &&
+                if (range["minimum"] is { } minimum &&
+                    range["maximum"] is { } maximum &&
                     minimum.GetValue<double>() > maximum.GetValue<double>())
                 {
                     throw new FormatException($"EURange minimum exceeds maximum at '{node.Identity}'.");
                 }
                 property["uav:euRange"] = range;
-                return;
+                const string marker = "uav:separateEngineeringRange";
+                if (!HasType(property, marker) &&
+                    !HasType(property, "http://opcfoundation.org/UA/WoT-Binding/separateEngineeringRange"))
+                {
+                    if (property["@type"] is JsonArray types)
+                    {
+                        types.Add((JsonNode)JsonValue.Create(marker)!);
+                    }
+                    else
+                    {
+                        property["@type"] = property["@type"] is { } existingType
+                            ? new JsonArray(existingType.DeepClone(), JsonValue.Create(marker))
+                            : JsonValue.Create(marker);
+                    }
+                }
             }
         }
 
@@ -77,11 +94,13 @@ namespace Opc.Ua.Wot.Exporter
         {
             low = high = 0;
             const string xmlNamespace = "http://opcfoundation.org/UA/2008/02/Types.xsd";
-            if (value.LocalName != "ExtensionObject" || value.NamespaceURI != xmlNamespace ||
+            if (value.LocalName != "ExtensionObject" ||
+                value.NamespaceURI != xmlNamespace ||
                 value["TypeId", xmlNamespace]?["Identifier", xmlNamespace] is not { } identifier ||
                 value["Body", xmlNamespace] is not { } body ||
                 body.ChildNodes.OfType<System.Xml.XmlElement>().ToArray() is not [var range] ||
-                range.LocalName != "Range" || range.NamespaceURI != xmlNamespace ||
+                range.LocalName != "Range" ||
+                range.NamespaceURI != xmlNamespace ||
                 range.ChildNodes.OfType<System.Xml.XmlElement>().Count() != 2 ||
                 range["Low", xmlNamespace] is not { } minimum ||
                 range["High", xmlNamespace] is not { } maximum ||
@@ -160,7 +179,7 @@ namespace Opc.Ua.Wot.Exporter
                 }
                 else
                 {
-                    diagnostics.Add($"Unavailable engineering-unit code vocabulary at " +
+                    diagnostics.Add("Unavailable engineering-unit code vocabulary at " +
                         $"{href}#/properties/{Escape(key)}. No run-time unit association is asserted.");
                 }
             }

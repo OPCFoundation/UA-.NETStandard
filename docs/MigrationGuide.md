@@ -775,6 +775,23 @@ then, the compiler errors of the removed API are the checklist: the
 [`migrate/2.1/`](migrate/2.1/README.md) index maps them to the section that
 fixes them.
 
+The package contains a 2.0.3 to 2.1 compatibility shim
+(`Opc.Ua.MigrationAnalyzer.Core.dll`). It restores public API that 2.0.3
+shipped without `[Obsolete]` and 2.1 removed, as `[Obsolete]` C# 14
+extension members that call the 2.1 replacements: the `BaseVariableState`
+value slots (`OnSimpleReadValue`, `OnReadValueAsync`, ...), the
+`MethodState` call slots (`OnCallMethod`, `OnCallMethod2`, ...) and the
+synchronous `MethodState.Call`, the data change and event members that moved
+off the server `MonitoredItem`, and `AddSecurityConfiguration(string, ...)` on
+the `ApplicationConfigurationBuilder` class. Code that built against 2.0.3
+without warnings then builds against 2.1, and the warnings name the
+replacements. API that 2.0.3 already marked `[Obsolete]` is not restored.
+Overrides, constructors and removed types cannot be shimmed. The shim is a
+compile asset of a development dependency, so the `PackageReference` must
+include `compile` in `IncludeAssets`. The
+[package readme](../tools/Opc.Ua.MigrationAnalyzer/NugetREADME.md) lists what
+is restored and what is not.
+
 <!--
 Maintainers: when a change on `master` needs action from 2.0 users, add a
 row to "Breaking changes at a glance" and a section in this chapter (or a

@@ -1431,14 +1431,14 @@ namespace Opc.Ua.Server
                     context.StartResponseBudget(
                         server.GetResponseByteBudget(request.secureChannelContext));
 
-                    if (server.ServerInternal.TryGetNodeManager() is MasterNodeManager master &&
-                        master.PoolsReadResults)
+                    if (server.ServerInternal.TryGetPooledReadHost() is { } pooledRead &&
+                        pooledRead.PoolsReadResults)
                     {
                         // the results are a pooled buffer that the response returns once the
                         // transport has encoded it (see PooledReadResponse).
                         // ValidateOperationLimits rejected an empty request.
                         ReadResultBuffer buffer = ReadResultBuffer.Rent(request.nodesToRead.Count);
-                        (_, ArrayOf<DiagnosticInfo> pooledDiagnostics) = await master.ReadPooledAsync(
+                        (_, ArrayOf<DiagnosticInfo> pooledDiagnostics) = await pooledRead.ReadPooledAsync(
                             context,
                             request.maxAge,
                             request.timestampsToReturn,

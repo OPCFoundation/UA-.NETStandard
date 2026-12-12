@@ -226,6 +226,23 @@ namespace Opc.Ua.Server
         void RegisterNamespaceManager(string namespaceUri, IAsyncNodeManager nodeManager);
 
         /// <summary>
+        /// Registers a namespace manager without blocking the calling thread while a lifecycle publication is active.
+        /// </summary>
+        /// <remarks>
+        /// A master node manager without lifecycle publications can complete synchronously by calling
+        /// <see cref="RegisterNamespaceManager"/>.
+        /// </remarks>
+        /// <param name="namespaceUri">The namespace URI.</param>
+        /// <param name="nodeManager">The node manager that owns nodes in the namespace.</param>
+        /// <param name="cancellationToken">A token that cancels the wait for namespace registration.</param>
+        /// <returns>A task that completes when the namespace manager is registered.</returns>
+        /// <exception cref="ArgumentNullException">Throw if the namespaceUri or the nodeManager are null.</exception>
+        ValueTask RegisterNamespaceManagerAsync(
+            string namespaceUri,
+            IAsyncNodeManager nodeManager,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// Registers a set of node ids.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="nodesToRegister"/> is <c>null</c>.</exception>
@@ -311,6 +328,23 @@ namespace Opc.Ua.Server
         /// <returns>A value indicating whether the node manager was successfully unregistered.</returns>
         /// <exception cref="ArgumentNullException">Throw if the namespaceUri or the nodeManager are null.</exception>
         bool UnregisterNamespaceManager(string namespaceUri, IAsyncNodeManager nodeManager);
+
+        /// <summary>
+        /// Unregisters a namespace manager without blocking the calling thread while a lifecycle publication is active.
+        /// </summary>
+        /// <remarks>
+        /// A master node manager without lifecycle publications can complete synchronously by calling
+        /// <see cref="UnregisterNamespaceManager"/>.
+        /// </remarks>
+        /// <param name="namespaceUri">The namespace URI.</param>
+        /// <param name="nodeManager">The node manager that no longer owns nodes in the namespace.</param>
+        /// <param name="cancellationToken">A token that cancels the wait for namespace unregistration.</param>
+        /// <returns>A task that completes with whether the namespace manager was unregistered.</returns>
+        /// <exception cref="ArgumentNullException">Throw if the namespaceUri or the nodeManager are null.</exception>
+        ValueTask<bool> UnregisterNamespaceManagerAsync(
+            string namespaceUri,
+            IAsyncNodeManager nodeManager,
+            CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Unregisters a set of node ids.

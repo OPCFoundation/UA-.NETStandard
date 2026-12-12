@@ -26,6 +26,7 @@
     "Opc.Ua.LADS.Tests": 5,
     "Opc.Ua.Lds.Tests": 4,
     "Opc.Ua.Machinery.Tests": 7,
+    "Opc.Ua.MigrationAnalyzer.Core.Tests": 2,
     "Opc.Ua.MigrationAnalyzer.Tests": 2,
     "Opc.Ua.Network.Fuzz.Tests": 2,
     "Opc.Ua.OpenUsd.Tests": 3,

@@ -3773,9 +3773,9 @@ namespace Opc.Ua.Server.Historian
             try
             {
                 ServiceResult admission = ServiceResult.Good;
-                if (systemContext.Server?.TryGetNodeManager() is MasterNodeManager master)
+                if (systemContext.Server?.TryGetHistoryContinuationAdmission() is { } historyAdmission)
                 {
-                    admission = await master.CaptureHistoryContinuationAsync(
+                    admission = await historyAdmission.CaptureHistoryContinuationAsync(
                         systemContext.OperationContext!, state, validateSource: false, cancellationToken)
                         .ConfigureAwait(false);
                 }

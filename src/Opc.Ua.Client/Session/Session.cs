@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -6983,6 +6984,14 @@ namespace Opc.Ua.Client
                 string? channelTransportProfileUri = m_endpoint.Description.TransportProfileUri;
                 discoveryServerEndpoints = ConfiguredEndpoint.FilterByTransportProfile(
                     discoveryServerEndpoints, channelTransportProfileUri);
+
+                // GetEndpoints may describe more than one Server application, CreateSession
+                // returns the endpoints of this Server only. Only the discovery list is
+                // filtered: every option of the signed CreateSession list must still be
+                // found in it, so relabelled discovery entries cannot hide an option.
+                discoveryServerEndpoints = ConfiguredEndpoint.FilterByServerApplication(
+                    discoveryServerEndpoints,
+                    m_endpoint.Description.Server?.ApplicationUri);
                 ArrayOf<EndpointDescription> expectedServerEndpoints = default;
                 if (!serverEndpoints.IsNull && !discoveryProfileUris.IsEmpty)
                 {
@@ -7005,21 +7014,19 @@ namespace Opc.Ua.Client
                 expectedServerEndpoints = ConfiguredEndpoint.FilterByTransportProfile(
                     expectedServerEndpoints, channelTransportProfileUri);
 
-                if (discoveryServerEndpoints.Count != expectedServerEndpoints.Count)
-                {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadSecurityChecksFailed,
-                        "Server did not return a number of ServerEndpoints that matches the one from GetEndpoints.");
-                }
-
                 if (!HaveEquivalentServerEndpoints(
                         expectedServerEndpoints,
                         discoveryServerEndpoints))
                 {
+                    m_logger.ServerEndpointsDifferFromDiscovery(
+                        expectedServerEndpoints.Count,
+                        FormatSecurityOptions(expectedServerEndpoints),
+                        discoveryServerEndpoints.Count,
+                        FormatSecurityOptions(discoveryServerEndpoints));
                     throw ServiceResultException.Create(
                         StatusCodes.BadSecurityChecksFailed,
-                        "The list of ServerEndpoints returned at CreateSession " +
-                        "does not match the list from GetEndpoints.");
+                        "The security options of the ServerEndpoints returned at CreateSession " +
+                        "do not match the ones returned by GetEndpoints.");
                 }
             }
 
@@ -7056,33 +7063,106 @@ namespace Opc.Ua.Client
             return authenticatedEndpoint;
         }
 
-        private static bool HaveEquivalentServerEndpoints(
+        /// <summary>
+        /// Compares the security options of the endpoints returned by CreateSession with
+        /// those returned by GetEndpoints, as sets. The comparison ignores the EndpointUrl,
+        /// so a Server that lists the same option once per host name or network interface
+        /// in one response and once in the other is not refused. Every option of each list
+        /// must be in the other one: an option that discovery removed, added or altered
+        /// (security mode, policy, transport, security level or user token policies) is
+        /// still found.
+        /// </summary>
+        internal static bool HaveEquivalentServerEndpoints(
             ArrayOf<EndpointDescription> serverEndpoints,
             ArrayOf<EndpointDescription> discoveryEndpoints)
         {
-            if (serverEndpoints.Count != discoveryEndpoints.Count)
+            return ContainsAllSecurityOptions(serverEndpoints, discoveryEndpoints) &&
+                ContainsAllSecurityOptions(discoveryEndpoints, serverEndpoints);
+        }
+
+        /// <summary>
+        /// Returns true when every endpoint of <paramref name="endpoints"/> has an
+        /// endpoint with equivalent security options in <paramref name="candidates"/>.
+        /// </summary>
+        private static bool ContainsAllSecurityOptions(
+            ArrayOf<EndpointDescription> endpoints,
+            ArrayOf<EndpointDescription> candidates)
+        {
+            foreach (EndpointDescription endpoint in endpoints)
             {
-                return false;
-            }
+                if (endpoint == null)
+                {
+                    continue;
+                }
 
-            var unmatchedDiscoveryEndpoints = discoveryEndpoints.ToList();
+                bool found = false;
+                foreach (EndpointDescription candidate in candidates)
+                {
+                    if (candidate != null && AreEquivalentServerEndpoints(endpoint, candidate))
+                    {
+                        found = true;
+                        break;
+                    }
+                }
 
-            foreach (EndpointDescription serverEndpoint in serverEndpoints)
-            {
-                int matchIndex = unmatchedDiscoveryEndpoints.FindIndex(
-                    discoveryEndpoint => AreEquivalentServerEndpoints(
-                        serverEndpoint,
-                        discoveryEndpoint));
-
-                if (matchIndex < 0)
+                if (!found)
                 {
                     return false;
                 }
-
-                unmatchedDiscoveryEndpoints.RemoveAt(matchIndex);
             }
 
-            return unmatchedDiscoveryEndpoints.Count == 0;
+            return true;
+        }
+
+        /// <summary>
+        /// Describes the security options of the endpoints for diagnostics, without URLs.
+        /// </summary>
+        internal static string FormatSecurityOptions(ArrayOf<EndpointDescription> endpoints)
+        {
+            var builder = new StringBuilder();
+            foreach (EndpointDescription endpoint in endpoints)
+            {
+                if (endpoint == null)
+                {
+                    continue;
+                }
+
+                if (builder.Length > 0)
+                {
+                    builder.Append("; ");
+                }
+
+                builder.Append(endpoint.SecurityMode)
+                    .Append(' ')
+                    .Append(endpoint.SecurityPolicyUri)
+                    .Append(" level ")
+                    .Append(endpoint.SecurityLevel)
+                    .Append(' ')
+                    .Append(endpoint.TransportProfileUri)
+                    .Append(" tokens [");
+                bool first = true;
+                foreach (UserTokenPolicy policy in endpoint.UserIdentityTokens)
+                {
+                    if (policy == null)
+                    {
+                        continue;
+                    }
+
+                    if (!first)
+                    {
+                        builder.Append(", ");
+                    }
+                    first = false;
+                    builder.Append(policy.TokenType)
+                        .Append(':')
+                        .Append(policy.PolicyId)
+                        .Append(':')
+                        .Append(policy.SecurityPolicyUri);
+                }
+                builder.Append(']');
+            }
+
+            return builder.ToString();
         }
 
         private static bool AreEquivalentServerEndpoints(
@@ -8560,5 +8640,16 @@ namespace Opc.Ua.Client
             this ILogger logger,
             MessageSecurityMode securityMode,
             [NetworkAddress] Uri? endpointUrl);
+
+        [LoggerMessage(EventId = ClientEventIds.Session + 74, Level = LogLevel.Warning,
+            Message = "The {ServerCount} ServerEndpoints returned at CreateSession offer other security " +
+                "options than the {DiscoveryCount} endpoints returned by GetEndpoints. CreateSession: " +
+                "{ServerOptions}. GetEndpoints: {DiscoveryOptions}.")]
+        public static partial void ServerEndpointsDifferFromDiscovery(
+            this ILogger logger,
+            int serverCount,
+            string serverOptions,
+            int discoveryCount,
+            string discoveryOptions);
     }
 }
