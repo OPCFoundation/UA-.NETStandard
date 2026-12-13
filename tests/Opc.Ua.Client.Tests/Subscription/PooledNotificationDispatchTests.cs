@@ -169,6 +169,45 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         [Test]
+        public async Task RecycledMessageKeepsNoSessionStateAsync()
+        {
+            DrainPool(NotificationMessageActivator.Instance);
+            var message = (NotificationMessage)NotificationMessageActivator.Instance.CreateInstance();
+            message.SequenceNumber = 1;
+            message.MoreNotifications = true;
+            message.StringTable = ["one", "two"];
+            message.NotificationData =
+            [
+                new ExtensionObject(new DataChangeNotification
+                {
+                    MonitoredItems = new[] { new MonitoredItemNotification { ClientHandle = 17 } }
+                })
+            ];
+
+            var sut = new TestMessageProcessor(m_mockServices.Object,
+                m_completion, m_telemetry)
+            {
+                Id = 1
+            };
+            await using (sut.ConfigureAwait(false))
+            {
+                await sut.OnPublishReceivedAsync(message, [], ["one", "two"]).ConfigureAwait(false);
+                await sut.DataChangeNotificationReceived
+                    .WaitAsync()
+                    .WaitAsync(TimeSpan.FromSeconds(5))
+                    .ConfigureAwait(false);
+            }
+
+            var rented = (NotificationMessage)NotificationMessageActivator.Instance.CreateInstance();
+            Assert.That(rented, Is.SameAs(message),
+                "Pool should hand back the message that was recycled after dispatch");
+            Assert.That(rented.MoreNotifications, Is.False);
+            Assert.That(rented.StringTable.IsNull || rented.StringTable.Count == 0, Is.True);
+            Assert.That(rented.NotificationData.Count, Is.Zero);
+            Assert.That(new PublishResponse().NotificationMessage.MoreNotifications, Is.False);
+        }
+
+        [Test]
         public async Task DispatcherSkipsReuseWalkWhenPoolNotificationsDisabledAsync()
         {
             DrainPool(DataChangeNotificationActivator.Instance);
