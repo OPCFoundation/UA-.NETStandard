@@ -33,7 +33,9 @@ namespace Opc.Ua.Aot.Tests
             string interruptedRun;
             ByteString fileBytes;
             DateTimeUtc maintenanceDate;
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            // The test starts the hosted server twice (initial run and recovery).
+            using var timeout = new CancellationTokenSource(
+                AotServerFixtureSupport.HostedServerStartupTimeout * 2);
             CancellationToken cancellationToken = timeout.Token;
             try
             {
