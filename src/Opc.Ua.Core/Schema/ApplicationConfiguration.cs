@@ -1416,12 +1416,13 @@ namespace Opc.Ua
         /// subscriptions. CreateMonitoredItems returns Bad_TooManyMonitoredItems for the
         /// items that exceed it (Part 4 §5.13.2.4). The value is published in
         /// <c>Server.ServerCapabilities.MaxMonitoredItems</c>.
-        /// A value of zero or less means the server does not impose a limit (the default,
-        /// compatible with earlier versions).
+        /// The default is 1 000 000. A value of zero or less means the server does not
+        /// impose a limit; a client can then exhaust the memory of the server with
+        /// monitored items.
         /// </summary>
         /// <value>The maximum number of monitored items in the server.</value>
         [DataTypeField(Order = 41)]
-        public int MaxMonitoredItemCount { get; set; }
+        public int MaxMonitoredItemCount { get; set; } = 1_000_000;
 
         /// <summary>
         /// The maximum number of monitored items per subscription. CreateMonitoredItems
