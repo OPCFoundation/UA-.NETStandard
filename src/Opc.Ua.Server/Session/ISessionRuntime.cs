@@ -56,7 +56,19 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Whether the credentials of the current identity have expired (OPC 10000-4 7.40.6).
         /// </summary>
-        bool HaveCredentialsExpired();
+        /// <param name="timeProvider">The clock of the caller. A <see cref="Session"/> uses
+        /// its own, which comes from the same server.</param>
+        bool HaveCredentialsExpired(TimeProvider timeProvider);
+
+        /// <summary>
+        /// Rejects a request other than CloseSession while the credentials of the current
+        /// identity have expired, unless <see cref="ISession.ValidateRequest"/> already does.
+        /// </summary>
+        /// <param name="requestType">The request being admitted.</param>
+        /// <param name="timeProvider">The clock of the caller.</param>
+        /// <exception cref="ServiceResultException">BadIdentityTokenInvalid when the credentials
+        /// have expired.</exception>
+        void ValidateCredentials(RequestType requestType, TimeProvider timeProvider);
 
         /// <summary>
         /// Counts a request rejected after it was admitted as an error of the session.
@@ -85,6 +97,12 @@ namespace Opc.Ua.Server
             ArrayOf<string> localeIds,
             Nonce serverNonce,
             long expectedIdentityGeneration);
+
+        /// <summary>
+        /// Marks the identity stale after a role configuration change and retires the
+        /// notification epoch, so a refresh with the same grants starts a new one.
+        /// </summary>
+        void InvalidateIdentity();
 
         /// <summary>
         /// Takes the EphemeralKey an activation installed for a used key and has not yet

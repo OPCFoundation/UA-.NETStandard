@@ -43,9 +43,10 @@ namespace Opc.Ua.Server
     /// <remarks>
     /// Such sessions come from a custom <see cref="ISessionManager"/> or test doubles. They get:
     /// <list type="bullet">
-    /// <item>an epoch that changes exactly when <see cref="Session"/>'s would: a new principal or
-    /// grants not equivalent to the previous ones;</item>
-    /// <item>credential expiry from <see cref="Opc.Ua.Identity.IIdentityExpiration"/> of the current identity;</item>
+    /// <item>an epoch that changes when <see cref="Session"/>'s would (a new principal, or a role
+    /// invalidation through the runtime), and also when the grants change at all, in place included;</item>
+    /// <item>credential expiry from <see cref="Opc.Ua.Identity.IIdentityExpiration"/> of the current identity,
+    /// checked when a request is admitted and again before a waiting Publish delivers;</item>
     /// <item>rejected-request counters through <see cref="ISession.UpdateDiagnostics"/>;</item>
     /// <item>a close claim on the adapter;</item>
     /// <item>role-generation checks around <see cref="ISession.Activate"/>.</item>
@@ -68,31 +69,40 @@ namespace Opc.Ua.Server
         {
             get
             {
-                IUserIdentityTokenHandler? identityToken = m_session.IdentityToken;
-                IUserIdentity? identity = m_session.Identity;
-                if (identityToken == null || identity == null)
-                {
-                    return null;
-                }
-                IUserIdentity effectiveIdentity = m_session.EffectiveIdentity ?? identity;
-                long generation = m_session.CaptureIdentityRefreshSnapshot().Generation;
-                string? clientApplicationUri = m_session.ClientApplicationUri;
                 while (true)
                 {
+                    // Read the cache before sampling the session: a reader that sampled an
+                    // older identity then loses the compare-exchange and samples again.
                     Epoch? current = Volatile.Read(ref m_epoch);
+                    IUserIdentityTokenHandler? identityToken = m_session.IdentityToken;
+                    IUserIdentity? identity = m_session.Identity;
+                    if (identityToken == null || identity == null)
+                    {
+                        return null;
+                    }
+                    IUserIdentity effectiveIdentity = m_session.EffectiveIdentity ?? identity;
+                    long generation = m_session.CaptureIdentityRefreshSnapshot().Generation;
+                    string? clientApplicationUri = m_session.ClientApplicationUri;
+                    // A custom identity may change its grants in place, so the live roles are
+                    // compared as well as the objects.
                     if (current != null &&
                         ReferenceEquals(current.IdentityToken, identityToken) &&
                         ReferenceEquals(current.Identity, identity) &&
                         ReferenceEquals(current.EffectiveIdentity, effectiveIdentity) &&
                         current.Generation == generation &&
-                        string.Equals(current.ClientApplicationUri, clientApplicationUri, StringComparison.Ordinal))
+                        string.Equals(current.ClientApplicationUri, clientApplicationUri, StringComparison.Ordinal) &&
+                        current.Authorization.HasGrantsOf(effectiveIdentity))
                     {
                         return current.Authorization;
                     }
                     var authorization = new NotificationAuthorization(
                         identityToken, identity, effectiveIdentity, clientApplicationUri);
-                    // Like Session: equivalent grants keep the epoch object.
-                    if (current?.Authorization != null && current.Authorization.IsEquivalentTo(authorization))
+                    // The epoch survives only an equivalent reactivation of this session: same
+                    // principal, exactly the same grants and application. A role invalidation
+                    // has already retired it (InvalidateIdentity).
+                    if (current != null &&
+                        string.Equals(current.ClientApplicationUri, clientApplicationUri, StringComparison.Ordinal) &&
+                        current.Authorization.IsEquivalentTo(authorization, sameSession: true))
                     {
                         authorization = current.Authorization;
                     }
@@ -144,7 +154,7 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public bool HaveCredentialsExpired()
+        public bool HaveCredentialsExpired(TimeProvider timeProvider)
         {
             IUserIdentity? identity = m_session.Identity;
             if (identity == null)
@@ -152,7 +162,20 @@ namespace Opc.Ua.Server
                 return false;
             }
             long expiryUtcTicks = Session.GetCredentialsExpiryUtcTicks(identity);
-            return expiryUtcTicks != long.MaxValue && DateTime.UtcNow.Ticks > expiryUtcTicks;
+            return expiryUtcTicks != long.MaxValue &&
+                timeProvider.GetUtcNow().UtcDateTime.Ticks > expiryUtcTicks;
+        }
+
+        /// <inheritdoc/>
+        public void ValidateCredentials(RequestType requestType, TimeProvider timeProvider)
+        {
+            if (requestType != RequestType.CloseSession && HaveCredentialsExpired(timeProvider))
+            {
+                UpdateRejectedRequestCounters(requestType, StatusCodes.BadIdentityTokenInvalid);
+                throw new ServiceResultException(
+                    StatusCodes.BadIdentityTokenInvalid,
+                    "The user identity token has expired. Activate the session with a new token.");
+            }
         }
 
         /// <inheritdoc/>
@@ -203,9 +226,17 @@ namespace Opc.Ua.Server
                 context, identityToken, identity, effectiveIdentity, localeIds, serverNonce);
             if (rolesChanged)
             {
-                m_session.MarkIdentityStale();
+                InvalidateIdentity();
             }
             return contextChanged;
+        }
+
+        /// <inheritdoc/>
+        public void InvalidateIdentity()
+        {
+            m_session.MarkIdentityStale();
+            // A reader that sampled before this loses its compare-exchange and samples again.
+            Volatile.Write(ref m_epoch, null);
         }
 
         /// <inheritdoc/>

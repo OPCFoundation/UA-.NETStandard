@@ -4,6 +4,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Identity;
@@ -98,19 +99,144 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void ForeignCredentialsExpireWithTheIdentity()
+        public void ForeignEpochChangesWhenGrantsChangeInPlace()
         {
-            Mock<ISession> expired = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));
-            expired.SetupGet(s => s.Identity).Returns(new ExpiringIdentity(DateTime.UtcNow.AddMinutes(-1)));
-            Mock<ISession> valid = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));
-            valid.SetupGet(s => s.Identity).Returns(new ExpiringIdentity(DateTime.UtcNow.AddHours(1)));
-            Mock<ISession> unlimited = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));
+            var effective = new Mock<IUserIdentity>();
+            effective.SetupGet(i => i.TokenType).Returns(UserTokenType.Anonymous);
+            effective.SetupGet(i => i.GrantedRoleIds)
+                .Returns(new[] { ObjectIds.WellKnownRole_Anonymous, ObjectIds.WellKnownRole_Operator }.ToArrayOf());
+            Mock<ISession> session = CreateSession(effective.Object);
+            ISessionRuntime runtime = SessionRuntime.Of(session.Object);
+            NotificationAuthorization? first = runtime.NotificationAuthorization;
+
+            // the same identity object loses a role, with no new generation.
+            effective.SetupGet(i => i.GrantedRoleIds)
+                .Returns(new[] { ObjectIds.WellKnownRole_Anonymous }.ToArrayOf());
 
             Assert.Multiple(() =>
             {
-                Assert.That(SessionRuntime.Of(expired.Object).HaveCredentialsExpired(), Is.True);
-                Assert.That(SessionRuntime.Of(valid.Object).HaveCredentialsExpired(), Is.False);
-                Assert.That(SessionRuntime.Of(unlimited.Object).HaveCredentialsExpired(), Is.False);
+                Assert.That(runtime.IsNotificationAuthorizationCurrent(first), Is.False);
+                Assert.That(NotificationAuthorization.IsCurrent(session.Object, first), Is.False);
+            });
+        }
+
+        [Test]
+        public void ForeignEpochChangesWhenGrantsAreAdded()
+        {
+            Mock<ISession> session = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));
+            ISessionRuntime runtime = SessionRuntime.Of(session.Object);
+            NotificationAuthorization? first = runtime.NotificationAuthorization;
+
+            IUserIdentity extended = CreateIdentity(ObjectIds.WellKnownRole_Anonymous, ObjectIds.WellKnownRole_Operator);
+            session.SetupGet(s => s.EffectiveIdentity).Returns(extended);
+            session.Setup(s => s.CaptureIdentityRefreshSnapshot()).Returns(new IdentityRefreshSnapshot(extended, 2));
+            NotificationAuthorization? second = runtime.NotificationAuthorization;
+
+            // revoking the added role again must not bring back an epoch admitted under it.
+            IUserIdentity reduced = CreateIdentity(ObjectIds.WellKnownRole_Anonymous);
+            session.SetupGet(s => s.EffectiveIdentity).Returns(reduced);
+            session.Setup(s => s.CaptureIdentityRefreshSnapshot()).Returns(new IdentityRefreshSnapshot(reduced, 3));
+            NotificationAuthorization? third = runtime.NotificationAuthorization;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(second, Is.Not.SameAs(first));
+                Assert.That(third, Is.Not.SameAs(second));
+                Assert.That(runtime.IsNotificationAuthorizationCurrent(second), Is.False);
+            });
+        }
+
+        [Test]
+        public void ForeignAnonymousEpochWithoutApplicationUriIsKeptOnReactivation()
+        {
+            Mock<ISession> session = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));
+            session.SetupGet(s => s.ClientApplicationUri).Returns((string?)null);
+            ISessionRuntime runtime = SessionRuntime.Of(session.Object);
+            NotificationAuthorization? first = runtime.NotificationAuthorization;
+
+            IUserIdentity replacement = CreateIdentity(ObjectIds.WellKnownRole_Anonymous);
+            session.SetupGet(s => s.EffectiveIdentity).Returns(replacement);
+            session.Setup(s => s.CaptureIdentityRefreshSnapshot()).Returns(new IdentityRefreshSnapshot(replacement, 2));
+
+            Assert.That(runtime.NotificationAuthorization, Is.SameAs(first));
+        }
+
+        [Test]
+        public void ForeignAnonymousEpochChangesWithApplicationUri()
+        {
+            Mock<ISession> session = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));
+            ISessionRuntime runtime = SessionRuntime.Of(session.Object);
+            NotificationAuthorization? first = runtime.NotificationAuthorization;
+
+            session.SetupGet(s => s.ClientApplicationUri).Returns("urn:test:other");
+
+            Assert.That(runtime.NotificationAuthorization, Is.Not.SameAs(first));
+        }
+
+        [Test]
+        public void ForeignEpochIsRetiredByInvalidationEvenWithSameGrants()
+        {
+            Mock<ISession> session = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));
+            ISessionRuntime runtime = SessionRuntime.Of(session.Object);
+            NotificationAuthorization? first = runtime.NotificationAuthorization;
+
+            runtime.InvalidateIdentity();
+            // refreshed with the same grants before the next notification check.
+            IUserIdentity refreshed = CreateIdentity(ObjectIds.WellKnownRole_Anonymous);
+            session.SetupGet(s => s.EffectiveIdentity).Returns(refreshed);
+            session.Setup(s => s.CaptureIdentityRefreshSnapshot()).Returns(new IdentityRefreshSnapshot(refreshed, 2));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(runtime.NotificationAuthorization, Is.Not.SameAs(first));
+                Assert.That(runtime.IsNotificationAuthorizationCurrent(first), Is.False);
+            });
+            session.Verify(s => s.MarkIdentityStale(), Times.Once);
+        }
+
+        [Test]
+        public void ForeignCredentialsExpireWithTheIdentity()
+        {
+            var clock = new FakeTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+            Mock<ISession> expiring = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));
+            expiring.SetupGet(s => s.Identity).Returns(new ExpiringIdentity(clock.GetUtcNow().UtcDateTime.AddMinutes(1)));
+            Mock<ISession> unlimited = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));
+            ISessionRuntime runtime = SessionRuntime.Of(expiring.Object);
+
+            bool beforeExpiry = runtime.HaveCredentialsExpired(clock);
+            clock.Advance(TimeSpan.FromMinutes(2));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(beforeExpiry, Is.False);
+                Assert.That(runtime.HaveCredentialsExpired(clock), Is.True);
+                Assert.That(SessionRuntime.Of(unlimited.Object).HaveCredentialsExpired(clock), Is.False);
+            });
+        }
+
+        [Test]
+        public void ForeignExpiredCredentialsAreRejectedAtAdmission()
+        {
+            var clock = new FakeTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+            var diagnostics = new SessionDiagnosticsDataType
+            {
+                TotalRequestCount = new ServiceCounterDataType(),
+                ReadCount = new ServiceCounterDataType()
+            };
+            Mock<ISession> session = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));
+            session.SetupGet(s => s.Identity).Returns(new ExpiringIdentity(clock.GetUtcNow().UtcDateTime.AddMinutes(-1)));
+            session.Setup(s => s.UpdateDiagnostics(It.IsAny<Action<SessionDiagnosticsDataType>>()))
+                .Callback<Action<SessionDiagnosticsDataType>>(update => update(diagnostics));
+            ISessionRuntime runtime = SessionRuntime.Of(session.Object);
+
+            ServiceResultException? error = Assert.Throws<ServiceResultException>(
+                () => runtime.ValidateCredentials(RequestType.Read, clock));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadIdentityTokenInvalid));
+                Assert.That(diagnostics.ReadCount.ErrorCount, Is.EqualTo(1));
+                Assert.That(() => runtime.ValidateCredentials(RequestType.CloseSession, clock), Throws.Nothing);
             });
         }
 

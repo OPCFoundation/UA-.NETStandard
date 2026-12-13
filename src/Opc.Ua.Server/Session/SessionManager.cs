@@ -1778,6 +1778,9 @@ namespace Opc.Ua.Server
                     throw new ServiceResultException(StatusCodes.BadSessionClosed);
                 }
 
+                // OPC 10000-4 7.40.6 for a custom ISession whose ValidateRequest does not check expiry.
+                SessionRuntime.Of(session).ValidateCredentials(requestType, m_timeProvider);
+
                 if (requiresAdmission)
                 {
                     try
@@ -2687,7 +2690,10 @@ namespace Opc.Ua.Server
                 // sessions; production walks the SessionManager's own table.
                 foreach (ISession session in GetSessions())
                 {
-                    session?.MarkIdentityStale();
+                    if (session != null)
+                    {
+                        SessionRuntime.Of(session).InvalidateIdentity();
+                    }
                 }
             }
             catch (Exception ex)
@@ -2726,7 +2732,7 @@ namespace Opc.Ua.Server
                 m_subscribedRoleManager = current;
                 foreach (ISession session in GetSessions())
                 {
-                    session.MarkIdentityStale();
+                    SessionRuntime.Of(session).InvalidateIdentity();
                 }
             }
         }

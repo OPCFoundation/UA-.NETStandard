@@ -781,9 +781,22 @@ namespace Opc.Ua.Server
         string? ISessionRuntime.ClientUserId => ClientUserId;
 
         /// <inheritdoc/>
-        bool ISessionRuntime.HaveCredentialsExpired()
+        bool ISessionRuntime.HaveCredentialsExpired(TimeProvider timeProvider)
         {
             return HaveCredentialsExpired();
+        }
+
+        /// <inheritdoc/>
+        void ISessionRuntime.ValidateCredentials(RequestType requestType, TimeProvider timeProvider)
+        {
+            // ValidateRequest has already rejected the request.
+        }
+
+        /// <inheritdoc/>
+        void ISessionRuntime.InvalidateIdentity()
+        {
+            // Retires the epoch in the same identity commit.
+            MarkIdentityStale();
         }
 
         /// <inheritdoc/>

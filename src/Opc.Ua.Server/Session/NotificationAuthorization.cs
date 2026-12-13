@@ -38,6 +38,39 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Whether the effective identity still has exactly the grants this epoch started with.
+        /// </summary>
+        internal bool HasGrantsOf(IUserIdentity effectiveIdentity)
+        {
+            // Allocation free: role lists are short, so the reverse check scans.
+            ArrayOf<NodeId> roles = effectiveIdentity.GrantedRoleIds;
+            foreach (NodeId role in roles)
+            {
+                if (!m_roles.Contains(role))
+                {
+                    return false;
+                }
+            }
+            foreach (NodeId granted in m_roles)
+            {
+                bool found = false;
+                foreach (NodeId role in roles)
+                {
+                    if (role == granted)
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
         /// Determines whether reactivation or a legitimate transfer preserves the principal and grants.
         /// </summary>
         internal bool IsEquivalentTo(NotificationAuthorization other, bool sameSession = false)

@@ -1591,7 +1591,7 @@ namespace Opc.Ua.Server
                     // such as GoodSubscriptionTransferred: the subscription keeps its
                     // notifications for the next request after the client has activated the
                     // session again.
-                    if (context.Session is ISession session && SessionRuntime.Of(session).HaveCredentialsExpired())
+                    if (context.Session is ISession session && SessionRuntime.Of(session).HaveCredentialsExpired(m_timeProvider))
                     {
                         if (subscription != null)
                         {
