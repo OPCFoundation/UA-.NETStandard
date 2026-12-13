@@ -210,6 +210,7 @@ namespace Opc.Ua.Server
                             server.MessageContext.Telemetry,
                             server.Configuration!.GetActiveCertificateStoreProviders(),
                             certificatePasswordProvider: null,
+                            server.Configuration!.GetApplicationSuppliedCertificateManager(),
                             cancellationToken)
                         .ConfigureAwait(false);
 
@@ -278,13 +279,12 @@ namespace Opc.Ua.Server
                 try
                 {
                     // update security configuration.
-                    // Open the updated stores through the providers of the running configuration
-                    // and its manager, so a custom store type validates as it did when the file
-                    // was loaded. The resolver falls back to the built-in store types.
+                    // Open the updated stores through the resolver of the running configuration,
+                    // its certificate manager when it has one, so a custom store type validates as
+                    // it did when the file was loaded.
                     configuration.SecurityConfiguration.Validate(
                         server.MessageContext.Telemetry,
-                        new CertificateStoreProviderResolver(
-                            server.Configuration!.GetActiveCertificateStoreProviders(),
+                        server.Configuration!.GetActiveCertificateStoreResolver(
                             server.MessageContext.Telemetry));
 
                     ApplicationConfiguration currentConfiguration = server.Configuration!;

@@ -586,6 +586,7 @@ namespace Opc.Ua.Client
             ApplicationType applicationType;
             Type? configType;
             IReadOnlyList<ICertificateStoreProvider> storeProviders;
+            ICertificateManager? applicationCertificateManager;
             Func<ApplicationConfiguration, ApplicationConfiguration>? decorator;
             lock (m_lock)
             {
@@ -598,6 +599,7 @@ namespace Opc.Ua.Client
                 configType = m_configType;
                 decorator = m_initialConfigurationDecorator;
                 storeProviders = ActiveCertificateStoreProviders();
+                applicationCertificateManager = ApplicationSuppliedCertificateManager();
             }
 
             try
@@ -613,7 +615,10 @@ namespace Opc.Ua.Client
                             applicationType,
                             configType,
                             m_telemetry,
-                            storeProviders)
+                            storeProviders,
+                            certificatePasswordProvider: null,
+                            applicationCertificateManager,
+                            CancellationToken.None)
                         .ConfigureAwait(false);
 
                 // Reapply the DI reverse-connect option overlay (the configured
@@ -2306,6 +2311,7 @@ namespace Opc.Ua.Client
             string? sourceFilePath;
             ApplicationType applicationType;
             IReadOnlyList<ICertificateStoreProvider> storeProviders;
+            ICertificateManager? applicationCertificateManager;
             Func<ApplicationConfiguration, ApplicationConfiguration>? decorator;
             lock (m_lock)
             {
@@ -2313,6 +2319,7 @@ namespace Opc.Ua.Client
                 applicationType = m_applicationType;
                 decorator = m_initialConfigurationDecorator;
                 storeProviders = ActiveCertificateStoreProviders();
+                applicationCertificateManager = ApplicationSuppliedCertificateManager();
             }
             if (string.IsNullOrEmpty(sourceFilePath))
             {
@@ -2332,6 +2339,7 @@ namespace Opc.Ua.Client
                     m_telemetry,
                     storeProviders,
                     certificatePasswordProvider: null,
+                    applicationCertificateManager,
                     ct).ConfigureAwait(false);
 
             // Reapply the DI reverse-connect option overlay onto the freshly
@@ -5165,6 +5173,16 @@ namespace Opc.Ua.Client
         private IReadOnlyList<ICertificateStoreProvider> ActiveCertificateStoreProviders()
         {
             return (m_appConfig ?? m_initialConfiguration)?.GetActiveCertificateStoreProviders() ?? [];
+        }
+
+        /// <summary>
+        /// Returns the certificate manager the application supplied to the current configuration,
+        /// when it is not a built-in one, so a reload opens the loaded stores through it as the
+        /// running configuration does. Call it while holding <c>m_lock</c>.
+        /// </summary>
+        private ICertificateManager? ApplicationSuppliedCertificateManager()
+        {
+            return (m_appConfig ?? m_initialConfiguration)?.GetApplicationSuppliedCertificateManager();
         }
 
         private ApplicationConfiguration? m_appConfig;

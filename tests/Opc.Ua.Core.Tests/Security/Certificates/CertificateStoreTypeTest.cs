@@ -5,6 +5,7 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Tests;
@@ -158,6 +159,104 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                     Directory.Delete(path, recursive: true);
                 }
             }
+        }
+
+        [Test]
+        public async Task ReloadLoadsThroughAnApplicationSuppliedManagerAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var inner = new CertificateStoreProviderResolver([new TestStoreProvider()], telemetry);
+            var manager = new Mock<ICertificateManager>();
+            Mock<ICertificateStoreResolver> resolver = manager.As<ICertificateStoreResolver>();
+            resolver
+                .Setup(r => r.OpenCertificateStore(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<bool>()))
+                .Returns((string path, string? type, bool noPrivateKeys) =>
+                    inner.OpenCertificateStore(path, type, noPrivateKeys));
+            var running = new ApplicationConfiguration(telemetry) { CertificateManager = manager.Object };
+
+            ICertificateStoreResolver active = running.GetActiveCertificateStoreResolver(telemetry);
+            Assert.That(active, Is.SameAs(manager.Object));
+
+            ICertificateManager? supplied = running.GetApplicationSuppliedCertificateManager();
+            Assert.That(supplied, Is.SameAs(manager.Object));
+
+            // Neither configuration lists the provider: only the manager's resolver opens the store type.
+            ApplicationConfiguration loaded = await ApplicationConfiguration
+                .LoadWithStoreProvidersAsync(
+                    GetConfigFile(),
+                    ApplicationType.Client,
+                    systemType: null,
+                    telemetry,
+                    running.GetActiveCertificateStoreProviders(),
+                    certificatePasswordProvider: null,
+                    supplied,
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+
+            Assert.That(loaded.CertificateManager, Is.SameAs(manager.Object));
+            resolver.Verify(
+                r => r.OpenCertificateStore(
+                    It.Is<string>(p => p.StartsWith(TestCertStore.StoreTypePrefix, StringComparison.Ordinal)),
+                    It.IsAny<string?>(),
+                    It.IsAny<bool>()),
+                Times.AtLeastOnce());
+        }
+
+        [Test]
+        public void ActiveProvidersAndResolverPreferTheAssignedManager()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var managerProvider = new RecordingStoreProvider();
+            var configurationProvider = new RecordingStoreProvider();
+            using var manager = new CertificateManager(telemetry, [managerProvider]);
+            var configuration = new ApplicationConfiguration(telemetry) { CertificateManager = manager };
+            configuration.CertificateStoreProviders.Add(configurationProvider);
+
+            Assert.That(
+                configuration.GetActiveCertificateStoreProviders(),
+                Is.EqualTo(new ICertificateStoreProvider[] { managerProvider, configurationProvider }));
+            Assert.That(configuration.GetApplicationSuppliedCertificateManager(), Is.Null);
+
+            // Both name the same store type: the resolver opens the manager's backend.
+            using ICertificateStore store = configuration
+                .GetActiveCertificateStoreResolver(telemetry)
+                .OpenCertificateStore(TestCertStore.StoreTypePrefix + @"CurrentUser\Disallowed");
+            Assert.That(store, Is.InstanceOf<TestCertStore>());
+            Assert.That(managerProvider.StoresCreated, Is.EqualTo(1));
+            Assert.That(configurationProvider.StoresCreated, Is.Zero);
+        }
+
+        private sealed class RecordingStoreProvider : ICertificateStoreProvider
+        {
+            public int StoresCreated { get; private set; }
+
+            public string StoreTypeName => TestStoreProvider.Name;
+
+            public ICertificateStore CreateStore(ITelemetryContext telemetry)
+            {
+                StoresCreated++;
+                return new TestCertStore(telemetry);
+            }
+
+            public bool SupportsStorePath(string storePath)
+            {
+                return storePath != null &&
+                    storePath.StartsWith(TestCertStore.StoreTypePrefix, StringComparison.Ordinal);
+            }
+        }
+
+        [Test]
+        public void ActiveResolverWithoutAManagerUsesTheConfiguredProviders()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var configuration = new ApplicationConfiguration(telemetry);
+            configuration.CertificateStoreProviders.Add(new TestStoreProvider());
+
+            using ICertificateStore store = configuration
+                .GetActiveCertificateStoreResolver(telemetry)
+                .OpenCertificateStore(TestCertStore.StoreTypePrefix + @"CurrentUser\Disallowed");
+
+            Assert.That(store, Is.InstanceOf<TestCertStore>());
         }
 
         private static FileInfo GetConfigFile()
