@@ -213,6 +213,83 @@ namespace Opc.Ua.Server.Tests
             Assert.That(() => ReadResultBuffer.Rent(0), Throws.TypeOf<ArgumentOutOfRangeException>());
         }
 
+        /// <summary>
+        /// A buffer hands out the same response, with the same header, each time it is
+        /// rented; a header mutated by the previous request is reset to the default.
+        /// </summary>
+        [Test]
+        public void RentResponseReusesTheResponseAndResetsItsHeader()
+        {
+            // not retained, so no other test can rent it while it is inspected.
+            ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(1);
+            buffer.Values[0] = new DataValue(new Variant(1));
+            PooledReadResponse first = buffer.RentResponse(default);
+            ResponseHeader header = first.ResponseHeader;
+            header.RequestHandle = 7;
+            header.ServiceResult = StatusCodes.BadTimeout;
+            header.StringTable = ["text"];
+            header.AdditionalHeader = new ExtensionObject(new AdditionalParametersType());
+            Assert.That(first.Results[0].WrappedValue.GetInt32(), Is.EqualTo(1));
+
+            ((IPooledEncodeable)first).Reuse();
+            Assert.That(first.Results.Count, Is.Zero, "a reused response shows no results");
+
+            // the transport reused the response; the next request of the buffer takes it.
+            PooledReadResponse second = buffer.RentResponse(default);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(second, Is.SameAs(first));
+                Assert.That(second.ResponseHeader, Is.SameAs(header));
+                Assert.That(second.ResponseHeader.IsEqual(new ResponseHeader()), Is.True, "reset");
+            });
+        }
+
+        /// <summary>
+        /// Resetting a header that had every field set yields a header equal to a newly
+        /// constructed one.
+        /// </summary>
+        [Test]
+        public void ResetHeaderRestoresTheDefaults()
+        {
+            var header = new ResponseHeader
+            {
+                Timestamp = DateTime.UtcNow,
+                RequestHandle = 3,
+                ServiceResult = StatusCodes.BadInternalError,
+                ServiceDiagnostics = new DiagnosticInfo { SymbolicId = 1 },
+                StringTable = ["a", "b"],
+                AdditionalHeader = new ExtensionObject(new AdditionalParametersType())
+            };
+
+            PooledReadResponse.ResetHeader(header);
+
+            Assert.That(header.IsEqual(new ResponseHeader()), Is.True);
+            Assert.That(
+                Encode(new ReadResponse { ResponseHeader = header }),
+                Is.EqualTo(Encode(new ReadResponse())));
+        }
+
+        /// <summary>
+        /// A buffer returned without its response being reused (the service failed after
+        /// the response was rented) takes the buffer back from the response.
+        /// </summary>
+        [Test]
+        public void ReturnTakesTheBufferBackFromTheResponse()
+        {
+            ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(1);
+            buffer.Values[0] = new DataValue(new Variant(5));
+            PooledReadResponse response = buffer.RentResponse(default);
+
+            buffer.Return();
+            Assert.That(response.Results.Count, Is.Zero);
+
+            // a late reuse of the response owns no buffer, so it does not return it again.
+            buffer.Values[0] = new DataValue(new Variant(6));
+            ((IPooledEncodeable)response).Reuse();
+            Assert.That(buffer.Values[0].WrappedValue.GetInt32(), Is.EqualTo(6));
+        }
+
         private static byte[] Encode(ReadResponse response)
         {
             ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());

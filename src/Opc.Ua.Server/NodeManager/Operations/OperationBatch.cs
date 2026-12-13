@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace Opc.Ua.Server
 {
@@ -11,8 +13,16 @@ namespace Opc.Ua.Server
     /// become the response. Every operation struct is a view of one index.
     /// </summary>
     /// <remarks>
-    /// The dispatcher creates one batch per service call. Node managers that run
-    /// concurrently write distinct indices only, so the arrays need no locking.
+    /// <para>
+    /// The dispatcher rents one batch per service call (see <see cref="Rent"/>) and
+    /// returns it once every node manager call of the request has completed. Node
+    /// managers that run concurrently write distinct indices only, so the arrays need
+    /// no locking.
+    /// </para>
+    /// <para>
+    /// An operation struct is valid only during the node manager call it was passed to:
+    /// afterwards its batch serves another request, as the arrays behind it do.
+    /// </para>
     /// </remarks>
     /// <typeparam name="TRequest">The request item type.</typeparam>
     /// <typeparam name="TResult">The result type of an operation.</typeparam>
@@ -50,16 +60,107 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Creates an empty batch for the pool.
+        /// </summary>
+        private OperationBatch()
+        {
+            Errors = [];
+        }
+
+        /// <summary>
+        /// Rents the storage of one service call from the pool of the batch type, or
+        /// creates it when the pool has none. Give it back with <see cref="Return"/> once
+        /// no node manager call of the request uses it any more.
+        /// </summary>
+        /// <param name="requests">The request items, indexed by request order.</param>
+        /// <param name="handles">The resolved handles, or <c>null</c> when the service has none.</param>
+        /// <param name="nodes">
+        /// The in-memory nodes the routing resolved without a handle, or <c>null</c> when the
+        /// service has none.
+        /// </param>
+        /// <param name="results">The results, or <c>null</c> when the service has none.</param>
+        /// <param name="errors">The operation results.</param>
+        /// <param name="indexRanges">
+        /// The parsed index ranges, or <c>null</c> when no request item has one.
+        /// </param>
+        public static OperationBatch<TRequest, TResult> Rent(
+            ArrayOf<TRequest> requests,
+            NodeHandle?[]? handles,
+            NodeState?[]? nodes,
+            TResult[]? results,
+            ServiceResult[] errors,
+            NumericRange[]? indexRanges)
+        {
+            OperationBatch<TRequest, TResult>?[] pool = s_pool;
+            OperationBatch<TRequest, TResult>? batch = null;
+            uint start = (uint)Environment.CurrentManagedThreadId;
+            for (uint ii = 0; ii < (uint)pool.Length; ii++)
+            {
+                ref OperationBatch<TRequest, TResult>? slot = ref pool[(start + ii) % (uint)pool.Length];
+                OperationBatch<TRequest, TResult>? candidate = Volatile.Read(ref slot);
+                if (candidate != null &&
+                    ReferenceEquals(Interlocked.CompareExchange(ref slot, null, candidate), candidate))
+                {
+                    batch = candidate;
+                    break;
+                }
+            }
+
+            batch ??= new OperationBatch<TRequest, TResult>();
+            batch.Requests = requests;
+            batch.Handles = handles;
+            batch.Nodes = nodes;
+            batch.Results = results;
+            batch.Errors = errors;
+            batch.m_indexRanges = indexRanges;
+            return batch;
+        }
+
+        /// <summary>
+        /// Releases what a batch of <see cref="Rent"/> references and returns it to the
+        /// pool, if the pool has room. Neither the batch nor an operation of it may be used
+        /// afterwards.
+        /// </summary>
+        public void Return()
+        {
+            Requests = default;
+            Handles = null;
+            Nodes = null;
+            Results = null;
+            Errors = [];
+            FilterResults = null;
+            MonitoredItems = null;
+            m_indexRanges = null;
+            m_methods = null;
+
+            OperationBatch<TRequest, TResult>?[] pool = s_pool;
+            uint start = (uint)Environment.CurrentManagedThreadId;
+            for (uint ii = 0; ii < (uint)pool.Length; ii++)
+            {
+                ref OperationBatch<TRequest, TResult>? slot = ref pool[(start + ii) % (uint)pool.Length];
+                if (Volatile.Read(ref slot) == null &&
+                    Interlocked.CompareExchange(ref slot, this, null) == null)
+                {
+                    return;
+                }
+            }
+        }
+
+        /// <summary>
         /// The request items.
         /// </summary>
-        public ArrayOf<TRequest> Requests { get; }
+        public ArrayOf<TRequest> Requests { get; private set; }
 
         /// <summary>
         /// The parsed index ranges of the request items, by request index, or <c>null</c>
         /// when the creator of the batch did not parse them; the operation then parses the
         /// index range of its request when it is asked for it.
         /// </summary>
-        public NumericRange[]? IndexRanges { get; init; }
+        public NumericRange[]? IndexRanges
+        {
+            get => m_indexRanges;
+            init => m_indexRanges = value;
+        }
 
         /// <summary>
         /// Returns the parsed index range of the request item at <paramref name="index"/>.
@@ -68,7 +169,7 @@ namespace Opc.Ua.Server
         /// <param name="indexRange">The index range string of the request item.</param>
         public NumericRange GetIndexRange(int index, string? indexRange)
         {
-            if (IndexRanges is { } indexRanges)
+            if (m_indexRanges is { } indexRanges)
             {
                 return indexRanges[index];
             }
@@ -94,18 +195,22 @@ namespace Opc.Ua.Server
         /// The handles the owners returned for the routed nodes, by request index; a
         /// <c>null</c> entry where the routing resolved the in-memory node instead.
         /// </summary>
-        public NodeHandle?[]? Handles { get; }
+        public NodeHandle?[]? Handles { get; private set; }
 
         /// <summary>
         /// The in-memory nodes the routing resolved without a handle, by request index.
         /// </summary>
-        public NodeState?[]? Nodes { get; }
+        public NodeState?[]? Nodes { get; private set; }
 
         /// <summary>
         /// The methods the routing resolved for the calls of a Call request, by request index;
         /// <c>null</c> for the other services.
         /// </summary>
-        public MethodState?[]? Methods { get; init; }
+        public MethodState?[]? Methods
+        {
+            get => m_methods;
+            init => m_methods = value;
+        }
 
         /// <summary>
         /// Gets the handle of an operation.
@@ -135,21 +240,32 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The results, by request index.
         /// </summary>
-        public TResult[]? Results { get; }
+        public TResult[]? Results { get; private set; }
 
         /// <summary>
         /// The operation results, by request index. A <c>null</c> entry is Good.
         /// </summary>
-        public ServiceResult[] Errors { get; }
+        public ServiceResult[] Errors { get; private set; }
 
         /// <summary>
         /// The monitoring filter results, by request index.
         /// </summary>
-        public MonitoringFilterResult[]? FilterResults { get; }
+        public MonitoringFilterResult[]? FilterResults { get; private set; }
 
         /// <summary>
         /// The monitored items, by request index.
         /// </summary>
-        public IList<IMonitoredItem>? MonitoredItems { get; }
+        public IList<IMonitoredItem>? MonitoredItems { get; private set; }
+
+        /// <summary>
+        /// The pooled batches of the batch type; an empty slot is <c>null</c>. A dispatch
+        /// rents one batch per service call, so the pool covers the requests in flight up
+        /// to its size; a batch that finds no free slot is left to the collector.
+        /// </summary>
+        private static readonly OperationBatch<TRequest, TResult>?[] s_pool =
+            new OperationBatch<TRequest, TResult>?[Math.Min(64, Environment.ProcessorCount * 2)];
+
+        private NumericRange[]? m_indexRanges;
+        private MethodState?[]? m_methods;
     }
 }
