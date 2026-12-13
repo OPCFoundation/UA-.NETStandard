@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+# SPDX-License-Identifier: MIT
 <#
  .SYNOPSIS
     Installs the Aspire CLI bundle before a solution build that contains an Aspire AppHost.
@@ -61,6 +63,9 @@ if ([string]::IsNullOrWhiteSpace($AspireHome))
     }
 }
 
+# The Aspire 17 CLI extracts into --install-path but validates the layout in
+# its Aspire home, so both must name the same directory.
+$env:ASPIRE_HOME = $AspireHome
 $bundle = Join-Path $AspireHome 'bundle'
 for ($attempt = 1; $attempt -le $Attempts; $attempt++)
 {
