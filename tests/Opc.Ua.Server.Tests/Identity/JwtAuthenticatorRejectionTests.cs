@@ -89,6 +89,27 @@ namespace Opc.Ua.Server.Tests.Identity
             Assert.That(result.Error!.Code, Is.EqualTo((uint)StatusCodes.BadIdentityTokenInvalid));
         }
 
+        [TestCase("[]", "{}", "header")]
+        [TestCase("{\"alg\":\"RS256\"}", "[]", "payload")]
+        [TestCase("{\"alg\":\"\\uD800\"}", "{}", "header")]
+        [TestCase("{\"alg\":\"RS256\"}", "{\"iss\":\"\\uD800\"}", "payload")]
+        public async Task AuthenticateAsyncMalformedJwtSectionRejectedAsInvalid(
+            string header, string payload, string invalidSection)
+        {
+            var resolver = new ThrowingResolver(Issuer, new AssertionException("No key lookup is expected."));
+            var authenticator = new JwtAuthenticator(resolver, Audience, TimeSpan.Zero);
+            string token = Base64UrlEncode(Encoding.UTF8.GetBytes(header)) + "." +
+                Base64UrlEncode(Encoding.UTF8.GetBytes(payload)) + "." + Base64UrlEncode([1]);
+
+            AuthenticationResult result = await authenticator.AuthenticateAsync(CreateContext(
+                new IssuedIdentityTokenHandler(Profiles.JwtUserToken, Encoding.UTF8.GetBytes(token))))
+                .ConfigureAwait(false);
+
+            Assert.That(result.Outcome, Is.EqualTo(AuthenticationOutcome.Rejected));
+            Assert.That(result.Error!.Code, Is.EqualTo((uint)StatusCodes.BadIdentityTokenInvalid));
+            Assert.That(result.Error.LocalizedText!.Text, Does.Contain(invalidSection));
+        }
+
         [Test]
         public async Task AuthenticateAsyncTokenWithoutAlgRejectedAsInvalid()
         {

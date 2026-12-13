@@ -3,6 +3,7 @@
 
 using System;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -34,7 +35,19 @@ namespace Opc.Ua.Mcp
             ArgumentNullException.ThrowIfNull(services);
             ArgumentNullException.ThrowIfNull(pcapOptions);
 
-            services.AddOpcUaMcpCore(OpcUaMcpOptions ?? CreateOpcUaMcpOptions());
+            // The packaged PKI paths use %LocalApplicationData%. Without the directory,
+            // the SDK's special-folder expansion can return an empty path prefix.
+            if (string.IsNullOrEmpty(Environment.GetFolderPath(
+                Environment.SpecialFolder.LocalApplicationData,
+                Environment.SpecialFolderOption.Create)))
+            {
+                throw ServiceResultException.ConfigurationError(
+                    "Could not initialize the per-user application data directory for the MCP certificate stores.");
+            }
+
+            services.AddOpcUaMcpCore(
+                OpcUaMcpOptions ?? CreateOpcUaMcpOptions(),
+                Path.Combine(AppContext.BaseDirectory, "Opc.Ua.Mcp.Config.xml"));
             services.AddOpcUaMcpPubSub();
             services.AddOpcUaMcpRobotics();
             services.AddOpcUaMcpVision();

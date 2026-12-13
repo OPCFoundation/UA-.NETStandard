@@ -105,7 +105,8 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Serializes indexing against claim admission; claimed IDs may index only the reserved instance.
         /// </summary>
-        internal void Index(
+        /// <returns>The other instance the node displaced from the dictionary, if any.</returns>
+        internal NodeState? Index(
             IAsyncNodeManager manager,
             NamespaceTable namespaces,
             PredefinedNodeDictionary dictionary,
@@ -131,7 +132,7 @@ namespace Opc.Ua.Server
                 }
                 if (allowReplacement)
                 {
-                    dictionary.AddOrUpdate(node.NodeId, node, (_, _) => node);
+                    return dictionary.AddOrReplace(node.NodeId, node);
                 }
                 else if (!dictionary.TryAdd(node.NodeId, node) &&
                     (serviceReservation == node.NodeId ||
@@ -140,6 +141,7 @@ namespace Opc.Ua.Server
                 {
                     throw new ServiceResultException(StatusCodes.BadNodeIdExists);
                 }
+                return null;
             }
         }
 

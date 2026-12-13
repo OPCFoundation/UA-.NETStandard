@@ -17,7 +17,9 @@ namespace UaLens.Tests.Desktop;
 internal static class DesktopInteraction
 {
     public static Window Owner =>
-        ((IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!).MainWindow!;
+        Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: Window window }
+            ? window
+            : throw new InvalidOperationException("The test application has no classic desktop main window.");
 
     public static void Click(Button button)
     {

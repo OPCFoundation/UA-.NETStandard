@@ -445,6 +445,7 @@ namespace Opc.Ua.Machinery.Tests.Integration
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var unwound = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var store = new Mock<IWmtpRecordStore>(MockBehavior.Strict);
             int calls = 0;
             store.Setup(value => value.ReadAsync(It.IsAny<WmtpRecordQuery>(), It.IsAny<CancellationToken>()))
@@ -452,11 +453,18 @@ namespace Opc.Ua.Machinery.Tests.Integration
                 {
                     if (Interlocked.Increment(ref calls) == 1)
                     {
-                        using CancellationTokenRegistration registration =
-                            token.Register(() => cancelled.TrySetResult(true));
-                        entered.TrySetResult(true);
-                        await release.Task.ConfigureAwait(false);
-                        token.ThrowIfCancellationRequested();
+                        try
+                        {
+                            using CancellationTokenRegistration registration =
+                                token.Register(() => cancelled.TrySetResult(true));
+                            entered.TrySetResult(true);
+                            await release.Task.ConfigureAwait(false);
+                            token.ThrowIfCancellationRequested();
+                        }
+                        finally
+                        {
+                            unwound.TrySetResult(true);
+                        }
                     }
                     return new[] { CompanionSuiteData.Record(3) }.ToArrayOf();
                 });
@@ -497,10 +505,13 @@ namespace Opc.Ua.Machinery.Tests.Integration
                 release.TrySetResult(true);
                 Assert.That(() => pending,
                     Throws.InstanceOf<ServiceResultException>().Or.InstanceOf<OperationCanceledException>());
+                // The client call faults as soon as its transport closes, but the server keeps the peripheral's
+                // single operation slot until the abandoned provider call has unwound.
+                await unwound.Task.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
                 WmtpRecordClient surviving = await secondTools.GetWirelessPeripheral(peripheral.NodeId)
                     .GetWorkRecordsAsync(ct).ConfigureAwait(false);
-                Assert.That((await surviving.ReadAsync(new WmtpRecordQuery(), cancellationToken: ct)
-                    .ConfigureAwait(false))[0].ActualValue, Is.EqualTo(203.0));
+                Assert.That((await ReadOnceAdmittedAsync(surviving, ct).ConfigureAwait(false))[0].ActualValue,
+                    Is.EqualTo(203.0));
                 AssertValue((await secondTools.ReadSnapshotAsync(fixture.Machines[1].NodeId, ct)
                     .ConfigureAwait(false)).ActiveProgramName, "CELL2.NC");
             }
@@ -571,6 +582,29 @@ namespace Opc.Ua.Machinery.Tests.Integration
                 {
                     Receiver = source, ResponseProvider = source, Catalog = source
                 });
+        }
+
+        /// <summary>
+        /// Reads work records once the peripheral admits the caller. The coordinator frees its operation slot only
+        /// after an abandoned provider call returns, so a read racing that short unwind is refused as busy.
+        /// </summary>
+        private static async Task<ArrayOf<WMTPOutputDataType>> ReadOnceAdmittedAsync(
+            WmtpRecordClient records, CancellationToken ct)
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (true)
+            {
+                try
+                {
+                    return await records.ReadAsync(new WmtpRecordQuery(), cancellationToken: ct)
+                        .ConfigureAwait(false);
+                }
+                catch (ServiceResultException exception) when (
+                    exception.StatusCode == StatusCodes.BadServerTooBusy && !deadline.IsCancellationRequested)
+                {
+                    await Task.Delay(20, ct).ConfigureAwait(false);
+                }
+            }
         }
 
         /// <summary>

@@ -298,9 +298,22 @@ namespace Opc.Ua.Bindings
                     context.Response.StatusCode = (int)HttpStatusCode.NotFound;
                     return context.Response.WriteAsync(string.Empty);
                 }
-                RequestDelegate pipeline = m_listenerPipelines.GetOrAdd(
+                // The listener branch is built on the listener's first
+                // request. The shared host builds it once, never while
+                // another branch is built or the host is disposed: the
+                // contributors add endpoint data sources to the host's DI
+                // root, a collection that is not thread-safe.
+                RequestDelegate? pipeline = sharedHost!.GetOrBuildListenerPipeline(
                     listener,
                     value => BuildListenerPipeline(appBuilder, value));
+                if (pipeline == null)
+                {
+                    // The host is stopping.
+                    context.Response.ContentLength = 0;
+                    context.Response.ContentType = "text/plain";
+                    context.Response.StatusCode = (int)HttpStatusCode.ServiceUnavailable;
+                    return context.Response.WriteAsync(string.Empty);
+                }
                 return pipeline(context);
             });
         }
@@ -321,9 +334,6 @@ namespace Opc.Ua.Bindings
             branch.Run(context => Startup.DispatchListenerRequestAsync(listener, context));
             return branch.Build();
         }
-
-        private readonly ConcurrentDictionary<HttpsTransportListener, RequestDelegate> m_listenerPipelines
-            = new();
     }
 
     /// <summary>

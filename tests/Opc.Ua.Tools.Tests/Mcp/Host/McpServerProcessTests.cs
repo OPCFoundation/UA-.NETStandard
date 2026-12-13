@@ -155,6 +155,89 @@ namespace Opc.Ua.Tools.Tests.Mcp
             Assert.That(error, Does.Contain("Pcap diagnostics MCP tools"));
         }
 
+        /// <summary>
+        /// Verifies that the CLI applies its packaged XML and exposes its application certificate.
+        /// </summary>
+        [Test]
+        public async Task StdioLoadsPackagedConfigurationAndApplicationCertificateAsync()
+        {
+            DirectoryInfo? tempDirectory = OperatingSystem.IsLinux()
+                ? Directory.CreateTempSubdirectory("opcua-mcp-")
+                : null;
+            string? dataFolder = tempDirectory == null ? null : Path.Combine(tempDirectory.FullName, "data");
+            using Process process = StartMcpProcess(
+                ["--profile", "core,administration"],
+                enableDiagnostics: false,
+                dataFolder: dataFolder);
+            Task<string> standardError = process.StandardError.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+            try
+            {
+                using JsonDocument initialize = await SendRequestAsync(
+                    process,
+                    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"," +
+                    "\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{}," +
+                    "\"clientInfo\":{\"name\":\"Opc.Ua.Tools.Tests\",\"version\":\"1.0\"}}}",
+                    1,
+                    timeout.Token).ConfigureAwait(false);
+                Assert.That(initialize.RootElement.TryGetProperty("result", out _), Is.True);
+
+                await process.StandardInput.WriteLineAsync(
+                    """
+                    {"jsonrpc":"2.0","method":"notifications/initialized"}
+                    """).ConfigureAwait(false);
+                await process.StandardInput.FlushAsync(timeout.Token).ConfigureAwait(false);
+
+                using JsonDocument configuration = await SendRequestAsync(
+                    process,
+                    """
+                    {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"GetConfiguration","arguments":{}}}
+                    """,
+                    2,
+                    timeout.Token).ConfigureAwait(false);
+                using var values = JsonDocument.Parse(
+                    configuration.RootElement.GetProperty("result").GetProperty("content")[0]
+                        .GetProperty("text").GetString()!);
+                JsonElement quotas = values.RootElement.GetProperty("transportQuotas");
+                Assert.That(quotas.GetProperty("maxStringLength").GetInt32(), Is.EqualTo(4194304));
+                Assert.That(quotas.GetProperty("channelLifetime").GetInt32(), Is.EqualTo(300000));
+
+                using JsonDocument certificates = await SendRequestAsync(
+                    process,
+                    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":" +
+                    "{\"name\":\"ListCertificates\",\"arguments\":{\"store\":\"Own\"}}}",
+                    3,
+                    timeout.Token).ConfigureAwait(false);
+                using var ownStore = JsonDocument.Parse(
+                    certificates.RootElement.GetProperty("result").GetProperty("content")[0]
+                        .GetProperty("text").GetString()!);
+                Assert.That(
+                    ownStore.RootElement.GetProperty("certificates").EnumerateArray()
+                        .Select(cert => cert.GetProperty("subject").GetString()),
+                    Has.Some.Contains("CN=OPC UA MCP Server"));
+                if (dataFolder != null)
+                {
+                    Assert.That(Directory.Exists(Path.Combine(
+                        dataFolder, "OPC Foundation", "OPC UA MCP Server", "pki", "own")), Is.True);
+                }
+
+                process.StandardInput.Close();
+                await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+                Assert.That(process.ExitCode, Is.Zero);
+            }
+            finally
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(true);
+                }
+                await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+                await standardError.ConfigureAwait(false);
+                tempDirectory?.Delete(recursive: true);
+            }
+        }
+
         [Test]
         public async Task StdioProtocolProvidesActionableErrorsAndExplicitSchemasAsync()
         {
@@ -521,7 +604,8 @@ namespace Opc.Ua.Tools.Tests.Mcp
 
         private static Process StartMcpProcess(
             string[] arguments,
-            bool enableDiagnostics)
+            bool enableDiagnostics,
+            string? dataFolder = null)
         {
             string assemblyPath = Path.Combine(
                 AppContext.BaseDirectory,
@@ -539,6 +623,10 @@ namespace Opc.Ua.Tools.Tests.Mcp
             // Override both token sources so an ambient developer token cannot win.
             startInfo.Environment["McpServer__Http__Token"] = kHttpToken;
             startInfo.Environment["OPCUA_MCP_HTTP_TOKEN"] = kHttpToken;
+            if (dataFolder != null)
+            {
+                startInfo.Environment["XDG_DATA_HOME"] = dataFolder;
+            }
             if (enableDiagnostics)
             {
                 startInfo.Environment["OPCUA_PCAP_ENABLE_DIAGNOSTICS"] = "true";

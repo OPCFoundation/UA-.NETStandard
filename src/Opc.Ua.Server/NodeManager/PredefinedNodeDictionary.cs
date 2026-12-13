@@ -160,6 +160,33 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Adds the node or replaces the current entry, and returns the other instance it
+        /// displaced, which is exactly the one that was indexed when the entry changed.
+        /// </summary>
+        /// <returns>
+        /// The displaced instance, or <see langword="null"/> when the NodeId was not indexed or
+        /// already indexed this instance.
+        /// </returns>
+        internal NodeState? AddOrReplace(NodeId key, NodeState value)
+        {
+            var replacement = new Entry(value);
+            while (true)
+            {
+                if (m_entries.TryGetValue(key, out Entry? current))
+                {
+                    if (m_entries.TryUpdate(key, replacement, current))
+                    {
+                        return ReferenceEquals(current.Node, value) ? null : current.Node;
+                    }
+                }
+                else if (m_entries.TryAdd(key, replacement))
+                {
+                    return null;
+                }
+            }
+        }
+
+        /// <summary>
         /// Replaces an entry only if it still contains the exact comparison node.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="comparisonValue"/> is null.</exception>

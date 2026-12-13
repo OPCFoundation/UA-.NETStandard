@@ -19,6 +19,63 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
     {
         [TestCase(false)]
         [TestCase(true)]
+        public async Task BrowseForEncodingsSkipsUnresolvedTargetsAsync(bool returnNull)
+        {
+            using var session = SessionMock.Create();
+            ushort ns = session.NamespaceUris.GetIndexOrAppend("urn:test:missing-encoding");
+            ushort otherNs = session.NamespaceUris.GetIndexOrAppend("urn:test:valid-encoding");
+            var typeId = new NodeId(1u, ns);
+            var otherTypeId = new NodeId(1u, otherNs);
+            var binaryId = new NodeId(2u, ns);
+            var otherBinaryId = new NodeId(2u, otherNs);
+            var binary = new Node
+            {
+                NodeId = binaryId,
+                BrowseName = new QualifiedName(BrowseNames.DefaultBinary)
+            };
+            var otherBinary = new Node
+            {
+                NodeId = otherBinaryId,
+                BrowseName = new QualifiedName(BrowseNames.DefaultBinary)
+            };
+            // A failed target read can leave a nameless placeholder or a null cache entry.
+            INode unresolved = returnNull ? null! : new Node { NodeId = new NodeId(3u, ns) };
+            var cache = new Mock<INodeCache>(MockBehavior.Strict);
+            cache.SetupGet(value => value.NamespaceUris).Returns(session.NamespaceUris);
+            cache.Setup(value => value.GetReferencesAsync(
+                    typeId, ReferenceTypeIds.HasEncoding, false, false, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([unresolved, binary]);
+            cache.Setup(value => value.GetReferencesAsync(
+                    It.Is<ArrayOf<NodeId>>(ids => ids.Count == 2 && ids[0] == typeId && ids[1] == otherTypeId),
+                    It.Is<ArrayOf<NodeId>>(ids => ids.Count == 1 && ids[0] == ReferenceTypeIds.HasEncoding),
+                    false, false, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([unresolved, binary, otherBinary]);
+            cache.Setup(value => value.GetReferencesAsync(
+                    It.Is<ArrayOf<NodeId>>(ids =>
+                        ids.Count == 2 && ids[0] == binaryId && ids[1] == otherBinaryId),
+                    It.Is<ArrayOf<NodeId>>(ids =>
+                        ids.Count == 1 && ids[0] == ReferenceTypeIds.HasDescription),
+                    false, false, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([])
+                .Verifiable(Times.Once);
+            using var resolver = new NodeCacheResolver(session, cache.Object, NUnitTelemetryContext.Create());
+            string[] supportedEncodings = [BrowseNames.DefaultBinary, BrowseNames.DefaultXml];
+
+            ArrayOf<NodeId> batch = await resolver.BrowseForEncodingsAsync(
+                [typeId, otherTypeId], supportedEncodings).ConfigureAwait(false);
+            (ArrayOf<NodeId> encodings, ExpandedNodeId binaryEncodingId, ExpandedNodeId xmlEncodingId) =
+                await resolver.BrowseForEncodingsAsync(typeId, supportedEncodings).ConfigureAwait(false);
+
+            Assert.That(batch.ToList(), Is.EqualTo(new[] { binaryId, otherBinaryId }));
+            Assert.That(encodings.ToList(), Is.EqualTo(new[] { binaryId }));
+            Assert.That(binaryEncodingId,
+                Is.EqualTo(NodeId.ToExpandedNodeId(binaryId, session.NamespaceUris)));
+            Assert.That(xmlEncodingId.IsNull, Is.True);
+            cache.Verify();
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
         public async Task DictionaryNamespaceLookupIsolatesNodeErrorsButNotCancellationAsync(bool cancel)
         {
             using var session = SessionMock.Create();

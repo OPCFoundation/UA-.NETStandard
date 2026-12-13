@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # OPC UA MCP Server
 
 A [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server that exposes OPC UA Part 4 service calls as MCP tools, enabling AI assistants (Claude, GitHub Copilot, VS Code, etc.) to interact with OPC UA servers.
@@ -39,6 +44,13 @@ opcua-mcp --transport http --port 5100
 
 # --transport sse is a deprecated alias for --transport http
 ```
+
+Both transports load `Opc.Ua.Mcp.Config.xml` from the tool's installation
+directory at startup. The tool uses the transport quotas and PKI stores from
+that file. By default, it creates its application certificate, if needed, under
+`<LocalApplicationData>/OPC Foundation/OPC UA MCP Server/pki/own`, separate from
+other OPC UA applications. If the configuration or certificate cannot be
+initialized, the tool exits before accepting MCP requests.
 
 ## Client configuration
 
