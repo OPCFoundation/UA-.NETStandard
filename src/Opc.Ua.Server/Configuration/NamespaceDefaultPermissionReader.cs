@@ -286,7 +286,7 @@ namespace Opc.Ua.Server
         /// Returns the shared box of the empty defaults of a namespace without a metadata node,
         /// for the generation of <paramref name="result"/>. The box is never changed.
         /// </summary>
-        private static StrongBox<NamespaceDefaultPermissions> GetUnconfigured(in NamespaceDefaultPermissions result)
+        internal static StrongBox<NamespaceDefaultPermissions> GetUnconfigured(in NamespaceDefaultPermissions result)
         {
             ushort namespaceIndex = result.NamespaceIndex;
             StrongBox<NamespaceDefaultPermissions>?[] boxes = Volatile.Read(ref s_unconfigured);
@@ -616,7 +616,7 @@ namespace Opc.Ua.Server
         /// The namespaces whose empty defaults are kept in a shared box; requests over higher
         /// indexes allocate a box each.
         /// </summary>
-        private const int kMaxUnconfiguredBoxes = 4096;
+        internal const int kMaxUnconfiguredBoxes = 4096;
 
         /// <summary>
         /// The shared boxes of the empty defaults of namespaces without a metadata node, by

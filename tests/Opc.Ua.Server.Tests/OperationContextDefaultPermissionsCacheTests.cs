@@ -86,6 +86,42 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The empty defaults of a namespace without a metadata node are one shared box per
+        /// namespace and generation, also for namespace indexes beyond the initial table, and
+        /// a box each beyond the cached range.
+        /// </summary>
+        [Test]
+        public void UnconfiguredNamespacesShareOneBoxPerGeneration()
+        {
+            const long generation = 0x5A5A_0001;
+            foreach (ushort namespaceIndex in new ushort[] { 3, 40, 1000 })
+            {
+                var defaults = new NamespaceDefaultPermissions(
+                    namespaceIndex, AccessRestrictionType.None, default, default, generation);
+                StrongBox<NamespaceDefaultPermissions> box =
+                    NamespaceDefaultPermissionReader.GetUnconfigured(defaults);
+                Assert.That(box.Value.NamespaceIndex, Is.EqualTo(namespaceIndex));
+                Assert.That(
+                    NamespaceDefaultPermissionReader.GetUnconfigured(defaults), Is.SameAs(box),
+                    $"namespace {namespaceIndex}");
+
+                var next = new NamespaceDefaultPermissions(
+                    namespaceIndex, AccessRestrictionType.None, default, default, generation + 1);
+                StrongBox<NamespaceDefaultPermissions> renewed =
+                    NamespaceDefaultPermissionReader.GetUnconfigured(next);
+                Assert.That(renewed, Is.Not.SameAs(box), "a new generation gets a new box");
+                Assert.That(renewed.Value.Generation, Is.EqualTo(generation + 1));
+            }
+
+            var beyond = new NamespaceDefaultPermissions(
+                NamespaceDefaultPermissionReader.kMaxUnconfiguredBoxes, AccessRestrictionType.None,
+                default, default, generation);
+            Assert.That(
+                NamespaceDefaultPermissionReader.GetUnconfigured(beyond),
+                Is.Not.SameAs(NamespaceDefaultPermissionReader.GetUnconfigured(beyond)));
+        }
+
+        /// <summary>
         /// A context that is not a service request, such as one kept for a monitored item,
         /// remembers nothing, so a changed default applies to it on the next check.
         /// </summary>
