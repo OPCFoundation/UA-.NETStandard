@@ -474,10 +474,14 @@ namespace Opc.Ua.Server.Tests
         {
             const int kQueueSize = 100;
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using var queue = new DataChangeMonitoredItemQueue(false, 1, telemetry);
+            using var queue = new BufferObservingDataChangeQueue(telemetry);
             queue.ResetQueue(kQueueSize, queueErrors);
             Assert.That(queue.QueueSize, Is.EqualTo((uint)kQueueSize));
             Assert.That(queue.ItemsInQueue, Is.Zero);
+
+            // the buffers are not allocated at the queue size.
+            Assert.That(queue.ValueCapacity, Is.EqualTo(4));
+            Assert.That(queue.ErrorCapacity, Is.EqualTo(queueErrors ? 4 : -1));
 
             // move the start off zero so that the first growth copies a wrapped buffer.
             int next = 0;
@@ -495,8 +499,17 @@ namespace Opc.Ua.Server.Tests
             // fill the queue, then overflow it by ten values.
             while (queue.ItemsInQueue < kQueueSize)
             {
+                int capacity = queue.ValueCapacity;
+                bool full = queue.ItemsInQueue == capacity;
                 queue.Enqueue(new DataValue(new Variant(next++)), new ServiceResult(StatusCodes.BadNoData));
+
+                // the buffers grow only when they are full, and never past the queue size.
+                Assert.That(
+                    queue.ValueCapacity,
+                    Is.EqualTo(full ? Math.Min(kQueueSize, capacity * 2) : capacity));
+                Assert.That(queue.ErrorCapacity, Is.EqualTo(queueErrors ? queue.ValueCapacity : -1));
             }
+            Assert.That(queue.ValueCapacity, Is.EqualTo(kQueueSize));
             Assert.That(queue.QueueSize, Is.EqualTo((uint)kQueueSize));
             Assert.That(queue.TryPeekOldestValue(out DataValue oldest), Is.True);
             Assert.That(oldest.WrappedValue, Is.EqualTo(new Variant(expected)));
@@ -506,6 +519,8 @@ namespace Opc.Ua.Server.Tests
             }
             expected += 10;
             Assert.That(queue.ItemsInQueue, Is.EqualTo(kQueueSize));
+            Assert.That(queue.ValueCapacity, Is.EqualTo(kQueueSize));
+            Assert.That(queue.ErrorCapacity, Is.EqualTo(queueErrors ? kQueueSize : -1));
             Assert.That(queue.TryPeekLastValue(out DataValue last), Is.True);
             Assert.That(last.WrappedValue, Is.EqualTo(new Variant(next - 1)));
 
@@ -613,6 +628,21 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// A monotonic clock with a millisecond frequency that starts at a chosen timestamp.
         /// </summary>
+        /// <summary>
+        /// Exposes the length of the buffers of a data change queue.
+        /// </summary>
+        private sealed class BufferObservingDataChangeQueue : DataChangeMonitoredItemQueue
+        {
+            public BufferObservingDataChangeQueue(ITelemetryContext telemetry)
+                : base(false, 1, telemetry)
+            {
+            }
+
+            public int ValueCapacity => m_values?.Length ?? -1;
+
+            public int ErrorCapacity => m_errors?.Length ?? -1;
+        }
+
         private sealed class MillisecondClock : TimeProvider
         {
             public MillisecondClock(long start)
