@@ -187,8 +187,8 @@ to whatever opens the stores:
   `CertificateManagerFactory.Create`.
 - **A configuration loaded or built without dependency injection.** Add it to
   `ApplicationInstance.CertificateStoreProviders` before you load or build the
-  configuration, or pass it to the new `ApplicationConfiguration.LoadAsync`
-  overloads that take `storeProviders`. Validation opens the configured stores
+  configuration, or pass it to the new
+  `ApplicationConfiguration.LoadWithStoreProvidersAsync` methods. Validation opens the configured stores
   through it, and the `CertificateManager` the configuration creates on demand
   receives it in `ApplicationConfiguration.CertificateStoreProviders`.
 

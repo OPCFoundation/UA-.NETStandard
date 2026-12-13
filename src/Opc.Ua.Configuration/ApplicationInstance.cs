@@ -699,7 +699,7 @@ namespace Opc.Ua.Configuration
                 // load the configuration file.
                 _ = applyTraceSettings;
                 return await ApplicationConfiguration
-                    .LoadAsync(
+                    .LoadWithStoreProvidersAsync(
                         new FileInfo(filePath),
                         applicationType,
                         configurationType,
@@ -752,7 +752,7 @@ namespace Opc.Ua.Configuration
                 // load the configuration file.
                 _ = applyTraceSettings;
                 return await ApplicationConfiguration
-                    .LoadAsync(
+                    .LoadWithStoreProvidersAsync(
                         stream,
                         applicationType,
                         configurationType,

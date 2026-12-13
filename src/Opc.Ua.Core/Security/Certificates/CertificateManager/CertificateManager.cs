@@ -2170,6 +2170,11 @@ namespace Opc.Ua
         /// Bounds the window in which a same-name, same-size, same-timestamp
         /// replacement of a key file could go unnoticed.
         /// </summary>
+        /// <summary>
+        /// The store providers this manager opens stores through.
+        /// </summary>
+        internal IReadOnlyList<ICertificateStoreProvider> StoreProviders => m_storeProviders;
+
         private static readonly TimeSpan kLoadedKeyMaxAge = TimeSpan.FromSeconds(30);
         private readonly List<ICertificateStoreProvider> m_storeProviders;
         private readonly CertificateChangeSubject m_changeSubject;

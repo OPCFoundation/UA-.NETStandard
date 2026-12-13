@@ -585,6 +585,7 @@ namespace Opc.Ua.Client
             int generation;
             ApplicationType applicationType;
             Type? configType;
+            IReadOnlyList<ICertificateStoreProvider> storeProviders;
             Func<ApplicationConfiguration, ApplicationConfiguration>? decorator;
             lock (m_lock)
             {
@@ -596,6 +597,7 @@ namespace Opc.Ua.Client
                 applicationType = m_applicationType;
                 configType = m_configType;
                 decorator = m_initialConfigurationDecorator;
+                storeProviders = ActiveCertificateStoreProviders();
             }
 
             try
@@ -606,11 +608,12 @@ namespace Opc.Ua.Client
                     ? await loader(args.FilePath, applicationType, configType, CancellationToken.None)
                         .ConfigureAwait(false)
                     : await ApplicationConfiguration
-                        .LoadAsync(
+                        .LoadWithStoreProvidersAsync(
                             new FileInfo(args.FilePath),
                             applicationType,
                             configType,
-                            m_telemetry)
+                            m_telemetry,
+                            storeProviders)
                         .ConfigureAwait(false);
 
                 // Reapply the DI reverse-connect option overlay (the configured
@@ -2286,7 +2289,8 @@ namespace Opc.Ua.Client
         /// <c>SourceFilePath</c> for a lazy restart after a stop, so any change
         /// made to the file while the manager was stopped is applied rather than
         /// a stale cached configuration. Uses the injectable loader seam when set
-        /// (tests) and otherwise <see cref="ApplicationConfiguration.LoadAsync(FileInfo, ApplicationType, Type, ITelemetryContext, CancellationToken)"/>.
+        /// (tests) and otherwise <see cref="ApplicationConfiguration.LoadWithStoreProvidersAsync(FileInfo, ApplicationType, Type, ITelemetryContext, IEnumerable{ICertificateStoreProvider}, ICertificatePasswordProvider, CancellationToken)"/>
+        /// with the store providers of the current configuration.
         /// The configured overlay decorator (the DI
         /// <see cref="ClientReverseConnectOptions"/> reverse-connect endpoints)
         /// is reapplied to the freshly loaded configuration before it is
@@ -2301,12 +2305,14 @@ namespace Opc.Ua.Client
         {
             string? sourceFilePath;
             ApplicationType applicationType;
+            IReadOnlyList<ICertificateStoreProvider> storeProviders;
             Func<ApplicationConfiguration, ApplicationConfiguration>? decorator;
             lock (m_lock)
             {
                 sourceFilePath = m_initialConfigurationSourceFilePath;
                 applicationType = m_applicationType;
                 decorator = m_initialConfigurationDecorator;
+                storeProviders = ActiveCertificateStoreProviders();
             }
             if (string.IsNullOrEmpty(sourceFilePath))
             {
@@ -2319,11 +2325,13 @@ namespace Opc.Ua.Client
             ApplicationConfiguration loaded = loader != null
                 ? await loader(sourceFilePath!, applicationType, m_configType, ct)
                     .ConfigureAwait(false)
-                : await ApplicationConfiguration.LoadAsync(
+                : await ApplicationConfiguration.LoadWithStoreProvidersAsync(
                     new FileInfo(sourceFilePath!),
                     applicationType,
                     m_configType,
                     m_telemetry,
+                    storeProviders,
+                    certificatePasswordProvider: null,
                     ct).ConfigureAwait(false);
 
             // Reapply the DI reverse-connect option overlay onto the freshly
@@ -5148,6 +5156,17 @@ namespace Opc.Ua.Client
         private ConfigurationWatcher? m_configurationWatcher;
         private int m_watcherGeneration;
         private ApplicationType m_applicationType;
+
+        /// <summary>
+        /// Returns the store providers of the current application configuration, so a
+        /// reload validates custom store types with the providers the running one uses.
+        /// Call it while holding <c>m_lock</c>.
+        /// </summary>
+        private IReadOnlyList<ICertificateStoreProvider> ActiveCertificateStoreProviders()
+        {
+            return (m_appConfig ?? m_initialConfiguration)?.GetActiveCertificateStoreProviders() ?? [];
+        }
+
         private ApplicationConfiguration? m_appConfig;
         private ReverseConnectClientConfiguration? m_configuration;
         private Dictionary<Uri, ReverseConnectInfo> m_endpointUrls;

@@ -394,6 +394,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 m_telemetry,
                 manager,
                 "urn:configured:store",
+                storeResolver: null,
                 default).ConfigureAwait(false))
             {
                 Assert.That(found, Is.Not.Null);
@@ -462,6 +463,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                     m_telemetry,
                     manager,
                     "urn:renamed:application",
+                    storeResolver: null,
                     default).ConfigureAwait(false),
                 Is.Null);
         }
@@ -502,6 +504,36 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             // Any other store type is loaded from its store.
             id.StoreType = CertificateStoreType.X509Store;
             Assert.That(manager.TryAcquireLoadedApplicationKeyForConfiguredStore(id, null, null), Is.Null);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ApplicationCertificateLookupOpensACustomStoreThroughTheResolverAsync(bool abstractType)
+        {
+            const string storeType = "CustomDirectoryLookup";
+            (CertificateIdentifier id, SecurityConfiguration config) = await CreateStoreAsync(
+                abstractType ? "CN=CustomStoreAbstract" : "CN=CustomStoreLookup").ConfigureAwait(false);
+            id.StoreType = storeType;
+            if (abstractType)
+            {
+                id.CertificateType = ObjectTypeIds.ApplicationCertificateType;
+            }
+            var resolver = new CertificateStoreProviderResolver(
+                [new NamedDirectoryProvider(storeType, m_telemetry)],
+                m_telemetry);
+
+            using Certificate? found = await config.FindApplicationCertificateAsync(
+                SecurityPolicies.Basic256Sha256,
+                privateKey: true,
+                m_telemetry,
+                loadedKeys: null,
+                loadedKeysApplicationUri: null,
+                resolver,
+                default).ConfigureAwait(false);
+
+            Assert.That(found, Is.Not.Null, "The resolver must open the custom store.");
+            Assert.That(found!.HasPrivateKey, Is.True);
+            Assert.That(found.Subject, Does.Contain(abstractType ? "CustomStoreAbstract" : "CustomStoreLookup"));
         }
 
         private async Task<(CertificateIdentifier Id, SecurityConfiguration Config)> CreateStoreAsync(string subject)
@@ -550,6 +582,25 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 }
             }
             (m_telemetry as IDisposable)?.Dispose();
+        }
+
+        /// <summary>
+        /// A directory store registered under a custom store type name.
+        /// </summary>
+        private sealed class NamedDirectoryProvider(string storeTypeName, ITelemetryContext telemetry)
+            : ICertificateStoreProvider
+        {
+            public string StoreTypeName { get; } = storeTypeName;
+
+            public bool SupportsStorePath(string storePath)
+            {
+                return false;
+            }
+
+            public ICertificateStore CreateStore(ITelemetryContext context)
+            {
+                return new DirectoryCertificateStore(false, telemetry);
+            }
         }
 
         /// <summary>

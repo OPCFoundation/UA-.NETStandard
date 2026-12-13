@@ -567,6 +567,33 @@ namespace Opc.Ua.Core.Tests
                 Throws.TypeOf<ServiceResultException>());
         }
 
+        /// <summary>
+        /// Calls that passed a <c>default</c> or <c>null</c> literal to the existing overloads
+        /// still bind to them; the provider-aware methods have their own name.
+        /// </summary>
+        [Test]
+        public void LoadAsyncCallsWithDefaultLiteralsStillCompile()
+        {
+            string missingPath = Path.Combine(m_tempDir, "missing_default_literals.xml");
+            Assert.That(
+                () => ApplicationConfiguration.LoadAsync(
+                    new FileInfo(missingPath),
+                    ApplicationType.Client,
+                    typeof(ApplicationConfiguration),
+                    m_telemetry,
+                    default),
+                Throws.TypeOf<ServiceResultException>());
+            using var stream = new MemoryStream();
+            Assert.That(
+                () => ApplicationConfiguration.LoadAsync(
+                    stream,
+                    ApplicationType.Client,
+                    typeof(ApplicationConfiguration),
+                    default,
+                    null),
+                Throws.Exception);
+        }
+
         [Test]
         public void GetServerDomainNamesWithDiscoveryAlternateAddresses()
         {

@@ -88,12 +88,42 @@ namespace Opc.Ua
         /// </para>
         /// <para>
         /// Add the providers before the configuration is validated: pass them to
-        /// <see cref="LoadAsync(FileInfo, ApplicationType, Type, ITelemetryContext, IEnumerable{ICertificateStoreProvider}, ICertificatePasswordProvider, CancellationToken)"/>,
+        /// <see cref="LoadWithStoreProvidersAsync(FileInfo, ApplicationType, Type, ITelemetryContext, IEnumerable{ICertificateStoreProvider}, ICertificatePasswordProvider, CancellationToken)"/>,
         /// or add them here before calling <see cref="ValidateAsync(ApplicationType, CancellationToken)"/>.
         /// A configuration created from a template shares the template's list.
         /// </para>
         /// </remarks>
         public IList<ICertificateStoreProvider> CertificateStoreProviders => m_certificateStoreProviders;
+
+        /// <summary>
+        /// Returns the store providers this configuration opens stores through: its own
+        /// <see cref="CertificateStoreProviders"/> and those of its certificate manager.
+        /// </summary>
+        /// <remarks>
+        /// A reload passes them to the configuration it loads, so a file that names a
+        /// custom store type validates against the same providers as the running one,
+        /// including providers registered only with a dependency-injected manager.
+        /// </remarks>
+        internal IReadOnlyList<ICertificateStoreProvider> GetActiveCertificateStoreProviders()
+        {
+            var providers = new List<ICertificateStoreProvider>(m_certificateStoreProviders);
+            ICertificateManager? manager;
+            lock (m_certificateManagerLock)
+            {
+                manager = m_certificateManager;
+            }
+            if (manager is CertificateManager concrete)
+            {
+                foreach (ICertificateStoreProvider provider in concrete.StoreProviders)
+                {
+                    if (!providers.Contains(provider))
+                    {
+                        providers.Add(provider);
+                    }
+                }
+            }
+            return providers;
+        }
 
         /// <summary>
         /// Returns a resolver over <see cref="CertificateStoreProviders"/>, or <c>null</c>
@@ -813,7 +843,7 @@ namespace Opc.Ua
         {
             // Retained for binary/source compatibility with 1.5.378 callers.
             _ = applyTraceSettings;
-            return LoadAsync(file, applicationType, systemType, telemetry, [], certificatePasswordProvider, ct);
+            return LoadWithStoreProvidersAsync(file, applicationType, systemType, telemetry, [], certificatePasswordProvider, ct);
         }
 
         /// <summary>
@@ -832,7 +862,7 @@ namespace Opc.Ua
         /// <param name="ct">Cancellation token to cancel action</param>
         /// <returns>Application configuration</returns>
         /// <exception cref="ServiceResultException"></exception>
-        public static async Task<ApplicationConfiguration> LoadAsync(
+        public static async Task<ApplicationConfiguration> LoadWithStoreProvidersAsync(
             FileInfo file,
             ApplicationType applicationType,
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type? systemType,
@@ -850,7 +880,7 @@ namespace Opc.Ua
             try
             {
                 using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read);
-                configuration = await LoadAsync(
+                configuration = await LoadWithStoreProvidersAsync(
                     stream,
                     applicationType,
                     systemType,
@@ -900,7 +930,7 @@ namespace Opc.Ua
         {
             // Retained for binary/source compatibility with 1.5.378 callers.
             _ = applyTraceSettings;
-            return LoadAsync(stream, applicationType, systemType, telemetry, [], certificatePasswordProvider, ct);
+            return LoadWithStoreProvidersAsync(stream, applicationType, systemType, telemetry, [], certificatePasswordProvider, ct);
         }
 
         /// <summary>
@@ -919,7 +949,7 @@ namespace Opc.Ua
         /// <param name="ct">Cancellation token to cancel action</param>
         /// <returns>Application configuration</returns>
         /// <exception cref="ServiceResultException"></exception>
-        public static async Task<ApplicationConfiguration> LoadAsync(
+        public static async Task<ApplicationConfiguration> LoadWithStoreProvidersAsync(
             Stream stream,
             ApplicationType applicationType,
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type? systemType,

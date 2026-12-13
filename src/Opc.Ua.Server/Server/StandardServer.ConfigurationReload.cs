@@ -203,11 +203,13 @@ namespace Opc.Ua.Server
                 try
                 {
                     configuration = await ApplicationConfiguration
-                        .LoadAsync(
+                        .LoadWithStoreProvidersAsync(
                             new FileInfo(args.FilePath),
                             server.Configuration!.ApplicationType,
                             server.Configuration!.GetType(),
                             server.MessageContext.Telemetry,
+                            server.Configuration!.GetActiveCertificateStoreProviders(),
+                            certificatePasswordProvider: null,
                             cancellationToken)
                         .ConfigureAwait(false);
 
@@ -276,7 +278,14 @@ namespace Opc.Ua.Server
                 try
                 {
                     // update security configuration.
-                    configuration.SecurityConfiguration.Validate(server.MessageContext.Telemetry);
+                    // Open the updated stores through the providers of the running configuration
+                    // and its manager, so a custom store type validates as it did when the file
+                    // was loaded. The resolver falls back to the built-in store types.
+                    configuration.SecurityConfiguration.Validate(
+                        server.MessageContext.Telemetry,
+                        new CertificateStoreProviderResolver(
+                            server.Configuration!.GetActiveCertificateStoreProviders(),
+                            server.MessageContext.Telemetry));
 
                     ApplicationConfiguration currentConfiguration = server.Configuration!;
                     SecurityConfiguration currentSecurityConfiguration = currentConfiguration

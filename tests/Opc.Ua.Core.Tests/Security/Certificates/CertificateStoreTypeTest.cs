@@ -24,7 +24,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             ApplicationConfiguration appConfig = await ApplicationConfiguration
-                .LoadAsync(
+                .LoadWithStoreProvidersAsync(
                     GetConfigFile(),
                     ApplicationType.Client,
                     systemType: null,
