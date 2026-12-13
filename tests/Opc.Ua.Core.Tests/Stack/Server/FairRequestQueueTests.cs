@@ -2743,6 +2743,44 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         }
 
         /// <summary>
+        /// A request cancelled after it is marked linked but before its append is written
+        /// drops the last request count of its FIFO. The FIFO retires only once the append is
+        /// done, so it releases the entry, which returns to the pool.
+        /// </summary>
+        [Test]
+        public void RequestCancelledBeforeItsAppendReturnsToThePool()
+        {
+            var provider = new TestProvider(executionCapacity: 10) { UseFairScheduling = true };
+            NodeId a = provider.AddOwner("A");
+            using var queue = CreateQueue(provider);
+            using var cancellation = new CancellationTokenSource();
+            var cancelled = new TestRequest(a, 1);
+            queue.BeforeAppend = _ =>
+            {
+                queue.BeforeAppend = null;
+                cancellation.Cancel();
+                // the cancellation claimed the request, but the FIFO waits for the append
+                Assert.That(cancelled.CompletionCount, Is.EqualTo(1));
+                Assert.That(queue.OwnerCount, Is.EqualTo(1));
+            };
+
+            Enqueue(queue, cancelled, cancellation.Token);
+            Assert.That(cancelled.CompletionCount, Is.EqualTo(1));
+            Assert.That(queue.Count, Is.Zero);
+            Assert.That(queue.OwnerCount, Is.Zero);
+            Assert.That(queue.AllocatedEntries, Is.EqualTo(1));
+
+            // the entry is back in the pool: the next request allocates none
+            var next = new TestRequest(a, 2);
+            Enqueue(queue, next);
+            FairRequestQueue.Entry entry = Dequeue(queue);
+            Assert.That(entry.Request, Is.SameAs(next));
+            Assert.That(queue.AllocatedEntries, Is.EqualTo(1));
+            entry.Dispose();
+            Assert.That(provider.TotalUsed, Is.Zero);
+        }
+
+        /// <summary>
         /// A provider that admits by value got every admission of the queue as a reservation
         /// and each reservation back exactly once.
         /// </summary>

@@ -662,12 +662,17 @@ namespace Opc.Ua
                     ReleaseCount(owner);
                     return status;
                 }
+                // Once the entry is linked a cancellation can claim it and drop the request's
+                // count before the append is written. A second count pins the FIFO, so it
+                // cannot retire, and release its entries, while the append is in progress.
+                Interlocked.Increment(ref owner.Queued);
                 fifo = owner;
                 entry.OwnerQueue = owner;
                 Volatile.Write(ref entry.State, Entry.Linked);
                 if (version == null)
                 {
                     entry.Sequence = Interlocked.Increment(ref m_hot.Sequence);
+                    BeforeAppend?.Invoke(entry);
                     owner.Enqueue(entry);
                 }
                 else
@@ -676,6 +681,7 @@ namespace Opc.Ua
                     Volatile.Write(ref owner.LastAttempt, version.Value);
                 }
                 GrowTurn(owner);
+                ReleaseCount(owner);
                 return StatusCodes.Good;
             }
         }
@@ -823,6 +829,11 @@ namespace Opc.Ua
         /// Test hook run before a turn token is published.
         /// </summary>
         internal Action? BeforePublishTurn { get; set; }
+
+        /// <summary>
+        /// Test hook run after a new entry is marked linked and before it is appended.
+        /// </summary>
+        internal Action<Entry>? BeforeAppend { get; set; }
 
         /// <summary>
         /// Claims the oldest linked request of an owner: returned heads first, then the FIFO.
@@ -1697,8 +1708,8 @@ namespace Opc.Ua
             /// is written afterwards. Until it is written the entry is counted but not visible,
             /// which selection already allows for. The previous tail cannot leave the FIFO, and
             /// so cannot be reused, before the link is written: a selection stops at a node
-            /// without a successor, and a retirement waits for the link (see
-            /// <see cref="ReleaseRetired"/>).
+            /// without a successor, and the caller holds a count that keeps the FIFO from
+            /// retiring until the append is done.
             /// </remarks>
             public void Enqueue(Entry entry)
             {
@@ -1716,13 +1727,8 @@ namespace Opc.Ua
             {
                 lock (this)
                 {
-                    if (m_released)
-                    {
-                        // The FIFO retired while the head was on its way back: a cancellation
-                        // claimed it and dropped the last count. Nothing serves the list any
-                        // more, so it keeps no reference.
-                        return;
-                    }
+                    // the caller's count keeps the FIFO from retiring
+                    Debug.Assert(!m_released, "A head was returned to a retired FIFO.");
                     entry.AddReference();
                     m_returned ??= [];
                     int index = m_returned.Count;
@@ -1798,6 +1804,12 @@ namespace Opc.Ua
                     bool claimed;
                     lock (this)
                     {
+                        if (m_released)
+                        {
+                            // A selection that saw the FIFO before it retired: the retirement
+                            // alone walks and releases the detached chain.
+                            return false;
+                        }
                         head = m_head;
                         QueueNode? next = Volatile.Read(ref head.Next);
                         if (next == null)
@@ -1829,42 +1841,31 @@ namespace Opc.Ua
             /// admission can add to any more, and the FIFO's sentinel, so they return to the pool.
             /// </summary>
             /// <remarks>
-            /// An admission whose request was cancelled can lose its count before it has written
-            /// its link, so the FIFO can retire while an append is still in progress. The tail is
-            /// swapped for a detached node, so a later append cannot reach the FIFO's entries,
-            /// and the walk waits at each node for the link of an append that already swapped the
-            /// tail: no entry goes back to the pool while an append still writes into it. A head
-            /// still on its way back sees the FIFO released and is not kept.
+            /// Every admission holds a count of the FIFO until its append or return is written,
+            /// so no append is in progress once the FIFO retired and the chain is complete. A
+            /// selection that saw the FIFO before it retired finds it released under the gate
+            /// and leaves the chain alone, so the walk below is its only reader.
             /// </remarks>
             public void ReleaseRetired()
             {
-                QueueNode node;
-                QueueNode last;
+                QueueNode? node;
                 List<Entry>? returned;
                 lock (this)
                 {
                     node = m_head;
-                    last = Interlocked.Exchange(ref m_tail, s_retiredTail);
                     Volatile.Write(ref m_head, this);
+                    Volatile.Write(ref m_tail, this);
                     returned = m_returned;
                     m_returned = null;
                     Volatile.Write(ref m_returnedCount, 0);
                     m_released = true;
                 }
-                var spinner = new SpinWait();
-                while (!ReferenceEquals(node, last))
+                while (node != null)
                 {
                     QueueNode? next = Volatile.Read(ref node.Next);
-                    if (next == null)
-                    {
-                        // an append swapped the tail but has not written this link yet
-                        spinner.SpinOnce();
-                        continue;
-                    }
                     Release(node);
                     node = next;
                 }
-                Release(node);
                 if (returned != null)
                 {
                     foreach (Entry entry in returned)
@@ -1885,13 +1886,6 @@ namespace Opc.Ua
                     entry.ReleaseReference();
                 }
             }
-
-            /// <summary>
-            /// The tail of every retired FIFO: an append that lost its count to a cancellation
-            /// before it swapped the tail links its (already claimed) entry here, out of reach of
-            /// the retired FIFO's entries. The node is never read.
-            /// </summary>
-            private static readonly QueueNode s_retiredTail = new();
 
             private QueueNode m_head;
             private QueueNode m_tail;
