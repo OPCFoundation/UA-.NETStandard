@@ -456,7 +456,11 @@ namespace Opc.Ua.PubSub.Udp.Dtls
             }
         }
 
-        private static bool IsSameHost(IPAddress left, IPAddress right)
+        /// <summary>
+        /// Whether two source addresses are the same host; an IPv4 address and its
+        /// IPv4-mapped IPv6 form, as a dual-stack socket reports it, are one host.
+        /// </summary>
+        internal static bool IsSameHost(IPAddress left, IPAddress right)
         {
             if (left.IsIPv4MappedToIPv6)
             {

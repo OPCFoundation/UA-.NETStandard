@@ -391,6 +391,24 @@ namespace Opc.Ua.PubSub.Udp.Tests.Dtls
             }
         }
 
+        /// <summary>
+        /// Waiting ClientHellos are kept one per host. A dual-stack socket reports an
+        /// IPv4 peer in its IPv4-mapped IPv6 form, which is the same host.
+        /// </summary>
+        [TestCase("192.0.2.1", "192.0.2.1", true)]
+        [TestCase("192.0.2.1", "::ffff:192.0.2.1", true)]
+        [TestCase("::ffff:192.0.2.1", "192.0.2.1", true)]
+        [TestCase("::ffff:192.0.2.1", "::ffff:192.0.2.2", false)]
+        [TestCase("192.0.2.1", "192.0.2.2", false)]
+        [TestCase("2001:db8::1", "2001:db8::1", true)]
+        [TestCase("2001:db8::1", "192.0.2.1", false)]
+        public void WaitingClientHellosAreCountedPerHost(string left, string right, bool sameHost)
+        {
+            Assert.That(
+                DtlsHandshakeContext.IsSameHost(IPAddress.Parse(left), IPAddress.Parse(right)),
+                Is.EqualTo(sameHost));
+        }
+
         [Test]
         public async Task CipherDowngradeIsRejectedAsync()
         {
