@@ -1127,7 +1127,7 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Returns the namespace default permissions remembered for this service
-        /// request by <see cref="SetDefaultPermissions"/>.
+        /// request by <see cref="SetDefaultPermissions(NamespaceDefaultPermissions)"/>.
         /// </summary>
         /// <remarks>
         /// Permission checks read the DefaultAccessRestrictions, DefaultRolePermissions
@@ -1137,17 +1137,24 @@ namespace Opc.Ua.Server
         /// that depend on the caller (read callbacks) for one service request. Contexts
         /// that are not a service request (monitored item and session contexts, which can
         /// be kept for a long time) remember nothing here, so a changed dynamic default
-        /// applies to them at once. Entries are indexed by namespace index: a slot array
-        /// for the first <see cref="kDefaultPermissionSlots"/> namespaces, sized to the highest
-        /// index seen, and a concurrent dictionary beyond it.
+        /// applies to them at once. The first namespace of a request is kept in a field of
+        /// its own, so a request over one namespace allocates no index. The others are
+        /// indexed by namespace index: a slot array for the first
+        /// <see cref="kDefaultPermissionSlots"/> namespaces, sized to the highest index seen,
+        /// and a concurrent dictionary beyond it.
         /// </remarks>
         internal bool TryGetDefaultPermissions(
             ushort namespaceIndex,
             out NamespaceDefaultPermissions permissions)
         {
-            StrongBox<NamespaceDefaultPermissions>? entry = null;
-            if (namespaceIndex < kDefaultPermissionSlots)
+            StrongBox<NamespaceDefaultPermissions>? entry = Volatile.Read(ref m_firstDefaultPermissions);
+            if (entry != null && entry.Value.NamespaceIndex == namespaceIndex)
             {
+                // the first namespace of the request
+            }
+            else if (namespaceIndex < kDefaultPermissionSlots)
+            {
+                entry = null;
                 StrongBox<NamespaceDefaultPermissions>?[]? slots = Volatile.Read(ref m_defaultPermissionSlots);
                 if (slots != null && namespaceIndex < slots.Length)
                 {
@@ -1156,6 +1163,7 @@ namespace Opc.Ua.Server
             }
             else
             {
+                entry = null;
                 ConcurrentDictionary<ushort, StrongBox<NamespaceDefaultPermissions>>? overflow =
                     Volatile.Read(ref m_defaultPermissionOverflow);
                 overflow?.TryGetValue(namespaceIndex, out entry);
@@ -1178,16 +1186,58 @@ namespace Opc.Ua.Server
         /// </summary>
         internal void SetDefaultPermissions(NamespaceDefaultPermissions permissions)
         {
-            if (RequestType == RequestType.Unknown ||
-                m_defaultPermissionCacheDisabled ||
-                !StatusCode.IsGood(permissions.Status) ||
-                permissions.Generation != NamespaceDefaultPermissionReader.Generation)
+            if (IsRemembered(permissions))
             {
+                Remember(new StrongBox<NamespaceDefaultPermissions>(permissions));
+            }
+        }
+
+        /// <summary>
+        /// Remembers namespace default permissions held in a box that is shared and never
+        /// changed: defaults without role entries are the same for every caller, so requests
+        /// share one box instead of allocating one each.
+        /// </summary>
+        internal void SetDefaultPermissions(StrongBox<NamespaceDefaultPermissions> shared)
+        {
+            if (IsRemembered(shared.Value))
+            {
+                Remember(shared);
+            }
+        }
+
+        /// <summary>
+        /// Whether this context remembers the given defaults.
+        /// </summary>
+        private bool IsRemembered(in NamespaceDefaultPermissions permissions)
+        {
+            return RequestType != RequestType.Unknown &&
+                !m_defaultPermissionCacheDisabled &&
+                StatusCode.IsGood(permissions.Status) &&
+                permissions.Generation == NamespaceDefaultPermissionReader.Generation;
+        }
+
+        /// <summary>
+        /// Stores an entry: in the field of the first namespace, else by namespace index.
+        /// </summary>
+        private void Remember(StrongBox<NamespaceDefaultPermissions> entry)
+        {
+            ushort namespaceIndex = entry.Value.NamespaceIndex;
+            StrongBox<NamespaceDefaultPermissions>? first = Volatile.Read(ref m_firstDefaultPermissions);
+            if (first == null)
+            {
+                first = Interlocked.CompareExchange(ref m_firstDefaultPermissions, entry, null);
+                if (first == null)
+                {
+                    return;
+                }
+            }
+
+            if (first.Value.NamespaceIndex == namespaceIndex)
+            {
+                Volatile.Write(ref m_firstDefaultPermissions, entry);
                 return;
             }
 
-            var entry = new StrongBox<NamespaceDefaultPermissions>(permissions);
-            ushort namespaceIndex = permissions.NamespaceIndex;
             if (namespaceIndex < kDefaultPermissionSlots)
             {
                 StrongBox<NamespaceDefaultPermissions>?[] slots = GetDefaultPermissionSlots(namespaceIndex);
@@ -1253,6 +1303,7 @@ namespace Opc.Ua.Server
         internal void DisableDefaultPermissionCache()
         {
             m_defaultPermissionCacheDisabled = true;
+            Volatile.Write(ref m_firstDefaultPermissions, null);
             Volatile.Write(ref m_defaultPermissionSlots, null);
             Volatile.Write(ref m_defaultPermissionOverflow, null);
         }
@@ -1476,6 +1527,7 @@ namespace Opc.Ua.Server
         private readonly Action? m_beforeRoutingBootstrap;
 
         private SystemContextCache? m_systemContextCache;
+        private StrongBox<NamespaceDefaultPermissions>? m_firstDefaultPermissions;
         private StrongBox<NamespaceDefaultPermissions>?[]? m_defaultPermissionSlots;
         private ConcurrentDictionary<ushort, StrongBox<NamespaceDefaultPermissions>>? m_defaultPermissionOverflow;
         private const int kDefaultPermissionSlots = 64;

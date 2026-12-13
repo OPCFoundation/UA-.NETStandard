@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
@@ -685,6 +686,8 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         /// An entry that left its owner's FIFO, such as a held Publish, must not keep the
         /// entries queued after it reachable once they left the FIFO as well: the owner keeps a
         /// backlog, so its FIFO is never retired, and the chain would grow per dispatched request.
+        /// An entry that is no longer the FIFO's sentinel is unlinked, so completed entries
+        /// return to the pool and are reused instead of piling up.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
@@ -698,23 +701,15 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             Enqueue(queue, new TestRequest(token));
             FairRequestQueue.Entry held = Dequeue(queue);
 
-            var released = new List<WeakReference>();
+            var released = new HashSet<FairRequestQueue.Entry>();
             for (int ii = 0; ii < dispatched; ii++)
             {
                 released.Add(DispatchOneKeepingBacklog(queue, token));
             }
 
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-
-            // the entry dequeued last is the FIFO's sentinel and stays reachable from the FIFO
-            int reachable = 0;
-            for (int ii = 0; ii < released.Count - 1; ii++)
-            {
-                reachable += released[ii].IsAlive ? 1 : 0;
-            }
-            Assert.That(reachable, Is.Zero, "completed entries are kept reachable by the held entry");
+            Assert.That(held.Next, Is.Null, "the held entry links the entries queued after it");
+            Assert.That(released, Does.Not.Contain(held));
+            Assert.That(released, Has.Count.LessThanOrEqualTo(3), "completed entries are not reused");
             Assert.That(held.Request, Is.Not.Null);
 
             held.Dispose();
@@ -726,12 +721,12 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         /// Admits one request of the owner and dispatches and completes the oldest one.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static WeakReference DispatchOneKeepingBacklog(FairRequestQueue queue, NodeId token)
+        private static FairRequestQueue.Entry DispatchOneKeepingBacklog(FairRequestQueue queue, NodeId token)
         {
             Enqueue(queue, new TestRequest(token));
             FairRequestQueue.Entry entry = Dequeue(queue);
             entry.Dispose();
-            return new WeakReference(entry);
+            return entry;
         }
 
         /// <summary>
@@ -812,6 +807,8 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var request = new TestRequest(token, serviceRequest: new PublishRequest(), payloadReleasingSink: true);
             Enqueue(queue, request);
             FairRequestQueue.Entry entry = Dequeue(queue);
+            // like the parking dispatch, which swaps the charge while the request may complete
+            entry.AddReference();
             Assert.That(request.ParkSink.RetainedCost, Is.GreaterThan(0).And.LessThan(requestCost));
 
             // a sink that keeps its payload has nothing to swap
@@ -826,6 +823,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             Assert.That(provider.TotalUsed, Is.Zero);
             entry.ReleaseRequestCost(request.ParkSink);
             Assert.That(provider.TotalUsed, Is.Zero);
+            entry.ReleaseReference();
         }
 
         /// <summary>
@@ -2510,8 +2508,10 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                             FairRequestQueue.Entry entry =
                                 await queue.DequeueAsync(deadline.Token).ConfigureAwait(false);
                             Interlocked.Increment(ref dispatched);
+                            // disposing returns the entry to the pool: take the request first
+                            var request = (TestRequest)entry.Request;
                             entry.Dispose();
-                            ((TestRequest)entry.Request).OperationCompleted(null, StatusCodes.Good);
+                            request.OperationCompleted(null, StatusCodes.Good);
                         }
                     }
                     catch (OperationCanceledException)
@@ -2542,6 +2542,79 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             await Task.WhenAll(workers).WaitAsync(deadline.Token).ConfigureAwait(false);
 
             Assert.That(dispatched, Is.EqualTo(ownerCount * inFlight * rounds));
+            Assert.That(queue.Count, Is.Zero);
+            Assert.That(queue.OwnerCount, Is.Zero);
+            Assert.That(provider.TotalUsed, Is.Zero);
+        }
+
+        /// <summary>
+        /// Pooled entries are reused heavily while many admissions append to one owner FIFO at
+        /// once: every request is dispatched exactly once, no entry is handed to two dispatches
+        /// that are in flight together, and the queue ends empty.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task PooledEntriesAreNeverSharedByRequestsInFlightAsync(bool useFairScheduling)
+        {
+            const int producers = 32;
+            const int rounds = 500;
+            var provider = new TestProvider(executionCapacity: 1000) { UseFairScheduling = useFairScheduling };
+            NodeId owner = provider.AddOwner("shared", queueLimit: 1000);
+            using var queue = CreateQueue(provider, maxQueued: 1000);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var inFlight = new ConcurrentDictionary<FairRequestQueue.Entry, byte>();
+            int dispatched = 0;
+            int shared = 0;
+
+            Task[] workers = new Task[8];
+            for (int w = 0; w < workers.Length; w++)
+            {
+                workers[w] = Task.Run(async () =>
+                {
+                    try
+                    {
+                        while (true)
+                        {
+                            FairRequestQueue.Entry entry =
+                                await queue.DequeueAsync(deadline.Token).ConfigureAwait(false);
+                            if (!inFlight.TryAdd(entry, 0))
+                            {
+                                Interlocked.Increment(ref shared);
+                            }
+                            Interlocked.Increment(ref dispatched);
+                            var request = (TestRequest)entry.Request;
+                            inFlight.TryRemove(entry, out _);
+                            entry.Dispose();
+                            request.OperationCompleted(null, StatusCodes.Good);
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // stopped
+                    }
+                });
+            }
+
+            Task[] clients = new Task[producers];
+            for (int c = 0; c < clients.Length; c++)
+            {
+                clients[c] = Task.Run(async () =>
+                {
+                    for (int ii = 0; ii < rounds; ii++)
+                    {
+                        var request = new TestRequest(owner, (uint)ii);
+                        Assert.That(queue.TryEnqueue(request, default, out StatusCode status), Is.True, status.ToString());
+                        await request.Completed.Task.WaitAsync(deadline.Token).ConfigureAwait(false);
+                    }
+                });
+            }
+
+            await Task.WhenAll(clients).WaitAsync(deadline.Token).ConfigureAwait(false);
+            queue.Dispose();
+            await Task.WhenAll(workers).WaitAsync(deadline.Token).ConfigureAwait(false);
+
+            Assert.That(dispatched, Is.EqualTo(producers * rounds));
+            Assert.That(shared, Is.Zero, "a pooled entry was handed to two requests in flight");
             Assert.That(queue.Count, Is.Zero);
             Assert.That(queue.OwnerCount, Is.Zero);
             Assert.That(provider.TotalUsed, Is.Zero);

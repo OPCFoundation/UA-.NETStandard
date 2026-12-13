@@ -3,6 +3,7 @@
 
 using System;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 namespace Opc.Ua.Server
@@ -121,6 +122,20 @@ namespace Opc.Ua.Server
         /// </summary>
         public bool TryGet(ushort namespaceIndex, out NamespaceDefaultPermissions permissions)
         {
+            return TryGet(namespaceIndex, out permissions, out _);
+        }
+
+        /// <summary>
+        /// Returns the cached defaults of <paramref name="namespaceIndex"/> when they are current.
+        /// Defaults without role entries hold nothing a caller can change, so they also come in
+        /// <paramref name="shared"/>, a box shared by every request that must not be changed;
+        /// otherwise <paramref name="shared"/> is <c>null</c> and the role entries are copied.
+        /// </summary>
+        public bool TryGet(
+            ushort namespaceIndex,
+            out NamespaceDefaultPermissions permissions,
+            out StrongBox<NamespaceDefaultPermissions>? shared)
+        {
             Entry?[] entries = Volatile.Read(ref m_entries);
             if (namespaceIndex < entries.Length)
             {
@@ -129,12 +144,14 @@ namespace Opc.Ua.Server
                     entry.Value.Generation == NamespaceDefaultPermissionReader.Generation &&
                     entry.IsCurrent())
                 {
-                    permissions = Copy(entry.Value);
+                    shared = entry.Shared;
+                    permissions = shared != null ? shared.Value : Copy(entry.Value);
                     return true;
                 }
             }
 
             permissions = default;
+            shared = null;
             return false;
         }
 
@@ -398,9 +415,19 @@ namespace Opc.Ua.Server
                 m_roles = roles;
                 m_userRoles = userRoles;
                 Value = value;
+                if (value.DefaultRolePermissions.Count == 0 && value.DefaultUserRolePermissions.Count == 0)
+                {
+                    Shared = new StrongBox<NamespaceDefaultPermissions>(value);
+                }
             }
 
             public NamespaceDefaultPermissions Value { get; }
+
+            /// <summary>
+            /// The value in a box shared by every request, when it has no role entries that a
+            /// caller could change; otherwise <c>null</c>.
+            /// </summary>
+            public StrongBox<NamespaceDefaultPermissions>? Shared { get; }
 
             /// <summary>
             /// Lock-free check that the properties the value was decoded from are still the

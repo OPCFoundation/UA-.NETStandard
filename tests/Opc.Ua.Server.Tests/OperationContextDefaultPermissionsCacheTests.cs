@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -48,6 +49,40 @@ namespace Opc.Ua.Server.Tests
             Assert.That(ns3.DefaultAccessRestrictions, Is.EqualTo(AccessRestrictionType.None));
             Assert.That(ns3.DefaultRolePermissions.IsNull, Is.True);
             Assert.That(operation.TryGetDefaultPermissions(4, out _), Is.False);
+        }
+
+        /// <summary>
+        /// Requests share one box of defaults without role entries; each request still returns
+        /// its own namespaces, the first one replaced in place, and a shared box of a retired
+        /// generation is not remembered.
+        /// </summary>
+        [Test]
+        public void ServiceRequestsShareBoxedDefaults()
+        {
+            var shared = new StrongBox<NamespaceDefaultPermissions>(new NamespaceDefaultPermissions(
+                2, AccessRestrictionType.SigningRequired, default, default));
+            using OperationContext first = CreateOperation(RequestType.Read);
+            using OperationContext second = CreateOperation(RequestType.Read);
+
+            first.SetDefaultPermissions(shared);
+            second.SetDefaultPermissions(shared);
+            second.SetDefaultPermissions(new NamespaceDefaultPermissions(
+                3, AccessRestrictionType.None, default, default));
+            second.SetDefaultPermissions(new NamespaceDefaultPermissions(
+                2, AccessRestrictionType.EncryptionRequired, default, default));
+
+            Assert.That(first.TryGetDefaultPermissions(2, out NamespaceDefaultPermissions a), Is.True);
+            Assert.That(a.DefaultAccessRestrictions, Is.EqualTo(AccessRestrictionType.SigningRequired));
+            Assert.That(first.TryGetDefaultPermissions(3, out _), Is.False);
+            Assert.That(second.TryGetDefaultPermissions(2, out NamespaceDefaultPermissions b), Is.True);
+            Assert.That(b.DefaultAccessRestrictions, Is.EqualTo(AccessRestrictionType.EncryptionRequired));
+            Assert.That(second.TryGetDefaultPermissions(3, out NamespaceDefaultPermissions c), Is.True);
+            Assert.That(c.NamespaceIndex, Is.EqualTo(3));
+
+            NamespaceDefaultPermissionReader.Invalidate();
+            using OperationContext third = CreateOperation(RequestType.Read);
+            third.SetDefaultPermissions(shared);
+            Assert.That(third.TryGetDefaultPermissions(2, out _), Is.False);
         }
 
         /// <summary>

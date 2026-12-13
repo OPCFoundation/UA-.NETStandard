@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -207,10 +208,25 @@ namespace Opc.Ua.Server
             }
 
             if (configuration is INamespaceDefaultPermissionCacheProvider provider &&
-                provider.DefaultPermissionCache.TryGet(namespaceIndex, out permissions))
+                provider.DefaultPermissionCache.TryGet(
+                    namespaceIndex,
+                    out permissions,
+                    out StrongBox<NamespaceDefaultPermissions>? shared))
             {
-                // the hit is a private copy: share it with the rest of this request only.
-                operationContext?.SetDefaultPermissions(permissions);
+                if (operationContext != null)
+                {
+                    // Defaults without role entries come in a box every request shares; a hit
+                    // with role entries is a private copy: share it with the rest of this
+                    // request only.
+                    if (shared != null)
+                    {
+                        operationContext.SetDefaultPermissions(shared);
+                    }
+                    else
+                    {
+                        operationContext.SetDefaultPermissions(permissions);
+                    }
+                }
                 return true;
             }
 
@@ -250,8 +266,65 @@ namespace Opc.Ua.Server
                     versions);
             }
 
-            operationContext?.SetDefaultPermissions(result);
+            if (operationContext != null)
+            {
+                // A namespace without a metadata node has the same empty defaults for every
+                // caller: requests share one box per namespace and generation.
+                if (state == null && StatusCode.IsGood(result.Status))
+                {
+                    operationContext.SetDefaultPermissions(GetUnconfigured(result));
+                }
+                else
+                {
+                    operationContext.SetDefaultPermissions(result);
+                }
+            }
             return result;
+        }
+
+        /// <summary>
+        /// Returns the shared box of the empty defaults of a namespace without a metadata node,
+        /// for the generation of <paramref name="result"/>. The box is never changed.
+        /// </summary>
+        private static StrongBox<NamespaceDefaultPermissions> GetUnconfigured(in NamespaceDefaultPermissions result)
+        {
+            ushort namespaceIndex = result.NamespaceIndex;
+            StrongBox<NamespaceDefaultPermissions>?[] boxes = Volatile.Read(ref s_unconfigured);
+            if (namespaceIndex < boxes.Length)
+            {
+                StrongBox<NamespaceDefaultPermissions>? box = Volatile.Read(ref boxes[namespaceIndex]);
+                if (box != null && box.Value.Generation == result.Generation)
+                {
+                    return box;
+                }
+            }
+
+            var created = new StrongBox<NamespaceDefaultPermissions>(result);
+            if (namespaceIndex < kMaxUnconfiguredBoxes)
+            {
+                if (namespaceIndex >= boxes.Length)
+                {
+                    int length = boxes.Length;
+                    while (length <= namespaceIndex)
+                    {
+                        length *= 2;
+                    }
+
+                    var grown = new StrongBox<NamespaceDefaultPermissions>?[length];
+                    Array.Copy(boxes, grown, boxes.Length);
+                    // a lost grow or store only costs another box later
+                    boxes = Interlocked.CompareExchange(ref s_unconfigured, grown, boxes) == boxes
+                        ? grown
+                        : Volatile.Read(ref s_unconfigured);
+                }
+
+                if (namespaceIndex < boxes.Length)
+                {
+                    Volatile.Write(ref boxes[namespaceIndex], created);
+                }
+            }
+
+            return created;
         }
 
         /// <summary>
@@ -538,5 +611,18 @@ namespace Opc.Ua.Server
         }
 
         private static long s_generation;
+
+        /// <summary>
+        /// The namespaces whose empty defaults are kept in a shared box; requests over higher
+        /// indexes allocate a box each.
+        /// </summary>
+        private const int kMaxUnconfiguredBoxes = 4096;
+
+        /// <summary>
+        /// The shared boxes of the empty defaults of namespaces without a metadata node, by
+        /// namespace index.
+        /// </summary>
+        private static StrongBox<NamespaceDefaultPermissions>?[] s_unconfigured =
+            new StrongBox<NamespaceDefaultPermissions>?[16];
     }
 }
