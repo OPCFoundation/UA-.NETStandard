@@ -151,6 +151,7 @@ namespace Opc.Ua
             Entry entry = m_entries.Get();
             entry.Initialize(request, owner, cancellationToken);
             Entry? pending = entry;
+            bool pinned = false;
             try
             {
                 if (!TryAcquire(ResourceIsolationStage.RequestQueue, owner, 1, ref entry.SlotHold) ||
@@ -194,7 +195,11 @@ namespace Opc.Ua
                     error = StatusCodes.BadServerTooBusy;
                     return false;
                 }
-                error = Link(entry, version: null);
+                // Once linked, a stop can complete the request and its entry can go back to the
+                // pool: the admission keeps the entry until it has checked for the stop.
+                entry.AddReference();
+                pinned = true;
+                error = Link(entry, version: null, out OwnerQueue? fifo);
                 if (StatusCode.IsBad(error))
                 {
                     Interlocked.Decrement(ref m_hot.Count);
@@ -204,7 +209,9 @@ namespace Opc.Ua
                 {
                     // Stopped after linking: either this admission takes the entry back,
                     // or the stop already completed it and the queue owned it.
-                    if (TryUnlink(entry))
+                    bool takenBack = TryUnlink(entry);
+                    DrainStopped(fifo!);
+                    if (takenBack)
                     {
                         error = StatusCodes.BadServerHalted;
                         return false;
@@ -218,6 +225,10 @@ namespace Opc.Ua
             }
             finally
             {
+                if (pinned)
+                {
+                    entry.ReleaseReference();
+                }
                 pending?.Dispose();
             }
         }
@@ -411,6 +422,34 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Completes the requests still linked in an owner FIFO after the stop drained it.
+        /// </summary>
+        /// <remarks>
+        /// An admission links its entry in two steps: it swaps the FIFO tail, then links the
+        /// previous tail to it. Until the second step the entry and every entry linked behind it
+        /// are out of reach, so the stop's drain can miss admissions that already succeeded. The
+        /// admission that finishes its link after the stop drains the FIFO again, which reaches
+        /// every entry it hid.
+        /// </remarks>
+        private void DrainStopped(OwnerQueue owner)
+        {
+            List<Entry>? pending = null;
+            while (TryTake(owner, out Entry? entry))
+            {
+                (pending ??= []).Add(entry);
+            }
+            if (pending == null)
+            {
+                return;
+            }
+            Changed();
+            foreach (Entry entry in pending)
+            {
+                DisposeAndComplete(entry, StatusCodes.BadServerHalted);
+            }
+        }
+
+        /// <summary>
         /// Admits one stage into an entry's hold: by value when the provider returns
         /// reservations, otherwise as a provider lease.
         /// </summary>
@@ -574,9 +613,13 @@ namespace Opc.Ua
         /// grants the owner turn tokens for it. <paramref name="version"/> is the capacity version
         /// a relinked head failed admission at, or null for a new admission.
         /// </summary>
+        /// <param name="entry">The request to link.</param>
+        /// <param name="version">The capacity version of a relinked head, or null.</param>
+        /// <param name="fifo">The FIFO the request was linked into, or null.</param>
         /// <returns>Good, or the status that ends a request that cannot be linked.</returns>
-        private StatusCode Link(Entry entry, long? version)
+        private StatusCode Link(Entry entry, long? version, out OwnerQueue? fifo)
         {
+            fifo = null;
             string schedulingKey = m_useFairScheduling ? entry.Owner.Key : string.Empty;
             var spinner = new SpinWait();
             while (true)
@@ -605,6 +648,7 @@ namespace Opc.Ua
                     ReleaseCount(owner);
                     return status;
                 }
+                fifo = owner;
                 entry.OwnerQueue = owner;
                 Volatile.Write(ref entry.State, Entry.Linked);
                 if (version == null)
@@ -630,17 +674,26 @@ namespace Opc.Ua
         private StatusCode Relink(Entry entry, long version)
         {
             Interlocked.Increment(ref m_hot.Count);
-            StatusCode status = Link(entry, version);
-            if (StatusCode.IsBad(status))
+            // a stop can complete the relinked request: keep the entry until the check below
+            entry.AddReference();
+            try
             {
-                Interlocked.Decrement(ref m_hot.Count);
-                return status;
+                StatusCode status = Link(entry, version, out _);
+                if (StatusCode.IsBad(status))
+                {
+                    Interlocked.Decrement(ref m_hot.Count);
+                    return status;
+                }
+                if (IsStopped() && TryUnlink(entry))
+                {
+                    return StatusCodes.BadServerHalted;
+                }
+                return StatusCodes.Good;
             }
-            if (IsStopped() && TryUnlink(entry))
+            finally
             {
-                return StatusCodes.BadServerHalted;
+                entry.ReleaseReference();
             }
-            return StatusCodes.Good;
         }
 
         /// <summary>
