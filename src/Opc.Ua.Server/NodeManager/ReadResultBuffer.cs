@@ -214,6 +214,11 @@ namespace Opc.Ua.Server
             // before it is rented again, it sees no results.
             Results = default;
             DiagnosticInfos = default;
+
+            // an idle response must not keep the diagnostics, string table or additional
+            // header of its last request alive, nor a header that replaced its own.
+            ResetHeader(m_header);
+            ResponseHeader = m_header;
         }
 
         /// <summary>

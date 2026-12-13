@@ -290,6 +290,31 @@ namespace Opc.Ua.Server.Tests
             Assert.That(buffer.Values[0].WrappedValue.GetInt32(), Is.EqualTo(6));
         }
 
+        /// <summary>
+        /// A reused response keeps nothing of its last request's header while it is idle,
+        /// and drops a header that replaced its own.
+        /// </summary>
+        [Test]
+        public void ReuseReleasesTheHeaderOfTheLastRequest()
+        {
+            ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(1);
+            PooledReadResponse response = buffer.RentResponse(default);
+            ResponseHeader own = response.ResponseHeader;
+            own.ServiceDiagnostics = new DiagnosticInfo { SymbolicId = 1 };
+            own.StringTable = ["diagnostics"];
+            own.AdditionalHeader = new ExtensionObject(new Argument { Name = "extra" });
+
+            // a server that replaced the header instead of filling the one it was given.
+            response.ResponseHeader = new ResponseHeader { RequestHandle = 9 };
+            ((IPooledEncodeable)response).Reuse();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(response.ResponseHeader, Is.SameAs(own));
+                Assert.That(own.IsEqual(new ResponseHeader()), Is.True);
+            });
+        }
+
         private static byte[] Encode(ReadResponse response)
         {
             ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
