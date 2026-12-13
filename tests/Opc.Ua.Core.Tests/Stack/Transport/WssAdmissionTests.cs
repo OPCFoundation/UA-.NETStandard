@@ -80,10 +80,12 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         /// A response the peer does not read protects a JSON WebSocket without a session
         /// only for a short grace: the peer decides how fast it reads, so it could
         /// otherwise hold every connection slot without a credential. A request that is
-        /// still being processed keeps its connection.
+        /// still being processed keeps its connection, and a further message the peer
+        /// has begun does not extend the grace.
         /// </summary>
-        [Test]
-        public async Task ResponseThePeerDoesNotReadProtectsJsonWebSocketOnlyForAGraceAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ResponseThePeerDoesNotReadProtectsJsonWebSocketOnlyForAGraceAsync(bool beginsNextMessage)
         {
             var clock = new FakeTimeProvider();
             await using HttpsTransportListener listener = CreateListener(clock: clock, channelLifetime: 600_000);
@@ -97,6 +99,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 Assert.That(activity.TryReclaim(), Is.False, "request still being processed");
 
                 using IDisposable sending = activity.TrackSend();
+                if (beginsNextMessage)
+                {
+                    activity.BeginMessage();
+                }
                 clock.Advance(TcpListenerChannel.SessionlessWriteGrace);
                 Assert.That(activity.TryReclaim(), Is.False, "within the write grace");
 
@@ -867,6 +873,11 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             public IDisposable TrackSend()
             {
                 return (IDisposable)m_type.GetMethod("TrackSend")!.Invoke(m_activity, null)!;
+            }
+
+            public void BeginMessage()
+            {
+                m_type.GetMethod("BeginMessage")!.Invoke(m_activity, null);
             }
 
             public bool TryReclaim()

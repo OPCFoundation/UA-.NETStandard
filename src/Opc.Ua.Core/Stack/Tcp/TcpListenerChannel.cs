@@ -345,7 +345,9 @@ namespace Opc.Ua.Bindings
                     UsedBySession ||
                     !(State is TcpChannelState.Open or TcpChannelState.Faulted ||
                         (State == TcpChannelState.Connecting && IsReclaimableWhileConnecting) ||
-                        (State is TcpChannelState.Connecting or TcpChannelState.Opening && IsStalledHandshake)))
+                        (State is TcpChannelState.Connecting or TcpChannelState.Opening &&
+                            ReclaimsStalledHandshake &&
+                            IsStalledHandshake)))
                 {
                     return false;
                 }
@@ -383,6 +385,14 @@ namespace Opc.Ua.Bindings
         /// a pending request and protects the channel on its own.
         /// </summary>
         private bool IsStalledHandshake => GetElapsedSinceLastActive() > HandshakeStallGrace;
+
+        /// <summary>
+        /// Whether a handshake the peer left waiting may be closed for admission.
+        /// False unless the next handshake message is the peer's to send: a channel
+        /// that waits for this side, such as a reverse connection being handed to
+        /// its client, is not stalled by its peer.
+        /// </summary>
+        private protected virtual bool ReclaimsStalledHandshake => false;
 
         /// <summary>
         /// Whether a channel that is still connecting may be closed to make room for

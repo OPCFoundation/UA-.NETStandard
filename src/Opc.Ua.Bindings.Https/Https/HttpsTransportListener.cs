@@ -3774,14 +3774,15 @@ namespace Opc.Ua.Bindings
             /// <see cref="TcpListenerChannel.SessionlessWriteGrace"/>, as on an opc.tcp
             /// channel. The peer decides how fast it reads, so it could otherwise keep
             /// one response outstanding on every socket by reading slowly, and hold every
-            /// connection slot without a credential.
+            /// connection slot without a credential. Once that grace is over, a further
+            /// message the peer has begun does not protect the connection either.
             /// </remarks>
             public bool TryReclaim()
             {
                 lock (m_lock)
                 {
-                    if (m_closed || m_partialMessage ||
-                        (m_pendingRequests != 0 &&
+                    if (m_closed ||
+                        ((m_partialMessage || m_pendingRequests != 0) &&
                             !IsWaitingForPeerToRead(TcpListenerChannel.SessionlessWriteGrace)) ||
                         m_owner.m_quotas.SessionBindingProvider?.HasSession(ChannelId) == true)
                     {
