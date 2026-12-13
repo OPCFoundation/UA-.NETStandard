@@ -1,6 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Project Sdk="Microsoft.NET.Sdk">
-  <Import Project="Sdk.props" Sdk="Aspire.AppHost.Sdk" Version="13.6.5"
-          Condition="'$(CustomTestTarget)' == '' OR '$(CustomTestTarget)' == 'net10.0' OR '$(CustomTestTarget)' == 'net11.0'" />
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFrameworks>$(ModernTargetFrameworks)</TargetFrameworks>
@@ -9,15 +9,8 @@
     <AspireUseCliBundle>true</AspireUseCliBundle>
     <RootNamespace>UaLens.AppHost</RootNamespace>
   </PropertyGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(CustomTestTarget)' == '' OR '$(CustomTestTarget)' == 'net10.0' OR '$(CustomTestTarget)' == 'net11.0'">
     <PackageReference Include="Aspire.Hosting.AppHost" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" />
   </ItemGroup>
-  <ItemGroup>
-    <ProjectReference Include="../../samples/Di/PumpDeviceIntegrationServer/PumpDeviceIntegrationServer.csproj"
-                      SetTargetFramework="TargetFramework=$(TargetFramework)" />
-    <ProjectReference Include="../Opc.Ua.Lens/Opc.Ua.Lens.csproj"
-                      SetTargetFramework="TargetFramework=$(TargetFramework)" />
-  </ItemGroup>
-  <Import Project="Sdk.targets" Sdk="Aspire.AppHost.Sdk" Version="13.6.5"
-          Condition="'$(CustomTestTarget)' == '' OR '$(CustomTestTarget)' == 'net10.0' OR '$(CustomTestTarget)' == 'net11.0'" />
 </Project>

@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # UaLens
 
 This document covers contributor setup, packaging and artifact qualification.
@@ -22,10 +27,18 @@ dotnet run --project tools/Opc.Ua.Lens.AppHost/Opc.Ua.Lens.AppHost.csproj
 ```
 
 The AppHost is included in `UA.slnx`, but is not packaged or included in the
-installed `ualens` tool. It targets .NET 10 and selects the same framework for its
-project resources without overriding their global build properties. This lets
-solution and AppHost builds share one dependency graph instead of compiling
-shared libraries concurrently into the same output files.
+installed `ualens` tool. It uses Aspire 17 path-based project resources
+(`AddDotnetProject`), so it has no project references: Aspire builds the pump
+server and Lens when the AppHost starts, for net10.0 only. It sets the
+`UaLensAppHostTargetFramework` build environment variable, which
+[`targets.props`](../../targets.props) turns into `TargetFramework` for just those
+two projects so that Aspire can ask each one for its run command.
+
+`dotnet run` starts the AppHost through the Aspire CLI, which trusts the HTTPS
+development certificate first. The AppHost uses the Aspire CLI bundle in
+`~/.aspire/bundle` (or `$env:ASPIRE_HOME`) without checking its version. If an
+older bundle is installed there, install the pinned one with
+`./.github/scripts/install-aspire-bundle.ps1`.
 
 Override AppHost settings with standard configuration environment variables,
 for example `UaLens__SecurityMode`, `UaLens__SecurityPolicy`,
