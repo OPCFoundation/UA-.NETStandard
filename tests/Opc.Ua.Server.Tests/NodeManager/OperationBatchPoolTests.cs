@@ -77,8 +77,49 @@ namespace Opc.Ua.Server.Tests
             second.Return();
         }
 
+        /// <summary>
+        /// When every slot is taken, a returned batch is dropped instead of kept, so the
+        /// pool never holds more batches than it has slots.
+        /// </summary>
+        [Test]
+        public void ReturnDropsTheBatchWhenThePoolIsFull()
+        {
+            // more than the largest pool (64 slots) can hold.
+            const int count = 80;
+            var errors = new ServiceResult[1];
+            var rented = new OperationBatch<PoolProbe3, int>[count];
+            for (int ii = 0; ii < count; ii++)
+            {
+                rented[ii] = OperationBatch<PoolProbe3, int>.Rent(default, null, null, null, errors, null);
+            }
+            foreach (OperationBatch<PoolProbe3, int> batch in rented)
+            {
+                batch.Return();
+            }
+
+            var returned = new System.Collections.Generic.HashSet<OperationBatch<PoolProbe3, int>>(rented);
+            var again = new OperationBatch<PoolProbe3, int>[count];
+            int reused = 0;
+            for (int ii = 0; ii < count; ii++)
+            {
+                again[ii] = OperationBatch<PoolProbe3, int>.Rent(default, null, null, null, errors, null);
+                if (returned.Contains(again[ii]))
+                {
+                    reused++;
+                }
+            }
+            foreach (OperationBatch<PoolProbe3, int> batch in again)
+            {
+                batch.Return();
+            }
+
+            Assert.That(reused, Is.GreaterThan(0).And.LessThan(count));
+        }
+
         private sealed class PoolProbe;
 
         private sealed class PoolProbe2;
+
+        private sealed class PoolProbe3;
     }
 }
