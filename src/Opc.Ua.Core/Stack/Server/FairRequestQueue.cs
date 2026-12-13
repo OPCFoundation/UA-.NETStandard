@@ -72,7 +72,7 @@ namespace Opc.Ua
             m_complete = complete ?? throw new ArgumentNullException(nameof(complete));
             m_enqueueTimestamp = enqueueTimestamp;
             m_hot.SpinScore = kMaxSpinScore;
-            m_entries = new ObjectPool<Entry>(() => new Entry(this), m_maxQueuedRequests);
+            m_entries = new ObjectPool<Entry>(NewEntry, m_maxQueuedRequests);
             m_provider.CapacityAvailable += OnCapacityAvailable;
         }
 
@@ -84,6 +84,11 @@ namespace Opc.Ua
         /// heuristics, diagnostics).
         /// </remarks>
         internal int Count => Volatile.Read(ref m_hot.Count);
+
+        /// <summary>
+        /// Gets the number of entries the queue allocated, because its pool had none to reuse.
+        /// </summary>
+        internal int AllocatedEntries => Volatile.Read(ref m_allocatedEntries);
 
         /// <summary>
         /// Gets the number of scheduling FIFOs with queued requests: one per owner in weighted
@@ -419,6 +424,15 @@ namespace Opc.Ua
             {
                 DisposeAndComplete(entry, StatusCodes.BadServerHalted);
             }
+        }
+
+        /// <summary>
+        /// Allocates an entry for the pool when it has none to reuse.
+        /// </summary>
+        private Entry NewEntry()
+        {
+            Interlocked.Increment(ref m_allocatedEntries);
+            return new Entry(this);
         }
 
         /// <summary>
@@ -1683,7 +1697,8 @@ namespace Opc.Ua
             /// is written afterwards. Until it is written the entry is counted but not visible,
             /// which selection already allows for. The previous tail cannot leave the FIFO, and
             /// so cannot be reused, before the link is written: a selection stops at a node
-            /// without a successor.
+            /// without a successor, and a retirement waits for the link (see
+            /// <see cref="ReleaseRetired"/>).
             /// </remarks>
             public void Enqueue(Entry entry)
             {
@@ -1699,9 +1714,16 @@ namespace Opc.Ua
             /// </summary>
             public void Return(Entry entry)
             {
-                entry.AddReference();
                 lock (this)
                 {
+                    if (m_released)
+                    {
+                        // The FIFO retired while the head was on its way back: a cancellation
+                        // claimed it and dropped the last count. Nothing serves the list any
+                        // more, so it keeps no reference.
+                        return;
+                    }
+                    entry.AddReference();
                     m_returned ??= [];
                     int index = m_returned.Count;
                     while (index > 0 && m_returned[index - 1].Sequence > entry.Sequence)
@@ -1724,12 +1746,13 @@ namespace Opc.Ua
                     Entry? candidate = null;
                     lock (this)
                     {
-                        if (m_returned!.Count > 0)
+                        // null once the FIFO retired
+                        if (m_returned is { Count: > 0 })
                         {
                             candidate = m_returned[0];
                             m_returned.RemoveAt(0);
                         }
-                        Volatile.Write(ref m_returnedCount, m_returned.Count);
+                        Volatile.Write(ref m_returnedCount, m_returned?.Count ?? 0);
                     }
                     if (candidate == null)
                     {
@@ -1748,96 +1771,133 @@ namespace Opc.Ua
             }
 
             /// <summary>
-            /// Claims the oldest linked entry of the FIFO, if any.
+            /// Claims the oldest linked entry of the FIFO, if any. Entries claimed elsewhere are
+            /// dropped on the way.
             /// </summary>
+            /// <remarks>
+            /// The claim is made under the gate, while the entry is the FIFO's sentinel and the
+            /// FIFO still holds its reference: once the gate is left, a later selection or the
+            /// FIFO's retirement can release that reference, and a cancelled entry would go back
+            /// to the pool and could be linked again for another request before this claim.
+            /// </remarks>
             public bool TryTakeQueued([NotNullWhen(true)] out Entry? entry)
             {
-                while (TryDequeue(out entry))
+                entry = null;
+                while (true)
                 {
-                    if (entry.TryClaim())
+                    // A look without the gate that only skips it while the FIFO is empty. The
+                    // head is read again, so a sentinel that left meanwhile is not mistaken for it.
+                    QueueNode current = Volatile.Read(ref m_head);
+                    if (Volatile.Read(ref current.Next) == null &&
+                        ReferenceEquals(current, Volatile.Read(ref m_head)))
                     {
+                        return false;
+                    }
+                    QueueNode head;
+                    Entry candidate;
+                    bool claimed;
+                    lock (this)
+                    {
+                        head = m_head;
+                        QueueNode? next = Volatile.Read(ref head.Next);
+                        if (next == null)
+                        {
+                            // empty, or the next admission has not written its link yet
+                            return false;
+                        }
+                        Volatile.Write(ref m_head, next);
+                        candidate = (Entry)next;
+                        claimed = candidate.TryClaim();
+                    }
+                    // The old sentinel left the FIFO: unlink it, so a long-lived former entry
+                    // (a held Publish) does not keep every later entry of the owner reachable.
+                    Volatile.Write(ref head.Next, null);
+                    if (head is Entry sentinel)
+                    {
+                        sentinel.ReleaseReference();
+                    }
+                    if (claimed)
+                    {
+                        entry = candidate;
                         return true;
                     }
                 }
-                entry = null;
-                return false;
             }
 
             /// <summary>
-            /// Drops the entries still linked in a retired FIFO, which no admission can append
-            /// to any more, and the FIFO's sentinel, so they return to the pool.
+            /// Drops the entries still linked in a retired FIFO and its returned heads, which no
+            /// admission can add to any more, and the FIFO's sentinel, so they return to the pool.
             /// </summary>
             /// <remarks>
-            /// An admission holds its count until its entry is taken, and its entry cannot be
-            /// taken before the admission wrote the link, so no admission is still writing into
-            /// a FIFO that retired.
+            /// An admission whose request was cancelled can lose its count before it has written
+            /// its link, so the FIFO can retire while an append is still in progress. The tail is
+            /// swapped for a detached node, so a later append cannot reach the FIFO's entries,
+            /// and the walk waits at each node for the link of an append that already swapped the
+            /// tail: no entry goes back to the pool while an append still writes into it. A head
+            /// still on its way back sees the FIFO released and is not kept.
             /// </remarks>
             public void ReleaseRetired()
             {
-                QueueNode? node;
+                QueueNode node;
+                QueueNode last;
+                List<Entry>? returned;
                 lock (this)
                 {
                     node = m_head;
-                    if (ReferenceEquals(node, this))
-                    {
-                        // nothing was taken yet: the entries start behind the FIFO itself
-                        node = Next;
-                    }
+                    last = Interlocked.Exchange(ref m_tail, s_retiredTail);
                     Volatile.Write(ref m_head, this);
-                    Volatile.Write(ref m_tail, this);
-                    Volatile.Write(ref Next, null);
+                    returned = m_returned;
+                    m_returned = null;
+                    Volatile.Write(ref m_returnedCount, 0);
+                    m_released = true;
                 }
-                while (node is Entry entry)
+                var spinner = new SpinWait();
+                while (!ReferenceEquals(node, last))
                 {
-                    QueueNode? next = Volatile.Read(ref entry.Next);
-                    entry.Next = null;
-                    entry.ReleaseReference();
+                    QueueNode? next = Volatile.Read(ref node.Next);
+                    if (next == null)
+                    {
+                        // an append swapped the tail but has not written this link yet
+                        spinner.SpinOnce();
+                        continue;
+                    }
+                    Release(node);
                     node = next;
+                }
+                Release(node);
+                if (returned != null)
+                {
+                    foreach (Entry entry in returned)
+                    {
+                        entry.ReleaseReference();
+                    }
                 }
             }
 
             /// <summary>
-            /// Unlinks the head node under the gate; the removed entry becomes the new sentinel,
-            /// and the FIFO's reference to the old sentinel is released.
+            /// Unlinks a node of a retired FIFO and drops the FIFO's reference to an entry.
             /// </summary>
-            private bool TryDequeue([NotNullWhen(true)] out Entry? entry)
+            private static void Release(QueueNode node)
             {
-                entry = null;
-                // A look without the gate that only skips it while the FIFO is empty. The head
-                // is read again, so a sentinel that left meanwhile is not mistaken for it.
-                QueueNode current = Volatile.Read(ref m_head);
-                if (Volatile.Read(ref current.Next) == null &&
-                    ReferenceEquals(current, Volatile.Read(ref m_head)))
+                Volatile.Write(ref node.Next, null);
+                if (node is Entry entry)
                 {
-                    return false;
+                    entry.ReleaseReference();
                 }
-                QueueNode head;
-                lock (this)
-                {
-                    head = m_head;
-                    QueueNode? next = Volatile.Read(ref head.Next);
-                    if (next == null)
-                    {
-                        // empty, or the next admission has not written its link yet
-                        return false;
-                    }
-                    Volatile.Write(ref m_head, next);
-                    entry = (Entry)next;
-                }
-                if (head is Entry sentinel)
-                {
-                    // The old sentinel left the FIFO: unlink it, so a long-lived former entry
-                    // (a held Publish) does not keep every later entry of the owner reachable.
-                    Volatile.Write(ref sentinel.Next, null);
-                    sentinel.ReleaseReference();
-                }
-                return true;
             }
+
+            /// <summary>
+            /// The tail of every retired FIFO: an append that lost its count to a cancellation
+            /// before it swapped the tail links its (already claimed) entry here, out of reach of
+            /// the retired FIFO's entries. The node is never read.
+            /// </summary>
+            private static readonly QueueNode s_retiredTail = new();
 
             private QueueNode m_head;
             private QueueNode m_tail;
             private List<Entry>? m_returned;
             private int m_returnedCount;
+            private bool m_released;
         }
 
         /// <summary>
@@ -1860,6 +1920,11 @@ namespace Opc.Ua
         /// The entries returned by completed requests, reused by later admissions.
         /// </summary>
         private readonly ObjectPool<Entry> m_entries;
+
+        /// <summary>
+        /// The number of entries allocated when the pool had none.
+        /// </summary>
+        private int m_allocatedEntries;
 
         /// <summary>
         /// Conservative retained footprint charged for each admitted request.

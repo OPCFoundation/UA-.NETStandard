@@ -2621,6 +2621,128 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         }
 
         /// <summary>
+        /// Cancellations racing admissions, selections and FIFO retirement never let a pooled
+        /// entry be reused while a selection or an append still uses it: each request completes
+        /// exactly once, a dispatched request is one that was never completed, and the queue
+        /// ends empty.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task CancellationsRacingRetirementNeverReuseAnEntryInUseAsync(bool useFairScheduling)
+        {
+            const int producers = 16;
+            const int rounds = 400;
+            var provider = new TestProvider(executionCapacity: 1000) { UseFairScheduling = useFairScheduling };
+            NodeId[] owners = new NodeId[4];
+            for (int ii = 0; ii < owners.Length; ii++)
+            {
+                owners[ii] = provider.AddOwner("O" + ii, queueLimit: 1000);
+            }
+            using var queue = CreateQueue(provider, maxQueued: 1000);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var dispatchedRequests = new ConcurrentDictionary<TestRequest, byte>();
+            int wrongDispatches = 0;
+
+            Task[] workers = new Task[6];
+            for (int w = 0; w < workers.Length; w++)
+            {
+                workers[w] = Task.Run(async () =>
+                {
+                    try
+                    {
+                        while (true)
+                        {
+                            FairRequestQueue.Entry entry =
+                                await queue.DequeueAsync(deadline.Token).ConfigureAwait(false);
+                            var request = (TestRequest)entry.Request;
+                            if (request.CompletionCount != 0 || !dispatchedRequests.TryAdd(request, 0))
+                            {
+                                Interlocked.Increment(ref wrongDispatches);
+                            }
+                            entry.Dispose();
+                            request.OperationCompleted(null, StatusCodes.Good);
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // stopped
+                    }
+                });
+            }
+
+            var admitted = new ConcurrentBag<TestRequest>();
+            Task[] clients = new Task[producers];
+            for (int c = 0; c < clients.Length; c++)
+            {
+                int client = c;
+                clients[c] = Task.Run(async () =>
+                {
+                    for (int ii = 0; ii < rounds; ii++)
+                    {
+                        using var cancellation = new CancellationTokenSource();
+                        var request = new TestRequest(owners[(client + ii) % owners.Length], (uint)ii);
+                        Task cancel = ii % 2 == 0 ? Task.Run(cancellation.Cancel) : Task.CompletedTask;
+                        if (queue.TryEnqueue(request, cancellation.Token, out _))
+                        {
+                            admitted.Add(request);
+                            await request.Completed.Task.WaitAsync(deadline.Token).ConfigureAwait(false);
+                        }
+                        await cancel.WaitAsync(deadline.Token).ConfigureAwait(false);
+                    }
+                });
+            }
+
+            await Task.WhenAll(clients).WaitAsync(deadline.Token).ConfigureAwait(false);
+            queue.Dispose();
+            await Task.WhenAll(workers).WaitAsync(deadline.Token).ConfigureAwait(false);
+
+            Assert.That(wrongDispatches, Is.Zero, "a dispatch got a request that was already completed or dispatched");
+            foreach (TestRequest request in admitted)
+            {
+                Assert.That(request.CompletionCount, Is.EqualTo(1));
+            }
+            Assert.That(queue.Count, Is.Zero);
+            Assert.That(queue.OwnerCount, Is.Zero);
+            Assert.That(provider.TotalUsed, Is.Zero);
+        }
+
+        /// <summary>
+        /// A returned head cancelled as the last request of its owner goes back to the pool when
+        /// the owner's FIFO retires.
+        /// </summary>
+        [Test]
+        public void CancelledReturnedHeadOfARetiredFifoReturnsToThePool()
+        {
+            var provider = new TestProvider(executionCapacity: 10) { UseFairScheduling = true };
+            NodeId a = provider.AddOwner("A", executionLimit: 1);
+            NodeId b = provider.AddOwner("B");
+            using var queue = CreateQueue(provider);
+            using var cancellation = new CancellationTokenSource();
+
+            Enqueue(queue, new TestRequest(a, 1));
+            FairRequestQueue.Entry running = Dequeue(queue);
+            var blocked = new TestRequest(a, 2);
+            Enqueue(queue, blocked, cancellation.Token);
+            // the owner is at its execution limit: the head returns to the front of its FIFO
+            Assert.That(queue.TryDequeue(out _), Is.False);
+            cancellation.Cancel();
+            Assert.That(blocked.CompletionCount, Is.EqualTo(1));
+            Assert.That(queue.OwnerCount, Is.Zero);
+            running.Dispose();
+            Assert.That(queue.AllocatedEntries, Is.EqualTo(2));
+
+            // both entries are back in the pool: two more requests allocate none
+            Enqueue(queue, new TestRequest(b, 3));
+            Enqueue(queue, new TestRequest(b, 4));
+            FairRequestQueue.Entry first = Dequeue(queue);
+            FairRequestQueue.Entry second = Dequeue(queue);
+            Assert.That(queue.AllocatedEntries, Is.EqualTo(2));
+            first.Dispose();
+            second.Dispose();
+            Assert.That(provider.TotalUsed, Is.Zero);
+        }
+
+        /// <summary>
         /// A provider that admits by value got every admission of the queue as a reservation
         /// and each reservation back exactly once.
         /// </summary>
