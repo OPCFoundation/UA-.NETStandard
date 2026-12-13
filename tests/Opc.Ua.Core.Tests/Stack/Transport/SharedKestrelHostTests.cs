@@ -4,8 +4,10 @@
 #if NET6_0_OR_GREATER
 
 using System;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -342,6 +344,144 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 key, null!, "/c", _ => throw new InvalidOperationException("Host must be reused."),
                 kThumbprint).ConfigureAwait(false);
             Assert.That(SharedKestrelHostRegistry.Instance.ListenerCount(key), Is.EqualTo(3));
+        }
+
+        /// <summary>
+        /// Concurrent first requests of a listener on a shared host build its
+        /// branch once: the startup contributors add endpoint data sources to
+        /// the host's DI root, a collection that is not thread-safe and that
+        /// the host enumerates when it is disposed.
+        /// </summary>
+        [Test]
+        [CancelAfter(30000)]
+        public async Task ConcurrentFirstRequestsBuildListenerPipelineOnceAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            await using var listener = new HttpsTransportListener(Utils.UriSchemeHttps, telemetry);
+            using var contributor = new OverlapDetectingContributor();
+            listener.StartupContributors = [contributor];
+            var sharedHost = new SharedKestrelHost(NewKey(), kThumbprint);
+            sharedHost.AddListener("/", listener);
+            using ServiceProvider services = CreatePipelineServices();
+            RequestDelegate app = BuildSharedHostPipeline(services, sharedHost);
+
+            const int kRequests = 8;
+            var requests = new Task[kRequests];
+            for (int i = 0; i < kRequests; i++)
+            {
+                requests[i] = Task.Run(() => app(CreatePostContext()));
+            }
+            await Task.WhenAll(requests).ConfigureAwait(false);
+
+            Assert.That(contributor.MaxConcurrent, Is.EqualTo(1), "Branches were built concurrently.");
+            Assert.That(contributor.Invocations, Is.EqualTo(1), "The listener branch is built once.");
+        }
+
+        /// <summary>
+        /// Once a shared host stops, a request does not build a listener
+        /// branch: the host disposes the endpoint data sources the build would
+        /// add to. The request is answered with 503.
+        /// </summary>
+        [Test]
+        public async Task StoppingHostDoesNotBuildListenerPipelineAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            await using var listener = new HttpsTransportListener(Utils.UriSchemeHttps, telemetry);
+            using var contributor = new OverlapDetectingContributor();
+            listener.StartupContributors = [contributor];
+            var sharedHost = new SharedKestrelHost(NewKey(), kThumbprint);
+            sharedHost.AddListener("/", listener);
+            using ServiceProvider services = CreatePipelineServices();
+            RequestDelegate app = BuildSharedHostPipeline(services, sharedHost);
+
+            await sharedHost.StopAsync().ConfigureAwait(false);
+            HttpContext context = CreatePostContext();
+            await app(context).ConfigureAwait(false);
+
+            Assert.That(contributor.Invocations, Is.Zero);
+            Assert.That(context.Response.StatusCode, Is.EqualTo(Microsoft.AspNetCore.Http.StatusCodes.Status503ServiceUnavailable));
+        }
+
+        private static ServiceProvider CreatePipelineServices()
+        {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddOptions();
+            return services.BuildServiceProvider();
+        }
+
+        private static RequestDelegate BuildSharedHostPipeline(
+            IServiceProvider services,
+            SharedKestrelHost sharedHost)
+        {
+            var accessor = new SharedHostAccessor { Instance = sharedHost };
+            var appBuilder = new ApplicationBuilder(services);
+            new SharedHostStartup().Configure(appBuilder, accessor);
+            return appBuilder.Build();
+        }
+
+        private static DefaultHttpContext CreatePostContext()
+        {
+            // The listener is not open, so its accept gate would hold the
+            // request; an aborted request passes the gate at once.
+            return new DefaultHttpContext
+            {
+                Request =
+                {
+                    Method = HttpMethods.Post,
+                    Path = "/"
+                },
+                Response =
+                {
+                    Body = new MemoryStream()
+                },
+                RequestAborted = new CancellationToken(canceled: true)
+            };
+        }
+
+        private sealed class OverlapDetectingContributor : IHttpsListenerStartupContributor, IDisposable
+        {
+            public void Dispose()
+            {
+                m_secondBuild.Dispose();
+            }
+
+            public int Invocations => Volatile.Read(ref m_invocations);
+
+            public int MaxConcurrent => Volatile.Read(ref m_maxConcurrent);
+
+            public void Configure(IApplicationBuilder appBuilder, HttpsTransportListener listener)
+            {
+                Interlocked.Increment(ref m_invocations);
+                int active = Interlocked.Increment(ref m_active);
+                int max;
+                while (active > (max = Volatile.Read(ref m_maxConcurrent)) &&
+                    Interlocked.CompareExchange(ref m_maxConcurrent, active, max) != max)
+                {
+                }
+                try
+                {
+                    if (active == 1)
+                    {
+                        // Hold the first build open long enough for any other
+                        // request to start a concurrent one.
+                        m_secondBuild.Wait(TimeSpan.FromMilliseconds(500));
+                    }
+                    else
+                    {
+                        m_secondBuild.Set();
+                    }
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref m_active);
+                }
+            }
+
+            private readonly ManualResetEventSlim m_secondBuild = new(false);
+            private int m_invocations;
+            private int m_active;
+            private int m_maxConcurrent;
         }
 
         private sealed class DisposeTracker : IDisposable

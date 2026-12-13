@@ -184,11 +184,15 @@ namespace Opc.Ua.Bindings
                     description);
                 description.TransportProfileUri = TransportProfileUri;
 
-                // Keep the HTTPS authentication policy that requires an
-                // authenticated user when mutual TLS is disabled. WSS carries
-                // normal UASC sessions, so it uses the server's configured OPC UA
-                // user-token policies just like UA TCP, including Anonymous.
-                if (!httpsMutualTls && !Profiles.IsWssBinary(TransportProfileUri))
+                // Without mutual TLS the description above uses
+                // SecurityPolicy None. HTTPS then requires an
+                // authenticated user. WSS carries normal UASC sessions and
+                // offers Anonymous like UA TCP when the server is
+                // configured with a None security policy. The JSON and
+                // OpenAPI twins below copy these tokens.
+                if (!httpsMutualTls &&
+                    (!Profiles.IsWssBinary(TransportProfileUri) ||
+                        !HasSecurityNonePolicy(securityPolicies)))
                 {
                     description.UserIdentityTokens = description.UserIdentityTokens
                         .Filter(token => token.TokenType != UserTokenType.Anonymous);
@@ -287,6 +291,25 @@ namespace Opc.Ua.Bindings
             // create the host.
             hosts[hostName] = serverBase!.CreateServiceHost(serverBase!, [.. uris])!;
             return endpoints;
+        }
+
+        /// <summary>
+        /// Returns <c>true</c> when the server configuration explicitly
+        /// allows unsecured access through a
+        /// <see cref="MessageSecurityMode.None"/> security policy.
+        /// </summary>
+        private static bool HasSecurityNonePolicy(ArrayOf<ServerSecurityPolicy> securityPolicies)
+        {
+            foreach (ServerSecurityPolicy policy in securityPolicies)
+            {
+                if (policy != null &&
+                    policy.SecurityMode == MessageSecurityMode.None &&
+                    string.Equals(policy.SecurityPolicyUri, SecurityPolicies.None, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 

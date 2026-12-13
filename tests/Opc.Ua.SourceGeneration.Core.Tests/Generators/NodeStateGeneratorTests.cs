@@ -1559,14 +1559,14 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(typeFactory, Does.Contain("nodeState.AccessRestrictions = "));
-                Assert.That(typeFactory, Does.Contain("nodeState.RolePermissions = "));
-                Assert.That(methodFactory, Does.Contain("nodeState.RolePermissions = "));
+                Assert.That(typeFactory, Does.Contain("nodeState.InitializeRolePermissions("));
+                Assert.That(methodFactory, Does.Contain("nodeState.InitializeRolePermissions("));
                 foreach (string factory in new[] { typeFactory, methodFactory })
                 {
                     Assert.That(
                         factory,
                         Does.Not.Match(
-                            @"if \(forInstance\)\s*\{\s*(nodeState\.AccessRestrictions|nodeState\.RolePermissions)"));
+                            @"if \(forInstance\)\s*\{\s*(nodeState\.AccessRestrictions|nodeState\.InitializeRolePermissions)"));
                 }
             });
             Assert.That(CompileGeneratedAssembly(files), Is.Not.Null);

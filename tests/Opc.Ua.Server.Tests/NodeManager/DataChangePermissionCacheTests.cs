@@ -114,6 +114,42 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A reported item stays bound to the instance it monitors, while its role check resolves
+        /// the NodeId. After the instance was replaced (A by B), the grant cached for B must not
+        /// survive the next replacement (B by C) when C, built like a generated node with
+        /// initialized role permissions, denies Read.
+        /// </summary>
+        [Test]
+        [Category("SecurityRegression")]
+        public async Task CachedVerdictHonorsRepeatedReplacementAsync()
+        {
+            await using var harness = await Harness.CreateAsync().ConfigureAwait(false);
+            harness.RouteRoleChecksToOwner();
+
+            await harness.ChangeAsync().ConfigureAwait(false);
+            await harness.ChangeAsync().ConfigureAwait(false);
+            Assert.That(harness.Owner.RoleValidations, Is.EqualTo(1));
+
+            await harness.Owner.AddPredefinedNodeAsync(harness.CreateReplacement(denyRead: false))
+                .ConfigureAwait(false);
+            await harness.ChangeAsync().ConfigureAwait(false);
+            await harness.ChangeAsync().ConfigureAwait(false);
+            Assert.That(harness.Owner.RoleValidations, Is.EqualTo(2), "replacing A retires the cached grant");
+
+            await harness.Owner.AddPredefinedNodeAsync(harness.CreateReplacement(denyRead: true))
+                .ConfigureAwait(false);
+            await harness.ChangeAsync().ConfigureAwait(false);
+            Assert.That(harness.Owner.RoleValidations, Is.EqualTo(3), "replacing B retires the cached grant");
+
+            harness.AssertStatuses(
+                StatusCodes.Good,
+                StatusCodes.Good,
+                StatusCodes.Good,
+                StatusCodes.Good,
+                StatusCodes.BadUserAccessDenied);
+        }
+
+        /// <summary>
         /// A verdict is bound to the item's session: a transferred subscription is validated
         /// again for its new session, and a cached denial does not follow it.
         /// </summary>
@@ -240,6 +276,51 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 session.Setup(value => value.CaptureIdentityRefreshSnapshot())
                     .Returns(() => new IdentityRefreshSnapshot(m_identity, 0));
                 return session.Object;
+            }
+
+            /// <summary>
+            /// Routes the role check's NodeId lookup to the owner, so that it checks the instance
+            /// the NodeId resolves to now (by default the modeled master knows no node).
+            /// </summary>
+            public void RouteRoleChecksToOwner()
+            {
+                NodeId nodeId = Node.NodeId;
+                Mock.Get(m_server.Object.NodeManager)
+                    .Setup(value => value.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()))
+                    .Returns(async (NodeId id, CancellationToken ct) =>
+                    {
+                        object? handle = await Owner.GetManagerHandleAsync(id, ct).ConfigureAwait(false);
+                        return (handle, handle != null ? Owner : null);
+                    });
+            }
+
+            /// <summary>
+            /// Creates another instance at the monitored NodeId. Its role permissions are
+            /// initialized, as a generated factory does, and deny Read when requested.
+            /// </summary>
+            public BaseDataVariableState CreateReplacement(bool denyRead)
+            {
+                var replacement = new BaseDataVariableState(null)
+                {
+                    NodeId = Node.NodeId,
+                    BrowseName = Node.BrowseName,
+                    DataType = DataTypeIds.Int32,
+                    AccessLevel = AccessLevels.CurrentRead,
+                    UserAccessLevel = AccessLevels.CurrentRead,
+                    AccessRestrictions = AccessRestrictionType.None,
+                    Value = 0
+                };
+                if (denyRead)
+                {
+                    replacement.InitializeRolePermissions(
+                        [new RolePermissionType
+                        {
+                            RoleId = ObjectIds.WellKnownRole_Anonymous,
+                            Permissions = (uint)PermissionType.Browse
+                        }],
+                        default);
+                }
+                return replacement;
             }
 
             /// <summary>

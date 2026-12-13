@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Transport Profiles
 
 This document is the practical companion to [`Profiles.md`](Profiles.md) and
@@ -239,7 +242,8 @@ maximum, avoiding unnecessary retained capacity for small chunks.
     `WssTransportChannel`, `WssTransportChannelFactory`,
     `OpcWssTransportChannelFactory` — client-side WSS+uacp.
   - `WssJsonTransportChannel`, `WssJsonTransportChannelFactory` —
-    client-side WSS+uajson (per-request `ClientWebSocket`).
+    client-side WSS+uajson (one WebSocket per transport channel, with
+    serialized request/response exchanges).
   - `JsonRequestMapper` — shared JSON encode / decode helper used by
     both server handlers.
 
@@ -305,6 +309,15 @@ The JSON sub-profiles (`https-uajson` and the WSS `opcua+uajson`
 sub-protocol) only accept `SecurityMode.None` regardless of the
 configured security policies — see Part 6 §7.4.5 / §7.5.2 for the
 spec rationale.
+
+Without mutual TLS (`HttpsMutualTls = false`) every HTTPS and WSS
+endpoint description is `SecurityPolicy None`, so no application
+certificate is checked and the user token is the only access control.
+HTTPS endpoints never offer the `Anonymous` user-token policy then. WSS
+endpoints (binary, JSON and OpenAPI) offer `Anonymous` only when the
+server also configures a `None` security policy; with a secure-only
+policy list, clients must authenticate with a user name, certificate or
+issued token.
 
 Binary WSS SecureChannels participate in application peer-trust revalidation.
 A committed `Peers` TrustList or CRL change closes only channels whose complete
@@ -372,9 +385,14 @@ A few notes:
 * The WSS client requires the server to select the requested WebSocket
   sub-protocol. If the server returns anything else the connection
   fails with `BadNotConnected`.
-* The WSS-JSON client (`opcua+uajson`) opens a fresh `ClientWebSocket` per request
-  (simplest correct behaviour). A pooled / persistent-WebSocket
-  variant can be added without changing the public shape.
+* The WSS-JSON client (`opcua+uajson`) reuses one WebSocket for session
+  establishment and subsequent requests on the channel. The client waits
+  for each response before sending the next request, so a pending `Publish`
+  can delay other services on that channel. The server's `opcua+uajson` loop
+  also processes one request at a time; full-duplex service multiplexing
+  requires both a client response dispatcher and concurrent server dispatch
+  with serialized response writes. If the socket is lost, the client
+  must open a new transport channel rather than reuse the old one.
 * The HTTPS client (binary or JSON) reuses a single `HttpClient` per
   channel; the encoding is selected from
   `EndpointDescription.TransportProfileUri` at request time.

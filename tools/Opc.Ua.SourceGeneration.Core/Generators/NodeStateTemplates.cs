@@ -2361,12 +2361,20 @@ namespace Opc.Ua.SourceGeneration
         /// <summary>
         /// Template for role permissions collection initialization
         /// </summary>
+        /// <remarks>
+        /// Every factory stores them on a node it has just created, which no permission check
+        /// has seen, so they are initialized instead of set: setting them would retire every
+        /// cached permission verdict of the server each time an instance is created, for
+        /// example the diagnostics of each new session.
+        /// </remarks>
         public static readonly TemplateString ListOfRolePermissions = TemplateString.Parse(
             $$"""
-            nodeState.RolePermissions = new global::Opc.Ua.RolePermissionType[]
-            {
-                {{Tokens.ListOfRolePermissions}}
-            };
+            nodeState.InitializeRolePermissions(
+                new global::Opc.Ua.RolePermissionType[]
+                {
+                    {{Tokens.ListOfRolePermissions}}
+                },
+                default);
 
             """);
 

@@ -1446,7 +1446,7 @@ namespace Opc.Ua.Tools.Tests
                 () =>
                 {
                     Assert.That(versions, Has.Length.EqualTo(8));
-                    Assert.That(versions, Is.All.EqualTo("0.17.0-alpha"));
+                    Assert.That(versions, Is.All.EqualTo("0.18.0-alpha"));
                 });
         }
 

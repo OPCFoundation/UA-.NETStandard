@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -663,8 +664,50 @@ namespace Opc.Ua.Bindings
             previous?.Dispose();
         }
 
+        /// <summary>
+        /// Returns the request pipeline of <paramref name="listener"/>,
+        /// built by <paramref name="build"/> on its first request.
+        /// </summary>
+        /// <remarks>
+        /// Building a branch runs the listener's startup contributors, which
+        /// add endpoint data sources to the host's DI root (for example
+        /// <c>UseEndpoints</c>). That collection is not thread-safe and is
+        /// enumerated when the host is disposed, so a branch is built once,
+        /// never concurrently with another, and never once the host stops.
+        /// </remarks>
+        /// <returns><c>null</c> when the host is stopping.</returns>
+        internal RequestDelegate? GetOrBuildListenerPipeline(
+            HttpsTransportListener listener,
+            Func<HttpsTransportListener, RequestDelegate> build)
+        {
+            if (m_listenerPipelines.TryGetValue(listener, out RequestDelegate? pipeline))
+            {
+                return pipeline;
+            }
+            lock (m_pipelineLock)
+            {
+                if (m_pipelinesClosed)
+                {
+                    return null;
+                }
+                if (!m_listenerPipelines.TryGetValue(listener, out pipeline))
+                {
+                    pipeline = build(listener);
+                    m_listenerPipelines[listener] = pipeline;
+                }
+                return pipeline;
+            }
+        }
+
         internal async ValueTask StopAsync(CancellationToken ct = default)
         {
+            // Stop building listener pipelines before the host is disposed:
+            // a build in progress completes first, and no request starts one
+            // while the host disposes the endpoint data sources.
+            lock (m_pipelineLock)
+            {
+                m_pipelinesClosed = true;
+            }
             if (m_host != null)
             {
                 try
@@ -733,5 +776,9 @@ namespace Opc.Ua.Bindings
             new(StringComparer.OrdinalIgnoreCase);
 
         private IReadOnlyList<string> m_routeOrder = [];
+
+        private readonly Lock m_pipelineLock = new();
+        private readonly ConcurrentDictionary<HttpsTransportListener, RequestDelegate> m_listenerPipelines = new();
+        private bool m_pipelinesClosed;
     }
 }

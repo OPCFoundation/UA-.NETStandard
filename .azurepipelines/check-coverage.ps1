@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+# SPDX-License-Identifier: MIT
+
 <#
  .SYNOPSIS
     Enforces the repository's code-coverage gates against a Cobertura report.
@@ -538,10 +541,9 @@ function ConvertTo-RelativePath([string] $path, [string[]] $sourceRoots, [string
         return $normalized.Substring($normalizedRepo.Length + 1)
     }
 
-    # Reports merged from several operating systems can retain an absolute
-    # filename from a different agent. Re-anchor the longest suffix that exists
-    # in this checkout so /Users/.../src/Foo.cs matches src/Foo.cs on Linux.
-    if ($normalized.StartsWith('/') -or [System.IO.Path]::IsPathRooted($normalized)) {
+    # The host's Path.IsPathRooted does not recognize Windows drive paths on
+    # Linux. Match absolute paths from either OS before applying <source> prefixes.
+    if ($normalized.StartsWith('/') -or $normalized -match '^[A-Za-z]:/') {
         $segments = @($normalized.Trim('/') -split '/')
         for ($index = 1; $index -lt $segments.Count; $index++) {
             $candidate = $segments[$index..($segments.Count - 1)] -join '/'

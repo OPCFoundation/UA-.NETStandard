@@ -492,19 +492,19 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(variableFactory, Does.Contain(
                 "nodeState.AccessRestrictions = global::Opc.Ua.AccessRestrictionType.EncryptionRequired"));
             Assert.That(variableFactory, Does.Contain(
-                "nodeState.RolePermissions = new global::Opc.Ua.RolePermissionType[]"));
+                "nodeState.InitializeRolePermissions("));
 
             string objectFactory = ExtractFactoryBody(ex, "CreateInstanceOfRestrictedObjectType");
             Assert.That(objectFactory, Does.Contain(
                 "nodeState.AccessRestrictions = global::Opc.Ua.AccessRestrictionType.EncryptionRequired"));
             Assert.That(objectFactory, Does.Contain(
-                "nodeState.RolePermissions = new global::Opc.Ua.RolePermissionType[]"));
+                "nodeState.InitializeRolePermissions("));
 
             string methodFactory = ExtractFactoryBody(ex, "CreateInstanceOfRestrictedMethodType");
             Assert.That(methodFactory, Does.Contain(
                 "nodeState.AccessRestrictions = global::Opc.Ua.AccessRestrictionType.SigningRequired"));
             Assert.That(methodFactory, Does.Contain(
-                "nodeState.RolePermissions = new global::Opc.Ua.RolePermissionType[]"));
+                "nodeState.InitializeRolePermissions("));
         }
 
         [Test]
