@@ -3182,6 +3182,8 @@ namespace Opc.Ua.Bindings
 
                     // encoded: the response is no longer read (releases pooled and leased payloads).
                     (responseToSend as IPooledEncodeable)?.Reuse();
+                    // From here on the peer decides how long the request stays pending.
+                    using WebSocketActivity.SendActivity sending = activity.TrackSend();
 #if NET5_0_OR_GREATER
                     await ws.SendAsync(
                         new ReadOnlyMemory<byte>(responseBytes, 0, responseBytes.Length),
@@ -3575,7 +3577,8 @@ namespace Opc.Ua.Bindings
                         requestActivity = trackedActivity;
                     }
                     Task request = admission.RunAsync(async () => await ProcessAdmittedOpenApiWebSocketRequestAsync(
-                            ws, sendGate, channelContext, messageBytes, requestCancellation).ConfigureAwait(false),
+                            ws, sendGate, activity, channelContext, messageBytes, requestCancellation)
+                            .ConfigureAwait(false),
                         requestActivity);
                     requests.Add(request);
                 }
@@ -3749,13 +3752,37 @@ namespace Opc.Ua.Bindings
             public bool UsesSharedCapacity => m_lease.UsesSharedConnectionCapacity;
 
             /// <summary>
+            /// Marks a pending request as waiting only for the peer to read its response.
+            /// </summary>
+            public SendActivity TrackSend()
+            {
+                lock (m_lock)
+                {
+                    if (m_pendingSends++ == 0)
+                    {
+                        m_sendWaitStarted = m_owner.TimeProvider.GetTimestamp();
+                    }
+                }
+                return new SendActivity(this);
+            }
+
+            /// <summary>
             /// Closes a connection with no committed session, partial message or pending request.
             /// </summary>
+            /// <remarks>
+            /// A response still being written protects the connection only for
+            /// <see cref="TcpListenerChannel.SessionlessWriteGrace"/>, as on an opc.tcp
+            /// channel. The peer decides how fast it reads, so it could otherwise keep
+            /// one response outstanding on every socket by reading slowly, and hold every
+            /// connection slot without a credential.
+            /// </remarks>
             public bool TryReclaim()
             {
                 lock (m_lock)
                 {
-                    if (m_closed || m_pendingRequests != 0 || m_partialMessage ||
+                    if (m_closed || m_partialMessage ||
+                        (m_pendingRequests != 0 &&
+                            !IsWaitingForPeerToRead(TcpListenerChannel.SessionlessWriteGrace)) ||
                         m_owner.m_quotas.SessionBindingProvider?.HasSession(ChannelId) == true)
                     {
                         return false;
@@ -3764,6 +3791,30 @@ namespace Opc.Ua.Bindings
                 }
                 m_lease.Close();
                 return true;
+            }
+
+            /// <summary>
+            /// Whether every pending request has its response ready and the peer has
+            /// accepted none of them for longer than <paramref name="grace"/>. A request
+            /// that is still being processed is never such a wait. Evaluated under the lock.
+            /// </summary>
+            private bool IsWaitingForPeerToRead(TimeSpan grace)
+            {
+                return m_pendingSends != 0 &&
+                    m_pendingSends == m_pendingRequests &&
+                    m_owner.TimeProvider.GetElapsedTime(m_sendWaitStarted) > grace;
+            }
+
+            /// <summary>
+            /// Ends the wait of one response; the next one starts a fresh interval.
+            /// </summary>
+            private void CompleteSend()
+            {
+                lock (m_lock)
+                {
+                    m_pendingSends--;
+                    m_sendWaitStarted = m_owner.TimeProvider.GetTimestamp();
+                }
             }
 
             /// <summary>
@@ -3779,7 +3830,9 @@ namespace Opc.Ua.Bindings
             }
 
             /// <summary>
-            /// Closes silent peers even if they send only fragments or WebSocket control frames.
+            /// Closes silent peers even if they send only fragments or WebSocket control
+            /// frames, and peers that have not read a response for the channel lifetime.
+            /// A request that is still being processed keeps the connection.
             /// </summary>
             private void CheckInactive(object? state)
             {
@@ -3787,7 +3840,11 @@ namespace Opc.Ua.Bindings
                 {
                     lock (m_lock)
                     {
-                        if (m_closed || m_pendingRequests != 0 || Elapsed <= m_owner.m_quotas.ChannelLifetime)
+                        TimeSpan lifetime = TimeSpan.FromMilliseconds(m_owner.m_quotas.ChannelLifetime);
+                        if (m_closed ||
+                            (m_pendingRequests != 0
+                                ? !IsWaitingForPeerToRead(lifetime)
+                                : Elapsed <= m_owner.m_quotas.ChannelLifetime))
                         {
                             return;
                         }
@@ -3827,6 +3884,18 @@ namespace Opc.Ua.Bindings
             }
 
             /// <summary>
+            /// Marks one response as being written until disposed. The default value tracks nothing.
+            /// </summary>
+            public readonly struct SendActivity(WebSocketActivity? owner) : IDisposable
+            {
+                /// <inheritdoc/>
+                public void Dispose()
+                {
+                    owner?.CompleteSend();
+                }
+            }
+
+            /// <summary>
             /// Listener providing quotas, logging and the monotonic clock.
             /// </summary>
             private readonly HttpsTransportListener m_owner;
@@ -3846,6 +3915,12 @@ namespace Opc.Ua.Bindings
             /// <summary>Requests still processing or sending a response.</summary>
             private int m_pendingRequests;
 
+            /// <summary>Pending requests whose response is ready and waits for the peer to read.</summary>
+            private int m_pendingSends;
+
+            /// <summary>When the oldest response still being written started to wait.</summary>
+            private long m_sendWaitStarted;
+
             /// <summary>Whether a fragmented message is being assembled.</summary>
             private bool m_partialMessage;
 
@@ -3860,6 +3935,7 @@ namespace Opc.Ua.Bindings
         private async Task ProcessAdmittedOpenApiWebSocketRequestAsync(
             WebSocket socket,
             SemaphoreSlim sendGate,
+            WebSocketActivity? activity,
             SecureChannelContext channelContext,
             byte[] messageBytes,
             CancellationToken ct)
@@ -3868,7 +3944,7 @@ namespace Opc.Ua.Bindings
             {
                 ct.ThrowIfCancellationRequested();
                 await ProcessOpenApiWebSocketRequestAsync(
-                    socket, sendGate, channelContext, messageBytes, ct).ConfigureAwait(false);
+                    socket, sendGate, activity, channelContext, messageBytes, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -3941,6 +4017,7 @@ namespace Opc.Ua.Bindings
         private async ValueTask ProcessOpenApiWebSocketRequestAsync(
             WebSocket socket,
             SemaphoreSlim sendGate,
+            WebSocketActivity? activity,
             SecureChannelContext channelContext,
             byte[] messageBytes,
             CancellationToken ct)
@@ -3986,6 +4063,10 @@ namespace Opc.Ua.Bindings
 
             // encoded: the response is no longer read (releases pooled and leased payloads).
             (response as IPooledEncodeable)?.Reuse();
+
+            // From here on the peer decides how long the request stays pending: the
+            // responses of one socket are written one after the other.
+            using WebSocketActivity.SendActivity sending = activity?.TrackSend() ?? default;
             await sendGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
