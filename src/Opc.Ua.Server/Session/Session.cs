@@ -789,11 +789,10 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         void ISessionRuntime.ValidateCredentials(RequestType requestType, TimeProvider timeProvider)
         {
-            // ValidateRequest of Session has already rejected the request; a derived class may
-            // override it without calling the base implementation.
-            if (GetType() != typeof(Session) &&
-                requestType != RequestType.CloseSession &&
-                HaveCredentialsExpired())
+            // ValidateRequest has usually rejected the request already, but a derived class may
+            // override it without calling the base implementation, and a custom ISessionManager
+            // may not call it at all. Identities without an expiration skip the clock read.
+            if (requestType != RequestType.CloseSession && HaveCredentialsExpired())
             {
                 UpdateRejectedRequestCounters(requestType, StatusCodes.BadIdentityTokenInvalid);
                 throw new ServiceResultException(

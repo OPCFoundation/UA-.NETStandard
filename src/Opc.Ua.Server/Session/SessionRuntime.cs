@@ -240,7 +240,16 @@ namespace Opc.Ua.Server
             {
                 // Advance the epoch now: a later activation that restores the previous grants
                 // must not bring back the epoch from before this one.
-                _ = Sample();
+                try
+                {
+                    _ = Sample();
+                }
+                catch (Exception)
+                {
+                    // The activation has committed and owns the new nonce, so it must not fail
+                    // here. Retire the old epoch instead; the next sample builds a new one.
+                    Interlocked.Increment(ref m_invalidation);
+                }
             }
             return contextChanged;
         }

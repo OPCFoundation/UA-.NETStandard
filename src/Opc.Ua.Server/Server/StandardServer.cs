@@ -2552,6 +2552,13 @@ namespace Opc.Ua.Server
                     context.Dispose();
                     throw;
                 }
+                catch
+                {
+                    // custom identity or diagnostics code failed: the request is registered, so
+                    // complete it before the caller loses the context.
+                    context.Dispose();
+                    throw;
+                }
             }
 
             // A Cancel that ran while this request was still queued cancels it now

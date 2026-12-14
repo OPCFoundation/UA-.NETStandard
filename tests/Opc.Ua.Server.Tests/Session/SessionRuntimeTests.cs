@@ -362,6 +362,32 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        public void ForeignActivationSucceedsWhenSamplingAfterCommitFails()
+        {
+            IUserIdentity original = CreateIdentity(ObjectIds.WellKnownRole_Anonymous);
+            Mock<ISession> session = CreateSession(original);
+            ISessionRuntime runtime = SessionRuntime.Of(session.Object);
+            NotificationAuthorization? first = runtime.NotificationAuthorization;
+            session.Setup(s => s.Activate(
+                    It.IsAny<OperationContext>(), It.IsAny<IUserIdentityTokenHandler>(), It.IsAny<IUserIdentity>(),
+                    It.IsAny<IUserIdentity>(), It.IsAny<ArrayOf<string>>(), It.IsAny<Nonce>()))
+                .Callback(() => session.SetupGet(s => s.EffectiveIdentity).Throws<InvalidOperationException>())
+                .Returns(true);
+            IUserIdentity identity = session.Object.Identity;
+
+            bool changed = runtime.Activate(
+                null!, session.Object.IdentityToken, identity, original, default, null!, expectedIdentityGeneration: 1);
+            session.SetupGet(s => s.EffectiveIdentity).Returns(original);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(changed, Is.True);
+                // the epoch from before the activation is retired.
+                Assert.That(runtime.IsNotificationAuthorizationCurrent(first), Is.False);
+            });
+        }
+
+        [Test]
         public void ForeignSessionHasNoTrackedEphemeralKey()
         {
             Mock<ISession> session = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));
