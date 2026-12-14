@@ -237,6 +237,9 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadIdentityTokenInvalid));
                 Assert.That(diagnostics.ReadCount.ErrorCount, Is.EqualTo(1));
                 Assert.That(() => runtime.ValidateCredentials(RequestType.CloseSession, clock), Throws.Nothing);
+                // the requests that renew the credentials are admitted with the expired ones.
+                Assert.That(() => runtime.ValidateCredentials(RequestType.ActivateSession, clock), Throws.Nothing);
+                Assert.That(() => runtime.ValidateCredentials(RequestType.CreateSession, clock), Throws.Nothing);
             });
         }
 
@@ -384,6 +387,47 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(changed, Is.True);
                 // the epoch from before the activation is retired.
                 Assert.That(runtime.IsNotificationAuthorizationCurrent(first), Is.False);
+            });
+        }
+
+        [Test]
+        public void ForeignActivationSucceedsWhenStaleMarkFails()
+        {
+            Mock<ISession> session = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));
+            session.Setup(s => s.Activate(
+                    It.IsAny<OperationContext>(), It.IsAny<IUserIdentityTokenHandler>(), It.IsAny<IUserIdentity>(),
+                    It.IsAny<IUserIdentity>(), It.IsAny<ArrayOf<string>>(), It.IsAny<Nonce>()))
+                .Returns(true);
+            session.Setup(s => s.MarkIdentityStale()).Throws<InvalidOperationException>();
+            ISessionRuntime runtime = SessionRuntime.Of(session.Object);
+            IUserIdentity identity = session.Object.Identity;
+
+            // the roles changed since the activation started, and marking the identity stale fails.
+            bool changed = runtime.Activate(
+                null!, session.Object.IdentityToken, identity, identity, default, null!, expectedIdentityGeneration: 0);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(changed, Is.True);
+                Assert.That(runtime.IsNotificationAuthorizationCurrent(runtime.NotificationAuthorization), Is.False);
+            });
+        }
+
+        [Test]
+        public void ForeignSampleDuringInvalidationIsNeverCurrent()
+        {
+            Mock<ISession> session = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));
+            ISessionRuntime runtime = SessionRuntime.Of(session.Object);
+            NotificationAuthorization? during = null;
+            // a request samples the epoch while the invalidation runs, before the stale mark.
+            session.Setup(s => s.MarkIdentityStale()).Callback(() => during = runtime.NotificationAuthorization);
+
+            runtime.InvalidateIdentity();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(during, Is.Not.Null);
+                Assert.That(runtime.IsNotificationAuthorizationCurrent(during), Is.False);
             });
         }
 

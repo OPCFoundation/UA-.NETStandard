@@ -99,6 +99,12 @@ namespace Opc.Ua.Server
                 string? clientApplicationUri = m_session.ClientApplicationUri;
                 var authorization = new NotificationAuthorization(
                     identityToken, identity, effectiveIdentity, clientApplicationUri);
+                if ((invalidation & 1) != 0)
+                {
+                    // An invalidation is in progress: the sample may still show the old roles,
+                    // so it is not cached and its epoch is never current.
+                    return new IdentitySample(effectiveIdentity, authorization, identityToken, identity);
+                }
                 if (current != null &&
                     current.Invalidation == invalidation &&
                     string.Equals(current.ClientApplicationUri, clientApplicationUri, StringComparison.Ordinal) &&
@@ -132,7 +138,9 @@ namespace Opc.Ua.Server
         public bool IsNotificationAuthorizationCurrent(NotificationAuthorization? authorization)
         {
             // A session without an identity token has no grants a later activation could revoke.
-            return ReferenceEquals(authorization, NotificationAuthorization);
+            // Fails closed while a stale mark after a committed activation could not be applied.
+            return Volatile.Read(ref m_staleMarkFailed) == 0 &&
+                ReferenceEquals(authorization, NotificationAuthorization);
         }
 
         /// <inheritdoc/>
@@ -174,7 +182,7 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public void ValidateCredentials(RequestType requestType, TimeProvider timeProvider)
         {
-            if (requestType != RequestType.CloseSession && HaveCredentialsExpired(timeProvider))
+            if (!Session.IsCredentialCheckExempt(requestType) && HaveCredentialsExpired(timeProvider))
             {
                 UpdateRejectedRequestCounters(requestType, StatusCodes.BadIdentityTokenInvalid);
                 throw new ServiceResultException(
@@ -234,7 +242,15 @@ namespace Opc.Ua.Server
             // invalidate again, so the identity is re-evaluated under the new roles.
             if (rolesChanged || Volatile.Read(ref m_invalidation) != invalidation)
             {
-                InvalidateIdentity();
+                try
+                {
+                    InvalidateIdentity();
+                }
+                catch (Exception)
+                {
+                    // The activation has committed and owns the new nonce, so it must not fail;
+                    // notifications fail closed until a later invalidation succeeds.
+                }
             }
             else
             {
@@ -248,7 +264,8 @@ namespace Opc.Ua.Server
                 {
                     // The activation has committed and owns the new nonce, so it must not fail
                     // here. Retire the old epoch instead; the next sample builds a new one.
-                    Interlocked.Increment(ref m_invalidation);
+                    // Advance by a whole invalidation, keeping the version even.
+                    Interlocked.Add(ref m_invalidation, 2);
                 }
             }
             return contextChanged;
@@ -257,10 +274,25 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public void InvalidateIdentity()
         {
-            // Advanced first: from here on no reader reuses an epoch of the old roles, also
-            // when the identity is refreshed with the same grants before the next check.
+            // The version is odd while the invalidation runs and even again after it: from the
+            // first increment on no reader reuses an epoch of the old roles or caches one it
+            // sampled during the invalidation, also when the identity is refreshed with the
+            // same grants before the next check.
             Interlocked.Increment(ref m_invalidation);
-            m_session.MarkIdentityStale();
+            try
+            {
+                m_session.MarkIdentityStale();
+                Volatile.Write(ref m_staleMarkFailed, 0);
+            }
+            catch
+            {
+                Volatile.Write(ref m_staleMarkFailed, 1);
+                throw;
+            }
+            finally
+            {
+                Interlocked.Increment(ref m_invalidation);
+            }
         }
 
         /// <inheritdoc/>
@@ -314,6 +346,7 @@ namespace Opc.Ua.Server
         private readonly ISession m_session;
         private Epoch? m_epoch;
         private long m_invalidation;
+        private int m_staleMarkFailed;
         private int m_closeClaim;
     }
 }

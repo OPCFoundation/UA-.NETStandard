@@ -792,7 +792,7 @@ namespace Opc.Ua.Server
             // ValidateRequest has usually rejected the request already, but a derived class may
             // override it without calling the base implementation, and a custom ISessionManager
             // may not call it at all. Identities without an expiration skip the clock read.
-            if (requestType != RequestType.CloseSession && HaveCredentialsExpired())
+            if (!IsCredentialCheckExempt(requestType) && HaveCredentialsExpired())
             {
                 UpdateRejectedRequestCounters(requestType, StatusCodes.BadIdentityTokenInvalid);
                 throw new ServiceResultException(
@@ -2378,6 +2378,16 @@ namespace Opc.Ua.Server
                 IsAuthorizationError(statusCode)
                     ? (1L << kErrorShift) + (1L << kUnauthorizedShift)
                     : 1L << kErrorShift);
+        }
+
+        /// <summary>
+        /// Whether a request is admitted with expired credentials: CloseSession, and the
+        /// CreateSession and ActivateSession requests that establish new credentials, which a
+        /// custom ISessionManager may also bind to the session.
+        /// </summary>
+        internal static bool IsCredentialCheckExempt(RequestType requestType)
+        {
+            return requestType is RequestType.CloseSession or RequestType.CreateSession or RequestType.ActivateSession;
         }
 
         /// <summary>
