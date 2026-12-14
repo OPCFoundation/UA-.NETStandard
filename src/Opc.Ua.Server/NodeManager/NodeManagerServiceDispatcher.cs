@@ -1792,6 +1792,7 @@ namespace Opc.Ua.Server
 
                 var partition = OwnerPartition.Create(count);
                 ReadOperation[]? operations = null;
+                OperationBatch<ReadValueId, DataValue>? batch = null;
 
                 // the parsed index ranges, allocated for the first request item that has one.
                 NumericRange[]? indexRanges = null;
@@ -1843,11 +1844,9 @@ namespace Opc.Ua.Server
                     // call each owner with the nodes routed to it.
                     if (partition.RoutedCount != 0)
                     {
-                        var batch = new OperationBatch<ReadValueId, DataValue>(nodesToRead, handles, nodes, values, errors)
-                        {
-                            // without a parsed range no request item has one.
-                            IndexRanges = indexRanges
-                        };
+                        // without a parsed range no request item has one.
+                        batch = OperationBatch<ReadValueId, DataValue>.Rent(
+                            nodesToRead, handles, nodes, values, errors, indexRanges);
                         operations = partition.RentOperations<ReadOperation>();
                         partition.BeginPlacement();
                         for (int ii = 0; ii < count; ii++)
@@ -1873,6 +1872,8 @@ namespace Opc.Ua.Server
                 }
                 finally
                 {
+                    // every node manager call has completed: none of them uses the batch any more.
+                    batch?.Return();
                     OwnerPartition.ReturnOperations(operations);
                     partition.Return();
                     if (buffer == null)
@@ -2381,6 +2382,7 @@ namespace Opc.Ua.Server
             ServiceResult[] errors = ArrayPool<ServiceResult>.Shared.Rent(count);
             var partition = OwnerPartition.Create(count);
             WriteOperation[]? operations = null;
+            OperationBatch<WriteValue, bool>? batch = null;
 
             // the parsed index ranges, allocated for the first write that has one.
             NumericRange[]? indexRanges = null;
@@ -2449,11 +2451,9 @@ namespace Opc.Ua.Server
                 // call each owner with the writes routed to it.
                 if (partition.RoutedCount != 0)
                 {
-                    var batch = new OperationBatch<WriteValue, bool>(nodesToWrite, handles, nodes, null, errors)
-                    {
-                        // without a parsed range no write has one.
-                        IndexRanges = indexRanges
-                    };
+                    // without a parsed range no write has one.
+                    batch = OperationBatch<WriteValue, bool>.Rent(
+                        nodesToWrite, handles, nodes, null, errors, indexRanges);
                     operations = partition.RentOperations<WriteOperation>();
                     partition.BeginPlacement();
                     for (int ii = 0; ii < count; ii++)
@@ -2518,6 +2518,8 @@ namespace Opc.Ua.Server
             }
             finally
             {
+                // every node manager call has completed: none of them uses the batch any more.
+                batch?.Return();
                 OwnerPartition.ReturnOperations(operations);
                 partition.Return();
                 ArrayPool<NodeHandle?>.Shared.Return(handles, clearArray: true);

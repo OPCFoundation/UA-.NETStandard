@@ -19,6 +19,9 @@ session scalability.
 > 2.0.2 request-path, publish and event-delivery changes, and are kept as
 > measured, not re-run. Do not combine numbers from different sections, and do
 > not extrapolate a deployment's capacity from one machine.
+>
+> For a comparison of 1.5.378 and every 2.0.x release with one workload, see
+> [Performance across versions](Performance.md).
 
 ## Contents
 

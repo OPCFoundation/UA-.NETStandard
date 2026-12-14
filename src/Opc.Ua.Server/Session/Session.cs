@@ -1145,7 +1145,18 @@ namespace Opc.Ua.Server
             {
                 // A null LocaleId is legal on the wire (Part 3 8.4, "unknown") but
                 // carries no preference, and translation helpers do not expect it.
-                string[] ids = Array.FindAll<string>([.. localeIds], id => id != null);
+                // Only the first kMaxPreferredLocales entries are kept: every translated
+                // text scans the list, so its length must not be chosen by the client.
+                var preferred = new List<string>(Math.Min(localeIds.Count, kMaxPreferredLocales));
+                for (int ii = 0; ii < localeIds.Count && preferred.Count < kMaxPreferredLocales; ii++)
+                {
+                    string id = localeIds[ii];
+                    if (id != null)
+                    {
+                        preferred.Add(id);
+                    }
+                }
+                string[] ids = [.. preferred];
 
                 // The diagnostics report the LocaleIds as specified by the client,
                 // null entries included (Part 5 12.11); only the preference list is filtered.
@@ -2499,6 +2510,11 @@ namespace Opc.Ua.Server
         /// </summary>
         private readonly Lock m_diagnosticsLock = new();
         private const int kMaxClientUserIdHistory = 100;
+
+        /// <summary>
+        /// The number of LocaleIds of ActivateSession that take part in translation.
+        /// </summary>
+        internal const int kMaxPreferredLocales = 64;
         private int m_closing;
         private readonly ILogger m_eventLogger;
         private readonly IServerInternal m_server;

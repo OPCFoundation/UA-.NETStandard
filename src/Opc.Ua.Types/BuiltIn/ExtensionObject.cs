@@ -659,6 +659,18 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Like <see cref="ReleaseDeferredBody()"/>; with <paramref name="recycle"/> the
+        /// decoded value goes back to its activator and the arrays of structures its
+        /// decode rented, such as the monitored item notifications, to their pool. For
+        /// a consumer that guarantees that nothing reads the value or those arrays any
+        /// more. Arrays nested in Variant values are never recycled.
+        /// </summary>
+        internal void ReleaseDeferredBody(bool recycle)
+        {
+            (m_rawBody as DeferredExtensionObjectBody)?.Release(recycle);
+        }
+
+        /// <summary>
         /// Drops the decoded value of a body decoded on first use after it was
         /// dispatched, but keeps its bytes: the next read decodes it again, as a new
         /// instance, and <paramref name="onDecodedAgain"/> restores on it what the

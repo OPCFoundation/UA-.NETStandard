@@ -65,7 +65,8 @@ namespace Opc.Ua.PubSub.Mqtt.Internal
 
             try
             {
-                using ICertificateStore store = storeIdentifier.OpenStore(telemetry);
+                using ICertificateStore store = storeIdentifier.OpenStore(
+                    telemetry, m_configuration?.CertificateManager as ICertificateStoreResolver)!;
                 using CertificateCollection candidates = await store
                     .EnumerateAsync(cancellationToken)
                     .ConfigureAwait(false);

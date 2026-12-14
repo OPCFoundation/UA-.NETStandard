@@ -463,20 +463,25 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task ForeignContinuationStoreUsesTheContextFreeMembersAsync()
+        public async Task ForeignContinuationStorePassesTheOperationContextAsync()
         {
             var points = new Mock<ISessionContinuationPoints>();
             var point = new Mock<IHistoryContinuationPoint>();
             ByteString token = ByteString.From([1, 2, 3]);
-#pragma warning disable CS0618 // the members a custom store implements.
-            points.Setup(p => p.RestoreHistory(token)).Returns(point.Object);
-            points.Setup(p => p.SaveHistoryAsync(point.Object, It.IsAny<CancellationToken>())).Returns(default(ValueTask));
-#pragma warning restore CS0618
+            using var context = new OperationContext(
+                new RequestHeader(), null, RequestType.HistoryRead, RequestLifetime.None);
+            points.Setup(p => p.RestoreHistory(context, token)).Returns(point.Object);
+            points.Setup(p => p.RestoreHistoryAsync(context, token, It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<IHistoryContinuationPoint?>(point.Object));
+            points.Setup(p => p.SaveHistoryAsync(context, point.Object, It.IsAny<CancellationToken>()))
+                .Returns(default(ValueTask));
             IHistoryContinuationStore store = HistoryContinuationStore.Of(points.Object);
 
-            store.SaveHistory(point.Object, default);
-            await store.SaveHistoryAsync(point.Object, default, CancellationToken.None).ConfigureAwait(false);
-            IHistoryContinuationPoint? restored = store.RestoreHistory(token, default);
+            store.SaveHistory(point.Object, context);
+            await store.SaveHistoryAsync(point.Object, context, CancellationToken.None).ConfigureAwait(false);
+            IHistoryContinuationPoint? restored = store.RestoreHistory(token, context);
+            IHistoryContinuationPoint? restoredAsync = await store.RestoreHistoryAsync(
+                token, context, CancellationToken.None).ConfigureAwait(false);
             store.MaxHistoryValues = 5;
 
             Assert.Multiple(() =>
@@ -484,11 +489,28 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(store.RequestBound, Is.Null);
                 Assert.That(HistoryContinuationStore.Of(points.Object), Is.SameAs(store));
                 Assert.That(restored, Is.SameAs(point.Object));
+                Assert.That(restoredAsync, Is.SameAs(point.Object));
             });
-#pragma warning disable CS0618
-            points.Verify(p => p.SaveHistory(point.Object), Times.Once);
-            points.Verify(p => p.SaveHistoryAsync(point.Object, It.IsAny<CancellationToken>()), Times.Once);
-#pragma warning restore CS0618
+            points.Verify(p => p.SaveHistory(context, point.Object), Times.Once);
+            points.Verify(p => p.SaveHistoryAsync(context, point.Object, It.IsAny<CancellationToken>()), Times.Once);
+            points.Verify(p => p.RestoreHistory(context, token), Times.Once);
+            points.Verify(p => p.RestoreHistoryAsync(context, token, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
+        public async Task ForeignContinuationStoreWithoutContextDisposesSavedPointsAsync()
+        {
+            var points = new Mock<ISessionContinuationPoints>(MockBehavior.Strict);
+            var point = new Mock<IHistoryContinuationPoint>();
+            IHistoryContinuationStore store = HistoryContinuationStore.Of(points.Object);
+            ByteString token = ByteString.From([1, 2, 3]);
+
+            Assert.Throws<ArgumentNullException>(() => store.SaveHistory(point.Object, null));
+            Assert.Throws<ArgumentNullException>(
+                () => store.SaveHistoryAsync(point.Object, null, CancellationToken.None));
+            Assert.That(store.RestoreHistory(token, null), Is.Null);
+            Assert.That(await store.RestoreHistoryAsync(token, null, CancellationToken.None).ConfigureAwait(false), Is.Null);
+            point.Verify(p => p.Dispose(), Times.Exactly(2));
         }
 
         [Test]

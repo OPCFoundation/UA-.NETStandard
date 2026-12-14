@@ -196,6 +196,80 @@ namespace Opc.Ua.Gds.Server.Hosting
             return registeredRequestStore ?? requestStore as IClientCertificateBoundCertificateRequestStore;
         }
 
+        /// <summary>
+        /// Returns the resolver the hosted GDS opens custom certificate stores through: a registered
+        /// <see cref="ICertificateStoreResolver"/>, a registered manager that resolves stores, or else
+        /// a resolver over the registered <see cref="ICertificateStoreProvider"/> services.
+        /// </summary>
+        /// <remarks>
+        /// The certificate group and the node manager both use it, so an authority the group creates
+        /// in a custom store is found where the node manager looks for it. Returns <c>null</c> when the
+        /// container registers none of them.
+        /// </remarks>
+        /// <param name="services">The container.</param>
+        internal static ICertificateStoreResolver? ResolveHostedStoreResolver(IServiceProvider services)
+        {
+            if (services is null)
+            {
+                throw new ArgumentNullException(nameof(services));
+            }
+            if (services.GetService<ICertificateStoreResolver>() is { } resolver)
+            {
+                return resolver;
+            }
+            if (services.GetService<ICertificateManager>() is ICertificateStoreResolver managerResolver)
+            {
+                return managerResolver;
+            }
+            ICertificateStoreProvider[] providers = [.. services.GetServices<ICertificateStoreProvider>()];
+            return providers.Length == 0
+                ? null
+                : new CertificateStoreProviderResolver(providers, services.GetRequiredService<ITelemetryContext>());
+        }
+
+        /// <summary>
+        /// Returns the certificate store providers registered with the container: those of a
+        /// registered <see cref="CertificateManager"/> resolver or manager, in the order the hosted
+        /// store resolver prefers them, then the registered <see cref="ICertificateStoreProvider"/>
+        /// services.
+        /// </summary>
+        /// <remarks>
+        /// A registered resolver that is not a <see cref="CertificateManager"/> exposes no providers;
+        /// register its <see cref="ICertificateStoreProvider"/> as well to use it for signing keys.
+        /// </remarks>
+        /// <param name="services">The container.</param>
+        internal static IReadOnlyList<ICertificateStoreProvider> GetRegisteredStoreProviders(
+            IServiceProvider services)
+        {
+            if (services is null)
+            {
+                throw new ArgumentNullException(nameof(services));
+            }
+            var providers = new List<ICertificateStoreProvider>();
+            void AddProviders(IEnumerable<ICertificateStoreProvider> candidates)
+            {
+                foreach (ICertificateStoreProvider candidate in candidates)
+                {
+                    if (candidate != null &&
+                        !ApplicationConfiguration.IsBuiltInStoreProvider(candidate) &&
+                        !providers.Contains(candidate))
+                    {
+                        providers.Add(candidate);
+                    }
+                }
+            }
+            if (services.GetService<ICertificateStoreResolver>() is CertificateManager resolver)
+            {
+                AddProviders(resolver.StoreProviders);
+            }
+            if (services.GetService<ICertificateManager>() is CertificateManager manager)
+            {
+                AddProviders(manager.StoreProviders);
+            }
+            AddProviders(services.GetServices<ICertificateStoreProvider>());
+            return providers;
+        }
+
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
             string appName = ResolveApplicationName(m_options);
@@ -211,6 +285,20 @@ namespace Opc.Ua.Gds.Server.Hosting
             m_application = m_applicationFactory.Create(m_telemetry);
             m_application.ApplicationName = appName;
             m_application.ApplicationType = ApplicationType.Server;
+            if (m_application is ApplicationInstance applicationInstance)
+            {
+                // The hosted configuration creates its own certificate manager, which also
+                // supplies the authorization issuer's signing key. Give it the store providers
+                // registered with the container, so it opens the custom stores the certificate
+                // groups open through the registered resolver.
+                foreach (ICertificateStoreProvider storeProvider in GetRegisteredStoreProviders(m_services))
+                {
+                    if (!applicationInstance.CertificateStoreProviders.Contains(storeProvider))
+                    {
+                        applicationInstance.CertificateStoreProviders.Add(storeProvider);
+                    }
+                }
+            }
 
             ArrayOf<CertificateIdentifier> certs =
                 ApplicationConfigurationBuilder.CreateDefaultApplicationCertificates(
@@ -303,6 +391,7 @@ namespace Opc.Ua.Gds.Server.Hosting
                 m_services.GetService<SecretStoreDeviceRegistrarPushEnrollmentProvider>();
             m_server.DeviceRegistrarFactory = registrar?.Factory;
             m_server.ManagedApplicationPushProvider = m_services.GetService<IManagedApplicationPushProvider>();
+            m_server.HostedStoreResolver = ResolveHostedStoreResolver(m_services);
 
             if (m_services.GetService<ITransportBindingRegistry>() is { } transportBindings)
             {
@@ -827,6 +916,7 @@ namespace Opc.Ua.Gds.Server.Hosting
                         m_accessTokenProvider, m_keyCredentialStore,
                         applications =>
                         {
+                            applications.HostedStoreResolver = HostedStoreResolver;
                             applications.DeviceRegistrarCertificateAuthorization =
                                 DeviceRegistrarCertificateAuthorization;
                             applications.CertificateRequestIssuanceStore = CertificateRequestIssuanceStore;

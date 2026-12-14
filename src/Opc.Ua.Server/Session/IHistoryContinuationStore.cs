@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,7 +16,7 @@ namespace Opc.Ua.Server
     /// </summary>
     /// <remarks>
     /// <see cref="SessionContinuationPoints"/> implements it. Any other store is served by
-    /// <see cref="HistoryContinuationStore.Of"/> with an adapter over the context-free public
+    /// <see cref="HistoryContinuationStore.Of"/> with an adapter over the context-bound public
     /// members, so no runtime path branches on the store type.
     /// </remarks>
     internal interface IHistoryContinuationStore
@@ -33,29 +34,29 @@ namespace Opc.Ua.Server
         int MaxHistoryValues { set; }
 
         /// <summary>
-        /// Saves a history continuation point for the request of <paramref name="flow"/>.
+        /// Saves a history continuation point for the request of <paramref name="context"/>.
         /// </summary>
-        void SaveHistory(IHistoryContinuationPoint continuationPoint, SessionContinuationPoints.HistoryFlow flow);
+        void SaveHistory(IHistoryContinuationPoint continuationPoint, OperationContext? context);
 
         /// <summary>
-        /// Saves a history continuation point for the request of <paramref name="flow"/>.
+        /// Saves a history continuation point for the request of <paramref name="context"/>.
         /// </summary>
         ValueTask SaveHistoryAsync(
             IHistoryContinuationPoint continuationPoint,
-            SessionContinuationPoints.HistoryFlow flow,
+            OperationContext? context,
             CancellationToken cancellationToken);
 
         /// <summary>
-        /// Restores a history continuation point for the request of <paramref name="flow"/>.
+        /// Restores a history continuation point for the request of <paramref name="context"/>.
         /// </summary>
-        IHistoryContinuationPoint? RestoreHistory(ByteString continuationPoint, SessionContinuationPoints.HistoryFlow flow);
+        IHistoryContinuationPoint? RestoreHistory(ByteString continuationPoint, OperationContext? context);
 
         /// <summary>
-        /// Restores a history continuation point for the request of <paramref name="flow"/>.
+        /// Restores a history continuation point for the request of <paramref name="context"/>.
         /// </summary>
         ValueTask<IHistoryContinuationPoint?> RestoreHistoryAsync(
             ByteString continuationPoint,
-            SessionContinuationPoints.HistoryFlow flow,
+            OperationContext? context,
             CancellationToken cancellationToken);
 
         /// <summary>
@@ -93,9 +94,8 @@ namespace Opc.Ua.Server
     }
 
     /// <summary>
-    /// A custom <see cref="ISessionContinuationPoints"/>: the runtime can only use its public,
-    /// context-free members, so its points are neither bound to their HistoryRead request nor
-    /// pinned to a node manager generation.
+    /// A custom <see cref="ISessionContinuationPoints"/> receives the request context, but its
+    /// points are neither pinned to a request nor to a node manager generation by the dispatcher.
     /// </summary>
     internal sealed class ForeignHistoryContinuationStore : IHistoryContinuationStore
     {
@@ -116,44 +116,56 @@ namespace Opc.Ua.Server
             }
         }
 
-#pragma warning disable CS0618 // A custom store has no request-bound overload.
         /// <inheritdoc/>
-        public void SaveHistory(IHistoryContinuationPoint continuationPoint, SessionContinuationPoints.HistoryFlow flow)
+        public void SaveHistory(IHistoryContinuationPoint continuationPoint, OperationContext? context)
         {
-            m_points.SaveHistory(continuationPoint);
+            m_points.SaveHistory(RequireContext(context, continuationPoint), continuationPoint);
         }
 
         /// <inheritdoc/>
         public ValueTask SaveHistoryAsync(
             IHistoryContinuationPoint continuationPoint,
-            SessionContinuationPoints.HistoryFlow flow,
+            OperationContext? context,
             CancellationToken cancellationToken)
         {
-            return m_points.SaveHistoryAsync(continuationPoint, cancellationToken);
+            return m_points.SaveHistoryAsync(RequireContext(context, continuationPoint), continuationPoint, cancellationToken);
         }
 
         /// <inheritdoc/>
         public IHistoryContinuationPoint? RestoreHistory(
             ByteString continuationPoint,
-            SessionContinuationPoints.HistoryFlow flow)
+            OperationContext? context)
         {
-            return m_points.RestoreHistory(continuationPoint);
+            return context is null ? null : m_points.RestoreHistory(context, continuationPoint);
         }
 
         /// <inheritdoc/>
         public ValueTask<IHistoryContinuationPoint?> RestoreHistoryAsync(
             ByteString continuationPoint,
-            SessionContinuationPoints.HistoryFlow flow,
+            OperationContext? context,
             CancellationToken cancellationToken)
         {
-            return m_points.RestoreHistoryAsync(continuationPoint, cancellationToken);
+            return context is null
+                ? new ValueTask<IHistoryContinuationPoint?>((IHistoryContinuationPoint?)null)
+                : m_points.RestoreHistoryAsync(context, continuationPoint, cancellationToken);
         }
-#pragma warning restore CS0618
 
         /// <inheritdoc/>
         public void DisposeHistoryReadPoint(HistorianContinuationState state, bool checkSessionOwnership)
         {
             state.Dispose();
+        }
+
+        private static OperationContext RequireContext(
+            OperationContext? context,
+            IHistoryContinuationPoint continuationPoint)
+        {
+            if (context is null)
+            {
+                continuationPoint.Dispose();
+                throw new ArgumentNullException(nameof(context));
+            }
+            return context;
         }
 
         private readonly ISessionContinuationPoints m_points;

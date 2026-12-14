@@ -1,0 +1,11 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project>
+  <!--
+    The version comparison harness is built against released NuGet packages (or the sources
+    of another checkout), not against the sources in this repository. It does not chain to
+    the repository Directory.Build.props: the repository settings (central package
+    management, target framework profiles, analyzers, versioning) would pin the current
+    version or reject the older packages.
+  -->
+</Project>

@@ -14,9 +14,9 @@ namespace Opc.Ua.Server
     /// <remarks>
     /// One session can carry several concurrent HistoryRead requests. The context that the server passes to
     /// a node manager's HistoryRead identifies the request, the manager callback and the resumed read, so a
-    /// point saved through it is pinned and attributed to that request and callback (Part 4 §7.9). The
-    /// context-free <see cref="ISessionContinuationPoints"/> methods do not know the request: a point they save
-    /// is not pinned or attributed, and they cannot restore the point of a resumed read. They are obsolete.
+    /// point saved through it is pinned and attributed to that request and callback (Part 4 §7.9). These
+    /// methods resolve the session's <see cref="ISessionContinuationPoints"/> from the context and pass the
+    /// context on to it.
     /// </remarks>
     public static class HistoryContinuationPointExtensions
     {
@@ -37,8 +37,7 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(continuationPoint));
             }
-            ISessionContinuationPoints points = GetContinuationPointsForSave(context, continuationPoint);
-            HistoryContinuationStore.Of(points).SaveHistory(continuationPoint, context.HistoryFlow);
+            GetContinuationPointsForSave(context, continuationPoint).SaveHistory(context, continuationPoint);
         }
 
         /// <summary>
@@ -60,8 +59,8 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(continuationPoint));
             }
-            ISessionContinuationPoints points = GetContinuationPointsForSave(context, continuationPoint);
-            return SaveHistoryAsync(points, context, continuationPoint, cancellationToken);
+            return GetContinuationPointsForSave(context, continuationPoint)
+                .SaveHistoryAsync(context, continuationPoint, cancellationToken);
         }
 
         /// <summary>
@@ -80,7 +79,7 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(context));
             }
-            return RestoreHistory(context.Session?.ContinuationPoints, context, continuationPoint);
+            return context.Session?.ContinuationPoints?.RestoreHistory(context, continuationPoint);
         }
 
         /// <summary>
@@ -105,12 +104,15 @@ namespace Opc.Ua.Server
             ISessionContinuationPoints? points = context.Session?.ContinuationPoints;
             return points is null
                 ? new ValueTask<IHistoryContinuationPoint?>((IHistoryContinuationPoint?)null)
-                : RestoreHistoryAsync(points, context, continuationPoint, cancellationToken);
+                : points.RestoreHistoryAsync(context, continuationPoint, cancellationToken);
         }
 
         /// <summary>
         /// Saves a point in a session's store for the HistoryRead flow of an operation, if one is known.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// A custom store gets no <paramref name="context"/>; the point is disposed.
+        /// </exception>
         internal static ValueTask SaveHistoryAsync(
             ISessionContinuationPoints points,
             OperationContext? context,
@@ -118,18 +120,21 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             return HistoryContinuationStore.Of(points).SaveHistoryAsync(
-                continuationPoint, context?.HistoryFlow ?? default, cancellationToken);
+                continuationPoint, context, cancellationToken);
         }
 
         /// <summary>
         /// Saves a point locally in a session's store for the HistoryRead flow of an operation, if one is known.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// A custom store gets no <paramref name="context"/>; the point is disposed.
+        /// </exception>
         internal static void SaveHistory(
             ISessionContinuationPoints points,
             OperationContext? context,
             IHistoryContinuationPoint continuationPoint)
         {
-            HistoryContinuationStore.Of(points).SaveHistory(continuationPoint, context?.HistoryFlow ?? default);
+            HistoryContinuationStore.Of(points).SaveHistory(continuationPoint, context);
         }
 
         /// <summary>
@@ -142,7 +147,7 @@ namespace Opc.Ua.Server
         {
             return points == null
                 ? null
-                : HistoryContinuationStore.Of(points).RestoreHistory(continuationPoint, context?.HistoryFlow ?? default);
+                : HistoryContinuationStore.Of(points).RestoreHistory(continuationPoint, context);
         }
 
         /// <summary>
@@ -156,7 +161,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             return HistoryContinuationStore.Of(points).RestoreHistoryAsync(
-                continuationPoint, context?.HistoryFlow ?? default, cancellationToken);
+                continuationPoint, context, cancellationToken);
         }
 
         /// <summary>
@@ -180,27 +185,5 @@ namespace Opc.Ua.Server
                 StatusCodes.BadSessionIdInvalid,
                 "History continuation points require a session.");
         }
-    }
-
-    /// <summary>
-    /// Messages for the context-free history continuation members.
-    /// </summary>
-    internal static class HistoryContinuationDeprecation
-    {
-        /// <summary>
-        /// The context-free save cannot tell which concurrent HistoryRead request it belongs to.
-        /// </summary>
-        public const string ContextFreeSave =
-            "Use OperationContext.SaveHistoryContinuationPoint or SaveHistoryContinuationPointAsync with the " +
-            "context passed to the node manager; a context-free save is not pinned to or attributed to its " +
-            "HistoryRead request.";
-
-        /// <summary>
-        /// The context-free restore cannot tell which concurrent HistoryRead request it belongs to.
-        /// </summary>
-        public const string ContextFreeRestore =
-            "Use OperationContext.RestoreHistoryContinuationPoint or RestoreHistoryContinuationPointAsync with the " +
-            "context passed to the node manager; a context-free restore does not reserve a slot for its " +
-            "HistoryRead request and cannot resume the point the request is reading.";
     }
 }

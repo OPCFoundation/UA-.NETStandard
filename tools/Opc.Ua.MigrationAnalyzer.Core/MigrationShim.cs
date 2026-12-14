@@ -42,6 +42,12 @@ namespace Opc.Ua
             " See https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/MigrationGuide.md#removed-obsolete-api";
 
         /// <summary>
+        /// Link to the custom certificate store type migration notes.
+        /// </summary>
+        internal const string CertificateStoreGuide =
+            " See https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/MigrationGuide.md#custom-certificate-store-types";
+
+        /// <summary>
         /// Blocks on a value task the way the 2.0.3 synchronous members did.
         /// </summary>
         /// <typeparam name="T">The result type.</typeparam>

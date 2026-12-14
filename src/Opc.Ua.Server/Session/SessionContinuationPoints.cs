@@ -112,33 +112,35 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        void IHistoryContinuationStore.SaveHistory(IHistoryContinuationPoint continuationPoint, HistoryFlow flow)
+        void IHistoryContinuationStore.SaveHistory(IHistoryContinuationPoint continuationPoint, OperationContext? context)
         {
-            SaveHistory(continuationPoint, flow);
+            SaveHistory(continuationPoint, context?.HistoryFlow ?? default);
         }
 
         /// <inheritdoc/>
         ValueTask IHistoryContinuationStore.SaveHistoryAsync(
             IHistoryContinuationPoint continuationPoint,
-            HistoryFlow flow,
+            OperationContext? context,
             CancellationToken cancellationToken)
         {
-            return SaveHistoryAsync(continuationPoint, flow, cancellationToken);
+            return SaveHistoryAsync(continuationPoint, context?.HistoryFlow ?? default, cancellationToken);
         }
 
         /// <inheritdoc/>
-        IHistoryContinuationPoint? IHistoryContinuationStore.RestoreHistory(ByteString continuationPoint, HistoryFlow flow)
+        IHistoryContinuationPoint? IHistoryContinuationStore.RestoreHistory(
+            ByteString continuationPoint,
+            OperationContext? context)
         {
-            return RestoreHistory(continuationPoint, flow);
+            return RestoreHistory(continuationPoint, context?.HistoryFlow ?? default);
         }
 
         /// <inheritdoc/>
         ValueTask<IHistoryContinuationPoint?> IHistoryContinuationStore.RestoreHistoryAsync(
             ByteString continuationPoint,
-            HistoryFlow flow,
+            OperationContext? context,
             CancellationToken cancellationToken)
         {
-            return RestoreHistoryAsync(continuationPoint, flow, cancellationToken);
+            return RestoreHistoryAsync(continuationPoint, context?.HistoryFlow ?? default, cancellationToken);
         }
 
         /// <inheritdoc/>
@@ -743,8 +745,8 @@ namespace Opc.Ua.Server
                 }
                 else if (m_history?.Find(candidate => candidate.Id == id && candidate.Unattributed) is { } unattributed)
                 {
-                    // An obsolete context-free save carries no request or callback; bind it once without the
-                    // attribution guarantees the explicit flow provides.
+                    // A save through a context outside a HistoryRead request carries no request or callback;
+                    // bind it once without the attribution guarantees the explicit flow provides.
                     entry = unattributed;
                     entry.Unattributed = false;
                 }
@@ -809,17 +811,22 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// A failed resave preserves ownership already transferred to an opaque point's caller.
         /// </remarks>
-        [Obsolete(HistoryContinuationDeprecation.ContextFreeSave)]
-        public void SaveHistory(IHistoryContinuationPoint continuationPoint)
+        /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
+        public void SaveHistory(OperationContext context, IHistoryContinuationPoint continuationPoint)
         {
-            SaveHistory(continuationPoint, default);
+            if (context == null)
+            {
+                continuationPoint?.Dispose();
+                throw new ArgumentNullException(nameof(context));
+            }
+            SaveHistory(continuationPoint, context.HistoryFlow);
         }
 
         /// <summary>
         /// Saves a history continuation point for the HistoryRead request, callback and read of the flow.
         /// </summary>
         /// <param name="continuationPoint">The point to save.</param>
-        /// <param name="flow">The HistoryRead flow; obsolete callers pass an empty flow.</param>
+        /// <param name="flow">The HistoryRead flow; an empty flow when no request is known.</param>
         /// <exception cref="ArgumentNullException"><paramref name="continuationPoint"/> is <c>null</c>.</exception>
         /// <exception cref="AggregateException">Saving and cleaning up the point both fail.</exception>
         internal void SaveHistory(IHistoryContinuationPoint continuationPoint, HistoryFlow flow)
@@ -903,12 +910,18 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// A failed resave preserves ownership already transferred to an opaque point's caller.
         /// </remarks>
-        [Obsolete(HistoryContinuationDeprecation.ContextFreeSave)]
+        /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
         public ValueTask SaveHistoryAsync(
+            OperationContext context,
             IHistoryContinuationPoint continuationPoint,
             CancellationToken cancellationToken = default)
         {
-            return SaveHistoryAsync(continuationPoint, default, cancellationToken);
+            if (context == null)
+            {
+                continuationPoint?.Dispose();
+                throw new ArgumentNullException(nameof(context));
+            }
+            return SaveHistoryAsync(continuationPoint, context.HistoryFlow, cancellationToken);
         }
 
         /// <summary>
@@ -916,7 +929,7 @@ namespace Opc.Ua.Server
         /// persists it when a history store is configured.
         /// </summary>
         /// <param name="continuationPoint">The point to save.</param>
-        /// <param name="flow">The HistoryRead flow; obsolete callers pass an empty flow.</param>
+        /// <param name="flow">The HistoryRead flow; an empty flow when no request is known.</param>
         /// <param name="cancellationToken">The token used to cancel persistence.</param>
         /// <exception cref="ArgumentNullException"><paramref name="continuationPoint"/> is <c>null</c>.</exception>
         /// <exception cref="AggregateException">Saving and cleaning up the point both fail.</exception>
@@ -1044,13 +1057,15 @@ namespace Opc.Ua.Server
             }
         }
 
-        /// <summary>
-        /// Restores (and removes) a previously saved history continuation point, or <c>null</c> when not found.
-        /// </summary>
-        [Obsolete(HistoryContinuationDeprecation.ContextFreeRestore)]
-        public IHistoryContinuationPoint? RestoreHistory(ByteString continuationPoint)
+        /// <inheritdoc/>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
+        public IHistoryContinuationPoint? RestoreHistory(OperationContext context, ByteString continuationPoint)
         {
-            return RestoreHistory(continuationPoint, default);
+            if (context == null)
+            {
+                throw new ArgumentNullException(nameof(context));
+            }
+            return RestoreHistory(continuationPoint, context.HistoryFlow);
         }
 
         /// <summary>
@@ -1058,7 +1073,7 @@ namespace Opc.Ua.Server
         /// <c>null</c> when not found.
         /// </summary>
         /// <param name="continuationPoint">The token supplied by the caller.</param>
-        /// <param name="flow">The HistoryRead flow; obsolete callers pass an empty flow.</param>
+        /// <param name="flow">The HistoryRead flow; an empty flow when no request is known.</param>
         /// <returns>The restored point, or null.</returns>
         internal IHistoryContinuationPoint? RestoreHistory(ByteString continuationPoint, HistoryFlow flow)
         {
@@ -1210,12 +1225,18 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        [Obsolete(HistoryContinuationDeprecation.ContextFreeRestore)]
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
         public ValueTask<IHistoryContinuationPoint?> RestoreHistoryAsync(
+            OperationContext context,
             ByteString continuationPoint,
             CancellationToken cancellationToken = default)
         {
-            return RestoreHistoryCoreAsync(continuationPoint, readScope: null, default, cancellationToken);
+            if (context == null)
+            {
+                throw new ArgumentNullException(nameof(context));
+            }
+            return RestoreHistoryCoreAsync(
+                continuationPoint, readScope: null, context.HistoryFlow, cancellationToken);
         }
 
         /// <summary>
@@ -1223,7 +1244,7 @@ namespace Opc.Ua.Server
         /// claiming a portable point from the history store.
         /// </summary>
         /// <param name="continuationPoint">The token supplied by the caller.</param>
-        /// <param name="flow">The HistoryRead flow; obsolete callers pass an empty flow.</param>
+        /// <param name="flow">The HistoryRead flow; an empty flow when no request is known.</param>
         /// <param name="cancellationToken">The token used to cancel a portable claim.</param>
         /// <returns>The restored point, or null if it is unavailable.</returns>
         internal ValueTask<IHistoryContinuationPoint?> RestoreHistoryAsync(
@@ -1239,7 +1260,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="continuationPoint">The token supplied by the caller.</param>
         /// <param name="readScope">The read owner, or null for a caller-owned restore.</param>
-        /// <param name="flow">The HistoryRead flow; obsolete callers pass an empty flow.</param>
+        /// <param name="flow">The HistoryRead flow; an empty flow when no request is known.</param>
         /// <param name="cancellationToken">The token used to cancel a portable claim.</param>
         /// <returns>The restored point, or null if it is unavailable.</returns>
         /// <exception cref="AggregateException">
@@ -3645,8 +3666,8 @@ namespace Opc.Ua.Server
             public bool Invalidated;
 
             /// <summary>
-            /// Whether an obsolete context-free save stored the point outside any request, so a manager callback
-            /// that returns its token may still bind it once.
+            /// Whether a save through a context outside a HistoryRead request stored the point outside any
+            /// request, so a manager callback that returns its token may still bind it once.
             /// </summary>
             public bool Unattributed;
 
@@ -3713,7 +3734,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The HistoryRead request, manager callback and resumed read that a history continuation call belongs to.
         /// The dispatcher binds it to the <see cref="OperationContext"/> it passes to the node manager, so a save or
-        /// restore made through that context belongs to them. The obsolete context-free calls pass an empty flow.
+        /// restore made through that context belongs to them. Internal calls that know no request pass an empty flow.
         /// </summary>
         internal readonly struct HistoryFlow
         {

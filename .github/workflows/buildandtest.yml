@@ -601,7 +601,7 @@ jobs:
       shell: pwsh
       run: ./.azurepipelines/set-version.ps1
 
-    # Only UA.slnx contains the Aspire AppHost, which imports the Aspire SDK
+    # Only UA.slnx contains the Aspire AppHost, which references the Aspire AppHost package
     # when CustomTestTarget is empty, net10.0 or net11.0.
     - name: Install the Aspire CLI bundle
       if: >-

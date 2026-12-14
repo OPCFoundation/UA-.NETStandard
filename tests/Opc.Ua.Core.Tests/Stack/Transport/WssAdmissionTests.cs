@@ -77,6 +77,80 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         }
 
         /// <summary>
+        /// A response the peer does not read protects a JSON WebSocket without a session
+        /// only for a short grace: the peer decides how fast it reads, so it could
+        /// otherwise hold every connection slot without a credential. A request that is
+        /// still being processed keeps its connection, and a further message the peer
+        /// has begun does not extend the grace.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ResponseThePeerDoesNotReadProtectsJsonWebSocketOnlyForAGraceAsync(bool beginsNextMessage)
+        {
+            var clock = new FakeTimeProvider();
+            await using HttpsTransportListener listener = CreateListener(clock: clock, channelLifetime: 600_000);
+            var admission = new UaScConnectionAdmission(1, null);
+            Assert.That(admission.TryAcquire(null, out UaScConnectionAdmission.Lease? lease), Is.True);
+            using (lease)
+            using (var activity = new ActivityProbe(listener, lease!))
+            using (activity.TrackRequest())
+            {
+                clock.Advance(TimeSpan.FromMinutes(1));
+                Assert.That(activity.TryReclaim(), Is.False, "request still being processed");
+
+                using IDisposable sending = activity.TrackSend();
+                if (beginsNextMessage)
+                {
+                    activity.BeginMessage();
+                }
+                clock.Advance(TcpListenerChannel.SessionlessWriteGrace);
+                Assert.That(activity.TryReclaim(), Is.False, "within the write grace");
+
+                clock.Advance(TimeSpan.FromMilliseconds(1));
+                Assert.That(activity.TryReclaim(), Is.True);
+                Assert.That(admission.TryAcquire(null, out UaScConnectionAdmission.Lease? replacement), Is.True);
+                replacement!.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// A peer that has not read a response for the channel lifetime is closed even
+        /// when it has a session, as a stalled write closes a binary channel. A
+        /// completed send starts a fresh interval for the next response.
+        /// </summary>
+        [Test]
+        public async Task ResponseNotReadForTheChannelLifetimeClosesJsonWebSocketAsync()
+        {
+            var clock = new FakeTimeProvider();
+            var bindings = new Mock<IServerSessionBindingProvider>();
+            bindings.Setup(value => value.HasSession(It.IsAny<string>())).Returns(true);
+            await using HttpsTransportListener listener = CreateListener(
+                clock: clock, channelLifetime: 1000, sessionBindings: bindings.Object);
+            var admission = new UaScConnectionAdmission(1, null);
+            Assert.That(admission.TryAcquire(null, out UaScConnectionAdmission.Lease? lease), Is.True);
+            using (lease)
+            using (var activity = new ActivityProbe(listener, lease!))
+            using (activity.TrackRequest())
+            using (activity.TrackSend())
+            {
+                IDisposable answered = activity.TrackRequest();
+                IDisposable read = activity.TrackSend();
+                clock.Advance(TimeSpan.FromMilliseconds(900));
+                read.Dispose();
+                answered.Dispose();
+
+                // The first response was read: the second one waits from now on.
+                clock.Advance(TimeSpan.FromMilliseconds(900));
+                Assert.That(admission.TryAcquire(null, out _), Is.False);
+                Assert.That(activity.TryReclaim(), Is.False, "the connection serves a session");
+
+                clock.Advance(TimeSpan.FromMilliseconds(600));
+                Assert.That(admission.TryAcquire(null, out UaScConnectionAdmission.Lease? replacement), Is.True);
+                replacement!.Dispose();
+            }
+        }
+
+        /// <summary>
         /// Session membership prevents pressure-based JSON eviction, and server keepalives refresh
         /// only that connection's idle deadline.
         /// </summary>
@@ -772,6 +846,52 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             /// Whether the supplied test frame completes its message.
             /// </summary>
             private readonly bool m_frameCompleted;
+        }
+        /// <summary>
+        /// Drives the listener's private per-socket activity tracker.
+        /// </summary>
+        private sealed class ActivityProbe : IDisposable
+        {
+            public ActivityProbe(HttpsTransportListener listener, UaScConnectionAdmission.Lease lease)
+            {
+                m_type = typeof(HttpsTransportListener).GetNestedType("WebSocketActivity", BindingFlags.NonPublic)!;
+                m_activity = Activator.CreateInstance(
+                    m_type,
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                    binder: null,
+                    args: [listener, lease],
+                    culture: null)!;
+            }
+
+            public IDisposable TrackRequest()
+            {
+                object?[] args = [null];
+                Assert.That(m_type.GetMethod("TryTrackRequest")!.Invoke(m_activity, args), Is.True);
+                return (IDisposable)args[0]!;
+            }
+
+            public IDisposable TrackSend()
+            {
+                return (IDisposable)m_type.GetMethod("TrackSend")!.Invoke(m_activity, null)!;
+            }
+
+            public void BeginMessage()
+            {
+                m_type.GetMethod("BeginMessage")!.Invoke(m_activity, null);
+            }
+
+            public bool TryReclaim()
+            {
+                return (bool)m_type.GetMethod("TryReclaim")!.Invoke(m_activity, null)!;
+            }
+
+            public void Dispose()
+            {
+                ((IDisposable)m_activity).Dispose();
+            }
+
+            private readonly Type m_type;
+            private readonly object m_activity;
         }
     }
 }

@@ -576,7 +576,11 @@ namespace Opc.Ua.Gds.Server
                 // the group: SelfAdmin / ApplicationAdmin may only read it.
                 new TrustList.SecureAccess(
                     (context, _) => AuthorizationHelper.HasTrustListWriteAccess(context)),
-                Server.Telemetry);
+                Server.Telemetry,
+                coordinator: null,
+                maxTrustListSize: 0,
+                TrustList.DefaultMaxTrustListSizeSafetyCeiling,
+                StoreResolver);
             if (DeviceRegistrarCertificateAuthorization != null)
             {
                 trustList.SetReadAuthorization(AuthorizeOnboardingTrustListReadAsync);
@@ -1537,9 +1541,9 @@ namespace Opc.Ua.Gds.Server
             {
                 try
                 {
-                    using ICertificateStore store = m_configuration.SecurityConfiguration
+                    using ICertificateStore? store = m_configuration.SecurityConfiguration
                         .TrustedIssuerCertificates
-                        .OpenStore(Server.Telemetry);
+                        .OpenStore(Server.Telemetry, StoreResolver);
                     using CertificateCollection issuerCerts = await EnumerateCertificatesAsync(
                         store,
                         cancellationToken).ConfigureAwait(false);
@@ -3576,6 +3580,28 @@ namespace Opc.Ua.Gds.Server
             {
                 throw new AggregateException("GDS resource disposal failed.", failures);
             }
+        }
+
+        /// <summary>
+        /// Gets or sets the hosted GDS store resolver, when supplied separately.
+        /// </summary>
+        internal ICertificateStoreResolver? HostedStoreResolver { get; set; }
+
+        /// <summary>
+        /// Opens stores through the hosted resolver or the server's certificate manager.
+        /// </summary>
+        private ICertificateStoreResolver? StoreResolver =>
+            HostedStoreResolver ?? m_configuration.CertificateManager as ICertificateStoreResolver;
+
+        /// <summary>
+        /// Opens a store through <see cref="StoreResolver"/>.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The identifier has no store path.</exception>
+        private ICertificateStore OpenStore(CertificateStoreIdentifier storeIdentifier)
+        {
+            return storeIdentifier.OpenStore(Server.Telemetry, StoreResolver) ??
+                throw ServiceResultException.ConfigurationError(
+                    "The certificate store {0} cannot be opened.", storeIdentifier);
         }
 
         private readonly bool m_autoApprove;

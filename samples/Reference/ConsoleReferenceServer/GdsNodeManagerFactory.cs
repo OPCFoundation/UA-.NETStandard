@@ -78,7 +78,9 @@ namespace Quickstarts.ReferenceServer
                 configuration,
                 database,
                 database,
-                new CertificateGroup(server.Telemetry),
+                new CertificateGroup(
+                    server.Telemetry,
+                    configuration.CertificateManager as ICertificateStoreResolver),
                 autoApprove: true);
 #pragma warning restore CA2000
             // GDS AliasName Server facet (OPC 10000-17 Annex C), enabled in

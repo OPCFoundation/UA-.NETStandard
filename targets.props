@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Project>
   <!-- Suppress warnings for testing only. Rather use supported libraries only. -->
   <!--
@@ -81,5 +83,18 @@
     <ModernTargetFrameworks>net10.0;net11.0</ModernTargetFrameworks>
     <ModernTargetFrameworks Condition="'$(CustomTestTarget)' == 'net10.0' OR '$(CustomTestTarget)' == 'net11.0'">$(CustomTestTarget)</ModernTargetFrameworks>
     <ModernTargetFrameworks Condition="'$(CustomTestTarget)' != '' AND '$(CustomTestTarget)' != 'net10.0' AND '$(CustomTestTarget)' != 'net11.0'">net10.0</ModernTargetFrameworks>
+  </PropertyGroup>
+  <!--
+  tools/Opc.Ua.Lens.AppHost builds and runs its multi-targeted project resources
+  through Aspire, which asks each project for its run command. An outer build has
+  no ComputeRunArguments target, so the AppHost sets the UaLensAppHostTargetFramework
+  build environment variable to make those projects inner builds. TargetFramework
+  is set here, before the restore-generated nuget.g.props imports that depend on
+  it, and only for the resource projects: a TargetFramework environment variable
+  would reach every referenced project, such as the netstandard2.0 generators.
+  -->
+  <PropertyGroup Condition="'$(TargetFramework)' == '' AND '$(UaLensAppHostTargetFramework)' != '' AND
+                            ('$(MSBuildProjectName)' == 'PumpDeviceIntegrationServer' OR '$(MSBuildProjectName)' == 'Opc.Ua.Lens')">
+    <TargetFramework>$(UaLensAppHostTargetFramework)</TargetFramework>
   </PropertyGroup>
 </Project>
