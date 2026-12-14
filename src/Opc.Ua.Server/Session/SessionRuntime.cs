@@ -43,8 +43,9 @@ namespace Opc.Ua.Server
     /// <remarks>
     /// Such sessions come from a custom <see cref="ISessionManager"/> or test doubles. They get:
     /// <list type="bullet">
-    /// <item>an epoch that changes when <see cref="Session"/>'s would (a new principal, or a role
-    /// invalidation through the runtime), and also when the grants change at all, in place included;</item>
+    /// <item>an epoch that changes when <see cref="Session"/>'s would (a new principal, an activation
+    /// with other grants, or a role invalidation through the runtime), and also when the principal or
+    /// the grants change in place;</item>
     /// <item>credential expiry from <see cref="Opc.Ua.Identity.IIdentityExpiration"/> of the current identity,
     /// checked when a request is admitted and again before a waiting Publish delivers;</item>
     /// <item>rejected-request counters through <see cref="ISession.UpdateDiagnostics"/>;</item>
@@ -54,8 +55,9 @@ namespace Opc.Ua.Server
     /// What the public contract cannot express stays weaker, and is the reason the stock
     /// <see cref="SessionManager"/> creates <see cref="Session"/> objects: an identity commit
     /// of a custom session is not excluded from notification operations (its activation does
-    /// not take the runtime's lock), and EphemeralKey use is not tracked, so every response
-    /// carries a new key.
+    /// not take the runtime's lock; a notification check that runs during the commit sees
+    /// either the old or the new identity), and EphemeralKey use is not tracked, so every
+    /// response carries a new key.
     /// </remarks>
     internal sealed class ForeignSessionRuntime : ISessionRuntime
     {
@@ -65,53 +67,49 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public NotificationAuthorization? NotificationAuthorization
+        public NotificationAuthorization? NotificationAuthorization => Sample().Authorization;
+
+        /// <summary>
+        /// Samples the identity of the session once and returns it with its epoch.
+        /// </summary>
+        /// <remarks>
+        /// A custom session can change its identity, its principal or its grants in place, so
+        /// every sample builds the full principal-and-grants snapshot (as the runtime did before
+        /// the epoch was cached) and keeps the current epoch only when the snapshot is
+        /// equivalent for this session: same principal, exactly the same grants, same
+        /// application. A role invalidation advances <see cref="m_invalidation"/>, and an
+        /// epoch of an older invalidation is never reused. The cache is read before the
+        /// session, so a reader that sampled an older identity loses the compare-exchange
+        /// and samples again.
+        /// </remarks>
+        private IdentitySample Sample()
         {
-            get
+            while (true)
             {
-                while (true)
+                Epoch? current = Volatile.Read(ref m_epoch);
+                long invalidation = Volatile.Read(ref m_invalidation);
+                IUserIdentityTokenHandler? identityToken = m_session.IdentityToken;
+                IUserIdentity? identity = m_session.Identity;
+                IUserIdentity? sessionEffectiveIdentity = m_session.EffectiveIdentity;
+                if (identityToken == null || identity == null)
                 {
-                    // Read the cache before sampling the session: a reader that sampled an
-                    // older identity then loses the compare-exchange and samples again.
-                    Epoch? current = Volatile.Read(ref m_epoch);
-                    IUserIdentityTokenHandler? identityToken = m_session.IdentityToken;
-                    IUserIdentity? identity = m_session.Identity;
-                    if (identityToken == null || identity == null)
-                    {
-                        return null;
-                    }
-                    IUserIdentity effectiveIdentity = m_session.EffectiveIdentity ?? identity;
-                    long generation = m_session.CaptureIdentityRefreshSnapshot().Generation;
-                    string? clientApplicationUri = m_session.ClientApplicationUri;
-                    // A custom identity may change its grants in place, so the live roles are
-                    // compared as well as the objects.
-                    if (current != null &&
-                        ReferenceEquals(current.IdentityToken, identityToken) &&
-                        ReferenceEquals(current.Identity, identity) &&
-                        ReferenceEquals(current.EffectiveIdentity, effectiveIdentity) &&
-                        current.Generation == generation &&
-                        string.Equals(current.ClientApplicationUri, clientApplicationUri, StringComparison.Ordinal) &&
-                        current.Authorization.HasGrantsOf(effectiveIdentity))
-                    {
-                        return current.Authorization;
-                    }
-                    var authorization = new NotificationAuthorization(
-                        identityToken, identity, effectiveIdentity, clientApplicationUri);
-                    // The epoch survives only an equivalent reactivation of this session: same
-                    // principal, exactly the same grants and application. A role invalidation
-                    // has already retired it (InvalidateIdentity).
-                    if (current != null &&
-                        string.Equals(current.ClientApplicationUri, clientApplicationUri, StringComparison.Ordinal) &&
-                        current.Authorization.IsEquivalentTo(authorization, sameSession: true))
-                    {
-                        authorization = current.Authorization;
-                    }
-                    var next = new Epoch(
-                        identityToken, identity, effectiveIdentity, generation, clientApplicationUri, authorization);
-                    if (ReferenceEquals(Interlocked.CompareExchange(ref m_epoch, next, current), current))
-                    {
-                        return authorization;
-                    }
+                    return new IdentitySample(sessionEffectiveIdentity!, null, null, null);
+                }
+                IUserIdentity effectiveIdentity = sessionEffectiveIdentity ?? identity;
+                string? clientApplicationUri = m_session.ClientApplicationUri;
+                var authorization = new NotificationAuthorization(
+                    identityToken, identity, effectiveIdentity, clientApplicationUri);
+                if (current != null &&
+                    current.Invalidation == invalidation &&
+                    string.Equals(current.ClientApplicationUri, clientApplicationUri, StringComparison.Ordinal) &&
+                    current.Authorization.IsEquivalentTo(authorization, sameSession: true))
+                {
+                    return new IdentitySample(effectiveIdentity, current.Authorization, identityToken, identity);
+                }
+                var next = new Epoch(invalidation, clientApplicationUri, authorization);
+                if (ReferenceEquals(Interlocked.CompareExchange(ref m_epoch, next, current), current))
+                {
+                    return new IdentitySample(effectiveIdentity, authorization, identityToken, identity);
                 }
             }
         }
@@ -120,7 +118,14 @@ namespace Opc.Ua.Server
         public (IUserIdentity Identity, NotificationAuthorization? Authorization, string? ClientUserId)
             CaptureNotificationContext()
         {
-            return (m_session.EffectiveIdentity, NotificationAuthorization, ClientUserId);
+            // One sample, so the identity, its epoch and its ClientUserId belong together.
+            IdentitySample sample = Sample();
+            string? clientUserId = null;
+            if (sample.IdentityToken != null && sample.Identity != null)
+            {
+                ClientUserIdResolver.TryResolve(sample.IdentityToken, sample.Identity, out clientUserId);
+            }
+            return (sample.EffectiveIdentity, sample.Authorization, clientUserId);
         }
 
         /// <inheritdoc/>
@@ -221,12 +226,21 @@ namespace Opc.Ua.Server
             Nonce serverNonce,
             long expectedIdentityGeneration)
         {
+            long invalidation = Volatile.Read(ref m_invalidation);
             bool rolesChanged = expectedIdentityGeneration != m_session.CaptureIdentityRefreshSnapshot().Generation;
             bool contextChanged = m_session.Activate(
                 context, identityToken, identity, effectiveIdentity, localeIds, serverNonce);
-            if (rolesChanged)
+            // A role invalidation during the activation may have been cleared by its commit:
+            // invalidate again, so the identity is re-evaluated under the new roles.
+            if (rolesChanged || Volatile.Read(ref m_invalidation) != invalidation)
             {
                 InvalidateIdentity();
+            }
+            else
+            {
+                // Advance the epoch now: a later activation that restores the previous grants
+                // must not bring back the epoch from before this one.
+                _ = Sample();
             }
             return contextChanged;
         }
@@ -234,9 +248,10 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public void InvalidateIdentity()
         {
+            // Advanced first: from here on no reader reuses an epoch of the old roles, also
+            // when the identity is refreshed with the same grants before the next check.
+            Interlocked.Increment(ref m_invalidation);
             m_session.MarkIdentityStale();
-            // A reader that sampled before this loses its compare-exchange and samples again.
-            Volatile.Write(ref m_epoch, null);
         }
 
         /// <inheritdoc/>
@@ -277,15 +292,19 @@ namespace Opc.Ua.Server
         }
 
         private sealed record Epoch(
-            IUserIdentityTokenHandler IdentityToken,
-            IUserIdentity Identity,
-            IUserIdentity EffectiveIdentity,
-            long Generation,
+            long Invalidation,
             string? ClientApplicationUri,
             NotificationAuthorization Authorization);
 
+        private readonly record struct IdentitySample(
+            IUserIdentity EffectiveIdentity,
+            NotificationAuthorization? Authorization,
+            IUserIdentityTokenHandler? IdentityToken,
+            IUserIdentity? Identity);
+
         private readonly ISession m_session;
         private Epoch? m_epoch;
+        private long m_invalidation;
         private int m_closeClaim;
     }
 }

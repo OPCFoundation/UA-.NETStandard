@@ -313,6 +313,55 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        public void ForeignActivationsThatRestoreGrantsDoNotRestoreTheEpoch()
+        {
+            IUserIdentity original = CreateIdentity(ObjectIds.WellKnownRole_Anonymous);
+            Mock<ISession> session = CreateSession(original);
+            ISessionRuntime runtime = SessionRuntime.Of(session.Object);
+            NotificationAuthorization? first = runtime.NotificationAuthorization;
+            session.Setup(s => s.Activate(
+                    It.IsAny<OperationContext>(), It.IsAny<IUserIdentityTokenHandler>(), It.IsAny<IUserIdentity>(),
+                    It.IsAny<IUserIdentity>(), It.IsAny<ArrayOf<string>>(), It.IsAny<Nonce>()))
+                .Callback<OperationContext, IUserIdentityTokenHandler, IUserIdentity, IUserIdentity, ArrayOf<string>, Nonce>(
+                    (_, _, _, effective, _, _) => session.SetupGet(s => s.EffectiveIdentity).Returns(effective))
+                .Returns(true);
+            IUserIdentityTokenHandler token = session.Object.IdentityToken;
+            IUserIdentity identity = session.Object.Identity;
+
+            // two activations with no notification check in between: grants added, then restored.
+            runtime.Activate(null!, token, identity,
+                CreateIdentity(ObjectIds.WellKnownRole_Anonymous, ObjectIds.WellKnownRole_Operator),
+                default, null!, expectedIdentityGeneration: 1);
+            runtime.Activate(null!, token, identity, original, default, null!, expectedIdentityGeneration: 1);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(runtime.NotificationAuthorization, Is.Not.SameAs(first));
+                Assert.That(runtime.IsNotificationAuthorizationCurrent(first), Is.False);
+            });
+        }
+
+        [Test]
+        public void ForeignActivationInvalidatesAgainAfterConcurrentRoleChange()
+        {
+            Mock<ISession> session = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));
+            ISessionRuntime runtime = SessionRuntime.Of(session.Object);
+            // a role change arrives while the custom Activate commits.
+            session.Setup(s => s.Activate(
+                    It.IsAny<OperationContext>(), It.IsAny<IUserIdentityTokenHandler>(), It.IsAny<IUserIdentity>(),
+                    It.IsAny<IUserIdentity>(), It.IsAny<ArrayOf<string>>(), It.IsAny<Nonce>()))
+                .Callback(runtime.InvalidateIdentity)
+                .Returns(true);
+            IUserIdentity identity = session.Object.Identity;
+
+            runtime.Activate(
+                null!, session.Object.IdentityToken, identity, identity, default, null!, expectedIdentityGeneration: 1);
+
+            // once by the role change, once more after the commit that may have cleared it.
+            session.Verify(s => s.MarkIdentityStale(), Times.Exactly(2));
+        }
+
+        [Test]
         public void ForeignSessionHasNoTrackedEphemeralKey()
         {
             Mock<ISession> session = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));

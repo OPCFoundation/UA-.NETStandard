@@ -2538,6 +2538,22 @@ namespace Opc.Ua.Server
                 throw new ServiceResultException(StatusCodes.BadSessionClosed);
             }
 
+            // OPC 10000-4 7.40.6 for every ISessionManager: a Session rejected expired credentials
+            // in ValidateRequest already, other sessions are checked here.
+            if (context.Session is ISession credentialSession)
+            {
+                try
+                {
+                    SessionRuntime.Of(credentialSession).ValidateCredentials(requestType, TimeProvider);
+                }
+                catch (ServiceResultException e)
+                {
+                    CountRejectedRequest(serverInternal, requestType, e.StatusCode);
+                    context.Dispose();
+                    throw;
+                }
+            }
+
             // A Cancel that ran while this request was still queued cancels it now
             // (OPC 10000-4 5.7.5.2). A failing cancellation callback is logged rather than
             // thrown, so the request is still completed and rejected with the Cancel's status.

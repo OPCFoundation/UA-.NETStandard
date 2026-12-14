@@ -1778,8 +1778,6 @@ namespace Opc.Ua.Server
                     throw new ServiceResultException(StatusCodes.BadSessionClosed);
                 }
 
-                // OPC 10000-4 7.40.6 for a custom ISession whose ValidateRequest does not check expiry.
-                SessionRuntime.Of(session).ValidateCredentials(requestType, m_timeProvider);
 
                 if (requiresAdmission)
                 {

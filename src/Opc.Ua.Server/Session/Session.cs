@@ -789,7 +789,17 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         void ISessionRuntime.ValidateCredentials(RequestType requestType, TimeProvider timeProvider)
         {
-            // ValidateRequest has already rejected the request.
+            // ValidateRequest of Session has already rejected the request; a derived class may
+            // override it without calling the base implementation.
+            if (GetType() != typeof(Session) &&
+                requestType != RequestType.CloseSession &&
+                HaveCredentialsExpired())
+            {
+                UpdateRejectedRequestCounters(requestType, StatusCodes.BadIdentityTokenInvalid);
+                throw new ServiceResultException(
+                    StatusCodes.BadIdentityTokenInvalid,
+                    "The user identity token has expired. Activate the session with a new token.");
+            }
         }
 
         /// <inheritdoc/>
