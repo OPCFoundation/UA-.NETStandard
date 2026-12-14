@@ -197,6 +197,37 @@ namespace Opc.Ua.Gds.Server.Hosting
         }
 
         /// <summary>
+        /// Returns the resolver the hosted GDS opens custom certificate stores through: a registered
+        /// <see cref="ICertificateStoreResolver"/>, a registered manager that resolves stores, or else
+        /// a resolver over the registered <see cref="ICertificateStoreProvider"/> services.
+        /// </summary>
+        /// <remarks>
+        /// The certificate group and the node manager both use it, so an authority the group creates
+        /// in a custom store is found where the node manager looks for it. Returns <c>null</c> when the
+        /// container registers none of them.
+        /// </remarks>
+        /// <param name="services">The container.</param>
+        internal static ICertificateStoreResolver? ResolveHostedStoreResolver(IServiceProvider services)
+        {
+            if (services is null)
+            {
+                throw new ArgumentNullException(nameof(services));
+            }
+            if (services.GetService<ICertificateStoreResolver>() is { } resolver)
+            {
+                return resolver;
+            }
+            if (services.GetService<ICertificateManager>() is ICertificateStoreResolver managerResolver)
+            {
+                return managerResolver;
+            }
+            ICertificateStoreProvider[] providers = [.. services.GetServices<ICertificateStoreProvider>()];
+            return providers.Length == 0
+                ? null
+                : new CertificateStoreProviderResolver(providers, services.GetRequiredService<ITelemetryContext>());
+        }
+
+        /// <summary>
         /// Returns the certificate store providers registered with the container: those of a
         /// registered <see cref="CertificateManager"/> resolver or manager, in the order the hosted
         /// store resolver prefers them, then the registered <see cref="ICertificateStoreProvider"/>
@@ -358,8 +389,7 @@ namespace Opc.Ua.Gds.Server.Hosting
                 m_services.GetService<SecretStoreDeviceRegistrarPushEnrollmentProvider>();
             m_server.DeviceRegistrarFactory = registrar?.Factory;
             m_server.ManagedApplicationPushProvider = m_services.GetService<IManagedApplicationPushProvider>();
-            m_server.HostedStoreResolver = m_services.GetService<ICertificateStoreResolver>() ??
-                m_services.GetService<ICertificateManager>() as ICertificateStoreResolver;
+            m_server.HostedStoreResolver = ResolveHostedStoreResolver(m_services);
 
             if (m_services.GetService<ITransportBindingRegistry>() is { } transportBindings)
             {

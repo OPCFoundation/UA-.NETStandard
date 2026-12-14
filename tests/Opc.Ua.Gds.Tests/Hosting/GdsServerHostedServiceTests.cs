@@ -38,10 +38,12 @@ namespace Opc.Ua.Gds.Tests.Hosting
     {
         /// <summary>
         /// Verifies hosted issuer lookup uses the same custom store resolver as the certificate group.
+        /// Registrations: 0 manager, 1 resolver, 2 resolver and another manager, 3 store provider only.
         /// </summary>
         [TestCase(0)]
         [TestCase(1)]
         [TestCase(2)]
+        [TestCase(3)]
         public async Task HostedGroupAndNodeManagerUseSameAuthoritiesStoreAsync(int registration)
         {
             string testRoot = Path.Combine(Path.GetTempPath(), "gds-host-" + Guid.NewGuid().ToString("N"));
@@ -66,6 +68,11 @@ namespace Opc.Ua.Gds.Tests.Hosting
             if (registration == 0)
             {
                 services.AddSingleton<ICertificateManager>(resolver);
+            }
+            else if (registration == 3)
+            {
+                // Only the provider is registered: the group and node manager share a resolver over it.
+                services.AddSingleton(storeProvider.Object);
             }
             else
             {
@@ -98,6 +105,11 @@ namespace Opc.Ua.Gds.Tests.Hosting
             {
                 await hostedService.StartAsync(CancellationToken.None).ConfigureAwait(false);
                 await WaitForAnonymousAuthenticationAsync(hostedService).ConfigureAwait(false);
+                var group = (CertificateGroup)provider.GetRequiredService<ICertificateGroup>();
+                object? groupResolver = typeof(CertificateGroup)
+                    .GetProperty("StoreResolver", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .GetValue(group);
+                Assert.That(groupResolver, Is.Not.Null, "The group must open the authorities store through a resolver.");
                 ApplicationsNodeManager directory = GetServer(hostedService).CurrentInstance.NodeManager
                     .AsyncNodeManagers.OfType<ApplicationsNodeManager>().Single();
                 using ICertificateStore store = resolver.OpenCertificateStore(authoritiesPath);

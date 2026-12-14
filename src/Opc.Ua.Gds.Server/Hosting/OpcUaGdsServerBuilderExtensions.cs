@@ -860,12 +860,11 @@ namespace Microsoft.Extensions.DependencyInjection
                     sp => sp.GetRequiredService<LinqApplicationsDatabase>());
                 Services.TryAddSingleton<ICertificateRequest>(
                     sp => sp.GetRequiredService<LinqApplicationsDatabase>());
-                // The group opens custom authorities stores through the application's
-                // certificate manager when the container has one.
+                // The group opens custom authorities stores through the same resolver as the
+                // hosted node manager: a registered resolver or manager, or the registered providers.
                 Services.TryAddSingleton<ICertificateGroup>(sp => new CertificateGroup(
                     sp.GetRequiredService<ITelemetryContext>(),
-                    sp.GetService<ICertificateStoreResolver>() ??
-                        sp.GetService<ICertificateManager>() as ICertificateStoreResolver));
+                    GdsServerHostedService.ResolveHostedStoreResolver(sp)));
                 Services.TryAddSingleton<LinqUserDatabase>();
                 Services.TryAddSingleton<IUserDatabase>(
                     sp => sp.GetRequiredService<LinqUserDatabase>());
