@@ -84,6 +84,44 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             Assert.That(provider.Used, Is.Zero);
         }
 
+        /// <summary>
+        /// The deadline callback runs on a timer thread. Kestrel throws from
+        /// <c>CancelPendingRead</c> when the peer reset its HTTP/2 stream just before
+        /// the deadline, and an exception there would end the process.
+        /// </summary>
+        [Test]
+        public async Task AbortCallbackThatThrowsAtTheDeadlineDoesNotEscapeTheTimerAsync()
+        {
+            var provider = new PoolProvider(long.MaxValue);
+            using var admission = new HttpBodyAdmission(provider, provider.Owner, null, s_peer, null);
+            var clock = new FakeTimeProvider();
+            var body = new StalledStream();
+            int aborts = 0;
+
+            Task<byte[]> read = HttpBodyAdmission.ReadBodyAsync(
+                body,
+                kMaxMessageSize,
+                kMaxMessageSize,
+                admission,
+                TimeSpan.FromSeconds(30),
+                clock,
+                state =>
+                {
+                    Interlocked.Increment(ref aborts);
+                    throw new IOException("The request stream was aborted.");
+                },
+                null,
+                CancellationToken.None).AsTask();
+            Assert.That(body.ReadStarted.Wait(TimeSpan.FromSeconds(10)), Is.True);
+
+            // The fake clock runs the timer callback inside Advance.
+            Assert.That(() => clock.Advance(TimeSpan.FromSeconds(30)), Throws.Nothing);
+
+            Assert.That(aborts, Is.EqualTo(1));
+            body.Complete();
+            Assert.That(await read.ConfigureAwait(false), Is.Empty);
+        }
+
         [Test]
         public async Task BodyAboveTheMaximumIsRefusedBeforeReadingAsync()
         {
