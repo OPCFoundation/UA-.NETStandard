@@ -519,6 +519,10 @@ namespace Opc.Ua
                 Interlocked.Increment(ref m_activeThreadCount);
                 GrowFairWorkers();
 
+                // The request can complete and dispose the entry while this dispatch still
+                // releases its execution stage: keep the pooled entry from being reused.
+                entry?.AddReference();
+
                 // ProcessRequestSafeAsync never throws and always completes the request,
                 // so the detached continuation for a parked request is fault-safe.
                 Task processing = ProcessRequestSafeAsync(request, entry, ct);
@@ -539,6 +543,7 @@ namespace Opc.Ua
                 finally
                 {
                     entry?.ReleaseExecution();
+                    entry?.ReleaseReference();
                     Interlocked.Decrement(ref m_activeThreadCount);
                 }
 
