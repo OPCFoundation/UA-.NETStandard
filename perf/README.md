@@ -9,6 +9,7 @@ part of the product build (not in `UA.slnx`) and target `net10.0` and `net11.0` 
 | Path | Purpose |
 |---|---|
 | `ServerLoadHarness/` | Starts a reference server in a child process and drives load against it from the parent process, which is also the measured client. |
+| `VersionCompare/` | One workload built against each released version (NuGet packages, or another checkout's sources), for comparing versions; see [VersionCompare/README.md](VersionCompare/README.md) and the results in [docs/Performance.md](../docs/Performance.md). |
 | `regression/` | Nightly load floors: delivered %, server bytes per operation and rate ratios checked against fixed bounds; see [regression/README.md](regression/README.md). |
 | `TraceAnalyzer/` | Aggregates the `dotnet-trace` files the harness records (CPU, allocations, lock contention, garbage collections). |
 | `ab.sh`, `ab-summary.ps1` | Paired A/B runs of two harness builds, with per-round results and a median and range summary. |
