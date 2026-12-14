@@ -77,10 +77,14 @@ namespace Opc.Ua.Server
         /// every sample builds the full principal-and-grants snapshot (as the runtime did before
         /// the epoch was cached) and keeps the current epoch only when the snapshot is
         /// equivalent for this session: same principal, exactly the same grants, same
-        /// application. A role invalidation advances <see cref="m_invalidation"/>, and an
-        /// epoch of an older invalidation is never reused. The cache is read before the
-        /// session, so a reader that sampled an older identity loses the compare-exchange
-        /// and samples again.
+        /// application. A role invalidation advances <see cref="m_invalidation"/> when it
+        /// starts, and an epoch of an older invalidation is never reused. While any
+        /// invalidation runs (<see cref="m_activeInvalidations"/>), also several overlapping
+        /// ones, a sample is neither cached nor current. The generation is read before the
+        /// count, so a sample that finds no invalidation running either follows every stale
+        /// mark up to that generation or carries a generation that is already retired. The
+        /// cache is read before the session, so a reader that sampled an older identity loses
+        /// the compare-exchange and samples again.
         /// </remarks>
         private IdentitySample Sample()
         {
@@ -88,6 +92,7 @@ namespace Opc.Ua.Server
             {
                 Epoch? current = Volatile.Read(ref m_epoch);
                 long invalidation = Volatile.Read(ref m_invalidation);
+                bool invalidating = Volatile.Read(ref m_activeInvalidations) != 0;
                 IUserIdentityTokenHandler? identityToken = m_session.IdentityToken;
                 IUserIdentity? identity = m_session.Identity;
                 IUserIdentity? sessionEffectiveIdentity = m_session.EffectiveIdentity;
@@ -99,7 +104,7 @@ namespace Opc.Ua.Server
                 string? clientApplicationUri = m_session.ClientApplicationUri;
                 var authorization = new NotificationAuthorization(
                     identityToken, identity, effectiveIdentity, clientApplicationUri);
-                if ((invalidation & 1) != 0)
+                if (invalidating)
                 {
                     // An invalidation is in progress: the sample may still show the old roles,
                     // so it is not cached and its epoch is never current.
@@ -235,12 +240,17 @@ namespace Opc.Ua.Server
             long expectedIdentityGeneration)
         {
             long invalidation = Volatile.Read(ref m_invalidation);
+            bool overlapping = Volatile.Read(ref m_activeInvalidations) != 0;
             bool rolesChanged = expectedIdentityGeneration != m_session.CaptureIdentityRefreshSnapshot().Generation;
             bool contextChanged = m_session.Activate(
                 context, identityToken, identity, effectiveIdentity, localeIds, serverNonce);
-            // A role invalidation during the activation may have been cleared by its commit:
-            // invalidate again, so the identity is re-evaluated under the new roles.
-            if (rolesChanged || Volatile.Read(ref m_invalidation) != invalidation)
+            // A role invalidation that ran during the activation, or had started before it and
+            // was still running, may have been cleared by its commit: invalidate again, so the
+            // identity is re-evaluated under the new roles.
+            if (rolesChanged ||
+                overlapping ||
+                Volatile.Read(ref m_activeInvalidations) != 0 ||
+                Volatile.Read(ref m_invalidation) != invalidation)
             {
                 try
                 {
@@ -264,8 +274,7 @@ namespace Opc.Ua.Server
                 {
                     // The activation has committed and owns the new nonce, so it must not fail
                     // here. Retire the old epoch instead; the next sample builds a new one.
-                    // Advance by a whole invalidation, keeping the version even.
-                    Interlocked.Add(ref m_invalidation, 2);
+                    Interlocked.Increment(ref m_invalidation);
                 }
             }
             return contextChanged;
@@ -274,10 +283,12 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public void InvalidateIdentity()
         {
-            // The version is odd while the invalidation runs and even again after it: from the
-            // first increment on no reader reuses an epoch of the old roles or caches one it
-            // sampled during the invalidation, also when the identity is refreshed with the
-            // same grants before the next check.
+            // Counted as running before the generation advances: from then on no reader reuses
+            // an epoch of the old roles or caches one it sampled before every running
+            // invalidation has marked the identity stale (role events can overlap, since the
+            // role manager raises them outside its lock), also when the identity is refreshed
+            // with the same grants before the next check.
+            Interlocked.Increment(ref m_activeInvalidations);
             Interlocked.Increment(ref m_invalidation);
             try
             {
@@ -291,7 +302,7 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                Interlocked.Increment(ref m_invalidation);
+                Interlocked.Decrement(ref m_activeInvalidations);
             }
         }
 
@@ -346,6 +357,7 @@ namespace Opc.Ua.Server
         private readonly ISession m_session;
         private Epoch? m_epoch;
         private long m_invalidation;
+        private int m_activeInvalidations;
         private int m_staleMarkFailed;
         private int m_closeClaim;
     }

@@ -432,6 +432,66 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        public void ForeignSampleDuringOverlappingInvalidationsIsNeverCurrent()
+        {
+            Mock<ISession> session = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));
+            ISessionRuntime runtime = SessionRuntime.Of(session.Object);
+            int marks = 0;
+            NotificationAuthorization? during = null;
+            bool currentDuring = true;
+            // a second role event arrives before the first marks the identity stale, and a
+            // request samples while both are still pending.
+            session.Setup(s => s.MarkIdentityStale()).Callback(() =>
+            {
+                if (++marks == 1)
+                {
+                    runtime.InvalidateIdentity();
+                    return;
+                }
+                during = runtime.NotificationAuthorization;
+                currentDuring = runtime.IsNotificationAuthorizationCurrent(during);
+            });
+
+            runtime.InvalidateIdentity();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(during, Is.Not.Null);
+                Assert.That(currentDuring, Is.False);
+                Assert.That(runtime.IsNotificationAuthorizationCurrent(during), Is.False);
+            });
+        }
+
+        [Test]
+        public void ForeignActivationDuringRunningInvalidationInvalidatesAgain()
+        {
+            Mock<ISession> session = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));
+            ISessionRuntime runtime = SessionRuntime.Of(session.Object);
+            IUserIdentity identity = session.Object.Identity;
+            int marks = 0;
+            // an activation starts and commits while an invalidation has begun but not yet
+            // marked the identity stale; the commit may clear what the invalidation would mark.
+            session.Setup(s => s.MarkIdentityStale()).Callback(() =>
+            {
+                if (++marks == 1)
+                {
+                    runtime.Activate(
+                        null!, session.Object.IdentityToken, identity, identity, default, null!,
+                        expectedIdentityGeneration: 1);
+                }
+            });
+            session.Setup(s => s.Activate(
+                    It.IsAny<OperationContext>(), It.IsAny<IUserIdentityTokenHandler>(), It.IsAny<IUserIdentity>(),
+                    It.IsAny<IUserIdentity>(), It.IsAny<ArrayOf<string>>(), It.IsAny<Nonce>()))
+                .Returns(true);
+
+            runtime.InvalidateIdentity();
+
+            // once by the invalidation, once more by the activation that overlapped it.
+            session.Verify(s => s.MarkIdentityStale(), Times.Exactly(2));
+        }
+
+        [Test]
         public void ForeignSessionHasNoTrackedEphemeralKey()
         {
             Mock<ISession> session = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));
