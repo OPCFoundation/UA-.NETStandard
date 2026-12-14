@@ -166,6 +166,61 @@ namespace Opc.Ua.Server.Tests
             Assert.That((string[])[.. diagnostics.ClientUserIdHistory], Is.EqualTo(s_aliceThenBob));
         }
 
+        /// <summary>
+        /// Every translated text scans the preferred locales of the session, so only a
+        /// bounded number of the LocaleIds of ActivateSession take part in translation.
+        /// The diagnostics still report the LocaleIds as the client sent them.
+        /// </summary>
+        [Test]
+        public async Task PreferredLocalesOfSessionAreBoundedAsync()
+        {
+            EndpointDescription endpoint = CreateEndpoint(
+                tokens:
+                [
+                    new UserTokenPolicy
+                    {
+                        PolicyId = "user",
+                        TokenType = UserTokenType.UserName,
+                        SecurityPolicyUri = SecurityPolicies.None
+                    }
+                ]);
+            using ServerSession session = CreateSession(endpoint);
+            using OperationContext context = CreateContext(endpoint);
+            var token = new UserNameIdentityToken
+            {
+                PolicyId = "user",
+                UserName = "alice",
+                Password = new ByteString(new byte[] { 1, 2, 3 })
+            };
+            (IUserIdentityTokenHandler handler, UserTokenPolicy? _) =
+                await session.ValidateBeforeActivateAsync(
+                    context, new SignatureData(), new ExtensionObject(token), new SignatureData(),
+                    CancellationToken.None).ConfigureAwait(false);
+            var identity = new UserIdentity(handler);
+
+            const int kRequested = 5000;
+            string[] localeIds = new string[kRequested];
+            for (int ii = 0; ii < kRequested; ii++)
+            {
+                localeIds[ii] = FormattableString.Invariant($"zz-{ii:D4}");
+            }
+            localeIds[1] = null!;
+
+            session.Activate(
+                context,
+                handler,
+                identity,
+                identity,
+                new ArrayOf<string>(localeIds),
+                Nonce.CreateNonce(SecurityPolicies.None));
+
+            string[] preferred = [.. session.PreferredLocales];
+            Assert.That(preferred, Has.Length.EqualTo(64));
+            Assert.That(preferred[0], Is.EqualTo("zz-0000"));
+            Assert.That(preferred[1], Is.EqualTo("zz-0002"));
+            Assert.That(preferred[63], Is.EqualTo("zz-0064"));
+            Assert.That(session.SessionDiagnostics.LocaleIds.Count, Is.EqualTo(kRequested));
+        }
         private static async Task ActivateAsUserAsync(
             ServerSession session,
             OperationContext context,

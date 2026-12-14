@@ -988,14 +988,16 @@ namespace Opc.Ua.Server
             for (int jj = 0; jj < preferredLocales.Count; jj++)
             {
                 // parse the locale.
-                string language = preferredLocales[jj];
+                string preferredLocale = preferredLocales[jj];
 
-                if (language == null)
+                if (preferredLocale == null)
                 {
                     continue;
                 }
 
-                int index = language.IndexOf('-', StringComparison.Ordinal);
+                // compared as a span: no string per locale and text.
+                ReadOnlySpan<char> language = preferredLocale.AsSpan();
+                int index = language.IndexOf('-');
 
                 if (index != -1)
                 {
@@ -1022,8 +1024,7 @@ namespace Opc.Ua.Server
 
                     // check for matching language but different region.
                     if (match == null &&
-                        string.Equals(
-                            translationTable.Language,
+                        translationTable.Language.AsSpan().Equals(
                             language,
                             StringComparison.OrdinalIgnoreCase) &&
                         translationTable.Translations.TryGetValue(key, out translatedText))
