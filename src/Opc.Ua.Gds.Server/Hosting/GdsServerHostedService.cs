@@ -250,7 +250,9 @@ namespace Opc.Ua.Gds.Server.Hosting
             {
                 foreach (ICertificateStoreProvider candidate in candidates)
                 {
-                    if (candidate != null && !providers.Contains(candidate))
+                    if (candidate != null &&
+                        !ApplicationConfiguration.IsBuiltInStoreProvider(candidate) &&
+                        !providers.Contains(candidate))
                     {
                         providers.Add(candidate);
                     }

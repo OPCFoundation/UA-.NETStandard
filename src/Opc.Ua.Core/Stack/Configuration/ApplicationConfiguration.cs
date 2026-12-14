@@ -104,22 +104,39 @@ namespace Opc.Ua
         /// creates opens custom store types like the running one, including providers registered
         /// only with a dependency-injected manager. The manager's providers come first, so a
         /// store type both lists name resolves to the manager's backend.
+        /// The built-in directory and X509 providers are left out: every manager adds its own and
+        /// every resolver falls back to the built-in store types, so copying them would add another
+        /// pair on each reload.
         /// </remarks>
         internal IReadOnlyList<ICertificateStoreProvider> GetActiveCertificateStoreProviders()
         {
             var providers = new List<ICertificateStoreProvider>();
-            if (GetAssignedCertificateManager() is CertificateManager concrete)
+            void AddCustomProviders(IEnumerable<ICertificateStoreProvider> candidates)
             {
-                providers.AddRange(concrete.StoreProviders);
-            }
-            foreach (ICertificateStoreProvider provider in m_certificateStoreProviders)
-            {
-                if (!providers.Contains(provider))
+                foreach (ICertificateStoreProvider provider in candidates)
                 {
-                    providers.Add(provider);
+                    if (!IsBuiltInStoreProvider(provider) && !providers.Contains(provider))
+                    {
+                        providers.Add(provider);
+                    }
                 }
             }
+            if (GetAssignedCertificateManager() is CertificateManager concrete)
+            {
+                AddCustomProviders(concrete.StoreProviders);
+            }
+            AddCustomProviders(m_certificateStoreProviders);
             return providers;
+        }
+
+        /// <summary>
+        /// Returns whether a provider is one of the built-in store providers that each
+        /// <see cref="CertificateManager"/> creates for itself.
+        /// </summary>
+        /// <param name="provider">The provider.</param>
+        internal static bool IsBuiltInStoreProvider(ICertificateStoreProvider provider)
+        {
+            return provider is DirectoryStoreProvider or X509StoreProvider;
         }
 
         /// <summary>

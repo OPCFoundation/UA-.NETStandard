@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -242,6 +243,43 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             {
                 return storePath != null &&
                     storePath.StartsWith(TestCertStore.StoreTypePrefix, StringComparison.Ordinal);
+            }
+        }
+
+        [Test]
+        public void ActiveProvidersDoNotGrowAcrossRepeatedReloads()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var custom = new TestStoreProvider();
+            var configuration = new ApplicationConfiguration(telemetry);
+            configuration.CertificateStoreProviders.Add(custom);
+            var managers = new List<CertificateManager>();
+            try
+            {
+                for (int reload = 0; reload < 5; reload++)
+                {
+                    IReadOnlyList<ICertificateStoreProvider> active =
+                        configuration.GetActiveCertificateStoreProviders();
+                    Assert.That(active, Is.EqualTo(new ICertificateStoreProvider[] { custom }), $"Reload {reload}");
+
+                    // A reload hands the providers to the loaded configuration, whose manager
+                    // adds its own built-in providers, as the certificate manager factory does.
+                    var manager = new CertificateManager(
+                        telemetry, [.. active, new DirectoryStoreProvider(), new X509StoreProvider()]);
+                    managers.Add(manager);
+                    configuration = new ApplicationConfiguration(telemetry) { CertificateManager = manager };
+                    foreach (ICertificateStoreProvider provider in active)
+                    {
+                        configuration.CertificateStoreProviders.Add(provider);
+                    }
+                }
+            }
+            finally
+            {
+                foreach (CertificateManager manager in managers)
+                {
+                    manager.Dispose();
+                }
             }
         }
 
