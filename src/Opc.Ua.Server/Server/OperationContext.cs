@@ -1208,7 +1208,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Whether this context remembers the given defaults.
         /// </summary>
-        private bool IsRemembered(in NamespaceDefaultPermissions permissions)
+        internal bool IsRemembered(in NamespaceDefaultPermissions permissions)
         {
             return RequestType != RequestType.Unknown &&
                 !m_defaultPermissionCacheDisabled &&

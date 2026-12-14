@@ -269,8 +269,10 @@ namespace Opc.Ua.Server
             if (operationContext != null)
             {
                 // A namespace without a metadata node has the same empty defaults for every
-                // caller: requests share one box per namespace and generation.
-                if (state == null && StatusCode.IsGood(result.Status))
+                // caller: requests share one box per namespace and generation. A context that
+                // remembers nothing (a monitored item or session context, or a disabled cache)
+                // is not given one, so it neither looks up nor allocates a box.
+                if (state == null && operationContext.IsRemembered(result))
                 {
                     operationContext.SetDefaultPermissions(GetUnconfigured(result));
                 }
