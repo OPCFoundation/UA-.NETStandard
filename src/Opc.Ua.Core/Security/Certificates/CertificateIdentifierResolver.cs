@@ -97,7 +97,7 @@ namespace Opc.Ua
         /// <summary>
         /// Resolves certificates from the registry, inline data or an optionally scoped store.
         /// </summary>
-        private static async Task<Certificate?> ResolveCoreAsync(
+        internal static async Task<Certificate?> ResolveCoreAsync(
             CertificateIdentifier identifier,
             ICertificateRegistry? registry,
             bool needPrivateKey,

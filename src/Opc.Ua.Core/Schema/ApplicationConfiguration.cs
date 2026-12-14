@@ -76,6 +76,7 @@ namespace Opc.Ua
             m_extensions = template.m_extensions;
             m_extensionObjects = template.m_extensionObjects;
             SourceFilePath = template.SourceFilePath;
+            m_certificateStoreProviders = template.m_certificateStoreProviders;
             m_properties = template.m_properties;
             m_telemetry = template.m_telemetry;
             m_logger = template.m_logger;

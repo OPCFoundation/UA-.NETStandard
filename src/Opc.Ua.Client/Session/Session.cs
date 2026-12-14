@@ -7542,6 +7542,7 @@ namespace Opc.Ua.Client
                     telemetry,
                     configuration.CertificateManager as CertificateManager,
                     configuration.ApplicationUri,
+                    configuration.CertificateManager as ICertificateStoreResolver,
                     ct).ConfigureAwait(false)
                 ?? throw ServiceResultException.ConfigurationError(
                     "ApplicationCertificate for the security profile {0} cannot be found.",
