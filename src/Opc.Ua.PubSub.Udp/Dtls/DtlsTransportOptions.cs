@@ -38,7 +38,10 @@ namespace Opc.Ua.PubSub.Udp.Dtls
         public int MaxHandshakeDatagramSize { get; set; } = 1200;
 
         /// <summary>
-        /// Initial retransmission timeout for RFC 9147 handshake flights.
+        /// Initial retransmission timeout for RFC 9147 handshake flights. A listener
+        /// waits four times this long, and at most a quarter of the overall handshake
+        /// timeout, for a peer to answer the flight it was sent before it serves the
+        /// next peer.
         /// </summary>
         public TimeSpan InitialRetransmissionTimeout { get; set; } = TimeSpan.FromSeconds(1);
 

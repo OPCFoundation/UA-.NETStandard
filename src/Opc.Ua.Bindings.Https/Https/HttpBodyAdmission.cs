@@ -232,7 +232,7 @@ namespace Opc.Ua.Bindings
                             TimeSpan remaining = deadline - timeProvider.GetElapsedTime(started);
                             timeout = timeProvider.CreateCancellationTokenSource(
                                 remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
-                            expiry = timeout.Token.Register(abort, abortState);
+                            expiry = timeout.Token.Register(s_abortPendingRead, new AbortCallback(abort, abortState));
                         }
                         try
                         {
@@ -282,6 +282,28 @@ namespace Opc.Ua.Bindings
             }
             return new byte[size];
         }
+
+        /// <summary>
+        /// Runs the <c>abort</c> callback of <see cref="ReadBodyAsync"/> when the deadline
+        /// elapses. The callback runs on a timer thread, where an exception would end the
+        /// process, and it races with the end of the request: Kestrel throws from
+        /// <c>CancelPendingRead</c> once an HTTP/2 stream was reset by the peer. The
+        /// pending read has ended by then, so there is nothing left to abort.
+        /// </summary>
+        private static readonly Action<object?> s_abortPendingRead = static state =>
+        {
+            var callback = (AbortCallback)state!;
+            try
+            {
+                callback.Abort(callback.State);
+            }
+            catch (Exception)
+            {
+                // The request ended first; its read already completed with an error.
+            }
+        };
+
+        private sealed record AbortCallback(Action<object?> Abort, object? State);
 
         /// <summary>
         /// The <c>abort</c> callback of <see cref="ReadBodyAsync"/> for the body of an

@@ -24,6 +24,12 @@ namespace Opc.Ua.Bindings
         protected override bool AppliesReceiveBackpressure => true;
 
         /// <summary>
+        /// The client sends every handshake message, so a handshake that waits is
+        /// waiting for the peer.
+        /// </summary>
+        private protected override bool ReclaimsStalledHandshake => true;
+
+        /// <summary>
         /// Attaches the object to an existing socket.
         /// </summary>
         public TcpServerChannel(

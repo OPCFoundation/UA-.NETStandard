@@ -376,7 +376,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             await admission.RunAsync(async () =>
             {
                 await InvokeTask(connection.Listener, "ProcessAdmittedOpenApiWebSocketRequestAsync",
-                    connection.Socket.Object, sendGate, connection.ChannelContext, message, ct).ConfigureAwait(false);
+                    connection.Socket.Object, sendGate, null, connection.ChannelContext, message, ct)
+                    .ConfigureAwait(false);
             }).ConfigureAwait(false);
         }
 
