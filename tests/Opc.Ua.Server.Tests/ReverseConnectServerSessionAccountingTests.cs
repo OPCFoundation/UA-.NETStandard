@@ -3,6 +3,7 @@
 
 using System;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
@@ -60,6 +61,47 @@ namespace Opc.Ua.Server.Tests
                     BindingFlags.Instance | BindingFlags.NonPublic)!;
                 method.Invoke(this, [version]);
             }
+
+            /// <summary>
+            /// The number of status changes reported for the reverse client,
+            /// counted before the reverse connect component updates its state.
+            /// </summary>
+            public int ReverseClientStatusChanges => Volatile.Read(ref m_reverseClientStatusChanges);
+
+            protected override void OnConnectionStatusChanged(object? sender, ConnectionStatusEventArgs e)
+            {
+                if (e.EndpointUrl == s_reverseClientUri)
+                {
+                    Interlocked.Increment(ref m_reverseClientStatusChanges);
+                }
+                base.OnConnectionStatusChanged(sender, e);
+            }
+
+            private int m_reverseClientStatusChanges;
+        }
+
+        /// <summary>
+        /// Asserts that the reverse connect timer started a connection attempt. The
+        /// attempt to the unreachable client can fail before the assertion runs (a
+        /// refused connect completes quickly on Linux), so besides the transient
+        /// Connecting state a later state is accepted once an outcome was reported.
+        /// </summary>
+        private static void AssertConnectionAttempted(
+            TestableReverseConnectServer server,
+            ReverseConnectProperty property,
+            string message)
+        {
+            // The outcome is counted before the state leaves Connecting, so
+            // reading the state first cannot miss a completed attempt.
+            ReverseConnectState state = property.LastState;
+            if (state == ReverseConnectState.Connecting)
+            {
+                return;
+            }
+            Assert.That(
+                server.ReverseClientStatusChanges,
+                Is.GreaterThan(0),
+                $"{message} The state was {state} and no connection outcome was reported.");
         }
 
         /// <summary>
@@ -126,9 +168,9 @@ namespace Opc.Ua.Server.Tests
                 // Fire the server's current timer (initial delay is one second)
                 fakeTime.Advance(TimeSpan.FromSeconds(2));
 
-                Assert.That(
-                    property.LastState,
-                    Is.EqualTo(ReverseConnectState.Connecting),
+                AssertConnectionAttempted(
+                    server,
+                    property,
                     "A Connected reverse connection must allow a replacement connection attempt.");
             }
             finally
@@ -172,9 +214,9 @@ namespace Opc.Ua.Server.Tests
                 // Fire the current timer after its one-second initial delay.
                 fakeTime.Advance(TimeSpan.FromSeconds(2));
 
-                Assert.That(
-                    property.LastState,
-                    Is.EqualTo(ReverseConnectState.Connecting),
+                AssertConnectionAttempted(
+                    server,
+                    property,
                     $"A {initialState} connection must be attempted even when the legacy session threshold is reached.");
             }
             finally
