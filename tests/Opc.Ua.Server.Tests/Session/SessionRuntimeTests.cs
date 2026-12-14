@@ -506,8 +506,9 @@ namespace Opc.Ua.Server.Tests
             ByteString token = ByteString.From([1, 2, 3]);
 
             Assert.Throws<ArgumentNullException>(() => store.SaveHistory(point.Object, null));
-            Assert.Throws<ArgumentNullException>(
-                () => store.SaveHistoryAsync(point.Object, null, CancellationToken.None));
+            await Assert.ThrowsAsync<ArgumentNullException>(
+                async () => await store.SaveHistoryAsync(point.Object, null, CancellationToken.None)
+                    .ConfigureAwait(false)).ConfigureAwait(false);
             Assert.That(store.RestoreHistory(token, null), Is.Null);
             Assert.That(await store.RestoreHistoryAsync(token, null, CancellationToken.None).ConfigureAwait(false), Is.Null);
             point.Verify(p => p.Dispose(), Times.Exactly(2));
