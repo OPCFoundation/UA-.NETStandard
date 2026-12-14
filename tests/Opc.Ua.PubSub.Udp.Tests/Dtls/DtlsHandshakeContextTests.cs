@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Net;
 using System.Security.Cryptography;
@@ -1433,7 +1434,7 @@ namespace Opc.Ua.PubSub.Udp.Tests.Dtls
 
             private static readonly IPEndPoint s_serverEndpoint = new(IPAddress.Loopback, 4843);
             private readonly Channel<DtlsDatagram> m_serverInbound = Channel.CreateUnbounded<DtlsDatagram>();
-            private readonly Dictionary<IPEndPoint, Channel<DtlsDatagram>> m_peers = [];
+            private readonly ConcurrentDictionary<IPEndPoint, Channel<DtlsDatagram>> m_peers = new();
         }
 
         /// <summary>
