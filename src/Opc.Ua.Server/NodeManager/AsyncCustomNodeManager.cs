@@ -9937,7 +9937,14 @@ namespace Opc.Ua.Server
                     Func<ServerSystemContext, NodeHandle, uint, double, DiagnosticsMasks, TimestampsToReturn,
                         MonitoredItemCreateRequest, bool, MonitoredItemIdFactory, CancellationToken,
                         ValueTask<(ServiceResult, MonitoringFilterResult?, IMonitoredItem?)>> create = CreateMonitoredItemAsync;
-                    state = create.Method.DeclaringType == typeof(AsyncCustomNodeManager) ? 1 : 2;
+                    try
+                    {
+                        state = create.Method.DeclaringType == typeof(AsyncCustomNodeManager) ? 1 : 2;
+                    }
+                    catch (NotSupportedException)
+                    {
+                        state = 2;
+                    }
                     Volatile.Write(ref m_createMonitoredItemOverride, state);
                 }
                 return state != 1;
