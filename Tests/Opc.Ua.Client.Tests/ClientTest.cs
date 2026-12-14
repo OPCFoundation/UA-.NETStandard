@@ -291,6 +291,75 @@ namespace Opc.Ua.Client.Tests
             }
         }
 
+        /// <summary>
+        /// The event filter of a HistoryRead is validated like the filter of a
+        /// monitored item, so a literal Like pattern over the limit fails the call.
+        /// A pattern of exactly the limit is not a filter error.
+        /// </summary>
+        [Test]
+        public async Task HistoryReadEventsReportsOversizedLiteralLikePatternAsync()
+        {
+            if (ReferenceServer == null)
+            {
+                Assert.Ignore("This test exercises the reference server's Like pattern limit.");
+            }
+
+            var nodesToRead = new HistoryReadValueIdCollection
+            {
+                new HistoryReadValueId { NodeId = ObjectIds.Server }
+            };
+
+            // at the limit the filter is valid: the call gets past the filter check
+            // and is answered per node. The Server object keeps no event history.
+            HistoryReadResponse response = await Session.HistoryReadAsync(
+                null,
+                ReadEventDetailsWithLikePattern(4096),
+                TimestampsToReturn.Source,
+                false,
+                nodesToRead,
+                CancellationToken.None).ConfigureAwait(false);
+            Assert.That(response.Results, Has.Count.EqualTo(1));
+            Assert.That(
+                response.Results[0].StatusCode,
+                Is.EqualTo((StatusCode)StatusCodes.BadHistoryOperationUnsupported));
+
+            ServiceResultException sre = Assert.ThrowsAsync<ServiceResultException>(
+                () => Session.HistoryReadAsync(
+                    null,
+                    ReadEventDetailsWithLikePattern(4097),
+                    TimestampsToReturn.Source,
+                    false,
+                    nodesToRead,
+                    CancellationToken.None));
+            Assert.That(sre.StatusCode, Is.EqualTo(StatusCodes.BadEventFilterInvalid));
+        }
+
+        /// <summary>
+        /// Event details whose where clause is SourceName Like a literal of the given length.
+        /// </summary>
+        private static ExtensionObject ReadEventDetailsWithLikePattern(int patternLength)
+        {
+            var filter = new EventFilter();
+            filter.AddSelectClause(ObjectTypeIds.BaseEventType, BrowseNames.EventId);
+            filter.WhereClause.Push(
+                FilterOperator.Like,
+                new SimpleAttributeOperand
+                {
+                    TypeDefinitionId = ObjectTypeIds.BaseEventType,
+                    BrowsePath = [BrowseNames.SourceName],
+                    AttributeId = Attributes.Value
+                },
+                new LiteralOperand { Value = new Variant(new string('a', patternLength)) });
+
+            return new ExtensionObject(new ReadEventDetails
+            {
+                NumValuesPerNode = 10,
+                Filter = filter,
+                StartTime = DateTime.UtcNow.AddHours(-1),
+                EndTime = DateTime.UtcNow
+            });
+        }
+
         [Test]
         [Order(101)]
         public async Task PublishWithUInt32MaxTimeoutHintAsync()
