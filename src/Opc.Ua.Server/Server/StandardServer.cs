@@ -1449,10 +1449,8 @@ namespace Opc.Ua.Server
                         PooledReadResponse pooled;
                         try
                         {
-                            pooled = new PooledReadResponse(buffer)
-                            {
-                                DiagnosticInfos = pooledDiagnostics
-                            };
+                            // the response and its header are pooled with the buffer.
+                            pooled = buffer.RentResponse(pooledDiagnostics);
                             pooled.ResponseHeader = server.CreateResponse(header, context, pooled.ResponseHeader);
                         }
                         catch

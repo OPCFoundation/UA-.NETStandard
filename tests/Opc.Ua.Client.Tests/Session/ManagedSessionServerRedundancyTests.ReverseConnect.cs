@@ -144,9 +144,12 @@ namespace Opc.Ua.Client.Tests
             session.ConnectionStateChanged += (_, e) => states.Enqueue(e.NewState);
 
             await set.Primary.DisposeAsync().ConfigureAwait(false);
+            // the state machine is Connected before its ConnectionStateChanged event is
+            // raised, so wait for the event too.
             await WaitUntilAsync(
                 () => ServerUriOf(session) == set.Backup.ApplicationUri &&
-                    session.StateMachine.State == ConnectionState.Connected,
+                    session.StateMachine.State == ConnectionState.Connected &&
+                    states.ToArray() is [.., ConnectionState.Connected],
                 timeout.Token).ConfigureAwait(false);
 
             ConnectionState[] observed = [.. states];
