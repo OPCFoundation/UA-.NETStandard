@@ -55,7 +55,21 @@ namespace Opc.Ua.Client.Subscriptions
             ShutdownToken = m_cts.Token;
             ReturnDiagnostics = returnDiagnostics;
             m_disposeToken = m_cts.Token;
-            m_publishController = PublishControllerAsync(m_disposeToken);
+
+            // The controller and its workers run for the lifetime of the
+            // manager. They must not inherit the activity that was current
+            // when the manager was created; otherwise every Publish of the
+            // session joins that unrelated (and possibly long finished) trace.
+            Activity? creatorActivity = Activity.Current;
+            Activity.Current = null;
+            try
+            {
+                m_publishController = PublishControllerAsync(m_disposeToken);
+            }
+            finally
+            {
+                Activity.Current = creatorActivity;
+            }
             m_acks = Channel.CreateUnboundedPrioritized(
                 new UnboundedPrioritizedChannelOptions<PendingAcknowledgement>
                 {
