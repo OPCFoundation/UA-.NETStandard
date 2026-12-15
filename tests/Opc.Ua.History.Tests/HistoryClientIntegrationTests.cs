@@ -805,6 +805,59 @@ namespace Opc.Ua.History.Tests
         }
 
         /// <summary>
+        /// Verifies that the release callback reports Good once the server released the
+        /// continuation point of an enumeration that ended early.
+        /// </summary>
+        [Test]
+        public async Task BreakingOutOfAwaitForeachReportsTheReleaseOutcomeAsync()
+        {
+            var outcomes = new List<(NodeId NodeId, ServiceResult Result)>();
+            var client = new HistoryClient(Session, new HistoryClientOptions
+            {
+                ContinuationPointReleaseTimeout = TimeSpan.FromSeconds(30),
+                ContinuationPointReleased = (nodeId, result) => outcomes.Add((nodeId, result))
+            });
+            DateTime now = DateTime.UtcNow;
+
+            await foreach (DataValue _ in client.ReadRawAsync(
+                m_doubleNodeId, now.AddDays(-1), now, maxValuesPerNode: 10))
+            {
+                break;
+            }
+
+            Assert.That(outcomes, Has.Count.EqualTo(1));
+            Assert.That(outcomes[0].NodeId, Is.EqualTo(m_doubleNodeId));
+            Assert.That(outcomes[0].Result.StatusCode, Is.EqualTo(StatusCodes.Good));
+        }
+
+        /// <summary>
+        /// Verifies that a cancelled release token cuts the release short and that the
+        /// callback learns the point was not released.
+        /// </summary>
+        [Test]
+        public async Task CancelledReleaseTokenReportsBadRequestCancelledByClientAsync()
+        {
+            using var shutdown = new CancellationTokenSource();
+            await shutdown.CancelAsync();
+            var outcomes = new List<ServiceResult>();
+            var client = new HistoryClient(Session, new HistoryClientOptions
+            {
+                ContinuationPointReleaseToken = shutdown.Token,
+                ContinuationPointReleased = (_, result) => outcomes.Add(result)
+            });
+            DateTime now = DateTime.UtcNow;
+
+            await foreach (DataValue _ in client.ReadRawAsync(
+                m_doubleNodeId, now.AddDays(-1), now, maxValuesPerNode: 10))
+            {
+                break;
+            }
+
+            Assert.That(outcomes, Has.Count.EqualTo(1));
+            Assert.That(outcomes[0].StatusCode, Is.EqualTo(StatusCodes.BadRequestCancelledByClient));
+        }
+
+        /// <summary>
         /// Verifies that the average aggregate returns the exact average of inserted values.
         /// </summary>
         [Test]
