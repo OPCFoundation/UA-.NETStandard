@@ -858,6 +858,89 @@ namespace Opc.Ua.History.Tests
         }
 
         /// <summary>
+        /// Verifies that a multi-node page read is batched by the operation limit, pages
+        /// each node to the end, and reports a node that fails as a page with a bad
+        /// status instead of failing the read.
+        /// </summary>
+        [Test]
+        public async Task ReadRawPagesReadsSeveralNodesWithPerNodeStatusAsync()
+        {
+            ushort ns = (ushort)Session.NamespaceUris.GetIndex(
+                Quickstarts.ReferenceServer.Namespaces.ReferenceServer);
+            ArrayOf<NodeId> nodeIds =
+            [
+                m_doubleNodeId,
+                new NodeId("Scalar_Static_DoesNotExist", ns),
+                new NodeId("Scalar_Static_Float", ns)
+            ];
+            uint originalLimit = Session.OperationLimits.MaxNodesPerHistoryReadData;
+            Session.OperationLimits.MaxNodesPerHistoryReadData = 2;
+            var pages = new List<HistoryReadPage<DataValue>>();
+            try
+            {
+                var client = new HistoryClient(Session);
+                DateTime now = DateTime.UtcNow;
+                await foreach (HistoryReadPage<DataValue> page in client.ReadRawPagesAsync(
+                    nodeIds, now.AddDays(-1), now, maxValuesPerNode: 100))
+                {
+                    pages.Add(page);
+                }
+            }
+            finally
+            {
+                Session.OperationLimits.MaxNodesPerHistoryReadData = originalLimit;
+            }
+
+            List<HistoryReadPage<DataValue>> unknown = [.. pages.Where(p => p.NodeIndex == 1)];
+            Assert.That(unknown, Has.Count.EqualTo(1));
+            Assert.That(unknown[0].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+            Assert.That(unknown[0].HasMore, Is.False);
+
+            foreach (int index in new[] { 0, 2 })
+            {
+                List<HistoryReadPage<DataValue>> nodePages = [.. pages.Where(p => p.NodeIndex == index)];
+                Assert.That(nodePages, Has.Count.GreaterThan(1), $"Node {index} should need several pages.");
+                Assert.That(nodePages.All(p => StatusCode.IsGood(p.StatusCode)), Is.True);
+                Assert.That(nodePages.Take(nodePages.Count - 1).All(p => p.HasMore), Is.True);
+                Assert.That(nodePages[^1].HasMore, Is.False);
+                Assert.That(nodePages.Sum(p => p.Values.Count), Is.GreaterThan(100));
+            }
+
+            // The third node is in the second batch, which starts when the first is done.
+            int firstOfSecondBatch = pages.FindIndex(p => p.NodeIndex == 2);
+            Assert.That(pages.Skip(firstOfSecondBatch).All(p => p.NodeIndex == 2), Is.True);
+        }
+
+        /// <summary>
+        /// Verifies that stopping a multi-node page read early releases the points of
+        /// every node of the batch, including the node whose page was not consumed.
+        /// </summary>
+        [Test]
+        public async Task StoppingAPageReadEarlyReleasesEveryOpenPointAsync()
+        {
+            ushort ns = (ushort)Session.NamespaceUris.GetIndex(
+                Quickstarts.ReferenceServer.Namespaces.ReferenceServer);
+            ArrayOf<NodeId> nodeIds = [m_doubleNodeId, new NodeId("Scalar_Static_Float", ns)];
+            var outcomes = new List<(NodeId NodeId, ServiceResult Result)>();
+            var client = new HistoryClient(Session, new HistoryClientOptions
+            {
+                ContinuationPointReleaseTimeout = TimeSpan.FromSeconds(30),
+                ContinuationPointReleased = (nodeId, result) => outcomes.Add((nodeId, result))
+            });
+            DateTime now = DateTime.UtcNow;
+
+            await foreach (HistoryReadPage<DataValue> page in client.ReadRawPagesAsync(
+                nodeIds, now.AddDays(-1), now, maxValuesPerNode: 10))
+            {
+                Assert.That(page.HasMore, Is.True);
+                break;
+            }
+
+            Assert.That(outcomes.Select(o => o.NodeId), Is.EqualTo(nodeIds.ToList()));
+            Assert.That(outcomes.All(o => o.Result.StatusCode == StatusCodes.Good), Is.True);
+        }
+
+        /// <summary>
         /// Verifies that the average aggregate returns the exact average of inserted values.
         /// </summary>
         [Test]
