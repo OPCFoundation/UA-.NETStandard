@@ -37,7 +37,7 @@ namespace Opc.Ua.Server
             var results = new HistoryReadResult[nodesToRead.Count];
             HashSet<ByteString>? clientTokens = CaptureClientHistoryTokens(nodesToRead);
             SessionContinuationPoints? sessionContinuationPoints = !releaseContinuationPoints
-                ? context.Session?.ContinuationPoints as SessionContinuationPoints
+                ? SessionContinuationPoints.Resolve(context.Session?.ContinuationPoints)
                 : null;
             // Protect both captured-generation resumes and new pages for the full request.
             using IDisposable? historyRequest = sessionContinuationPoints?.BeginHistoryRequest(nodesToRead);
@@ -119,7 +119,8 @@ namespace Opc.Ua.Server
         /// Resumes or releases one history continuation point against its captured node managers.
         /// </summary>
         /// <param name="context">The operation context of the request.</param>
-        /// <param name="holder">The session continuation points.</param>
+        /// <param name="store">The session's continuation points, through which a release goes.</param>
+        /// <param name="holder">The built-in store that <paramref name="store"/> is or delegates to.</param>
         /// <param name="node">The node to read.</param>
         /// <param name="clientTokens">The continuation points the client supplied for this request.</param>
         /// <param name="historyRequest">The exact request owning saved points, or null for a release.</param>
@@ -135,6 +136,7 @@ namespace Opc.Ua.Server
         /// </exception>
         private async ValueTask<(HistoryReadResult Result, ServiceResult Error)> ReadHistoryContinuationAsync(
             OperationContext context,
+            ISessionContinuationPoints store,
             SessionContinuationPoints holder,
             HistoryReadValueId node,
             HashSet<ByteString>? clientTokens,
@@ -160,7 +162,7 @@ namespace Opc.Ua.Server
             {
                 return (
                     new HistoryReadResult(),
-                    holder.ReleaseHistory(node.ContinuationPoint)
+                    store.ReleaseHistory(node.ContinuationPoint)
                         ? ServiceResult.Good
                         : StatusCodes.BadContinuationPointInvalid);
             }
