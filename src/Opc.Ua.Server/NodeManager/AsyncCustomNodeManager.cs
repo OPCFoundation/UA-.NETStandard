@@ -309,6 +309,31 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Admits a nested step of the caller's admitted operation, such as a per-item check
+        /// it awaits. The admission is counted in the stripe of that operation, so the step
+        /// keeps the manager alive even if it outlives the operation, without a new execution
+        /// context scope: setting the scope copies the execution context, several times per
+        /// monitored item. Without an active operation in the flow this is
+        /// <see cref="BeginNodeManagerOperation"/>.
+        /// </summary>
+        /// <exception cref="ObjectDisposedException"></exception>
+        private protected NodeManagerOperation JoinNodeManagerOperation()
+        {
+            NodeManagerOperationContext? current = m_operationContext.Value;
+            if (current is { Active: true } && current.Slot != kLockedOperationSlot)
+            {
+                // Counted before the disposal flag is read, as in BeginNodeManagerOperation.
+                m_operationCount.Enter(current.Slot);
+                if (!m_disposed)
+                {
+                    return new NodeManagerOperation(this, current.Slot);
+                }
+                ExitNodeManagerOperation(current.Slot);
+            }
+            return BeginNodeManagerOperation();
+        }
+
+        /// <summary>
         /// Rejects access after admission closes unless an admitted operation or teardown callback owns it.
         /// </summary>
         /// <exception cref="ObjectDisposedException"></exception>
@@ -547,6 +572,17 @@ namespace Opc.Ua.Server
             {
                 m_owner = owner;
                 m_context = context;
+                m_slot = context.Slot;
+            }
+
+            /// <summary>
+            /// Captures an admission counted in the stripe of the operation it joined.
+            /// </summary>
+            public NodeManagerOperation(AsyncCustomNodeManager owner, int joinedSlot)
+            {
+                m_owner = owner;
+                m_context = null;
+                m_slot = joinedSlot;
             }
 
             /// <summary>
@@ -554,7 +590,14 @@ namespace Opc.Ua.Server
             /// </summary>
             public void Dispose()
             {
-                m_owner.CompleteNodeManagerOperation(m_context);
+                if (m_context != null)
+                {
+                    m_owner.CompleteNodeManagerOperation(m_context);
+                }
+                else
+                {
+                    m_owner.ExitNodeManagerOperation(m_slot);
+                }
             }
 
             /// <summary>
@@ -562,8 +605,14 @@ namespace Opc.Ua.Server
             /// </summary>
             private readonly AsyncCustomNodeManager m_owner;
 
-            /// <summary>The execution-context scope retained by this operation.</summary>
-            private readonly NodeManagerOperationContext m_context;
+            /// <summary>
+            /// The execution-context scope retained by this operation, or <c>null</c> for an
+            /// admission that joined the operation of its caller.
+            /// </summary>
+            private readonly NodeManagerOperationContext? m_context;
+
+            /// <summary>The admission counter stripe the operation exits from.</summary>
+            private readonly int m_slot;
         }
 
         /// <summary>
@@ -9943,6 +9992,8 @@ namespace Opc.Ua.Server
             IDictionary<NodeId, NodeState> operationCache = new Dictionary<NodeId, NodeState>();
             var nodesToValidate = new List<NodeHandle>();
             var createdItems = new List<IMonitoredItem>();
+            bool batched = !IsCreateMonitoredItemOverridden;
+            List<PreparedMonitoredItemCreate>? prepared = null;
 
             for (int ii = 0; ii < itemsToCreate.Count; ii++)
             {
@@ -10001,6 +10052,31 @@ namespace Opc.Ua.Server
                 }
 
                 MonitoredItemCreateRequest itemToCreate = itemsToCreate[handle.Index];
+                if (batched)
+                {
+                    // Validated now; created and committed with the other items of the request.
+                    (ServiceResult? refused, PreparedMonitoredItemCreate? item) = await PrepareMonitoredItemCreateAsync(
+                        systemContext,
+                        handle,
+                        subscriptionId,
+                        publishingInterval,
+                        context.DiagnosticsMask,
+                        timestampsToReturn,
+                        itemToCreate,
+                        createDurable,
+                        monitoredItemIdFactory,
+                        cancellationToken).ConfigureAwait(false);
+                    if (item == null)
+                    {
+                        filterErrors[handle.Index] = null!;
+                        errors[handle.Index] = refused!;
+                        continue;
+                    }
+                    // The node resolved; cancellation of the later stages must not retain the lookup placeholder.
+                    errors[handle.Index] = ServiceResult.Good;
+                    (prepared ??= new List<PreparedMonitoredItemCreate>(nodesToValidate.Count - ii)).Add(item);
+                    continue;
+                }
 
                 // The node resolved; cancellation during admission must not retain the lookup placeholder.
                 errors[handle.Index] = ServiceResult.Good;
@@ -10025,6 +10101,17 @@ namespace Opc.Ua.Server
 
                 monitoredItems[handle.Index] = monitoredItem!;
                 createdItems.Add(monitoredItem!);
+            }
+
+            if (prepared != null)
+            {
+                await CreatePreparedMonitoredItemsAsync(
+                    prepared,
+                    errors,
+                    filterErrors,
+                    monitoredItems,
+                    createdItems,
+                    cancellationToken).ConfigureAwait(false);
             }
 
             using (await AcquireMonitoredItemCommitAsync().ConfigureAwait(false))
@@ -10093,9 +10180,172 @@ namespace Opc.Ua.Server
             MonitoredItemIdFactory monitoredItemId,
             CancellationToken cancellationToken = default)
         {
-            MonitoringFilterResult? filterResult = null;
-            IMonitoredItem? monitoredItem = null;
+            (ServiceResult? refused, PreparedMonitoredItemCreate? prepared) = await PrepareMonitoredItemCreateAsync(
+                context,
+                handle,
+                subscriptionId,
+                publishingInterval,
+                diagnosticsMasks,
+                timestampsToReturn,
+                itemToCreate,
+                createDurable,
+                monitoredItemId,
+                cancellationToken).ConfigureAwait(false);
+            if (prepared == null)
+            {
+                return (refused!, null, null);
+            }
 
+            using (await AcquireSemaphoreAsync(m_monitoredItemSemaphore, cancellationToken).ConfigureAwait(false))
+            {
+                CreatePreparedMonitoredItem(prepared);
+            }
+            if (prepared.Item == null)
+            {
+                return (prepared.Error, prepared.FilterResult, null);
+            }
+
+            try
+            {
+                await ReadPreparedInitialValueAsync(prepared, cancellationToken).ConfigureAwait(false);
+                using (await AcquireMonitoredItemCommitAsync().ConfigureAwait(false))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    CommitPreparedMonitoredItem(prepared);
+                }
+            }
+            catch
+            {
+                using (await AcquireMonitoredItemCommitAsync().ConfigureAwait(false))
+                {
+                    DeleteUncommittedMonitoredItem(prepared);
+                }
+                throw;
+            }
+            return (prepared.Error, prepared.FilterResult, prepared.Committed ? prepared.Item : null);
+        }
+
+        /// <summary>
+        /// Whether a subclass overrides <see cref="CreateMonitoredItemAsync"/>. Batched
+        /// creation runs the stages of the base implementation for all items of a request at
+        /// once, so it is only used while the base implementation creates every item. Where the
+        /// override cannot be determined, the items are created one by one.
+        /// </summary>
+        private bool IsCreateMonitoredItemOverridden
+        {
+            get
+            {
+                int state = Volatile.Read(ref m_createMonitoredItemOverride);
+                if (state == 0)
+                {
+                    Func<ServerSystemContext, NodeHandle, uint, double, DiagnosticsMasks, TimestampsToReturn,
+                        MonitoredItemCreateRequest, bool, MonitoredItemIdFactory, CancellationToken,
+                        ValueTask<(ServiceResult, MonitoringFilterResult?, IMonitoredItem?)>> create = CreateMonitoredItemAsync;
+                    try
+                    {
+                        state = create.Method.DeclaringType == typeof(AsyncCustomNodeManager) ? 1 : 2;
+                    }
+                    catch (NotSupportedException)
+                    {
+                        state = 2;
+                    }
+                    Volatile.Write(ref m_createMonitoredItemOverride, state);
+                }
+                return state != 1;
+            }
+        }
+
+        /// <summary>
+        /// Creates the data-change monitored items of a request in stages, so the monitored-item
+        /// semaphore is taken twice per request instead of twice per item: every item is
+        /// validated, all are created under one acquisition, every initial value is read, and
+        /// all are committed under a second acquisition. Concurrent requests of many sessions
+        /// otherwise queue on the semaphore once per item and hand it over through the thread pool.
+        /// </summary>
+        private async ValueTask CreatePreparedMonitoredItemsAsync(
+            List<PreparedMonitoredItemCreate> prepared,
+            IList<ServiceResult> errors,
+            IList<MonitoringFilterResult> filterErrors,
+            IList<IMonitoredItem> monitoredItems,
+            List<IMonitoredItem> createdItems,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                using (await AcquireSemaphoreAsync(m_monitoredItemSemaphore, cancellationToken).ConfigureAwait(false))
+                {
+                    for (int ii = 0; ii < prepared.Count; ii++)
+                    {
+                        CreatePreparedMonitoredItem(prepared[ii]);
+                    }
+                }
+
+                for (int ii = 0; ii < prepared.Count; ii++)
+                {
+                    if (prepared[ii].Item != null)
+                    {
+                        await ReadPreparedInitialValueAsync(prepared[ii], cancellationToken).ConfigureAwait(false);
+                    }
+                }
+
+                using (await AcquireMonitoredItemCommitAsync().ConfigureAwait(false))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    for (int ii = 0; ii < prepared.Count; ii++)
+                    {
+                        PreparedMonitoredItemCreate item = prepared[ii];
+                        if (item.Item != null)
+                        {
+                            CommitPreparedMonitoredItem(item);
+                        }
+
+                        // Publish each result before the next commit: an item committed before a
+                        // later commit throws stays registered, so the dispatcher must hand it
+                        // to the subscription.
+                        int index = item.Handle.Index;
+                        filterErrors[index] = item.FilterResult!;
+                        errors[index] = item.Error;
+                        if (item.Committed)
+                        {
+                            monitoredItems[index] = item.Item!;
+                            createdItems.Add(item.Item!);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Uncommitted items have no error and no item, which the dispatcher reports as
+                // the cancellation of the request.
+                using (await AcquireMonitoredItemCommitAsync().ConfigureAwait(false))
+                {
+                    for (int ii = 0; ii < prepared.Count; ii++)
+                    {
+                        DeleteUncommittedMonitoredItem(prepared[ii]);
+                    }
+                }
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Validates a data-change monitored item without holding the monitored-item semaphore:
+        /// the creation decision, the attribute, the permissions, and the revised sampling
+        /// interval, queue size and filter.
+        /// </summary>
+        /// <returns>The prepared item, or the error that refuses it.</returns>
+        private async ValueTask<(ServiceResult? Error, PreparedMonitoredItemCreate? Prepared)> PrepareMonitoredItemCreateAsync(
+            ServerSystemContext context,
+            NodeHandle handle,
+            uint subscriptionId,
+            double publishingInterval,
+            DiagnosticsMasks diagnosticsMasks,
+            TimestampsToReturn timestampsToReturn,
+            MonitoredItemCreateRequest itemToCreate,
+            bool createDurable,
+            MonitoredItemIdFactory monitoredItemId,
+            CancellationToken cancellationToken)
+        {
             var createContext = new MonitoredItemCreateContext(
                 context,
                 handle,
@@ -10111,7 +10361,7 @@ namespace Opc.Ua.Server
                     cancellationToken).ConfigureAwait(false);
             if (decision.Kind == MonitoredItemCreateDecisionKind.Refuse)
             {
-                return (decision.Error!, filterResult, monitoredItem);
+                return (decision.Error!, null);
             }
 
             // validate parameters.
@@ -10120,7 +10370,7 @@ namespace Opc.Ua.Server
             // validate attribute.
             if (!Attributes.IsValid(handle.Node.NodeClass, itemToCreate.ItemToMonitor.AttributeId))
             {
-                return (StatusCodes.BadAttributeIdInvalid, filterResult, monitoredItem);
+                return (StatusCodes.BadAttributeIdInvalid, null);
             }
 
             ServiceResult readAuthorization = await ValidateRolePermissionsAsync(
@@ -10130,13 +10380,13 @@ namespace Opc.Ua.Server
                 cancellationToken).ConfigureAwait(false);
             if (ServiceResult.IsBad(readAuthorization))
             {
-                return (readAuthorization, filterResult, monitoredItem);
+                return (readAuthorization, null);
             }
             readAuthorization = await ValidateMonitoredReadAsync(
                 context, handle.Node, itemToCreate.ItemToMonitor.AttributeId, cancellationToken).ConfigureAwait(false);
             if (ServiceResult.IsBad(readAuthorization))
             {
-                return (readAuthorization, filterResult, monitoredItem);
+                return (readAuthorization, null);
             }
 
             // determine the sampling interval.
@@ -10167,163 +10417,254 @@ namespace Opc.Ua.Server
 
             if (ServiceResult.IsBad(validateMonitoringFilterResult.StatusCode))
             {
-                return (validateMonitoringFilterResult.StatusCode, filterResult, monitoredItem);
+                return (validateMonitoringFilterResult.StatusCode, null);
             }
-            filterResult = validateMonitoringFilterResult.FilterResult;
 
-            bool componentCacheReferenceAdded =
-                m_monitoredItemManager is MonitoredNodeMonitoredItemManager;
-            ISampledDataChangeMonitoredItem dataChangeMonitoredItem;
-            using (await AcquireSemaphoreAsync(m_monitoredItemSemaphore, cancellationToken).ConfigureAwait(false))
+            return (null, new PreparedMonitoredItemCreate(
+                context,
+                handle,
+                subscriptionId,
+                publishingInterval,
+                diagnosticsMasks,
+                timestampsToReturn,
+                itemToCreate,
+                createDurable,
+                monitoredItemId,
+                decision,
+                samplingInterval,
+                revisedQueueSize,
+                validateMonitoringFilterResult,
+                m_monitoredItemManager is MonitoredNodeMonitoredItemManager));
+        }
+
+        /// <summary>
+        /// Creates a prepared monitored item in the monitored-item manager. The caller holds
+        /// the monitored-item semaphore.
+        /// </summary>
+        private void CreatePreparedMonitoredItem(PreparedMonitoredItemCreate prepared)
+        {
+            MonitoredItemCreateDecision decision = prepared.Decision;
+            ValidateMonitoringFilterResult filter = prepared.FilterValidation;
+            if (decision.Kind == MonitoredItemCreateDecisionKind.Custom)
             {
-                if (decision.Kind == MonitoredItemCreateDecisionKind.Custom)
+                bool admitted = MasterNodeManager.TryBeginCustomSourceCreation(Server, this, out var admission);
+                using var creationAdmission = admission;
+                if (!admitted || m_monitoredItemManager is not ICustomMonitoredItemManager customManager)
                 {
-                    bool admitted = MasterNodeManager.TryBeginCustomSourceCreation(Server, this, out var admission);
-                    using var creationAdmission = admission;
-                    if (!admitted)
-                    {
-                        return (StatusCodes.BadNotSupported, filterResult, monitoredItem);
-                    }
-                    if (m_monitoredItemManager is not ICustomMonitoredItemManager customManager)
-                    {
-                        return (StatusCodes.BadNotSupported, filterResult, monitoredItem);
-                    }
+                    prepared.Error = StatusCodes.BadNotSupported;
+                    return;
+                }
 
-                    dataChangeMonitoredItem = customManager.CreateCustomMonitoredItem(
-                        Server,
-                        this,
-                        context,
-                        handle,
-                        subscriptionId,
-                        publishingInterval,
-                        diagnosticsMasks,
-                        timestampsToReturn,
-                        itemToCreate,
-                        validateMonitoringFilterResult.Range,
-                        validateMonitoringFilterResult.FilterToUse,
-                        samplingInterval,
-                        revisedQueueSize,
-                        createDurable,
-                        monitoredItemId,
-                        AddNodeToComponentCache,
-                        RemoveNodeFromComponentCache,
-                        decision.Factory!,
-                        decision.QueueInitialValue);
-                }
-                else
-                {
-                    dataChangeMonitoredItem = m_monitoredItemManager.CreateMonitoredItem(
-                        Server,
-                        this,
-                        context,
-                        handle,
-                        subscriptionId,
-                        publishingInterval,
-                        diagnosticsMasks,
-                        timestampsToReturn,
-                        itemToCreate,
-                        validateMonitoringFilterResult.Range,
-                        validateMonitoringFilterResult.FilterToUse,
-                        samplingInterval,
-                        revisedQueueSize,
-                        createDurable,
-                        monitoredItemId,
-                        AddNodeToComponentCache);
-                }
+                prepared.Item = customManager.CreateCustomMonitoredItem(
+                    Server,
+                    this,
+                    prepared.Context,
+                    prepared.Handle,
+                    prepared.SubscriptionId,
+                    prepared.PublishingInterval,
+                    prepared.DiagnosticsMasks,
+                    prepared.TimestampsToReturn,
+                    prepared.Request,
+                    filter.Range,
+                    filter.FilterToUse,
+                    prepared.SamplingInterval,
+                    prepared.QueueSize,
+                    prepared.CreateDurable,
+                    prepared.MonitoredItemId,
+                    AddNodeToComponentCache,
+                    RemoveNodeFromComponentCache,
+                    decision.Factory!,
+                    decision.QueueInitialValue);
             }
-
-            bool created = false;
-            try
+            else
             {
-                if (decision.QueueInitialValue &&
-                    dataChangeMonitoredItem is MonitoredItem { UsesExternalValueSource: true })
-                {
-                    using (await AcquireMonitoredItemCommitAsync().ConfigureAwait(false))
-                    {
-                        DeleteFailedMonitoredItem(
-                            context,
-                            handle,
-                            dataChangeMonitoredItem,
-                            componentCacheReferenceAdded);
-                    }
-                    return (StatusCodes.BadConfigurationError, filterResult, null);
-                }
-                ServiceResult error = ServiceResult.Good;
-                if (decision.Kind != MonitoredItemCreateDecisionKind.Custom ||
-                    decision.QueueInitialValue)
-                {
-                    InitialValueReadResult initialValue =
-                        await ReadInitialValueAsync(
-                            context,
-                            handle,
-                            dataChangeMonitoredItem,
-                            validateMonitoringFilterResult.FilterToUse,
-                            cancellationToken).ConfigureAwait(false);
-                    error = initialValue.Error;
-                    if (ServiceResult.IsBad(error))
-                    {
-                        if (initialValue.FailCreation ||
-                            IsFatalInitialReadError(error))
-                        {
-                            using (await AcquireMonitoredItemCommitAsync().ConfigureAwait(false))
-                            {
-                                DeleteFailedMonitoredItem(
-                                    context,
-                                    handle,
-                                    dataChangeMonitoredItem,
-                                    componentCacheReferenceAdded);
-                            }
-                            return (error, filterResult, null);
-                        }
-                        error = StatusCodes.Good;
-                    }
-                }
-
-                using (await AcquireMonitoredItemCommitAsync().ConfigureAwait(false))
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (!MonitoredItems.TryGetValue(dataChangeMonitoredItem.Id, out IMonitoredItem? current) ||
-                        !ReferenceEquals(current, dataChangeMonitoredItem) ||
-                        !ReferenceEquals(dataChangeMonitoredItem.ManagerHandle, handle))
-                    {
-                        return (StatusCodes.BadMonitoredItemIdInvalid, filterResult, null);
-                    }
-
-                    if (dataChangeMonitoredItem is IInitialValueMonitoredItem initialValueMonitoredItem)
-                    {
-                        ServiceResult completion = initialValueMonitoredItem.CompleteInitialValue();
-                        if (ServiceResult.IsBad(completion))
-                        {
-                            DeleteFailedMonitoredItem(
-                                context,
-                                handle,
-                                dataChangeMonitoredItem,
-                                componentCacheReferenceAdded);
-                            return (completion, filterResult, null);
-                        }
-                    }
-                    monitoredItem = dataChangeMonitoredItem;
-
-                    OnMonitoredItemCreated(context, handle, dataChangeMonitoredItem);
-                    created = true;
-                }
-                return (error, filterResult, monitoredItem);
+                prepared.Item = m_monitoredItemManager.CreateMonitoredItem(
+                    Server,
+                    this,
+                    prepared.Context,
+                    prepared.Handle,
+                    prepared.SubscriptionId,
+                    prepared.PublishingInterval,
+                    prepared.DiagnosticsMasks,
+                    prepared.TimestampsToReturn,
+                    prepared.Request,
+                    filter.Range,
+                    filter.FilterToUse,
+                    prepared.SamplingInterval,
+                    prepared.QueueSize,
+                    prepared.CreateDurable,
+                    prepared.MonitoredItemId,
+                    AddNodeToComponentCache);
             }
-            catch
+        }
+
+        /// <summary>
+        /// Reads or primes the initial value of a created monitored item without holding the
+        /// monitored-item semaphore. A failure that fails creation marks the item for deletion
+        /// at commit.
+        /// </summary>
+        private async ValueTask ReadPreparedInitialValueAsync(
+            PreparedMonitoredItemCreate prepared,
+            CancellationToken cancellationToken)
+        {
+            MonitoredItemCreateDecision decision = prepared.Decision;
+            ISampledDataChangeMonitoredItem item = prepared.Item!;
+            if (decision.QueueInitialValue &&
+                item is MonitoredItem { UsesExternalValueSource: true })
             {
-                if (!created)
-                {
-                    using (await AcquireMonitoredItemCommitAsync().ConfigureAwait(false))
-                    {
-                        DeleteFailedMonitoredItem(
-                            context,
-                            handle,
-                            dataChangeMonitoredItem,
-                            componentCacheReferenceAdded);
-                    }
-                }
-                throw;
+                prepared.Error = StatusCodes.BadConfigurationError;
+                prepared.FailCreation = true;
+                return;
             }
+
+            prepared.Error = ServiceResult.Good;
+            if (decision.Kind != MonitoredItemCreateDecisionKind.Custom ||
+                decision.QueueInitialValue)
+            {
+                InitialValueReadResult initialValue =
+                    await ReadInitialValueAsync(
+                        prepared.Context,
+                        prepared.Handle,
+                        item,
+                        prepared.FilterValidation.FilterToUse,
+                        cancellationToken).ConfigureAwait(false);
+                prepared.Error = initialValue.Error;
+                if (ServiceResult.IsBad(initialValue.Error))
+                {
+                    if (initialValue.FailCreation ||
+                        IsFatalInitialReadError(initialValue.Error))
+                    {
+                        prepared.FailCreation = true;
+                        return;
+                    }
+                    prepared.Error = StatusCodes.Good;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Commits a created monitored item, or deletes it when its initial value failed
+        /// creation. The caller holds the monitored-item semaphore.
+        /// </summary>
+        private void CommitPreparedMonitoredItem(PreparedMonitoredItemCreate prepared)
+        {
+            ISampledDataChangeMonitoredItem item = prepared.Item!;
+            if (prepared.FailCreation)
+            {
+                DeleteUncommittedMonitoredItem(prepared);
+                return;
+            }
+
+            if (!MonitoredItems.TryGetValue(item.Id, out IMonitoredItem? current) ||
+                !ReferenceEquals(current, item) ||
+                !ReferenceEquals(item.ManagerHandle, prepared.Handle))
+            {
+                prepared.Error = StatusCodes.BadMonitoredItemIdInvalid;
+                return;
+            }
+
+            if (item is IInitialValueMonitoredItem initialValueMonitoredItem)
+            {
+                ServiceResult completion = initialValueMonitoredItem.CompleteInitialValue();
+                if (ServiceResult.IsBad(completion))
+                {
+                    prepared.Error = completion;
+                    DeleteUncommittedMonitoredItem(prepared);
+                    return;
+                }
+            }
+
+            OnMonitoredItemCreated(prepared.Context, prepared.Handle, item);
+            prepared.Committed = true;
+        }
+
+        /// <summary>
+        /// Deletes a created monitored item that was not committed. The caller holds the
+        /// monitored-item semaphore.
+        /// </summary>
+        private void DeleteUncommittedMonitoredItem(PreparedMonitoredItemCreate prepared)
+        {
+            if (prepared.Item == null || prepared.Committed || prepared.Deleted)
+            {
+                return;
+            }
+            prepared.Deleted = true;
+            DeleteFailedMonitoredItem(
+                prepared.Context,
+                prepared.Handle,
+                prepared.Item,
+                prepared.ComponentCacheReferenceAdded);
+        }
+
+        /// <summary>
+        /// A data-change monitored item on its way through the creation stages.
+        /// </summary>
+        private sealed class PreparedMonitoredItemCreate
+        {
+            public PreparedMonitoredItemCreate(
+                ServerSystemContext context,
+                NodeHandle handle,
+                uint subscriptionId,
+                double publishingInterval,
+                DiagnosticsMasks diagnosticsMasks,
+                TimestampsToReturn timestampsToReturn,
+                MonitoredItemCreateRequest request,
+                bool createDurable,
+                MonitoredItemIdFactory monitoredItemId,
+                MonitoredItemCreateDecision decision,
+                double samplingInterval,
+                uint queueSize,
+                ValidateMonitoringFilterResult filterValidation,
+                bool componentCacheReferenceAdded)
+            {
+                Context = context;
+                Handle = handle;
+                SubscriptionId = subscriptionId;
+                PublishingInterval = publishingInterval;
+                DiagnosticsMasks = diagnosticsMasks;
+                TimestampsToReturn = timestampsToReturn;
+                Request = request;
+                CreateDurable = createDurable;
+                MonitoredItemId = monitoredItemId;
+                Decision = decision;
+                SamplingInterval = samplingInterval;
+                QueueSize = queueSize;
+                FilterValidation = filterValidation;
+                FilterResult = filterValidation.FilterResult;
+                ComponentCacheReferenceAdded = componentCacheReferenceAdded;
+                Error = ServiceResult.Good;
+            }
+
+            public ServerSystemContext Context { get; }
+            public NodeHandle Handle { get; }
+            public uint SubscriptionId { get; }
+            public double PublishingInterval { get; }
+            public DiagnosticsMasks DiagnosticsMasks { get; }
+            public TimestampsToReturn TimestampsToReturn { get; }
+            public MonitoredItemCreateRequest Request { get; }
+            public bool CreateDurable { get; }
+            public MonitoredItemIdFactory MonitoredItemId { get; }
+            public MonitoredItemCreateDecision Decision { get; }
+            public double SamplingInterval { get; }
+            public uint QueueSize { get; }
+            public ValidateMonitoringFilterResult FilterValidation { get; }
+            public MonitoringFilterResult? FilterResult { get; }
+            public bool ComponentCacheReferenceAdded { get; }
+
+            /// <summary>The created item, or <c>null</c> until it is created or when creation failed.</summary>
+            public ISampledDataChangeMonitoredItem? Item { get; set; }
+
+            /// <summary>The operation result.</summary>
+            public ServiceResult Error { get; set; }
+
+            /// <summary>The initial value failed creation: the item is deleted at commit.</summary>
+            public bool FailCreation { get; set; }
+
+            /// <summary>The item was committed and belongs to the subscription.</summary>
+            public bool Committed { get; set; }
+
+            /// <summary>The uncommitted item was deleted.</summary>
+            public bool Deleted { get; set; }
         }
 
         private void DeleteFailedMonitoredItem(
@@ -12862,7 +13203,7 @@ namespace Opc.Ua.Server
                 return node;
             }
 
-            using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
+            using NodeManagerOperation nodeOperation = JoinNodeManagerOperation();
             using (AcquireSemaphore(m_componentCacheSemaphore))
             {
                 m_componentCache ??= [];
@@ -13166,6 +13507,12 @@ namespace Opc.Ua.Server
         /// The synchronaization primitive used to protect access to operations affecting the MonitoredItems owned by the NodeManager.
         /// </summary>
         protected SemaphoreSlim m_monitoredItemSemaphore = new(1, 1);
+
+        /// <summary>
+        /// Whether <see cref="CreateMonitoredItemAsync"/> is overridden: 0 not yet known,
+        /// 1 not overridden, 2 overridden.
+        /// </summary>
+        private int m_createMonitoredItemOverride;
 
         /// <summary>
         /// Set of <see cref="NodeId"/>s that opt into concurrent delivery to independent event
