@@ -225,13 +225,37 @@ request to every history member: `SaveHistory(context, point)`,
 `SaveHistoryAsync(context, point, ct)`, `RestoreHistory(context, token)` and
 `RestoreHistoryAsync(context, token, ct)`. The context identifies the request,
 the node manager callback and the resumed read. A custom store implements the
-new signatures; a store that wraps the built-in `SessionContinuationPoints`
-passes the context on unchanged. The dispatcher pins history points to their
-request and keeps the Part 4 §7.9 slot reservation of a resumed read only when
-the session store is the built-in `SessionContinuationPoints` itself, as in
-2.0. Node managers keep calling
+new signatures; a store that wraps the built-in store of a `Session` passes the
+context on unchanged. Node managers keep calling
 `OperationContext.SaveHistoryContinuationPoint[Async]` and
 `RestoreHistoryContinuationPoint[Async]`.
+
+The dispatcher pins history points to their request and keeps the Part 4 §7.9
+slot reservation of a resumed read when the session store is the built-in
+store. In 2.0 a wrapper around it lost both. In 2.1 a wrapper keeps them when
+it also implements `IDelegatingSessionContinuationPoints` and returns the store
+it wraps from `InnerContinuationPoints`. The dispatcher opens its scopes on the
+built-in store it reaches through that property and still makes every call
+through the wrapper. A wrapper that exposes the store it wraps must keep every
+history point in it, because a resumed read claims the client's point from the
+built-in store before the node manager runs. A store that keeps points of its
+own gets no request pinning or slot reservation.
+
+```csharp
+public sealed class AuditingContinuationPoints(ISessionContinuationPoints inner)
+    : IDelegatingSessionContinuationPoints
+{
+    public ISessionContinuationPoints InnerContinuationPoints => inner;
+
+    public void SaveHistory(OperationContext context, IHistoryContinuationPoint point)
+    {
+        // audit, then pass the call and its context on unchanged
+        inner.SaveHistory(context, point);
+    }
+
+    // ... forward the other members the same way
+}
+```
 
 ### Behaviour changes in 2.1
 

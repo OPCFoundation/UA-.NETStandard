@@ -557,6 +557,31 @@ namespace Opc.Ua.Server.Tests
             points.Verify(p => p.RestoreHistoryAsync(context, token, It.IsAny<CancellationToken>()), Times.Once);
         }
 
+        /// <summary>
+        /// Wrappers retain the built-in store's request scopes and configured value budget.
+        /// </summary>
+        [Test]
+        public void WrappedContinuationStoreUsesInnerRequestScopesAndValueBudget()
+        {
+            var points = new SessionContinuationPoints(() => new NodeId(99, 1), 10, 10, null);
+            var inner = new Mock<IDelegatingSessionContinuationPoints>();
+            inner.SetupGet(p => p.InnerContinuationPoints).Returns(points);
+            var outer = new Mock<IDelegatingSessionContinuationPoints>();
+            outer.SetupGet(p => p.InnerContinuationPoints).Returns(inner.Object);
+            Mock<ISession> session = CreateSession(CreateIdentity(ObjectIds.WellKnownRole_Anonymous));
+            session.SetupGet(s => s.ContinuationPoints).Returns(outer.Object);
+            IHistoryContinuationStore store = HistoryContinuationStore.Of(outer.Object);
+
+            store.MaxHistoryValues = 5;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(store.RequestBound, Is.SameAs(points));
+                Assert.That(HistoryContinuationStore.RequestBoundOf(session.Object), Is.SameAs(points));
+                Assert.That(points.MaxHistoryValues, Is.EqualTo(5));
+            });
+        }
+
         [Test]
         public async Task ForeignContinuationStoreWithoutContextDisposesSavedPointsAsync()
         {

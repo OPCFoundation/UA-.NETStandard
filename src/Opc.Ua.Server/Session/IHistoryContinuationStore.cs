@@ -94,8 +94,8 @@ namespace Opc.Ua.Server
     }
 
     /// <summary>
-    /// A custom <see cref="ISessionContinuationPoints"/> receives the request context, but its
-    /// points are neither pinned to a request nor to a node manager generation by the dispatcher.
+    /// A custom <see cref="ISessionContinuationPoints"/> receives the request context. A wrapper
+    /// exposing the built-in store also receives its request scopes and value budget.
     /// </summary>
     internal sealed class ForeignHistoryContinuationStore : IHistoryContinuationStore
     {
@@ -105,14 +105,17 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public SessionContinuationPoints? RequestBound => null;
+        public SessionContinuationPoints? RequestBound => SessionContinuationPoints.Resolve(m_points);
 
         /// <inheritdoc/>
         public int MaxHistoryValues
         {
             set
             {
-                // a custom store keeps its own budget.
+                if (RequestBound is { } points)
+                {
+                    points.MaxHistoryValues = value;
+                }
             }
         }
 
@@ -153,7 +156,14 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public void DisposeHistoryReadPoint(HistorianContinuationState state, bool checkSessionOwnership)
         {
-            state.Dispose();
+            if (RequestBound is { } points)
+            {
+                points.DisposeHistoryReadPoint(state, checkSessionOwnership);
+            }
+            else
+            {
+                state.Dispose();
+            }
         }
 
         private static OperationContext RequireContext(
