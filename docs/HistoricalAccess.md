@@ -1233,6 +1233,42 @@ Early disposal and cancellation release the last known continuation point on
 the original session when possible; a replacement never receives the old point.
 Cleanup failures are logged without discarding the original read failure.
 
+### Bounding and observing the continuation-point release
+
+The release after an early end does not use the enumeration's token, which is
+usually already cancelled. By default it is bounded only by the session's
+operation timeout and its outcome is only logged. Three options let the caller
+bound it and learn whether the server still holds the point (each point holds
+one of the session's `MaxHistoryContinuationPoints` slots until it is released
+or the session closes):
+
+```csharp
+var historian = new HistoryClient(session, new HistoryClientOptions
+{
+    // Give up on the release after two seconds.
+    ContinuationPointReleaseTimeout = TimeSpan.FromSeconds(2),
+    // Also give up when the application shuts down.
+    ContinuationPointReleaseToken = applicationStopping,
+    // Called once per release attempt with the node and the outcome.
+    ContinuationPointReleased = (nodeId, result) =>
+    {
+        if (ServiceResult.IsBad(result))
+        {
+            // The point may still be held: report the read as incomplete,
+            // throttle, or recycle the session.
+        }
+    }
+});
+```
+
+The outcome is Good, the status the server returned for the node or the
+service, `BadTimeout` when `ContinuationPointReleaseTimeout` elapsed, or
+`BadRequestCancelledByClient` when `ContinuationPointReleaseToken` was
+cancelled. The callback runs on the thread that disposes the enumeration. An
+exception it throws is logged and ignored, so it never replaces the
+enumeration's own exception. Leaving the options unset keeps the default
+behavior.
+
 ### Reads — `IAsyncEnumerable<T>` with automatic continuation handling
 
 Every read method returns an `IAsyncEnumerable<…>`. The client transparently follows server-issued continuation points so iteration ends only when the time window is exhausted (or you `break;` out of the loop, which calls back to release the continuation):
