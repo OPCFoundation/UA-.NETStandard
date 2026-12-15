@@ -9986,9 +9986,24 @@ namespace Opc.Ua.Server
                     cancellationToken.ThrowIfCancellationRequested();
                     for (int ii = 0; ii < prepared.Count; ii++)
                     {
-                        if (prepared[ii].Item != null)
+                        PreparedMonitoredItemCreate item = prepared[ii];
+                        if (item.Item != null)
                         {
-                            CommitPreparedMonitoredItem(prepared[ii]);
+                            CommitPreparedMonitoredItem(item);
+                        }
+
+                        // Publish each result before the next commit: an item committed before a
+                        // later commit throws stays registered, so the dispatcher must hand it
+                        // to the subscription.
+                        item.Operation.SetFilterResult(item.FilterResult);
+                        if (item.Committed)
+                        {
+                            item.Operation.SetResult(item.Item!, item.Error);
+                            createdItems.Add(item.Item!);
+                        }
+                        else
+                        {
+                            item.Operation.SetError(item.Error);
                         }
                     }
                 }
@@ -10005,21 +10020,6 @@ namespace Opc.Ua.Server
                     }
                 }
                 throw;
-            }
-
-            for (int ii = 0; ii < prepared.Count; ii++)
-            {
-                PreparedMonitoredItemCreate item = prepared[ii];
-                item.Operation.SetFilterResult(item.FilterResult);
-                if (item.Committed)
-                {
-                    item.Operation.SetResult(item.Item!, item.Error);
-                    createdItems.Add(item.Item!);
-                }
-                else
-                {
-                    item.Operation.SetError(item.Error);
-                }
             }
         }
 

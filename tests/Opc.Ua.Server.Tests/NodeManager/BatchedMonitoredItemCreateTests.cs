@@ -122,6 +122,36 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A commit that throws keeps the items committed before it, and their results are
+        /// published so the caller adopts them; the items after it are deleted.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ThrowingCommitPublishesTheItemsCommittedBeforeItAsync(bool samplingGroups)
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            using (BatchHooks manager = await BatchHooks.CreateManagerAsync(server.Object, samplingGroups)
+                .ConfigureAwait(false))
+            {
+                manager.ThrowOnCreated = 1;
+                InvalidOperationException error = (await Assert.ThrowsAsync<InvalidOperationException>(
+                    async () => await manager.CreateAsync().ConfigureAwait(false)).ConfigureAwait(false))!;
+
+                Assert.That(error.Message, Is.EqualTo("commit failed"));
+                IMonitoredItem?[] items = manager.LastItems;
+                Assert.That(items[0], Is.Not.Null);
+                Assert.That(manager.LastErrors[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(manager.GetItem(items[0]!.Id), Is.SameAs(items[0]));
+                Assert.That(items[1], Is.Null);
+                Assert.That(items[2], Is.Null);
+                Assert.That(manager.ItemCount, Is.EqualTo(1));
+                Assert.That(manager.CachedNode(1), Is.Null);
+                Assert.That(manager.CachedNode(2), Is.Null);
+            }
+        }
+
+        /// <summary>
         /// Cancellation during the initial reads deletes every item of the request that was not
         /// committed.
         /// </summary>
@@ -221,6 +251,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>The variable whose initial read throws, or -1.</summary>
             public int ThrowOnRead { get; set; } = -1;
 
+            /// <summary>The variable whose creation callback throws, or -1.</summary>
+            public int ThrowOnCreated { get; set; } = -1;
+
+            /// <summary>The results of the last request, also when it threw.</summary>
+            public ServiceResult[] LastErrors { get; private set; } = [];
+
+            /// <summary>The items of the last request, also when it threw.</summary>
+            public IMonitoredItem?[] LastItems { get; private set; } = [];
+
             /// <summary>The variable whose initial read cancels the request.</summary>
             public (int Index, CancellationTokenSource Source)? CancelOnRead { get; set; }
 
@@ -270,9 +309,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var filterErrors = new List<MonitoringFilterResult>(new MonitoringFilterResult[kItems]);
                 var items = new List<IMonitoredItem>(new IMonitoredItem[kItems]);
                 Events.Clear();
-                await this.CreateMonitoredItemsAsync(
-                    context, 1, 1000, TimestampsToReturn.Both, requests,
-                    errors, filterErrors, items, false, m_ids, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await this.CreateMonitoredItemsAsync(
+                        context, 1, 1000, TimestampsToReturn.Both, requests,
+                        errors, filterErrors, items, false, m_ids, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    LastErrors = [.. errors];
+                    LastItems = [.. items];
+                }
                 return (errors.ToArray(), items.ToArray());
             }
 
@@ -281,7 +328,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NodeHandle handle,
                 ISampledDataChangeMonitoredItem monitoredItem)
             {
-                Events.Add($"created {IndexOf(handle.NodeId)} ({SemaphoreState})");
+                int index = IndexOf(handle.NodeId);
+                Events.Add($"created {index} ({SemaphoreState})");
+                if (index == ThrowOnCreated)
+                {
+                    throw new InvalidOperationException("commit failed");
+                }
                 CreatedCount++;
             }
 
