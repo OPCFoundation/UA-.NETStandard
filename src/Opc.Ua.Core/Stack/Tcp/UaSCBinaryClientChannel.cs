@@ -422,7 +422,7 @@ namespace Opc.Ua.Bindings
                 throw new ArgumentException("Timeout must be greater than zero.", nameof(timeout));
             }
 
-            using Activity? activity = CachedActivitySource.StartActivity();
+            using Activity? activity = CachedActivitySource.StartRequestActivity(request);
             WriteOperation? operation = null;
             bool startWriter = false;
 
