@@ -339,7 +339,10 @@ namespace Opc.Ua.Security.Certificates
                     {
                         crlWriter.PushSequence();
 
-                        var srlNumberValue = new BigInteger(revokedCert.UserCertificate);
+                        byte[] userCert = revokedCert.UserCertificate;
+                        var srlNumberValue = userCert.Length > 0 && (userCert[^1] & 0x80) != 0
+                            ? new BigInteger([.. userCert, 0x00])
+                            : new BigInteger(userCert);
                         crlWriter.WriteInteger(srlNumberValue);
                         WriteTime(crlWriter, revokedCert.RevocationDate);
 

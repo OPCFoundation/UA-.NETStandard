@@ -4,6 +4,7 @@
 using System;
 using System.Formats.Asn1;
 using System.Globalization;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -361,6 +362,118 @@ namespace Opc.Ua.Security.Certificates.Tests
             crlEncoded = EncodeTbs(crlBuilder);
             Assert.That(crlEncoded, Is.Not.Null);
             ValidateCRL(serial, serstring, hash, crlBuilder, crlEncoded);
+        }
+
+        [Test]
+        public void IsRevokedChecksIssuerDistinguishedName()
+        {
+            byte[] sharedSerial = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08];
+            using Certificate otherCa = CertificateBuilder
+                .Create("CN=Other Root CA, O=OPC Foundation")
+                .SetCAConstraint()
+                .CreateForRSA();
+
+            using Certificate issuedByCrlCa = CreateLeafWithSerial(m_issuerCert, sharedSerial);
+            using Certificate notRevokedByCrlCa = CreateLeafWithSerial(m_issuerCert, [0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18]);
+            using Certificate issuedByOtherCa = CreateLeafWithSerial(otherCa, sharedSerial);
+
+            CrlBuilder crlBuilder = CrlBuilder
+                .Create(m_issuerCert.SubjectName, HashAlgorithmName.SHA256)
+                .SetThisUpdate(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc))
+                .SetNextUpdate(new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc))
+                .AddRevokedCertificate(issuedByCrlCa);
+
+            IX509CRL builtCrl = X509PfxUtils.IsECDsaSignature(m_issuerCert)
+                ? crlBuilder.CreateForECDsa(m_issuerCert)
+                : crlBuilder.CreateForRSA(m_issuerCert);
+            var decodedCrl = new X509CRL(builtCrl.RawData);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(decodedCrl.IsRevoked(issuedByCrlCa), Is.True);
+                Assert.That(decodedCrl.IsRevoked(notRevokedByCrlCa), Is.False);
+                Assert.That(
+                    () => decodedCrl.IsRevoked(issuedByOtherCa),
+                    Throws.TypeOf<CryptographicException>());
+            });
+        }
+
+        [Test]
+        public void CrlBuilderEncodesHighBitSerialNumberAsPositiveInteger()
+        {
+            const string highBitSerialHex = "8102030405060708";
+            CrlBuilder crlBuilder = CrlBuilder
+                .Create(m_issuerCert.SubjectName, HashAlgorithmName.SHA256)
+                .SetThisUpdate(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc))
+                .SetNextUpdate(new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc))
+                .AddRevokedSerialNumbers([highBitSerialHex]);
+
+            IX509CRL builtCrl = X509PfxUtils.IsECDsaSignature(m_issuerCert)
+                ? crlBuilder.CreateForECDsa(m_issuerCert)
+                : crlBuilder.CreateForRSA(m_issuerCert);
+
+            // Verify DER ASN.1 INTEGER is strictly positive per RFC 5280 §4.1.2.2.
+            var crlReader = new AsnReader(builtCrl.RawData, AsnEncodingRules.DER);
+            AsnReader crlSeq = crlReader.ReadSequence();
+            AsnReader tbsSeq = crlSeq.ReadSequence();
+            _ = tbsSeq.ReadInteger(); // version
+            _ = tbsSeq.ReadEncodedValue(); // signature algorithm
+            _ = tbsSeq.ReadEncodedValue(); // issuer
+            _ = tbsSeq.ReadEncodedValue(); // thisUpdate
+            _ = tbsSeq.ReadEncodedValue(); // nextUpdate
+            AsnReader revokedSeq = tbsSeq.ReadSequence();
+            AsnReader entrySeq = revokedSeq.ReadSequence();
+            BigInteger encodedSerial = entrySeq.ReadInteger();
+            Assert.That(encodedSerial, Is.EqualTo(new BigInteger(0x8102030405060708UL)));
+
+            // Verify X509CRL.IsRevoked matches a real certificate carrying the same high-bit serial.
+            using RSA leafKey = RSA.Create(2048);
+            var req = new CertificateRequest(
+                "CN=HighBitSerialLeaf",
+                leafKey,
+                HashAlgorithmName.SHA256,
+                RSASignaturePadding.Pkcs1);
+            byte[] bigEndianSerial = [0x81, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08];
+            using X509Certificate2 leafX509 = X509PfxUtils.IsECDsaSignature(m_issuerCert)
+                ? CreateSignedLeafWithEcdsaIssuer(req, m_issuerCert, bigEndianSerial)
+                : req.Create(
+                    m_issuerCert.X509,
+                    DateTimeOffset.UtcNow.AddDays(-1),
+                    DateTimeOffset.UtcNow.AddDays(30),
+                    bigEndianSerial);
+            using Certificate leafCert = Certificate.FromRawData(leafX509.RawData);
+
+            var decodedCrl = new X509CRL(builtCrl.RawData);
+            Assert.That(decodedCrl.IsRevoked(leafCert), Is.True);
+        }
+
+        private static X509Certificate2 CreateSignedLeafWithEcdsaIssuer(
+            CertificateRequest req,
+            Certificate issuer,
+            byte[] bigEndianSerial)
+        {
+            using ECDsa issuerKey = issuer.X509.GetECDsaPrivateKey()!;
+            X509SignatureGenerator generator = X509SignatureGenerator.CreateForECDsa(issuerKey);
+            return req.Create(
+                issuer.SubjectName,
+                generator,
+                DateTimeOffset.UtcNow.AddDays(-1),
+                DateTimeOffset.UtcNow.AddDays(30),
+                bigEndianSerial);
+        }
+
+        private Certificate CreateLeafWithSerial(Certificate issuer, byte[] serialNumber)
+        {
+            ICertificateBuilderIssuer builder = CertificateBuilder
+                .Create("CN=Leaf, O=OPC Foundation")
+                .SetSerialNumber(serialNumber)
+                .SetIssuer(issuer);
+            if (X509PfxUtils.IsECDsaSignature(issuer))
+            {
+                ECCurve? curve = CryptoUtils.GetCurveFromCertificateTypeId(m_certificateType);
+                return builder.SetECCurve(curve!.Value).CreateForECDsa();
+            }
+            return builder.CreateForRSA();
         }
 
         private static string WriteCRL(X509CRL x509Crl)

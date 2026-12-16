@@ -122,11 +122,16 @@ namespace Opc.Ua.Security.Certificates
         /// <exception cref="CryptographicException"></exception>
         public bool IsRevoked(Certificate certificate)
         {
-            if (certificate.X509.IssuerName.Equals(IssuerName))
+            if (certificate == null)
+            {
+                throw new ArgumentNullException(nameof(certificate));
+            }
+            EnsureDecoded();
+            if (IssuerName?.RawData == null ||
+                !certificate.X509.IssuerName.RawData.SequenceEqual(IssuerName.RawData))
             {
                 throw new CryptographicException("Certificate was not created by the CRL Issuer.");
             }
-            EnsureDecoded();
             byte[] serialnumber = certificate.GetSerialNumber();
             foreach (RevokedCertificate revokedCert in RevokedCertificates)
             {
