@@ -6,11 +6,13 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using NUnit.Framework;
 using Opc.Ua.Bindings.WebApi;
+using Opc.Ua.Bindings.WebApi.Authentication;
 
 namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
 {
@@ -176,6 +178,124 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
 
             Assert.That(ok, Is.False,
                 "A JWT with an issuer the server does not trust must be rejected.");
+        }
+
+        [Test]
+        public async Task ValidateWssBearerTokenAsyncRejectsForgedSubProtocolTokenWhenAuthorizationHeaderWasCachedAsync()
+        {
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth();
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string validHeaderToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
+            const string forgedSubProtocolToken = "forged.or.expired.token";
+
+            HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: forgedSubProtocolToken);
+            string originalHeader = $"Bearer {validHeaderToken}";
+            context.Request.Headers.Authorization = originalHeader;
+
+            // Simulate UseAuthentication() caching AuthenticateResult.Success for the header token.
+            IAuthenticationService authService = requestScope.ServiceProvider.GetRequiredService<IAuthenticationService>();
+            AuthenticateResult preAuth = await authService
+                .AuthenticateAsync(context, WebApiAuthSchemes.Default)
+                .ConfigureAwait(false);
+            Assert.That(preAuth.Succeeded, Is.True);
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, forgedSubProtocolToken)
+                .ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.False,
+                    "A forged sub-protocol token must not be accepted via a cached Authorization header result.");
+                Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo(originalHeader),
+                    "Failed validation must not overwrite the original Authorization header.");
+            });
+        }
+
+        [Test]
+        public async Task ValidateWssBearerTokenAsyncAuthenticatesSubProtocolTokenWhenDifferentHeaderTokenWasCachedAsync()
+        {
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth();
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string headerToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
+            string subProtocolToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "bob");
+
+            HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: subProtocolToken);
+            context.Request.Headers.Authorization = $"Bearer {headerToken}";
+
+            // Simulate UseAuthentication() caching alice's principal on the request.
+            IAuthenticationService authService = requestScope.ServiceProvider.GetRequiredService<IAuthenticationService>();
+            AuthenticateResult preAuth = await authService
+                .AuthenticateAsync(context, WebApiAuthSchemes.Default)
+                .ConfigureAwait(false);
+            Assert.That(preAuth.Succeeded, Is.True);
+            context.User = preAuth.Principal!;
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, subProtocolToken)
+                .ConfigureAwait(false);
+
+            var identityProvider = new JwtClaimSessionlessIdentityProvider(
+                new JwtClaimSessionlessIdentityProviderOptions
+                {
+                    SubjectClaim = ClaimTypes.NameIdentifier
+                });
+            IUserIdentity? resolvedIdentity = identityProvider.Resolve(context);
+            Claim? subClaim = context.User.FindFirst(JwtRegisteredClaimNames.Sub)
+                ?? context.User.FindFirst(ClaimTypes.NameIdentifier);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.True);
+                Assert.That(subClaim?.Value, Is.EqualTo("bob"),
+                    "Validated sub-protocol principal must replace the previously cached header principal.");
+                Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo($"Bearer {subProtocolToken}"));
+                Assert.That(resolvedIdentity, Is.Not.Null);
+                Assert.That(resolvedIdentity!.TokenType, Is.EqualTo(UserTokenType.IssuedToken));
+                Assert.That(JwtClaimSessionlessIdentityProvider.GetSubject(resolvedIdentity), Is.EqualTo("bob"));
+            });
+        }
+
+        [Test]
+        public async Task ValidateWssBearerTokenAsyncSucceedsAndPopulatesIdentityAfterPriorBearerNoResultWasCachedAsync()
+        {
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth();
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string validToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "bob");
+
+            HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: validToken);
+
+            // Simulate UseAuthentication() running Bearer before the sub-protocol validator.
+            IAuthenticationService authService = requestScope.ServiceProvider.GetRequiredService<IAuthenticationService>();
+            AuthenticateResult preAuth = await authService
+                .AuthenticateAsync(context, WebApiAuthSchemes.Bearer)
+                .ConfigureAwait(false);
+            Assert.That(preAuth.None, Is.True);
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, validToken)
+                .ConfigureAwait(false);
+
+            var identityProvider = new JwtClaimSessionlessIdentityProvider(
+                new JwtClaimSessionlessIdentityProviderOptions
+                {
+                    SubjectClaim = ClaimTypes.NameIdentifier
+                });
+            IUserIdentity? resolvedIdentity = identityProvider.Resolve(context);
+            Claim? subClaim = context.User.FindFirst(JwtRegisteredClaimNames.Sub)
+                ?? context.User.FindFirst(ClaimTypes.NameIdentifier);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.True,
+                    "A valid sub-protocol token must authenticate even after UseAuthentication() cached NoResult.");
+                Assert.That(subClaim?.Value, Is.EqualTo("bob"));
+                Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo($"Bearer {validToken}"),
+                    "Validated Bearer header must be published for downstream identity providers.");
+                Assert.That(resolvedIdentity, Is.Not.Null);
+                Assert.That(resolvedIdentity!.TokenType, Is.EqualTo(UserTokenType.IssuedToken));
+                Assert.That(JwtClaimSessionlessIdentityProvider.GetSubject(resolvedIdentity), Is.EqualTo("bob"));
+            });
         }
 
         private static ServiceProvider BuildServiceProviderWithBearerAuth()

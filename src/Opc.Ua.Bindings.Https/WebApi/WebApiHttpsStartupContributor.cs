@@ -370,21 +370,42 @@ namespace Opc.Ua.Bindings.WebApi
             {
                 return false;
             }
-            // Place the token in the Authorization header so JwtBearerHandler
-            // resolves the credential from its standard location instead of
-            // requiring a bespoke per-handler API.
-            context.Request.Headers.Authorization = $"Bearer {accessToken}";
-            IAuthenticationService authService = context.RequestServices
-                .GetRequiredService<IAuthenticationService>();
-            AuthenticateResult result = await authService
-                .AuthenticateAsync(context, WebApiAuthSchemes.Bearer)
-                .ConfigureAwait(false);
-            if (result.Succeeded && result.Principal != null)
+            string bearerAuthorization = $"Bearer {accessToken}";
+            // Authenticate in a fresh DI scope and HttpContext so a result cached
+            // earlier by UseAuthentication() on the request's scoped
+            // IAuthenticationHandlerProvider cannot mask or override accessToken.
+            AsyncServiceScope scope = context.RequestServices.CreateAsyncScope();
+            await using (scope.ConfigureAwait(false))
             {
-                context.User = result.Principal;
-                return true;
+                var tokenContext = new DefaultHttpContext
+                {
+                    RequestServices = scope.ServiceProvider,
+                    RequestAborted = context.RequestAborted
+                };
+                tokenContext.Request.Method = context.Request.Method;
+                tokenContext.Request.Scheme = context.Request.Scheme;
+                tokenContext.Request.Host = context.Request.Host;
+                tokenContext.Request.PathBase = context.Request.PathBase;
+                tokenContext.Request.Path = context.Request.Path;
+                tokenContext.Request.QueryString = context.Request.QueryString;
+                tokenContext.Request.Headers.Authorization = bearerAuthorization;
+
+                IAuthenticationService authService = scope.ServiceProvider
+                    .GetRequiredService<IAuthenticationService>();
+                AuthenticateResult result = await authService
+                    .AuthenticateAsync(tokenContext, WebApiAuthSchemes.Bearer)
+                    .ConfigureAwait(false);
+                if (result.Succeeded && result.Principal != null)
+                {
+                    // Publish both the validated principal and the validated Bearer header
+                    // so downstream ISessionlessIdentityProvider (such as
+                    // JwtClaimSessionlessIdentityProvider) recovers the same raw JWT.
+                    context.User = result.Principal;
+                    context.Request.Headers.Authorization = bearerAuthorization;
+                    return true;
+                }
+                return false;
             }
-            return false;
         }
 
         /// <summary>
