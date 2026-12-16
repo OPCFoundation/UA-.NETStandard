@@ -165,8 +165,22 @@ namespace Opc.Ua.Security.Certificates
             }
 
             m_revokedCertificates.AddRange(
-                [.. serialNumbers.Select(s => new RevokedCertificate(s, crlReason))]);
+                [.. serialNumbers.Select(s => new RevokedCertificate(
+                    NormalizeUnsignedSerialNumber(s),
+                    crlReason))]);
             return this;
+        }
+
+        private static string NormalizeUnsignedSerialNumber(string serialNumber)
+        {
+            byte[]? bigEndianBytes = serialNumber.FromHexString();
+            if (bigEndianBytes != null &&
+                bigEndianBytes.Length > 0 &&
+                (bigEndianBytes[0] & 0x80) != 0)
+            {
+                return "00" + serialNumber;
+            }
+            return serialNumber;
         }
 
         /// <summary>
@@ -339,10 +353,7 @@ namespace Opc.Ua.Security.Certificates
                     {
                         crlWriter.PushSequence();
 
-                        byte[] userCert = revokedCert.UserCertificate;
-                        var srlNumberValue = userCert.Length > 0 && (userCert[^1] & 0x80) != 0
-                            ? new BigInteger([.. userCert, 0x00])
-                            : new BigInteger(userCert);
+                        var srlNumberValue = new BigInteger(revokedCert.UserCertificate);
                         crlWriter.WriteInteger(srlNumberValue);
                         WriteTime(crlWriter, revokedCert.RevocationDate);
 

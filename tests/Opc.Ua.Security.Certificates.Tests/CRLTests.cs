@@ -443,8 +443,71 @@ namespace Opc.Ua.Security.Certificates.Tests
                     bigEndianSerial);
             using Certificate leafCert = Certificate.FromRawData(leafX509.RawData);
 
+            var copiedCrl = new X509CRL(builtCrl);
             var decodedCrl = new X509CRL(builtCrl.RawData);
-            Assert.That(decodedCrl.IsRevoked(leafCert), Is.True);
+            Assert.Multiple(() =>
+            {
+                Assert.That(copiedCrl.IsRevoked(leafCert), Is.True);
+                Assert.That(decodedCrl.IsRevoked(leafCert), Is.True);
+            });
+
+            // Already sign-padded unsigned serial input must not be double-padded.
+            CrlBuilder paddedBuilder = CrlBuilder
+                .Create(m_issuerCert.SubjectName, HashAlgorithmName.SHA256)
+                .AddRevokedSerialNumbers(["00" + highBitSerialHex]);
+            Assert.That(
+                paddedBuilder.RevokedCertificates[0].UserCertificate,
+                Is.EqualTo(new byte[] { 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x81, 0x00 }));
+        }
+
+        [Test]
+        public void CrlBuilderPreservesDecodedNegativeSerialWhenReSigning()
+        {
+            // Legacy CRL carrying a negative DER ASN.1 INTEGER serial (0x81 0x02 = -32510).
+            byte[] negativeSerialLittleEndian = [0x02, 0x81];
+            var expectedNegativeValue = new BigInteger(negativeSerialLittleEndian);
+            Assert.That(expectedNegativeValue, Is.LessThan(BigInteger.Zero));
+
+            CrlBuilder initialBuilder = CrlBuilder
+                .Create(m_issuerCert.SubjectName, HashAlgorithmName.SHA256)
+                .SetThisUpdate(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc))
+                .SetNextUpdate(new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc))
+                .AddRevokedCertificate(new RevokedCertificate(negativeSerialLittleEndian));
+
+            IX509CRL initialCrl = X509PfxUtils.IsECDsaSignature(m_issuerCert)
+                ? initialBuilder.CreateForECDsa(m_issuerCert)
+                : initialBuilder.CreateForRSA(m_issuerCert);
+            var decodedInitial = new X509CRL(initialCrl.RawData);
+            Assert.That(
+                decodedInitial.RevokedCertificates[0].UserCertificate,
+                Is.EqualTo(negativeSerialLittleEndian));
+
+            // Re-signing the decoded CRL must preserve the signed serial rather than rewriting it to positive.
+            CrlBuilder resignedBuilder = CrlBuilder.Create(decodedInitial);
+            IX509CRL resignedCrl = X509PfxUtils.IsECDsaSignature(m_issuerCert)
+                ? resignedBuilder.CreateForECDsa(m_issuerCert)
+                : resignedBuilder.CreateForRSA(m_issuerCert);
+
+            var crlReader = new AsnReader(resignedCrl.RawData, AsnEncodingRules.DER);
+            AsnReader crlSeq = crlReader.ReadSequence();
+            AsnReader tbsSeq = crlSeq.ReadSequence();
+            _ = tbsSeq.ReadInteger(); // version
+            _ = tbsSeq.ReadEncodedValue(); // signature algorithm
+            _ = tbsSeq.ReadEncodedValue(); // issuer
+            _ = tbsSeq.ReadEncodedValue(); // thisUpdate
+            _ = tbsSeq.ReadEncodedValue(); // nextUpdate
+            AsnReader revokedSeq = tbsSeq.ReadSequence();
+            AsnReader entrySeq = revokedSeq.ReadSequence();
+            BigInteger reencodedSerial = entrySeq.ReadInteger();
+
+            var decodedResigned = new X509CRL(resignedCrl.RawData);
+            Assert.Multiple(() =>
+            {
+                Assert.That(reencodedSerial, Is.EqualTo(expectedNegativeValue));
+                Assert.That(
+                    decodedResigned.RevokedCertificates[0].UserCertificate,
+                    Is.EqualTo(negativeSerialLittleEndian));
+            });
         }
 
         private static X509Certificate2 CreateSignedLeafWithEcdsaIssuer(
