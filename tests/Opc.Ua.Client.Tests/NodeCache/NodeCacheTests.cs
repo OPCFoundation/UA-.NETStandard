@@ -610,6 +610,86 @@ namespace Opc.Ua.Client.Tests
             context.Verify();
         }
 
+        /// <summary>
+        /// Duplicate sources and targets keep their slots but each cold id is fetched only once.
+        /// </summary>
+        [Test]
+        public async Task BulkReferencesBatchMissesAndPreserveDuplicatePositionsAsync()
+        {
+            var first = new NodeId("first", 2);
+            var second = new NodeId("second", 2);
+            var a = new NodeId("a", 2);
+            var b = new NodeId("b", 2);
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.SetupGet(c => c.NamespaceUris).Returns(new NamespaceTable());
+            context.Setup(c => c.FetchReferencesAsync(
+                null,
+                It.Is<ArrayOf<NodeId>>(ids => ids.Count == 2 && ids[0] == first && ids[1] == second),
+                It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ResultSet<ArrayOf<ReferenceDescription>>(
+                    [[Target(a), Target(b)], [Target(b)]], [ServiceResult.Good, ServiceResult.Good]))
+                .Verifiable(Times.Once);
+            context.Setup(c => c.FetchNodesAsync(
+                null,
+                It.Is<ArrayOf<NodeId>>(ids => ids.Count == 2 && ids[0] == a && ids[1] == b),
+                false,
+                It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ResultSet<Node>(
+                    [new Node { NodeId = a }, new Node { NodeId = b }], [ServiceResult.Good, ServiceResult.Good]))
+                .Verifiable(Times.Once);
+            context.Setup(c => c.FetchReferencesAsync(
+                null,
+                It.Is<ArrayOf<NodeId>>(ids => ids.Count == 2 && ids[0] == a && ids[1] == b),
+                It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ResultSet<ArrayOf<ReferenceDescription>>(
+                    [[], []], [ServiceResult.Good, ServiceResult.Good]))
+                .Verifiable(Times.Once);
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+
+            ArrayOf<INode> result = await cache.GetReferencesAsync(
+                [first, second, first], [ReferenceTypeIds.HasComponent], false, false, default)
+                .ConfigureAwait(false);
+
+            Assert.That(result.ToList().Select(n => n.NodeId), Is.EqualTo(new ExpandedNodeId[] { a, b, b, a, b }));
+            context.Verify();
+
+            static ReferenceDescription Target(NodeId target)
+            {
+                return new ReferenceDescription
+                {
+                    IsForward = true,
+                    ReferenceTypeId = ReferenceTypeIds.HasComponent,
+                    NodeId = target
+                };
+            }
+        }
+
+        /// <summary>
+        /// A failed batch entry must not become a cached empty reference list.
+        /// </summary>
+        [Test]
+        public async Task BulkReferencesPropagateServiceErrorsAndAllowRetryAsync()
+        {
+            var first = new NodeId("first", 2);
+            var second = new NodeId("second", 2);
+            var context = new Mock<INodeCacheContext>();
+            context.Setup(c => c.FetchReferencesAsync(
+                    null, It.IsAny<ArrayOf<NodeId>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ResultSet<ArrayOf<ReferenceDescription>>(
+                    [[], []], [ServiceResult.Good, new ServiceResult(StatusCodes.BadSessionClosed)]));
+            context.Setup(c => c.FetchReferencesAsync(null, second, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([]).Verifiable(Times.Once);
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+
+            ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                await cache.GetReferencesAsync(
+                    [first, second], [ReferenceTypeIds.HasComponent], false, false, default).ConfigureAwait(false));
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadSessionClosed));
+            await cache.GetReferencesAsync(second, ReferenceTypeIds.HasComponent, false, false, default)
+                .ConfigureAwait(false);
+            context.Verify();
+        }
+
         [Test]
         public async Task GetReferencesAsyncShouldHandleEmptyListOfNodeIdsAsync()
         {

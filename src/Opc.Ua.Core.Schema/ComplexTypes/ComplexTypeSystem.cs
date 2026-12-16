@@ -144,10 +144,7 @@ namespace Opc.Ua
                     }
                 }
 
-                // cache the server type system
-                _ = await m_complexTypeResolver
-                    .LoadDataTypesAsync(DataTypeIds.BaseDataType, true, ct: ct)
-                    .ConfigureAwait(false);
+                using var load = new TypeLoad(m_complexTypeResolver);
                 IList<INode> subTypeNodes = (await m_complexTypeResolver
                     .LoadDataTypesAsync(nodeId, subTypes, true, ct: ct)
                     .ConfigureAwait(false))
@@ -170,12 +167,12 @@ namespace Opc.Ua
 
                     // load server types
                     if (DisableDataTypeDefinition ||
-                        !await LoadBaseDataTypesAsync(serverEnumTypes, serverStructTypes, ct)
+                        !await LoadBaseDataTypesAsync(load, serverEnumTypes, serverStructTypes, ct)
                             .ConfigureAwait(false))
                     {
                         if (!DisableDataTypeDictionary)
                         {
-                            _ = await LoadDictionaryDataTypesAsync(serverEnumTypes, false, ct)
+                            _ = await LoadDictionaryDataTypesAsync(load, serverEnumTypes, false, ct)
                                 .ConfigureAwait(false);
                         }
                     }
@@ -219,31 +216,29 @@ namespace Opc.Ua
                         $"Bad argument {ns}. Namespace not found.");
                 }
                 ushort nameSpaceIndex = (ushort)index;
-                _ = await m_complexTypeResolver
-                    .LoadDataTypesAsync(DataTypeIds.BaseDataType, true, ct: ct)
-                    .ConfigureAwait(false);
-                IList<INode> serverEnumTypes = (await m_complexTypeResolver
+                using var load = new TypeLoad(m_complexTypeResolver);
+                IList<INode> allEnumTypes = (await m_complexTypeResolver
                     .LoadDataTypesAsync(DataTypeIds.Enumeration, ct: ct)
                     .ConfigureAwait(false)).ToList();
                 IList<INode> serverStructTypes = (await m_complexTypeResolver
                     .LoadDataTypesAsync(DataTypeIds.Structure, true, ct: ct)
                     .ConfigureAwait(false)).ToList();
                 // filter for namespace
-                serverEnumTypes = [.. serverEnumTypes.Where(
+                IList<INode> serverEnumTypes = [.. allEnumTypes.Where(
                     rd => rd.NodeId.NamespaceIndex == nameSpaceIndex)];
                 serverStructTypes = [.. serverStructTypes.Where(
                     rd => rd.NodeId.NamespaceIndex == nameSpaceIndex)];
                 // load types
                 bool allTypesLoaded;
                 if (DisableDataTypeDefinition ||
-                    !await LoadBaseDataTypesAsync(serverEnumTypes, serverStructTypes, ct)
+                    !await LoadBaseDataTypesAsync(load, serverEnumTypes, serverStructTypes, ct)
                         .ConfigureAwait(false))
                 {
                     if (DisableDataTypeDictionary)
                     {
                         return false;
                     }
-                    allTypesLoaded = await LoadDictionaryDataTypesAsync(serverEnumTypes, false, ct)
+                    allTypesLoaded = await LoadDictionaryDataTypesAsync(load, allEnumTypes, true, ct)
                         .ConfigureAwait(false);
                 }
                 else
@@ -289,10 +284,7 @@ namespace Opc.Ua
         {
             try
             {
-                // load server types in cache
-                _ = await m_complexTypeResolver
-                    .LoadDataTypesAsync(DataTypeIds.BaseDataType, true, ct: ct)
-                    .ConfigureAwait(false);
+                using var load = new TypeLoad(m_complexTypeResolver);
                 IList<INode> serverEnumTypes = (await m_complexTypeResolver
                     .LoadDataTypesAsync(DataTypeIds.Enumeration, ct: ct)
                     .ConfigureAwait(false)).ToList();
@@ -303,7 +295,7 @@ namespace Opc.Ua
                         .ConfigureAwait(false)).ToList();
                 bool allTypesLoaded;
                 if (DisableDataTypeDefinition ||
-                    !await LoadBaseDataTypesAsync(serverEnumTypes, serverStructTypes, ct)
+                    !await LoadBaseDataTypesAsync(load, serverEnumTypes, serverStructTypes, ct)
                         .ConfigureAwait(false))
                 {
                     if (DisableDataTypeDictionary)
@@ -312,7 +304,7 @@ namespace Opc.Ua
                     }
                     else
                     {
-                        allTypesLoaded = await LoadDictionaryDataTypesAsync(serverEnumTypes, true, ct)
+                        allTypesLoaded = await LoadDictionaryDataTypesAsync(load, serverEnumTypes, true, ct)
                             .ConfigureAwait(false);
                     }
                 }
@@ -467,6 +459,7 @@ namespace Opc.Ua
         /// complexity when resolving type dependencies.
         /// </remarks>
         private async Task<bool> LoadDictionaryDataTypesAsync(
+            TypeLoad load,
             IList<INode> serverEnumTypes,
             bool fullTypeList,
             CancellationToken ct = default)
@@ -626,8 +619,7 @@ namespace Opc.Ua
                                     ArrayOf<NodeId> encodingIds;
                                     ExpandedNodeId xmlEncodingId;
                                     (encodingIds, binaryEncodingId, xmlEncodingId)
-                                        = await m_complexTypeResolver
-                                        .BrowseForEncodingsAsync(typeId, s_supportedEncodings, ct)
+                                        = await load.GetEncodingsAsync(typeId, ct)
                                         .ConfigureAwait(false);
                                     try
                                     {
@@ -704,6 +696,7 @@ namespace Opc.Ua
         /// </summary>
         /// <returns>true if all types were loaded, false otherwise</returns>
         private async Task<bool> LoadBaseDataTypesAsync(
+            TypeLoad load,
             IList<INode> serverEnumTypes,
             IList<INode> serverStructTypes,
             CancellationToken ct = default)
@@ -724,6 +717,7 @@ namespace Opc.Ua
                     enumTypesToDoList = await LoadBaseEnumDataTypesAsync(serverEnumTypes, ct)
                         .ConfigureAwait(false);
                     structTypesToDoList = await LoadBaseStructureDataTypesAsync(
+                        load,
                         serverStructTypes,
                         ct)
                         .ConfigureAwait(false);
@@ -842,6 +836,7 @@ namespace Opc.Ua
         /// </summary>
         /// <returns>true if all types were loaded, false otherwise</returns>
         private async Task<IList<INode>> LoadBaseStructureDataTypesAsync(
+            TypeLoad load,
             IList<INode> serverStructTypes,
             CancellationToken ct = default)
         {
@@ -854,12 +849,6 @@ namespace Opc.Ua
             bool retryAddStructType;
             var structTypesToDoList = new List<INode>();
             IList<INode> structTypesWorkList = serverStructTypes;
-
-            // allow the loader to cache the encodings
-            ArrayOf<ExpandedNodeId> nodeIds = [.. serverStructTypes.Select(n => n.NodeId)];
-            _ = await m_complexTypeResolver
-                .BrowseForEncodingsAsync(nodeIds, s_supportedEncodings, ct)
-                .ConfigureAwait(false);
 
             // create structured types for all namespaces
             int loopCounter = 0;
@@ -902,11 +891,7 @@ namespace Opc.Ua
                                     ArrayOf<NodeId> encodingIds,
                                     ExpandedNodeId binaryEncodingId,
                                     ExpandedNodeId xmlEncodingId
-                                ) = await m_complexTypeResolver
-                                    .BrowseForEncodingsAsync(
-                                        structType.NodeId,
-                                        s_supportedEncodings,
-                                        ct)
+                                ) = await load.GetEncodingsAsync(structType.NodeId, ct)
                                     .ConfigureAwait(false);
                                 try
                                 {
@@ -996,11 +981,7 @@ namespace Opc.Ua
                                         ArrayOf<NodeId> encodingIds,
                                         ExpandedNodeId binaryEncodingId,
                                         ExpandedNodeId xmlEncodingId
-                                    ) = await m_complexTypeResolver
-                                        .BrowseForEncodingsAsync(
-                                            structType.NodeId,
-                                            s_supportedEncodings,
-                                            ct)
+                                    ) = await load.GetEncodingsAsync(structType.NodeId, ct)
                                         .ConfigureAwait(false);
                                     ExpandedNodeId typeId = NormalizeExpandedNodeId(
                                         structType.NodeId);
@@ -1792,6 +1773,48 @@ namespace Opc.Ua
                         item.GetType().Name);
                 }
             }
+        }
+
+        /// <summary>
+        /// Reuse encoding lookups across dependency retries and the dictionary fallback, but not across loads.
+        /// </summary>
+        private sealed class TypeLoad : IDisposable
+        {
+            public TypeLoad(IComplexTypeResolver resolver)
+            {
+                m_resolver = resolver;
+                m_scope = (resolver as IComplexTypeLoadScopeProvider)?.BeginLoad();
+            }
+
+            public void Dispose()
+            {
+                m_scope?.Dispose();
+            }
+
+            public async ValueTask<(
+                ArrayOf<NodeId> encodings,
+                ExpandedNodeId binaryEncodingId,
+                ExpandedNodeId xmlEncodingId
+            )> GetEncodingsAsync(
+                ExpandedNodeId typeId,
+                CancellationToken ct)
+            {
+                ct.ThrowIfCancellationRequested();
+                var localId = ExpandedNodeId.ToNodeId(typeId, m_resolver.NamespaceUris);
+                ExpandedNodeId key = localId.IsNull ? typeId : localId;
+                if (!m_encodings.TryGetValue(key, out var encodings))
+                {
+                    encodings = await m_resolver.BrowseForEncodingsAsync(typeId, s_supportedEncodings, ct)
+                        .ConfigureAwait(false);
+                    m_encodings.Add(key, encodings);
+                }
+                return encodings;
+            }
+
+            private readonly IComplexTypeResolver m_resolver;
+            private readonly IDisposable? m_scope;
+            private readonly Dictionary<ExpandedNodeId, (ArrayOf<NodeId>, ExpandedNodeId, ExpandedNodeId)>
+                m_encodings = [];
         }
 
         private readonly ILogger m_logger;

@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Metrics;
 using System.Linq;
 using System.Threading;
@@ -152,7 +154,7 @@ namespace Opc.Ua.Client
         /// <inheritdoc/>
         public ValueTask<INode> GetNodeAsync(NodeId nodeId, CancellationToken ct)
         {
-            return m_nodes.TryGet(nodeId, out INode? node)
+            return TryGetNode(nodeId, out INode? node)
                 ? new ValueTask<INode>(node)
                 : FindAsyncCore(nodeId, ct);
             ValueTask<INode> FindAsyncCore(NodeId nodeId, CancellationToken ct)
@@ -173,6 +175,7 @@ namespace Opc.Ua.Client
                         // Mirrors legacy NodeCache behavior.
                         await PopulateReferenceTableAsync(key, node, CancellationToken.None)
                             .ConfigureAwait(false);
+                        m_discovery.Value?.Nodes.TryAdd(key, node);
                         return node;
                     }).AsTask().WaitAsync(ct));
             }
@@ -190,7 +193,7 @@ namespace Opc.Ua.Client
                 var notFound = new List<NodeId>();
                 foreach (NodeId nodeId in nodeIds)
                 {
-                    if (m_nodes.TryGet(nodeId, out INode? node))
+                    if (TryGetNode(nodeId, out INode? node))
                     {
                         result.Add(node);
                         continue;
@@ -270,7 +273,7 @@ namespace Opc.Ua.Client
             // over the network, and doing that synchronously is a
             // sync-over-async wait that can starve the thread pool.
             return !includeSubtypes &&
-                m_refs.TryGet(nodeId, out ArrayOf<ReferenceDescription> references)
+                TryGetReferences(nodeId, out ArrayOf<ReferenceDescription> references)
                 ? GetNodesAsync(
                     SelectTargets(references, isInverse, t => t == referenceTypeId),
                     ct)
@@ -334,6 +337,8 @@ namespace Opc.Ua.Client
                 // first and the freshly fetched ones afterwards reorders the
                 // result, which silently mispairs it for every consumer that
                 // matches results back to inputs positionally.
+                Dictionary<NodeId, ArrayOf<ReferenceDescription>> bySource =
+                    await GetReferenceSetsAsync(nodeIds, ct).ConfigureAwait(false);
                 var targetIds = new List<NodeId>();
                 // How each reference type classifies, shared across the
                 // inputs: they mostly use the same handful of types.
@@ -345,11 +350,7 @@ namespace Opc.Ua.Client
                     {
                         continue;
                     }
-                    if (!m_refs.TryGet(nodeId, out ArrayOf<ReferenceDescription> references))
-                    {
-                        references = await GetOrAddReferencesLenientAsync(nodeId, ct)
-                            .ConfigureAwait(false);
-                    }
+                    ArrayOf<ReferenceDescription> references = bySource[nodeId];
                     HashSet<NodeId> matching = await ResolveMatchingReferenceTypesAsync(
                         references,
                         referenceTypeIds,
@@ -586,6 +587,8 @@ namespace Opc.Ua.Client
         /// <inheritdoc/>
         public void Clear()
         {
+            m_discovery.Value?.Nodes.Clear();
+            m_discovery.Value?.References.Clear();
             m_nodes.Clear();
             m_values.Clear();
             m_refs.Clear();
@@ -598,6 +601,8 @@ namespace Opc.Ua.Client
             {
                 return;
             }
+            m_discovery.Value?.Nodes.TryRemove(nodeId, out _);
+            m_discovery.Value?.References.TryRemove(nodeId, out _);
             m_nodes.TryRemove(nodeId);
             m_values.TryRemove(nodeId);
             m_refs.TryRemove(nodeId);
@@ -707,9 +712,9 @@ namespace Opc.Ua.Client
         {
             try
             {
-                ArrayOf<ReferenceDescription> references = await m_context
-                    .FetchReferencesAsync(null, localId, ct)
-                    .ConfigureAwait(false);
+                ArrayOf<ReferenceDescription> references = m_discovery.Value == null
+                    ? await m_context.FetchReferencesAsync(null, localId, ct).ConfigureAwait(false)
+                    : await GetOrAddReferencesAsync(localId, ct).ConfigureAwait(false);
                 foreach (ReferenceDescription reference in references)
                 {
                     ExpandedNodeId targetId = reference.NodeId;
@@ -841,7 +846,7 @@ namespace Opc.Ua.Client
         /// <inheritdoc/>
         public ValueTask<NodeId> FindSuperTypeAsync(NodeId typeId, CancellationToken ct)
         {
-            return m_refs.TryGet(typeId, out ArrayOf<ReferenceDescription> references)
+            return TryGetReferences(typeId, out ArrayOf<ReferenceDescription> references)
                 ? new ValueTask<NodeId>(GetSuperTypeFromReferences(references))
                 : FindSuperTypeAsyncCore(typeId, ct);
 
@@ -1159,6 +1164,23 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Retains successful lookups across the discovery and registration passes of a single load.
+        /// </summary>
+        internal IDisposable BeginDiscovery()
+        {
+            return new Discovery(m_discovery);
+        }
+
+        /// <summary>
+        /// Gets a browse completed in the current discovery scope, without initiating another one.
+        /// </summary>
+        internal bool TryGetDiscoveredReferences(NodeId id, out ArrayOf<ReferenceDescription> references)
+        {
+            references = default;
+            return m_discovery.Value?.References.TryGetValue(id, out references) == true;
+        }
+
+        /// <summary>
         /// Get or add references to cache
         /// </summary>
         private ValueTask<ArrayOf<ReferenceDescription>> GetOrAddReferencesAsync(
@@ -1167,6 +1189,10 @@ namespace Opc.Ua.Client
         {
             Debug.Assert(!nodeId.IsNull);
             ct.ThrowIfCancellationRequested();
+            if (TryGetDiscoveredReferences(nodeId, out ArrayOf<ReferenceDescription> discovered))
+            {
+                return new ValueTask<ArrayOf<ReferenceDescription>>(discovered);
+            }
             INodeCacheContext context = m_context;
             return new ValueTask<ArrayOf<ReferenceDescription>>(m_refs.GetOrAddAsync(
                 nodeId,
@@ -1175,18 +1201,75 @@ namespace Opc.Ua.Client
                     ArrayOf<ReferenceDescription> references =
                         await context.FetchReferencesAsync(null, key, CancellationToken.None)
                             .ConfigureAwait(false);
-                    foreach (ReferenceDescription? reference in references)
-                    {
-                        // transform absolute identifiers.
-                        if (reference.NodeId.IsAbsolute)
-                        {
-                            reference.NodeId = ExpandedNodeId.ToNodeId(
-                                reference.NodeId,
-                                context.NamespaceUris);
-                        }
-                    }
+                    NormalizeReferences(references);
+                    m_discovery.Value?.References.TryAdd(key, references);
                     return references;
                 }).AsTask().WaitAsync(ct));
+        }
+
+        private void NormalizeReferences(ArrayOf<ReferenceDescription> references)
+        {
+            foreach (ReferenceDescription reference in references)
+            {
+                if (reference.NodeId.IsAbsolute)
+                {
+                    reference.NodeId = ToNodeId(reference.NodeId);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Keep hits and fetched references together even when the batch exceeds the LRU capacity.
+        /// The session browser splits the misses at the server limits and follows continuation points.
+        /// </summary>
+        private async ValueTask<Dictionary<NodeId, ArrayOf<ReferenceDescription>>> GetReferenceSetsAsync(
+            ArrayOf<NodeId> nodeIds,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            var results = new Dictionary<NodeId, ArrayOf<ReferenceDescription>>(nodeIds.Count);
+            var missing = new List<NodeId>();
+            foreach (NodeId id in nodeIds)
+            {
+                if (id.IsNull || results.ContainsKey(id))
+                {
+                    continue;
+                }
+                if (!TryGetReferences(id, out ArrayOf<ReferenceDescription> references))
+                {
+                    missing.Add(id);
+                }
+                results.Add(id, references);
+            }
+            if (missing.Count == 1)
+            {
+                results[missing[0]] = await GetOrAddReferencesLenientAsync(missing[0], ct).ConfigureAwait(false);
+            }
+            else if (missing.Count > 1)
+            {
+                ResultSet<ArrayOf<ReferenceDescription>> batch = await m_context
+                    .FetchReferencesAsync(null, missing.ToArrayOf(), ct).ConfigureAwait(false);
+                for (int i = 0; i < missing.Count; i++)
+                {
+                    NodeId id = missing[i];
+                    ServiceResult error = batch.Errors[i];
+                    if (ServiceResult.IsBad(error))
+                    {
+                        if (!IsPerNodeBrowseFailure(error.StatusCode))
+                        {
+                            throw new ServiceResultException(error);
+                        }
+                        m_logger.ReferencesUnavailableForNode(id, error.StatusCode);
+                        continue;
+                    }
+                    ArrayOf<ReferenceDescription> references = batch.Results[i];
+                    NormalizeReferences(references);
+                    m_refs.AddOrUpdate(id, references);
+                    m_discovery.Value?.References.TryAdd(id, references);
+                    results[id] = references;
+                }
+            }
+            return results;
         }
 
         /// <summary>
@@ -1199,8 +1282,15 @@ namespace Opc.Ua.Client
         {
             Debug.Assert(result.Count(r => r == null) == remainingIds.Count);
 
-            // fetch nodes and references from server.
-            var localIds = new List<NodeId>(remainingIds);
+            var indices = new Dictionary<NodeId, int>(remainingIds.Count);
+            var localIds = new List<NodeId>(remainingIds.Count);
+            foreach (NodeId id in remainingIds)
+            {
+                if (indices.TryAdd(id, localIds.Count))
+                {
+                    localIds.Add(id);
+                }
+            }
             (ArrayOf<Node> nodes, ArrayOf<ServiceResult> readErrors) =
                 await m_context.FetchNodesAsync(null, localIds, ct: ct)
                     .ConfigureAwait(false);
@@ -1208,37 +1298,32 @@ namespace Opc.Ua.Client
             Debug.Assert(nodes.Count == localIds.Count);
             Debug.Assert(readErrors.Count == localIds.Count);
 
-            int resultMissingIndex = 0;
+            var toBrowse = new List<NodeId>();
+            for (int i = 0; i < localIds.Count; i++)
+            {
+                if (!ServiceResult.IsBad(readErrors[i]) && nodes[i].ReferenceTable.Count == 0)
+                {
+                    toBrowse.Add(localIds[i]);
+                }
+            }
+            Dictionary<NodeId, ArrayOf<ReferenceDescription>> bySource =
+                await GetReferenceSetsAsync(toBrowse.ToArrayOf(), ct).ConfigureAwait(false);
             for (int index = 0; index < localIds.Count; index++)
             {
                 if (!ServiceResult.IsBad(readErrors[index]))
                 {
-                    // Populate each node's ReferenceTable so callers can
-                    // introspect references (e.g. HasTypeDefinition for
-                    // leaf-detection on property nodes) without an extra
-                    // round trip. Routes through GetOrAddReferencesAsync
-                    // so cached references are reused.
-                    if (nodes[index].ReferenceTable.Count == 0)
+                    if (bySource.TryGetValue(localIds[index], out ArrayOf<ReferenceDescription> references))
                     {
-                        ArrayOf<ReferenceDescription> references =
-                            await GetOrAddReferencesLenientAsync(
-                                remainingIds[index], ct)
-                                .ConfigureAwait(false);
                         foreach (ReferenceDescription reference in references)
                         {
-                            ExpandedNodeId targetId = reference.NodeId;
-                            if (targetId.IsAbsolute)
-                            {
-                                targetId = ExpandedNodeId.ToNodeId(
-                                    targetId, NamespaceUris);
-                            }
                             nodes[index].ReferenceTable.Add(
                                 reference.ReferenceTypeId,
                                 !reference.IsForward,
-                                targetId);
+                                reference.NodeId);
                         }
                     }
-                    m_nodes.AddOrUpdate(remainingIds[index], nodes[index]);
+                    m_nodes.AddOrUpdate(localIds[index], nodes[index]);
+                    m_discovery.Value?.Nodes.TryAdd(localIds[index], nodes[index]);
                 }
                 else
                 {
@@ -1247,15 +1332,17 @@ namespace Opc.Ua.Client
                     // cached, but without this it is indistinguishable from a
                     // node the server genuinely described that way.
                     m_logger.NodeReadFailedPlaceholderReturned(
-                        remainingIds[index],
+                        localIds[index],
                         readErrors[index].StatusCode);
                 }
-                while (result[resultMissingIndex] != null)
+            }
+            int missingIndex = 0;
+            for (int i = 0; i < result.Count; i++)
+            {
+                if (result[i] == null)
                 {
-                    resultMissingIndex++;
-                    Debug.Assert(resultMissingIndex < result.Count);
+                    result[i] = nodes[indices[remainingIds[missingIndex++]]];
                 }
-                result[resultMissingIndex] = nodes[index];
             }
             Debug.Assert(!result.Any(r => r == null)); // None now should be null
             return result.ToArrayOf()!;
@@ -1358,6 +1445,63 @@ namespace Opc.Ua.Client
             return ExpandedNodeId.ToNodeId(expandedNodeId, NamespaceUris);
         }
 
+        private bool TryGetNode(NodeId id, [NotNullWhen(true)] out INode? node)
+        {
+            Discovery? discovery = m_discovery.Value;
+            if (discovery != null && discovery.Nodes.TryGetValue(id, out node))
+            {
+                return true;
+            }
+            if (!m_nodes.TryGet(id, out node))
+            {
+                return false;
+            }
+            discovery?.Nodes.TryAdd(id, node);
+            return true;
+        }
+
+        private bool TryGetReferences(NodeId id, out ArrayOf<ReferenceDescription> references)
+        {
+            Discovery? discovery = m_discovery.Value;
+            if (discovery != null && discovery.References.TryGetValue(id, out references))
+            {
+                return true;
+            }
+            if (!m_refs.TryGet(id, out references))
+            {
+                return false;
+            }
+            discovery?.References.TryAdd(id, references);
+            return true;
+        }
+
+        /// <summary>
+        /// An async flow owns its snapshot. A nested load restores the caller's snapshot on exit.
+        /// </summary>
+        private sealed class Discovery : IDisposable
+        {
+            public Discovery(AsyncLocal<Discovery?> current)
+            {
+                m_current = current;
+                m_previous = current.Value;
+                current.Value = this;
+            }
+
+            public ConcurrentDictionary<NodeId, INode> Nodes { get; } = new();
+
+            public ConcurrentDictionary<NodeId, ArrayOf<ReferenceDescription>> References { get; } = new();
+
+            public void Dispose()
+            {
+                m_current.Value = m_previous;
+                Nodes.Clear();
+                References.Clear();
+            }
+
+            private readonly AsyncLocal<Discovery?> m_current;
+            private readonly Discovery? m_previous;
+        }
+
         /// <summary>
         /// Levels the synchronous type-of walk climbs before it starts
         /// tracking visited nodes. Deeper than any real type hierarchy, so
@@ -1366,6 +1510,7 @@ namespace Opc.Ua.Client
         /// </summary>
         private const int kTypeHierarchyDepthBeforeCycleTracking = 64;
 
+        private readonly AsyncLocal<Discovery?> m_discovery = new();
         private readonly IAsyncCache<NodeId, INode> m_nodes;
         private readonly IAsyncCache<NodeId, ArrayOf<ReferenceDescription>> m_refs;
         private readonly IAsyncCache<NodeId, DataValue> m_values;

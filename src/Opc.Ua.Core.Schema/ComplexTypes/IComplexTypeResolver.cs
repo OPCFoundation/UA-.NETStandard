@@ -1,12 +1,24 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace Opc.Ua
 {
+    /// <summary>
+    /// Keeps discovery results available for one load without extending the lifetime of the session cache.
+    /// </summary>
+    internal interface IComplexTypeLoadScopeProvider
+    {
+        /// <summary>
+        /// Starts an isolated discovery scope, if the resolver supports one.
+        /// </summary>
+        IDisposable? BeginLoad();
+    }
+
     /// <summary>
     /// Interface for the complex type builder.
     /// </summary>
