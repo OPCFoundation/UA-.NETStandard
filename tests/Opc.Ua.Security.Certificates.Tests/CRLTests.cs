@@ -461,6 +461,72 @@ namespace Opc.Ua.Security.Certificates.Tests
         }
 
         [Test]
+        public void CrlBuilderNormalizesLeadingZeroUnsignedSerialNumbers()
+        {
+            const string lowBitOverPaddedHex = "00123456789ABCDE";
+            const string highBitOverPaddedHex = "00008102030405060708";
+            const string zeroOverPaddedHex = "0000";
+
+            CrlBuilder crlBuilder = CrlBuilder
+                .Create(m_issuerCert.SubjectName, HashAlgorithmName.SHA256)
+                .SetThisUpdate(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc))
+                .SetNextUpdate(new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc))
+                .AddRevokedSerialNumbers([lowBitOverPaddedHex, highBitOverPaddedHex, zeroOverPaddedHex]);
+
+            IX509CRL builtCrl = X509PfxUtils.IsECDsaSignature(m_issuerCert)
+                ? crlBuilder.CreateForECDsa(m_issuerCert)
+                : crlBuilder.CreateForRSA(m_issuerCert);
+
+            using Certificate lowBitCert = CreateSignedLeafWithBigEndianSerial(
+                "CN=LowBitLeadingZeroLeaf",
+                [0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE]);
+            using Certificate highBitCert = CreateSignedLeafWithBigEndianSerial(
+                "CN=HighBitLeadingZeroLeaf",
+                [0x81, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]);
+
+            var copiedCrl = new X509CRL(builtCrl);
+            var decodedCrl = new X509CRL(builtCrl.RawData);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(
+                    copiedCrl.RevokedCertificates[0].UserCertificate,
+                    Is.EqualTo(decodedCrl.RevokedCertificates[0].UserCertificate));
+                Assert.That(
+                    copiedCrl.RevokedCertificates[1].UserCertificate,
+                    Is.EqualTo(decodedCrl.RevokedCertificates[1].UserCertificate));
+                Assert.That(
+                    copiedCrl.RevokedCertificates[2].UserCertificate,
+                    Is.EqualTo(new byte[] { 0x00 }));
+                Assert.That(
+                    copiedCrl.RevokedCertificates[2].UserCertificate,
+                    Is.EqualTo(decodedCrl.RevokedCertificates[2].UserCertificate));
+                Assert.That(copiedCrl.IsRevoked(lowBitCert), Is.True);
+                Assert.That(decodedCrl.IsRevoked(lowBitCert), Is.True);
+                Assert.That(copiedCrl.IsRevoked(highBitCert), Is.True);
+                Assert.That(decodedCrl.IsRevoked(highBitCert), Is.True);
+            });
+        }
+
+        private Certificate CreateSignedLeafWithBigEndianSerial(string subjectName, byte[] bigEndianSerial)
+        {
+            using RSA leafKey = RSA.Create(2048);
+            var req = new CertificateRequest(
+                subjectName,
+                leafKey,
+                HashAlgorithmName.SHA256,
+                RSASignaturePadding.Pkcs1);
+            using X509Certificate2 leafX509 = X509PfxUtils.IsECDsaSignature(m_issuerCert)
+                ? CreateSignedLeafWithEcdsaIssuer(req, m_issuerCert, bigEndianSerial)
+                : req.Create(
+                    m_issuerCert.X509,
+                    DateTimeOffset.UtcNow.AddDays(-1),
+                    DateTimeOffset.UtcNow.AddDays(30),
+                    bigEndianSerial);
+            return Certificate.FromRawData(leafX509.RawData);
+        }
+
+        [Test]
         public void CrlBuilderPreservesDecodedNegativeSerialWhenReSigning()
         {
             // Legacy CRL carrying a negative DER ASN.1 INTEGER serial (0x81 0x02 = -32510).
