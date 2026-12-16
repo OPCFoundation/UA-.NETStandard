@@ -14,11 +14,16 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
     /// <summary>
     /// The activity a client transport channel starts for a request.
     /// </summary>
+    /// <remarks>
+    /// Not parallelizable: other fixtures (for example <c>ClientBaseTests</c>) register
+    /// listeners for every source, which would give the source of the allocation test a
+    /// listener while they run.
+    /// </remarks>
     [TestFixture]
     [Category("TransportChannelDeterministic")]
     [SetCulture("en-us")]
     [SetUICulture("en-us")]
-    [Parallelizable]
+    [NonParallelizable]
     public sealed class ClientRequestActivityTests
     {
         [Test]
@@ -70,8 +75,9 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
     /// <summary>
     /// Records the <c>SendRequestAsync</c> activities started below a root
-    /// activity that is current from creation until disposal. Activities of
-    /// other tests, which run in parallel, are not sampled.
+    /// activity that is current from creation until disposal. It only listens
+    /// to the source of the transport channels, and activities of other tests,
+    /// which run in parallel, are not sampled.
     /// </summary>
     internal sealed class RequestActivityRecorder : IDisposable
     {
@@ -83,9 +89,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             Root.SetIdFormat(ActivityIdFormat.W3C);
             Root.Start();
             ActivityTraceId traceId = Root.TraceId;
+            string? channelSource = typeof(ClientRequestActivity).Assembly.FullName;
             m_listener = new ActivityListener
             {
-                ShouldListenTo = _ => true,
+                ShouldListenTo = source => source.Name == channelSource,
                 Sample = (ref ActivityCreationOptions<ActivityContext> options) =>
                 {
                     if (options.Parent.TraceId != traceId ||
