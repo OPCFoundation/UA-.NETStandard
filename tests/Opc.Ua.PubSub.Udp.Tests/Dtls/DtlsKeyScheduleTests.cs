@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Security.Cryptography;
 using NUnit.Framework;
 using Opc.Ua.PubSub.Tests;
@@ -74,6 +75,58 @@ namespace Opc.Ua.PubSub.Udp.Tests.Dtls
             byte[] verifyDataAgain = schedule.ComputeFinished(finishedKey, transcriptHash);
 
             Assert.That(CryptoUtils.FixedTimeEquals(verifyData, verifyDataAgain), Is.True);
+        }
+
+        [Test]
+        public void DeriveMasterSecretMatchesRfc8448Section3Vector()
+        {
+            // RFC 8448 §3 (Simple 1-RTT Handshake) TLS 1.3 SHA-256 test vectors.
+            byte[] sharedSecret = HexToBytes("8bd4054fb55b9d63fdfbacf9f04b9f0d35e6d63f537563efd46272900f89492d");
+            byte[] expectedHandshakeSecret = HexToBytes("1dc826e93606aa6fdc0aadc12f741b01046aa6b99f691ed221a9f0ca043fbeac");
+            byte[] expectedMasterSecret = HexToBytes("18df06843d13a08bf2a449844c5f8a478001bc4d4c627984d5a41da8d0402919");
+
+            DtlsKeySchedule schedule = new(DtlsCipherSuite.TlsAes128GcmSha256);
+            byte[] handshakeSecret = schedule.DeriveHandshakeSecret(sharedSecret);
+            byte[] masterSecret = schedule.DeriveMasterSecret(handshakeSecret);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(handshakeSecret, Is.EqualTo(expectedHandshakeSecret));
+                Assert.That(masterSecret, Is.EqualTo(expectedMasterSecret));
+            });
+        }
+
+        [TestCase(DtlsCipherSuite.TlsAes128GcmSha256)]
+        [TestCase(DtlsCipherSuite.TlsAes256GcmSha384)]
+        public void DeriveMasterSecretUsesHashLengthZeroIkm(DtlsCipherSuite cipherSuite)
+        {
+            DtlsKeySchedule schedule = new(cipherSuite);
+            byte[] handshakeSecret = new byte[schedule.HashLength];
+            for (int i = 0; i < handshakeSecret.Length; i++)
+            {
+                handshakeSecret[i] = (byte)(i + 1);
+            }
+
+            byte[] emptyHash = DtlsHkdf.HashData(schedule.HashAlgorithmName, []);
+            byte[] derivedHandshakeSecret = schedule.DeriveSecret(handshakeSecret, "derived", emptyHash);
+            byte[] expectedMasterSecret = DtlsHkdf.Extract(
+                schedule.HashAlgorithmName,
+                derivedHandshakeSecret,
+                new byte[schedule.HashLength]);
+
+            byte[] actualMasterSecret = schedule.DeriveMasterSecret(handshakeSecret);
+
+            Assert.That(actualMasterSecret, Is.EqualTo(expectedMasterSecret));
+        }
+
+        private static byte[] HexToBytes(string hex)
+        {
+            byte[] bytes = new byte[hex.Length / 2];
+            for (int i = 0; i < bytes.Length; i++)
+            {
+                bytes[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
+            }
+            return bytes;
         }
 
         private static byte[] BuildTranscriptHash(HashAlgorithmName hashAlgorithmName, params byte[] bytes)
