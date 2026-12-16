@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Xml;
 using Microsoft.Extensions.Logging;
 using Opc.Ua.Types;
@@ -3313,6 +3314,9 @@ namespace Opc.Ua
                         // MoveToContent skips whitespace nodes, keep them for
                         // xs:string - also past comments and processing
                         // instructions, which are not part of the value.
+                        StringBuilder? contentBuilder = null;
+                        int maxStringLength = Context.MaxStringLength;
+                        long accumulatedBytes = 0;
                         while (m_reader.NodeType is
                             XmlNodeType.Whitespace or
                             XmlNodeType.SignificantWhitespace or
@@ -3323,9 +3327,41 @@ namespace Opc.Ua
                                 XmlNodeType.Whitespace or
                                 XmlNodeType.SignificantWhitespace)
                             {
-                                content = content == null ? m_reader.Value : content + m_reader.Value;
+                                string chunk = m_reader.Value;
+                                if (maxStringLength > 0)
+                                {
+                                    accumulatedBytes += Encoding.UTF8.GetByteCount(chunk);
+                                    if (accumulatedBytes > maxStringLength)
+                                    {
+                                        throw ServiceResultException.Create(
+                                            StatusCodes.BadEncodingLimitsExceeded,
+                                            "MaxStringLength {0} < {1}",
+                                            maxStringLength,
+                                            accumulatedBytes);
+                                    }
+                                }
+
+                                if (contentBuilder != null)
+                                {
+                                    contentBuilder.Append(chunk);
+                                }
+                                else if (content == null)
+                                {
+                                    content = chunk;
+                                }
+                                else
+                                {
+                                    contentBuilder = new StringBuilder(content);
+                                    contentBuilder.Append(chunk);
+                                    content = null;
+                                }
                             }
                             m_reader.Read();
+                        }
+
+                        if (contentBuilder != null)
+                        {
+                            content = contentBuilder.ToString();
                         }
                     }
 
