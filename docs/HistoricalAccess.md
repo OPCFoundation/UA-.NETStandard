@@ -1264,10 +1264,12 @@ var historian = new HistoryClient(session, new HistoryClientOptions
 The outcome is Good, the status the server returned for the node or the
 service, `BadTimeout` when `ContinuationPointReleaseTimeout` elapsed, or
 `BadRequestCancelledByClient` when `ContinuationPointReleaseToken` was
-cancelled. The callback runs on the thread that disposes the enumeration. An
-exception it throws is logged and ignored, so it never replaces the
-enumeration's own exception. Leaving the options unset keeps the default
-behavior.
+cancelled. The callback runs while the enumeration is disposed, but not
+necessarily on the disposing thread: after the release request completes it can
+run on a thread-pool thread, so marshal thread-affine work (for example UI
+updates) yourself. An exception it throws is logged and ignored, so it never
+replaces the enumeration's own exception. Leaving the options unset keeps the
+default behavior.
 
 ### Reads — `IAsyncEnumerable<T>` with automatic continuation handling
 

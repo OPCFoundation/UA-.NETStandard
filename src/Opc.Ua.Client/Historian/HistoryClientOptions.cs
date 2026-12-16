@@ -81,8 +81,10 @@ namespace Opc.Ua.Client.Historian
         /// until the session closes.
         /// </summary>
         /// <remarks>
-        /// The callback runs on the thread that disposes the enumeration and
-        /// should return quickly. An exception it throws is logged and
+        /// The callback runs while the enumeration is disposed, but not necessarily on
+        /// the thread that disposes it: after the release request completes it can run on
+        /// a thread-pool thread. Marshal thread-affine work (for example UI updates)
+        /// yourself, and return quickly. An exception the callback throws is logged and
         /// ignored, so it never replaces the exception of the enumeration.
         /// </remarks>
         public Action<NodeId, ServiceResult>? ContinuationPointReleased { get; init; }
