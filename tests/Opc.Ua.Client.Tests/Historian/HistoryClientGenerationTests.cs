@@ -152,6 +152,163 @@ namespace Opc.Ua.Client.Tests.Historian
         }
 
         /// <summary>
+        /// The release timeout bounds a release that the server does not answer, and the
+        /// callback learns that the point may still be held.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task ReleaseTimeoutBoundsTheReleaseAndReportsBadTimeout(CancellationToken testCt)
+        {
+            await using var fixture = new SessionRequestContextTestContext();
+            fixture.Handler = async (request, token) =>
+            {
+                if (((HistoryReadRequest)request).ReleaseContinuationPoints)
+                {
+                    await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+                }
+                return Page(1, s_point);
+            };
+            var released = new List<(NodeId NodeId, ServiceResult Result)>();
+            var client = new HistoryClient(fixture.ManagedSession, new HistoryClientOptions
+            {
+                ContinuationPointReleaseTimeout = TimeSpan.FromMilliseconds(50),
+                ContinuationPointReleased = (nodeId, result) => released.Add((nodeId, result))
+            });
+
+            IAsyncEnumerator<DataValue> cursor = Read(client, testCt).GetAsyncEnumerator(testCt);
+            Assert.That(await cursor.MoveNextAsync().ConfigureAwait(false), Is.True);
+            await cursor.DisposeAsync().AsTask().WaitAsync(testCt).ConfigureAwait(false);
+
+            Assert.That(released, Has.Count.EqualTo(1));
+            Assert.That(released[0].NodeId, Is.EqualTo(new NodeId(10u, 1)));
+            Assert.That(released[0].Result.StatusCode, Is.EqualTo(StatusCodes.BadTimeout));
+        }
+
+        /// <summary>
+        /// The release token cancels a pending release, independently of the token of the
+        /// enumeration, which is already cancelled.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task ReleaseTokenCancelsThePendingReleaseAndReportsBadRequestCancelledByClient(
+            CancellationToken testCt)
+        {
+            await using var fixture = new SessionRequestContextTestContext();
+            using var shutdown = new CancellationTokenSource();
+            using var enumeration = new CancellationTokenSource();
+            var releaseStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            fixture.Handler = async (request, token) =>
+            {
+                if (((HistoryReadRequest)request).ReleaseContinuationPoints)
+                {
+                    Assert.That(token.IsCancellationRequested, Is.False);
+                    releaseStarted.TrySetResult(true);
+                    await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+                }
+                return Page(1, s_point);
+            };
+            var released = new List<ServiceResult>();
+            var client = new HistoryClient(fixture.ManagedSession, new HistoryClientOptions
+            {
+                ContinuationPointReleaseToken = shutdown.Token,
+                ContinuationPointReleased = (_, result) => released.Add(result)
+            });
+
+            IAsyncEnumerator<DataValue> cursor = Read(client, enumeration.Token)
+                .GetAsyncEnumerator(CancellationToken.None);
+            Assert.That(await cursor.MoveNextAsync().ConfigureAwait(false), Is.True);
+            await enumeration.CancelAsync().ConfigureAwait(false);
+            ValueTask disposal = cursor.DisposeAsync();
+            await releaseStarted.Task.WaitAsync(testCt).ConfigureAwait(false);
+            await shutdown.CancelAsync().ConfigureAwait(false);
+            await disposal.AsTask().WaitAsync(testCt).ConfigureAwait(false);
+
+            Assert.That(released, Has.Count.EqualTo(1));
+            Assert.That(released[0].StatusCode, Is.EqualTo(StatusCodes.BadRequestCancelledByClient));
+        }
+
+        /// <summary>
+        /// The callback receives the outcome of every attempt: Good when the server released
+        /// the point, and the status of the node when it did not.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ReleaseCallbackReceivesTheStatusOfTheNode(bool released)
+        {
+            StatusCode statusCode = released ? StatusCodes.Good : StatusCodes.BadContinuationPointInvalid;
+            await using var fixture = new SessionRequestContextTestContext();
+            fixture.Handler = (request, _) => new ValueTask<IServiceResponse>(
+                ((HistoryReadRequest)request).ReleaseContinuationPoints
+                    ? new HistoryReadResponse { Results = [new HistoryReadResult { StatusCode = statusCode }] }
+                    : Page(1, s_point));
+            var outcomes = new List<(NodeId NodeId, ServiceResult Result)>();
+            var client = new HistoryClient(fixture.ManagedSession, new HistoryClientOptions
+            {
+                ContinuationPointReleased = (nodeId, result) => outcomes.Add((nodeId, result))
+            });
+
+            await using (IAsyncEnumerator<DataValue> cursor = Read(client).GetAsyncEnumerator())
+            {
+                Assert.That(await cursor.MoveNextAsync().ConfigureAwait(false), Is.True);
+            }
+
+            Assert.That(outcomes, Has.Count.EqualTo(1));
+            Assert.That(outcomes[0].NodeId, Is.EqualTo(new NodeId(10u, 1)));
+            Assert.That(outcomes[0].Result.StatusCode, Is.EqualTo(statusCode));
+            var release = (HistoryReadRequest)fixture.Requests[1];
+            Assert.That(release.ReleaseContinuationPoints, Is.True);
+            Assert.That(release.NodesToRead[0].ContinuationPoint, Is.EqualTo(s_point));
+        }
+
+        /// <summary>
+        /// A callback that throws is logged, and the primary failure of the enumeration is
+        /// still the exception the caller sees.
+        /// </summary>
+        [Test]
+        public async Task ReleaseCallbackFailureIsLoggedWithoutMaskingPrimaryReadFailure()
+        {
+            using var logs = new RecordingLoggerProvider();
+            ITelemetryContext telemetry = DefaultTelemetry.Create(
+                builder => builder.SetMinimumLevel(LogLevel.Trace).AddProvider(logs));
+            await using var fixture = new SessionRequestContextTestContext(telemetry);
+            var primary = new ServiceResultException(StatusCodes.BadHistoryOperationUnsupported);
+            var callbackFailure = new InvalidOperationException("scripted callback failure");
+            fixture.Handler = (request, _) =>
+            {
+                var history = (HistoryReadRequest)request;
+                if (history.ReleaseContinuationPoints)
+                {
+                    return new ValueTask<IServiceResponse>(Page(0));
+                }
+                if (!history.NodesToRead[0].ContinuationPoint.IsEmpty)
+                {
+                    throw primary;
+                }
+                return new ValueTask<IServiceResponse>(Page(1, s_point));
+            };
+            int calls = 0;
+            var client = new HistoryClient(fixture.ManagedSession, new HistoryClientOptions
+            {
+                ContinuationPointReleased = (_, _) =>
+                {
+                    calls++;
+                    throw callbackFailure;
+                }
+            });
+            await using IAsyncEnumerator<DataValue> cursor = Read(client).GetAsyncEnumerator();
+            Assert.That(await cursor.MoveNextAsync().ConfigureAwait(false), Is.True);
+            ServiceResultException failure = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await cursor.MoveNextAsync().ConfigureAwait(false)))!;
+
+            Assert.That(failure, Is.SameAs(primary));
+            Assert.That(calls, Is.EqualTo(1));
+            RecordedLogRecord record = logs.Records.Single(
+                value => value.EventId.Id == ClientEventIds.HistoryClient + 1);
+            Assert.That(record.Exception, Is.SameAs(callbackFailure));
+            Assert.That(record.LogLevel, Is.EqualTo(LogLevel.Warning));
+        }
+
+        /// <summary>
         /// Annotation-node resolution cannot silently become the first history read on another server session.
         /// </summary>
         [Test]

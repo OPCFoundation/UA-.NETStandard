@@ -41,6 +41,13 @@ namespace Opc.Ua.Client.Historian
                     nameof(options),
                     "MaxReadDuration must not be negative.");
             }
+            if (Options.ContinuationPointReleaseTimeout < TimeSpan.Zero ||
+                Options.ContinuationPointReleaseTimeout > s_maxReleaseTimeout)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(options),
+                    "ContinuationPointReleaseTimeout must not be negative or exceed int.MaxValue milliseconds.");
+            }
             _ = ResolveTimestamps(
                 requested: null,
                 parameterName: nameof(HistoryClientOptions.DefaultTimestampsToReturn));
@@ -288,5 +295,7 @@ namespace Opc.Ua.Client.Historian
             }
             return value;
         }
+
+        private static readonly TimeSpan s_maxReleaseTimeout = TimeSpan.FromMilliseconds(int.MaxValue);
     }
 }
