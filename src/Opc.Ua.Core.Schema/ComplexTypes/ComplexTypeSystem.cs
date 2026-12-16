@@ -165,6 +165,8 @@ namespace Opc.Ua
                             .ConfigureAwait(false);
                     }
 
+                    await load.PrefetchEncodingsAsync(serverStructTypes, ct).ConfigureAwait(false);
+
                     // load server types
                     if (DisableDataTypeDefinition ||
                         !await LoadBaseDataTypesAsync(load, serverEnumTypes, serverStructTypes, ct)
@@ -228,6 +230,7 @@ namespace Opc.Ua
                     rd => rd.NodeId.NamespaceIndex == nameSpaceIndex)];
                 serverStructTypes = [.. serverStructTypes.Where(
                     rd => rd.NodeId.NamespaceIndex == nameSpaceIndex)];
+                await load.PrefetchEncodingsAsync(serverStructTypes, ct).ConfigureAwait(false);
                 // load types
                 bool allTypesLoaded;
                 if (DisableDataTypeDefinition ||
@@ -293,6 +296,7 @@ namespace Opc.Ua
                     : (await m_complexTypeResolver
                         .LoadDataTypesAsync(DataTypeIds.Structure, true, ct: ct)
                         .ConfigureAwait(false)).ToList();
+                await load.PrefetchEncodingsAsync(serverStructTypes, ct).ConfigureAwait(false);
                 bool allTypesLoaded;
                 if (DisableDataTypeDefinition ||
                     !await LoadBaseDataTypesAsync(load, serverEnumTypes, serverStructTypes, ct)
@@ -1789,6 +1793,18 @@ namespace Opc.Ua
             public void Dispose()
             {
                 m_scope?.Dispose();
+            }
+
+            public async ValueTask PrefetchEncodingsAsync(IList<INode> types, CancellationToken ct)
+            {
+                if (m_scope != null || types.Count == 0)
+                {
+                    return;
+                }
+                _ = await m_resolver.BrowseForEncodingsAsync(
+                    types.Select(type => type.NodeId).ToArrayOf(),
+                    s_supportedEncodings,
+                    ct).ConfigureAwait(false);
             }
 
             public async ValueTask<(

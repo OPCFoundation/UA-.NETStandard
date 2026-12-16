@@ -27,7 +27,23 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [TestCase(390, 4096, 0u, false)]
         [TestCase(21, 6, 4u, false)]
         [TestCase(21, 6, 4u, true)]
-        public async Task LoadBatchesEachLevelOnceAsync(int count, int capacity, uint limit, bool omitNames)
+        public Task LoadBatchesEachLevelOnceAsync(int count, int capacity, uint limit, bool omitNames)
+        {
+            return LoadAndAssertDiscoveryAsync(count, capacity, limit, omitNames, false);
+        }
+
+        [Test]
+        public Task LoadBatchesEncodingDiscoveryWithInjectedCacheAsync()
+        {
+            return LoadAndAssertDiscoveryAsync(21, 4096, 0, false, true);
+        }
+
+        private async Task LoadAndAssertDiscoveryAsync(
+            int count,
+            int capacity,
+            uint limit,
+            bool omitNames,
+            bool injectedCache)
         {
             using var session = SessionMock.Create();
             session.OperationLimits.MaxNodesPerBrowse = limit;
@@ -93,26 +109,87 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 });
 
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using var resolver = new NodeCacheResolver(session, TimeSpan.FromMinutes(5), capacity, telemetry);
+            using var backingCache = injectedCache
+                ? new NodeCache(new NodeCacheContext(session), telemetry, capacity: capacity)
+                : null;
+            Mock<INodeCache>? decoratedCache = backingCache == null
+                ? null
+                : CreateCacheDecorator(backingCache);
+            using var resolver = decoratedCache == null
+                ? new NodeCacheResolver(session, TimeSpan.FromMinutes(5), capacity, telemetry)
+                : new NodeCacheResolver(session, decoratedCache.Object, telemetry);
             using var system = new ComplexTypeSystem(resolver, telemetry);
             Assert.That(await system.LoadAsync(throwOnError: true).ConfigureAwait(false), Is.True);
             Assert.That(system.GetDefinedTypes(), Has.Count.EqualTo(count));
             IEnumerable<NodeId> expected = types.Append(DataTypeIds.Structure).Append(DataTypeIds.Enumeration);
-            if (omitNames)
+            if (omitNames || injectedCache)
             {
                 expected = expected.Concat(types.Select(EncodingId));
             }
             Assert.That(browsed, Is.EquivalentTo(expected));
-            int typeBatches = limit == 0 ? 1 : 1 + ((count - 1) / (int)limit);
-            Assert.That(batches, Has.Count.EqualTo(2 + (typeBatches * (omitNames ? 2 : 1))));
-            Assert.That(batches.Max(), Is.EqualTo(limit == 0 ? count : (int)limit));
-            Assert.That(reads, Is.EqualTo(omitNames ? 4 : 2));
+            if (injectedCache)
+            {
+                Assert.That(batches, Has.Count.EqualTo(4));
+                Assert.That(batches.Count(size => size == count), Is.EqualTo(2));
+                Assert.That(reads, Is.EqualTo(4));
+            }
+            else
+            {
+                int typeBatches = limit == 0 ? 1 : 1 + ((count - 1) / (int)limit);
+                Assert.That(batches, Has.Count.EqualTo(2 + (typeBatches * (omitNames ? 2 : 1))));
+                Assert.That(batches.Max(), Is.EqualTo(limit == 0 ? count : (int)limit));
+                Assert.That(reads, Is.EqualTo(omitNames ? 4 : 2));
+            }
             session.Channel.Verify();
             foreach (NodeId type in types)
             {
                 var encodingId = NodeId.ToExpandedNodeId(EncodingId(type), session.NamespaceUris);
                 Assert.That(session.Factory.TryGetEncodeableType(encodingId, out _), Is.True, type.ToString());
             }
+        }
+
+        private static Mock<INodeCache> CreateCacheDecorator(NodeCache cache)
+        {
+            var decorated = new Mock<INodeCache>(MockBehavior.Strict);
+            decorated.SetupGet(value => value.NamespaceUris).Returns(cache.NamespaceUris);
+            decorated.Setup(value => value.GetNodeAsync(
+                    It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns((NodeId nodeId, CancellationToken ct) => cache.GetNodeAsync(nodeId, ct));
+            decorated.Setup(value => value.GetNodesAsync(
+                    It.IsAny<ArrayOf<NodeId>>(), It.IsAny<CancellationToken>()))
+                .Returns((ArrayOf<NodeId> nodeIds, CancellationToken ct) => cache.GetNodesAsync(nodeIds, ct));
+            decorated.Setup(value => value.GetValueAsync(
+                    It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns((NodeId nodeId, CancellationToken ct) => cache.GetValueAsync(nodeId, ct));
+            decorated.Setup(value => value.GetValuesAsync(
+                    It.IsAny<ArrayOf<NodeId>>(), It.IsAny<CancellationToken>()))
+                .Returns((ArrayOf<NodeId> nodeIds, CancellationToken ct) => cache.GetValuesAsync(nodeIds, ct));
+            decorated.Setup(value => value.GetReferencesAsync(
+                    It.IsAny<NodeId>(),
+                    It.IsAny<NodeId>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns((NodeId nodeId, NodeId referenceTypeId, bool isInverse, bool includeSubtypes, CancellationToken ct) =>
+                    cache.GetReferencesAsync(
+                        nodeId,
+                        referenceTypeId,
+                        isInverse,
+                        includeSubtypes,
+                        ct));
+            decorated.Setup(value => value.GetReferencesAsync(
+                    It.IsAny<ArrayOf<NodeId>>(),
+                    It.IsAny<ArrayOf<NodeId>>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns((ArrayOf<NodeId> nodeIds, ArrayOf<NodeId> referenceTypeIds, bool isInverse,
+                    bool includeSubtypes, CancellationToken ct) =>
+                    cache.GetReferencesAsync(nodeIds, referenceTypeIds, isInverse, includeSubtypes, ct));
+            decorated.Setup(value => value.FindSuperTypeAsync(
+                    It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns((NodeId nodeId, CancellationToken ct) => cache.FindSuperTypeAsync(nodeId, ct));
+            return decorated;
         }
 
         private static NodeId EncodingId(NodeId type)

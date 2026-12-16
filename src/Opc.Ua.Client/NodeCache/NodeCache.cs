@@ -175,7 +175,7 @@ namespace Opc.Ua.Client
                         // Mirrors legacy NodeCache behavior.
                         await PopulateReferenceTableAsync(key, node, CancellationToken.None)
                             .ConfigureAwait(false);
-                        m_discovery.Value?.Nodes.TryAdd(key, node);
+                        RememberDiscoveredNode(key, node);
                         return node;
                     }).AsTask().WaitAsync(ct));
             }
@@ -587,11 +587,10 @@ namespace Opc.Ua.Client
         /// <inheritdoc/>
         public void Clear()
         {
-            m_discovery.Value?.Nodes.Clear();
-            m_discovery.Value?.References.Clear();
             m_nodes.Clear();
             m_values.Clear();
             m_refs.Clear();
+            Interlocked.Increment(ref m_discoveryGeneration);
         }
 
         /// <inheritdoc/>
@@ -601,11 +600,10 @@ namespace Opc.Ua.Client
             {
                 return;
             }
-            m_discovery.Value?.Nodes.TryRemove(nodeId, out _);
-            m_discovery.Value?.References.TryRemove(nodeId, out _);
             m_nodes.TryRemove(nodeId);
             m_values.TryRemove(nodeId);
             m_refs.TryRemove(nodeId);
+            Interlocked.Increment(ref m_discoveryGeneration);
         }
 
         // IAsyncNodeTable / IAsyncTypeTable / INodeCache implementation
@@ -1177,7 +1175,15 @@ namespace Opc.Ua.Client
         internal bool TryGetDiscoveredReferences(NodeId id, out ArrayOf<ReferenceDescription> references)
         {
             references = default;
-            return m_discovery.Value?.References.TryGetValue(id, out references) == true;
+            Discovery? discovery = m_discovery.Value;
+            if (discovery != null &&
+                discovery.References.TryGetValue(id, out (long Generation, ArrayOf<ReferenceDescription> Value) entry) &&
+                entry.Generation == Volatile.Read(ref m_discoveryGeneration))
+            {
+                references = entry.Value;
+                return true;
+            }
+            return false;
         }
 
         /// <summary>
@@ -1202,7 +1208,7 @@ namespace Opc.Ua.Client
                         await context.FetchReferencesAsync(null, key, CancellationToken.None)
                             .ConfigureAwait(false);
                     NormalizeReferences(references);
-                    m_discovery.Value?.References.TryAdd(key, references);
+                    RememberDiscoveredReferences(key, references);
                     return references;
                 }).AsTask().WaitAsync(ct));
         }
@@ -1265,7 +1271,7 @@ namespace Opc.Ua.Client
                     ArrayOf<ReferenceDescription> references = batch.Results[i];
                     NormalizeReferences(references);
                     m_refs.AddOrUpdate(id, references);
-                    m_discovery.Value?.References.TryAdd(id, references);
+                    RememberDiscoveredReferences(id, references);
                     results[id] = references;
                 }
             }
@@ -1323,7 +1329,7 @@ namespace Opc.Ua.Client
                         }
                     }
                     m_nodes.AddOrUpdate(localIds[index], nodes[index]);
-                    m_discovery.Value?.Nodes.TryAdd(localIds[index], nodes[index]);
+                    RememberDiscoveredNode(localIds[index], nodes[index]);
                 }
                 else
                 {
@@ -1448,31 +1454,57 @@ namespace Opc.Ua.Client
         private bool TryGetNode(NodeId id, [NotNullWhen(true)] out INode? node)
         {
             Discovery? discovery = m_discovery.Value;
-            if (discovery != null && discovery.Nodes.TryGetValue(id, out node))
+            if (discovery != null &&
+                discovery.Nodes.TryGetValue(id, out (long Generation, INode Value) entry) &&
+                entry.Generation == Volatile.Read(ref m_discoveryGeneration))
             {
+                node = entry.Value;
                 return true;
             }
             if (!m_nodes.TryGet(id, out node))
             {
                 return false;
             }
-            discovery?.Nodes.TryAdd(id, node);
+            RememberDiscoveredNode(id, node);
             return true;
         }
 
         private bool TryGetReferences(NodeId id, out ArrayOf<ReferenceDescription> references)
         {
             Discovery? discovery = m_discovery.Value;
-            if (discovery != null && discovery.References.TryGetValue(id, out references))
+            if (discovery != null &&
+                discovery.References.TryGetValue(id, out (long Generation, ArrayOf<ReferenceDescription> Value) entry) &&
+                entry.Generation == Volatile.Read(ref m_discoveryGeneration))
             {
+                references = entry.Value;
                 return true;
             }
             if (!m_refs.TryGet(id, out references))
             {
                 return false;
             }
-            discovery?.References.TryAdd(id, references);
+            RememberDiscoveredReferences(id, references);
             return true;
+        }
+
+        private void RememberDiscoveredNode(NodeId id, INode node)
+        {
+            Discovery? discovery = m_discovery.Value;
+            if (discovery != null)
+            {
+                long generation = Volatile.Read(ref m_discoveryGeneration);
+                discovery.Nodes.AddOrUpdate(id, (generation, node), (_, _) => (generation, node));
+            }
+        }
+
+        private void RememberDiscoveredReferences(NodeId id, ArrayOf<ReferenceDescription> references)
+        {
+            Discovery? discovery = m_discovery.Value;
+            if (discovery != null)
+            {
+                long generation = Volatile.Read(ref m_discoveryGeneration);
+                discovery.References.AddOrUpdate(id, (generation, references), (_, _) => (generation, references));
+            }
         }
 
         /// <summary>
@@ -1487,9 +1519,9 @@ namespace Opc.Ua.Client
                 current.Value = this;
             }
 
-            public ConcurrentDictionary<NodeId, INode> Nodes { get; } = new();
+            public ConcurrentDictionary<NodeId, (long Generation, INode Value)> Nodes { get; } = new();
 
-            public ConcurrentDictionary<NodeId, ArrayOf<ReferenceDescription>> References { get; } = new();
+            public ConcurrentDictionary<NodeId, (long Generation, ArrayOf<ReferenceDescription> Value)> References { get; } = new();
 
             public void Dispose()
             {
@@ -1511,6 +1543,7 @@ namespace Opc.Ua.Client
         private const int kTypeHierarchyDepthBeforeCycleTracking = 64;
 
         private readonly AsyncLocal<Discovery?> m_discovery = new();
+        private long m_discoveryGeneration;
         private readonly IAsyncCache<NodeId, INode> m_nodes;
         private readonly IAsyncCache<NodeId, ArrayOf<ReferenceDescription>> m_refs;
         private readonly IAsyncCache<NodeId, DataValue> m_values;

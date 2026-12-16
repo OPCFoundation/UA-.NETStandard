@@ -83,6 +83,26 @@ namespace Opc.Ua.Schema.Tests
         }
 
         [Test]
+        public async Task LoadAsyncPrefetchesEncodingsInOneBatchWithoutScopedResolver()
+        {
+            TestComplexTypeResolver resolver = CreateResolverWithEnumStructureAndOptionSet();
+            resolver.AddDataType(
+                CreateStructureNode(new NodeId(7101, SchemaTestData.TestNamespaceIndex), "OtherStructure"),
+                DataTypeIds.Structure);
+            var system = new ComplexTypeSystem(resolver, new RecordingComplexTypeFactory(), null!);
+
+            bool loaded = await system.LoadAsync();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(loaded, Is.True);
+                Assert.That(resolver.BulkEncodingPrefetchCount, Is.EqualTo(1));
+                Assert.That(resolver.PrefetchedEncodingTypeCount, Is.EqualTo(3));
+                Assert.That(resolver.EncodingBrowseRequestCount, Is.EqualTo(1));
+            });
+        }
+
+        [Test]
         public async Task LoadNamespaceAsyncLoadsOnlyMatchingNamespaceTypes()
         {
             TestComplexTypeResolver resolver = CreateResolverWithEnumStructureAndOptionSet();
@@ -649,7 +669,7 @@ namespace Opc.Ua.Schema.Tests
             };
         }
 
-        private static DataTypeNode CreateStructureNode(NodeId nodeId)
+        private static DataTypeNode CreateStructureNode(NodeId nodeId, string browseName = "TestStructure")
         {
             var definition = new StructureDefinition
             {
@@ -664,7 +684,7 @@ namespace Opc.Ua.Schema.Tests
             return new DataTypeNode
             {
                 NodeId = nodeId,
-                BrowseName = new QualifiedName("TestStructure", nodeId.NamespaceIndex),
+                BrowseName = new QualifiedName(browseName, nodeId.NamespaceIndex),
                 DataTypeDefinition = new ExtensionObject(definition)
             };
         }
@@ -932,6 +952,12 @@ namespace Opc.Ua.Schema.Tests
 
             public NodeIdDictionary<DataDictionary> DataTypeSystem { get; } = [];
 
+            public int BulkEncodingPrefetchCount { get; private set; }
+
+            public int EncodingBrowseRequestCount { get; private set; }
+
+            public int PrefetchedEncodingTypeCount => m_prefetchedEncodingTypes.Count;
+
             public void AddDataType(DataTypeNode node, NodeId superType)
             {
                 m_nodes[node.NodeId] = node;
@@ -978,6 +1004,12 @@ namespace Opc.Ua.Schema.Tests
                 string[] supportedEncodings,
                 CancellationToken ct = default)
             {
+                BulkEncodingPrefetchCount++;
+                EncodingBrowseRequestCount++;
+                foreach (ExpandedNodeId nodeId in nodeIds)
+                {
+                    m_prefetchedEncodingTypes.Add(ExpandedNodeId.ToNodeId(nodeId, NamespaceUris));
+                }
                 return Task.FromResult<ArrayOf<NodeId>>([]);
             }
 
@@ -991,6 +1023,10 @@ namespace Opc.Ua.Schema.Tests
                 CancellationToken ct = default)
             {
                 NodeId localNodeId = ExpandedNodeId.ToNodeId(nodeId, NamespaceUris);
+                if (!m_prefetchedEncodingTypes.Contains(localNodeId))
+                {
+                    EncodingBrowseRequestCount++;
+                }
                 Assert.That(localNodeId.TryGetValue(out uint identifier), Is.True);
                 var binaryEncoding = new NodeId(50000 + identifier, localNodeId.NamespaceIndex);
                 var xmlEncoding = new NodeId(60000 + identifier, localNodeId.NamespaceIndex);
@@ -1065,6 +1101,7 @@ namespace Opc.Ua.Schema.Tests
             private readonly Dictionary<NodeId, NodeId> m_superTypes = [];
             private readonly Dictionary<NodeId, Variant> m_enumTypeArrays = [];
             private readonly Dictionary<NodeId, NodeId> m_dictionaryDescriptions = [];
+            private readonly HashSet<NodeId> m_prefetchedEncodingTypes = [];
         }
 
         private sealed class RecordingComplexTypeFactory : IComplexTypeFactory

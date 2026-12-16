@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -143,6 +144,69 @@ namespace Opc.Ua.Client.Tests
                 It.IsAny<RequestHeader>(),
                 It.Is<NodeId>(i => i == id2),
                 NodeClass.Unspecified, false,
+                It.IsAny<CancellationToken>()), Times.Exactly(2));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ActiveDiscoveryDoesNotReturnInvalidatedEntriesFromAnotherFlowAsync(bool clear)
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var id = new NodeId("active-discovery", 0);
+            int fetchCount = 0;
+            var context = CreateContextMock();
+            context.Setup(c => c.FetchNodeAsync(
+                    It.IsAny<RequestHeader>(),
+                    It.Is<NodeId>(nodeId => nodeId == id),
+                    NodeClass.Unspecified,
+                    false,
+                    It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<Node>(new Node
+                {
+                    NodeId = id,
+                    BrowseName = new QualifiedName(
+                        Interlocked.Increment(ref fetchCount) == 1 ? "Stale" : "Fresh")
+                }));
+            using var cache = new NodeCache(context.Object, telemetry);
+            var discovered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var continueLookup = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            Task<(INode First, INode Refreshed)> lookup = Task.Run(async () =>
+            {
+                using IDisposable scope = cache.BeginDiscovery();
+                INode first = await cache.GetNodeAsync(id, default).ConfigureAwait(false);
+                discovered.SetResult(true);
+                await continueLookup.Task.ConfigureAwait(false);
+                INode refreshed = await cache.GetNodeAsync(id, default).ConfigureAwait(false);
+                return (first, refreshed);
+            });
+
+            await discovered.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            if (clear)
+            {
+                cache.Clear();
+            }
+            else
+            {
+                cache.InvalidateNode(id);
+            }
+            continueLookup.SetResult(true);
+            (INode firstResult, INode refreshedResult) = await lookup.ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(firstResult.BrowseName.Name, Is.EqualTo("Stale"));
+                Assert.That(refreshedResult.BrowseName.Name, Is.EqualTo("Fresh"));
+            });
+            context.Verify(c => c.FetchNodeAsync(
+                It.IsAny<RequestHeader>(),
+                It.Is<NodeId>(nodeId => nodeId == id),
+                NodeClass.Unspecified,
+                false,
+                It.IsAny<CancellationToken>()), Times.Exactly(2));
+            context.Verify(c => c.FetchReferencesAsync(
+                It.IsAny<RequestHeader>(),
+                It.Is<NodeId>(nodeId => nodeId == id),
                 It.IsAny<CancellationToken>()), Times.Exactly(2));
         }
     }
