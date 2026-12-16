@@ -129,6 +129,39 @@ namespace Opc.Ua.Client.Tests.Historian
         }
 
         /// <summary>
+        /// A response with fewer results than nodes fails the read, and the points the
+        /// server did return are still released.
+        /// </summary>
+        [Test]
+        public async Task ResultCountMismatchThrowsAndReleasesReturnedPoints()
+        {
+            await using var fixture = new SessionRequestContextTestContext();
+            fixture.Handler = (request, _) =>
+            {
+                var history = (HistoryReadRequest)request;
+                if (history.ReleaseContinuationPoints)
+                {
+                    return new ValueTask<IServiceResponse>(Respond(history, (_, _) => new HistoryReadResult()));
+                }
+                return new ValueTask<IServiceResponse>(new HistoryReadResponse
+                {
+                    Results = [Data(0, Point(s_nodes[0]))]
+                });
+            };
+            var client = new HistoryClient(fixture.ManagedSession);
+
+            ServiceResultException failure = (await Assert.ThrowsAsync<ServiceResultException>(
+                () => ReadAllAsync(ReadRaw(client, s_nodes.Slice(0, 2)))))!;
+
+            Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+            Assert.That(fixture.Requests, Has.Count.EqualTo(2));
+            var release = (HistoryReadRequest)fixture.Requests[1];
+            Assert.That(release.ReleaseContinuationPoints, Is.True);
+            Assert.That(release.NodesToRead.ToList().Select(n => (n.NodeId, n.ContinuationPoint)),
+                Is.EqualTo(new[] { (s_nodes[0], Point(s_nodes[0])) }));
+        }
+
+        /// <summary>
         /// Stopping in the middle of a round releases every point of the batch in one
         /// request, also those of pages the caller has not seen, and reports each one.
         /// </summary>

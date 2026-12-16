@@ -211,18 +211,20 @@ namespace Opc.Ua.Client.Historian
                         {
                             throw new ServiceResultException(response.ResponseHeader.ServiceResult);
                         }
+                        // Track the points the server now holds before anything can end the
+                        // enumeration, so that every one of them is released. Results map to
+                        // the request by index; a node without a result keeps its last known
+                        // point, which is released on a best-effort basis.
+                        int returned = Math.Min(open.Count, response.Results.Count);
+                        for (int i = 0; i < returned; i++)
+                        {
+                            open[i].ContinuationPoint = response.Results[i].ContinuationPoint;
+                        }
                         if (response.Results.Count != open.Count)
                         {
                             throw new ServiceResultException(
                                 StatusCodes.BadUnexpectedError,
                                 "HistoryRead returned a result count that does not match the request.");
-                        }
-
-                        // Track the points the server now holds before anything can end the
-                        // enumeration, so that every one of them is released.
-                        for (int i = 0; i < open.Count; i++)
-                        {
-                            open[i].ContinuationPoint = response.Results[i].ContinuationPoint;
                         }
                         pagesRead++;
                         if (Options.MaxReadDuration > TimeSpan.Zero &&
