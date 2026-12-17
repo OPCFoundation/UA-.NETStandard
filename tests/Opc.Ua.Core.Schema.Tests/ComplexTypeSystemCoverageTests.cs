@@ -235,6 +235,29 @@ namespace Opc.Ua.Schema.Tests
         }
 
         /// <summary>
+        /// An unresolved type must not trigger whole-model discovery when there are no dictionaries.
+        /// </summary>
+        [Test]
+        public async Task EmptyDictionaryFallbackSkipsStructureDiscoveryAsync()
+        {
+            var resolver = new TestComplexTypeResolver { UseLoadScope = true };
+            resolver.AddDataType(
+                new DataTypeNode { NodeId = TestIds.EnumNodeId, BrowseName = new QualifiedName("Missing") },
+                DataTypeIds.Enumeration);
+            resolver.AddDataType(
+                CreateConcreteStructure(TestIds.StructureNodeId, "Unrelated", DataTypeIds.Int32),
+                DataTypeIds.Structure);
+            using var system = new ComplexTypeSystem(resolver, new RecordingComplexTypeFactory(), null!);
+
+            IType? loaded = await system.LoadTypeAsync(TestIds.EnumType, throwOnError: true).ConfigureAwait(false);
+
+            Assert.That(loaded, Is.Null);
+            Assert.That(resolver.DictionaryLoadCount, Is.EqualTo(1));
+            Assert.That(resolver.StructureDiscoveryCount, Is.Zero);
+            Assert.That(resolver.BulkEncodingPrefetchCount, Is.Zero);
+        }
+
+        /// <summary>
         /// Dictionary fallback processes all structures, even for a single enum or an enum-only load.
         /// </summary>
         [TestCase(false, false, false)]
@@ -276,7 +299,7 @@ namespace Opc.Ua.Schema.Tests
                 DisableDataTypeDefinition = true
             };
             resolver.UseLoadScope = true;
-            resolver.AdvanceGenerationDuringNextBulkPrefetch = changeGeneration;
+            resolver.BulkInvalidationsRemaining = changeGeneration ? 1 : 0;
 
             bool loaded = singleType
                 ? await system.LoadTypeAsync(enumTypeId, throwOnError: true).ConfigureAwait(false) != null
@@ -350,6 +373,58 @@ namespace Opc.Ua.Schema.Tests
                 Assert.That(resolver.EncodingBrowseCount(structureTypeId), Is.EqualTo(registeredBeforeLoad ? 0 : 1));
                 Assert.That(resolver.RegisteredAtPrefetch, Does.Contain(structureTypeId));
             });
+        }
+
+        /// <summary>
+        /// Repeated invalidation must not spin or allow a stale encoding into the factory.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task EncodingDiscoveryStopsOnPersistentInvalidationAsync(bool dictionary, bool prefetch)
+        {
+            var resolver = new TestComplexTypeResolver { UseLoadScope = true };
+            NodeId id = TestIds.StructureNodeId;
+            resolver.AddDataType(CreateConcreteStructure(id, "DictionaryStructure", DataTypeIds.Int32),
+                DataTypeIds.Structure);
+            if (dictionary)
+            {
+                NodeId enumDescription = new(8601, SchemaTestData.TestNamespaceIndex);
+                NodeId structureDescription = new(8602, SchemaTestData.TestNamespaceIndex);
+                resolver.AddDataType(
+                    new DataTypeNode { NodeId = TestIds.EnumNodeId, BrowseName = new QualifiedName("DictionaryEnum") },
+                    DataTypeIds.Enumeration);
+                resolver.AddDictionaryDescription(enumDescription, TestIds.EnumNodeId);
+                resolver.AddDictionaryDescription(structureDescription, id);
+                resolver.DataTypeSystem[new NodeId(9600, SchemaTestData.TestNamespaceIndex)] =
+                    CreateBinaryDictionary(enumDescription, structureDescription);
+            }
+            if (prefetch)
+            {
+                resolver.BulkInvalidationsRemaining = 10;
+            }
+            else
+            {
+                resolver.AdvanceGenerationDuringEncodingBrowse(id, 10);
+            }
+            using var system = new ComplexTypeSystem(resolver, new RecordingComplexTypeFactory(), null!)
+            {
+                DisableDataTypeDefinition = dictionary
+            };
+
+            await Assert.ThatAsync(
+                () => system.LoadTypeAsync(TestIds.StructureType, throwOnError: true),
+                Throws.InstanceOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadInvalidState))
+                .ConfigureAwait(false);
+
+            Assert.That(resolver.Generation, Is.EqualTo(3));
+            Assert.That(resolver.FactoryBuilder.TryGetType(TestIds.StructureType, out _), Is.False);
+            for (int i = 0; i < resolver.Generation; i++)
+            {
+                var stale = NodeId.ToExpandedNodeId(resolver.EncodingId(id, i), resolver.NamespaceUris);
+                Assert.That(resolver.FactoryBuilder.TryGetType(stale, out _), Is.False);
+            }
         }
 
         /// <summary>
@@ -1090,6 +1165,8 @@ namespace Opc.Ua.Schema.Tests
 
             public int StructureDiscoveryCount { get; private set; }
 
+            public int DictionaryLoadCount { get; private set; }
+
             public long Generation => Volatile.Read(ref m_generation);
 
             public int EncodingBrowseRequestCount { get; private set; }
@@ -1102,11 +1179,12 @@ namespace Opc.Ua.Schema.Tests
 
             public bool UseLoadScope { get; set; }
 
-            public bool AdvanceGenerationDuringNextBulkPrefetch { get; set; }
+            public int BulkInvalidationsRemaining { get; set; }
 
-            public void AdvanceGenerationDuringEncodingBrowse(NodeId nodeId)
+            public void AdvanceGenerationDuringEncodingBrowse(NodeId nodeId, int changes = 1)
             {
                 m_generationChangeNodeId = nodeId;
+                m_encodingInvalidationsRemaining = changes;
             }
 
             public int EncodingBrowseCount(NodeId nodeId)
@@ -1152,6 +1230,7 @@ namespace Opc.Ua.Schema.Tests
                 NodeId dataTypeSystem = default,
                 CancellationToken ct = default)
             {
+                DictionaryLoadCount++;
                 return Task.FromResult<IReadOnlyDictionary<NodeId, DataDictionary>>(DataTypeSystem);
             }
 
@@ -1189,9 +1268,9 @@ namespace Opc.Ua.Schema.Tests
                         RegisteredAtPrefetch.Add(localId);
                     }
                 }
-                if (AdvanceGenerationDuringNextBulkPrefetch)
+                if (BulkInvalidationsRemaining > 0)
                 {
-                    AdvanceGenerationDuringNextBulkPrefetch = false;
+                    BulkInvalidationsRemaining--;
                     _ = Interlocked.Increment(ref m_generation);
                 }
                 return Task.FromResult<ArrayOf<NodeId>>([]);
@@ -1218,9 +1297,9 @@ namespace Opc.Ua.Schema.Tests
                 Assert.That(binaryEncoding.TryGetValue(out uint identifier), Is.True);
                 var xmlEncoding = new NodeId(identifier + 10000, localNodeId.NamespaceIndex);
                 ArrayOf<NodeId> encodings = new[] { binaryEncoding, xmlEncoding };
-                if (localNodeId == m_generationChangeNodeId && !m_generationWasChanged)
+                if (localNodeId == m_generationChangeNodeId && m_encodingInvalidationsRemaining > 0)
                 {
-                    m_generationWasChanged = true;
+                    m_encodingInvalidationsRemaining--;
                     _ = Interlocked.Increment(ref m_generation);
                 }
                 return Task.FromResult((
@@ -1318,7 +1397,7 @@ namespace Opc.Ua.Schema.Tests
             private readonly HashSet<NodeId> m_prefetchedEncodingTypes = [];
             private NodeId m_generationChangeNodeId = NodeId.Null;
             private long m_generation;
-            private bool m_generationWasChanged;
+            private int m_encodingInvalidationsRemaining;
         }
 
         private sealed class RecordingComplexTypeFactory : IComplexTypeFactory

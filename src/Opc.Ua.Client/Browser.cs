@@ -843,24 +843,23 @@ namespace Opc.Ua.Client
             }
             while (nextContinuationPoints.Count > 0)
             {
-                // The transport may deliver a page after the last caller has stopped waiting.
-                if (ct.IsCancellationRequested)
+                ArrayOf<ByteString> revisedContinuationPoints;
+                ArrayOf<ArrayOf<ReferenceDescription>> browseNextResults;
+                ArrayOf<ServiceResult> browseNextErrors;
+                try
+                {
+                    ct.ThrowIfCancellationRequested();
+                    requestHeader?.RequestHandle = 0;
+                    (_, revisedContinuationPoints, browseNextResults, browseNextErrors) =
+                        await session.BrowseNextAsync(requestHeader, nextContinuationPoints, false, ct)
+                            .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
                 {
                     await ReleaseContinuationPointsAsync(session, nextContinuationPoints, logger)
                         .ConfigureAwait(false);
-                    ct.ThrowIfCancellationRequested();
+                    throw;
                 }
-                requestHeader?.RequestHandle = 0;
-                (
-                    _,
-                    ArrayOf<ByteString> revisedContinuationPoints,
-                    ArrayOf<ArrayOf<ReferenceDescription>> browseNextResults,
-                    ArrayOf<ServiceResult> browseNextErrors
-                ) = await session.BrowseNextAsync(
-                    requestHeader,
-                    nextContinuationPoints,
-                    false,
-                    ct).ConfigureAwait(false);
 
                 for (int ii = 0; ii < browseNextResults.Count; ii++)
                 {

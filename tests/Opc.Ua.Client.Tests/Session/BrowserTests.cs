@@ -449,6 +449,10 @@ namespace Opc.Ua.Client.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns((IServiceRequest request, CancellationToken ct) =>
                 {
+                    if (request is BrowseNextRequest { ReleaseContinuationPoints: true })
+                    {
+                        return new ValueTask<IServiceResponse>(new BrowseNextResponse { Results = [] });
+                    }
                     Assert.That(ct, Is.EqualTo(cancellation.Token));
                     if (browseNext && request is BrowseRequest)
                     {
@@ -483,8 +487,13 @@ namespace Opc.Ua.Client.Tests
                 c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()),
                 Times.Once);
             session.Channel.Verify(
-                c => c.SendRequestAsync(It.IsAny<BrowseNextRequest>(), It.IsAny<CancellationToken>()),
+                c => c.SendRequestAsync(
+                    It.Is<BrowseNextRequest>(r => !r.ReleaseContinuationPoints), cancellation.Token),
                 browseNext ? Times.Once() : Times.Never());
+            session.Channel.Verify(
+                c => c.SendRequestAsync(
+                    It.Is<BrowseNextRequest>(r => r.ReleaseContinuationPoints), CancellationToken.None),
+                browseNext && cancel ? Times.Once() : Times.Never());
         }
 
         [TestCase(true, false, false)]

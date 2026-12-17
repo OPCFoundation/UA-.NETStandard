@@ -22,6 +22,58 @@ namespace Opc.Ua.Client.Tests
     [SetUICulture("en-us")]
     public sealed class NodeCacheTests
     {
+        /// <summary>
+        /// Unknown namespace URIs convert to a null node id and must not reach the server.
+        /// </summary>
+        [Test]
+        public async Task UnknownNamespaceRejectsNodeAndReferenceLookupsAsync()
+        {
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.SetupGet(c => c.NamespaceUris).Returns(new NamespaceTable());
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+            var id = new ExpandedNodeId("type", "urn:unknown");
+
+            ServiceResultException nodeError = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await cache.GetNodeAsync(id, default).ConfigureAwait(false));
+            ServiceResultException referenceError = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await cache.FindSuperTypeAsync(id, default).ConfigureAwait(false));
+
+            Assert.That(nodeError.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
+            Assert.That(referenceError.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
+        }
+
+        /// <summary>
+        /// A forced refresh must bypass references retained by the current discovery scope.
+        /// </summary>
+        [Test]
+        public async Task FetchNodeRefreshesReferencesDuringDiscoveryAsync()
+        {
+            var id = new NodeId("child", 2);
+            var parent = new NodeId("parent", 2);
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.SetupGet(c => c.NamespaceUris).Returns(new NamespaceTable());
+            context.Setup(c => c.FetchNodeAsync(null, id, NodeClass.Unspecified, false, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Node { NodeId = id });
+            context.SetupSequence(c => c.FetchReferencesAsync(null, id, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ArrayOf<ReferenceDescription>.Empty)
+                .ReturnsAsync([new ReferenceDescription
+                {
+                    ReferenceTypeId = ReferenceTypeIds.HasSubtype,
+                    IsForward = false,
+                    NodeId = parent
+                }]);
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+            using IDisposable scope = cache.BeginDiscovery();
+            Assert.That((await cache.FindSuperTypeAsync(id, default).ConfigureAwait(false)).IsNull, Is.True);
+
+            Node? refreshed = await cache.FetchNodeAsync(id).ConfigureAwait(false);
+
+            Assert.That(refreshed, Is.Not.Null);
+            Assert.That(refreshed!.ReferenceTable.Exists(ReferenceTypeIds.HasSubtype, true, parent, false, null),
+                Is.True);
+            context.Verify(c => c.FetchReferencesAsync(null, id, It.IsAny<CancellationToken>()), Times.Exactly(2));
+        }
+
         [TestCase(true)]
         [TestCase(false)]
         public async Task GetNodeCancellationDoesNotPoisonSharedFetchAsync(bool cancelFirst)

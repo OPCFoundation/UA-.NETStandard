@@ -39,22 +39,30 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         }
 
         /// <summary>
-        /// A late server response must not start another page or operation-limit batch after cancellation.
+        /// Release the current point if cancellation precedes a late response or interrupts BrowseNext.
         /// </summary>
-        [Test]
-        public async Task AbandonedBrowseReleasesLateContinuationPointAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task AbandonedBrowseReleasesContinuationPointAsync(bool cancelDuringBrowseNext)
         {
             using var session = SessionMock.Create();
             session.OperationLimits.MaxNodesPerBrowse = 1;
             var response = new TaskCompletionSource<IServiceResponse>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
+            var pageStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var page = new TaskCompletionSource<IServiceResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
             var next = new TaskCompletionSource<BrowseNextRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
             session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()))
                 .Returns(() => new ValueTask<IServiceResponse>(response.Task))
                 .Verifiable(Times.Once);
             session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<BrowseNextRequest>(), It.IsAny<CancellationToken>()))
-                .Returns((BrowseNextRequest request, CancellationToken _) =>
+                .Returns((BrowseNextRequest request, CancellationToken ct) =>
                 {
+                    if (cancelDuringBrowseNext && !request.ReleaseContinuationPoints)
+                    {
+                        pageStarted.TrySetResult(true);
+                        return new ValueTask<IServiceResponse>(page.Task.WaitAsync(ct));
+                    }
                     next.TrySetResult(request);
                     return new ValueTask<IServiceResponse>(new BrowseNextResponse { Results = [new BrowseResult()] });
                 });
@@ -64,17 +72,29 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 [DataTypeIds.Structure, DataTypeIds.Enumeration], [ReferenceTypeIds.HasSubtype],
                 false, false, cancellation.Token).AsTask();
 
-            cancellation.Cancel();
-            Assert.That(() => lookup, Throws.InstanceOf<OperationCanceledException>());
             ByteString point = ByteString.From("more"u8);
-            response.SetResult(new BrowseResponse
+            var firstPage = new BrowseResponse
             {
                 Results = [new BrowseResult { References = [], ContinuationPoint = point }]
-            });
+            };
+            if (cancelDuringBrowseNext)
+            {
+                response.SetResult(firstPage);
+                await pageStarted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            }
+
+            cancellation.Cancel();
+            Assert.That(() => lookup, Throws.InstanceOf<OperationCanceledException>());
+            if (!cancelDuringBrowseNext)
+            {
+                response.SetResult(firstPage);
+            }
 
             BrowseNextRequest request = await next.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             Assert.That(request.ReleaseContinuationPoints, Is.True);
             Assert.That(request.ContinuationPoints[0], Is.EqualTo(point));
+            session.Channel.Verify(c => c.SendRequestAsync(
+                It.Is<BrowseNextRequest>(r => r.ReleaseContinuationPoints), CancellationToken.None), Times.Once);
             session.Channel.Verify();
         }
 

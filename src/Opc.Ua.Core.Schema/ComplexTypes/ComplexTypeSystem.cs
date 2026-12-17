@@ -472,6 +472,14 @@ namespace Opc.Ua
             IList<INode>? allStructTypes,
             CancellationToken ct = default)
         {
+            IReadOnlyDictionary<NodeId, DataDictionary> typeSystem = await m_complexTypeResolver
+                .LoadDataTypeSystem(ct: ct)
+                .ConfigureAwait(false);
+            if (typeSystem.Count == 0)
+            {
+                return true;
+            }
+
             // A dictionary can reference structures outside the requested type or namespace.
             allEnumTypes ??= (await m_complexTypeResolver.LoadDataTypesAsync(DataTypeIds.Enumeration, ct: ct)
                 .ConfigureAwait(false)).ToList();
@@ -482,11 +490,6 @@ namespace Opc.Ua
 
             // strip known types from list
             List<INode> serverEnumTypes = RemoveKnownTypes(allEnumTypes);
-
-            // load the binary schema dictionaries from the server
-            IReadOnlyDictionary<NodeId, DataDictionary> typeSystem = await m_complexTypeResolver
-                .LoadDataTypeSystem(ct: ct)
-                .ConfigureAwait(false);
 
             // sort dictionaries with import dependencies to the end of the list
             var sortedTypeSystem = typeSystem.OrderBy(t => t.Value.TypeDictionary?.Import?.Length)
@@ -684,6 +687,11 @@ namespace Opc.Ua
                         structureList = retryStructureList;
                     }
                     allTypesLoaded = allTypesLoaded && structureList.Count == 0;
+                }
+                catch (UnstableEncodingException)
+                {
+                    // A changing model affects the load, not just this dictionary.
+                    throw;
                 }
                 catch (ServiceResultException sre)
                 {
@@ -1784,6 +1792,10 @@ namespace Opc.Ua
             }
         }
 
+        private sealed class UnstableEncodingException() : ServiceResultException(
+            StatusCodes.BadInvalidState,
+            "The address space changed repeatedly during encoding discovery. Retry the type load.");
+
         /// <summary>
         /// Reuse encoding lookups across dependency retries and the dictionary fallback, but not across loads.
         /// </summary>
@@ -1840,41 +1852,33 @@ namespace Opc.Ua
                         .ConfigureAwait(false);
                 }
 
-                while (true)
+                for (int attempt = 0; attempt < MaxEncodingAttempts; attempt++)
                 {
                     ct.ThrowIfCancellationRequested();
                     long generation = RefreshGeneration();
-                    if (m_encodings.TryGetValue(key, out var encodings))
+                    if (!m_encodings.TryGetValue(key, out var encodings))
                     {
-                        if (m_scope.Generation == generation)
+                        encodings = await m_resolver.BrowseForEncodingsAsync(
+                            typeId,
+                            s_supportedEncodings,
+                            ct).ConfigureAwait(false);
+                        if (m_scope.Generation != generation)
                         {
-                            return encodings;
+                            continue;
                         }
-                        continue;
+                        m_encodings.Add(key, encodings);
                     }
-
-                    encodings = await m_resolver.BrowseForEncodingsAsync(
-                        typeId,
-                        s_supportedEncodings,
-                        ct).ConfigureAwait(false);
-                    if (m_scope.Generation != generation)
+                    if (m_scope.Generation == generation)
                     {
-                        RefreshGeneration();
-                        continue;
+                        return encodings;
                     }
-                    m_encodings.Add(key, encodings);
-                    if (m_scope.Generation != generation)
-                    {
-                        RefreshGeneration();
-                        continue;
-                    }
-                    return encodings;
                 }
+                throw new UnstableEncodingException();
             }
 
             private async ValueTask PrefetchEncodingsCoreAsync(IList<INode> types, CancellationToken ct)
             {
-                while (true)
+                for (int attempt = 0; attempt < MaxEncodingAttempts; attempt++)
                 {
                     ct.ThrowIfCancellationRequested();
                     long generation = RefreshGeneration();
@@ -1893,6 +1897,10 @@ namespace Opc.Ua
                     }
                     if (typeIds.Count == 0)
                     {
+                        if (m_scope != null && m_scope.Generation != generation)
+                        {
+                            continue;
+                        }
                         return;
                     }
 
@@ -1915,13 +1923,12 @@ namespace Opc.Ua
                         throw;
                     }
 
-                    if (m_scope != null && m_scope.Generation != generation)
+                    if (m_scope == null || m_scope.Generation == generation)
                     {
-                        RefreshGeneration();
-                        continue;
+                        return;
                     }
-                    return;
                 }
+                throw new UnstableEncodingException();
             }
 
             private long RefreshGeneration()
@@ -1936,6 +1943,7 @@ namespace Opc.Ua
                 return generation;
             }
 
+            private const int MaxEncodingAttempts = 3;
             private readonly IComplexTypeResolver m_resolver;
             private readonly IComplexTypeLoadScope? m_scope;
             private readonly Dictionary<ExpandedNodeId, (ArrayOf<NodeId>, ExpandedNodeId, ExpandedNodeId)>

@@ -162,7 +162,10 @@ namespace Opc.Ua.Client
         /// <inheritdoc/>
         public async ValueTask<INode> GetNodeAsync(NodeId nodeId, CancellationToken ct)
         {
-            Debug.Assert(!nodeId.IsNull);
+            if (nodeId.IsNull)
+            {
+                throw new ServiceResultException(StatusCodes.BadNodeIdInvalid);
+            }
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
@@ -767,9 +770,9 @@ namespace Opc.Ua.Client
         {
             try
             {
-                ArrayOf<ReferenceDescription> references = !useCache && m_discovery.Value == null
-                    ? await m_context.FetchReferencesAsync(null, localId, ct).ConfigureAwait(false)
-                    : await GetOrAddReferencesAsync(localId, ct).ConfigureAwait(false);
+                ArrayOf<ReferenceDescription> references = useCache
+                    ? await GetOrAddReferencesAsync(localId, ct).ConfigureAwait(false)
+                    : await m_context.FetchReferencesAsync(null, localId, ct).ConfigureAwait(false);
                 foreach (ReferenceDescription reference in references)
                 {
                     ExpandedNodeId targetId = reference.NodeId;
@@ -1290,7 +1293,10 @@ namespace Opc.Ua.Client
             NodeId nodeId,
             CancellationToken ct)
         {
-            Debug.Assert(!nodeId.IsNull);
+            if (nodeId.IsNull)
+            {
+                throw new ServiceResultException(StatusCodes.BadNodeIdInvalid);
+            }
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
