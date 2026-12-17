@@ -166,6 +166,7 @@ namespace Opc.Ua.Client
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdInvalid);
             }
+            m_discovery.Value?.Track(nodeId);
             for (int attempt = 0; ; attempt++)
             {
                 CheckFetchAttempt(attempt, ct);
@@ -236,6 +237,7 @@ namespace Opc.Ua.Client
                 var generations = new Dictionary<NodeId, CacheStamp>(NodeIdComparer.Default);
                 foreach (NodeId nodeId in nodeIds)
                 {
+                    m_discovery.Value?.Track(nodeId);
                     CacheStamp generation = GetCacheStamp(nodeId);
                     generations.TryAdd(nodeId, generation);
                     if (TryGetNode(nodeId, generation, out INode? node))
@@ -261,6 +263,7 @@ namespace Opc.Ua.Client
         /// <inheritdoc/>
         public ValueTask<DataValue> GetValueAsync(NodeId nodeId, CancellationToken ct)
         {
+            m_discovery.Value?.Track(nodeId);
             return m_values.TryGet(nodeId, out DataValue dataValue)
                 ? new ValueTask<DataValue>(dataValue)
                 : FindAsyncCore(nodeId, ct);
@@ -291,6 +294,7 @@ namespace Opc.Ua.Client
                 var missingIndices = new List<int>();
                 foreach (NodeId nodeId in nodeIds)
                 {
+                    m_discovery.Value?.Track(nodeId);
                     if (m_values.TryGet(nodeId, out DataValue dataValue))
                     {
                         result.Add(dataValue);
@@ -637,7 +641,7 @@ namespace Opc.Ua.Client
                 Interlocked.Increment(ref m_clearGeneration);
                 m_nodeGenerations.Clear();
                 m_stampsUntilSweep = m_capacity;
-                Interlocked.Increment(ref m_discoveryGeneration);
+                InvalidateDiscoveries(NodeId.Null);
                 m_nodes.Clear();
                 m_values.Clear();
                 m_refs.Clear();
@@ -658,7 +662,7 @@ namespace Opc.Ua.Client
                 {
                     stamp.Invalidated = true;
                 }
-                Interlocked.Increment(ref m_discoveryGeneration);
+                InvalidateDiscoveries(nodeId);
                 m_nodes.TryRemove(nodeId);
                 m_values.TryRemove(nodeId);
                 m_refs.TryRemove(nodeId);
@@ -1375,7 +1379,7 @@ namespace Opc.Ua.Client
                     // Keep the target stamp alive only as long as the description. If the model
                     // changed in flight, we cannot prove the returned name is still current.
                     CacheStamp target = GetCacheStamp(ToNodeId(reference.NodeId));
-                    if (browseGeneration == Volatile.Read(ref m_discoveryGeneration))
+                    if (browseGeneration == Volatile.Read(ref m_browseGeneration))
                     {
                         m_encodingTargets.GetValue(reference, _ => target);
                     }
@@ -1485,7 +1489,7 @@ namespace Opc.Ua.Client
         {
             FetchBatch batch = pending[0].Batch;
             CancellationToken ct = batch.Token;
-            long browseGeneration = Volatile.Read(ref m_discoveryGeneration);
+            long browseGeneration = Volatile.Read(ref m_browseGeneration);
             try
             {
                 if (nodeIds.Count == 1)
@@ -1743,6 +1747,7 @@ namespace Opc.Ua.Client
             {
                 return true;
             }
+            m_discovery.Value?.Track(id);
             if (!m_refs.TryGet(id, out CacheValue<ArrayOf<ReferenceDescription>> cached) ||
                 !IsCurrent(cached.Generation))
             {
@@ -1770,7 +1775,28 @@ namespace Opc.Ua.Client
             Discovery? discovery = m_discovery.Value;
             if (discovery != null)
             {
+                // Cache hits and joined requests did not necessarily run NormalizeReferences
+                // in this load. The encoding name can be used without reading its target.
+                foreach (ReferenceDescription reference in references.Value)
+                {
+                    if (reference.IsForward && reference.ReferenceTypeId == ReferenceTypeIds.HasEncoding &&
+                        !reference.NodeId.IsNull)
+                    {
+                        discovery.Track(reference.NodeId.InnerNodeId);
+                    }
+                }
                 discovery.References[id] = references;
+            }
+        }
+
+        private void InvalidateDiscoveries(NodeId id)
+        {
+            // Targets are unknown until Browse returns. Keep the in-flight name check
+            // conservative without restarting loads that do not depend on the changed node.
+            Interlocked.Increment(ref m_browseGeneration);
+            foreach (Discovery discovery in m_activeDiscoveries)
+            {
+                discovery.Invalidate(id);
             }
         }
 
@@ -1913,18 +1939,43 @@ namespace Opc.Ua.Client
                 m_owner = owner;
                 m_current = current;
                 m_previous = current.Value;
+                lock (owner.m_cacheLock)
+                {
+                    owner.m_activeDiscoveries.Add(this);
+                }
                 current.Value = this;
             }
 
-            public long Generation => Volatile.Read(ref m_owner.m_discoveryGeneration);
+            public long Generation => Volatile.Read(ref m_generation);
 
             public ConcurrentDictionary<NodeId, CacheValue<INode>> Nodes { get; } = new();
 
             public ConcurrentDictionary<NodeId, CacheValue<ArrayOf<ReferenceDescription>>> References { get; } = new();
 
+            public void Track(NodeId id)
+            {
+                lock (m_owner.m_cacheLock)
+                {
+                    m_inputs.Add(id);
+                }
+            }
+
+            public void Invalidate(NodeId id)
+            {
+                if (id.IsNull || m_inputs.Contains(id))
+                {
+                    Interlocked.Increment(ref m_generation);
+                }
+            }
+
             public void Dispose()
             {
                 m_current.Value = m_previous;
+                lock (m_owner.m_cacheLock)
+                {
+                    m_owner.m_activeDiscoveries.Remove(this);
+                    m_inputs.Clear();
+                }
                 Nodes.Clear();
                 References.Clear();
             }
@@ -1932,6 +1983,8 @@ namespace Opc.Ua.Client
             private readonly NodeCache m_owner;
             private readonly AsyncLocal<Discovery?> m_current;
             private readonly Discovery? m_previous;
+            private readonly HashSet<NodeId> m_inputs = new(NodeIdComparer.Default);
+            private long m_generation;
         }
 
         /// <summary>
@@ -2004,6 +2057,7 @@ namespace Opc.Ua.Client
         private const int kTypeHierarchyDepthBeforeCycleTracking = 64;
 
         private readonly AsyncLocal<Discovery?> m_discovery = new();
+        private readonly HashSet<Discovery> m_activeDiscoveries = [];
         private readonly Lock m_cacheLock = new();
         private readonly int m_capacity;
         private readonly ConcurrentDictionary<NodeId, WeakReference<CacheStamp>> m_nodeGenerations =
@@ -2013,7 +2067,7 @@ namespace Opc.Ua.Client
             new(NodeIdComparer.Default);
         private readonly Dictionary<NodeId, PendingFetch<ArrayOf<ReferenceDescription>>>
             m_pendingReferences = new(NodeIdComparer.Default);
-        private long m_discoveryGeneration;
+        private long m_browseGeneration;
         private long m_clearGeneration;
         private int m_stampsUntilSweep;
         private readonly IAsyncCache<NodeId, CacheValue<INode>> m_nodes;

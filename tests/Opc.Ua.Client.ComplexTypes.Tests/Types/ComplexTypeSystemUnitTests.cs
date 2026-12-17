@@ -3,8 +3,10 @@
 
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
 
@@ -21,6 +23,136 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
     [Parallelizable]
     public class ComplexTypeSystemUnitTests
     {
+        /// <summary>
+        /// A load depends on encoding targets even when a cached Browse avoids reading them.
+        /// Other loads and unrelated instance changes must not consume its retries.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DiscoveryTracksOnlyItsOwnInputsAndEncodingTargetsAsync(bool warm)
+        {
+            var type = new NodeId("structure", 2);
+            var encoding = new NodeId("binary", 2);
+            var other = new NodeId("other", 2);
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.SetupGet(c => c.NamespaceUris).Returns(new NamespaceTable());
+            context.Setup(c => c.FetchReferencesAsync(null, type, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([new ReferenceDescription
+                {
+                    ReferenceTypeId = ReferenceTypeIds.HasEncoding,
+                    IsForward = true,
+                    BrowseName = new QualifiedName(BrowseNames.DefaultBinary),
+                    NodeId = encoding
+                }]);
+            context.Setup(c => c.FetchReferencesAsync(null, other, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([]);
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+            if (warm)
+            {
+                _ = await cache.FindSuperTypeAsync(type, default).ConfigureAwait(false);
+            }
+
+            using var first = (IComplexTypeLoadScope)cache.BeginDiscovery();
+            _ = await cache.FindSuperTypeAsync(type, default).ConfigureAwait(false);
+            long initial = first.Generation;
+            using var second = (IComplexTypeLoadScope)cache.BeginDiscovery();
+            _ = await cache.FindSuperTypeAsync(other, default).ConfigureAwait(false);
+            long otherInitial = second.Generation;
+
+            for (uint i = 1; i <= 3; i++)
+            {
+                cache.InvalidateNode(new NodeId(i, 3));
+            }
+            Assert.That(first.Generation, Is.EqualTo(initial));
+            Assert.That(second.Generation, Is.EqualTo(otherInitial));
+
+            cache.InvalidateNode(encoding);
+            Assert.That(first.Generation, Is.GreaterThan(initial));
+            Assert.That(second.Generation, Is.EqualTo(otherInitial));
+            long afterEncoding = first.Generation;
+            cache.InvalidateNode(other);
+            Assert.That(first.Generation, Is.EqualTo(afterEncoding));
+            Assert.That(second.Generation, Is.GreaterThan(otherInitial));
+
+            long beforeClear = second.Generation;
+            cache.Clear();
+            Assert.That(first.Generation, Is.GreaterThan(afterEncoding));
+            Assert.That(second.Generation, Is.GreaterThan(beforeClear));
+            context.Verify(c => c.FetchReferencesAsync(null, type, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
+        /// A load must track the target even if another caller started the Browse outside the load.
+        /// </summary>
+        [Test]
+        public async Task DiscoveryTracksEncodingFromJoinedBrowseAsync()
+        {
+            var type = new NodeId("shared", 2);
+            var encoding = new NodeId("encoding", 2);
+            var response = new TaskCompletionSource<ArrayOf<ReferenceDescription>>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.Setup(c => c.FetchReferencesAsync(null, type, It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<ArrayOf<ReferenceDescription>>(response.Task));
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+            Task<NodeId> producer = cache.FindSuperTypeAsync(type, default).AsTask();
+            using var scope = (IComplexTypeLoadScope)cache.BeginDiscovery();
+            Task<NodeId> waiter = cache.FindSuperTypeAsync(type, default).AsTask();
+            response.SetResult([new ReferenceDescription
+            {
+                ReferenceTypeId = ReferenceTypeIds.HasEncoding,
+                IsForward = true,
+                NodeId = encoding
+            }]);
+            await Task.WhenAll(producer, waiter).ConfigureAwait(false);
+
+            long initial = scope.Generation;
+            cache.InvalidateNode(encoding);
+            Assert.That(scope.Generation, Is.GreaterThan(initial));
+            context.Verify(c => c.FetchReferencesAsync(null, type, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
+        /// An invalidation before the first response must reach the load holding the pending lookup.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DiscoveryTracksInFlightInputsAsync(bool read)
+        {
+            var id = new NodeId("input", 2);
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+            using var scope = (IComplexTypeLoadScope)cache.BeginDiscovery();
+            long generation = scope.Generation;
+            int calls = 0;
+            context.Setup(c => c.FetchNodeAsync(null, id, NodeClass.Unspecified, false, It.IsAny<CancellationToken>()))
+                .Callback(() => InvalidateOnce(true))
+                .ReturnsAsync(new Node { NodeId = id });
+            context.Setup(c => c.FetchReferencesAsync(null, id, It.IsAny<CancellationToken>()))
+                .Callback(() => InvalidateOnce(false))
+                .ReturnsAsync([]);
+
+            if (read)
+            {
+                _ = await cache.GetNodeAsync(id, default).ConfigureAwait(false);
+            }
+            else
+            {
+                _ = await cache.FindSuperTypeAsync(id, default).ConfigureAwait(false);
+            }
+
+            Assert.That(scope.Generation, Is.GreaterThan(generation));
+            Assert.That(calls, Is.EqualTo(2));
+
+            void InvalidateOnce(bool isRead)
+            {
+                if (read == isRead && ++calls == 1)
+                {
+                    cache.InvalidateNode(id);
+                }
+            }
+        }
+
         /// <summary>
         /// The complex type system exposes the resolver data type system dictionary as-is.
         /// </summary>
