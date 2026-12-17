@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -43,6 +44,32 @@ namespace Opc.Ua.Client.Tests
 
             Assert.That(() => cache.InvalidateNode(NodeId.Null),
                 Throws.Nothing);
+        }
+
+        /// <summary>
+        /// A stream of model changes must not keep every deleted node's identifier alive.
+        /// </summary>
+        [Test]
+        public void InvalidatingUncachedNodesReleasesOldIdentifiers()
+        {
+            using var cache = new NodeCache(CreateContextMock().Object, NUnitTelemetryContext.Create(), capacity: 6);
+            WeakReference<string> identifier = InvalidateFirstNode(cache);
+            for (uint i = 1; i <= 1000; i++)
+            {
+                cache.InvalidateNode(new NodeId(i, 2));
+            }
+
+            GC.Collect();
+            Assert.That(identifier.TryGetTarget(out _), Is.False);
+            GC.KeepAlive(cache);
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            static WeakReference<string> InvalidateFirstNode(NodeCache cache)
+            {
+                string value = new('x', 64);
+                cache.InvalidateNode(new NodeId(value, 2));
+                return new WeakReference<string>(value);
+            }
         }
 
         [Test]

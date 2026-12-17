@@ -178,10 +178,7 @@ namespace Opc.Ua
                     }
                     if (!dataTypeDefinitionsLoaded && !DisableDataTypeDictionary)
                     {
-                        await load.PrefetchDictionaryEncodingsAsync(
-                            RemoveKnownTypes(serverStructTypes),
-                            ct).ConfigureAwait(false);
-                        _ = await LoadDictionaryDataTypesAsync(load, serverEnumTypes, false, ct)
+                        _ = await LoadDictionaryDataTypesAsync(load, null, null, ct)
                             .ConfigureAwait(false);
                     }
                 }
@@ -253,10 +250,7 @@ namespace Opc.Ua
                     {
                         return false;
                     }
-                    await load.PrefetchDictionaryEncodingsAsync(
-                        RemoveKnownTypes(allStructTypes),
-                        ct).ConfigureAwait(false);
-                    allTypesLoaded = await LoadDictionaryDataTypesAsync(load, allEnumTypes, true, ct)
+                    allTypesLoaded = await LoadDictionaryDataTypesAsync(load, allEnumTypes, allStructTypes, ct)
                         .ConfigureAwait(false);
                 }
                 // Commit the changes to the factory
@@ -318,20 +312,13 @@ namespace Opc.Ua
                         serverStructTypes,
                         ct).ConfigureAwait(false);
                 }
-                if (!allTypesLoaded)
+                if (!allTypesLoaded && !DisableDataTypeDictionary)
                 {
-                    if (DisableDataTypeDictionary)
-                    {
-                        allTypesLoaded = false;
-                    }
-                    else
-                    {
-                        await load.PrefetchDictionaryEncodingsAsync(
-                            RemoveKnownTypes(serverStructTypes),
-                            ct).ConfigureAwait(false);
-                        allTypesLoaded = await LoadDictionaryDataTypesAsync(load, serverEnumTypes, true, ct)
-                            .ConfigureAwait(false);
-                    }
+                    allTypesLoaded = await LoadDictionaryDataTypesAsync(
+                        load,
+                        serverEnumTypes,
+                        onlyEnumTypes ? null : serverStructTypes,
+                        ct).ConfigureAwait(false);
                 }
                 // Commit the changes to the factory
                 m_complexTypeResolver.FactoryBuilder.Commit();
@@ -481,19 +468,20 @@ namespace Opc.Ua
         /// </remarks>
         private async Task<bool> LoadDictionaryDataTypesAsync(
             TypeLoad load,
-            IList<INode> serverEnumTypes,
-            bool fullTypeList,
+            IList<INode>? allEnumTypes,
+            IList<INode>? allStructTypes,
             CancellationToken ct = default)
         {
-            // build a type dictionary with all known new types
-            IList<INode> allEnumTypes = fullTypeList
-                ? serverEnumTypes
-                : (await m_complexTypeResolver.LoadDataTypesAsync(DataTypeIds.Enumeration, ct: ct)
-                    .ConfigureAwait(false)).ToList();
+            // A dictionary can reference structures outside the requested type or namespace.
+            allEnumTypes ??= (await m_complexTypeResolver.LoadDataTypesAsync(DataTypeIds.Enumeration, ct: ct)
+                .ConfigureAwait(false)).ToList();
+            allStructTypes ??= (await m_complexTypeResolver.LoadDataTypesAsync(DataTypeIds.Structure, true, ct: ct)
+                .ConfigureAwait(false)).ToList();
+            await load.PrefetchDictionaryEncodingsAsync(RemoveKnownTypes(allStructTypes), ct).ConfigureAwait(false);
             var typeDictionary = new Dictionary<XmlQualifiedName, NodeId>();
 
             // strip known types from list
-            serverEnumTypes = RemoveKnownTypes(allEnumTypes);
+            List<INode> serverEnumTypes = RemoveKnownTypes(allEnumTypes);
 
             // load the binary schema dictionaries from the server
             IReadOnlyDictionary<NodeId, DataDictionary> typeSystem = await m_complexTypeResolver

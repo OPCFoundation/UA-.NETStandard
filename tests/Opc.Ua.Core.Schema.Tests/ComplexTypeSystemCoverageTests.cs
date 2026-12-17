@@ -234,8 +234,13 @@ namespace Opc.Ua.Schema.Tests
             });
         }
 
-        [Test]
-        public async Task LoadAsyncUsesBinaryDictionaryWhenDataTypeDefinitionsAreDisabled()
+        /// <summary>
+        /// Dictionary fallback processes all structures, even for a single enum or an enum-only load.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public async Task DictionaryFallbackPrefetchesAllStructuresOnce(bool onlyEnums, bool singleType)
         {
             var resolver = new TestComplexTypeResolver();
             NodeId enumTypeId = new(7601, SchemaTestData.TestNamespaceIndex);
@@ -268,13 +273,17 @@ namespace Opc.Ua.Schema.Tests
             };
             resolver.UseLoadScope = true;
 
-            bool loaded = await system.LoadAsync();
+            bool loaded = singleType
+                ? await system.LoadTypeAsync(enumTypeId, throwOnError: true).ConfigureAwait(false) != null
+                : await system.LoadAsync(onlyEnums, throwOnError: true).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
                 Assert.That(loaded, Is.True);
+                Assert.That(resolver.StructureDiscoveryCount, Is.EqualTo(1));
                 Assert.That(resolver.BulkEncodingPrefetchCount, Is.EqualTo(1));
                 Assert.That(resolver.PrefetchedEncodingTypeCount, Is.EqualTo(1));
+                Assert.That(resolver.PrefetchedEncodingTypes, Does.Contain(structureTypeId));
                 Assert.That(factory.GetTypes().Select(t => t.XmlName.Name), Does.Contain("DictionaryEnum"));
                 Assert.That(factory.GetTypes().Select(t => t.XmlName.Name), Does.Contain("DictionaryStructure"));
                 Assert.That(
@@ -971,6 +980,8 @@ namespace Opc.Ua.Schema.Tests
 
             public int BulkEncodingPrefetchCount { get; private set; }
 
+            public int StructureDiscoveryCount { get; private set; }
+
             public int EncodingBrowseRequestCount { get; private set; }
 
             public int PrefetchedEncodingTypeCount => m_prefetchedEncodingTypes.Count;
@@ -1072,6 +1083,11 @@ namespace Opc.Ua.Schema.Tests
             {
                 NodeId requestedType = ExpandedNodeId.ToNodeId(dataType, NamespaceUris);
                 var result = new List<INode>();
+
+                if (requestedType == DataTypeIds.Structure)
+                {
+                    StructureDiscoveryCount++;
+                }
 
                 if (addRootNode && m_nodes.TryGetValue(requestedType, out DataTypeNode? rootNode))
                 {

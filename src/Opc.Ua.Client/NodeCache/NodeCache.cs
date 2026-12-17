@@ -39,6 +39,8 @@ namespace Opc.Ua.Client
         {
             m_context = context;
             m_logger = telemetry.CreateLogger<NodeCache>();
+            m_capacity = capacity;
+            m_stampsUntilSweep = capacity;
             cacheExpiry ??= TimeSpan.FromMinutes(5);
 
             BitFaster.Caching.Lru.Builder.AtomicAsyncConcurrentLruBuilder<
@@ -164,7 +166,7 @@ namespace Opc.Ua.Client
                     return node;
                 }
 
-                PendingFetch<INode> pending = GetOrCreatePending(
+                PendingFetch<NodeFetchResult> pending = GetOrCreatePending(
                     m_pendingNodes,
                     nodeId,
                     generation,
@@ -173,11 +175,21 @@ namespace Opc.Ua.Client
                 {
                     _ = FetchNodeToCacheAsync(nodeId, pending);
                 }
-                CacheValue<INode> fetched = await pending.Completion.Task.WaitAsync(ct)
+                NodeFetchResult fetched = await pending.Completion.Task.WaitAsync(ct)
                     .ConfigureAwait(false);
-                if (fetched.Generation == GetCacheStamp(nodeId))
+                if (IsCurrent(pending.Generation))
                 {
-                    return fetched.Value;
+                    if (!isOwner && m_discovery.Value != null)
+                    {
+                        RememberDiscoveredNode(nodeId, new CacheValue<INode>(pending.Generation, fetched.Node));
+                        if (!fetched.References.IsNull)
+                        {
+                            RememberDiscoveredReferences(
+                                nodeId,
+                                new CacheValue<ArrayOf<ReferenceDescription>>(pending.Generation, fetched.References));
+                        }
+                    }
+                    return fetched.Node;
                 }
             }
         }
@@ -207,9 +219,9 @@ namespace Opc.Ua.Client
                 }
                 if (notFound.Count != 0)
                 {
-                    await FetchRemainingAsync(notFound, result, ct).ConfigureAwait(false);
+                    await FetchRemainingAsync(notFound, result, generations, ct).ConfigureAwait(false);
                 }
-                if (generations.All(entry => entry.Value == GetCacheStamp(entry.Key)))
+                if (generations.Values.All(IsCurrent))
                 {
                     Debug.Assert(!result.Any(r => r == null)); // None now should be null
                     return result.ToArrayOf()!;
@@ -593,8 +605,9 @@ namespace Opc.Ua.Client
         {
             lock (m_cacheLock)
             {
-                Volatile.Write(ref m_clearGeneration, ++m_cacheVersion);
+                Interlocked.Increment(ref m_clearGeneration);
                 m_nodeGenerations.Clear();
+                m_stampsUntilSweep = m_capacity;
                 Interlocked.Increment(ref m_discoveryGeneration);
                 m_nodes.Clear();
                 m_values.Clear();
@@ -611,7 +624,11 @@ namespace Opc.Ua.Client
             }
             lock (m_cacheLock)
             {
-                m_nodeGenerations[nodeId] = ++m_cacheVersion;
+                if (m_nodeGenerations.TryRemove(nodeId, out WeakReference<CacheStamp>? reference) &&
+                    reference.TryGetTarget(out CacheStamp? stamp))
+                {
+                    stamp.Invalidated = true;
+                }
                 Interlocked.Increment(ref m_discoveryGeneration);
                 m_nodes.TryRemove(nodeId);
                 m_values.TryRemove(nodeId);
@@ -716,7 +733,7 @@ namespace Opc.Ua.Client
         /// fetched from the server. Mirrors legacy NodeCache behavior so callers
         /// can introspect references without an extra round trip.
         /// </summary>
-        private async ValueTask PopulateReferenceTableAsync(
+        private async ValueTask<ArrayOf<ReferenceDescription>> PopulateReferenceTableAsync(
             NodeId localId,
             Node node,
             CancellationToken ct,
@@ -739,16 +756,18 @@ namespace Opc.Ua.Client
                         !reference.IsForward,
                         targetId);
                 }
+                return references;
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
                 m_logger.CouldNotFetchReferencesNodeNodeId(
                     localId,
                     e.Message);
+                return default;
             }
         }
 
-        private async Task FetchNodeToCacheAsync(NodeId nodeId, PendingFetch<INode> pending)
+        private async Task FetchNodeToCacheAsync(NodeId nodeId, PendingFetch<NodeFetchResult> pending)
         {
             try
             {
@@ -757,9 +776,10 @@ namespace Opc.Ua.Client
                     nodeId,
                     NodeClass.Unspecified,
                     ct: CancellationToken.None).ConfigureAwait(false);
-                await PopulateReferenceTableAsync(nodeId, node, CancellationToken.None).ConfigureAwait(false);
+                ArrayOf<ReferenceDescription> references = await PopulateReferenceTableAsync(
+                    nodeId, node, CancellationToken.None).ConfigureAwait(false);
                 CacheNode(nodeId, node, pending.Generation);
-                pending.Completion.TrySetResult(new CacheValue<INode>(pending.Generation, node));
+                pending.Completion.TrySetResult(new NodeFetchResult(node, references));
             }
             catch (Exception ex)
             {
@@ -788,7 +808,7 @@ namespace Opc.Ua.Client
                 // exhibits hang behavior with sequential AddOrUpdate/GetOrAddAsync.
                 Node node = await m_context.FetchNodeAsync(null, localId, ct: ct)
                     .ConfigureAwait(false);
-                await PopulateReferenceTableAsync(localId, node, ct, useCache: false).ConfigureAwait(false);
+                _ = await PopulateReferenceTableAsync(localId, node, ct, useCache: false).ConfigureAwait(false);
                 return node;
             }
             catch (Exception e) when (e is not OperationCanceledException)
@@ -1211,8 +1231,16 @@ namespace Opc.Ua.Client
         /// </summary>
         internal bool TryGetDiscoveredReferences(NodeId id, out ArrayOf<ReferenceDescription> references)
         {
+            Discovery? discovery = m_discovery.Value;
+            if (discovery != null &&
+                discovery.References.TryGetValue(id, out CacheValue<ArrayOf<ReferenceDescription>> entry) &&
+                IsCurrent(entry.Generation))
+            {
+                references = entry.Value;
+                return true;
+            }
             references = default;
-            return TryGetReferences(id, GetCacheStamp(id), out references, discoveryOnly: true);
+            return false;
         }
 
         /// <summary>
@@ -1227,7 +1255,7 @@ namespace Opc.Ua.Client
             {
                 ct.ThrowIfCancellationRequested();
                 CacheStamp generation = GetCacheStamp(nodeId);
-                if (TryGetReferences(nodeId, generation, out ArrayOf<ReferenceDescription> references))
+                if (TryGetReferences(nodeId, out ArrayOf<ReferenceDescription> references))
                 {
                     return references;
                 }
@@ -1241,12 +1269,15 @@ namespace Opc.Ua.Client
                 {
                     _ = FetchReferencesAsync([nodeId], [pending]);
                 }
-                CacheValue<ArrayOf<ReferenceDescription>> fetched = await pending.Completion.Task
+                references = await pending.Completion.Task
                     .WaitAsync(ct)
                     .ConfigureAwait(false);
-                if (fetched.Generation == GetCacheStamp(nodeId))
+                if (IsCurrent(pending.Generation))
                 {
-                    return fetched.Value;
+                    RememberDiscoveredReferences(
+                        nodeId,
+                        new CacheValue<ArrayOf<ReferenceDescription>>(pending.Generation, references));
+                    return references;
                 }
             }
         }
@@ -1280,13 +1311,13 @@ namespace Opc.Ua.Client
                 var generations = new Dictionary<NodeId, CacheStamp>(NodeIdComparer.Default);
                 foreach (NodeId id in nodeIds)
                 {
-                    if (id.IsNull || results.ContainsKey(id))
+                    if (id.IsNull || generations.ContainsKey(id))
                     {
                         continue;
                     }
                     CacheStamp generation = GetCacheStamp(id);
-                    generations.TryAdd(id, generation);
-                    if (TryGetReferences(id, generation, out ArrayOf<ReferenceDescription> references))
+                    generations.Add(id, generation);
+                    if (TryGetReferences(id, out ArrayOf<ReferenceDescription> references))
                     {
                         results.Add(id, references);
                         continue;
@@ -1314,10 +1345,16 @@ namespace Opc.Ua.Client
                 {
                     try
                     {
-                        CacheValue<ArrayOf<ReferenceDescription>> fetched = await fetch.Completion.Task
+                        ArrayOf<ReferenceDescription> references = await fetch.Completion.Task
                             .WaitAsync(ct)
                             .ConfigureAwait(false);
-                        results[id] = fetched.Value;
+                        if (IsCurrent(fetch.Generation))
+                        {
+                            RememberDiscoveredReferences(
+                                id,
+                                new CacheValue<ArrayOf<ReferenceDescription>>(fetch.Generation, references));
+                        }
+                        results[id] = references;
                     }
                     catch (ServiceResultException sre) when (IsPerNodeBrowseFailure(sre.StatusCode))
                     {
@@ -1326,7 +1363,7 @@ namespace Opc.Ua.Client
                     }
                 }
 
-                if (generations.All(entry => entry.Value == GetCacheStamp(entry.Key)))
+                if (generations.Values.All(IsCurrent))
                 {
                     return results;
                 }
@@ -1346,9 +1383,7 @@ namespace Opc.Ua.Client
                         .ConfigureAwait(false);
                     NormalizeReferences(references);
                     CacheReferences(nodeIds[0], references, pending[0].Generation);
-                    pending[0].Completion.TrySetResult(new CacheValue<ArrayOf<ReferenceDescription>>(
-                        pending[0].Generation,
-                        references));
+                    pending[0].Completion.TrySetResult(references);
                     return;
                 }
 
@@ -1365,17 +1400,14 @@ namespace Opc.Ua.Client
                         {
                             throw new ServiceResultException(error);
                         }
-                        m_logger.ReferencesUnavailableForNode(id, error.StatusCode);
-                        pending[i].Completion.TrySetResult(
-                            new CacheValue<ArrayOf<ReferenceDescription>>(pending[i].Generation, []));
+                        pending[i].Completion.TrySetException(new ServiceResultException(error));
                         continue;
                     }
 
                     ArrayOf<ReferenceDescription> references = batch.Results[i];
                     NormalizeReferences(references);
                     CacheReferences(id, references, pending[i].Generation);
-                    pending[i].Completion.TrySetResult(
-                        new CacheValue<ArrayOf<ReferenceDescription>>(pending[i].Generation, references));
+                    pending[i].Completion.TrySetResult(references);
                 }
             }
             catch (Exception ex)
@@ -1400,19 +1432,18 @@ namespace Opc.Ua.Client
         private async ValueTask<ArrayOf<INode>> FetchRemainingAsync(
             List<NodeId> remainingIds,
             List<INode?> result,
+            Dictionary<NodeId, CacheStamp> generations,
             CancellationToken ct)
         {
             Debug.Assert(result.Count(r => r == null) == remainingIds.Count);
 
             var indices = new Dictionary<NodeId, int>(remainingIds.Count);
             var localIds = new List<NodeId>(remainingIds.Count);
-            var generations = new List<CacheStamp>(remainingIds.Count);
             foreach (NodeId id in remainingIds)
             {
                 if (indices.TryAdd(id, localIds.Count))
                 {
                     localIds.Add(id);
-                    generations.Add(GetCacheStamp(id));
                 }
             }
             (ArrayOf<Node> nodes, ArrayOf<ServiceResult> readErrors) =
@@ -1446,7 +1477,7 @@ namespace Opc.Ua.Client
                                 reference.NodeId);
                         }
                     }
-                    CacheNode(localIds[index], nodes[index], generations[index]);
+                    CacheNode(localIds[index], nodes[index], generations[localIds[index]]);
                 }
                 else
                 {
@@ -1570,22 +1601,17 @@ namespace Opc.Ua.Client
 
         private bool TryGetNode(NodeId id, CacheStamp generation, [NotNullWhen(true)] out INode? node)
         {
-            if (GetCacheStamp(id) != generation)
-            {
-                node = null;
-                return false;
-            }
             Discovery? discovery = m_discovery.Value;
             if (discovery != null &&
                 discovery.Nodes.TryGetValue(id, out CacheValue<INode> entry) &&
                 entry.Generation == generation &&
-                GetCacheStamp(id) == generation)
+                IsCurrent(generation))
             {
                 node = entry.Value;
                 return true;
             }
             if (!m_nodes.TryGet(id, out CacheValue<INode> cached) || cached.Generation != generation ||
-                GetCacheStamp(id) != generation)
+                !IsCurrent(generation))
             {
                 node = null;
                 return false;
@@ -1597,35 +1623,12 @@ namespace Opc.Ua.Client
 
         private bool TryGetReferences(NodeId id, out ArrayOf<ReferenceDescription> references)
         {
-            return TryGetReferences(id, GetCacheStamp(id), out references);
-        }
-
-        private bool TryGetReferences(
-            NodeId id,
-            CacheStamp generation,
-            out ArrayOf<ReferenceDescription> references,
-            bool discoveryOnly = false)
-        {
-            if (GetCacheStamp(id) != generation)
+            if (TryGetDiscoveredReferences(id, out references))
             {
-                references = default;
-                return false;
-            }
-            Discovery? discovery = m_discovery.Value;
-            if (discovery != null &&
-                discovery.References.TryGetValue(
-                    id,
-                    out CacheValue<ArrayOf<ReferenceDescription>> entry) &&
-                entry.Generation == generation &&
-                GetCacheStamp(id) == generation)
-            {
-                references = entry.Value;
                 return true;
             }
-            if (discoveryOnly ||
-                !m_refs.TryGet(id, out CacheValue<ArrayOf<ReferenceDescription>> cached) ||
-                cached.Generation != generation ||
-                GetCacheStamp(id) != generation)
+            if (!m_refs.TryGet(id, out CacheValue<ArrayOf<ReferenceDescription>> cached) ||
+                !IsCurrent(cached.Generation))
             {
                 references = default;
                 return false;
@@ -1640,7 +1643,7 @@ namespace Opc.Ua.Client
             Discovery? discovery = m_discovery.Value;
             if (discovery != null)
             {
-                discovery.Nodes.AddOrUpdate(id, node, (_, _) => node);
+                discovery.Nodes[id] = node;
             }
         }
 
@@ -1651,22 +1654,55 @@ namespace Opc.Ua.Client
             Discovery? discovery = m_discovery.Value;
             if (discovery != null)
             {
-                discovery.References.AddOrUpdate(id, references, (_, _) => references);
+                discovery.References[id] = references;
             }
         }
 
         private CacheStamp GetCacheStamp(NodeId id)
         {
-            return new CacheStamp(
-                Volatile.Read(ref m_clearGeneration),
-                m_nodeGenerations.TryGetValue(id, out long generation) ? generation : 0);
+            if (m_nodeGenerations.TryGetValue(id, out WeakReference<CacheStamp>? reference) &&
+                reference.TryGetTarget(out CacheStamp? stamp))
+            {
+                return stamp;
+            }
+
+            lock (m_cacheLock)
+            {
+                if (m_nodeGenerations.TryGetValue(id, out reference) && reference.TryGetTarget(out stamp))
+                {
+                    return stamp;
+                }
+
+                // Only entries, active loads and outstanding fetches own stamps. Amortize the
+                // sweep over at least as many new lookups as there are live stamps.
+                if (--m_stampsUntilSweep == 0)
+                {
+                    foreach (KeyValuePair<NodeId, WeakReference<CacheStamp>> entry in m_nodeGenerations)
+                    {
+                        if (!entry.Value.TryGetTarget(out _))
+                        {
+                            m_nodeGenerations.TryRemove(entry.Key, out _);
+                        }
+                    }
+                    m_stampsUntilSweep = Math.Max(m_capacity, m_nodeGenerations.Count);
+                }
+
+                stamp = new CacheStamp(m_clearGeneration);
+                m_nodeGenerations[id] = new WeakReference<CacheStamp>(stamp);
+                return stamp;
+            }
+        }
+
+        private bool IsCurrent(CacheStamp stamp)
+        {
+            return !stamp.Invalidated && stamp.ClearGeneration == Volatile.Read(ref m_clearGeneration);
         }
 
         private void CacheNode(NodeId id, INode node, CacheStamp generation)
         {
             lock (m_cacheLock)
             {
-                if (GetCacheStampLocked(id) != generation)
+                if (!IsCurrent(generation))
                 {
                     return;
                 }
@@ -1680,21 +1716,13 @@ namespace Opc.Ua.Client
         {
             lock (m_cacheLock)
             {
-                if (GetCacheStampLocked(id) != generation)
+                if (!IsCurrent(generation))
                 {
                     return;
                 }
                 var cached = new CacheValue<ArrayOf<ReferenceDescription>>(generation, references);
                 m_refs.AddOrUpdate(id, cached);
-                RememberDiscoveredReferences(id, cached);
             }
-        }
-
-        private CacheStamp GetCacheStampLocked(NodeId id)
-        {
-            return new CacheStamp(
-                m_clearGeneration,
-                m_nodeGenerations.TryGetValue(id, out long generation) ? generation : 0);
         }
 
         private PendingFetch<T> GetOrCreatePending<T>(
@@ -1707,7 +1735,7 @@ namespace Opc.Ua.Client
             {
                 if (pendingOperations.TryGetValue(id, out PendingFetch<T>? existing))
                 {
-                    if (existing.Generation == generation)
+                    if (IsCurrent(existing.Generation))
                     {
                         isOwner = false;
                         return existing;
@@ -1772,9 +1800,16 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Identifies one cache state without invalidating unrelated nodes.
         /// </summary>
-        private readonly record struct CacheStamp(long ClearGeneration, long NodeGeneration);
+        private sealed class CacheStamp(long clearGeneration)
+        {
+            public long ClearGeneration { get; } = clearGeneration;
+
+            public volatile bool Invalidated;
+        }
 
         private readonly record struct CacheValue<T>(CacheStamp Generation, T Value);
+
+        private readonly record struct NodeFetchResult(INode Node, ArrayOf<ReferenceDescription> References);
 
         private sealed class PendingFetch<T>
         {
@@ -1785,7 +1820,7 @@ namespace Opc.Ua.Client
 
             public CacheStamp Generation { get; }
 
-            public TaskCompletionSource<CacheValue<T>> Completion { get; } =
+            public TaskCompletionSource<T> Completion { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
@@ -1799,13 +1834,16 @@ namespace Opc.Ua.Client
 
         private readonly AsyncLocal<Discovery?> m_discovery = new();
         private readonly Lock m_cacheLock = new();
-        private readonly ConcurrentDictionary<NodeId, long> m_nodeGenerations = new(NodeIdComparer.Default);
-        private readonly ConcurrentDictionary<NodeId, PendingFetch<INode>> m_pendingNodes = new(NodeIdComparer.Default);
+        private readonly int m_capacity;
+        private readonly ConcurrentDictionary<NodeId, WeakReference<CacheStamp>> m_nodeGenerations =
+            new(NodeIdComparer.Default);
+        private readonly ConcurrentDictionary<NodeId, PendingFetch<NodeFetchResult>> m_pendingNodes =
+            new(NodeIdComparer.Default);
         private readonly ConcurrentDictionary<NodeId, PendingFetch<ArrayOf<ReferenceDescription>>>
             m_pendingReferences = new(NodeIdComparer.Default);
         private long m_discoveryGeneration;
         private long m_clearGeneration;
-        private long m_cacheVersion;
+        private int m_stampsUntilSweep;
         private readonly IAsyncCache<NodeId, CacheValue<INode>> m_nodes;
         private readonly IAsyncCache<NodeId, CacheValue<ArrayOf<ReferenceDescription>>> m_refs;
         private readonly IAsyncCache<NodeId, DataValue> m_values;
