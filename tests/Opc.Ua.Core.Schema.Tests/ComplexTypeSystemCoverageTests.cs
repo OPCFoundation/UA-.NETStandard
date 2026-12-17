@@ -389,15 +389,7 @@ namespace Opc.Ua.Schema.Tests
                 DataTypeIds.Structure);
             if (dictionary)
             {
-                NodeId enumDescription = new(8601, SchemaTestData.TestNamespaceIndex);
-                NodeId structureDescription = new(8602, SchemaTestData.TestNamespaceIndex);
-                resolver.AddDataType(
-                    new DataTypeNode { NodeId = TestIds.EnumNodeId, BrowseName = new QualifiedName("DictionaryEnum") },
-                    DataTypeIds.Enumeration);
-                resolver.AddDictionaryDescription(enumDescription, TestIds.EnumNodeId);
-                resolver.AddDictionaryDescription(structureDescription, id);
-                resolver.DataTypeSystem[new NodeId(9600, SchemaTestData.TestNamespaceIndex)] =
-                    CreateBinaryDictionary(enumDescription, structureDescription);
+                AddStructureDictionary(resolver, id);
             }
             if (prefetch)
             {
@@ -425,6 +417,94 @@ namespace Opc.Ua.Schema.Tests
                 var stale = NodeId.ToExpandedNodeId(resolver.EncodingId(id, i), resolver.NamespaceUris);
                 Assert.That(resolver.FactoryBuilder.TryGetType(stale, out _), Is.False);
             }
+        }
+
+        /// <summary>
+        /// Resolving a custom primitive can invalidate the encoding selected for its parent structure.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public async Task EncodingInvalidationDuringFieldResolutionAsync(bool dictionary, bool persistent)
+        {
+            NodeId id = TestIds.StructureNodeId;
+            var primitive = new NodeId(7801, SchemaTestData.TestNamespaceIndex);
+            var resolver = new TestComplexTypeResolver
+            {
+                UseLoadScope = true,
+                InvalidateOnSuperType = primitive,
+                SuperTypeInvalidationsRemaining = persistent ? 10 : 1
+            };
+            resolver.AddDataType(new DataTypeNode { NodeId = primitive }, DataTypeIds.String);
+            resolver.AddDataType(CreateConcreteStructure(id, "DictionaryStructure", primitive), DataTypeIds.Structure);
+            if (dictionary)
+            {
+                // Loading the enum without a definition sends its whole dictionary through fallback.
+                AddStructureDictionary(resolver, id);
+            }
+            using var system = new ComplexTypeSystem(resolver, new DefaultComplexTypeFactory(), null!);
+            ExpandedNodeId requested = dictionary ? TestIds.EnumType : TestIds.StructureType;
+            if (persistent)
+            {
+                await Assert.ThatAsync(
+                    () => system.LoadTypeAsync(requested, throwOnError: true),
+                    Throws.InstanceOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadInvalidState))
+                    .ConfigureAwait(false);
+                Assert.That(resolver.Generation, Is.EqualTo(3));
+                Assert.That(resolver.FactoryBuilder.TryGetType(TestIds.StructureType, out _), Is.False);
+                Assert.That(system.GetDefinedDataTypeIds(), Does.Not.Contain(TestIds.StructureType));
+            }
+            else
+            {
+                _ = await system.LoadTypeAsync(requested, throwOnError: true).ConfigureAwait(false);
+                Assert.That(resolver.Generation, Is.EqualTo(1));
+                var binary = NodeId.ToExpandedNodeId(resolver.EncodingId(id, 1), resolver.NamespaceUris);
+                var xml = NodeId.ToExpandedNodeId(resolver.EncodingId(id, 1, xml: true), resolver.NamespaceUris);
+                Assert.That(resolver.Factory.TryGetEncodeableType(TestIds.StructureType, out var type), Is.True);
+                IEncodeable instance = type!.CreateInstance();
+                Assert.That(instance.BinaryEncodingId, Is.EqualTo(binary));
+                Assert.That(instance.XmlEncodingId, Is.EqualTo(xml));
+                Assert.That(resolver.Factory.TryGetEncodeableType(binary, out _), Is.True);
+                Assert.That(resolver.Factory.TryGetEncodeableType(xml, out _), Is.True);
+                Assert.That(resolver.EncodingBrowseCount(id), Is.EqualTo(2));
+            }
+            Assert.That(resolver.DictionaryLoadCount, Is.EqualTo(dictionary ? 1 : 0));
+            for (int i = 0; i < resolver.Generation; i++)
+            {
+                var stale = NodeId.ToExpandedNodeId(resolver.EncodingId(id, i), resolver.NamespaceUris);
+                var staleXml = NodeId.ToExpandedNodeId(resolver.EncodingId(id, i, xml: true), resolver.NamespaceUris);
+                Assert.That(resolver.FactoryBuilder.TryGetType(stale, out _), Is.False);
+                Assert.That(resolver.FactoryBuilder.TryGetType(staleXml, out _), Is.False);
+            }
+        }
+
+        /// <summary>
+        /// An OptionSet can also need a server read between encoding lookup and construction.
+        /// </summary>
+        [Test]
+        public async Task EncodingInvalidationDuringOptionSetValuesReadAsync()
+        {
+            var resolver = new TestComplexTypeResolver { UseLoadScope = true, InvalidateOnEnumRead = true };
+            NodeId id = TestIds.OptionSetNodeId;
+            resolver.AddDataType(new DataTypeNode
+            {
+                NodeId = id,
+                BrowseName = new QualifiedName("Flags", id.NamespaceIndex),
+                IsAbstract = false
+            }, DataTypeIds.OptionSet);
+            ArrayOf<LocalizedText> bits = [LocalizedText.From("First")];
+            resolver.SetEnumTypeArray(id, new Variant(bits));
+            using var system = new ComplexTypeSystem(resolver, new DefaultComplexTypeFactory(), null!);
+
+            Assert.That(await system.LoadAsync(throwOnError: true).ConfigureAwait(false), Is.True);
+            var stale = NodeId.ToExpandedNodeId(resolver.EncodingId(id, 0), resolver.NamespaceUris);
+            var current = NodeId.ToExpandedNodeId(resolver.EncodingId(id, 1), resolver.NamespaceUris);
+            Assert.That(resolver.Factory.TryGetEncodeableType(stale, out _), Is.False);
+            Assert.That(resolver.Factory.TryGetEncodeableType(current, out var type), Is.True);
+            Assert.That(type!.CreateInstance().BinaryEncodingId, Is.EqualTo(current));
+            Assert.That(resolver.EncodingBrowseCount(id), Is.EqualTo(2));
         }
 
         /// <summary>
@@ -545,8 +625,11 @@ namespace Opc.Ua.Schema.Tests
                 builder,
                 optionSetNode,
                 TestIds.OptionSetType,
-                new ExpandedNodeId(new NodeId(7701, SchemaTestData.TestNamespaceIndex), SchemaTestData.TestNamespace),
-                ExpandedNodeId.Null,
+                new ComplexTypeSystem.EncodingSnapshot(
+                    [],
+                    new ExpandedNodeId(
+                        new NodeId(7701, SchemaTestData.TestNamespaceIndex), SchemaTestData.TestNamespace),
+                    ExpandedNodeId.Null),
                 CancellationToken.None);
 
             Assert.Multiple(() =>
@@ -584,8 +667,11 @@ namespace Opc.Ua.Schema.Tests
                 definition,
                 new QualifiedName("DirectStructure", SchemaTestData.TestNamespaceIndex),
                 TestIds.StructureType,
-                new ExpandedNodeId(new NodeId(7702, SchemaTestData.TestNamespaceIndex), SchemaTestData.TestNamespace),
-                ExpandedNodeId.Null,
+                new ComplexTypeSystem.EncodingSnapshot(
+                    [],
+                    new ExpandedNodeId(
+                        new NodeId(7702, SchemaTestData.TestNamespaceIndex), SchemaTestData.TestNamespace),
+                    ExpandedNodeId.Null),
                 CancellationToken.None);
             var missingDefinition = new StructureDefinition
             {
@@ -603,8 +689,7 @@ namespace Opc.Ua.Schema.Tests
                 missingDefinition,
                 new QualifiedName("MissingStructure", SchemaTestData.TestNamespaceIndex),
                 new ExpandedNodeId(new NodeId(7998, SchemaTestData.TestNamespaceIndex), SchemaTestData.TestNamespace),
-                ExpandedNodeId.Null,
-                ExpandedNodeId.Null,
+                default(ComplexTypeSystem.EncodingSnapshot),
                 CancellationToken.None);
 
             Assert.Multiple(() =>
@@ -652,8 +737,7 @@ namespace Opc.Ua.Schema.Tests
                 definition,
                 new QualifiedName("SubtypedFieldStructure", SchemaTestData.TestNamespaceIndex),
                 new ExpandedNodeId(new NodeId(7802, SchemaTestData.TestNamespaceIndex), SchemaTestData.TestNamespace),
-                ExpandedNodeId.Null,
-                ExpandedNodeId.Null,
+                default(ComplexTypeSystem.EncodingSnapshot),
                 CancellationToken.None);
 
             Assert.Multiple(() =>
@@ -1019,6 +1103,19 @@ namespace Opc.Ua.Schema.Tests
             return new EnumDefinition { Fields = fields };
         }
 
+        private static void AddStructureDictionary(TestComplexTypeResolver resolver, NodeId id)
+        {
+            NodeId enumDescription = new(8601, SchemaTestData.TestNamespaceIndex);
+            NodeId structureDescription = new(8602, SchemaTestData.TestNamespaceIndex);
+            resolver.AddDataType(
+                new DataTypeNode { NodeId = TestIds.EnumNodeId, BrowseName = new QualifiedName("DictionaryEnum") },
+                DataTypeIds.Enumeration);
+            resolver.AddDictionaryDescription(enumDescription, TestIds.EnumNodeId);
+            resolver.AddDictionaryDescription(structureDescription, id);
+            resolver.DataTypeSystem[new NodeId(9600, SchemaTestData.TestNamespaceIndex)] =
+                CreateBinaryDictionary(enumDescription, structureDescription);
+        }
+
         private static DataDictionary CreateBinaryDictionary(
             NodeId enumDescriptionId,
             NodeId structureDescriptionId)
@@ -1181,6 +1278,12 @@ namespace Opc.Ua.Schema.Tests
 
             public int BulkInvalidationsRemaining { get; set; }
 
+            public NodeId InvalidateOnSuperType { get; set; }
+
+            public int SuperTypeInvalidationsRemaining { get; set; }
+
+            public bool InvalidateOnEnumRead { get; set; }
+
             public void AdvanceGenerationDuringEncodingBrowse(NodeId nodeId, int changes = 1)
             {
                 m_generationChangeNodeId = nodeId;
@@ -1192,10 +1295,11 @@ namespace Opc.Ua.Schema.Tests
                 return m_encodingBrowseCounts.TryGetValue(nodeId, out int count) ? count : 0;
             }
 
-            public NodeId EncodingId(NodeId nodeId, long generation)
+            public NodeId EncodingId(NodeId nodeId, long generation, bool xml = false)
             {
                 Assert.That(nodeId.TryGetValue(out uint identifier), Is.True);
-                return new NodeId(50000 + ((uint)generation * 20000) + identifier, nodeId.NamespaceIndex);
+                uint offset = xml ? 60000u : 50000u;
+                return new NodeId(offset + ((uint)generation * 20000) + identifier, nodeId.NamespaceIndex);
             }
 
             IComplexTypeLoadScope? IComplexTypeLoadScopeProvider.BeginLoad()
@@ -1294,8 +1398,7 @@ namespace Opc.Ua.Schema.Tests
                 }
                 long generation = Generation;
                 NodeId binaryEncoding = EncodingId(localNodeId, generation);
-                Assert.That(binaryEncoding.TryGetValue(out uint identifier), Is.True);
-                var xmlEncoding = new NodeId(identifier + 10000, localNodeId.NamespaceIndex);
+                NodeId xmlEncoding = EncodingId(localNodeId, generation, xml: true);
                 ArrayOf<NodeId> encodings = new[] { binaryEncoding, xmlEncoding };
                 if (localNodeId == m_generationChangeNodeId && m_encodingInvalidationsRemaining > 0)
                 {
@@ -1350,13 +1453,24 @@ namespace Opc.Ua.Schema.Tests
                 ExpandedNodeId nodeId,
                 CancellationToken ct = default)
             {
+                if (InvalidateOnEnumRead)
+                {
+                    InvalidateOnEnumRead = false;
+                    _ = Interlocked.Increment(ref m_generation);
+                }
                 NodeId localNodeId = ExpandedNodeId.ToNodeId(nodeId, NamespaceUris);
                 return Task.FromResult(m_enumTypeArrays.TryGetValue(localNodeId, out Variant value) ? value : default);
             }
 
-            public Task<NodeId> FindSuperTypeAsync(NodeId typeId, CancellationToken ct = default)
+            public async Task<NodeId> FindSuperTypeAsync(NodeId typeId, CancellationToken ct = default)
             {
-                return Task.FromResult(m_superTypes.TryGetValue(typeId, out NodeId superType) ? superType : NodeId.Null);
+                if (typeId == InvalidateOnSuperType && SuperTypeInvalidationsRemaining > 0)
+                {
+                    await Task.Yield();
+                    SuperTypeInvalidationsRemaining--;
+                    _ = Interlocked.Increment(ref m_generation);
+                }
+                return m_superTypes.TryGetValue(typeId, out NodeId superType) ? superType : NodeId.Null;
             }
 
             private sealed class TestLoadScope : IComplexTypeLoadScope

@@ -633,22 +633,16 @@ namespace Opc.Ua
                                 IEncodeableType? complexType = null;
                                 if (structureDefinition != null)
                                 {
-                                    ArrayOf<NodeId> encodingIds;
-                                    ExpandedNodeId xmlEncodingId;
-                                    (encodingIds, binaryEncodingId, xmlEncodingId)
-                                        = await load.GetEncodingsAsync(typeId, ct)
-                                        .ConfigureAwait(false);
                                     try
                                     {
-                                        // build the actual .NET structured type in assembly
                                         (complexType, missingTypeIds)
-                                            = await AddStructuredTypeAsync(
+                                            = await BuildAndRegisterTypeAsync(
+                                                load,
                                                 complexTypeBuilder,
+                                                dataTypeNode,
                                                 structureDefinition,
-                                                dataTypeNode.BrowseName,
                                                 typeId,
-                                                binaryEncodingId,
-                                                xmlEncodingId,
+                                                fromDictionary: true,
                                                 ct)
                                             .ConfigureAwait(false);
                                     }
@@ -658,15 +652,8 @@ namespace Opc.Ua
                                         continue;
                                     }
 
-                                    // Add new type to factory
                                     if (complexType != null)
                                     {
-                                        // match namespace and add new type to type factory
-                                        foreach (NodeId encodingId in encodingIds)
-                                        {
-                                            AddEncodeableType(encodingId, complexType);
-                                        }
-                                        AddEncodeableType(typeId, complexType);
                                         XmlQualifiedName qName =
                                             structuredObject.QName
                                             ?? new XmlQualifiedName(
@@ -909,27 +896,18 @@ namespace Opc.Ua
                                 dataTypeNode);
                             if (structureDefinition != null)
                             {
-                                (
-                                    ArrayOf<NodeId> encodingIds,
-                                    ExpandedNodeId binaryEncodingId,
-                                    ExpandedNodeId xmlEncodingId
-                                ) = await load.GetEncodingsAsync(structType.NodeId, ct)
+                                List<ExpandedNodeId>? missingTypeIds;
+                                (newType, missingTypeIds) = await BuildAndRegisterTypeAsync(
+                                        load,
+                                        complexTypeBuilder,
+                                        dataTypeNode,
+                                        structureDefinition,
+                                        structType.NodeId,
+                                        fromDictionary: false,
+                                        ct)
                                     .ConfigureAwait(false);
                                 try
                                 {
-                                    ExpandedNodeId typeId = NormalizeExpandedNodeId(
-                                        structType.NodeId);
-                                    List<ExpandedNodeId>? missingTypeIds;
-                                    (newType, missingTypeIds) = await AddStructuredTypeAsync(
-                                            complexTypeBuilder,
-                                            structureDefinition,
-                                            dataTypeNode.BrowseName,
-                                            typeId,
-                                            binaryEncodingId,
-                                            xmlEncodingId,
-                                            ct)
-                                        .ConfigureAwait(false);
-
                                     if (missingTypeIds?.Count > 0)
                                     {
                                         var missingTypeIdsFromWorkList
@@ -967,19 +945,11 @@ namespace Opc.Ua
                                 {
                                     m_logger.SkipTypeNotSupported(dataTypeNode.BrowseName.Name);
                                 }
-                                catch (Exception ex) when (ex is not UnstableTypeDiscoveryException)
+                                catch (Exception ex) when (ex is not UnstableTypeDiscoveryException
+                                    and not OperationCanceledException)
                                 {
-                                    // creating the new type failed, likely a missing dependency, retry later
+                                    // Retry the missing dependency on the next pass.
                                     retryAddStructType = true;
-                                }
-
-                                if (newType != null)
-                                {
-                                    foreach (NodeId encodingId in encodingIds)
-                                    {
-                                        AddEncodeableType(encodingId, newType);
-                                    }
-                                    AddEncodeableType(structType.NodeId, newType);
                                 }
                             }
 
@@ -999,22 +969,15 @@ namespace Opc.Ua
                                     // ByteStrings; field semantics come from an
                                     // EnumDefinition or the OptionSetValues
                                     // property.
-                                    (
-                                        ArrayOf<NodeId> encodingIds,
-                                        ExpandedNodeId binaryEncodingId,
-                                        ExpandedNodeId xmlEncodingId
-                                    ) = await load.GetEncodingsAsync(structType.NodeId, ct)
-                                        .ConfigureAwait(false);
-                                    ExpandedNodeId typeId = NormalizeExpandedNodeId(
-                                        structType.NodeId);
                                     try
                                     {
-                                        newType = await AddOptionSetTypeAsync(
+                                        (newType, _) = await BuildAndRegisterTypeAsync(
+                                                load,
                                                 complexTypeBuilder,
                                                 dataTypeNode,
-                                                typeId,
-                                                binaryEncodingId,
-                                                xmlEncodingId,
+                                                null,
+                                                structType.NodeId,
+                                                fromDictionary: false,
                                                 ct)
                                             .ConfigureAwait(false);
                                     }
@@ -1029,15 +992,7 @@ namespace Opc.Ua
                                             dataTypeNode.BrowseName.Name);
                                         continue;
                                     }
-                                    if (newType != null)
-                                    {
-                                        foreach (NodeId encodingId in encodingIds)
-                                        {
-                                            AddEncodeableType(encodingId, newType);
-                                        }
-                                        AddEncodeableType(structType.NodeId, newType);
-                                    }
-                                    else
+                                    if (newType == null)
                                     {
                                         m_logger.SkipOptionSetSubType(dataTypeNode.BrowseName.Name);
                                     }
@@ -1371,6 +1326,75 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Keep encoding lookup, field resolution and registration in the same discovery generation.
+        /// A null structure definition selects the inherited OptionSet layout.
+        /// </summary>
+        private async ValueTask<(IEncodeableType? Type, List<ExpandedNodeId>? MissingTypes)> BuildAndRegisterTypeAsync(
+            TypeLoad load,
+            IComplexTypeBuilder builder,
+            DataTypeNode node,
+            StructureDefinition? definition,
+            ExpandedNodeId typeId,
+            bool fromDictionary,
+            CancellationToken ct)
+        {
+            ExpandedNodeId normalizedId = fromDictionary ? typeId : NormalizeExpandedNodeId(typeId);
+            for (int attempt = 0; attempt < MaxDiscoveryAttempts; attempt++)
+            {
+                ct.ThrowIfCancellationRequested();
+                EncodingSnapshot encodings = await load.GetEncodingsAsync(typeId, ct).ConfigureAwait(false);
+                if (!encodings.IsCurrent)
+                {
+                    continue;
+                }
+
+                IEncodeableType? type;
+                List<ExpandedNodeId>? missingTypes = null;
+                if (definition != null)
+                {
+                    try
+                    {
+                        (type, missingTypes) = await AddStructuredTypeAsync(
+                            builder, definition, node.BrowseName, normalizedId, encodings, ct).ConfigureAwait(false);
+                    }
+                    catch (DataTypeNotSupportedException) when (!fromDictionary)
+                    {
+                        m_logger.SkipTypeNotSupported(node.BrowseName.Name);
+                        return (null, null);
+                    }
+                    catch (Exception ex) when (!fromDictionary &&
+                        ex is not UnstableTypeDiscoveryException and not OperationCanceledException)
+                    {
+                        // Only construction failures can be missing dependencies. Let Browse
+                        // and registration errors propagate to the caller.
+                        return (null, null);
+                    }
+                }
+                else
+                {
+                    type = await AddOptionSetTypeAsync(
+                        builder, node, normalizedId, encodings, ct).ConfigureAwait(false);
+                }
+
+                ct.ThrowIfCancellationRequested();
+                if (!encodings.IsCurrent)
+                {
+                    continue;
+                }
+                if (type != null)
+                {
+                    foreach (NodeId encodingId in encodings.Ids)
+                    {
+                        AddEncodeableType(encodingId, type);
+                    }
+                    AddEncodeableType(typeId, type);
+                }
+                return (type, missingTypes);
+            }
+            throw new UnstableTypeDiscoveryException();
+        }
+
+        /// <summary>
         /// Add an OptionSet type defined in a DataType node whose wire
         /// format is the inherited <c>Value</c>/<c>ValidBits</c>
         /// ByteStrings of the abstract <c>OptionSet</c> DataType.
@@ -1379,8 +1403,7 @@ namespace Opc.Ua
             IComplexTypeBuilder complexTypeBuilder,
             DataTypeNode dataTypeNode,
             ExpandedNodeId typeId,
-            ExpandedNodeId binaryEncodingId,
-            ExpandedNodeId xmlEncodingId,
+            EncodingSnapshot encodings,
             CancellationToken ct = default)
         {
             QualifiedName name = dataTypeNode.BrowseName;
@@ -1406,7 +1429,7 @@ namespace Opc.Ua
                 }
             }
 
-            if (enumDefinition == null)
+            if (enumDefinition == null || !encodings.IsCurrent)
             {
                 return null;
             }
@@ -1417,12 +1440,14 @@ namespace Opc.Ua
             IEncodeableType optionSetType = complexTypeBuilder.AddOptionSetType(
                 name,
                 typeId,
-                binaryEncodingId,
-                xmlEncodingId,
+                encodings.BinaryId,
+                encodings.XmlId,
                 enumDefinition);
 
-            // Add EnumDefinition to cache once the type was created
-            AddDataTypeDefinitionToCache(dataTypeNode.NodeId, name, enumDefinition);
+            if (encodings.IsCurrent)
+            {
+                AddDataTypeDefinitionToCache(dataTypeNode.NodeId, name, enumDefinition);
+            }
             return optionSetType;
         }
 
@@ -1468,8 +1493,7 @@ namespace Opc.Ua
             StructureDefinition structureDefinition,
             QualifiedName typeName,
             ExpandedNodeId complexTypeId,
-            ExpandedNodeId binaryEncodingId,
-            ExpandedNodeId xmlEncodingId,
+            EncodingSnapshot encodings,
             CancellationToken ct = default)
         {
             // init missing type list
@@ -1538,7 +1562,9 @@ namespace Opc.Ua
                 }
             }
 
-            if (missingTypes != null)
+            // Reflection.Emit cannot redefine a type in the same module. Discard stale field
+            // resolution before touching the builder or the definition cache.
+            if (missingTypes != null || !encodings.IsCurrent)
             {
                 return (null, missingTypes);
             }
@@ -1550,14 +1576,11 @@ namespace Opc.Ua
                 structureDefinition.Fields = resolvedFields;
             }
 
-            // Add StructureDefinition to cache
-            AddDataTypeDefinitionToCache(localDataTypeId, typeName, structureDefinition);
-
             IComplexTypeFieldBuilder fieldBuilder = complexTypeBuilder.AddStructuredType(
                 typeName,
                 structureDefinition);
 
-            fieldBuilder.AddTypeIdAttribute(complexTypeId, binaryEncodingId, xmlEncodingId);
+            fieldBuilder.AddTypeIdAttribute(complexTypeId, encodings.BinaryId, encodings.XmlId);
 
             int order = 1;
             List<IType?>.Enumerator typeListEnumerator = typeList.GetEnumerator();
@@ -1590,7 +1613,12 @@ namespace Opc.Ua
                 order++;
             }
 
-            return (fieldBuilder.CreateType(), missingTypes);
+            IEncodeableType type = fieldBuilder.CreateType();
+            if (encodings.IsCurrent)
+            {
+                AddDataTypeDefinitionToCache(localDataTypeId, typeName, structureDefinition);
+            }
+            return (type, missingTypes);
         }
 
         private void AddDataTypeDefinitionToCache(
@@ -1798,6 +1826,22 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// The IDs used for type attributes and factory registration belong to one discovery generation.
+        /// </summary>
+        internal readonly record struct EncodingSnapshot(
+            ArrayOf<NodeId> Ids,
+            ExpandedNodeId BinaryId,
+            ExpandedNodeId XmlId,
+            IComplexTypeLoadScope? Scope = null,
+            long Generation = 0)
+        {
+            /// <summary>
+            /// Whether the IDs are still valid after asynchronous field resolution.
+            /// </summary>
+            public bool IsCurrent => Scope == null || Scope.Generation == Generation;
+        }
+
+        /// <summary>
         /// Reuse encoding lookups across dependency retries and the dictionary fallback, but not across loads.
         /// </summary>
         private sealed class TypeLoad : IDisposable
@@ -1837,44 +1881,24 @@ namespace Opc.Ua
                 await PrefetchEncodingsCoreAsync(types, ct).ConfigureAwait(false);
             }
 
-            public async ValueTask<(
-                ArrayOf<NodeId> encodings,
-                ExpandedNodeId binaryEncodingId,
-                ExpandedNodeId xmlEncodingId
-            )> GetEncodingsAsync(
-                ExpandedNodeId typeId,
-                CancellationToken ct)
+            public async ValueTask<EncodingSnapshot> GetEncodingsAsync(ExpandedNodeId typeId, CancellationToken ct)
             {
                 var localId = ExpandedNodeId.ToNodeId(typeId, m_resolver.NamespaceUris);
                 ExpandedNodeId key = localId.IsNull ? typeId : localId;
-                if (m_scope == null)
+                long generation = RefreshGeneration();
+                if (m_scope != null && m_encodings.TryGetValue(key, out EncodingSnapshot cached))
                 {
-                    return await m_resolver.BrowseForEncodingsAsync(typeId, s_supportedEncodings, ct)
-                        .ConfigureAwait(false);
+                    return cached;
                 }
 
-                for (int attempt = 0; attempt < MaxDiscoveryAttempts; attempt++)
+                var (ids, binary, xml) = await m_resolver.BrowseForEncodingsAsync(typeId, s_supportedEncodings, ct)
+                    .ConfigureAwait(false);
+                var snapshot = new EncodingSnapshot(ids, binary, xml, m_scope, generation);
+                if (m_scope != null && snapshot.IsCurrent)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    long generation = RefreshGeneration();
-                    if (!m_encodings.TryGetValue(key, out var encodings))
-                    {
-                        encodings = await m_resolver.BrowseForEncodingsAsync(
-                            typeId,
-                            s_supportedEncodings,
-                            ct).ConfigureAwait(false);
-                        if (m_scope.Generation != generation)
-                        {
-                            continue;
-                        }
-                        m_encodings.Add(key, encodings);
-                    }
-                    if (m_scope.Generation == generation)
-                    {
-                        return encodings;
-                    }
+                    m_encodings.Add(key, snapshot);
                 }
-                throw new UnstableTypeDiscoveryException();
+                return snapshot;
             }
 
             private async ValueTask PrefetchEncodingsCoreAsync(IList<INode> types, CancellationToken ct)
@@ -1946,8 +1970,7 @@ namespace Opc.Ua
 
             private readonly IComplexTypeResolver m_resolver;
             private readonly IComplexTypeLoadScope? m_scope;
-            private readonly Dictionary<ExpandedNodeId, (ArrayOf<NodeId>, ExpandedNodeId, ExpandedNodeId)>
-                m_encodings = [];
+            private readonly Dictionary<ExpandedNodeId, EncodingSnapshot> m_encodings = [];
             private readonly HashSet<ExpandedNodeId> m_prefetchedEncodings = [];
             private long m_generation;
         }
