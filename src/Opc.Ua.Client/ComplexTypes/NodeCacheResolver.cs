@@ -189,7 +189,7 @@ namespace Opc.Ua.Client.ComplexTypes
                         ct)
                         .ConfigureAwait(false);
                 }
-                catch (ServiceResultException exception)
+                catch (ServiceResultException exception) when (exception is not UnstableTypeDiscoveryException)
                 {
                     m_logger.DictionaryLoadErrorDictionaryDitionaryIdErrorMessage(
                         dictionaryNodeId, exception.Message);
@@ -294,7 +294,7 @@ namespace Opc.Ua.Client.ComplexTypes
                         }
                         DataTypeSystem[dictionaryId] = dictionaryToLoad;
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (ex is not UnstableTypeDiscoveryException)
                     {
                         m_logger.DictionaryLoadErrorDictionaryDitionaryIdErrorMessage(
                             r.NodeId,

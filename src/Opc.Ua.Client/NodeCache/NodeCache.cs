@@ -166,9 +166,9 @@ namespace Opc.Ua.Client
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdInvalid);
             }
-            while (true)
+            for (int attempt = 0; ; attempt++)
             {
-                ct.ThrowIfCancellationRequested();
+                CheckFetchAttempt(attempt, ct);
                 CacheStamp generation = GetCacheStamp(nodeId);
                 if (TryGetNode(nodeId, generation, out INode? node))
                 {
@@ -228,9 +228,9 @@ namespace Opc.Ua.Client
             ArrayOf<NodeId> nodeIds,
             CancellationToken ct)
         {
-            while (true)
+            for (int attempt = 0; ; attempt++)
             {
-                ct.ThrowIfCancellationRequested();
+                CheckFetchAttempt(attempt, ct);
                 var result = new List<INode?>(nodeIds.Count);
                 var notFound = new List<NodeId>();
                 var generations = new Dictionary<NodeId, CacheStamp>(NodeIdComparer.Default);
@@ -787,7 +787,7 @@ namespace Opc.Ua.Client
                 }
                 return references;
             }
-            catch (Exception e) when (e is not OperationCanceledException)
+            catch (Exception e) when (e is not OperationCanceledException and not UnstableTypeDiscoveryException)
             {
                 m_logger.CouldNotFetchReferencesNodeNodeId(
                     localId,
@@ -1297,9 +1297,9 @@ namespace Opc.Ua.Client
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdInvalid);
             }
-            while (true)
+            for (int attempt = 0; ; attempt++)
             {
-                ct.ThrowIfCancellationRequested();
+                CheckFetchAttempt(attempt, ct);
                 CacheStamp generation = GetCacheStamp(nodeId);
                 if (TryGetReferences(nodeId, out ArrayOf<ReferenceDescription> references))
                 {
@@ -1391,9 +1391,9 @@ namespace Opc.Ua.Client
             ArrayOf<NodeId> nodeIds,
             CancellationToken ct)
         {
-            while (true)
+            for (int attempt = 0; ; attempt++)
             {
-                ct.ThrowIfCancellationRequested();
+                CheckFetchAttempt(attempt, ct);
                 var results = new Dictionary<NodeId, ArrayOf<ReferenceDescription>>(nodeIds.Count);
                 var pending = new List<(NodeId Id, PendingFetch<ArrayOf<ReferenceDescription>> Fetch)>();
                 var ownedIds = new List<NodeId>();
@@ -1806,6 +1806,15 @@ namespace Opc.Ua.Client
                 stamp = new CacheStamp(m_clearGeneration);
                 m_nodeGenerations[id] = new WeakReference<CacheStamp>(stamp);
                 return stamp;
+            }
+        }
+
+        private void CheckFetchAttempt(int attempt, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (attempt >= ComplexTypeSystem.MaxDiscoveryAttempts && m_discovery.Value != null)
+            {
+                throw new UnstableTypeDiscoveryException();
             }
         }
 

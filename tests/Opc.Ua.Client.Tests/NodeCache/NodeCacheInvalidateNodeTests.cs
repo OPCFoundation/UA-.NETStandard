@@ -174,6 +174,84 @@ namespace Opc.Ua.Client.Tests
                 It.IsAny<CancellationToken>()), Times.Exactly(2));
         }
 
+        /// <summary>
+        /// A changing node must not keep a scoped Read or Browse inside the cache indefinitely.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task DiscoveryBoundsInvalidatedLookupsAsync(bool read, bool batch)
+        {
+            var id = new NodeId("changing", 2);
+            var context = CreateContextMock();
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+            int attempts = 0;
+            if (read && batch)
+            {
+                context.Setup(c => c.FetchNodesAsync(
+                        null, It.IsAny<ArrayOf<NodeId>>(), false, It.IsAny<CancellationToken>()))
+                    .Callback(Invalidate)
+                    .ReturnsAsync(new ResultSet<Node>([new Node { NodeId = id }], [ServiceResult.Good]));
+            }
+            else if (read)
+            {
+                context.Setup(c => c.FetchNodeAsync(
+                        null, id, NodeClass.Unspecified, false, It.IsAny<CancellationToken>()))
+                    .Callback(Invalidate)
+                    .ReturnsAsync(new Node { NodeId = id });
+            }
+            else
+            {
+                context.Setup(c => c.FetchReferencesAsync(null, id, It.IsAny<CancellationToken>()))
+                    .Callback(Invalidate)
+                    .ReturnsAsync([]);
+            }
+
+            using (cache.BeginDiscovery())
+            {
+                await Assert.ThatAsync(LookupAsync, Throws.InstanceOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadInvalidState))
+                    .ConfigureAwait(false);
+                Assert.That(attempts, Is.EqualTo(3));
+            }
+
+            // The same cache outside a load still retries until the node stabilizes.
+            attempts = 0;
+            await LookupAsync().ConfigureAwait(false);
+            Assert.That(attempts, Is.EqualTo(5));
+
+            void Invalidate()
+            {
+                if (++attempts <= 4)
+                {
+                    cache.InvalidateNode(id);
+                }
+            }
+
+            async Task LookupAsync()
+            {
+                if (read && batch)
+                {
+                    _ = await cache.GetNodesAsync([id], default).ConfigureAwait(false);
+                }
+                else if (read)
+                {
+                    _ = await cache.GetNodeAsync(id, default).ConfigureAwait(false);
+                }
+                else if (batch)
+                {
+                    _ = await cache.GetReferencesAsync(
+                        [id], [ReferenceTypeIds.HasEncoding], false, false, default).ConfigureAwait(false);
+                }
+                else
+                {
+                    _ = await cache.GetReferencesAsync(
+                        id, ReferenceTypeIds.HasEncoding, false, false, default).ConfigureAwait(false);
+                }
+            }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public async Task ActiveDiscoveryDoesNotReturnInvalidatedEntriesFromAnotherFlowAsync(bool clear)

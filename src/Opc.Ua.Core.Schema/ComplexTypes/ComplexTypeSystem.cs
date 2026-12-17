@@ -46,6 +46,11 @@ namespace Opc.Ua
         internal const int MaxSuperTypes = 100;
 
         /// <summary>
+        /// Maximum attempts per discovery lookup when model changes invalidate the result.
+        /// </summary>
+        internal const int MaxDiscoveryAttempts = 3;
+
+        /// <summary>
         /// The data type systems that were loaded
         /// </summary>
         public NodeIdDictionary<DataDictionary> DataTypeSystem
@@ -688,7 +693,7 @@ namespace Opc.Ua
                     }
                     allTypesLoaded = allTypesLoaded && structureList.Count == 0;
                 }
-                catch (UnstableEncodingException)
+                catch (UnstableTypeDiscoveryException)
                 {
                     // A changing model affects the load, not just this dictionary.
                     throw;
@@ -962,7 +967,7 @@ namespace Opc.Ua
                                 {
                                     m_logger.SkipTypeNotSupported(dataTypeNode.BrowseName.Name);
                                 }
-                                catch
+                                catch (Exception ex) when (ex is not UnstableTypeDiscoveryException)
                                 {
                                     // creating the new type failed, likely a missing dependency, retry later
                                     retryAddStructType = true;
@@ -1792,10 +1797,6 @@ namespace Opc.Ua
             }
         }
 
-        private sealed class UnstableEncodingException() : ServiceResultException(
-            StatusCodes.BadInvalidState,
-            "The address space changed repeatedly during encoding discovery. Retry the type load.");
-
         /// <summary>
         /// Reuse encoding lookups across dependency retries and the dictionary fallback, but not across loads.
         /// </summary>
@@ -1852,7 +1853,7 @@ namespace Opc.Ua
                         .ConfigureAwait(false);
                 }
 
-                for (int attempt = 0; attempt < MaxEncodingAttempts; attempt++)
+                for (int attempt = 0; attempt < MaxDiscoveryAttempts; attempt++)
                 {
                     ct.ThrowIfCancellationRequested();
                     long generation = RefreshGeneration();
@@ -1873,12 +1874,12 @@ namespace Opc.Ua
                         return encodings;
                     }
                 }
-                throw new UnstableEncodingException();
+                throw new UnstableTypeDiscoveryException();
             }
 
             private async ValueTask PrefetchEncodingsCoreAsync(IList<INode> types, CancellationToken ct)
             {
-                for (int attempt = 0; attempt < MaxEncodingAttempts; attempt++)
+                for (int attempt = 0; attempt < MaxDiscoveryAttempts; attempt++)
                 {
                     ct.ThrowIfCancellationRequested();
                     long generation = RefreshGeneration();
@@ -1928,7 +1929,7 @@ namespace Opc.Ua
                         return;
                     }
                 }
-                throw new UnstableEncodingException();
+                throw new UnstableTypeDiscoveryException();
             }
 
             private long RefreshGeneration()
@@ -1943,7 +1944,6 @@ namespace Opc.Ua
                 return generation;
             }
 
-            private const int MaxEncodingAttempts = 3;
             private readonly IComplexTypeResolver m_resolver;
             private readonly IComplexTypeLoadScope? m_scope;
             private readonly Dictionary<ExpandedNodeId, (ArrayOf<NodeId>, ExpandedNodeId, ExpandedNodeId)>
@@ -1965,6 +1965,13 @@ namespace Opc.Ua
             BrowseNames.DefaultXml
         ];
     }
+
+    /// <summary>
+    /// A type load could not obtain a stable result from the cache or resolver.
+    /// </summary>
+    internal sealed class UnstableTypeDiscoveryException() : ServiceResultException(
+        StatusCodes.BadInvalidState,
+        "The address space changed repeatedly during type discovery. Retry the type load.");
 
     /// <summary>
     /// Source-generated log messages for <see cref="ComplexTypeSystem"/>.

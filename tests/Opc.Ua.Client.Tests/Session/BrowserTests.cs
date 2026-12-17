@@ -439,6 +439,8 @@ namespace Opc.Ua.Client.Tests
         {
             using SessionMock session = SessionMock.Create();
             using var cancellation = new CancellationTokenSource();
+            var release = new TaskCompletionSource<IServiceResponse>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
             Exception expected = cancel
                 ? new OperationCanceledException(cancellation.Token)
                 : new ServiceResultException(StatusCodes.BadSecureChannelClosed);
@@ -451,7 +453,7 @@ namespace Opc.Ua.Client.Tests
                 {
                     if (request is BrowseNextRequest { ReleaseContinuationPoints: true })
                     {
-                        return new ValueTask<IServiceResponse>(new BrowseNextResponse { Results = [] });
+                        return new ValueTask<IServiceResponse>(release.Task);
                     }
                     Assert.That(ct, Is.EqualTo(cancellation.Token));
                     if (browseNext && request is BrowseRequest)
@@ -477,11 +479,20 @@ namespace Opc.Ua.Client.Tests
                     throw expected;
                 });
 
-            await Assert.ThatAsync(
-                () => session.ManagedBrowseAsync(
+            try
+            {
+                // The caller must see the original cancellation even if the release never replies.
+                Task browse = session.ManagedBrowseAsync(
                     null, null, [ObjectIds.RootFolder], 1, BrowseDirection.Forward,
-                    ReferenceTypeIds.HierarchicalReferences, true, 0, cancellation.Token),
-                Throws.Exception.With.SameAs(expected)).ConfigureAwait(false);
+                    ReferenceTypeIds.HierarchicalReferences, true, 0, cancellation.Token);
+                await Assert.ThatAsync(
+                    () => browse.WaitAsync(TimeSpan.FromSeconds(5)),
+                    Throws.Exception.With.SameAs(expected)).ConfigureAwait(false);
+            }
+            finally
+            {
+                release.TrySetResult(new BrowseNextResponse { Results = [] });
+            }
 
             session.Channel.Verify(
                 c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()),

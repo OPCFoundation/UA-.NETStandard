@@ -856,8 +856,8 @@ namespace Opc.Ua.Client
                 }
                 catch (OperationCanceledException)
                 {
-                    await ReleaseContinuationPointsAsync(session, nextContinuationPoints, logger)
-                        .ConfigureAwait(false);
+                    // The helper observes release failures. Do not wait for an unresponsive server.
+                    _ = ReleaseContinuationPointsAsync(session, nextContinuationPoints, logger).AsTask();
                     throw;
                 }
 
