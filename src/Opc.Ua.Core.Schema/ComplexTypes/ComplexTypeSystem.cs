@@ -477,7 +477,7 @@ namespace Opc.Ua
                 .ConfigureAwait(false)).ToList();
             allStructTypes ??= (await m_complexTypeResolver.LoadDataTypesAsync(DataTypeIds.Structure, true, ct: ct)
                 .ConfigureAwait(false)).ToList();
-            await load.PrefetchDictionaryEncodingsAsync(RemoveKnownTypes(allStructTypes), ct).ConfigureAwait(false);
+            await load.PrefetchDictionaryEncodingsAsync(allStructTypes.ToList(), ct).ConfigureAwait(false);
             var typeDictionary = new Dictionary<XmlQualifiedName, NodeId>();
 
             // strip known types from list
