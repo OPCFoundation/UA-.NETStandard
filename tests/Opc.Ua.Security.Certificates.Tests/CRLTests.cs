@@ -508,6 +508,74 @@ namespace Opc.Ua.Security.Certificates.Tests
             });
         }
 
+        [Test]
+        public void CrlBuilderNormalizesLowercaseUnsignedSerialNumbers()
+        {
+            const string paddedLowercaseHighBitHex = "00ab12";
+            const string unpaddedLowercaseHighBitHex = "cd34";
+            const string paddedLowercaseLowBitHex = "0012ef";
+
+            CrlBuilder crlBuilder = CrlBuilder
+                .Create(m_issuerCert.SubjectName, HashAlgorithmName.SHA256)
+                .SetThisUpdate(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc))
+                .SetNextUpdate(new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc))
+                .AddRevokedSerialNumbers([
+                    paddedLowercaseHighBitHex,
+                    unpaddedLowercaseHighBitHex,
+                    paddedLowercaseLowBitHex
+                ]);
+
+            IX509CRL builtCrl = X509PfxUtils.IsECDsaSignature(m_issuerCert)
+                ? crlBuilder.CreateForECDsa(m_issuerCert)
+                : crlBuilder.CreateForRSA(m_issuerCert);
+
+            using Certificate ab12Cert = CreateSignedLeafWithBigEndianSerial(
+                "CN=LowercaseAb12Leaf",
+                [0xAB, 0x12]);
+            using Certificate cd34Cert = CreateSignedLeafWithBigEndianSerial(
+                "CN=LowercaseCd34Leaf",
+                [0xCD, 0x34]);
+            using Certificate lowBitCert = CreateSignedLeafWithBigEndianSerial(
+                "CN=Lowercase12EfLeaf",
+                [0x12, 0xEF]);
+            using Certificate unrelated12Cert = CreateSignedLeafWithBigEndianSerial(
+                "CN=Unrelated12Leaf",
+                [0x12]);
+
+            var copiedCrl = new X509CRL(builtCrl);
+            var decodedCrl = new X509CRL(builtCrl.RawData);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(
+                    copiedCrl.RevokedCertificates[0].UserCertificate,
+                    Is.EqualTo(new byte[] { 0x12, 0xAB, 0x00 }));
+                Assert.That(
+                    copiedCrl.RevokedCertificates[0].UserCertificate,
+                    Is.EqualTo(decodedCrl.RevokedCertificates[0].UserCertificate));
+                Assert.That(
+                    copiedCrl.RevokedCertificates[1].UserCertificate,
+                    Is.EqualTo(new byte[] { 0x34, 0xCD, 0x00 }));
+                Assert.That(
+                    copiedCrl.RevokedCertificates[1].UserCertificate,
+                    Is.EqualTo(decodedCrl.RevokedCertificates[1].UserCertificate));
+                Assert.That(
+                    copiedCrl.RevokedCertificates[2].UserCertificate,
+                    Is.EqualTo(new byte[] { 0xEF, 0x12 }));
+                Assert.That(
+                    copiedCrl.RevokedCertificates[2].UserCertificate,
+                    Is.EqualTo(decodedCrl.RevokedCertificates[2].UserCertificate));
+                Assert.That(copiedCrl.IsRevoked(ab12Cert), Is.True);
+                Assert.That(decodedCrl.IsRevoked(ab12Cert), Is.True);
+                Assert.That(copiedCrl.IsRevoked(cd34Cert), Is.True);
+                Assert.That(decodedCrl.IsRevoked(cd34Cert), Is.True);
+                Assert.That(copiedCrl.IsRevoked(lowBitCert), Is.True);
+                Assert.That(decodedCrl.IsRevoked(lowBitCert), Is.True);
+                Assert.That(copiedCrl.IsRevoked(unrelated12Cert), Is.False);
+                Assert.That(decodedCrl.IsRevoked(unrelated12Cert), Is.False);
+            });
+        }
+
         private Certificate CreateSignedLeafWithBigEndianSerial(string subjectName, byte[] bigEndianSerial)
         {
             using RSA leafKey = RSA.Create(2048);

@@ -173,10 +173,16 @@ namespace Opc.Ua.Security.Certificates
 
         private static string NormalizeUnsignedSerialNumber(string serialNumber)
         {
-            byte[]? bigEndianBytes = serialNumber.FromHexString();
-            if (bigEndianBytes == null || bigEndianBytes.Length == 0)
+            if (string.IsNullOrEmpty(serialNumber))
             {
                 return serialNumber;
+            }
+
+            string normalized = serialNumber.ToUpperInvariant();
+            byte[]? bigEndianBytes = normalized.FromHexString();
+            if (bigEndianBytes == null || bigEndianBytes.Length == 0)
+            {
+                return normalized;
             }
 
             int start = 0;
@@ -189,14 +195,14 @@ namespace Opc.Ua.Security.Certificates
             {
                 if (start == 0)
                 {
-                    return "00" + serialNumber;
+                    return "00" + normalized;
                 }
                 start--;
             }
 
             return start == 0
-                ? serialNumber
-                : serialNumber.AsSpan(start * 2).ToString();
+                ? normalized
+                : normalized.AsSpan(start * 2).ToString();
         }
 
         /// <summary>
