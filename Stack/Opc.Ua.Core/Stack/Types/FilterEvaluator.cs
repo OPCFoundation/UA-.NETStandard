@@ -29,6 +29,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -50,6 +51,40 @@ namespace Opc.Ua
         private readonly IFilterContext m_context;
         private readonly IFilterTarget m_target;
         private readonly ILogger m_logger;
+
+        /// <summary>
+        /// The time in milliseconds that the Like elements of one evaluation may
+        /// take together. A Like element that runs out of it evaluates to NULL.
+        /// </summary>
+        private const int kMaxLikeMatchTimeMs = 100;
+
+        /// <summary>
+        /// The shortest time in milliseconds that the regular expression engine is
+        /// given for one match. Its clock can be as coarse as 16 ms, so a shorter
+        /// time could cut off a match that has only just started. A match that timed
+        /// out is tried once more with this time.
+        /// </summary>
+        private const int kMinLikeEngineTimeMs = 32;
+
+        /// <summary>
+        /// The longest pattern of a Like element that is matched. A Like element with
+        /// a longer pattern evaluates to NULL.
+        /// </summary>
+        internal const int kMaxLikePatternLength = 4096;
+
+        /// <summary>
+        /// What is left of the time for Like elements in the current evaluation.
+        /// </summary>
+        private TimeSpan m_likeTimeLeft;
+
+        /// <summary>
+        /// Matches a string against a regular expression within a timeout.
+        /// </summary>
+        /// <remarks>
+        /// Tests replace it to simulate a match that the engine cut off.
+        /// </remarks>
+        internal Func<string, string, TimeSpan, bool> RegexIsMatch { get; set; }
+            = (input, expression, timeout) => Regex.IsMatch(input, expression, RegexOptions.None, timeout);
 
         /// <summary>
         /// Create evaluator
@@ -82,6 +117,8 @@ namespace Opc.Ua
                 {
                     return true;
                 }
+
+                m_likeTimeLeft = TimeSpan.FromMilliseconds(kMaxLikeMatchTimeMs);
 
                 bool? result = Evaluate(0) as bool?;
                 return result ?? false;
@@ -516,9 +553,32 @@ namespace Opc.Ua
         /// </summary>
         /// <param name="target">String to check for a pattern match.</param>
         /// <param name="pattern">Pattern to match with the target string.</param>
-        /// <returns>true if the target string matches the pattern, otherwise false.</returns>
-        private static bool Match(string target, string pattern)
+        /// <returns>
+        /// true if the target string matches the pattern, otherwise false. null if
+        /// the time for Like elements in this evaluation ran out or the pattern is
+        /// longer than <see cref="kMaxLikePatternLength"/>.
+        /// </returns>
+        private bool? Match(string target, string pattern)
         {
+            // The Client chooses the pattern, and some patterns take the regular
+            // expression engine very long. All Like elements of one evaluation share
+            // one time limit, so their number does not multiply it.
+            if (m_likeTimeLeft <= TimeSpan.Zero)
+            {
+                return null;
+            }
+
+            // A pattern over the length limit is not handed to the engine.
+            if (pattern.Length > kMaxLikePatternLength)
+            {
+                m_logger.LogDebug(
+                    "A Like element of a filter was not evaluated and is treated as NULL: its pattern has " +
+                    "{PatternLength} characters, more than the {Limit} that are matched.",
+                    pattern.Length,
+                    kMaxLikePatternLength);
+                return null;
+            }
+
             string expression = pattern;
 
             // 1) Suppress unused regular expression characters with special meaning
@@ -539,7 +599,62 @@ namespace Opc.Ua
             // replace all "[!" with "[^", except "\[!"
             expression = ReplaceBrackets.Replace(expression, "[^");
 
-            return Regex.IsMatch(target, expression);
+            // The conversion above does not count against the time for Like elements:
+            // it is a fixed set of linear replacements chosen by the Server, and the
+            // first conversion in a process also pays for starting those expressions.
+            // Counting it could cut off a Like element before the engine even ran.
+            long start = Stopwatch.GetTimestamp();
+
+            // the engine gets what is left of the time, but not less than its clock
+            // can measure.
+            double engineTimeMs = Math.Max(
+                Math.Ceiling(m_likeTimeLeft.TotalMilliseconds),
+                kMinLikeEngineTimeMs);
+
+            try
+            {
+                bool isMatch;
+                try
+                {
+                    isMatch = RegexIsMatch(target, expression, TimeSpan.FromMilliseconds(engineTimeMs));
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    // The engine measures wall-clock time, so a match can also time out
+                    // because the thread was not scheduled, or because the first match in
+                    // a process compiled the engine itself. A pattern that is slow to
+                    // match is slow again, while a match that was only delayed now
+                    // answers at once: try it one more time with the shortest time.
+                    isMatch = RegexIsMatch(target, expression, TimeSpan.FromMilliseconds(kMinLikeEngineTimeMs));
+                }
+
+                m_likeTimeLeft -= ToTimeSpan(Stopwatch.GetTimestamp() - start);
+                return isMatch;
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                m_likeTimeLeft = TimeSpan.Zero;
+                m_logger.LogDebug(
+                    "The Like elements of a filter were not evaluated within {Limit} ms and are treated as NULL " +
+                    "(pattern length {PatternLength}, string length {TargetLength}).",
+                    kMaxLikeMatchTimeMs,
+                    pattern.Length,
+                    target.Length);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Converts a number of Stopwatch ticks to a time span.
+        /// </summary>
+        /// <remarks>
+        /// It is converted in ticks: TimeSpan.FromSeconds rounds to milliseconds on
+        /// .NET Framework, which would not count a match that takes less than half of one.
+        /// </remarks>
+        private static TimeSpan ToTimeSpan(long stopwatchTicks)
+        {
+            return TimeSpan.FromTicks(
+                (long)((double)stopwatchTicks * TimeSpan.TicksPerSecond / Stopwatch.Frequency));
         }
 
         /// <summary>
@@ -1930,7 +2045,7 @@ namespace Opc.Ua
         /// <summary>
         /// Like FilterOperator
         /// </summary>
-        private bool Like(ContentFilterElement element)
+        private bool? Like(ContentFilterElement element)
         {
             FilterOperand[] operands = GetOperands(element, 2);
 
