@@ -4,7 +4,6 @@
 using System;
 using System.Collections.Generic;
 using System.Formats.Asn1;
-using System.Linq;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -155,6 +154,8 @@ namespace Opc.Ua.Security.Certificates
         /// <param name="serialNumbers">The array of serial numbers to revoke.</param>
         /// <param name="crlReason">The revocation reason</param>
         /// <exception cref="ArgumentNullException"><paramref name="serialNumbers"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="serialNumbers"/> contains a <c>null</c> entry.</exception>
+        /// <exception cref="FormatException">A serial number is empty, has odd length, or contains non-hexadecimal characters.</exception>
         public CrlBuilder AddRevokedSerialNumbers(
             string[] serialNumbers,
             CRLReason crlReason = CRLReason.Unspecified)
@@ -164,45 +165,66 @@ namespace Opc.Ua.Security.Certificates
                 throw new ArgumentNullException(nameof(serialNumbers));
             }
 
-            m_revokedCertificates.AddRange(
-                [.. serialNumbers.Select(s => new RevokedCertificate(
-                    NormalizeUnsignedSerialNumber(s),
-                    crlReason))]);
+            var revokedCertificates = new List<RevokedCertificate>(serialNumbers.Length);
+            foreach (string serialNumber in serialNumbers)
+            {
+                if (serialNumber == null)
+                {
+                    throw new ArgumentException(
+                        "Serial numbers cannot contain null entries.",
+                        nameof(serialNumbers));
+                }
+
+                revokedCertificates.Add(new RevokedCertificate(
+                    NormalizeUnsignedSerialNumber(serialNumber),
+                    crlReason));
+            }
+
+            m_revokedCertificates.AddRange(revokedCertificates);
             return this;
         }
 
         private static string NormalizeUnsignedSerialNumber(string serialNumber)
         {
-            if (string.IsNullOrEmpty(serialNumber))
+            if (serialNumber.Length == 0 || (serialNumber.Length & 1) != 0)
             {
-                return serialNumber;
+                throw new FormatException(
+                    "Certificate serial number must be a non-empty hexadecimal string with even length.");
+            }
+
+            for (int i = 0; i < serialNumber.Length; i++)
+            {
+                char c = serialNumber[i];
+                bool isHex = c is (>= '0' and <= '9') or (>= 'A' and <= 'F') or (>= 'a' and <= 'f');
+                if (!isHex)
+                {
+                    throw new FormatException(
+                        "Certificate serial number must contain only hexadecimal characters.");
+                }
             }
 
             string normalized = serialNumber.ToUpperInvariant();
-            byte[]? bigEndianBytes = normalized.FromHexString();
-            if (bigEndianBytes == null || bigEndianBytes.Length == 0)
-            {
-                return normalized;
-            }
-
             int start = 0;
-            while (start < bigEndianBytes.Length - 1 && bigEndianBytes[start] == 0)
+            int lastByteOffset = normalized.Length - 2;
+            while (start < lastByteOffset &&
+                normalized[start] == '0' &&
+                normalized[start + 1] == '0')
             {
-                start++;
+                start += 2;
             }
 
-            if ((bigEndianBytes[start] & 0x80) != 0)
+            if (normalized[start] >= '8')
             {
                 if (start == 0)
                 {
                     return "00" + normalized;
                 }
-                start--;
+                start -= 2;
             }
 
             return start == 0
                 ? normalized
-                : normalized.AsSpan(start * 2).ToString();
+                : normalized.AsSpan(start).ToString();
         }
 
         /// <summary>

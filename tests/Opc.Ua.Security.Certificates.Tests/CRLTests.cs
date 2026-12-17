@@ -576,6 +576,49 @@ namespace Opc.Ua.Security.Certificates.Tests
             });
         }
 
+        [TestCase("00 12 34")]
+        [TestCase("00-12-34")]
+        [TestCase("00GG34")]
+        [TestCase("0x1234")]
+        [TestCase(" 0012 ")]
+        [TestCase("")]
+        [TestCase("1")]
+        [TestCase("001")]
+        [TestCase("00ab1")]
+        [TestCase("\u0660\u0661")]
+        public void CrlBuilderRejectsMalformedUnsignedSerialNumbers(string malformedSerial)
+        {
+            CrlBuilder crlBuilder = CrlBuilder
+                .Create(m_issuerCert.SubjectName, HashAlgorithmName.SHA256)
+                .SetThisUpdate(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc))
+                .SetNextUpdate(new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc));
+
+            Assert.That(
+                () => crlBuilder.AddRevokedSerialNumbers([malformedSerial]),
+                Throws.TypeOf<FormatException>());
+            Assert.That(crlBuilder.RevokedCertificates, Is.Empty);
+        }
+
+        [Test]
+        public void CrlBuilderRejectsNullOrMalformedEntryWithoutPartialMutation()
+        {
+            CrlBuilder crlBuilder = CrlBuilder
+                .Create(m_issuerCert.SubjectName, HashAlgorithmName.SHA256)
+                .SetThisUpdate(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc))
+                .SetNextUpdate(new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(
+                    () => crlBuilder.AddRevokedSerialNumbers([null!]),
+                    Throws.InstanceOf<ArgumentException>());
+                Assert.That(
+                    () => crlBuilder.AddRevokedSerialNumbers(["0102", "00 12 34"]),
+                    Throws.TypeOf<FormatException>());
+                Assert.That(crlBuilder.RevokedCertificates, Is.Empty);
+            });
+        }
+
         private Certificate CreateSignedLeafWithBigEndianSerial(string subjectName, byte[] bigEndianSerial)
         {
             using RSA leafKey = RSA.Create(2048);
