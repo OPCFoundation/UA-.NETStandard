@@ -745,8 +745,9 @@ namespace Opc.Ua.Bindings
                 return false;
             }
             // Avoid matching "/Abc" against prefix "/A" by requiring the
-            // boundary to be end-of-path, '/' or '?'.
-            if (requestPath.Length == prefix.Length)
+            // boundary to be end-of-path, '/' or '?'. A root prefix "/"
+            // already matched the leading '/' above and accepts any sub-path.
+            if (requestPath.Length == prefix.Length || prefix == "/")
             {
                 return true;
             }
