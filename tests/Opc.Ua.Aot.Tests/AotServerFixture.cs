@@ -197,6 +197,17 @@ namespace Opc.Ua.Aot.Tests
         internal const int MinTestPort = 50000;
         internal const int MaxTestPort = 65000;
 
+        /// <summary>
+        /// How long a test waits for a dependency-injection hosted server to finish
+        /// starting. A fresh PKI root makes the host create and reload an RSA, a NIST
+        /// P-256 and a NIST P-384 application certificate. On macOS every load of a
+        /// private key imports it into a keychain through securityd, because macOS
+        /// has no ephemeral PKCS#12 import. On the macOS 15.8 runner image (Intel)
+        /// that takes 45 to 65 seconds per host instead of about 3 seconds, so a
+        /// 30 or 60 second wait failed although the host was still making progress.
+        /// </summary>
+        internal static readonly TimeSpan HostedServerStartupTimeout = TimeSpan.FromMinutes(3);
+
         internal static int GetNextFreeIPPort()
         {
             var endpoint = new IPEndPoint(IPAddress.Any, 0);

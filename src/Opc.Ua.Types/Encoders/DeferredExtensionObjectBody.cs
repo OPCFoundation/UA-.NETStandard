@@ -14,7 +14,7 @@ namespace Opc.Ua
     /// for its dispatch is then a flat buffer instead of a graph of objects that
     /// every collection has to walk and promote.
     /// </summary>
-    internal sealed class DeferredExtensionObjectBody
+    internal sealed class DeferredExtensionObjectBody : RentedArrays
     {
         /// <summary>
         /// Create the body. It owns the rented buffer. The bodies of one response share
@@ -67,7 +67,7 @@ namespace Opc.Ua
         /// <summary>
         /// The decoded body. A body that cannot be decoded stays available as its
         /// bytes, like a known type the eager decoder recovered from, unless a limit
-        /// rejects it. Null then, and after <see cref="Release"/>. After
+        /// rejects it. Null then, and after <see cref="Release()"/>. After
         /// <see cref="Rewind"/> the next read decodes the kept bytes again.
         /// </summary>
         public object? Value
@@ -110,6 +110,19 @@ namespace Opc.Ua
         /// </summary>
         public void Release()
         {
+            Release(recycle: false);
+        }
+
+        /// <summary>
+        /// Like <see cref="Release()"/>, and with <paramref name="recycle"/> also returns
+        /// the arrays of structures its decode rented to their pool. Only for a consumer
+        /// that guarantees that nothing reads those arrays any more. The decoded value
+        /// itself is not returned to its activator here: the consumer that dispatched
+        /// it does that, exactly once, since a second <see cref="IPooledEncodeable.Reuse"/>
+        /// could reach an instance that was rented again in between.
+        /// </summary>
+        public void Release(bool recycle)
+        {
             lock (m_lock)
             {
                 if (m_buffer != null)
@@ -119,6 +132,14 @@ namespace Opc.Ua
                 }
                 m_value = null;
                 m_resolved = true;
+                if (recycle)
+                {
+                    ReturnRentedArrays();
+                }
+                else
+                {
+                    ForgetRentedArrays();
+                }
             }
         }
 
@@ -126,9 +147,9 @@ namespace Opc.Ua
         /// Drops the value once it was dispatched but keeps the bytes, so that a later
         /// read decodes the body again. For messages that stay reachable after their
         /// dispatch, such as the message cache of a classic subscription: like
-        /// <see cref="Release"/>, a promoted body no longer keeps the value alive, and
+        /// <see cref="Release()"/>, a promoted body no longer keeps the value alive, and
         /// readers of the message still see its notifications, as new instances. The
-        /// pooled buffer stays with the body until <see cref="Release"/>; a body that is
+        /// pooled buffer stays with the body until <see cref="Release()"/>; a body that is
         /// never released leaves it to the garbage collector.
         /// </summary>
         /// <param name="onDecodedAgain">Called with each later decoded value and
@@ -141,6 +162,8 @@ namespace Opc.Ua
             {
                 if (m_buffer != null)
                 {
+                    // a reader may keep the dropped value: its arrays stay with it.
+                    ForgetRentedArrays();
                     m_onDecodedAgain = onDecodedAgain;
                     m_onDecodedAgainState = state;
                     m_value = null;
@@ -163,10 +186,28 @@ namespace Opc.Ua
                 // fails where the first read succeeded, and repeated reads do not
                 // add up. A body that failed keeps counting with the response.
                 DecoderRecoveries recoveries = m_decoded ? new DecoderRecoveries(m_recoveries) : m_recoveries;
-                using var decoder = new BinaryDecoder(buffer, 0, m_length, m_context);
-                decoder.InheritDecodingState(null, null, m_nestingLevel, m_length, recoveries);
-                value.Decode(decoder);
-                if (decoder.Position == m_length)
+                // the arrays of the notification are rented and go back to their pool
+                // when the consumer releases the body with recycle.
+                BinaryDecoder decoder = BinaryDecoder.RentThreadDecoder(
+                    new ArraySegment<byte>(buffer, 0, m_length), m_context);
+                bool decoded = false;
+                try
+                {
+                    decoder.InheritDecodingState(null, null, m_nestingLevel, m_length, recoveries);
+                    if (m_context is ServiceMessageContext { RecycleNotificationBodies: true })
+                    {
+                        decoder.RentStructureArrays(this);
+                    }
+                    value.Decode(decoder);
+                    decoded = decoder.Position == m_length;
+                }
+                catch
+                {
+                    BinaryDecoder.DropThreadDecoder(decoder);
+                    throw;
+                }
+                BinaryDecoder.ReturnThreadDecoder(decoder);
+                if (decoded)
                 {
                     m_decoded = true;
                     return value;
@@ -186,6 +227,9 @@ namespace Opc.Ua
                 errorMessage = ex.Message;
                 exception = ex;
             }
+
+            // nothing reads the value that failed to decode.
+            ReturnRentedArrays();
 
             // the limit of the raw body of the eager decoder.
             limitExceeded |= m_context.MaxByteStringLength > 0 && m_context.MaxByteStringLength < m_length;

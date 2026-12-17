@@ -68,10 +68,6 @@ namespace Opc.Ua.Server
                 cancellationToken.ThrowIfCancellationRequested();
                 operation = EnterLifecycleOperation();
                 (IServerInternal server, IDynamicNodeManagerHost host) = GetRunningServer(null);
-                if (host is not MasterNodeManager)
-                {
-                    return StatusCodes.BadNotSupported;
-                }
                 if (!IsSelected(host, predecessor.Identity))
                 {
                     return StatusCodes.BadInvalidState;

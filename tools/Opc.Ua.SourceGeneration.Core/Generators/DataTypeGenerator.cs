@@ -1142,6 +1142,23 @@ namespace Opc.Ua.SourceGeneration
                             nullable: NullableAnnotation.NonNullable));
                     break;
                 case BasicDataType.UserDefined:
+                    if (IsReusableStructureField(field))
+                    {
+                        // Decoded into the instance Initialize() rented for the
+                        // field, which nothing else references, instead of a new
+                        // one that replaces it.
+                        context.Out.WriteLine(
+                            "{0} = global::Opc.Ua.DecoderExtensions.ReadEncodeableInto<{1}>(decoder, {2}, {3});",
+                            valueName,
+                            field.DataTypeNode.GetDotNetTypeName(
+                                ValueRank.Scalar,
+                                m_context.ModelDesign.TargetNamespace.Value,
+                                m_context.ModelDesign.Namespaces,
+                                nullable: NullableAnnotation.NonNullable),
+                            fieldName,
+                            field.GetChildFieldName());
+                        return null;
+                    }
                     if (!field.AllowSubTypes)
                     {
                         // Read as encodeable as we do not allow subtype values
@@ -1587,6 +1604,57 @@ namespace Opc.Ua.SourceGeneration
         }
 
         /// <summary>
+        /// True for a mandatory scalar field of a pooled structure class that
+        /// this model generates, such as the ResponseHeader of a response or
+        /// the NotificationMessage of a PublishResponse. Initialize() rents its
+        /// value from the pool of the field's type and the binary decoder
+        /// decodes into that value, so neither constructing nor decoding nor
+        /// recycling the structure allocates the field.
+        /// </summary>
+        private bool IsReusableStructureField(Parameter field)
+        {
+            if (field.ValueRank != ValueRank.Scalar ||
+                field.IsOptional ||
+                field.AllowSubTypes ||
+                field.DefaultValue != null ||
+                field.Parent is not DataTypeDesign { IsUnion: false } ||
+                field.DataTypeNode is not DataTypeDesign type)
+            {
+                return false;
+            }
+            return type.BasicDataType == BasicDataType.UserDefined &&
+                type.IsStructure &&
+                !type.IsAbstract &&
+                !type.IsValueType &&
+                !type.IsPartOfOpcUaTypesLibrary() &&
+                IsGeneratedInThisModel(type) &&
+                !DecodesOnlyPartOfItsFields(type) &&
+                !IsRecursiveStructureField(field);
+        }
+
+        /// <summary>
+        /// True when decoding into an existing instance of the type can leave
+        /// a field of the previous message in place: a union decodes only its
+        /// active member, and a structure with optional fields (its own or
+        /// inherited) only the fields its encoding mask sets. Such a value is
+        /// decoded into a new instance instead.
+        /// </summary>
+        private static bool DecodesOnlyPartOfItsFields(DataTypeDesign type)
+        {
+            for (DataTypeDesign? current = type;
+                current != null && current.IsStructure;
+                current = current.BaseTypeNode as DataTypeDesign)
+            {
+                if (current.IsUnion ||
+                    (current.Fields != null && current.Fields.Any(f => f.IsOptional)))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Returns the code of the value a newly constructed instance
         /// assigns to the field.
         /// </summary>
@@ -1602,6 +1670,18 @@ namespace Opc.Ua.SourceGeneration
                 // anyway, and a mandatory recursive field has no finite
                 // default value.
                 return "default";
+            }
+
+            if (IsReusableStructureField(field))
+            {
+                // Rented from the pool of the field's type, where a consumer that
+                // is done with a decoded structure returns it.
+                string typeName = field.DataTypeNode!.GetDotNetTypeName(
+                    ValueRank.Scalar,
+                    m_context.ModelDesign.TargetNamespace.Value,
+                    m_context.ModelDesign.Namespaces,
+                    nullable: NullableAnnotation.NonNullable);
+                return $"({typeName}){typeName}Activator.Instance.CreateInstance()";
             }
 
             return field.DataTypeNode!.GetValueAsCode(

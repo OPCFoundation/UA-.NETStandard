@@ -307,7 +307,7 @@ namespace Opc.Ua.Gds.Server
             using Certificate certificate = Certificate.FromRawData(encodedCertificate);
             var identifier = new CertificateStoreIdentifier(
                 m_globalDiscoveryServerConfiguration.ApplicationCertificatesStorePath!);
-            using ICertificateStore store = identifier.OpenStore(Server.Telemetry);
+            using ICertificateStore store = OpenStore(identifier);
             using CertificateCollection existing = await store.FindByThumbprintAsync(certificate.Thumbprint, ct)
                 .ConfigureAwait(false);
             string certificateTypeName = m_certTypeMap[certificateTypeId];
@@ -391,9 +391,9 @@ namespace Opc.Ua.Gds.Server
             CancellationToken ct)
         {
             using ICertificateStore trusted =
-                new CertificateStoreIdentifier(group.Configuration.TrustedListPath!).OpenStore(Server.Telemetry);
+                OpenStore(new CertificateStoreIdentifier(group.Configuration.TrustedListPath!));
             using ICertificateStore issuers =
-                new CertificateStoreIdentifier(group.Configuration.IssuerListPath!).OpenStore(Server.Telemetry);
+                OpenStore(new CertificateStoreIdentifier(group.Configuration.IssuerListPath!));
             using CertificateCollection trustedCertificates = await trusted.EnumerateAsync(ct).ConfigureAwait(false);
             using CertificateCollection issuerCertificates = await issuers.EnumerateAsync(ct).ConfigureAwait(false);
             X509CRLCollection trustedCrls = await trusted.EnumerateCRLsAsync(ct).ConfigureAwait(false);

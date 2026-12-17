@@ -311,6 +311,15 @@ sub-protocol) only accept `SecurityMode.None` regardless of the
 configured security policies — see Part 6 §7.4.5 / §7.5.2 for the
 spec rationale.
 
+Without mutual TLS (`HttpsMutualTls = false`) every HTTPS and WSS
+endpoint description is `SecurityPolicy None`, so no application
+certificate is checked and the user token is the only access control.
+HTTPS endpoints never offer the `Anonymous` user-token policy then. WSS
+endpoints (binary, JSON and OpenAPI) offer `Anonymous` only when the
+server also configures a `None` security policy; with a secure-only
+policy list, clients must authenticate with a user name, certificate or
+issued token.
+
 Binary WSS SecureChannels participate in application peer-trust revalidation.
 A committed `Peers` TrustList or CRL change closes only channels whose complete
 peer chain no longer validates, including outbound reverse connections, without

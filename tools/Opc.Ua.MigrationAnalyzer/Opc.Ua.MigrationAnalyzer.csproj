@@ -10,9 +10,13 @@
   <PropertyGroup>
     <RoslynApiVersion>$(RoslynApiVersionVS2026)</RoslynApiVersion>
   </PropertyGroup>
-  <!-- Package as analyzer + code-fix provider. Layout is driven by
-       Opc.Ua.MigrationAnalyzer.nuspec, which places both Roslyn bands under
-       analyzers/dotnet. -->
+  <!-- Package as analyzer + code-fix provider + multi-TFM shim DLLs. Layout is
+       driven by Opc.Ua.MigrationAnalyzer.nuspec, which places both Roslyn bands
+       under analyzers/dotnet, puts the 2.0 to 2.1 shim
+       (Opc.Ua.MigrationAnalyzer.Core) in lib/<tfm>, and declares the OPC UA
+       packages the shim compiles against without polluting
+       Directory.Packages.props (those packages are outputs of this repo, not
+       inputs at restore time). -->
   <PropertyGroup>
     <PackageId>$(PackagePrefix).Opc.Ua.MigrationAnalyzer</PackageId>
     <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
@@ -46,6 +50,33 @@
     <!-- The build props is referenced in the nuspec; surface it in the IDE too. -->
     <None Include="OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer.props" Visible="false" Pack="false" />
   </ItemGroup>
+  <!-- The shim project carries the multi-TFM payload that ships in lib/<tfm>.
+       The ProjectReference only orders the build; pin it to one TFM that the
+       shim always builds (the CustomTestTarget of a per-TFM matrix entry, else
+       net10.0). SetTargetFramework skips NuGet's compatibility negotiation,
+       which is safe because ReferenceOutputAssembly=false lets no compile
+       reference through. _BuildShimAllTfmsBeforePack builds every TFM for
+       pack. -->
+  <PropertyGroup>
+    <_MigrationAnalyzerCorePinnedTfm Condition="'$(CustomTestTarget)' != ''">$(CustomTestTarget)</_MigrationAnalyzerCorePinnedTfm>
+    <_MigrationAnalyzerCorePinnedTfm Condition="'$(_MigrationAnalyzerCorePinnedTfm)' == ''">net10.0</_MigrationAnalyzerCorePinnedTfm>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Opc.Ua.MigrationAnalyzer.Core\Opc.Ua.MigrationAnalyzer.Core.csproj"
+                      SetTargetFramework="TargetFramework=$(_MigrationAnalyzerCorePinnedTfm)">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <PrivateAssets>all</PrivateAssets>
+    </ProjectReference>
+  </ItemGroup>
+  <!-- Build the shim for every TFM the nuspec ships. Skipped under
+       NoBuild=true: the caller already built the solution, which contains the
+       shim project. -->
+  <Target Name="_BuildShimAllTfmsBeforePack" BeforeTargets="GenerateNuspec" Condition="'$(NoBuild)' != 'true'">
+    <MSBuild Projects="..\Opc.Ua.MigrationAnalyzer.Core\Opc.Ua.MigrationAnalyzer.Core.csproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration)"
+             RemoveProperties="TargetFramework" />
+  </Target>
   <!-- Every Roslyn variant of every analyzer assembly that the nuspec ships.
        Building them here keeps the pack step independent of solution ordering. -->
   <ItemGroup>
@@ -80,7 +111,7 @@
       <_MigrationCodeFixerBin414>$(_MigrationAnalyzerToolsDir)\Opc.Ua.MigrationAnalyzer.CodeFixer.Roslyn4_14\bin\$(Configuration)\netstandard2.0</_MigrationCodeFixerBin414>
     </PropertyGroup>
     <PropertyGroup>
-      <NuspecProperties>version=$(PackageVersion);configuration=$(Configuration);repoRoot=$(MSBuildThisFileDirectory)..\..;roslynFolderVS2026=$(RoslynAnalyzerFolderVS2026);roslynFolderVS2022=$(RoslynAnalyzerFolderVS2022);analyzerDllVS2026=$(_MigrationAnalyzerBin50)\Opc.Ua.MigrationAnalyzer.dll;analyzerDllVS2022=$(_MigrationAnalyzerBin414)\Opc.Ua.MigrationAnalyzer.dll;codeFixesDllVS2026=$(_MigrationCodeFixerBin50)\Opc.Ua.MigrationAnalyzer.CodeFixer.dll;codeFixesDllVS2022=$(_MigrationCodeFixerBin414)\Opc.Ua.MigrationAnalyzer.CodeFixer.dll;readme=$(MSBuildThisFileDirectory)NugetREADME.md;propsFile=$(MSBuildThisFileDirectory)OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer.props</NuspecProperties>
+      <NuspecProperties>version=$(PackageVersion);configuration=$(Configuration);repoRoot=$(MSBuildThisFileDirectory)..\..;roslynFolderVS2026=$(RoslynAnalyzerFolderVS2026);roslynFolderVS2022=$(RoslynAnalyzerFolderVS2022);analyzerDllVS2026=$(_MigrationAnalyzerBin50)\Opc.Ua.MigrationAnalyzer.dll;analyzerDllVS2022=$(_MigrationAnalyzerBin414)\Opc.Ua.MigrationAnalyzer.dll;codeFixesDllVS2026=$(_MigrationCodeFixerBin50)\Opc.Ua.MigrationAnalyzer.CodeFixer.dll;codeFixesDllVS2022=$(_MigrationCodeFixerBin414)\Opc.Ua.MigrationAnalyzer.CodeFixer.dll;shimBin=$(_MigrationAnalyzerToolsDir)\Opc.Ua.MigrationAnalyzer.Core\bin\$(Configuration);readme=$(MSBuildThisFileDirectory)NugetREADME.md;propsFile=$(MSBuildThisFileDirectory)OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer.props</NuspecProperties>
     </PropertyGroup>
   </Target>
   <Import Project="Opc.Ua.MigrationAnalyzer.Sources.targets" />

@@ -428,8 +428,11 @@ namespace Opc.Ua.PubSub.Udp.Dtls
 
         /// <summary>
         /// Keeps a cookie-validated ClientHello of a peer that has to wait for
-        /// the accept. One entry per source and a small fixed number of
-        /// entries, so that waiting peers cannot grow the queue.
+        /// the accept. One entry per source address and a small fixed number of
+        /// entries, so that waiting peers cannot grow the queue. The cookie
+        /// proves that the peer receives at its address, so a host cannot take
+        /// the places of the others by sending from many ports: its newest
+        /// ClientHello replaces the one it already has waiting.
         /// </summary>
         private void EnqueuePendingClientHello(
             (DtlsClientHello Hello, DtlsHandshakeFrame Frame, IPEndPoint Source) clientHello)
@@ -440,7 +443,7 @@ namespace Opc.Ua.PubSub.Udp.Dtls
             {
                 (DtlsClientHello Hello, DtlsHandshakeFrame Frame, IPEndPoint Source) pending =
                     m_pendingClientHellos.Dequeue();
-                if (pending.Source.Equals(clientHello.Source))
+                if (!replaced && IsSameHost(pending.Source.Address, clientHello.Source.Address))
                 {
                     pending = clientHello;
                     replaced = true;
@@ -451,6 +454,23 @@ namespace Opc.Ua.PubSub.Udp.Dtls
             {
                 m_pendingClientHellos.Enqueue(clientHello);
             }
+        }
+
+        /// <summary>
+        /// Whether two source addresses are the same host; an IPv4 address and its
+        /// IPv4-mapped IPv6 form, as a dual-stack socket reports it, are one host.
+        /// </summary>
+        internal static bool IsSameHost(IPAddress left, IPAddress right)
+        {
+            if (left.IsIPv4MappedToIPv6)
+            {
+                left = left.MapToIPv4();
+            }
+            if (right.IsIPv4MappedToIPv6)
+            {
+                right = right.MapToIPv4();
+            }
+            return left.Equals(right);
         }
 
         private async ValueTask CompleteAcceptWithinFlightTimeoutAsync(
@@ -848,16 +868,30 @@ namespace Opc.Ua.PubSub.Udp.Dtls
 
         /// <summary>
         /// Time one peer is given to complete its handshake once the server has
-        /// answered its ClientHello: one flight of the overall handshake budget, so
-        /// a peer that stalls cannot hold the accept until the overall timeout.
+        /// answered its ClientHello, so a peer that stalls cannot hold the accept
+        /// until the overall timeout. The peer has proven that it receives at its
+        /// address and answers the server's flight at once, so it gets a few
+        /// initial retransmission timeouts and at most one flight of the overall
+        /// handshake budget. The server completes one handshake at a time: a
+        /// longer wait would let every host that stalls keep the publisher out
+        /// for that long.
         /// </summary>
         private TimeSpan ComputeFlightTimeout()
         {
             TimeSpan overall = ComputeHandshakeTimeout();
-            return overall == Timeout.InfiniteTimeSpan
-                ? overall
-                : TimeSpan.FromTicks(overall.Ticks / HandshakeFlightBudget);
+            if (overall == Timeout.InfiniteTimeSpan)
+            {
+                return overall;
+            }
+            long flight = overall.Ticks / HandshakeFlightBudget;
+            long initial = m_options.InitialRetransmissionTimeout.Ticks;
+            if (initial > 0 && initial <= flight / HandshakeFlightBudget)
+            {
+                flight = initial * HandshakeFlightBudget;
+            }
+            return TimeSpan.FromTicks(flight);
         }
+
         private static async ValueTask<DtlsHandshakeFrame> ReceiveAndAppendAsync(
             IDtlsDatagramChannel channel,
             DtlsTranscriptHash transcript,

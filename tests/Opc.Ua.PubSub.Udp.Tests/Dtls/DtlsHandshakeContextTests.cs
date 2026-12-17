@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Net;
 using System.Security.Cryptography;
@@ -248,6 +249,165 @@ namespace Opc.Ua.PubSub.Udp.Tests.Dtls
                 options.LocalCertificates.Add(certificate);
                 return options;
             }
+        }
+
+        /// <summary>
+        /// The server completes one handshake at a time and keeps a few cookie-validated
+        /// ClientHellos waiting. A host that stalls its handshake and fills the waiting
+        /// places from many ports must not keep the publisher out: one host gets one
+        /// place, so the peer at another address is served after it.
+        /// </summary>
+        [Test]
+        [Category("SecurityRegression")]
+        public async Task HostThatStallsFromManyPortsDoesNotTakeTheWaitingPlaceOfAnotherPeerAsync()
+        {
+            DtlsProfile profile = ResolveOrIgnore("ECC_nistP256_AesGcm");
+            using Certificate certificate = CreateEcdsaCertificate(profile.CertificateCurve);
+            Mock<ICertificateValidatorEx> validator = CreateSuccessfulValidator();
+            var network = new RoutedDtlsNetwork();
+            IPAddress stallingHost = IPAddress.Parse("192.0.2.1");
+            var publisherEndpoint = new IPEndPoint(IPAddress.Parse("192.0.2.2"), 4840);
+            using DtlsHandshakeContext server = CreateContext(
+                profile, DtlsEndpointRole.Server, NewOptions(), validator.Object);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var stallCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+            var contexts = new List<DtlsHandshakeContext>();
+            var stalled = new List<Task>();
+            try
+            {
+                Task serverTask = server.OpenAsync(network.Server, cts.Token).AsTask();
+
+                // More ports than the server keeps ClientHellos waiting. Each passes
+                // the cookie exchange and then never answers the server's flight.
+                for (int port = 50000; port < 50012; port++)
+                {
+                    DtlsHandshakeContext context = CreateContext(
+                        profile, DtlsEndpointRole.Client, NewOptions(), validator.Object);
+                    contexts.Add(context);
+                    var cookieSent = new TaskCompletionSource<bool>(
+                        TaskCreationOptions.RunContinuationsAsynchronously);
+                    var channel = new InterceptingChannel(
+                        network.CreatePeer(new IPEndPoint(stallingHost, port)),
+                        (index, _, _) =>
+                        {
+                            if (index == 1)
+                            {
+                                cookieSent.TrySetResult(true);
+                            }
+                            return new ValueTask<bool>(index < 2);
+                        });
+                    stalled.Add(context.OpenAsync(channel, stallCts.Token).AsTask());
+                    await cookieSent.Task.WaitAsync(cts.Token).ConfigureAwait(false);
+                }
+
+                using DtlsHandshakeContext publisher = CreateContext(
+                    profile, DtlsEndpointRole.Client, NewOptions(), validator.Object);
+                await publisher.OpenAsync(network.CreatePeer(publisherEndpoint), cts.Token).ConfigureAwait(false);
+                await serverTask.ConfigureAwait(false);
+
+                Assert.That(network.Server.AuthenticatedPeer, Is.EqualTo(publisherEndpoint));
+                byte[] payload = [0x55, 0x41, 0x44, 0x50];
+                ReadOnlyMemory<byte> record = await publisher.ProtectAsync(payload, cts.Token).ConfigureAwait(false);
+                ReadOnlyMemory<byte> plaintext = await server.UnprotectAsync(record, cts.Token).ConfigureAwait(false);
+                Assert.That(plaintext.ToArray(), Is.EqualTo(payload));
+            }
+            finally
+            {
+                await stallCts.CancelAsync().ConfigureAwait(false);
+                try
+                {
+                    await Task.WhenAll(stalled).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // The stalled handshakes end with the cancellation or their own timeout.
+                }
+                foreach (DtlsHandshakeContext context in contexts)
+                {
+                    context.Dispose();
+                }
+            }
+
+            DtlsTransportOptions NewOptions()
+            {
+                var options = new DtlsTransportOptions
+                {
+                    PeerCertificateValidator = validator.Object,
+                    RequireHelloRetryRequestCookie = true,
+                    InitialRetransmissionTimeout = TimeSpan.FromMilliseconds(250),
+                    MaxRetransmissionTimeout = TimeSpan.FromSeconds(4),
+                    RequireClientCertificate = false
+                };
+                options.LocalCertificates.Add(certificate);
+                return options;
+            }
+        }
+
+        /// <summary>
+        /// A peer that passed the cookie exchange answers the server's flight at once,
+        /// so a stalled attempt holds the accept for a few initial retransmission
+        /// timeouts and not for the maximum one.
+        /// </summary>
+        [Test]
+        [Category("SecurityRegression")]
+        public async Task StalledAttemptHoldsTheAcceptForInitialNotMaximumTimeoutAsync()
+        {
+            DtlsProfile profile = ResolveOrIgnore("ECC_nistP256_AesGcm");
+            using Certificate certificate = CreateEcdsaCertificate(profile.CertificateCurve);
+            Mock<ICertificateValidatorEx> validator = CreateSuccessfulValidator();
+            var network = new RoutedDtlsNetwork();
+            using DtlsHandshakeContext stalling = CreateContext(
+                profile, DtlsEndpointRole.Client, NewOptions(), validator.Object);
+            using DtlsHandshakeContext waiting = CreateContext(
+                profile, DtlsEndpointRole.Client, NewOptions(), validator.Object);
+            using DtlsHandshakeContext server = CreateContext(
+                profile, DtlsEndpointRole.Server, NewOptions(), validator.Object);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+
+            Task serverTask = server.OpenAsync(network.Server, cts.Token).AsTask();
+            var dropFinished = new InterceptingChannel(
+                network.CreatePeer(new IPEndPoint(IPAddress.Parse("192.0.2.1"), 50000)),
+                (index, _, _) => new ValueTask<bool>(index < 2));
+            await stalling.OpenAsync(dropFinished, cts.Token).ConfigureAwait(false);
+
+            // With the maximum timeout (60 s) as the wait, the second peer would
+            // not be served before the test is cancelled.
+            var waitingEndpoint = new IPEndPoint(IPAddress.Parse("192.0.2.2"), 50000);
+            await waiting.OpenAsync(network.CreatePeer(waitingEndpoint), cts.Token).ConfigureAwait(false);
+            await serverTask.ConfigureAwait(false);
+            Assert.That(network.Server.AuthenticatedPeer, Is.EqualTo(waitingEndpoint));
+
+            DtlsTransportOptions NewOptions()
+            {
+                var options = new DtlsTransportOptions
+                {
+                    PeerCertificateValidator = validator.Object,
+                    RequireHelloRetryRequestCookie = true,
+                    InitialRetransmissionTimeout = TimeSpan.FromMilliseconds(250),
+                    MaxRetransmissionTimeout = TimeSpan.FromSeconds(60),
+                    RequireClientCertificate = false
+                };
+                options.LocalCertificates.Add(certificate);
+                return options;
+            }
+        }
+
+        /// <summary>
+        /// Waiting ClientHellos are kept one per host. A dual-stack socket reports an
+        /// IPv4 peer in its IPv4-mapped IPv6 form, which is the same host.
+        /// </summary>
+        [TestCase("192.0.2.1", "192.0.2.1", true)]
+        [TestCase("192.0.2.1", "::ffff:192.0.2.1", true)]
+        [TestCase("::ffff:192.0.2.1", "192.0.2.1", true)]
+        [TestCase("::ffff:192.0.2.1", "::ffff:192.0.2.2", false)]
+        [TestCase("192.0.2.1", "192.0.2.2", false)]
+        [TestCase("2001:db8::1", "2001:db8::1", true)]
+        [TestCase("2001:db8::1", "192.0.2.1", false)]
+        public void WaitingClientHellosAreCountedPerHost(string left, string right, bool sameHost)
+        {
+            Assert.That(
+                DtlsHandshakeContext.IsSameHost(IPAddress.Parse(left), IPAddress.Parse(right)),
+                Is.EqualTo(sameHost));
         }
 
         [Test]
@@ -1274,7 +1434,7 @@ namespace Opc.Ua.PubSub.Udp.Tests.Dtls
 
             private static readonly IPEndPoint s_serverEndpoint = new(IPAddress.Loopback, 4843);
             private readonly Channel<DtlsDatagram> m_serverInbound = Channel.CreateUnbounded<DtlsDatagram>();
-            private readonly Dictionary<IPEndPoint, Channel<DtlsDatagram>> m_peers = [];
+            private readonly ConcurrentDictionary<IPEndPoint, Channel<DtlsDatagram>> m_peers = new();
         }
 
         /// <summary>

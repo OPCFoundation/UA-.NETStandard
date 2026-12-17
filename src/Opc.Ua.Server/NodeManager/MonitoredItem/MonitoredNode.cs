@@ -116,8 +116,79 @@ namespace Opc.Ua.Server
                 FullMode = BoundedChannelFullMode.Wait,
                 AllowSynchronousContinuations = false
             });
-            m_consumerCts = new CancellationTokenSource();
-            m_consumerTask = Task.Run(() => ProcessChannelAsync(m_consumerCts.Token));
+        }
+
+        /// <summary>
+        /// The writer of the notification channel. Starts the consumer loop with the first
+        /// notification: most monitored nodes of a short-lived item never report one, and a
+        /// loop per node made every create and delete pay a thread-pool task.
+        /// </summary>
+        private ChannelWriter<INodeNotification> NotificationWriter
+        {
+            get
+            {
+                if (Volatile.Read(ref m_consumer) == null)
+                {
+                    StartConsumer();
+                }
+                return m_channel.Writer;
+            }
+        }
+
+        /// <summary>
+        /// The consumer loop, or a completed task when it never started.
+        /// </summary>
+        private Task ConsumerTask => Volatile.Read(ref m_consumer)?.Task ?? Task.CompletedTask;
+
+        /// <summary>
+        /// Starts the consumer loop unless it runs already or the node stopped accepting
+        /// notifications, which completes the channel first so a late writer fails.
+        /// </summary>
+        private void StartConsumer()
+        {
+            lock (m_consumerLock)
+            {
+                if (m_consumer != null || m_consumerStopped)
+                {
+                    return;
+                }
+                var cts = new CancellationTokenSource();
+                Volatile.Write(ref m_consumer, new ConsumerLoop(
+                    Task.Run(() => ProcessChannelAsync(cts.Token)),
+                    cts));
+            }
+        }
+
+        /// <summary>
+        /// Stops starting the consumer loop and returns it, if it started. Callers complete
+        /// the channel first, so a writer that has not started the loop fails instead.
+        /// </summary>
+        private ConsumerLoop? StopConsumer()
+        {
+            lock (m_consumerLock)
+            {
+                m_consumerStopped = true;
+                return m_consumer;
+            }
+        }
+
+        /// <summary>
+        /// The consumer loop of the notification channel and its cancellation, which the
+        /// loop's completion disposes.
+        /// </summary>
+        private sealed class ConsumerLoop
+        {
+            public ConsumerLoop(Task task, CancellationTokenSource cancellation)
+            {
+                Task = task;
+                Cancellation = cancellation;
+            }
+
+            /// <summary>The loop.</summary>
+            public Task Task { get; }
+
+            /// <summary>Cancels the loop.</summary>
+            public CancellationTokenSource Cancellation { get; }
         }
 
         /// <summary>
@@ -173,15 +244,15 @@ namespace Opc.Ua.Server
                         return m_generation;
                     }
                     NodeManagerGeneration? generation;
-                    if (m_server.TryGetNodeManager() is MasterNodeManager master)
+                    if (m_server.TryGetSourceGenerationRouting() is { } sourceRouting)
                     {
                         var staging = m_server as ChangePreparer.StagingServer;
                         generation = staging?.GetForwardedSource(m_nodeManager);
                         if (generation is null &&
                             ((staging is { IsStaging: true } or { IsDetached: true } &&
                                 m_nodeManager is AsyncCustomNodeManager raw && ReferenceEquals(raw.Server, staging)) ||
-                                (!master.EventSources.TryGetSourceGeneration(m_nodeManager, out generation) &&
-                                    !master.EventSources.TryGetLegacySourceGeneration(m_nodeManager, out generation))))
+                                (!sourceRouting.EventSources.TryGetSourceGeneration(m_nodeManager, out generation) &&
+                                    !sourceRouting.EventSources.TryGetLegacySourceGeneration(m_nodeManager, out generation))))
                         {
                             return null;
                         }
@@ -410,7 +481,7 @@ namespace Opc.Ua.Server
                 // The request is retained independently of the bounded notification channel.
                 // If the channel is full, its consumer drains the pending request after older
                 // notifications, so synchronous admission cannot silently lose a resample.
-                _ = m_channel.Writer.TryWrite(new SemanticResampleSignal(GetSubscriberContextTemplate()));
+                _ = NotificationWriter.TryWrite(new SemanticResampleSignal(GetSubscriberContextTemplate()));
                 return true;
             }
         }
@@ -562,7 +633,7 @@ namespace Opc.Ua.Server
                     MonitoredItems = GetEventItems(),
                     SourceEmission = emission
                 };
-                await m_channel.Writer.WriteAsync(notification, cancellationToken).ConfigureAwait(false);
+                await NotificationWriter.WriteAsync(notification, cancellationToken).ConfigureAwait(false);
                 emission = null;
             }
             catch (ChannelClosedException)
@@ -775,7 +846,7 @@ namespace Opc.Ua.Server
                 notification.AttributeSnapshots = attributeSnapshots;
                 notification.SubscriberValueSnapshots = subscriberValueSnapshots;
                 notification.SourceEmission = emission;
-                await m_channel.Writer.WriteAsync(notification, cancellationToken).ConfigureAwait(false);
+                await NotificationWriter.WriteAsync(notification, cancellationToken).ConfigureAwait(false);
                 emission = null;
             }
             catch (ChannelClosedException)
@@ -829,14 +900,14 @@ namespace Opc.Ua.Server
             {
                 try
                 {
-                    await m_channel.Writer.WriteAsync(fence, cancellationToken).ConfigureAwait(false);
+                    await NotificationWriter.WriteAsync(fence, cancellationToken).ConfigureAwait(false);
                 }
                 catch (ChannelClosedException)
                 {
-                    await m_consumerTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    await ConsumerTask.WaitAsync(cancellationToken).ConfigureAwait(false);
                     return;
                 }
-                await Task.WhenAny(fence.Completion.Task, m_consumerTask)
+                await Task.WhenAny(fence.Completion.Task, ConsumerTask)
                     .WaitAsync(cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
             }
@@ -2720,8 +2791,8 @@ namespace Opc.Ua.Server
                 currentGeneration is null ||
                 currentGeneration.Gate.State != NodeManagerGenerationState.Live ||
                 (currentGeneration.ForwardingFacade is not null &&
-                    (m_server.TryGetNodeManager() is not MasterNodeManager master ||
-                        !master.EventSources.TryGetVisibleForwardingFacade(currentGeneration, out _))))
+                    (m_server.TryGetSourceGenerationRouting() is not { } sourceRouting ||
+                        !sourceRouting.EventSources.TryGetVisibleForwardingFacade(currentGeneration, out _))))
             {
                 return false;
             }
@@ -2769,7 +2840,7 @@ namespace Opc.Ua.Server
 
             NodeManagerGenerationReference? generation = Generation;
             return generation is null
-                ? m_server.TryGetNodeManager() is not MasterNodeManager
+                ? m_server.TryGetSourceGenerationRouting() is null
                 : ReferenceEquals(itemGeneration.RoutingOwner, generation.RoutingOwner);
         }
 
@@ -3025,8 +3096,9 @@ namespace Opc.Ua.Server
 
         private readonly ILogger? m_logger;
         private readonly Channel<INodeNotification> m_channel;
-        private readonly CancellationTokenSource m_consumerCts;
-        private readonly Task m_consumerTask;
+        private readonly Lock m_consumerLock = new();
+        private ConsumerLoop? m_consumer;
+        private bool m_consumerStopped;
         private readonly bool m_useMultipleConsumers;
         private EventItemDelivery[] m_eventDeliveries = [];
 
@@ -3054,7 +3126,12 @@ namespace Opc.Ua.Server
                 m_draining = true;
                 m_channel.Writer.TryComplete();
             }
-            await m_consumerTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+            // The channel is complete: a writer that has not started the loop yet fails instead.
+            ConsumerLoop? consumer = StopConsumer();
+            if (consumer != null)
+            {
+                await consumer.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
         }
 
         /// <summary>
@@ -3167,19 +3244,16 @@ namespace Opc.Ua.Server
                 // Synchronous disposal must not block on an asynchronous delivery callback.
                 m_channel.Writer.TryComplete();
 
-                if (m_consumerTask != null)
+                ConsumerLoop? consumer = StopConsumer();
+                if (consumer != null)
                 {
-                    m_consumerCts.Cancel();
-                    _ = m_consumerTask.ContinueWith(
+                    consumer.Cancellation.Cancel();
+                    _ = consumer.Task.ContinueWith(
                         static (_, state) => ((CancellationTokenSource)state!).Dispose(),
-                        m_consumerCts,
+                        consumer.Cancellation,
                         CancellationToken.None,
                         TaskContinuationOptions.ExecuteSynchronously,
                         TaskScheduler.Default);
-                }
-                else
-                {
-                    m_consumerCts?.Dispose();
                 }
 
                 while (m_channel.Reader.TryRead(out INodeNotification? pending))

@@ -485,21 +485,14 @@ namespace Opc.Ua.Server.Tests
         {
             // A custom store type is not inferable from the path; the group
             // identifier must carry the configured type so the push path
-            // actually opens (and writes through) the registered custom
+            // actually opens (and writes through) the provider's custom
             // store implementation instead of silently downgrading to a
-            // directory store. The registration below uses the legacy static
-            // registry - the resolution path identifier-based store access
-            // supports; there is no unregister API, so the name is unique
-            // and the registration is process-lifetime.
+            // directory store.
             const string storeTypeName = "TrustListEffectsTestStore";
-            if (CertificateStoreType.GetCertificateStoreTypeByName(storeTypeName) == null)
-            {
-#pragma warning disable CS0618 // The static registry is the identifier-resolvable extension point.
-                CertificateStoreType.RegisterCertificateStoreType(
-                    storeTypeName,
-                    new InMemoryCertificateStoreType());
-#pragma warning restore CS0618
-            }
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            using var certificateManager = new CertificateManager(
+                telemetry,
+                [new InMemoryCertificateStoreProvider(storeTypeName)]);
 
             var source = new CertificateTrustList
             {
@@ -519,7 +512,7 @@ namespace Opc.Ua.Server.Tests
                 .Create("CN=Custom Store Type Cert")
                 .SetRSAKeySize(2048)
                 .CreateForRSA();
-            using ICertificateStore store = identifier.OpenStore(NUnitTelemetryContext.Create());
+            using ICertificateStore? store = identifier.OpenStore(telemetry, certificateManager);
             Assert.That(store, Is.InstanceOf<CertificateIdentifierCollectionStore>());
             await store.AddAsync(certificate).ConfigureAwait(false);
             using CertificateCollection found = await store
@@ -528,8 +521,10 @@ namespace Opc.Ua.Server.Tests
             Assert.That(found, Has.Count.EqualTo(1));
         }
 
-        private sealed class InMemoryCertificateStoreType : ICertificateStoreType
+        private sealed class InMemoryCertificateStoreProvider(string storeTypeName) : ICertificateStoreProvider
         {
+            public string StoreTypeName { get; } = storeTypeName;
+
             public bool SupportsStorePath(string storePath)
             {
                 return storePath != null &&

@@ -179,9 +179,20 @@ abstract declaration does not identify the concrete result type.
 
 Integer-backed OptionSets use the full unsigned range of their concrete storage
 type. Subtypes of the structured `OptionSet` (`i=12755`) are not integer
-bitmasks: their native value carries both `Value` and `ValidBits`. This structured
-form is outside the binding. The exporter retains its native representation and
-reports an incomplete generic WoT schema at each affected value location.
+bitmasks. Their schemas permit JSON `null` or a closed object with optional named
+Boolean bits. The optional `uav:optionSetNativeValue` member carries the concrete
+`dataTypeId` and base64 `value` and `validBits` masks. This member preserves valid
+unnamed bits. Mask lengths use the inherited or declared native `OptionSetLength`,
+or the highest named bit when that Property is absent. Readable DTDs record the
+effective length as `uav:optionSetLength`.
+
+Abstract OptionSet declarations use a `oneOf` of the concrete subtype schemas
+available in the supplied model closure, plus JSON `null`. Each object branch
+requires `uav:optionSetNativeValue` and constrains its `dataTypeId`. These rules
+also apply to nested Structure fields, array items and action arguments. If the
+subtype schema or bit length is unavailable, the exporter reports an incomplete
+generic WoT schema at the affected JSON Pointer. Include the complete permitted
+subtype closure when exporting abstract declarations.
 
 Concrete integer properties have exact storage bounds at their scalar or
 array-item schemas. Resolved custom simple types use their concrete storage
@@ -192,8 +203,11 @@ fails export. These added storage bounds do not apply to Method/Event schemas,
 abstract numeric types, or nested Structure fields.
 
 `uav:euRange` carries engineering limits separately from ordinary
-`minimum` and `maximum`. Unknown native NaN endpoints are omitted. An infinite
-endpoint produces a diagnostic and remains available in the native source.
+`minimum` and `maximum`. Properties with a decoded native range include
+`uav:separateEngineeringRange` in `@type`. This processing declaration makes
+`minimum` and `maximum` payload constraints, not engineering limits. Existing
+type annotations remain in place. Unknown native NaN endpoints are omitted.
+An infinite endpoint produces a diagnostic and remains available in the native source.
 
 `uav:withUnit` points to a separate string property in the same document.
 That property declares `uav:unitCodeSystem` and uses a code from that

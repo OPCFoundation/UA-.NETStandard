@@ -328,6 +328,14 @@ namespace Opc.Ua.Bindings
         /// so it could otherwise keep one response outstanding on every channel by
         /// reading slowly, and hold every slot without a credential.
         /// </para>
+        /// <para>
+        /// A handshake protects its channel only while it makes progress. A peer that
+        /// connects and then sends nothing, or stops after its Hello, has no message
+        /// being processed; once it has kept the server waiting for longer than
+        /// <see cref="HandshakeStallGrace"/> the channel may be closed for another
+        /// connection. Otherwise silent connections could hold every slot until the
+        /// handshake deadline and be reopened when it closes them.
+        /// </para>
         /// </remarks>
         internal bool TryIdleCleanupForAdmission()
         {
@@ -336,7 +344,10 @@ namespace Opc.Ua.Bindings
                 if (Volatile.Read(ref m_disposed) != 0 ||
                     UsedBySession ||
                     !(State is TcpChannelState.Open or TcpChannelState.Faulted ||
-                        (State == TcpChannelState.Connecting && IsReclaimableWhileConnecting)))
+                        (State == TcpChannelState.Connecting && IsReclaimableWhileConnecting) ||
+                        (State is TcpChannelState.Connecting or TcpChannelState.Opening &&
+                            ReclaimsStalledHandshake &&
+                            IsStalledHandshake)))
                 {
                     return false;
                 }
@@ -355,6 +366,33 @@ namespace Opc.Ua.Bindings
                 LocalizedText.From("Channel closed due to inactivity.")));
             return true;
         }
+
+        /// <summary>
+        /// How long a peer may keep the server waiting for the next message of its
+        /// handshake before the channel can be reclaimed for admission.
+        /// </summary>
+        /// <remarks>
+        /// A client sends its Hello with the connection and its OpenSecureChannel
+        /// request as soon as the Acknowledge arrives, so a round trip is all an
+        /// honest peer needs. Holding every slot now takes a full set of new
+        /// connections each interval, which the connection rate limit does not admit.
+        /// </remarks>
+        internal static readonly TimeSpan HandshakeStallGrace = TimeSpan.FromSeconds(1);
+
+        /// <summary>
+        /// Whether the peer has kept the handshake waiting for longer than
+        /// <see cref="HandshakeStallGrace"/>. A message being processed is tracked as
+        /// a pending request and protects the channel on its own.
+        /// </summary>
+        private bool IsStalledHandshake => GetElapsedSinceLastActive() > HandshakeStallGrace;
+
+        /// <summary>
+        /// Whether a handshake the peer left waiting may be closed for admission.
+        /// False unless the next handshake message is the peer's to send: a channel
+        /// that waits for this side, such as a reverse connection being handed to
+        /// its client, is not stalled by its peer.
+        /// </summary>
+        private protected virtual bool ReclaimsStalledHandshake => false;
 
         /// <summary>
         /// Whether a channel that is still connecting may be closed to make room for

@@ -1,0 +1,47 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    One workload, built once per stack version, so released versions can be compared on the
+    same machine, runtime and configuration. The stack and the 1.5 and 2.0 namespaces share
+    assembly names, so every version is its own build and its own process.
+
+      -p:UaVersion=<version>   the NuGet packages of that version (default 2.0.3)
+      -p:UaSource=<checkout>   project references into another checkout instead (an unreleased
+                               version, for example a release branch)
+
+    Put each build in its own output folder: -o <dir>. See README.md.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- The lowest installed runtime of the target major or above: net10.0 runs on .NET 10
+         when it is installed. Override with DOTNET_ROLL_FORWARD=LatestMajor to measure a newer one. -->
+    <RollForward>Major</RollForward>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>VersionCompare</AssemblyName>
+    <RootNamespace>Opc.Ua.Perf.VersionCompare</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+    <TieredPGO>true</TieredPGO>
+    <UaVersion Condition="'$(UaVersion)' == ''">2.0.3</UaVersion>
+    <DefineConstants Condition="$(UaVersion.StartsWith('1.')) And '$(UaSource)' == ''">$(DefineConstants);UA15</DefineConstants>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+    <RunAnalyzers>false</RunAnalyzers>
+    <NoWarn>$(NoWarn);CS0618;NU1603;NU1608;NU1701</NoWarn>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(UaSource)' == ''">
+    <PackageReference Include="OPCFoundation.NetStandard.Opc.Ua.Server" Version="$(UaVersion)" />
+    <PackageReference Include="OPCFoundation.NetStandard.Opc.Ua.Client" Version="$(UaVersion)" />
+    <PackageReference Include="OPCFoundation.NetStandard.Opc.Ua.Configuration" Version="$(UaVersion)" />
+    <PackageReference Include="OPCFoundation.NetStandard.Opc.Ua.Quickstarts.Servers" Version="$(UaVersion)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UaSource)' != ''">
+    <ProjectReference Include="$(UaSource)/src/Opc.Ua.Server/Opc.Ua.Server.csproj" />
+    <ProjectReference Include="$(UaSource)/src/Opc.Ua.Client/Opc.Ua.Client.csproj" />
+    <ProjectReference Include="$(UaSource)/src/Opc.Ua.Configuration/Opc.Ua.Configuration.csproj" />
+    <ProjectReference Include="$(UaSource)/samples/Quickstarts.Servers/Quickstarts.Servers.csproj" />
+  </ItemGroup>
+</Project>

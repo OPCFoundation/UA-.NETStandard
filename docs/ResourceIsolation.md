@@ -896,8 +896,15 @@ closing another client's channel. Owner-limit rejection does not consume a
 rate token, and a failed attempt never borrows another class's reserved tokens.
 
 At capacity, the raw listener can reclaim an unused established channel without
-a Session, but not one with an active handshake, partial message, queued write,
-or in-flight decoded request. An owner-limit or rate-limit refusal does not
+a Session, but not one with an active handshake, queued write, or in-flight
+decoded request. A handshake is active while one of its messages is being
+processed or the peer has kept the server waiting for the next one for at most
+one second: a connection that sends nothing, or stops after its Hello, can be
+reclaimed after that, so silent connections cannot hold every slot until the
+startup deadline. A partial message does not protect a channel without a
+Session, and a queued write protects it for five seconds. JSON and OpenAPI
+WebSockets follow the same rule for a response the peer does not read, and
+are closed when a response has not been read for the channel lifetime. An owner-limit or rate-limit refusal does not
 evict another channel just to make room for that inadmissible caller.
 
 | Condition | Client-visible result |

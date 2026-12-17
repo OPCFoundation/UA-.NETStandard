@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+# SPDX-License-Identifier: MIT
+#
+# name | VersionCompare run arguments
+read100        | --scenario read --sessions 20 --nodes 100
+read100-enc    | --scenario read --sessions 20 --nodes 100 --security encrypt
+read1          | --scenario read --sessions 20 --nodes 1
+write100       | --scenario write --sessions 20 --nodes 100
+browse         | --scenario browse --sessions 20
+sub            | --scenario sub --sessions 20 --nodes 100 --write-interval 10
+connect        | --scenario connect --workers 8
+connect-enc    | --scenario connect --workers 8 --security encrypt
+read100-s200   | --scenario read --sessions 200 --nodes 100
+call           | --scenario call --sessions 20 --nodes 10
+monitor        | --scenario monitor --sessions 20 --nodes 100
+sub-fanout     | --scenario sub --sessions 100 --nodes 100 --write-interval 5 --queue-size 50
+sub-fanout200  | --scenario sub --sessions 200 --nodes 100 --write-interval 5 --queue-size 50
+sample         | --scenario sub --sessions 100 --nodes 100 --sampling 10 --write-interval 5 --queue-size 20

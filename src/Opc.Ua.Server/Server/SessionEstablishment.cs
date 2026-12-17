@@ -722,22 +722,22 @@ namespace Opc.Ua.Server
                 try
                 {
                     IMasterNodeManager managers = Runtime.Server.NodeManager;
+                    ISessionActivationHost? activation = Runtime.Server.TryGetSessionActivationHost();
                     if (!identityChanged)
                     {
                         // A reactivation with the same identity binds only the node manager generations that
                         // were published while the session was idle; already bound generations skip the callback.
-                        if (managers is MasterNodeManager unchangedMaster)
+                        if (activation is not null)
                         {
-                            await unchangedMaster.NotifyRegisteredSessionActivatedAsync(
+                            await activation.NotifyRegisteredSessionActivatedAsync(
                                 context, activatedSession, CancellationToken.None, unchangedIdentity: true)
                                 .ConfigureAwait(false);
                         }
                     }
-                    else if (managers is MasterNodeManager master &&
-                        master.GetType() == typeof(MasterNodeManager) &&
+                    else if (activation is { NotifiesRegisteredSessions: true } &&
                         Runtime.Server.SessionManager.GetType() == typeof(SessionManager))
                     {
-                        await master.NotifyRegisteredSessionActivatedAsync(
+                        await activation.NotifyRegisteredSessionActivatedAsync(
                             context, activatedSession, CancellationToken.None).ConfigureAwait(false);
                     }
                     else

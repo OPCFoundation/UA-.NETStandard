@@ -3,6 +3,7 @@
 
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
+using Aspire.Hosting.Dotnet;
 
 IDistributedApplicationBuilder builder = DistributedApplication.CreateBuilder(args);
 
@@ -14,17 +15,17 @@ string applicationUri = builder.Configuration["UaLens:ApplicationUri"] ??
 string securityMode = builder.Configuration["UaLens:SecurityMode"] ?? "None";
 string securityPolicy = builder.Configuration["UaLens:SecurityPolicy"] ?? "None";
 
-IResourceBuilder<ProjectResource> pumpServer = builder
-    .AddProject<Projects.PumpDeviceIntegrationServer>("pump-server")
-    .WithEnvironment("CustomTestTarget", "net10.0")
+IResourceBuilder<DotnetProjectResource> pumpServer = builder
+    .AddDotnetProject("pump-server", "../../samples/Di/PumpDeviceIntegrationServer/PumpDeviceIntegrationServer.csproj")
+    .WithNet10Build()
     .WithEnvironment("host", "localhost")
     .WithEnvironment("port", port)
     .WithEnvironment("include-unsecure", "true");
 
-IResourceBuilder<ProjectResource> lens = builder
-    .AddProject<Projects.Opc_Ua_Lens>("ua-lens")
-    .WithEnvironment("CustomTestTarget", "net10.0")
-    .WithEnvironment("PublishAotEnabled", "false")
+IResourceBuilder<DotnetProjectResource> lens = builder
+    .AddDotnetProject("ua-lens", "../Opc.Ua.Lens/Opc.Ua.Lens.csproj")
+    .WithNet10Build()
+    .WithBuildEnvironment("PublishAotEnabled", "false")
     .WithEnvironment("UALENS_ENDPOINT_URL", endpointUrl)
     .WithEnvironment("UALENS_APPLICATION_URI", applicationUri)
     .WithEnvironment("UALENS_SECURITY_MODE", securityMode)
@@ -43,3 +44,24 @@ if (password is not null)
 }
 
 builder.Build().Run();
+
+internal static class DotnetProjectBuildExtensions
+{
+    /// <summary>
+    /// Builds and runs a multi-targeted project resource for net10.0 only.
+    /// CustomTestTarget narrows the repository's framework lists.
+    /// UaLensAppHostTargetFramework makes the resource project itself an
+    /// inner build (see targets.props), because Aspire asks the project for
+    /// its run command and an outer build has no ComputeRunArguments target.
+    /// A TargetFramework environment variable cannot do this: it would reach
+    /// every referenced project, including the netstandard2.0 source
+    /// generators.
+    /// </summary>
+    public static IResourceBuilder<DotnetProjectResource> WithNet10Build(
+        this IResourceBuilder<DotnetProjectResource> builder)
+    {
+        return builder
+            .WithBuildEnvironment("CustomTestTarget", "net10.0")
+            .WithBuildEnvironment("UaLensAppHostTargetFramework", "net10.0");
+    }
+}

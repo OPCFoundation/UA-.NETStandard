@@ -1,0 +1,28 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    2.0.3 to 2.1 compatibility shim. Re-supplies public API that 2.0.3 shipped
+    without [Obsolete] and 2.1 removed, as [Obsolete] C# 14 extension members
+    that forward to the 2.1 replacements, so code that built against 2.0.3
+    without warnings keeps building against 2.1, with a warning that names the
+    replacement. API that 2.0.3 already marked [Obsolete] is not restored.
+    Ships in lib/<tfm> of the OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer
+    package; not packed on its own.
+  -->
+  <PropertyGroup>
+    <AssemblyName>$(AssemblyPrefix).MigrationAnalyzer.Core</AssemblyName>
+    <TargetFrameworks>$(LibTargetFrameworks)</TargetFrameworks>
+    <RootNamespace>Opc.Ua</RootNamespace>
+    <Description>OPC UA 2.0.3 to 2.1 compatibility shim. Restores public API that 2.0.3 shipped without a deprecation and 2.1 removed, as obsolete members that forward to the replacements. Ships in the OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer package.</Description>
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- The shims use the [Obsolete] delegate type they restore. -->
+    <NoWarn>$(NoWarn);CS0618</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Opc.Ua.Configuration\Opc.Ua.Configuration.csproj" />
+    <ProjectReference Include="..\..\src\Opc.Ua.Server\Opc.Ua.Server.csproj" />
+  </ItemGroup>
+  <Target Name="GetPackagingOutputs" />
+</Project>

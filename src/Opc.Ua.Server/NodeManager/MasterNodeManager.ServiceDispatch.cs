@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -375,8 +376,9 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Whether a Read service call may read through <see cref="ReadPooledAsync"/>:
-        /// only when <see cref="ReadAsync"/> is not overridden, because an override may keep
-        /// the results it got from the base implementation.
+        /// only when <see cref="ReadAsync"/> is neither overridden nor reimplemented for
+        /// <see cref="IMasterNodeManager"/>, because either may keep the results it got from the base
+        /// implementation.
         /// </summary>
         internal bool PoolsReadResults
         {
@@ -385,7 +387,12 @@ namespace Opc.Ua.Server
                 int state = Volatile.Read(ref m_poolsReadResults);
                 if (state == 0)
                 {
-                    state = IsReadAsyncOverridden() ? 2 : 1;
+                    Func<OperationContext, double, TimestampsToReturn, ArrayOf<ReadValueId>, CancellationToken,
+                        ValueTask<(ArrayOf<DataValue> values, ArrayOf<DiagnosticInfo> diagnosticInfos)>> read = ReadAsync;
+                    Func<OperationContext, double, TimestampsToReturn, ArrayOf<ReadValueId>, CancellationToken,
+                        ValueTask<(ArrayOf<DataValue> values, ArrayOf<DiagnosticInfo> diagnosticInfos)>> dispatched =
+                            ((IMasterNodeManager)this).ReadAsync;
+                    state = IsOverridden(read, dispatched) ? 2 : 1;
                     Volatile.Write(ref m_poolsReadResults, state);
                 }
                 return state == 1;
@@ -417,17 +424,42 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Whether the runtime type overrides <see cref="ReadAsync"/>. A delegate to the
-        /// virtual method binds the most derived override. When the method cannot be
-        /// inspected, the read is treated as overridden and not pooled.
+        /// Whether ActivateSession may notify the node managers through
+        /// <see cref="NotifyRegisteredSessionActivatedAsync"/>: only when <see cref="SessionActivatedAsync"/> is
+        /// neither overridden nor reimplemented for <see cref="IMasterNodeManager"/>, so such an implementation
+        /// still sees every activation.
         /// </summary>
-        private bool IsReadAsyncOverridden()
+        internal bool NotifiesRegisteredSessions
+        {
+            get
+            {
+                int state = Volatile.Read(ref m_notifiesRegisteredSessions);
+                if (state == 0)
+                {
+                    Func<OperationContext, NodeId, CancellationToken, ValueTask> activated = SessionActivatedAsync;
+                    Func<OperationContext, NodeId, CancellationToken, ValueTask> dispatched =
+                        ((IMasterNodeManager)this).SessionActivatedAsync;
+                    state = IsOverridden(activated, dispatched) ? 2 : 1;
+                    Volatile.Write(ref m_notifiesRegisteredSessions, state);
+                }
+                return state == 1;
+            }
+        }
+
+        /// <summary>
+        /// Whether one of this class's virtual methods is overridden or reimplemented. A delegate to a virtual
+        /// method binds the most derived override, which is declared on another type than the method's base
+        /// definition; a delegate through <see cref="IMasterNodeManager"/> binds the method the interface
+        /// dispatches to, which differs when a subclass reimplements the interface member. When the methods
+        /// cannot be inspected, the method is treated as overridden.
+        /// </summary>
+        private static bool IsOverridden(Delegate viaClass, Delegate viaInterface)
         {
             try
             {
-                Func<OperationContext, double, TimestampsToReturn, ArrayOf<ReadValueId>, CancellationToken,
-                    ValueTask<(ArrayOf<DataValue> values, ArrayOf<DiagnosticInfo> diagnosticInfos)>> read = ReadAsync;
-                return read.Method.DeclaringType != typeof(MasterNodeManager);
+                MethodInfo bound = viaClass.Method;
+                return bound.DeclaringType != bound.GetBaseDefinition().DeclaringType ||
+                    !viaInterface.Method.Equals(bound);
             }
             catch (Exception)
             {
@@ -437,6 +469,9 @@ namespace Opc.Ua.Server
 
         // 0 = not determined, 1 = pooled, 2 = overridden.
         private int m_poolsReadResults;
+
+        // 0 = not determined, 1 = notifies registered sessions, 2 = overridden.
+        private int m_notifiesRegisteredSessions;
 
         /// <inheritdoc/>
         public virtual ValueTask<(ArrayOf<HistoryReadResult> values, ArrayOf<DiagnosticInfo> diagnosticInfos)> HistoryReadAsync(

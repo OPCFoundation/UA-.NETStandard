@@ -172,7 +172,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var continuationPoints = new Mock<ISessionContinuationPoints>();
             continuationPoints
                 .Setup(points => points.SaveHistoryAsync(
-                    It.IsAny<IHistoryContinuationPoint>(),
+                    It.IsAny<OperationContext>(), It.IsAny<IHistoryContinuationPoint>(),
                     It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new ServiceResultException(
                     StatusCodes.BadUnexpectedError));
@@ -225,7 +225,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var continuationPoints = new Mock<ISessionContinuationPoints>();
             continuationPoints
                 .Setup(points => points.RestoreHistoryAsync(
-                    It.IsAny<ByteString>(),
+                    It.IsAny<OperationContext>(), It.IsAny<ByteString>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<IHistoryContinuationPoint?>(
                     continuation.Object));
@@ -242,7 +242,7 @@ namespace Opc.Ua.Server.Tests.Historian
                     CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadContinuationPointInvalid));
-            continuationPoints.Verify(points => points.RestoreHistoryAsync(token, CancellationToken.None), Times.Once);
+            continuationPoints.Verify(points => points.RestoreHistoryAsync(It.IsAny<OperationContext>(), token, CancellationToken.None), Times.Once);
             continuation.Verify(point => point.Dispose(), Times.Once);
         }
 

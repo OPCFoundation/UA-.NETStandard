@@ -58,21 +58,20 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A custom session store has no request-bound overload, so the calls fall back to its own members.
+        /// A custom session store receives the context of the HistoryRead request with every call.
         /// </summary>
         [Test]
-        public async Task CustomStoreReceivesTheContextFreeCallsAsync()
+        public async Task CustomStoreReceivesTheOperationContextAsync()
         {
             var store = new Mock<ISessionContinuationPoints>();
             var point = new TrackingPoint();
             ByteString token = ToByteString(point.Id);
-#pragma warning disable CS0618 // The fallback targets the obsolete members.
-            store.Setup(value => value.RestoreHistory(token)).Returns(point);
-            store.Setup(value => value.RestoreHistoryAsync(token, It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<IHistoryContinuationPoint?>(point));
-            store.Setup(value => value.SaveHistoryAsync(point, It.IsAny<CancellationToken>()))
-                .Returns(default(ValueTask));
             using OperationContext context = CreateContext(store.Object);
+            store.Setup(value => value.RestoreHistory(context, token)).Returns(point);
+            store.Setup(value => value.RestoreHistoryAsync(context, token, It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<IHistoryContinuationPoint?>(point));
+            store.Setup(value => value.SaveHistoryAsync(context, point, It.IsAny<CancellationToken>()))
+                .Returns(default(ValueTask));
 
             context.SaveHistoryContinuationPoint(point);
             await context.SaveHistoryContinuationPointAsync(point).ConfigureAwait(false);
@@ -81,11 +80,27 @@ namespace Opc.Ua.Server.Tests
                 await context.RestoreHistoryContinuationPointAsync(token).ConfigureAwait(false),
                 Is.SameAs(point));
 
-            store.Verify(value => value.SaveHistory(point), Times.Once);
-            store.Verify(value => value.SaveHistoryAsync(point, It.IsAny<CancellationToken>()), Times.Once);
-            store.Verify(value => value.RestoreHistory(token), Times.Once);
-            store.Verify(value => value.RestoreHistoryAsync(token, It.IsAny<CancellationToken>()), Times.Once);
-#pragma warning restore CS0618
+            store.Verify(value => value.SaveHistory(context, point), Times.Once);
+            store.Verify(value => value.SaveHistoryAsync(context, point, It.IsAny<CancellationToken>()), Times.Once);
+            store.Verify(value => value.RestoreHistory(context, token), Times.Once);
+            store.Verify(
+                value => value.RestoreHistoryAsync(context, token, It.IsAny<CancellationToken>()),
+                Times.Once);
+        }
+
+        /// <summary>
+        /// The built-in store rejects a null context and disposes the point it was given.
+        /// </summary>
+        [Test]
+        public void SessionStoreRejectsNullContext()
+        {
+            var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
+            var point = new TrackingPoint();
+
+            Assert.That(() => points.SaveHistory(null!, point), Throws.ArgumentNullException);
+            Assert.That(point.DisposeCount, Is.EqualTo(1));
+            Assert.That(() => points.RestoreHistory(null!, ToByteString(point.Id)), Throws.ArgumentNullException);
+            points.Clear();
         }
 
         /// <summary>

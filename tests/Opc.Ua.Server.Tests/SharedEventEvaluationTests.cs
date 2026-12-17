@@ -225,10 +225,14 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Event consumers carry admission through authorization without installing an ambient source.
         /// </summary>
-        [TestCase(false, false)]
-        [TestCase(true, false)]
-        [TestCase(false, true)]
-        public async Task EventDeliveryKeepsItsAdmissionWithoutAmbientSourceAsync(bool serverNode, bool rebind)
+        [TestCase(false, false, false)]
+        [TestCase(true, false, false)]
+        [TestCase(false, true, false)]
+        [TestCase(false, false, true)]
+        public async Task EventDeliveryKeepsItsAdmissionWithoutAmbientSourceAsync(
+            bool serverNode,
+            bool rebind,
+            bool retryAuthorization)
         {
             MonitoredNode2 monitored = CreateMonitoredNode(serverNode);
             EventMonitoredItem item = CreateCountedItem(
@@ -237,21 +241,32 @@ namespace Opc.Ua.Server.Tests
             using MasterNodeManager master = CreateMaster([monitored.NodeManager]);
             bool ambientDuringAuthorization = false;
             int authorizationCalls = 0;
+            NodeManagerGeneration? retired = null;
             Mock.Get(monitored.NodeManager).Setup(manager => manager.ValidateEventRolePermissionsAsync(
                     It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
                 .Returns((IEventMonitoredItem _, IFilterTarget _, CancellationToken _) =>
                 {
                     authorizationCalls++;
-                    ambientDuringAuthorization = NodeManager.DeterministicServerMock.HasImplicitEventSource(
+                    ambientDuringAuthorization |= NodeManager.DeterministicServerMock.HasImplicitEventSource(
                         m_server, monitored.NodeManager);
-                    NodeManagerGeneration generation = master.Generations.GetOrCreate(monitored.NodeManager);
-                    generation.Gate.Retire();
-                    if (rebind)
+                    // Authorization may retry when parallel tests change the address space.
+                    if (authorizationCalls == 1)
                     {
-                        NodeManagerGeneration replacement = master.Generations.CreateReplacement(
-                            generation, new Mock<IAsyncNodeManager>().Object);
-                        ((IMonitoredItemGenerationBinding)item).BindSource(
-                            replacement.NodeManager, new NodeHandle());
+                        NodeManagerGeneration generation = master.Generations.GetOrCreate(monitored.NodeManager);
+                        // Published before Retire, whose interlocked transition makes it visible to disposal.
+                        Volatile.Write(ref retired, generation);
+                        generation.Gate.Retire();
+                        if (rebind)
+                        {
+                            NodeManagerGeneration replacement = master.Generations.CreateReplacement(
+                                generation, new Mock<IAsyncNodeManager>().Object);
+                            ((IMonitoredItemGenerationBinding)item).BindSource(
+                                replacement.NodeManager, new NodeHandle());
+                        }
+                        if (retryAuthorization)
+                        {
+                            NodeState.InvalidateAddressSpaceVersion();
+                        }
                     }
                     return new ValueTask<ServiceResult>(ServiceResult.Good);
                 });
@@ -260,11 +275,18 @@ namespace Opc.Ua.Server.Tests
             await monitored.OnReportEventAsync(m_systemContext, monitored.Node, CreateEvent(EventSeverity.High))
                 .ConfigureAwait(false);
             await monitored.DisposeAsync().ConfigureAwait(false);
+            // When the consumer retired the generation before disposal started, DisposeAsync transfers
+            // disposal to the retiring generation and returns while the consumer still holds the event's
+            // admission; that admission is released only after delivery, so wait for the gate to drain.
+            if (Volatile.Read(ref retired) is { } retiredGeneration)
+            {
+                await retiredGeneration.Gate.WaitForDrainAsync().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            }
 
             Assert.Multiple(() =>
             {
                 Assert.That(ambientDuringAuthorization, Is.False);
-                Assert.That(authorizationCalls, Is.EqualTo(1));
+                Assert.That(authorizationCalls, Is.GreaterThanOrEqualTo(retryAuthorization ? 2 : 1));
                 Assert.That(Publish(item), Has.Count.EqualTo(rebind ? 0 : 1));
                 Assert.That(master.Generations.GetOrCreate(monitored.NodeManager).Gate.ActiveCount, Is.Zero);
             });

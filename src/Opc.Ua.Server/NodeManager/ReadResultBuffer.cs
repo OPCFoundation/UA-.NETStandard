@@ -105,6 +105,20 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Returns the response that carries the values of the buffer and owns it until
+        /// the transport has finished with it. The buffer creates its response once and
+        /// hands it out again each time it is rented, so a pooled Read allocates neither
+        /// the response nor its header.
+        /// </summary>
+        /// <param name="diagnosticInfos">The diagnostics of the response.</param>
+        public PooledReadResponse RentResponse(ArrayOf<DiagnosticInfo> diagnosticInfos)
+        {
+            PooledReadResponse response = m_response ??= new PooledReadResponse(this);
+            response.Activate(this, diagnosticInfos);
+            return response;
+        }
+
+        /// <summary>
         /// Clears the state only the dispatch uses, the operation results, the handles and
         /// the attribute cache, so it does not stay reachable while the response is sent.
         /// </summary>
@@ -119,6 +133,9 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         protected override void ClearEntries(int count)
         {
+            // the response gives up the buffer before its values are released.
+            m_response?.Deactivate();
+
             // releases the values of the response.
             Array.Clear(Values, 0, count);
             Array.Clear(Errors, 0, count);
@@ -132,6 +149,8 @@ namespace Opc.Ua.Server
             MaxBuffersPerBucket,
             MaxRetainedBytesPerBucket,
             static (capacity, bucket) => new ReadResultBuffer(capacity, bucket));
+
+        private PooledReadResponse? m_response;
     }
 
     /// <summary>
@@ -140,12 +159,20 @@ namespace Opc.Ua.Server
     /// response.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The transports call <see cref="IPooledEncodeable.Reuse"/> on a response once it
     /// has been encoded for sending, or when it is dropped because sending failed (see
     /// <see cref="LeasedPublishResponse"/>). A response that is never reused, for example
-    /// one a response mutator replaced, leaves its buffer to the collector. The response
-    /// itself is not returned to the <see cref="ReadResponse"/> pool, because a pooled
-    /// instance would be handed out as a plain <see cref="ReadResponse"/> later.
+    /// one a response mutator replaced, leaves its buffer to the collector.
+    /// </para>
+    /// <para>
+    /// A response of <see cref="ReadResultBuffer.RentResponse"/> belongs to its buffer
+    /// and is pooled with it: the buffer hands the same response, with the same
+    /// <see cref="ResponseHeader"/>, to the next request it is rented for. As for every
+    /// <see cref="IPooledEncodeable"/>, nobody may use the response after it was reused.
+    /// The response is not returned to the <see cref="ReadResponse"/> pool, because a
+    /// pooled instance would be handed out as a plain <see cref="ReadResponse"/> later.
+    /// </para>
     /// </remarks>
     internal sealed class PooledReadResponse : ReadResponse
     {
@@ -154,9 +181,59 @@ namespace Opc.Ua.Server
         /// </summary>
         public PooledReadResponse(ReadResultBuffer buffer)
         {
-            m_buffer = buffer;
             m_owner = this;
+            m_header = ResponseHeader;
+            m_buffer = buffer;
             Results = buffer.Results;
+        }
+
+        /// <summary>
+        /// Makes a response of <paramref name="buffer"/>, created for an earlier rent of
+        /// it, the owner of the buffer again and resets its header to the default, as a
+        /// newly constructed response has it.
+        /// </summary>
+        /// <param name="buffer">The buffer the response was created for.</param>
+        /// <param name="diagnosticInfos">The diagnostics of the response.</param>
+        internal void Activate(ReadResultBuffer buffer, ArrayOf<DiagnosticInfo> diagnosticInfos)
+        {
+            ResetHeader(m_header);
+            ResponseHeader = m_header;
+            Results = buffer.Results;
+            DiagnosticInfos = diagnosticInfos;
+            Volatile.Write(ref m_buffer, buffer);
+        }
+
+        /// <summary>
+        /// Gives up the buffer and releases the values and diagnostics of the response.
+        /// </summary>
+        internal void Deactivate()
+        {
+            Volatile.Write(ref m_buffer, null);
+
+            // nobody may read the response after it was reused; if someone still does
+            // before it is rented again, it sees no results.
+            Results = default;
+            DiagnosticInfos = default;
+
+            // an idle response must not keep the diagnostics, string table or additional
+            // header of its last request alive, nor a header that replaced its own.
+            ResetHeader(m_header);
+            ResponseHeader = m_header;
+        }
+
+        /// <summary>
+        /// Resets every field of <paramref name="header"/> to the value of a newly
+        /// constructed header.
+        /// </summary>
+        /// <param name="header">The header to reset.</param>
+        internal static void ResetHeader(ResponseHeader header)
+        {
+            header.Timestamp = default;
+            header.RequestHandle = 0;
+            header.ServiceResult = default;
+            header.ServiceDiagnostics = default;
+            header.StringTable = default;
+            header.AdditionalHeader = default;
         }
 
         /// <inheritdoc/>
@@ -171,9 +248,7 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            // nobody may read the response after it was reused; if someone still does,
-            // it sees no results rather than the values of a later request.
-            Results = default;
+            Deactivate();
             buffer.Return();
         }
 
@@ -189,5 +264,6 @@ namespace Opc.Ua.Server
 
         private ReadResultBuffer? m_buffer;
         private readonly PooledReadResponse m_owner;
+        private readonly ResponseHeader m_header;
     }
 }

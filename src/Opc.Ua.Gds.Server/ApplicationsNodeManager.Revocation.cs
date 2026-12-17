@@ -221,7 +221,7 @@ namespace Opc.Ua.Gds.Server
                 return false;
             }
 
-            using ICertificateStore store = certificateGroup.AuthoritiesStore.OpenStore(Server.Telemetry);
+            using ICertificateStore store = OpenStore(certificateGroup.AuthoritiesStore);
             using CertificateCollection authorities = await store.EnumerateAsync(ct).ConfigureAwait(false);
             foreach (Certificate authority in authorities)
             {
@@ -357,7 +357,7 @@ namespace Opc.Ua.Gds.Server
             {
                 return null;
             }
-            return new CertificateStoreIdentifier(storePath).OpenStore(Server.Telemetry);
+            return OpenStore(new CertificateStoreIdentifier(storePath));
         }
 
         private static bool HasApplicationUri(Certificate certificate, string applicationUri)

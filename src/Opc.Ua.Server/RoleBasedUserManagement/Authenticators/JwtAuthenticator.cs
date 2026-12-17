@@ -112,11 +112,16 @@ namespace Opc.Ua.Server
             {
                 using var headerDocument = JsonDocument.Parse(headerBytes);
                 JsonElement header = headerDocument.RootElement;
+                if (header.ValueKind != JsonValueKind.Object)
+                {
+                    return Reject(StatusCodes.BadIdentityTokenInvalid, "JWT header must be a JSON object.");
+                }
                 keyId = GetOptionalString(header, "kid");
                 algorithm = GetOptionalString(header, "alg");
             }
-            catch (JsonException)
+            catch (Exception e) when (e is JsonException or InvalidOperationException)
             {
+                // JsonDocument can defer invalid Unicode errors until a string is read.
                 return Reject(StatusCodes.BadIdentityTokenInvalid, "JWT header is not valid JSON.");
             }
 
@@ -125,22 +130,29 @@ namespace Opc.Ua.Server
                 return Reject(StatusCodes.BadIdentityTokenInvalid, "JWT header does not specify an algorithm.");
             }
 
+            string? issuer;
             try
             {
                 using var payloadDocument = JsonDocument.Parse(payloadBytes);
-                string? issuer = GetOptionalString(payloadDocument.RootElement, "iss");
-                if (!string.Equals(issuer, m_keyResolver!.IssuerUri, StringComparison.Ordinal))
+                JsonElement payload = payloadDocument.RootElement;
+                if (payload.ValueKind != JsonValueKind.Object)
                 {
-                    return AuthenticationResult.NotHandled;
+                    return Reject(StatusCodes.BadIdentityTokenInvalid, "JWT payload must be a JSON object.");
                 }
+                issuer = GetOptionalString(payload, "iss");
             }
-            catch (JsonException)
+            catch (Exception e) when (e is JsonException or InvalidOperationException)
             {
                 return Reject(StatusCodes.BadIdentityTokenInvalid, "JWT payload is not valid JSON.");
             }
 
+            if (!string.Equals(issuer, m_keyResolver!.IssuerUri, StringComparison.Ordinal))
+            {
+                return AuthenticationResult.NotHandled;
+            }
+
             byte[] signingInputBytes = Encoding.ASCII.GetBytes(segments[0] + "." + segments[1]);
-            IReadOnlyList<IIssuerVerificationKey> keys = await m_keyResolver!
+            IReadOnlyList<IIssuerVerificationKey> keys = await m_keyResolver
                 .GetKeysAsync(keyId, ct)
                 .ConfigureAwait(false);
 
@@ -190,7 +202,6 @@ namespace Opc.Ua.Server
                 IReadOnlyDictionary<string, object?> claims = ExtractClaims(payload);
                 IReadOnlyList<string> groups = ExtractStringList(claims, "groups");
                 IReadOnlyList<string> roles = ExtractStringList(claims, "roles");
-                string? issuer = GetOptionalString(payload, "iss");
                 string? subject = GetOptionalString(payload, "sub");
 
                 // ValidatePayload has checked that exp is present.
@@ -206,7 +217,7 @@ namespace Opc.Ua.Server
                         subject,
                         GetExpiration(expiresAt)));
             }
-            catch (JsonException)
+            catch (Exception e) when (e is JsonException or InvalidOperationException)
             {
                 return Reject(StatusCodes.BadIdentityTokenInvalid, "JWT payload is not valid JSON.");
             }
@@ -261,12 +272,6 @@ namespace Opc.Ua.Server
 
         private ServiceResult? ValidatePayload(JsonElement payload)
         {
-            string? issuer = GetOptionalString(payload, "iss");
-            if (!string.Equals(issuer, m_keyResolver!.IssuerUri, StringComparison.Ordinal))
-            {
-                return CreateError(StatusCodes.BadIdentityTokenRejected, "JWT issuer is not trusted.");
-            }
-
             if (!AudienceContainsExpected(payload))
             {
                 return CreateError(StatusCodes.BadIdentityTokenRejected, "JWT audience does not match this server.");

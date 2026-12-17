@@ -180,6 +180,25 @@ namespace Opc.Ua.Aot.Tests
         /// <inheritdoc/>
         public async Task InitializeAsync()
         {
+            try
+            {
+                await StartAndConnectAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                // A shared fixture whose initializer failed is not disposed by the test
+                // session, so a startup timeout would otherwise leave the running hosted
+                // server, its certificates and the PKI directories behind.
+                await DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Starts the hosted readers and connects the typed client.
+        /// </summary>
+        private async Task StartAndConnectAsync()
+        {
             m_telemetry = DefaultTelemetry.Create(
                 builder => builder.SetMinimumLevel(LogLevel.Warning));
             m_endpointUrl = CreateEndpointUrl();
@@ -229,7 +248,8 @@ namespace Opc.Ua.Aot.Tests
             m_serviceProvider = services.BuildServiceProvider();
             m_host = m_serviceProvider.GetServices<IHostedService>().Single();
             await m_host.StartAsync(CancellationToken.None).ConfigureAwait(false);
-            await m_serverReady.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            await m_serverReady.Task.WaitAsync(AotServerFixtureSupport.HostedServerStartupTimeout)
+                .ConfigureAwait(false);
 
             ApplicationConfiguration configuration = await CreateClientConfigurationAsync()
                 .ConfigureAwait(false);

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
@@ -211,6 +212,109 @@ namespace Opc.Ua.Client.Tests
             {
                 clientConfiguration.VerifyServerEndpointsWithDiscovery = verify;
             }
+        }
+
+        /// <summary>
+        /// A server may list its endpoints once per host name or network interface
+        /// in GetEndpoints, and a discovery response may describe other server
+        /// applications; CreateSession returns fewer endpoints with the same
+        /// security options. The session is created (issue #5295).
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task EndpointsListedPerHostAndOtherApplicationsConnectAsync(bool updateBeforeConnect)
+        {
+            ApplicationConfiguration config = ClientFixture.Config;
+            ArrayOf<EndpointDescription> honest = await ClientFixture
+                .GetEndpointsAsync(ServerUrl).ConfigureAwait(false);
+
+            EndpointDescription[] perHost = honest.ToArray()!
+                .Select(e =>
+                {
+                    EndpointDescription copy = CoreUtils.Clone(e)!;
+                    copy.EndpointUrl = new UriBuilder(copy.EndpointUrl!) { Host = "192.0.2.10" }.ToString();
+                    return copy;
+                })
+                .ToArray();
+            EndpointDescription otherApplication = CoreUtils.Clone(honest[0])!;
+            otherApplication.Server = CoreUtils.Clone(otherApplication.Server)!;
+            otherApplication.Server.ApplicationUri = "urn:localhost:other-server";
+            otherApplication.SecurityMode = MessageSecurityMode.None;
+            otherApplication.SecurityPolicyUri = SecurityPolicies.None;
+            otherApplication.SecurityLevel = 0;
+            ArrayOf<EndpointDescription> discovery =
+            [
+                .. honest.ToArray()!.Select(e => CoreUtils.Clone(e)!),
+                .. perHost,
+                otherApplication
+            ];
+
+            EndpointDescription? selected = CoreClientUtils.SelectEndpoint(
+                config, ServerUrl, discovery, useSecurity: true, Telemetry);
+            Assert.That(selected, Is.Not.Null);
+            Assert.That(selected!.Server.ApplicationUri, Is.Not.EqualTo(otherApplication.Server.ApplicationUri));
+
+            // connect to the address the client used, as SelectEndpointAsync does.
+            selected.EndpointUrl = new UriBuilder(selected.EndpointUrl!)
+            {
+                Host = ServerUrl.IdnHost,
+                Port = ServerUrl.Port
+            }.ToString();
+            SetSelectionEndpoints(selected, discovery);
+
+            var configured = new ConfiguredEndpoint(null, selected, EndpointConfiguration.Create(config));
+            ISession session = await new DefaultSessionFactory(Telemetry).CreateAsync(
+                config, configured, updateBeforeConnect, false, "selection-per-host",
+                60000, new UserIdentity(), default).ConfigureAwait(false);
+            try
+            {
+                Assert.That(session.Connected, Is.True);
+            }
+            finally
+            {
+                await session.CloseAsync().ConfigureAwait(false);
+                session.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Listing endpoints per host does not hide a downgrade: a discovery reply
+        /// that repeats the endpoints per host but lowers the security level of the
+        /// SignAndEncrypt endpoints is still refused.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task AlteredSecurityLevelIsRefusedAlsoWhenListedPerHostAsync(bool updateBeforeConnect)
+        {
+            ApplicationConfiguration config = ClientFixture.Config;
+            ArrayOf<EndpointDescription> honest = await ClientFixture
+                .GetEndpointsAsync(ServerUrl).ConfigureAwait(false);
+
+            EndpointDescription[] altered = honest.ToArray()!
+                .Concat(honest.ToArray()!)
+                .Select(e => CoreUtils.Clone(e)!)
+                .ToArray();
+            foreach (EndpointDescription endpoint in altered
+                .Where(e => e.SecurityMode == MessageSecurityMode.SignAndEncrypt))
+            {
+                endpoint.SecurityLevel = 0;
+            }
+            ArrayOf<EndpointDescription> discovery = altered;
+
+            EndpointDescription? selected = CoreClientUtils.SelectEndpoint(
+                config, ServerUrl, discovery, useSecurity: true, Telemetry);
+            Assert.That(selected, Is.Not.Null);
+            SetSelectionEndpoints(selected!, discovery);
+            var configured = new ConfiguredEndpoint(null, selected!, EndpointConfiguration.Create(config));
+
+            ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+            {
+                ISession session = await new DefaultSessionFactory(Telemetry).CreateAsync(
+                    config, configured, updateBeforeConnect, false, "selection-per-host-altered",
+                    60000, new UserIdentity(), default).ConfigureAwait(false);
+                session.Dispose();
+            }))!;
+            Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadSecurityChecksFailed));
         }
 
         private static void SetSelectionEndpoints(EndpointDescription selected, ArrayOf<EndpointDescription> endpoints)

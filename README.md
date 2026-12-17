@@ -42,6 +42,8 @@ across industrial control, manufacturing, energy, and IoT systems.
 - **Cross-platform** — runs on .NET 11, .NET 10 (LTS),
   .NET Framework 4.8; ships
   Native-AOT-friendly assemblies.
+- **Measured performance** — every release since 1.5.378 is benchmarked on the same
+  machine and workload; see **[Performance across versions](docs/Performance.md)**.
 - **Conformance regression testing** — the reference server is tested with the
   [Compliance Test Tool (CTT)](https://opcfoundation.org/developer-tools/certification-test-tools/opc-ua-compliance-test-tool-uactt/)
   through the [CTT regression workflow](.github/workflows/ctt.yml).
@@ -222,6 +224,8 @@ vulnerabilities via the process documented in
   conversions, and lifecycle rules without hosting an OPC UA server.
 - [OPC UA Profiles and Facets](docs/Profiles.md) — facets / transports /
   security policies the stack implements.
+- [Performance across versions](docs/Performance.md) — throughput, latency, CPU and
+  allocation of 1.5.378 and every 2.0.x release, measured with one workload.
 - [Migration Guide](docs/MigrationGuide.md) — migrating from 2.0 to 2.1,
   and the per-version index (1.5.378 → 2.0 in
   [`docs/migrate/2.0.x/`](docs/migrate/2.0.x/README.md)).

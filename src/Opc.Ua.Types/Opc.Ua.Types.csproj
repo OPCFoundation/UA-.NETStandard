@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFrameworks>$(LibCoreTargetFrameworks);netstandard2.0</TargetFrameworks>
@@ -26,6 +28,9 @@
     <InternalsVisibleTo Include="Opc.Ua.Types.Tests" />
     <InternalsVisibleTo Include="Opc.Ua.Core.Encoders.Tests" />
     <InternalsVisibleTo Include="Opc.Ua.SourceGeneration.Core.Tests" />
+    <!-- The 2.0.3 to 2.1 migration shim adapts the removed OnWriteValue slots the way the
+         fluent builder does, which stores the status code and timestamp a handler returns. -->
+    <InternalsVisibleTo Include="Opc.Ua.MigrationAnalyzer.Core" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="System.Collections.Immutable" />

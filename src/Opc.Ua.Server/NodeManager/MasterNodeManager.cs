@@ -115,7 +115,7 @@ namespace Opc.Ua.Server
             Metrics = new NodeManagerMetrics(server.Telemetry);
 
             m_nodeManagers = routingTable ?? [];
-            NodeManagerGenerationRegistry.BindHost(server, m_nodeManagers);
+            NodeManagerGenerationRegistry.BindHost(server, m_nodeManagers, this);
             m_namespaces = new NodeManagerNamespaceRegistrar(server, m_nodeManagers);
             m_maxContinuationPointsPerBrowse = (uint)configuration.ServerConfiguration!
                 .MaxBrowseContinuationPoints;
@@ -1084,9 +1084,9 @@ namespace Opc.Ua.Server
                 return;
             }
             if ((wasServing || staging is { IsStaging: false, IsDetached: false }) &&
-                server.TryGetNodeManager() is MasterNodeManager master)
+                server.TryGetManagedNodeHost() is { } managedNodes)
             {
-                master.DeferTypeRemoval(typeId, registrationVersion);
+                managedNodes.DeferTypeRemoval(typeId, registrationVersion);
                 return;
             }
             if (!typeTree.TryRemoveRegistration(typeId, registrationVersion))

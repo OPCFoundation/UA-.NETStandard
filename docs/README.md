@@ -348,6 +348,8 @@ The subscription guides assume the client path; the sizing guides assume
   session identity and mapping snapshots without reconnecting to a replacement peer.
 - [Server scalability](ServerScalability.md) — sizing limits, bottlenecks, and
   runtime settings for servers under load (Server GC, hybrid CPUs, warm-up).
+- [Performance across versions](Performance.md) — 1.5.378 and every 2.0.x
+  release compared on one machine and workload, with what changed in each release.
 - [Benchmarks](Benchmarks.md) — measured performance and methodology.
 
 <a id="global-discovery-server-gds"></a>

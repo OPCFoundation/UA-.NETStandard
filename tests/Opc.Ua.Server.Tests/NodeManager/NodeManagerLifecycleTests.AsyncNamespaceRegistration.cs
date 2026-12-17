@@ -221,7 +221,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     CreateTrackingNodeManagementFactory(kGeneration1Value, value => manager = value))],
                 timeout.Token).ConfigureAwait(false);
             AssertLifecycleValue(manager);
-            IMasterNodeManager master = m_server.CurrentInstance.NodeManager;
+            IMasterNodeManagerServices master = m_server.CurrentInstance.TryGetMasterServices() ??
+                throw new InvalidOperationException("The server has no stack master node manager.");
             const string AliasUri = kModelNamespaceUri + ":AsyncOwnDecisionAlias";
             await using IPreparedChanges prepared =
                 await m_server.NodeManagerLifecycle.PrepareAsync([LifecycleChange.Add(new RuntimeNodeSetNodeManagerFactory(

@@ -228,11 +228,11 @@ namespace Opc.Ua.Server.Historian
                     {
                         return null;
                     }
-                    if (m_server.TryGetNodeManager() is MasterNodeManager master)
+                    if (m_server.TryGetHistoryContinuationAdmission() is { } historyAdmission)
                     {
                         using var context = new OperationContext(
                             new RequestHeader(), null, RequestType.HistoryRead, RequestLifetime.None);
-                        ServiceResult admission = await master.CaptureHistoryContinuationAsync(
+                        ServiceResult admission = await historyAdmission.CaptureHistoryContinuationAsync(
                             context, state, validateSource: true, cancellationToken).ConfigureAwait(false);
                         if (ServiceResult.IsBad(admission))
                         {
