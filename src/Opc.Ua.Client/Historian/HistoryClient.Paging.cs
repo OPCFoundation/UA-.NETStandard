@@ -126,9 +126,20 @@ namespace Opc.Ua.Client.Historian
                 {
                     if (!liveContinuationPoint.IsEmpty)
                     {
-                        await ReleaseHistoryPointAsync(
-                            session, nodeId, liveContinuationPoint, historyReadDetails, timestampsToReturn,
-                            indexRange, nodeOptions?.DataEncoding ?? QualifiedName.Null, logger).ConfigureAwait(false);
+                        await ReleaseContinuationPointsAsync(
+                            session,
+                            historyReadDetails,
+                            timestampsToReturn,
+                            [
+                                new HistoryReadValueId
+                                {
+                                    NodeId = nodeId,
+                                    ContinuationPoint = liveContinuationPoint,
+                                    IndexRange = indexRange,
+                                    DataEncoding = nodeOptions?.DataEncoding ?? QualifiedName.Null
+                                }
+                            ],
+                            logger).ConfigureAwait(false);
                     }
                 }
                 finally
@@ -142,43 +153,106 @@ namespace Opc.Ua.Client.Historian
         }
 
         /// <summary>
-        /// Releases the last known continuation point without replacing an enumeration's primary failure.
+        /// Releases live continuation points without replacing an enumeration's primary failure.
+        /// The release is bounded by <see cref="HistoryClientOptions.ContinuationPointReleaseTimeout"/>
+        /// and <see cref="HistoryClientOptions.ContinuationPointReleaseToken"/>, never by the token of
+        /// the enumeration, and the outcome of each node is reported to
+        /// <see cref="HistoryClientOptions.ContinuationPointReleased"/>.
         /// </summary>
-        /// <exception cref="ServiceResultException"></exception>
-        private static async ValueTask ReleaseHistoryPointAsync(
-            ISession session, NodeId nodeId, ByteString point, ExtensionObject details,
-            TimestampsToReturn timestamps, string indexRange, QualifiedName dataEncoding, ILogger? logger)
+        private async ValueTask ReleaseContinuationPointsAsync(
+            ISession session,
+            ExtensionObject details,
+            TimestampsToReturn timestamps,
+            ArrayOf<HistoryReadValueId> nodesToRelease,
+            ILogger? logger)
         {
+            TimeSpan timeout = Options.ContinuationPointReleaseTimeout;
+            CancellationToken releaseToken = Options.ContinuationPointReleaseToken;
+            using CancellationTokenSource? timeoutSource = timeout > TimeSpan.Zero
+                ? new CancellationTokenSource(timeout)
+                : null;
+            using CancellationTokenSource? linkedSource = timeoutSource != null && releaseToken.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(timeoutSource.Token, releaseToken)
+                : null;
+            CancellationToken ct = linkedSource?.Token ?? timeoutSource?.Token ?? releaseToken;
             try
             {
                 HistoryReadResponse response = await session.HistoryReadAsync(
-                    null, details, timestamps, releaseContinuationPoints: true,
-                    [
-                        new HistoryReadValueId
-                        {
-                            NodeId = nodeId,
-                            ContinuationPoint = point,
-                            IndexRange = indexRange,
-                            DataEncoding = dataEncoding
-                        }
-                    ],
-                    CancellationToken.None).ConfigureAwait(false);
+                    null,
+                    details,
+                    timestamps,
+                    releaseContinuationPoints: true,
+                    nodesToRelease,
+                    ct).ConfigureAwait(false);
                 if (response.ResponseHeader != null && StatusCode.IsBad(response.ResponseHeader.ServiceResult))
                 {
                     throw new ServiceResultException(response.ResponseHeader.ServiceResult);
                 }
-                if (response.Results.Count != 1)
+                if (response.Results.Count != nodesToRelease.Count)
                 {
                     throw new ServiceResultException(StatusCodes.BadUnexpectedError);
                 }
-                if (StatusCode.IsBad(response.Results[0].StatusCode))
+                for (int i = 0; i < nodesToRelease.Count; i++)
                 {
-                    throw new ServiceResultException(response.Results[0].StatusCode);
+                    NodeId nodeId = nodesToRelease[i].NodeId;
+                    StatusCode status = response.Results[i].StatusCode;
+                    if (StatusCode.IsBad(status))
+                    {
+                        logger?.HistoryContinuationCleanupFailed(new ServiceResultException(status), nodeId);
+                        ReportContinuationPointReleased(nodeId, new ServiceResult(status), logger);
+                    }
+                    else
+                    {
+                        ReportContinuationPointReleased(nodeId, ServiceResult.Good, logger);
+                    }
                 }
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
-                logger?.HistoryContinuationCleanupFailed(exception, nodeId);
+                ServiceResult outcome;
+                if (releaseToken.IsCancellationRequested)
+                {
+                    outcome = new ServiceResult(StatusCodes.BadRequestCancelledByClient, exception);
+                }
+                else if (timeoutSource?.IsCancellationRequested == true)
+                {
+                    outcome = new ServiceResult(StatusCodes.BadTimeout, exception);
+                }
+                else if (exception is ServiceResultException serviceResultException)
+                {
+                    outcome = serviceResultException.Result;
+                }
+                else
+                {
+                    outcome = new ServiceResult(exception);
+                }
+                for (int i = 0; i < nodesToRelease.Count; i++)
+                {
+                    NodeId nodeId = nodesToRelease[i].NodeId;
+                    logger?.HistoryContinuationCleanupFailed(exception, nodeId);
+                    ReportContinuationPointReleased(nodeId, outcome, logger);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Reports the outcome of a release to the caller. An exception of the callback is
+        /// logged and ignored so that it cannot replace the primary failure of the enumeration.
+        /// </summary>
+        private void ReportContinuationPointReleased(NodeId nodeId, ServiceResult outcome, ILogger? logger)
+        {
+            Action<NodeId, ServiceResult>? callback = Options.ContinuationPointReleased;
+            if (callback == null)
+            {
+                return;
+            }
+            try
+            {
+                callback(nodeId, outcome);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                logger?.HistoryContinuationReleaseCallbackFailed(exception, nodeId);
             }
         }
 
@@ -301,6 +375,14 @@ namespace Opc.Ua.Client.Historian
         [LoggerMessage(EventId = ClientEventIds.HistoryClient, Level = LogLevel.Warning,
             Message = "Failed to release a history continuation point for {NodeId}.")]
         internal static partial void HistoryContinuationCleanupFailed(
+            this ILogger logger, Exception exception, NodeId nodeId);
+
+        /// <summary>
+        /// Reports that the caller's release callback threw; the exception is not propagated.
+        /// </summary>
+        [LoggerMessage(EventId = ClientEventIds.HistoryClient + 1, Level = LogLevel.Warning,
+            Message = "The continuation point release callback failed for {NodeId}.")]
+        internal static partial void HistoryContinuationReleaseCallbackFailed(
             this ILogger logger, Exception exception, NodeId nodeId);
     }
 }

@@ -337,6 +337,54 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
+        /// Publish requests do not run in the activity that was current when the
+        /// manager was created and the subscription added, so the transport
+        /// activities of the Publish requests do not join that trace.
+        /// </summary>
+        /// <param name="testCt">Test cancellation token.</param>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task PublishDoesNotInheritTheActivityOfTheCreatorAsync(CancellationToken testCt)
+        {
+            var context = new FakeSubscriptionManagerContext();
+            var subscription = new FakeManagedSubscription
+            {
+                Id = 1,
+                Created = true,
+                CurrentPublishingInterval = TimeSpan.FromMilliseconds(1),
+                CurrentKeepAliveCount = 1
+            };
+            context.CreateSubscriptionFactory = (_, _, _) => subscription;
+            var published = new TaskCompletionSource<Activity?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            context.OnPublishAsync = async (_, acknowledgements, ct) =>
+            {
+                published.TrySetResult(Activity.Current);
+                await Task.Delay(20, ct).ConfigureAwait(false);
+                return new PublishResponse
+                {
+                    SubscriptionId = 1,
+                    NotificationMessage = new NotificationMessage(),
+                    AvailableSequenceNumbers = [],
+                    Results = acknowledgements.ConvertAll(_ => StatusCodes.Good),
+                    ResponseHeader = new ResponseHeader { ServiceResult = StatusCodes.Good }
+                };
+            };
+
+            Activity creator = new Activity("CreateSubscriptionManager").Start();
+            await using var manager = new SubscriptionManager(
+                context, m_telemetry.LoggerFactory, DiagnosticsMasks.None);
+            manager.Add(m_mockNotificationDataHandler.Object, new OptionsMonitor<SubscriptionOptions>(
+                new SubscriptionOptions { DisableUnboundedItemMode = true }));
+            manager.Resume();
+            Assert.That(Activity.Current, Is.SameAs(creator));
+            creator.Stop();
+
+            Activity? publishActivity = await published.Task.WaitAsync(testCt).ConfigureAwait(false);
+            Assert.That(publishActivity, Is.Null);
+        }
+
+        /// <summary>
         /// Deferred acknowledgements survive empty Publish cycles and policy failures,
         /// while retirement removes only the retired subscription's entries.
         /// </summary>

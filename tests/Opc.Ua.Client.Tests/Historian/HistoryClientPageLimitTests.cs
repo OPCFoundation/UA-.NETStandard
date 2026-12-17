@@ -183,6 +183,23 @@ namespace Opc.Ua.Client.Tests.Historian
         }
 
         /// <summary>
+        /// A release timeout that a cancellation token source cannot represent fails
+        /// before the first service request, not later while releasing a point.
+        /// </summary>
+        [TestCase(-1L)]
+        [TestCase((long)int.MaxValue + 1)]
+        public void OutOfRangeReleaseTimeoutIsRejected(long milliseconds)
+        {
+            var session = new Mock<ISession>();
+            Assert.Throws<ArgumentOutOfRangeException>(
+                () => new HistoryClient(session.Object, new HistoryClientOptions
+                {
+                    ContinuationPointReleaseTimeout = TimeSpan.FromMilliseconds(milliseconds)
+                }));
+            session.VerifyNoOtherCalls();
+        }
+
+        /// <summary>
         /// Creates one representative page in each of the three Part 11 wire payload shapes.
         /// </summary>
         private static HistoryReadResponse Page(int kind, int count, ByteString point = default)

@@ -267,7 +267,7 @@ namespace Opc.Ua.Bindings
             }
             IServiceMessageContext context = m_quotas?.MessageContext ?? throw BadNotConnected();
             HttpClient client = m_client ?? throw BadNotConnected();
-            using Activity? activity = CachedActivitySource.StartActivity();
+            using Activity? activity = CachedActivitySource.StartRequestActivity(request);
             using CancellationTokenSource cts = m_timeProvider.CreateCancellationTokenSource(
                 TimeSpan.FromMilliseconds(OperationTimeout));
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token, ct);

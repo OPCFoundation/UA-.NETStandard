@@ -94,6 +94,66 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             await listener.CloseAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// The activity of a request is tagged with the service when it starts,
+        /// so a sampler can tell the services apart, and it keeps its name, kind
+        /// and the parent that was current when the request was sent.
+        /// </summary>
+        [Test]
+        [CancelAfter(15000)]
+        public async Task SendRequestActivityIsTaggedWithTheServiceWhenItStartsAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            Uri endpointUrl = new($"opc.tcp://127.0.0.1:{GetFreeTcpPort()}");
+            EndpointDescription endpoint = CreateEndpoint(endpointUrl);
+            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            configuration.OperationTimeout = 5000;
+            var certificateRegistry = new Mock<ICertificateRegistry>();
+            certificateRegistry
+                .Setup(r => r.AcquireApplicationCertificateBySecurityPolicy(It.IsAny<string>()))
+                .Returns((CertificateEntry?)null);
+
+            await using var listener = new TcpTransportListener(telemetry);
+            await listener.OpenAsync(
+                endpointUrl,
+                new TransportListenerSettings
+                {
+                    Descriptions = new List<EndpointDescription> { endpoint },
+                    Configuration = configuration,
+                    ServerCertificates = certificateRegistry.Object,
+                    NamespaceUris = new NamespaceTable(),
+                    Factory = EncodeableFactory.Create(),
+                    MaxChannelCount = 10
+                },
+                new EchoCallback(),
+                CancellationToken.None).ConfigureAwait(false);
+
+            using var channel = new UaSCUaBinaryTransportChannel(new TcpByteTransportFactory(telemetry), telemetry)
+            {
+                OperationTimeout = 5000
+            };
+            await channel.OpenAsync(
+                endpointUrl,
+                CreateChannelSettings(endpoint, configuration),
+                CancellationToken.None).ConfigureAwait(false);
+
+            using (var recorder = new RequestActivityRecorder())
+            {
+                await channel.SendRequestAsync(
+                    new ReadRequest
+                    {
+                        RequestHeader = new RequestHeader { TimeoutHint = 5000 },
+                        NodesToRead = new ArrayOf<ReadValueId>()
+                    },
+                    CancellationToken.None).ConfigureAwait(false);
+
+                recorder.AssertSingleRequestActivity("Read");
+            }
+
+            await channel.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+            await listener.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
         [TestCase(SecurityPolicies.Basic256Sha256)]
         [TestCase(SecurityPolicies.Basic256)]
         [TestCase(SecurityPolicies.Aes128_Sha256_RsaOaep)]
