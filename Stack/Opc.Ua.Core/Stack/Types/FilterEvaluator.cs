@@ -67,6 +67,12 @@ namespace Opc.Ua
         private const int kMinLikeEngineTimeMs = 32;
 
         /// <summary>
+        /// The longest pattern of a Like element that is matched. A Like element with
+        /// a longer pattern evaluates to NULL.
+        /// </summary>
+        internal const int kMaxLikePatternLength = 4096;
+
+        /// <summary>
         /// What is left of the time for Like elements in the current evaluation.
         /// </summary>
         private TimeSpan m_likeTimeLeft;
@@ -549,7 +555,8 @@ namespace Opc.Ua
         /// <param name="pattern">Pattern to match with the target string.</param>
         /// <returns>
         /// true if the target string matches the pattern, otherwise false. null if
-        /// the time for Like elements in this evaluation ran out.
+        /// the time for Like elements in this evaluation ran out or the pattern is
+        /// longer than <see cref="kMaxLikePatternLength"/>.
         /// </returns>
         private bool? Match(string target, string pattern)
         {
@@ -558,6 +565,17 @@ namespace Opc.Ua
             // one time limit, so their number does not multiply it.
             if (m_likeTimeLeft <= TimeSpan.Zero)
             {
+                return null;
+            }
+
+            // A pattern over the length limit is not handed to the engine.
+            if (pattern.Length > kMaxLikePatternLength)
+            {
+                m_logger.LogDebug(
+                    "A Like element of a filter was not evaluated and is treated as NULL: its pattern has " +
+                    "{PatternLength} characters, more than the {Limit} that are matched.",
+                    pattern.Length,
+                    kMaxLikePatternLength);
                 return null;
             }
 
