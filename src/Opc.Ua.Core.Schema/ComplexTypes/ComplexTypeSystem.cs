@@ -1822,11 +1822,13 @@ namespace Opc.Ua
                 await PrefetchEncodingsCoreAsync(types, ct).ConfigureAwait(false);
             }
 
-            public ValueTask PrefetchDictionaryEncodingsAsync(List<INode> types, CancellationToken ct)
+            public async ValueTask PrefetchDictionaryEncodingsAsync(List<INode> types, CancellationToken ct)
             {
-                return types.Count == 0
-                    ? ValueTask.CompletedTask
-                    : PrefetchEncodingsCoreAsync(types, ct);
+                if (types.Count == 0)
+                {
+                    return;
+                }
+                await PrefetchEncodingsCoreAsync(types, ct).ConfigureAwait(false);
             }
 
             public async ValueTask<(
