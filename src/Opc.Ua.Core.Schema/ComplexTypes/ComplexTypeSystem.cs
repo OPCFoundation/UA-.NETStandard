@@ -154,7 +154,7 @@ namespace Opc.Ua
                 if (subTypeNodesWithoutKnownTypes.Count > 0)
                 {
                     IList<INode> serverEnumTypes = [];
-                    IList<INode> serverStructTypes = [];
+                    List<INode> serverStructTypes = [];
                     foreach (INode node in subTypeNodesWithoutKnownTypes)
                     {
                         await AddEnumerationOrStructureTypeAsync(
@@ -165,18 +165,24 @@ namespace Opc.Ua
                             .ConfigureAwait(false);
                     }
 
-                    await load.PrefetchEncodingsAsync(serverStructTypes, ct).ConfigureAwait(false);
-
-                    // load server types
-                    if (DisableDataTypeDefinition ||
-                        !await LoadBaseDataTypesAsync(load, serverEnumTypes, serverStructTypes, ct)
-                            .ConfigureAwait(false))
+                    serverStructTypes = RemoveKnownTypes(serverStructTypes);
+                    bool dataTypeDefinitionsLoaded = false;
+                    if (!DisableDataTypeDefinition)
                     {
-                        if (!DisableDataTypeDictionary)
-                        {
-                            _ = await LoadDictionaryDataTypesAsync(load, serverEnumTypes, false, ct)
-                                .ConfigureAwait(false);
-                        }
+                        await load.PrefetchEncodingsAsync(serverStructTypes, ct).ConfigureAwait(false);
+                        dataTypeDefinitionsLoaded = await LoadBaseDataTypesAsync(
+                            load,
+                            serverEnumTypes,
+                            serverStructTypes,
+                            ct).ConfigureAwait(false);
+                    }
+                    if (!dataTypeDefinitionsLoaded && !DisableDataTypeDictionary)
+                    {
+                        await load.PrefetchDictionaryEncodingsAsync(
+                            RemoveKnownTypes(serverStructTypes),
+                            ct).ConfigureAwait(false);
+                        _ = await LoadDictionaryDataTypesAsync(load, serverEnumTypes, false, ct)
+                            .ConfigureAwait(false);
                     }
                 }
                 // Commit the changes to the factory
@@ -222,31 +228,36 @@ namespace Opc.Ua
                 IList<INode> allEnumTypes = (await m_complexTypeResolver
                     .LoadDataTypesAsync(DataTypeIds.Enumeration, ct: ct)
                     .ConfigureAwait(false)).ToList();
-                IList<INode> serverStructTypes = (await m_complexTypeResolver
+                IList<INode> allStructTypes = (await m_complexTypeResolver
                     .LoadDataTypesAsync(DataTypeIds.Structure, true, ct: ct)
                     .ConfigureAwait(false)).ToList();
                 // filter for namespace
                 IList<INode> serverEnumTypes = [.. allEnumTypes.Where(
                     rd => rd.NodeId.NamespaceIndex == nameSpaceIndex)];
-                serverStructTypes = [.. serverStructTypes.Where(
-                    rd => rd.NodeId.NamespaceIndex == nameSpaceIndex)];
-                await load.PrefetchEncodingsAsync(serverStructTypes, ct).ConfigureAwait(false);
+                List<INode> serverStructTypes = RemoveKnownTypes(
+                    [.. allStructTypes.Where(rd => rd.NodeId.NamespaceIndex == nameSpaceIndex)]);
                 // load types
-                bool allTypesLoaded;
-                if (DisableDataTypeDefinition ||
-                    !await LoadBaseDataTypesAsync(load, serverEnumTypes, serverStructTypes, ct)
-                        .ConfigureAwait(false))
+                bool allTypesLoaded = false;
+                if (!DisableDataTypeDefinition)
+                {
+                    await load.PrefetchEncodingsAsync(serverStructTypes, ct).ConfigureAwait(false);
+                    allTypesLoaded = await LoadBaseDataTypesAsync(
+                        load,
+                        serverEnumTypes,
+                        serverStructTypes,
+                        ct).ConfigureAwait(false);
+                }
+                if (!allTypesLoaded)
                 {
                     if (DisableDataTypeDictionary)
                     {
                         return false;
                     }
+                    await load.PrefetchDictionaryEncodingsAsync(
+                        RemoveKnownTypes(allStructTypes),
+                        ct).ConfigureAwait(false);
                     allTypesLoaded = await LoadDictionaryDataTypesAsync(load, allEnumTypes, true, ct)
                         .ConfigureAwait(false);
-                }
-                else
-                {
-                    allTypesLoaded = true;
                 }
                 // Commit the changes to the factory
                 m_complexTypeResolver.FactoryBuilder.Commit();
@@ -291,16 +302,23 @@ namespace Opc.Ua
                 IList<INode> serverEnumTypes = (await m_complexTypeResolver
                     .LoadDataTypesAsync(DataTypeIds.Enumeration, ct: ct)
                     .ConfigureAwait(false)).ToList();
-                IList<INode> serverStructTypes = onlyEnumTypes
+                List<INode> serverStructTypes = onlyEnumTypes
                     ? []
                     : (await m_complexTypeResolver
                         .LoadDataTypesAsync(DataTypeIds.Structure, true, ct: ct)
                         .ConfigureAwait(false)).ToList();
-                await load.PrefetchEncodingsAsync(serverStructTypes, ct).ConfigureAwait(false);
-                bool allTypesLoaded;
-                if (DisableDataTypeDefinition ||
-                    !await LoadBaseDataTypesAsync(load, serverEnumTypes, serverStructTypes, ct)
-                        .ConfigureAwait(false))
+                serverStructTypes = RemoveKnownTypes(serverStructTypes);
+                bool allTypesLoaded = false;
+                if (!DisableDataTypeDefinition)
+                {
+                    await load.PrefetchEncodingsAsync(serverStructTypes, ct).ConfigureAwait(false);
+                    allTypesLoaded = await LoadBaseDataTypesAsync(
+                        load,
+                        serverEnumTypes,
+                        serverStructTypes,
+                        ct).ConfigureAwait(false);
+                }
+                if (!allTypesLoaded)
                 {
                     if (DisableDataTypeDictionary)
                     {
@@ -308,13 +326,12 @@ namespace Opc.Ua
                     }
                     else
                     {
+                        await load.PrefetchDictionaryEncodingsAsync(
+                            RemoveKnownTypes(serverStructTypes),
+                            ct).ConfigureAwait(false);
                         allTypesLoaded = await LoadDictionaryDataTypesAsync(load, serverEnumTypes, true, ct)
                             .ConfigureAwait(false);
                     }
-                }
-                else
-                {
-                    allTypesLoaded = true;
                 }
                 // Commit the changes to the factory
                 m_complexTypeResolver.FactoryBuilder.Commit();
@@ -1788,6 +1805,7 @@ namespace Opc.Ua
             {
                 m_resolver = resolver;
                 m_scope = (resolver as IComplexTypeLoadScopeProvider)?.BeginLoad();
+                m_generation = m_scope?.Generation ?? 0;
             }
 
             public void Dispose()
@@ -1795,16 +1813,20 @@ namespace Opc.Ua
                 m_scope?.Dispose();
             }
 
-            public async ValueTask PrefetchEncodingsAsync(IList<INode> types, CancellationToken ct)
+            public async ValueTask PrefetchEncodingsAsync(List<INode> types, CancellationToken ct)
             {
                 if (m_scope != null || types.Count == 0)
                 {
                     return;
                 }
-                _ = await m_resolver.BrowseForEncodingsAsync(
-                    types.Select(type => type.NodeId).ToArrayOf(),
-                    s_supportedEncodings,
-                    ct).ConfigureAwait(false);
+                await PrefetchEncodingsCoreAsync(types, ct).ConfigureAwait(false);
+            }
+
+            public ValueTask PrefetchDictionaryEncodingsAsync(List<INode> types, CancellationToken ct)
+            {
+                return types.Count == 0
+                    ? ValueTask.CompletedTask
+                    : PrefetchEncodingsCoreAsync(types, ct);
             }
 
             public async ValueTask<(
@@ -1815,22 +1837,116 @@ namespace Opc.Ua
                 ExpandedNodeId typeId,
                 CancellationToken ct)
             {
-                ct.ThrowIfCancellationRequested();
                 var localId = ExpandedNodeId.ToNodeId(typeId, m_resolver.NamespaceUris);
                 ExpandedNodeId key = localId.IsNull ? typeId : localId;
-                if (!m_encodings.TryGetValue(key, out var encodings))
+                if (m_scope == null)
                 {
-                    encodings = await m_resolver.BrowseForEncodingsAsync(typeId, s_supportedEncodings, ct)
+                    return await m_resolver.BrowseForEncodingsAsync(typeId, s_supportedEncodings, ct)
                         .ConfigureAwait(false);
-                    m_encodings.Add(key, encodings);
                 }
-                return encodings;
+
+                while (true)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    long generation = RefreshGeneration();
+                    if (m_encodings.TryGetValue(key, out var encodings))
+                    {
+                        if (m_scope.Generation == generation)
+                        {
+                            return encodings;
+                        }
+                        continue;
+                    }
+
+                    encodings = await m_resolver.BrowseForEncodingsAsync(
+                        typeId,
+                        s_supportedEncodings,
+                        ct).ConfigureAwait(false);
+                    if (m_scope.Generation != generation)
+                    {
+                        RefreshGeneration();
+                        continue;
+                    }
+                    m_encodings.Add(key, encodings);
+                    if (m_scope.Generation != generation)
+                    {
+                        RefreshGeneration();
+                        continue;
+                    }
+                    return encodings;
+                }
+            }
+
+            private async ValueTask PrefetchEncodingsCoreAsync(List<INode> types, CancellationToken ct)
+            {
+                while (true)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    long generation = RefreshGeneration();
+                    var typeIds = new List<ExpandedNodeId>(types.Count);
+                    var keys = new List<ExpandedNodeId>(types.Count);
+                    foreach (INode type in types)
+                    {
+                        var localId = ExpandedNodeId.ToNodeId(type.NodeId, m_resolver.NamespaceUris);
+                        ExpandedNodeId key = localId.IsNull ? type.NodeId : localId;
+                        if (m_scope != null && !m_prefetchedEncodings.Add(key))
+                        {
+                            continue;
+                        }
+                        typeIds.Add(type.NodeId);
+                        keys.Add(key);
+                    }
+                    if (typeIds.Count == 0)
+                    {
+                        return;
+                    }
+
+                    try
+                    {
+                        _ = await m_resolver.BrowseForEncodingsAsync(
+                            typeIds.ToArrayOf(),
+                            s_supportedEncodings,
+                            ct).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        if (m_scope != null)
+                        {
+                            foreach (ExpandedNodeId key in keys)
+                            {
+                                m_prefetchedEncodings.Remove(key);
+                            }
+                        }
+                        throw;
+                    }
+
+                    if (m_scope != null && m_scope.Generation != generation)
+                    {
+                        RefreshGeneration();
+                        continue;
+                    }
+                    return;
+                }
+            }
+
+            private long RefreshGeneration()
+            {
+                long generation = m_scope?.Generation ?? 0;
+                if (generation != m_generation)
+                {
+                    m_encodings.Clear();
+                    m_prefetchedEncodings.Clear();
+                    m_generation = generation;
+                }
+                return generation;
             }
 
             private readonly IComplexTypeResolver m_resolver;
-            private readonly IDisposable? m_scope;
+            private readonly IComplexTypeLoadScope? m_scope;
             private readonly Dictionary<ExpandedNodeId, (ArrayOf<NodeId>, ExpandedNodeId, ExpandedNodeId)>
                 m_encodings = [];
+            private readonly HashSet<ExpandedNodeId> m_prefetchedEncodings = [];
+            private long m_generation;
         }
 
         private readonly ILogger m_logger;

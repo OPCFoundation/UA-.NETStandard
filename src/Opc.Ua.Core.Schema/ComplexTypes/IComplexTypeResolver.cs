@@ -11,12 +11,23 @@ namespace Opc.Ua
     /// <summary>
     /// Keeps discovery results available for one load without extending the lifetime of the session cache.
     /// </summary>
+    internal interface IComplexTypeLoadScope : IDisposable
+    {
+        /// <summary>
+        /// Gets the current generation of discovery data.
+        /// </summary>
+        long Generation { get; }
+    }
+
+    /// <summary>
+    /// Provides a generation-aware scope for one complex type load.
+    /// </summary>
     internal interface IComplexTypeLoadScopeProvider
     {
         /// <summary>
         /// Starts an isolated discovery scope, if the resolver supports one.
         /// </summary>
-        IDisposable? BeginLoad();
+        IComplexTypeLoadScope? BeginLoad();
     }
 
     /// <summary>

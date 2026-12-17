@@ -111,9 +111,9 @@ namespace Opc.Ua.Client.ComplexTypes
         public NodeIdDictionary<DataDictionary> DataTypeSystem { get; } = [];
 
         /// <inheritdoc/>
-        IDisposable? IComplexTypeLoadScopeProvider.BeginLoad()
+        IComplexTypeLoadScope? IComplexTypeLoadScopeProvider.BeginLoad()
         {
-            return (m_nodeCache as NodeCache)?.BeginDiscovery();
+            return (m_nodeCache as NodeCache)?.BeginDiscovery() as IComplexTypeLoadScope;
         }
 
         /// <inheritdoc/>

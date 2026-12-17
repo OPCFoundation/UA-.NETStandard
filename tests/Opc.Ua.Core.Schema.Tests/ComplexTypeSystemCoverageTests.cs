@@ -89,6 +89,11 @@ namespace Opc.Ua.Schema.Tests
             resolver.AddDataType(
                 CreateStructureNode(new NodeId(7101, SchemaTestData.TestNamespaceIndex), "OtherStructure"),
                 DataTypeIds.Structure);
+            NodeId knownStructureId = new(7101, SchemaTestData.TestNamespaceIndex);
+            resolver.FactoryBuilder.AddEncodeableType(
+                NodeId.ToExpandedNodeId(knownStructureId, resolver.NamespaceUris),
+                new RecordingEncodeableType(new XmlQualifiedName("KnownStructure", SchemaTestData.TestNamespace)));
+            resolver.FactoryBuilder.Commit();
             var system = new ComplexTypeSystem(resolver, new RecordingComplexTypeFactory(), null!);
 
             bool loaded = await system.LoadAsync();
@@ -97,8 +102,9 @@ namespace Opc.Ua.Schema.Tests
             {
                 Assert.That(loaded, Is.True);
                 Assert.That(resolver.BulkEncodingPrefetchCount, Is.EqualTo(1));
-                Assert.That(resolver.PrefetchedEncodingTypeCount, Is.EqualTo(3));
+                Assert.That(resolver.PrefetchedEncodingTypeCount, Is.EqualTo(2));
                 Assert.That(resolver.EncodingBrowseRequestCount, Is.EqualTo(1));
+                Assert.That(resolver.PrefetchedEncodingTypes, Does.Not.Contain(knownStructureId));
             });
         }
 
@@ -110,6 +116,10 @@ namespace Opc.Ua.Schema.Tests
             resolver.AddDataType(
                 CreateEnumNode(otherNamespaceTypeId, "OtherEnum", CreateEnumDefinition("Other")),
                 DataTypeIds.Enumeration);
+            resolver.FactoryBuilder.AddEncodeableType(
+                TestIds.StructureType,
+                new RecordingEncodeableType(new XmlQualifiedName("KnownStructure", SchemaTestData.TestNamespace)));
+            resolver.FactoryBuilder.Commit();
             var system = new ComplexTypeSystem(resolver, new RecordingComplexTypeFactory(), null!);
 
             bool loaded = await system.LoadNamespaceAsync(SchemaTestData.TestNamespace);
@@ -120,6 +130,8 @@ namespace Opc.Ua.Schema.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(loaded, Is.True);
+                Assert.That(resolver.BulkEncodingPrefetchCount, Is.EqualTo(1));
+                Assert.That(resolver.PrefetchedEncodingTypes, Does.Not.Contain(TestIds.StructureNodeId));
                 Assert.That(unknownLoaded, Is.False);
                 Assert.That(system.GetDefinedDataTypeIds(), Does.Contain(TestIds.EnumType));
                 Assert.That(system.GetDefinedDataTypeIds(), Does.Not.Contain(new ExpandedNodeId(otherNamespaceTypeId)));
@@ -254,12 +266,15 @@ namespace Opc.Ua.Schema.Tests
             {
                 DisableDataTypeDefinition = true
             };
+            resolver.UseLoadScope = true;
 
             bool loaded = await system.LoadAsync();
 
             Assert.Multiple(() =>
             {
                 Assert.That(loaded, Is.True);
+                Assert.That(resolver.BulkEncodingPrefetchCount, Is.EqualTo(1));
+                Assert.That(resolver.PrefetchedEncodingTypeCount, Is.EqualTo(1));
                 Assert.That(factory.GetTypes().Select(t => t.XmlName.Name), Does.Contain("DictionaryEnum"));
                 Assert.That(factory.GetTypes().Select(t => t.XmlName.Name), Does.Contain("DictionaryStructure"));
                 Assert.That(
@@ -931,7 +946,9 @@ namespace Opc.Ua.Schema.Tests
                 SchemaTestData.TestNamespace);
         }
 
-        private sealed class TestComplexTypeResolver : IComplexTypeResolver
+        private sealed class TestComplexTypeResolver :
+            IComplexTypeResolver,
+            IComplexTypeLoadScopeProvider
         {
             public TestComplexTypeResolver()
             {
@@ -957,6 +974,15 @@ namespace Opc.Ua.Schema.Tests
             public int EncodingBrowseRequestCount { get; private set; }
 
             public int PrefetchedEncodingTypeCount => m_prefetchedEncodingTypes.Count;
+
+            public IEnumerable<NodeId> PrefetchedEncodingTypes => m_prefetchedEncodingTypes;
+
+            public bool UseLoadScope { get; set; }
+
+            IComplexTypeLoadScope? IComplexTypeLoadScopeProvider.BeginLoad()
+            {
+                return UseLoadScope ? new TestLoadScope() : null;
+            }
 
             public void AddDataType(DataTypeNode node, NodeId superType)
             {
@@ -1081,6 +1107,15 @@ namespace Opc.Ua.Schema.Tests
             public Task<NodeId> FindSuperTypeAsync(NodeId typeId, CancellationToken ct = default)
             {
                 return Task.FromResult(m_superTypes.TryGetValue(typeId, out NodeId superType) ? superType : NodeId.Null);
+            }
+
+            private sealed class TestLoadScope : IComplexTypeLoadScope
+            {
+                public long Generation => 0;
+
+                public void Dispose()
+                {
+                }
             }
 
             private bool IsSubtypeOf(NodeId candidate, NodeId requestedType)
