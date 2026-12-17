@@ -38,6 +38,165 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             return LoadAndAssertDiscoveryAsync(21, 4096, 0, false, true);
         }
 
+        /// <summary>
+        /// A late server response must not start another page or operation-limit batch after cancellation.
+        /// </summary>
+        [Test]
+        public async Task AbandonedBrowseReleasesLateContinuationPointAsync()
+        {
+            using var session = SessionMock.Create();
+            session.OperationLimits.MaxNodesPerBrowse = 1;
+            var response = new TaskCompletionSource<IServiceResponse>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var next = new TaskCompletionSource<BrowseNextRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+            session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<IServiceResponse>(response.Task))
+                .Verifiable(Times.Once);
+            session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<BrowseNextRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((BrowseNextRequest request, CancellationToken _) =>
+                {
+                    next.TrySetResult(request);
+                    return new ValueTask<IServiceResponse>(new BrowseNextResponse { Results = [new BrowseResult()] });
+                });
+            using var cache = new NodeCache(new NodeCacheContext(session), NUnitTelemetryContext.Create());
+            using var cancellation = new CancellationTokenSource();
+            Task<ArrayOf<INode>> lookup = cache.GetReferencesAsync(
+                [DataTypeIds.Structure, DataTypeIds.Enumeration], [ReferenceTypeIds.HasSubtype],
+                false, false, cancellation.Token).AsTask();
+
+            cancellation.Cancel();
+            Assert.That(() => lookup, Throws.InstanceOf<OperationCanceledException>());
+            ByteString point = ByteString.From("more"u8);
+            response.SetResult(new BrowseResponse
+            {
+                Results = [new BrowseResult { References = [], ContinuationPoint = point }]
+            });
+
+            BrowseNextRequest request = await next.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            Assert.That(request.ReleaseContinuationPoints, Is.True);
+            Assert.That(request.ContinuationPoints[0], Is.EqualTo(point));
+            session.Channel.Verify();
+        }
+
+        /// <summary>
+        /// An encoding's name can change without invalidating its data type.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task InvalidatedEncodingNameIsReadFromTargetAsync(bool invalidateDuringBrowse)
+        {
+            using var session = SessionMock.Create();
+            ushort ns = session.NamespaceUris.GetIndexOrAppend("urn:test:changed-encoding");
+            var type = new NodeId(1, ns);
+            NodeId encoding = EncodingId(type);
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.SetupGet(c => c.NamespaceUris).Returns(session.NamespaceUris);
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            using var cache = new NodeCache(context.Object, telemetry);
+            using var resolver = new NodeCacheResolver(session, cache, telemetry);
+            context.Setup(c => c.FetchReferencesAsync(null, type, It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    if (invalidateDuringBrowse)
+                    {
+                        cache.InvalidateNode(encoding);
+                    }
+                    return new ValueTask<ArrayOf<ReferenceDescription>>(EncodingPage(type, false).References);
+                }).Verifiable(Times.Once);
+            context.Setup(c => c.FetchNodesAsync(null, It.Is<ArrayOf<NodeId>>(ids =>
+                    ids.Count == 1 && ids[0] == encoding), false, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ResultSet<Node>(
+                    [new ObjectNode { NodeId = encoding, BrowseName = new QualifiedName(BrowseNames.DefaultXml) }],
+                    [ServiceResult.Good])).Verifiable(Times.Once);
+            context.Setup(c => c.FetchReferencesAsync(null, encoding, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([]);
+
+            using IDisposable scope = cache.BeginDiscovery();
+            _ = await cache.GetReferencesAsync(type, ReferenceTypeIds.HasSubtype, false, false, default)
+                .ConfigureAwait(false);
+            if (!invalidateDuringBrowse)
+            {
+                cache.InvalidateNode(encoding);
+            }
+            var result = await resolver.BrowseForEncodingsAsync(
+                new ExpandedNodeId(type), [BrowseNames.DefaultBinary, BrowseNames.DefaultXml]).ConfigureAwait(false);
+
+            Assert.That(result.binaryEncodingId.IsNull, Is.True);
+            Assert.That(result.xmlEncodingId, Is.EqualTo(NodeId.ToExpandedNodeId(encoding, session.NamespaceUris)));
+            context.Verify();
+        }
+
+        /// <summary>
+        /// Only selected, unregistered structures need target reads when the server omits encoding names.
+        /// </summary>
+        [Test]
+        public async Task MissingNamesArePrefetchedAfterNamespaceAndFactoryFilteringAsync()
+        {
+            using var session = SessionMock.Create();
+            const string ns = "urn:test:selected";
+            var selected = new NodeId(1, session.NamespaceUris.GetIndexOrAppend(ns));
+            var other = new NodeId(2, session.NamespaceUris.GetIndexOrAppend("urn:test:other"));
+            var reads = new List<NodeId>();
+            var browses = new List<NodeId>();
+            BrowseResult Browse(BrowseDescription item)
+            {
+                NodeId id = item.NodeId;
+                if (id == DataTypeIds.Structure)
+                {
+                    return new BrowseResult
+                    {
+                        References = [.. new[] { selected, other }.Select(type => new ReferenceDescription
+                        {
+                            NodeId = type,
+                            ReferenceTypeId = ReferenceTypeIds.HasSubtype,
+                            IsForward = true
+                        })]
+                    };
+                }
+                if (id == selected || id == other)
+                {
+                    return EncodingPage(id, true);
+                }
+                if (id.TryGetValue(out string _))
+                {
+                    browses.Add(id);
+                }
+                return new BrowseResult { References = [] };
+            }
+            session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((BrowseRequest request, CancellationToken _) => new ValueTask<IServiceResponse>(
+                    new BrowseResponse { Results = request.NodesToBrowse.ConvertAll(Browse) }));
+            session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<ReadRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((ReadRequest request, CancellationToken _) =>
+                {
+                    foreach (ReadValueId item in request.NodesToRead)
+                    {
+                        if (item.AttributeId == Attributes.BrowseName && item.NodeId.TryGetValue(out string _))
+                        {
+                            reads.Add(item.NodeId);
+                        }
+                    }
+                    return new ValueTask<IServiceResponse>(
+                        new ReadResponse { Results = request.NodesToRead.ConvertAll(ReadAttribute) });
+                });
+
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            using var firstResolver = new NodeCacheResolver(session, telemetry);
+            using var first = new ComplexTypeSystem(firstResolver, telemetry);
+            Assert.That(await first.LoadNamespaceAsync(ns, throwOnError: true).ConfigureAwait(false), Is.True);
+            Assert.That(reads, Is.EqualTo(new[] { EncodingId(selected) }));
+            Assert.That(browses, Is.EqualTo(reads));
+
+            // A cold cache shares only the session's registered types with the first load.
+            reads.Clear();
+            browses.Clear();
+            using var nextResolver = new NodeCacheResolver(session, telemetry);
+            using var next = new ComplexTypeSystem(nextResolver, telemetry);
+            Assert.That(await next.LoadAsync(throwOnError: true).ConfigureAwait(false), Is.True);
+            Assert.That(reads, Is.EqualTo(new[] { EncodingId(other) }));
+            Assert.That(browses, Is.EqualTo(reads));
+        }
+
         private async Task LoadAndAssertDiscoveryAsync(
             int count,
             int capacity,

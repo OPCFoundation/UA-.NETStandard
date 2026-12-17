@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Metrics;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using BitFaster.Caching;
@@ -153,6 +154,11 @@ namespace Opc.Ua.Client
         /// <inheritdoc/>
         public NamespaceTable NamespaceUris => m_context.NamespaceUris;
 
+        /// <summary>
+        /// Allows tests to complete a competing fetch between a cache miss and the ownership claim.
+        /// </summary>
+        internal Func<NodeId, Task>? BeforeFetchClaimForTest { get; set; }
+
         /// <inheritdoc/>
         public async ValueTask<INode> GetNodeAsync(NodeId nodeId, CancellationToken ct)
         {
@@ -166,17 +172,37 @@ namespace Opc.Ua.Client
                     return node;
                 }
 
-                PendingFetch<NodeFetchResult> pending = GetOrCreatePending(
-                    m_pendingNodes,
-                    nodeId,
-                    generation,
-                    out bool isOwner);
+                if (BeforeFetchClaimForTest is { } beforeClaim)
+                {
+                    await beforeClaim(nodeId).ConfigureAwait(false);
+                }
+                bool isOwner;
+                PendingFetch<NodeFetchResult> pending;
+                lock (m_cacheLock)
+                {
+                    if (!IsCurrent(generation))
+                    {
+                        continue;
+                    }
+                    if (TryGetNode(nodeId, generation, out node))
+                    {
+                        return node;
+                    }
+                    pending = ClaimFetch(m_pendingNodes, nodeId, generation, null, out isOwner);
+                }
                 if (isOwner)
                 {
                     _ = FetchNodeToCacheAsync(nodeId, pending);
                 }
-                NodeFetchResult fetched = await pending.Completion.Task.WaitAsync(ct)
-                    .ConfigureAwait(false);
+                NodeFetchResult fetched;
+                try
+                {
+                    fetched = await pending.Completion.Task.WaitAsync(ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    ReleaseWaiter(pending);
+                }
                 if (IsCurrent(pending.Generation))
                 {
                     if (!isOwner && m_discovery.Value != null)
@@ -769,17 +795,22 @@ namespace Opc.Ua.Client
 
         private async Task FetchNodeToCacheAsync(NodeId nodeId, PendingFetch<NodeFetchResult> pending)
         {
+            CancellationToken ct = pending.Batch.Token;
             try
             {
                 Node node = await m_context.FetchNodeAsync(
                     null,
                     nodeId,
                     NodeClass.Unspecified,
-                    ct: CancellationToken.None).ConfigureAwait(false);
+                    ct: ct).ConfigureAwait(false);
                 ArrayOf<ReferenceDescription> references = await PopulateReferenceTableAsync(
-                    nodeId, node, CancellationToken.None).ConfigureAwait(false);
-                CacheNode(nodeId, node, pending.Generation);
+                    nodeId, node, ct).ConfigureAwait(false);
+                CacheNode(nodeId, node, pending.Generation, pending.Batch);
                 pending.Completion.TrySetResult(new NodeFetchResult(node, references));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                pending.Completion.TrySetCanceled(ct);
             }
             catch (Exception ex)
             {
@@ -788,6 +819,7 @@ namespace Opc.Ua.Client
             finally
             {
                 RemovePending(m_pendingNodes, nodeId, pending);
+                pending.Batch.Release();
             }
         }
 
@@ -1244,6 +1276,14 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// A target's name is usable only while the target has not been invalidated since Browse.
+        /// </summary>
+        internal bool IsEncodingNameCurrent(ReferenceDescription reference)
+        {
+            return m_encodingTargets.TryGetValue(reference, out CacheStamp? target) && IsCurrent(target);
+        }
+
+        /// <summary>
         /// Get or add references to cache
         /// </summary>
         private async ValueTask<ArrayOf<ReferenceDescription>> GetOrAddReferencesAsync(
@@ -1260,18 +1300,32 @@ namespace Opc.Ua.Client
                     return references;
                 }
 
-                PendingFetch<ArrayOf<ReferenceDescription>> pending = GetOrCreatePending(
-                    m_pendingReferences,
-                    nodeId,
-                    generation,
-                    out bool isOwner);
+                if (BeforeFetchClaimForTest is { } beforeClaim)
+                {
+                    await beforeClaim(nodeId).ConfigureAwait(false);
+                }
+                PendingFetch<ArrayOf<ReferenceDescription>>? pending = ClaimReferences(
+                    nodeId, generation, null, out references, out bool isOwner);
+                if (pending == null)
+                {
+                    if (IsCurrent(generation))
+                    {
+                        return references;
+                    }
+                    continue;
+                }
                 if (isOwner)
                 {
                     _ = FetchReferencesAsync([nodeId], [pending]);
                 }
-                references = await pending.Completion.Task
-                    .WaitAsync(ct)
-                    .ConfigureAwait(false);
+                try
+                {
+                    references = await pending.Completion.Task.WaitAsync(ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    ReleaseWaiter(pending);
+                }
                 if (IsCurrent(pending.Generation))
                 {
                     RememberDiscoveredReferences(
@@ -1282,13 +1336,43 @@ namespace Opc.Ua.Client
             }
         }
 
-        private void NormalizeReferences(ArrayOf<ReferenceDescription> references)
+        private PendingFetch<ArrayOf<ReferenceDescription>>? ClaimReferences(
+            NodeId id,
+            CacheStamp generation,
+            FetchBatch? owned,
+            out ArrayOf<ReferenceDescription> references,
+            out bool isOwner)
+        {
+            lock (m_cacheLock)
+            {
+                // Publication and removal of a completed fetch can both follow the initial miss.
+                if (TryGetReferences(id, out references) || !IsCurrent(generation))
+                {
+                    isOwner = false;
+                    return null;
+                }
+                return ClaimFetch(m_pendingReferences, id, generation, owned, out isOwner);
+            }
+        }
+
+        private void NormalizeReferences(ArrayOf<ReferenceDescription> references, long browseGeneration)
         {
             foreach (ReferenceDescription reference in references)
             {
                 if (reference.NodeId.IsAbsolute)
                 {
                     reference.NodeId = ToNodeId(reference.NodeId);
+                }
+                if (reference.IsForward && reference.ReferenceTypeId == ReferenceTypeIds.HasEncoding &&
+                    !reference.NodeId.IsNull && !string.IsNullOrEmpty(reference.BrowseName.Name))
+                {
+                    // Keep the target stamp alive only as long as the description. If the model
+                    // changed in flight, we cannot prove the returned name is still current.
+                    CacheStamp target = GetCacheStamp(ToNodeId(reference.NodeId));
+                    if (browseGeneration == Volatile.Read(ref m_discoveryGeneration))
+                    {
+                        m_encodingTargets.GetValue(reference, _ => target);
+                    }
                 }
             }
         }
@@ -1308,9 +1392,11 @@ namespace Opc.Ua.Client
                 var pending = new List<(NodeId Id, PendingFetch<ArrayOf<ReferenceDescription>> Fetch)>();
                 var ownedIds = new List<NodeId>();
                 var ownedFetches = new List<PendingFetch<ArrayOf<ReferenceDescription>>>();
+                FetchBatch? owned = null;
                 var generations = new Dictionary<NodeId, CacheStamp>(NodeIdComparer.Default);
-                foreach (NodeId id in nodeIds)
+                for (int i = 0; i < nodeIds.Count; i++)
                 {
+                    NodeId id = nodeIds[i];
                     if (id.IsNull || generations.ContainsKey(id))
                     {
                         continue;
@@ -1323,14 +1409,21 @@ namespace Opc.Ua.Client
                         continue;
                     }
 
-                    PendingFetch<ArrayOf<ReferenceDescription>> fetch = GetOrCreatePending(
-                        m_pendingReferences,
-                        id,
-                        generation,
-                        out bool isOwner);
+                    if (BeforeFetchClaimForTest is { } beforeClaim)
+                    {
+                        await beforeClaim(id).ConfigureAwait(false);
+                    }
+                    PendingFetch<ArrayOf<ReferenceDescription>>? fetch = ClaimReferences(
+                        id, generation, owned, out references, out bool isOwner);
+                    if (fetch == null)
+                    {
+                        results.Add(id, references);
+                        continue;
+                    }
                     pending.Add((id, fetch));
                     if (isOwner)
                     {
+                        owned = fetch.Batch;
                         ownedIds.Add(id);
                         ownedFetches.Add(fetch);
                     }
@@ -1341,25 +1434,35 @@ namespace Opc.Ua.Client
                     _ = FetchReferencesAsync(ownedIds.ToArrayOf(), ownedFetches);
                 }
 
-                foreach ((NodeId id, PendingFetch<ArrayOf<ReferenceDescription>> fetch) in pending)
+                try
                 {
-                    try
+                    foreach ((NodeId id, PendingFetch<ArrayOf<ReferenceDescription>> fetch) in pending)
                     {
-                        ArrayOf<ReferenceDescription> references = await fetch.Completion.Task
-                            .WaitAsync(ct)
-                            .ConfigureAwait(false);
-                        if (IsCurrent(fetch.Generation))
+                        try
                         {
-                            RememberDiscoveredReferences(
-                                id,
-                                new CacheValue<ArrayOf<ReferenceDescription>>(fetch.Generation, references));
+                            ArrayOf<ReferenceDescription> references = await fetch.Completion.Task
+                                .WaitAsync(ct)
+                                .ConfigureAwait(false);
+                            if (IsCurrent(fetch.Generation))
+                            {
+                                RememberDiscoveredReferences(
+                                    id,
+                                    new CacheValue<ArrayOf<ReferenceDescription>>(fetch.Generation, references));
+                            }
+                            results[id] = references;
                         }
-                        results[id] = references;
+                        catch (ServiceResultException sre) when (IsPerNodeBrowseFailure(sre.StatusCode))
+                        {
+                            m_logger.ReferencesUnavailableForNode(id, sre.StatusCode);
+                            results[id] = [];
+                        }
                     }
-                    catch (ServiceResultException sre) when (IsPerNodeBrowseFailure(sre.StatusCode))
+                }
+                finally
+                {
+                    foreach (var entry in pending)
                     {
-                        m_logger.ReferencesUnavailableForNode(id, sre.StatusCode);
-                        results[id] = [];
+                        ReleaseWaiter(entry.Fetch);
                     }
                 }
 
@@ -1374,40 +1477,46 @@ namespace Opc.Ua.Client
             ArrayOf<NodeId> nodeIds,
             IList<PendingFetch<ArrayOf<ReferenceDescription>>> pending)
         {
+            FetchBatch batch = pending[0].Batch;
+            CancellationToken ct = batch.Token;
+            long browseGeneration = Volatile.Read(ref m_discoveryGeneration);
             try
             {
                 if (nodeIds.Count == 1)
                 {
                     ArrayOf<ReferenceDescription> references = await m_context
-                        .FetchReferencesAsync(null, nodeIds[0], CancellationToken.None)
+                        .FetchReferencesAsync(null, nodeIds[0], ct)
                         .ConfigureAwait(false);
-                    NormalizeReferences(references);
-                    CacheReferences(nodeIds[0], references, pending[0].Generation);
+                    NormalizeReferences(references, browseGeneration);
+                    CacheReferences(nodeIds[0], references, pending[0]);
                     pending[0].Completion.TrySetResult(references);
                     return;
                 }
 
-                ResultSet<ArrayOf<ReferenceDescription>> batch = await m_context
-                    .FetchReferencesAsync(null, nodeIds, CancellationToken.None)
+                ResultSet<ArrayOf<ReferenceDescription>> response = await m_context
+                    .FetchReferencesAsync(null, nodeIds, ct)
                     .ConfigureAwait(false);
                 for (int i = 0; i < nodeIds.Count; i++)
                 {
                     NodeId id = nodeIds[i];
-                    ServiceResult error = batch.Errors[i];
+                    ServiceResult error = response.Errors[i];
                     if (ServiceResult.IsBad(error))
                     {
-                        if (!IsPerNodeBrowseFailure(error.StatusCode))
-                        {
-                            throw new ServiceResultException(error);
-                        }
                         pending[i].Completion.TrySetException(new ServiceResultException(error));
                         continue;
                     }
 
-                    ArrayOf<ReferenceDescription> references = batch.Results[i];
-                    NormalizeReferences(references);
-                    CacheReferences(id, references, pending[i].Generation);
+                    ArrayOf<ReferenceDescription> references = response.Results[i];
+                    NormalizeReferences(references, browseGeneration);
+                    CacheReferences(id, references, pending[i]);
                     pending[i].Completion.TrySetResult(references);
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                foreach (PendingFetch<ArrayOf<ReferenceDescription>> fetch in pending)
+                {
+                    fetch.Completion.TrySetCanceled(ct);
                 }
             }
             catch (Exception ex)
@@ -1423,6 +1532,7 @@ namespace Opc.Ua.Client
                 {
                     RemovePending(m_pendingReferences, nodeIds[i], pending[i]);
                 }
+                batch.Release();
             }
         }
 
@@ -1698,11 +1808,11 @@ namespace Opc.Ua.Client
             return !stamp.Invalidated && stamp.ClearGeneration == Volatile.Read(ref m_clearGeneration);
         }
 
-        private void CacheNode(NodeId id, INode node, CacheStamp generation)
+        private void CacheNode(NodeId id, INode node, CacheStamp generation, FetchBatch? batch = null)
         {
             lock (m_cacheLock)
             {
-                if (!IsCurrent(generation))
+                if (!IsCurrent(generation) || batch?.Waiters == 0)
                 {
                     return;
                 }
@@ -1712,58 +1822,70 @@ namespace Opc.Ua.Client
             }
         }
 
-        private void CacheReferences(NodeId id, ArrayOf<ReferenceDescription> references, CacheStamp generation)
+        private void CacheReferences(
+            NodeId id,
+            ArrayOf<ReferenceDescription> references,
+            PendingFetch<ArrayOf<ReferenceDescription>> pending)
         {
             lock (m_cacheLock)
             {
-                if (!IsCurrent(generation))
+                if (!IsCurrent(pending.Generation) || pending.Batch.Waiters == 0)
                 {
                     return;
                 }
-                var cached = new CacheValue<ArrayOf<ReferenceDescription>>(generation, references);
+                var cached = new CacheValue<ArrayOf<ReferenceDescription>>(pending.Generation, references);
                 m_refs.AddOrUpdate(id, cached);
             }
         }
 
-        private PendingFetch<T> GetOrCreatePending<T>(
-            ConcurrentDictionary<NodeId, PendingFetch<T>> pendingOperations,
+        // Claim under m_cacheLock so a new waiter cannot join a batch after its last waiter leaves.
+        private static PendingFetch<T> ClaimFetch<T>(
+            Dictionary<NodeId, PendingFetch<T>> pendingOperations,
             NodeId id,
             CacheStamp generation,
+            FetchBatch? owned,
             out bool isOwner)
         {
-            while (true)
+            if (pendingOperations.TryGetValue(id, out PendingFetch<T>? existing) &&
+                existing.Generation == generation && existing.Batch.Waiters > 0 &&
+                !existing.Completion.Task.IsFaulted)
             {
-                if (pendingOperations.TryGetValue(id, out PendingFetch<T>? existing))
+                isOwner = false;
+                existing.Batch.Waiters++;
+                return existing;
+            }
+            isOwner = true;
+            var created = new PendingFetch<T>(generation, owned);
+            created.Batch.Waiters++;
+            pendingOperations[id] = created;
+            return created;
+        }
+
+        private void RemovePending<T>(
+            Dictionary<NodeId, PendingFetch<T>> pendingOperations,
+            NodeId id,
+            PendingFetch<T> pending)
+        {
+            lock (m_cacheLock)
+            {
+                if (pendingOperations.TryGetValue(id, out PendingFetch<T>? current) && current == pending)
                 {
-                    if (IsCurrent(existing.Generation))
-                    {
-                        isOwner = false;
-                        return existing;
-                    }
-                    var replacement = new PendingFetch<T>(generation);
-                    if (pendingOperations.TryUpdate(id, replacement, existing))
-                    {
-                        isOwner = true;
-                        return replacement;
-                    }
-                    continue;
-                }
-                var created = new PendingFetch<T>(generation);
-                if (pendingOperations.TryAdd(id, created))
-                {
-                    isOwner = true;
-                    return created;
+                    pendingOperations.Remove(id);
                 }
             }
         }
 
-        private static void RemovePending<T>(
-            ConcurrentDictionary<NodeId, PendingFetch<T>> pendingOperations,
-            NodeId id,
-            PendingFetch<T> pending)
+        private void ReleaseWaiter<T>(PendingFetch<T> pending)
         {
-            _ = ((ICollection<KeyValuePair<NodeId, PendingFetch<T>>>)pendingOperations)
-                .Remove(new KeyValuePair<NodeId, PendingFetch<T>>(id, pending));
+            lock (m_cacheLock)
+            {
+                if (--pending.Batch.Waiters != 0)
+                {
+                    return;
+                }
+            }
+            // Cancellation callbacks can re-enter the cache.
+            pending.Batch.Release(cancelIfRunning: !pending.Completion.Task.IsCompleted);
         }
 
         /// <summary>
@@ -1811,14 +1933,48 @@ namespace Opc.Ua.Client
 
         private readonly record struct NodeFetchResult(INode Node, ArrayOf<ReferenceDescription> References);
 
-        private sealed class PendingFetch<T>
+        /// <summary>
+        /// All nodes in one server request share a cancellation token. The fetch and the last
+        /// waiter each release it once so disposal cannot race a cancellation callback.
+        /// </summary>
+        private sealed class FetchBatch : IDisposable
         {
-            public PendingFetch(CacheStamp generation)
+            public int Waiters { get; set; }
+
+            public CancellationToken Token => m_source.Token;
+
+            public void Release(bool cancelIfRunning = false)
             {
-                Generation = generation;
+                try
+                {
+                    if (cancelIfRunning && Volatile.Read(ref m_released) == 0)
+                    {
+                        m_source.Cancel();
+                    }
+                }
+                finally
+                {
+                    if (Interlocked.Exchange(ref m_released, 1) != 0)
+                    {
+                        Dispose();
+                    }
+                }
             }
 
-            public CacheStamp Generation { get; }
+            public void Dispose()
+            {
+                m_source.Dispose();
+            }
+
+            private readonly CancellationTokenSource m_source = new();
+            private int m_released;
+        }
+
+        private sealed class PendingFetch<T>(CacheStamp generation, FetchBatch? batch)
+        {
+            public CacheStamp Generation { get; } = generation;
+
+            public FetchBatch Batch { get; } = batch ?? new FetchBatch();
 
             public TaskCompletionSource<T> Completion { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1837,9 +1993,10 @@ namespace Opc.Ua.Client
         private readonly int m_capacity;
         private readonly ConcurrentDictionary<NodeId, WeakReference<CacheStamp>> m_nodeGenerations =
             new(NodeIdComparer.Default);
-        private readonly ConcurrentDictionary<NodeId, PendingFetch<NodeFetchResult>> m_pendingNodes =
+        private readonly ConditionalWeakTable<ReferenceDescription, CacheStamp> m_encodingTargets = new();
+        private readonly Dictionary<NodeId, PendingFetch<NodeFetchResult>> m_pendingNodes =
             new(NodeIdComparer.Default);
-        private readonly ConcurrentDictionary<NodeId, PendingFetch<ArrayOf<ReferenceDescription>>>
+        private readonly Dictionary<NodeId, PendingFetch<ArrayOf<ReferenceDescription>>>
             m_pendingReferences = new(NodeIdComparer.Default);
         private long m_discoveryGeneration;
         private long m_clearGeneration;

@@ -355,7 +355,7 @@ namespace Opc.Ua.Client.ComplexTypes
                 cache.TryGetDiscoveredReferences(
                     ExpandedNodeId.ToNodeId(nodeId, NamespaceUris),
                     out ArrayOf<ReferenceDescription> discovered) &&
-                !discovered.Contains(IsUnnamedEncoding))
+                !NeedsEncodingRead(cache, discovered))
             {
                 foreach (ReferenceDescription reference in discovered)
                 {
@@ -508,10 +508,6 @@ namespace Opc.Ua.Client.ComplexTypes
                     }
                 }
                 nodesToBrowse = nextNodesToBrowse;
-            }
-            if (m_nodeCache is NodeCache cache)
-            {
-                await PrefetchIncompleteEncodingsAsync(cache, result, ct).ConfigureAwait(false);
             }
             if (m_logger.IsEnabled(LogLevel.Information))
             {
@@ -854,25 +850,33 @@ namespace Opc.Ua.Client.ComplexTypes
                 !reference.NodeId.IsNull;
         }
 
-        private static bool IsUnnamedEncoding(ReferenceDescription reference)
+        private static bool NeedsEncodingRead(NodeCache cache, ArrayOf<ReferenceDescription> references)
         {
-            return IsEncoding(reference) && string.IsNullOrEmpty(reference.BrowseName.Name);
+            foreach (ReferenceDescription reference in references)
+            {
+                if (IsEncoding(reference) && !cache.IsEncodingNameCurrent(reference))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
-        /// <summary>
-        /// Some servers omit the requested browse names. Batch the fallback reads for just those types.
-        /// </summary>
-        private static async ValueTask PrefetchIncompleteEncodingsAsync(
-            NodeCache cache,
+        /// <inheritdoc/>
+        async ValueTask IComplexTypeLoadScopeProvider.PrefetchIncompleteEncodingsAsync(
             List<INode> types,
             CancellationToken ct)
         {
+            if (m_nodeCache is not NodeCache cache)
+            {
+                return;
+            }
             List<NodeId>? targets = null;
             foreach (INode type in types)
             {
                 if (type is not DataTypeNode { IsAbstract: false } dataType ||
                     !cache.TryGetDiscoveredReferences(dataType.NodeId, out ArrayOf<ReferenceDescription> references) ||
-                    !references.Contains(IsUnnamedEncoding))
+                    !NeedsEncodingRead(cache, references))
                 {
                     continue;
                 }

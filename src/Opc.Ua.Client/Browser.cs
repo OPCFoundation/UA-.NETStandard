@@ -477,6 +477,7 @@ namespace Opc.Ua.Client
                 foreach (ArrayOf<NodeId> nodesToBrowseBatch in
                     nodesToBrowseForPass.ToArrayOf().Batch(batchSize))
                 {
+                    ct.ThrowIfCancellationRequested();
                     int nodesToBrowseBatchCount = nodesToBrowseBatch.Count;
 
                     ResultSet<ArrayOf<ReferenceDescription>> results = await BrowseAsync(
@@ -842,6 +843,13 @@ namespace Opc.Ua.Client
             }
             while (nextContinuationPoints.Count > 0)
             {
+                // The transport may deliver a page after the last caller has stopped waiting.
+                if (ct.IsCancellationRequested)
+                {
+                    await ReleaseContinuationPointsAsync(session, nextContinuationPoints, logger)
+                        .ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                }
                 requestHeader?.RequestHandle = 0;
                 (
                     _,

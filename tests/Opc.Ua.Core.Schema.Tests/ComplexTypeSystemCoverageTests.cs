@@ -303,8 +303,9 @@ namespace Opc.Ua.Schema.Tests
         /// <summary>
         /// Dictionary fallback prefetches structures that are already registered in the factory.
         /// </summary>
-        [Test]
-        public async Task DictionaryFallbackPrefetchesAlreadyRegisteredStructures()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DictionaryFallbackPrefetchesAlreadyRegisteredStructures(bool registeredBeforeLoad)
         {
             var resolver = new TestComplexTypeResolver();
             NodeId enumTypeId = new(7601, SchemaTestData.TestNamespaceIndex);
@@ -317,17 +318,17 @@ namespace Opc.Ua.Schema.Tests
                 BrowseName = new QualifiedName("DictionaryEnum", SchemaTestData.TestNamespaceIndex)
             };
             resolver.AddDataType(enumNode, DataTypeIds.Enumeration);
-            var structureNode = new DataTypeNode
+            resolver.AddDataType(
+                CreateConcreteStructure(structureTypeId, "DictionaryStructure", DataTypeIds.Int32),
+                DataTypeIds.Structure);
+            if (registeredBeforeLoad)
             {
-                NodeId = structureTypeId,
-                BrowseName = new QualifiedName("DictionaryStructure", SchemaTestData.TestNamespaceIndex)
-            };
-            resolver.AddDataType(structureNode, DataTypeIds.Structure);
-            resolver.FactoryBuilder.AddEncodeableType(
-                NodeId.ToExpandedNodeId(structureTypeId, resolver.NamespaceUris),
-                new RecordingEncodeableType(
-                    new XmlQualifiedName("DictionaryStructure", SchemaTestData.TestNamespace)));
-            resolver.FactoryBuilder.Commit();
+                resolver.FactoryBuilder.AddEncodeableType(
+                    NodeId.ToExpandedNodeId(structureTypeId, resolver.NamespaceUris),
+                    new RecordingEncodeableType(
+                        new XmlQualifiedName("DictionaryStructure", SchemaTestData.TestNamespace)));
+                resolver.FactoryBuilder.Commit();
+            }
             resolver.AddDictionaryDescription(enumDescriptionId, enumTypeId);
             resolver.AddDictionaryDescription(structureDescriptionId, structureTypeId);
             resolver.DataTypeSystem[new NodeId(9600, SchemaTestData.TestNamespaceIndex)] = CreateBinaryDictionary(
@@ -335,20 +336,8 @@ namespace Opc.Ua.Schema.Tests
                 structureDescriptionId);
             resolver.UseLoadScope = true;
             using var system = new ComplexTypeSystem(resolver, new RecordingComplexTypeFactory(), null!);
-            using IDisposable load = (IDisposable)CreateTypeLoad(resolver);
 
-            bool loaded = await (Task<bool>)typeof(ComplexTypeSystem)
-                .GetMethod(
-                    "LoadDictionaryDataTypesAsync",
-                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-                .Invoke(
-                    system,
-                    [
-                        load,
-                        new List<INode> { enumNode },
-                        new List<INode> { structureNode },
-                        CancellationToken.None
-                    ])!;
+            bool loaded = await system.LoadAsync(throwOnError: true).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -358,72 +347,44 @@ namespace Opc.Ua.Schema.Tests
                     out _), Is.True);
                 Assert.That(resolver.BulkEncodingPrefetchCount, Is.EqualTo(1));
                 Assert.That(resolver.PrefetchedEncodingTypes, Does.Contain(structureTypeId));
-                Assert.That(resolver.KnownStructureWasPrefetched, Is.True);
+                Assert.That(resolver.EncodingBrowseCount(structureTypeId), Is.EqualTo(registeredBeforeLoad ? 0 : 1));
+                Assert.That(resolver.RegisteredAtPrefetch, Does.Contain(structureTypeId));
             });
         }
 
         /// <summary>
-        /// A generation change rejects stale encodings and clears cached prefetch results.
+        /// Dependency resolution retries the parent. Only a generation change should repeat its Browse.
         /// </summary>
-        [Test]
-        public async Task TypeLoadClearsMemoizedEncodingsAfterGenerationChanges()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task TypeLoadClearsMemoizedEncodingsAfterGenerationChanges(bool changeGeneration)
         {
-            var resolver = new TestComplexTypeResolver();
+            var resolver = new TestComplexTypeResolver { UseLoadScope = true };
             NodeId parentId = new(7701, SchemaTestData.TestNamespaceIndex);
-            resolver.UseLoadScope = true;
-            resolver.AdvanceGenerationDuringEncodingBrowse(parentId);
-            using IDisposable load = (IDisposable)CreateTypeLoad(resolver);
-
-            var parentTypeId = new ExpandedNodeId(parentId);
-            object? initialLookup = await InvokeTypeLoadValueTaskAsync(
-                load,
-                "GetEncodingsAsync",
-                parentTypeId,
-                CancellationToken.None)
-                .ConfigureAwait(false);
-            ArrayOf<NodeId> initialEncodings = (ArrayOf<NodeId>)initialLookup!.GetType()
-                .GetField("Item1")!
-                .GetValue(initialLookup)!;
-            object? cachedLookup = await InvokeTypeLoadValueTaskAsync(
-                load,
-                "GetEncodingsAsync",
-                parentTypeId,
-                CancellationToken.None)
-                .ConfigureAwait(false);
-
-            resolver.AdvanceGeneration();
-            object? changedLookup = await InvokeTypeLoadValueTaskAsync(
-                load,
-                "GetEncodingsAsync",
-                parentTypeId,
-                CancellationToken.None)
-                .ConfigureAwait(false);
-            ArrayOf<NodeId> changedEncodings = (ArrayOf<NodeId>)changedLookup!.GetType()
-                .GetField("Item1")!
-                .GetValue(changedLookup)!;
-
-            var structureNode = new DataTypeNode { NodeId = parentId };
-            await InvokeTypeLoadValueTaskAsync(
-                load,
-                "PrefetchDictionaryEncodingsAsync",
-                new List<INode> { structureNode },
-                CancellationToken.None).ConfigureAwait(false);
-            resolver.AdvanceGeneration();
-            await InvokeTypeLoadValueTaskAsync(
-                load,
-                "PrefetchDictionaryEncodingsAsync",
-                new List<INode> { structureNode },
-                CancellationToken.None).ConfigureAwait(false);
-
-            Assert.Multiple(() =>
+            NodeId dependencyId = new(7702, SchemaTestData.TestNamespaceIndex);
+            resolver.AddDataType(CreateConcreteStructure(parentId, "Parent", dependencyId), DataTypeIds.Structure);
+            resolver.AddDataType(
+                CreateConcreteStructure(dependencyId, "Dependency", DataTypeIds.Int32),
+                DataTypeIds.Structure);
+            if (changeGeneration)
             {
-                Assert.That(resolver.Generation, Is.EqualTo(3));
-                Assert.That(resolver.EncodingBrowseCount(parentId), Is.EqualTo(3));
-                Assert.That(initialEncodings[0], Is.EqualTo(resolver.EncodingId(parentId, generation: 1)));
-                Assert.That(changedEncodings[0], Is.EqualTo(resolver.EncodingId(parentId, generation: 2)));
-                Assert.That(cachedLookup, Is.Not.Null);
-                Assert.That(resolver.BulkEncodingPrefetchCount, Is.EqualTo(2));
-            });
+                resolver.AdvanceGenerationDuringEncodingBrowse(dependencyId);
+            }
+            using var system = new ComplexTypeSystem(resolver, new RecordingComplexTypeFactory(), null!);
+
+            IType? loaded = await system.LoadTypeAsync(parentId, throwOnError: true).ConfigureAwait(false);
+
+            Assert.That(loaded, Is.Not.Null);
+            Assert.That(resolver.Generation, Is.EqualTo(changeGeneration ? 1 : 0));
+            foreach (NodeId id in new[] { parentId, dependencyId })
+            {
+                Assert.That(resolver.EncodingBrowseCount(id), Is.EqualTo(changeGeneration ? 2 : 1));
+                var initial = NodeId.ToExpandedNodeId(resolver.EncodingId(id, 0), resolver.NamespaceUris);
+                var current = NodeId.ToExpandedNodeId(
+                    resolver.EncodingId(id, resolver.Generation), resolver.NamespaceUris);
+                Assert.That(resolver.Factory.TryGetEncodeableType(initial, out _), Is.EqualTo(!changeGeneration));
+                Assert.That(resolver.Factory.TryGetEncodeableType(current, out _), Is.True);
+            }
         }
 
         [Test]
@@ -844,6 +805,22 @@ namespace Opc.Ua.Schema.Tests
             };
         }
 
+        private static DataTypeNode CreateConcreteStructure(NodeId id, string name, NodeId fieldType)
+        {
+            return new DataTypeNode
+            {
+                NodeId = id,
+                BrowseName = new QualifiedName(name, id.NamespaceIndex),
+                IsAbstract = false,
+                DataTypeDefinition = new ExtensionObject(new StructureDefinition
+                {
+                    BaseDataType = DataTypeIds.Structure,
+                    StructureType = StructureType.Structure,
+                    Fields = [CreateStructureField("Value", fieldType)]
+                })
+            };
+        }
+
         private static StructureField CreateStructureField(string name, NodeId dataType)
         {
             return new StructureField
@@ -943,42 +920,6 @@ namespace Opc.Ua.Schema.Tests
                 .Invoke(system, arguments)!;
             await ((Task)task).ConfigureAwait(false);
             return task.GetType().GetProperty("Result")!.GetValue(task);
-        }
-
-        private static object CreateTypeLoad(IComplexTypeResolver resolver)
-        {
-            Type typeLoadType = typeof(ComplexTypeSystem).GetNestedType(
-                "TypeLoad",
-                System.Reflection.BindingFlags.NonPublic)!;
-            return typeLoadType.GetConstructor(
-                System.Reflection.BindingFlags.Instance |
-                System.Reflection.BindingFlags.Public |
-                System.Reflection.BindingFlags.NonPublic,
-                binder: null,
-                [typeof(IComplexTypeResolver)],
-                modifiers: null)!.Invoke([resolver]);
-        }
-
-        private static async Task<object?> InvokeTypeLoadValueTaskAsync(
-            object typeLoad,
-            string methodName,
-            params object?[] arguments)
-        {
-            System.Reflection.MethodInfo method = typeLoad.GetType()
-                .GetMethod(
-                    methodName,
-                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public)!;
-            object valueTask = method.Invoke(typeLoad, arguments)!;
-            if (method.ReturnType.IsGenericType)
-            {
-                Task task = (Task)valueTask.GetType().GetMethod("AsTask")!.Invoke(valueTask, null)!;
-                await task.ConfigureAwait(false);
-                Type taskType = typeof(Task<>).MakeGenericType(method.ReturnType.GetGenericArguments()[0]);
-                return taskType.GetProperty("Result")!.GetValue(task);
-            }
-            Task nonGenericTask = (Task)valueTask.GetType().GetMethod("AsTask")!.Invoke(valueTask, null)!;
-            await nonGenericTask.ConfigureAwait(false);
-            return null;
         }
 
         private static T? GetTupleItem<T>(object? tuple, string itemName)
@@ -1153,7 +1094,7 @@ namespace Opc.Ua.Schema.Tests
 
             public int EncodingBrowseRequestCount { get; private set; }
 
-            public bool KnownStructureWasPrefetched { get; private set; }
+            public HashSet<NodeId> RegisteredAtPrefetch { get; } = [];
 
             public int PrefetchedEncodingTypeCount => m_prefetchedEncodingTypes.Count;
 
@@ -1168,11 +1109,6 @@ namespace Opc.Ua.Schema.Tests
                 m_generationChangeNodeId = nodeId;
             }
 
-            public void AdvanceGeneration()
-            {
-                _ = Interlocked.Increment(ref m_generation);
-            }
-
             public int EncodingBrowseCount(NodeId nodeId)
             {
                 return m_encodingBrowseCounts.TryGetValue(nodeId, out int count) ? count : 0;
@@ -1180,13 +1116,20 @@ namespace Opc.Ua.Schema.Tests
 
             public NodeId EncodingId(NodeId nodeId, long generation)
             {
-                _ = nodeId.TryGetValue(out uint identifier);
-                return new NodeId(50000 + ((uint)generation * 10000) + identifier, nodeId.NamespaceIndex);
+                Assert.That(nodeId.TryGetValue(out uint identifier), Is.True);
+                return new NodeId(50000 + ((uint)generation * 20000) + identifier, nodeId.NamespaceIndex);
             }
 
             IComplexTypeLoadScope? IComplexTypeLoadScopeProvider.BeginLoad()
             {
                 return UseLoadScope ? new TestLoadScope(this) : null;
+            }
+
+            ValueTask IComplexTypeLoadScopeProvider.PrefetchIncompleteEncodingsAsync(
+                List<INode> types,
+                CancellationToken ct)
+            {
+                return default;
             }
 
             public void AddDataType(DataTypeNode node, NodeId superType)
@@ -1241,11 +1184,9 @@ namespace Opc.Ua.Schema.Tests
                 {
                     NodeId localId = ExpandedNodeId.ToNodeId(nodeId, NamespaceUris);
                     m_prefetchedEncodingTypes.Add(localId);
-                    if (m_nodes.TryGetValue(localId, out DataTypeNode? typeNode) &&
-                        typeNode.BrowseName.Name == "DictionaryStructure" &&
-                        FactoryBuilder.TryGetType(NodeId.ToExpandedNodeId(localId, NamespaceUris), out _))
+                    if (FactoryBuilder.TryGetType(NodeId.ToExpandedNodeId(localId, NamespaceUris), out _))
                     {
-                        KnownStructureWasPrefetched = true;
+                        RegisteredAtPrefetch.Add(localId);
                     }
                 }
                 if (AdvanceGenerationDuringNextBulkPrefetch)
@@ -1272,12 +1213,10 @@ namespace Opc.Ua.Schema.Tests
                 {
                     EncodingBrowseRequestCount++;
                 }
-                Assert.That(localNodeId.TryGetValue(out uint _), Is.True);
                 long generation = Generation;
                 NodeId binaryEncoding = EncodingId(localNodeId, generation);
-                _ = localNodeId.TryGetValue(out uint identifier);
-                var xmlEncoding = new NodeId(60000 + ((uint)generation * 10000) + identifier,
-                    localNodeId.NamespaceIndex);
+                Assert.That(binaryEncoding.TryGetValue(out uint identifier), Is.True);
+                var xmlEncoding = new NodeId(identifier + 10000, localNodeId.NamespaceIndex);
                 ArrayOf<NodeId> encodings = new[] { binaryEncoding, xmlEncoding };
                 if (localNodeId == m_generationChangeNodeId && !m_generationWasChanged)
                 {

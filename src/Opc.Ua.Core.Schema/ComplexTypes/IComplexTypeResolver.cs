@@ -28,6 +28,11 @@ namespace Opc.Ua
         /// Starts an isolated discovery scope, if the resolver supports one.
         /// </summary>
         IComplexTypeLoadScope? BeginLoad();
+
+        /// <summary>
+        /// Reads missing encoding metadata for the structures selected for registration.
+        /// </summary>
+        ValueTask PrefetchIncompleteEncodingsAsync(List<INode> types, CancellationToken ct);
     }
 
     /// <summary>

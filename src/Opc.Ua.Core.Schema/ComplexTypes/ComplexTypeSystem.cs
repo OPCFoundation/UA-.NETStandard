@@ -296,15 +296,15 @@ namespace Opc.Ua
                 IList<INode> serverEnumTypes = (await m_complexTypeResolver
                     .LoadDataTypesAsync(DataTypeIds.Enumeration, ct: ct)
                     .ConfigureAwait(false)).ToList();
-                List<INode> serverStructTypes = onlyEnumTypes
-                    ? []
+                List<INode>? allStructTypes = onlyEnumTypes
+                    ? null
                     : (await m_complexTypeResolver
                         .LoadDataTypesAsync(DataTypeIds.Structure, true, ct: ct)
                         .ConfigureAwait(false)).ToList();
-                serverStructTypes = RemoveKnownTypes(serverStructTypes);
                 bool allTypesLoaded = false;
                 if (!DisableDataTypeDefinition)
                 {
+                    List<INode> serverStructTypes = allStructTypes == null ? [] : RemoveKnownTypes(allStructTypes);
                     await load.PrefetchEncodingsAsync(serverStructTypes, ct).ConfigureAwait(false);
                     allTypesLoaded = await LoadBaseDataTypesAsync(
                         load,
@@ -317,7 +317,7 @@ namespace Opc.Ua
                     allTypesLoaded = await LoadDictionaryDataTypesAsync(
                         load,
                         serverEnumTypes,
-                        onlyEnumTypes ? null : serverStructTypes,
+                        allStructTypes,
                         ct).ConfigureAwait(false);
                 }
                 // Commit the changes to the factory
@@ -477,7 +477,7 @@ namespace Opc.Ua
                 .ConfigureAwait(false)).ToList();
             allStructTypes ??= (await m_complexTypeResolver.LoadDataTypesAsync(DataTypeIds.Structure, true, ct: ct)
                 .ConfigureAwait(false)).ToList();
-            await load.PrefetchDictionaryEncodingsAsync(allStructTypes.ToList(), ct).ConfigureAwait(false);
+            await load.PrefetchDictionaryEncodingsAsync(allStructTypes, ct).ConfigureAwait(false);
             var typeDictionary = new Dictionary<XmlQualifiedName, NodeId>();
 
             // strip known types from list
@@ -1803,14 +1803,19 @@ namespace Opc.Ua
 
             public async ValueTask PrefetchEncodingsAsync(List<INode> types, CancellationToken ct)
             {
-                if (m_scope != null || types.Count == 0)
+                if (types.Count == 0)
                 {
+                    return;
+                }
+                if (m_scope != null && m_resolver is IComplexTypeLoadScopeProvider provider)
+                {
+                    await provider.PrefetchIncompleteEncodingsAsync(types, ct).ConfigureAwait(false);
                     return;
                 }
                 await PrefetchEncodingsCoreAsync(types, ct).ConfigureAwait(false);
             }
 
-            public async ValueTask PrefetchDictionaryEncodingsAsync(List<INode> types, CancellationToken ct)
+            public async ValueTask PrefetchDictionaryEncodingsAsync(IList<INode> types, CancellationToken ct)
             {
                 if (types.Count == 0)
                 {
@@ -1867,7 +1872,7 @@ namespace Opc.Ua
                 }
             }
 
-            private async ValueTask PrefetchEncodingsCoreAsync(List<INode> types, CancellationToken ct)
+            private async ValueTask PrefetchEncodingsCoreAsync(IList<INode> types, CancellationToken ct)
             {
                 while (true)
                 {
