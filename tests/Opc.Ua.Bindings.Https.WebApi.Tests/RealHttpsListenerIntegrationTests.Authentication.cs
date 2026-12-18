@@ -27,6 +27,7 @@ using Microsoft.Extensions.Time.Testing;
 using Microsoft.IdentityModel.Tokens;
 using NUnit.Framework;
 using Opc.Ua.Bindings.WebApi;
+using Opc.Ua.Bindings.WebApi.Authentication;
 
 namespace Opc.Ua.Bindings.Https.WebApi.Tests
 {
@@ -396,6 +397,72 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             Assert.That(socket.State, Is.Not.EqualTo(WebSocketState.Open));
             Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
             Assert.That(listener.Callback.LastRequest, Is.Null);
+        }
+
+        [TestCase("bearer-forged")]
+        [TestCase("bearer-bogus")]
+        public async Task TokenOpenApiWebSocketUpgradeWithValidAuthorizationHeaderRejectsForgedSubProtocolTokenAsync(
+            string subProtocolCredential)
+        {
+            await using AuthListener listener = await OpenAuthListenerAsync("bearer").ConfigureAwait(false);
+            string forgedSubProtocolToken = CreateAuthorizationHeader(subProtocolCredential)!.Parameter!;
+
+            using ClientWebSocket socket = await listener
+                .ConnectWebSocketAsync(
+                    Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + forgedSubProtocolToken,
+                    CreateAuthorizationHeader("bearer-valid"))
+                .ConfigureAwait(false);
+
+            Assert.That(listener.Upgrade.HasAuthorizationHeader, Is.True);
+            Assert.That(socket.State, Is.Not.EqualTo(WebSocketState.Open));
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(listener.Callback.LastRequest, Is.Null);
+        }
+
+        [Test]
+        public async Task TokenOpenApiWebSocketUpgradeWithValidAuthorizationHeaderUsesSubProtocolIdentityAsync()
+        {
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "bearer",
+                configureServices: services => services.AddSingleton<ISessionlessIdentityProvider>(
+                    new JwtClaimSessionlessIdentityProvider(
+                        new JwtClaimSessionlessIdentityProviderOptions
+                        {
+                            SubjectClaim = ClaimTypes.NameIdentifier
+                        })))
+                .ConfigureAwait(false);
+
+            string aliceHeaderToken = CreateJwt(s_jwtSigningKey, subject: "alice");
+            string bobSubProtocolToken = CreateJwt(s_jwtSigningKey, subject: "bob");
+
+            using ClientWebSocket socket = await listener
+                .ConnectWebSocketAsync(
+                    Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + bobSubProtocolToken,
+                    new AuthenticationHeaderValue("Bearer", aliceHeaderToken))
+                .ConfigureAwait(false);
+
+            Assert.That(listener.Upgrade.HasAuthorizationHeader, Is.True);
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.SwitchingProtocols));
+            Assert.That(socket.State, Is.EqualTo(WebSocketState.Open));
+
+            IServiceResponse response = await listener
+                .SendWebSocketRequestAsync(
+                    socket,
+                    new ReadRequest
+                    {
+                        RequestHeader = new RequestHeader { RequestHandle = 8, Timestamp = DateTime.UtcNow }
+                    })
+                .ConfigureAwait(false);
+
+            Assert.That(response, Is.InstanceOf<ReadResponse>());
+            IUserIdentity? channelIdentity = listener.Callback.LastChannelContext?.UpstreamIdentity;
+            Assert.That(channelIdentity, Is.Not.Null);
+            Assert.That(channelIdentity!.TokenType, Is.EqualTo(UserTokenType.IssuedToken));
+            Assert.That(JwtClaimSessionlessIdentityProvider.GetSubject(channelIdentity), Is.EqualTo("bob"));
+            Assert.That(channelIdentity.TokenHandler, Is.InstanceOf<IssuedIdentityTokenHandler>());
+            var issuedTokenHandler = (IssuedIdentityTokenHandler)channelIdentity.TokenHandler;
+            Assert.That(issuedTokenHandler.DecryptedTokenData, Is.Not.Null);
+            Assert.That(Encoding.UTF8.GetString(issuedTokenHandler.DecryptedTokenData!), Is.EqualTo(bobSubProtocolToken));
         }
 
         [TestCase(true)]
@@ -931,13 +998,17 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             };
         }
 
-        private static string CreateJwt(byte[] signingKey, DateTime? notBefore = null, DateTime? expires = null)
+        private static string CreateJwt(
+            byte[] signingKey,
+            DateTime? notBefore = null,
+            DateTime? expires = null,
+            string subject = "alice")
         {
             DateTime now = DateTime.UtcNow;
             var token = new JwtSecurityToken(
                 issuer: kJwtIssuer,
                 audience: kJwtAudience,
-                claims: [new Claim(JwtRegisteredClaimNames.Sub, "alice")],
+                claims: [new Claim(JwtRegisteredClaimNames.Sub, subject)],
                 notBefore: notBefore ?? now.AddMinutes(-1),
                 expires: expires ?? now.AddMinutes(5),
                 signingCredentials: new SigningCredentials(

@@ -3,17 +3,26 @@
 
 #if NET8_0_OR_GREATER
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Net.WebSockets;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
+using Microsoft.Net.Http.Headers;
 using Opc.Ua;
 using Opc.Ua.Bindings;
 using Opc.Ua.Bindings.WebApi.Authentication;
@@ -370,21 +379,189 @@ namespace Opc.Ua.Bindings.WebApi
             {
                 return false;
             }
-            // Place the token in the Authorization header so JwtBearerHandler
-            // resolves the credential from its standard location instead of
-            // requiring a bespoke per-handler API.
-            context.Request.Headers.Authorization = $"Bearer {accessToken}";
-            IAuthenticationService authService = context.RequestServices
-                .GetRequiredService<IAuthenticationService>();
-            AuthenticateResult result = await authService
-                .AuthenticateAsync(context, WebApiAuthSchemes.Bearer)
-                .ConfigureAwait(false);
-            if (result.Succeeded && result.Principal != null)
+            string bearerAuthorization = $"Bearer {accessToken}";
+            // Authenticate in a fresh DI scope and HttpContext so a result cached
+            // earlier by UseAuthentication() on the request's scoped
+            // IAuthenticationHandlerProvider cannot mask or override accessToken.
+            AsyncServiceScope scope = context.RequestServices.CreateAsyncScope();
+            await using (scope.ConfigureAwait(false))
             {
-                context.User = result.Principal;
-                return true;
+                DefaultHttpContext tokenContext = CreateIsolatedTokenContext(
+                    context,
+                    scope.ServiceProvider,
+                    bearerAuthorization);
+
+                IAuthenticationService authService = scope.ServiceProvider
+                    .GetRequiredService<IAuthenticationService>();
+                AuthenticateResult result = await authService
+                    .AuthenticateAsync(tokenContext, WebApiAuthSchemes.Bearer)
+                    .ConfigureAwait(false);
+                if (result.Succeeded &&
+                    result.Principal != null &&
+                    IsValidatedTokenMatching(result, accessToken, scope.ServiceProvider))
+                {
+                    // Publish both the validated principal and the validated Bearer header
+                    // so downstream ISessionlessIdentityProvider (such as
+                    // JwtClaimSessionlessIdentityProvider) recovers the same raw JWT.
+                    context.User = result.Principal;
+                    context.Request.Headers.Authorization = bearerAuthorization;
+                    return true;
+                }
+                return false;
             }
-            return false;
+        }
+
+        // Rejects auth results where a callback (such as OnMessageReceived via
+        // IHttpContextAccessor or ctx.Success()) authenticated a credential other than accessToken.
+        private static bool IsValidatedTokenMatching(
+            AuthenticateResult result,
+            string accessToken,
+            IServiceProvider serviceProvider)
+        {
+            string? validatedToken = result.Properties?.GetTokenValue("access_token");
+            if (validatedToken != null)
+            {
+                return string.Equals(validatedToken, accessToken, StringComparison.Ordinal);
+            }
+
+            JwtBearerOptions? jwtOptions = serviceProvider
+                .GetService<IOptionsMonitor<JwtBearerOptions>>()?
+                .Get(WebApiAuthSchemes.Bearer);
+            // When SaveToken is enabled (the default), JwtBearerHandler always stores
+            // "access_token", so a missing token means a callback short-circuited auth.
+            return jwtOptions is { SaveToken: false };
+        }
+
+        private static DefaultHttpContext CreateIsolatedTokenContext(
+            HttpContext context,
+            IServiceProvider requestServices,
+            string bearerAuthorization)
+        {
+            var tokenContext = new DefaultHttpContext
+            {
+                RequestServices = requestServices,
+                RequestAborted = context.RequestAborted
+            };
+            tokenContext.Request.Method = context.Request.Method;
+            tokenContext.Request.Scheme = context.Request.Scheme;
+            tokenContext.Request.Protocol = context.Request.Protocol;
+            tokenContext.Request.PathBase = context.Request.PathBase;
+            tokenContext.Request.Path = context.Request.Path;
+            tokenContext.Request.QueryString = context.Request.QueryString;
+
+            foreach (KeyValuePair<string, StringValues> header in context.Request.Headers)
+            {
+                if (!string.Equals(header.Key, HeaderNames.Authorization, StringComparison.OrdinalIgnoreCase))
+                {
+                    tokenContext.Request.Headers[header.Key] = header.Value;
+                }
+            }
+            tokenContext.Request.Headers.Authorization = bearerAuthorization;
+
+            IHttpRequestIdentifierFeature? requestIdentifierFeature =
+                context.Features.Get<IHttpRequestIdentifierFeature>();
+            if (requestIdentifierFeature != null)
+            {
+                tokenContext.TraceIdentifier = requestIdentifierFeature.TraceIdentifier;
+            }
+
+            IHttpConnectionFeature? connectionFeature = context.Features.Get<IHttpConnectionFeature>();
+            if (connectionFeature != null)
+            {
+                tokenContext.Connection.Id = connectionFeature.ConnectionId;
+                tokenContext.Connection.LocalIpAddress = connectionFeature.LocalIpAddress;
+                tokenContext.Connection.LocalPort = connectionFeature.LocalPort;
+                tokenContext.Connection.RemoteIpAddress = connectionFeature.RemoteIpAddress;
+                tokenContext.Connection.RemotePort = connectionFeature.RemotePort;
+            }
+
+            ITlsConnectionFeature? tlsConnectionFeature = context.Features.Get<ITlsConnectionFeature>();
+            if (tlsConnectionFeature != null)
+            {
+                tokenContext.Features.Set<ITlsConnectionFeature>(
+                    new IsolatedTlsConnectionFeature(tlsConnectionFeature));
+            }
+
+            ITlsHandshakeFeature? tlsHandshakeFeature = context.Features.Get<ITlsHandshakeFeature>();
+            if (tlsHandshakeFeature != null)
+            {
+                tokenContext.Features.Set(tlsHandshakeFeature);
+            }
+
+            IHttpWebSocketFeature? webSocketFeature = context.Features.Get<IHttpWebSocketFeature>();
+            if (webSocketFeature != null)
+            {
+                tokenContext.Features.Set<IHttpWebSocketFeature>(
+                    new ReadOnlyWebSocketFeature(webSocketFeature.IsWebSocketRequest));
+            }
+
+            if (context.Features.Get<IItemsFeature>()?.Items is { Count: > 0 } items)
+            {
+                // Shallow-copy Items so prior middleware metadata is visible without leaking dictionary mutations.
+                foreach (KeyValuePair<object, object?> item in items)
+                {
+                    tokenContext.Items[item.Key] = item.Value;
+                }
+            }
+
+            return tokenContext;
+        }
+
+        /// <summary>
+        /// Exposes the underlying connection's TLS client certificate (both
+        /// <see cref="ClientCertificate"/> and <see cref="GetClientCertificateAsync"/>)
+        /// to isolated token-validation callbacks while absorbing any local
+        /// <see cref="ClientCertificate"/> mutations on the scratch context.
+        /// </summary>
+        private sealed class IsolatedTlsConnectionFeature : ITlsConnectionFeature
+        {
+            private readonly ITlsConnectionFeature m_inner;
+            private X509Certificate2? m_clientCertificate;
+            private bool m_hasOverride;
+
+            public IsolatedTlsConnectionFeature(ITlsConnectionFeature inner)
+            {
+                m_inner = inner;
+            }
+
+            public X509Certificate2? ClientCertificate
+            {
+                get => m_hasOverride ? m_clientCertificate : m_inner.ClientCertificate;
+                set
+                {
+                    m_clientCertificate = value;
+                    m_hasOverride = true;
+                }
+            }
+
+            public Task<X509Certificate2?> GetClientCertificateAsync(CancellationToken cancellationToken)
+            {
+                return m_hasOverride
+                    ? Task.FromResult(m_clientCertificate)
+                    : m_inner.GetClientCertificateAsync(cancellationToken);
+            }
+        }
+
+        /// <summary>
+        /// Exposes the upgrade request's <see cref="IHttpWebSocketFeature.IsWebSocketRequest"/>
+        /// status to isolated token-validation callbacks without allowing a callback to
+        /// accept the underlying WebSocket connection.
+        /// </summary>
+        private sealed class ReadOnlyWebSocketFeature : IHttpWebSocketFeature
+        {
+            public ReadOnlyWebSocketFeature(bool isWebSocketRequest)
+            {
+                IsWebSocketRequest = isWebSocketRequest;
+            }
+
+            public bool IsWebSocketRequest { get; }
+
+            public Task<WebSocket> AcceptAsync(WebSocketAcceptContext context)
+            {
+                return Task.FromException<WebSocket>(
+                    new NotSupportedException(
+                        "Cannot accept a WebSocket from the isolated token-validation context."));
+            }
         }
 
         /// <summary>
