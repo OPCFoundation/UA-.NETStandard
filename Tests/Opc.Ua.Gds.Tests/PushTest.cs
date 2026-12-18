@@ -1452,8 +1452,10 @@ namespace Opc.Ua.Gds.Tests
 
             await DisconnectPushClientAsync().ConfigureAwait(false);
 
-            const int maxWaitSeconds = 10;
+            // on macOS loading the new private key can take more than 10 seconds
+            const int maxWaitSeconds = 60;
             const int retryIntervalMs = 2000;
+            string lastResult = null;
             var stopwatch = Stopwatch.StartNew();
             while (stopwatch.Elapsed.TotalSeconds < maxWaitSeconds)
             {
@@ -1472,16 +1474,18 @@ namespace Opc.Ua.Gds.Tests
                         return;
                     }
 
+                    lastResult = $"Server still uses certificate {serverCertificate.Thumbprint}.";
                     await DisconnectPushClientAsync().ConfigureAwait(false);
-                    await Task.Delay(retryIntervalMs).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
+                    lastResult = ex.Message;
                     logger.LogError(ex, "Failure while verifying new Push Server certificate.");
                 }
+                await Task.Delay(retryIntervalMs).ConfigureAwait(false);
             }
             NUnit.Framework.Assert.Fail("Server certificate did not match with the Certificate pushed by " +
-                "the GDS within the allowed time.");
+                $"the GDS within the allowed time. Last result: {lastResult}");
         }
 
         private static async Task<bool> AddTrustListToStoreAsync(
