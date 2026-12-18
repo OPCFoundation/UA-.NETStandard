@@ -140,6 +140,121 @@ namespace Opc.Ua.Gds.Tests.Hosting
         }
 
         /// <summary>
+        /// Verifies <c>IsApplicationCertificateRegistered</c> ignores CRLs issued by unrelated CAs
+        /// while still rejecting certificates revoked by their own issuing CA.
+        /// </summary>
+        [Test]
+        public async Task IsApplicationCertificateRegisteredIgnoresUnrelatedIssuerCrlsAsync()
+        {
+            string testRoot = Path.Combine(Path.GetTempPath(), "gds-crl-" + Guid.NewGuid().ToString("N"));
+            string authoritiesPath = Path.Combine(testRoot, "authorities");
+            string applicationsPath = Path.Combine(testRoot, "applications");
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
+
+            using Certificate issuingCa = CertificateBuilder
+                .Create("CN=GDS Mixed Issuer CA A, O=OPC Foundation")
+                .SetCAConstraint()
+                .CreateForRSA();
+            using Certificate unrelatedCa = CertificateBuilder
+                .Create("CN=GDS Mixed Issuer CA B, O=OPC Foundation")
+                .SetCAConstraint()
+                .CreateForRSA();
+
+            byte[] sharedSerial = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08];
+            using Certificate unrevokedApp = CertificateBuilder
+                .Create("CN=Unrevoked App, O=OPC Foundation")
+                .SetSerialNumber(sharedSerial)
+                .SetIssuer(issuingCa)
+                .CreateForRSA();
+            using Certificate revokedApp = CertificateBuilder
+                .Create("CN=Revoked App, O=OPC Foundation")
+                .SetSerialNumber([0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18])
+                .SetIssuer(issuingCa)
+                .CreateForRSA();
+            using Certificate unrelatedCertWithSameSerial = CertificateBuilder
+                .Create("CN=Unrelated App, O=OPC Foundation")
+                .SetSerialNumber(sharedSerial)
+                .SetIssuer(unrelatedCa)
+                .CreateForRSA();
+
+            X509CRL unrelatedCaCrl = new(CrlBuilder
+                .Create(unrelatedCa.SubjectName)
+                .SetThisUpdate(DateTime.UtcNow.AddDays(-1))
+                .SetNextUpdate(DateTime.UtcNow.AddDays(30))
+                .AddRevokedCertificate(unrelatedCertWithSameSerial)
+                .CreateForRSA(unrelatedCa));
+            X509CRL issuingCaCrl = new(CrlBuilder
+                .Create(issuingCa.SubjectName)
+                .SetThisUpdate(DateTime.UtcNow.AddDays(-1))
+                .SetNextUpdate(DateTime.UtcNow.AddDays(30))
+                .AddRevokedCertificate(revokedApp)
+                .CreateForRSA(issuingCa));
+
+            using (ICertificateStore applicationsStore = new DirectoryStoreProvider().CreateStore(telemetry))
+            {
+                applicationsStore.Open(applicationsPath, noPrivateKeys: true);
+                await applicationsStore.AddAsync(unrevokedApp).ConfigureAwait(false);
+                await applicationsStore.AddAsync(revokedApp).ConfigureAwait(false);
+            }
+
+            using (ICertificateStore authoritiesStore = new DirectoryStoreProvider().CreateStore(telemetry))
+            {
+                authoritiesStore.Open(authoritiesPath, noPrivateKeys: true);
+                await authoritiesStore.AddAsync(issuingCa).ConfigureAwait(false);
+                await authoritiesStore.AddAsync(unrelatedCa).ConfigureAwait(false);
+                await authoritiesStore.AddCRLAsync(unrelatedCaCrl).ConfigureAwait(false);
+                await authoritiesStore.AddCRLAsync(issuingCaCrl).ConfigureAwait(false);
+            }
+
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton(telemetry);
+            services.AddOpcUa()
+                .AddGdsServer(options =>
+                {
+                    options.ApplicationName = "GdsMixedIssuerCrlTest";
+                    options.ApplicationUri = "urn:localhost:gds-mixed-issuer-crl-test";
+                    options.ProductUri = "urn:localhost:gds-mixed-issuer-crl-test:product";
+                    options.PkiRoot = Path.Combine(testRoot, "pki");
+                    options.AuthoritiesStorePath = authoritiesPath;
+                    options.ApplicationCertificatesStorePath = applicationsPath;
+                    options.IncludeUnsecurePolicyNone = true;
+                    options.EndpointUrls.Add(
+                        "opc.tcp://localhost:" +
+                        GetAvailablePort().ToString(CultureInfo.InvariantCulture) +
+                        "/GdsMixedIssuerCrlTest");
+                })
+                .AddInMemoryStores();
+
+            using ServiceProvider provider = services.BuildServiceProvider();
+            var hostedService = (GdsServerHostedService)provider.GetServices<IHostedService>().Single();
+            try
+            {
+                await hostedService.StartAsync(CancellationToken.None).ConfigureAwait(false);
+                await WaitForAnonymousAuthenticationAsync(hostedService).ConfigureAwait(false);
+
+                MethodInfo isRegistered = typeof(GlobalDiscoverySampleServer).GetMethod(
+                    "IsApplicationCertificateRegistered", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                StandardServer server = GetServer(hostedService);
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That((bool)isRegistered.Invoke(server, [unrevokedApp])!, Is.True);
+                    Assert.That((bool)isRegistered.Invoke(server, [revokedApp])!, Is.False);
+                });
+            }
+            finally
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await hostedService.StopAsync(cts.Token).ConfigureAwait(false);
+                if (Directory.Exists(testRoot))
+                {
+                    Directory.Delete(testRoot, recursive: true);
+                }
+            }
+        }
+
+        /// <summary>
         /// Verifies the hosted authorization issuer signs with a key from a custom store whose
         /// provider is registered with the container, without an explicit certificate provider.
         /// </summary>
