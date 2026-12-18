@@ -117,9 +117,17 @@ namespace Opc.Ua.Security.Certificates
         }
 
         /// <summary>
-        /// Returns true if the certificate is revoked in the CRL.
+        /// Returns <c>true</c> if the certificate is revoked in the CRL.
         /// </summary>
-        /// <exception cref="CryptographicException"></exception>
+        /// <param name="certificate">The certificate to check against this CRL.</param>
+        /// <returns>
+        /// <c>true</c> if <paramref name="certificate"/> is listed in this CRL; otherwise, <c>false</c>.
+        /// </returns>
+        /// <exception cref="ArgumentNullException"><paramref name="certificate"/> is <c>null</c>.</exception>
+        /// <exception cref="CryptographicException">
+        /// <paramref name="certificate"/> was not issued by this CRL's issuer, or the CRL cannot be decoded.
+        /// Callers should match the CRL issuer against <paramref name="certificate"/> before calling this method.
+        /// </exception>
         public bool IsRevoked(Certificate certificate)
         {
             if (certificate == null)
