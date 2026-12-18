@@ -5,10 +5,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.WebSockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Builder;
@@ -394,7 +396,9 @@ namespace Opc.Ua.Bindings.WebApi
                 AuthenticateResult result = await authService
                     .AuthenticateAsync(tokenContext, WebApiAuthSchemes.Bearer)
                     .ConfigureAwait(false);
-                if (result.Succeeded && result.Principal != null)
+                if (result.Succeeded &&
+                    result.Principal != null &&
+                    IsValidatedTokenMatching(result, accessToken, scope.ServiceProvider))
                 {
                     // Publish both the validated principal and the validated Bearer header
                     // so downstream ISessionlessIdentityProvider (such as
@@ -405,6 +409,27 @@ namespace Opc.Ua.Bindings.WebApi
                 }
                 return false;
             }
+        }
+
+        // Rejects auth results where a callback (such as OnMessageReceived via
+        // IHttpContextAccessor or ctx.Success()) authenticated a credential other than accessToken.
+        private static bool IsValidatedTokenMatching(
+            AuthenticateResult result,
+            string accessToken,
+            IServiceProvider serviceProvider)
+        {
+            string? validatedToken = result.Properties?.GetTokenValue("access_token");
+            if (validatedToken != null)
+            {
+                return string.Equals(validatedToken, accessToken, StringComparison.Ordinal);
+            }
+
+            JwtBearerOptions? jwtOptions = serviceProvider
+                .GetService<IOptionsMonitor<JwtBearerOptions>>()?
+                .Get(WebApiAuthSchemes.Bearer);
+            // When SaveToken is enabled (the default), JwtBearerHandler always stores
+            // "access_token", so a missing token means a callback short-circuited auth.
+            return jwtOptions is { SaveToken: false };
         }
 
         private static DefaultHttpContext CreateIsolatedTokenContext(
@@ -463,6 +488,13 @@ namespace Opc.Ua.Bindings.WebApi
                 tokenContext.Features.Set(tlsHandshakeFeature);
             }
 
+            IHttpWebSocketFeature? webSocketFeature = context.Features.Get<IHttpWebSocketFeature>();
+            if (webSocketFeature != null)
+            {
+                tokenContext.Features.Set<IHttpWebSocketFeature>(
+                    new ReadOnlyWebSocketFeature(webSocketFeature.IsWebSocketRequest));
+            }
+
             if (context.Features.Get<IItemsFeature>()?.Items is { Count: > 0 } items)
             {
                 // Shallow-copy Items so prior middleware metadata is visible without leaking dictionary mutations.
@@ -507,6 +539,28 @@ namespace Opc.Ua.Bindings.WebApi
                 return m_hasOverride
                     ? Task.FromResult(m_clientCertificate)
                     : m_inner.GetClientCertificateAsync(cancellationToken);
+            }
+        }
+
+        /// <summary>
+        /// Exposes the upgrade request's <see cref="IHttpWebSocketFeature.IsWebSocketRequest"/>
+        /// status to isolated token-validation callbacks without allowing a callback to
+        /// accept the underlying WebSocket connection.
+        /// </summary>
+        private sealed class ReadOnlyWebSocketFeature : IHttpWebSocketFeature
+        {
+            public ReadOnlyWebSocketFeature(bool isWebSocketRequest)
+            {
+                IsWebSocketRequest = isWebSocketRequest;
+            }
+
+            public bool IsWebSocketRequest { get; }
+
+            public Task<WebSocket> AcceptAsync(WebSocketAcceptContext context)
+            {
+                return Task.FromException<WebSocket>(
+                    new NotSupportedException(
+                        "Cannot accept a WebSocket from the isolated token-validation context."));
             }
         }
 
