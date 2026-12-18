@@ -115,15 +115,17 @@ namespace Opc.Ua.PubSub.Udp.Dtls
         /// </summary>
         internal byte[] DeriveMasterSecret(ReadOnlySpan<byte> handshakeSecret)
         {
+            byte[] zero = new byte[HashLength];
             byte[] emptyHash = DtlsHkdf.HashData(HashAlgorithmName, []);
             byte[] derivedHandshakeSecret = [];
             try
             {
                 derivedHandshakeSecret = DeriveSecret(handshakeSecret, "derived", emptyHash);
-                return DtlsHkdf.Extract(HashAlgorithmName, derivedHandshakeSecret, []);
+                return DtlsHkdf.Extract(HashAlgorithmName, derivedHandshakeSecret, zero);
             }
             finally
             {
+                CryptoUtils.ZeroMemory(zero);
                 CryptoUtils.ZeroMemory(emptyHash);
                 CryptoUtils.ZeroMemory(derivedHandshakeSecret);
             }
