@@ -3,11 +3,16 @@
 
 using System;
 using System.IdentityModel.Tokens.Jwt;
+using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using NUnit.Framework;
@@ -298,13 +303,275 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             });
         }
 
-        private static ServiceProvider BuildServiceProviderWithBearerAuth()
+        [Test]
+        public async Task ValidateWssBearerTokenAsyncPreservesConnectionAndHeadersForJwtEventsAsync()
+        {
+            using X509Certificate2 clientCert = CreateSelfSignedClientCertificate();
+            string expectedThumbprint = clientCert.Thumbprint;
+            string headerToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
+            string subProtocolToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "bob");
+            bool subProtocolEventInvoked = false;
+            string? observedSyncThumbprint = null;
+            string? observedAsyncThumbprint = null;
+            IPAddress? observedLocalIp = null;
+            int observedLocalPort = 0;
+            IPAddress? observedRemoteIp = null;
+            int observedRemotePort = 0;
+            string? observedConnectionId = null;
+            string? observedProtocol = null;
+            HostString observedHost = default;
+            string? observedTenantHeader = null;
+            string? observedAuthHeader = null;
+            string? observedTraceId = null;
+            string? observedCorrelation = null;
+
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = async ctx =>
+                {
+                    string? subject = ctx.Principal?.FindFirst(JwtRegisteredClaimNames.Sub)?.Value
+                        ?? ctx.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                    if (subject != "bob")
+                    {
+                        return;
+                    }
+
+                    subProtocolEventInvoked = true;
+                    observedSyncThumbprint = ctx.HttpContext.Connection.ClientCertificate?.Thumbprint;
+                    observedAsyncThumbprint = (await ctx.HttpContext.Connection
+                        .GetClientCertificateAsync()
+                        .ConfigureAwait(false))?.Thumbprint;
+                    observedLocalIp = ctx.HttpContext.Connection.LocalIpAddress;
+                    observedLocalPort = ctx.HttpContext.Connection.LocalPort;
+                    observedRemoteIp = ctx.HttpContext.Connection.RemoteIpAddress;
+                    observedRemotePort = ctx.HttpContext.Connection.RemotePort;
+                    observedConnectionId = ctx.HttpContext.Connection.Id;
+                    observedProtocol = ctx.HttpContext.Request.Protocol;
+                    observedHost = ctx.HttpContext.Request.Host;
+                    observedTenantHeader = ctx.HttpContext.Request.Headers["X-Tenant-Id"].ToString();
+                    observedAuthHeader = ctx.HttpContext.Request.Headers.Authorization.ToString();
+                    observedTraceId = ctx.HttpContext.TraceIdentifier;
+                    observedCorrelation = ctx.HttpContext.Items["correlation"] as string;
+                }
+            };
+
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(events);
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: subProtocolToken);
+            context.Request.Protocol = HttpProtocol.Http11;
+            context.Request.Host = new HostString("opcua.example", 4843);
+            context.Request.Headers.Authorization = $"Bearer {headerToken}";
+            context.Request.Headers["X-Tenant-Id"] = "tenant-a";
+            context.Connection.Id = "conn-123";
+            context.Connection.LocalIpAddress = IPAddress.IPv6Loopback;
+            context.Connection.LocalPort = 4843;
+            context.Connection.RemoteIpAddress = IPAddress.Loopback;
+            context.Connection.RemotePort = 54321;
+            context.Connection.ClientCertificate = clientCert;
+            context.TraceIdentifier = "trace-123";
+            context.Items["correlation"] = "corr-123";
+
+            IAuthenticationService authService = requestScope.ServiceProvider.GetRequiredService<IAuthenticationService>();
+            AuthenticateResult preAuth = await authService
+                .AuthenticateAsync(context, WebApiAuthSchemes.Default)
+                .ConfigureAwait(false);
+            Assert.That(preAuth.Succeeded, Is.True);
+            context.User = preAuth.Principal!;
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, subProtocolToken)
+                .ConfigureAwait(false);
+
+            Claim? subClaim = context.User.FindFirst(JwtRegisteredClaimNames.Sub)
+                ?? context.User.FindFirst(ClaimTypes.NameIdentifier);
+            Assert.Multiple(() =>
+            {
+                Assert.That(subProtocolEventInvoked, Is.True);
+                Assert.That(ok, Is.True);
+                Assert.That(observedSyncThumbprint, Is.EqualTo(expectedThumbprint));
+                Assert.That(observedAsyncThumbprint, Is.EqualTo(expectedThumbprint));
+                Assert.That(observedLocalIp, Is.EqualTo(IPAddress.IPv6Loopback));
+                Assert.That(observedLocalPort, Is.EqualTo(4843));
+                Assert.That(observedRemoteIp, Is.EqualTo(IPAddress.Loopback));
+                Assert.That(observedRemotePort, Is.EqualTo(54321));
+                Assert.That(observedConnectionId, Is.EqualTo("conn-123"));
+                Assert.That(observedProtocol, Is.EqualTo(HttpProtocol.Http11));
+                Assert.That(observedHost, Is.EqualTo(new HostString("opcua.example", 4843)));
+                Assert.That(observedTenantHeader, Is.EqualTo("tenant-a"));
+                Assert.That(observedAuthHeader, Is.EqualTo($"Bearer {subProtocolToken}"));
+                Assert.That(observedTraceId, Is.EqualTo("trace-123"));
+                Assert.That(observedCorrelation, Is.EqualTo("corr-123"));
+                Assert.That(subClaim?.Value, Is.EqualTo("bob"));
+                Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo($"Bearer {subProtocolToken}"));
+            });
+        }
+
+        [Test]
+        public async Task ValidateWssBearerTokenAsyncHandlesAbsentConnectionAndTlsFeaturesAsync()
+        {
+            string subProtocolToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "bob");
+            bool callbackInvoked = false;
+            X509Certificate2? observedSyncCert = null;
+            X509Certificate2? observedAsyncCert = null;
+            HostString observedHost = new("uninitialized");
+
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = async ctx =>
+                {
+                    callbackInvoked = true;
+                    observedSyncCert = ctx.HttpContext.Connection.ClientCertificate;
+                    observedAsyncCert = await ctx.HttpContext.Connection
+                        .GetClientCertificateAsync()
+                        .ConfigureAwait(false);
+                    observedHost = ctx.HttpContext.Request.Host;
+                }
+            };
+
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(events);
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: subProtocolToken);
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, subProtocolToken)
+                .ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(callbackInvoked, Is.True);
+                Assert.That(ok, Is.True);
+                Assert.That(observedSyncCert, Is.Null);
+                Assert.That(observedAsyncCert, Is.Null);
+                Assert.That(observedHost.HasValue, Is.False);
+            });
+        }
+
+        [Test]
+        public async Task ValidateWssBearerTokenAsyncForwardsAsyncClientCertificateLookupAsync()
+        {
+            using X509Certificate2 clientCert = CreateSelfSignedClientCertificate();
+            string expectedThumbprint = clientCert.Thumbprint;
+            string subProtocolToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "bob");
+            bool callbackInvoked = false;
+
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = async ctx =>
+                {
+                    callbackInvoked = true;
+                    X509Certificate2? asyncCert = await ctx.HttpContext.Connection
+                        .GetClientCertificateAsync()
+                        .ConfigureAwait(false);
+                    if (asyncCert?.Thumbprint != expectedThumbprint)
+                    {
+                        ctx.Fail("Async client certificate lookup did not return the underlying certificate.");
+                    }
+                }
+            };
+
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(events);
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: subProtocolToken);
+            context.Features.Set<ITlsConnectionFeature>(new StubTlsConnectionFeature(clientCert));
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, subProtocolToken)
+                .ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(callbackInvoked, Is.True);
+                Assert.That(ok, Is.True);
+            });
+        }
+
+        [Test]
+        public async Task ValidateWssBearerTokenAsyncRejectsOnEventFailureAndIsolatesMutableStateAsync()
+        {
+            using X509Certificate2 clientCert = CreateSelfSignedClientCertificate();
+            string headerToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
+            string subProtocolToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "bob");
+            bool subProtocolEventInvoked = false;
+            X509Certificate2? isolatedSyncCertAfterClear = clientCert;
+            X509Certificate2? isolatedAsyncCertAfterClear = clientCert;
+
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = async ctx =>
+                {
+                    string? subject = ctx.Principal?.FindFirst(JwtRegisteredClaimNames.Sub)?.Value
+                        ?? ctx.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                    if (subject != "bob")
+                    {
+                        return;
+                    }
+
+                    subProtocolEventInvoked = true;
+                    ctx.HttpContext.Response.Headers["X-Leak"] = "leaked";
+                    ctx.HttpContext.Request.Headers["X-Mutated"] = "mutated";
+                    ctx.HttpContext.Items["correlation"] = "overwritten";
+                    ctx.HttpContext.Items["extra"] = "leaked";
+                    ctx.HttpContext.Connection.ClientCertificate = null;
+                    isolatedSyncCertAfterClear = ctx.HttpContext.Connection.ClientCertificate;
+                    isolatedAsyncCertAfterClear = await ctx.HttpContext.Connection
+                        .GetClientCertificateAsync()
+                        .ConfigureAwait(false);
+                    ctx.Fail("Certificate binding mismatch");
+                }
+            };
+
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(events);
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: subProtocolToken);
+            string originalHeader = $"Bearer {headerToken}";
+            context.Request.Headers.Authorization = originalHeader;
+            context.Connection.ClientCertificate = clientCert;
+            context.Items["correlation"] = "corr-123";
+
+            IAuthenticationService authService = requestScope.ServiceProvider.GetRequiredService<IAuthenticationService>();
+            AuthenticateResult preAuth = await authService
+                .AuthenticateAsync(context, WebApiAuthSchemes.Default)
+                .ConfigureAwait(false);
+            Assert.That(preAuth.Succeeded, Is.True);
+            context.User = preAuth.Principal!;
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, subProtocolToken)
+                .ConfigureAwait(false);
+
+            Claim? subClaim = context.User.FindFirst(JwtRegisteredClaimNames.Sub)
+                ?? context.User.FindFirst(ClaimTypes.NameIdentifier);
+            X509Certificate2? originalAsyncCert = await context.Connection
+                .GetClientCertificateAsync()
+                .ConfigureAwait(false);
+            Assert.Multiple(() =>
+            {
+                Assert.That(subProtocolEventInvoked, Is.True);
+                Assert.That(ok, Is.False);
+                Assert.That(isolatedSyncCertAfterClear, Is.Null);
+                Assert.That(isolatedAsyncCertAfterClear, Is.Null);
+                Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo(originalHeader));
+                Assert.That(context.Request.Headers.ContainsKey("X-Mutated"), Is.False);
+                Assert.That(context.Response.Headers.ContainsKey("X-Leak"), Is.False);
+                Assert.That(context.Connection.ClientCertificate, Is.SameAs(clientCert));
+                Assert.That(originalAsyncCert, Is.SameAs(clientCert));
+                Assert.That(context.Items["correlation"], Is.EqualTo("corr-123"));
+                Assert.That(context.Items.ContainsKey("extra"), Is.False);
+                Assert.That(subClaim?.Value, Is.EqualTo("alice"));
+            });
+        }
+
+        private static ServiceProvider BuildServiceProviderWithBearerAuth(JwtBearerEvents? events = null)
         {
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddOpcUa().AddWebApiBearerAuth(o =>
             {
                 o.RequireHttpsMetadata = false;
+                if (events != null)
+                {
+                    o.Events = events;
+                }
                 o.TokenValidationParameters = new TokenValidationParameters
                 {
                     ValidateIssuer = true,
@@ -364,6 +631,40 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 expires: expires,
                 signingCredentials: credentials);
             return new JwtSecurityTokenHandler().WriteToken(token);
+        }
+
+        private static X509Certificate2 CreateSelfSignedClientCertificate()
+        {
+            using var rsa = RSA.Create(2048);
+            var request = new CertificateRequest(
+                "CN=wss-client-test",
+                rsa,
+                HashAlgorithmName.SHA256,
+                RSASignaturePadding.Pkcs1);
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            return request.CreateSelfSigned(now.AddMinutes(-5), now.AddHours(1));
+        }
+
+        /// <summary>
+        /// Simulates Kestrel deferred TLS client-certificate state where
+        /// <see cref="ClientCertificate"/> starts <c>null</c> until
+        /// <see cref="GetClientCertificateAsync"/> retrieves it.
+        /// </summary>
+        private sealed class StubTlsConnectionFeature : ITlsConnectionFeature
+        {
+            private readonly X509Certificate2 m_certificate;
+
+            public StubTlsConnectionFeature(X509Certificate2 certificate)
+            {
+                m_certificate = certificate;
+            }
+
+            public X509Certificate2? ClientCertificate { get; set; }
+
+            public Task<X509Certificate2?> GetClientCertificateAsync(CancellationToken cancellationToken)
+            {
+                return Task.FromResult<X509Certificate2?>(ClientCertificate ?? m_certificate);
+            }
         }
     }
 }

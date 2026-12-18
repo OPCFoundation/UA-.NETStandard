@@ -3,17 +3,24 @@
 
 #if NET8_0_OR_GREATER
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
+using Microsoft.Net.Http.Headers;
 using Opc.Ua;
 using Opc.Ua.Bindings;
 using Opc.Ua.Bindings.WebApi.Authentication;
@@ -377,18 +384,10 @@ namespace Opc.Ua.Bindings.WebApi
             AsyncServiceScope scope = context.RequestServices.CreateAsyncScope();
             await using (scope.ConfigureAwait(false))
             {
-                var tokenContext = new DefaultHttpContext
-                {
-                    RequestServices = scope.ServiceProvider,
-                    RequestAborted = context.RequestAborted
-                };
-                tokenContext.Request.Method = context.Request.Method;
-                tokenContext.Request.Scheme = context.Request.Scheme;
-                tokenContext.Request.Host = context.Request.Host;
-                tokenContext.Request.PathBase = context.Request.PathBase;
-                tokenContext.Request.Path = context.Request.Path;
-                tokenContext.Request.QueryString = context.Request.QueryString;
-                tokenContext.Request.Headers.Authorization = bearerAuthorization;
+                DefaultHttpContext tokenContext = CreateIsolatedTokenContext(
+                    context,
+                    scope.ServiceProvider,
+                    bearerAuthorization);
 
                 IAuthenticationService authService = scope.ServiceProvider
                     .GetRequiredService<IAuthenticationService>();
@@ -405,6 +404,109 @@ namespace Opc.Ua.Bindings.WebApi
                     return true;
                 }
                 return false;
+            }
+        }
+
+        private static DefaultHttpContext CreateIsolatedTokenContext(
+            HttpContext context,
+            IServiceProvider requestServices,
+            string bearerAuthorization)
+        {
+            var tokenContext = new DefaultHttpContext
+            {
+                RequestServices = requestServices,
+                RequestAborted = context.RequestAborted
+            };
+            tokenContext.Request.Method = context.Request.Method;
+            tokenContext.Request.Scheme = context.Request.Scheme;
+            tokenContext.Request.Protocol = context.Request.Protocol;
+            tokenContext.Request.PathBase = context.Request.PathBase;
+            tokenContext.Request.Path = context.Request.Path;
+            tokenContext.Request.QueryString = context.Request.QueryString;
+
+            foreach (KeyValuePair<string, StringValues> header in context.Request.Headers)
+            {
+                if (!string.Equals(header.Key, HeaderNames.Authorization, StringComparison.OrdinalIgnoreCase))
+                {
+                    tokenContext.Request.Headers[header.Key] = header.Value;
+                }
+            }
+            tokenContext.Request.Headers.Authorization = bearerAuthorization;
+
+            IHttpRequestIdentifierFeature? requestIdentifierFeature =
+                context.Features.Get<IHttpRequestIdentifierFeature>();
+            if (requestIdentifierFeature != null)
+            {
+                tokenContext.TraceIdentifier = requestIdentifierFeature.TraceIdentifier;
+            }
+
+            IHttpConnectionFeature? connectionFeature = context.Features.Get<IHttpConnectionFeature>();
+            if (connectionFeature != null)
+            {
+                tokenContext.Connection.Id = connectionFeature.ConnectionId;
+                tokenContext.Connection.LocalIpAddress = connectionFeature.LocalIpAddress;
+                tokenContext.Connection.LocalPort = connectionFeature.LocalPort;
+                tokenContext.Connection.RemoteIpAddress = connectionFeature.RemoteIpAddress;
+                tokenContext.Connection.RemotePort = connectionFeature.RemotePort;
+            }
+
+            ITlsConnectionFeature? tlsConnectionFeature = context.Features.Get<ITlsConnectionFeature>();
+            if (tlsConnectionFeature != null)
+            {
+                tokenContext.Features.Set<ITlsConnectionFeature>(
+                    new IsolatedTlsConnectionFeature(tlsConnectionFeature));
+            }
+
+            ITlsHandshakeFeature? tlsHandshakeFeature = context.Features.Get<ITlsHandshakeFeature>();
+            if (tlsHandshakeFeature != null)
+            {
+                tokenContext.Features.Set(tlsHandshakeFeature);
+            }
+
+            if (context.Features.Get<IItemsFeature>()?.Items is { Count: > 0 } items)
+            {
+                // Shallow-copy Items so prior middleware metadata is visible without leaking dictionary mutations.
+                foreach (KeyValuePair<object, object?> item in items)
+                {
+                    tokenContext.Items[item.Key] = item.Value;
+                }
+            }
+
+            return tokenContext;
+        }
+
+        /// <summary>
+        /// Exposes the underlying connection's TLS client certificate (both
+        /// <see cref="ClientCertificate"/> and <see cref="GetClientCertificateAsync"/>)
+        /// to isolated token-validation callbacks while absorbing any local
+        /// <see cref="ClientCertificate"/> mutations on the scratch context.
+        /// </summary>
+        private sealed class IsolatedTlsConnectionFeature : ITlsConnectionFeature
+        {
+            private readonly ITlsConnectionFeature m_inner;
+            private X509Certificate2? m_clientCertificate;
+            private bool m_hasOverride;
+
+            public IsolatedTlsConnectionFeature(ITlsConnectionFeature inner)
+            {
+                m_inner = inner;
+            }
+
+            public X509Certificate2? ClientCertificate
+            {
+                get => m_hasOverride ? m_clientCertificate : m_inner.ClientCertificate;
+                set
+                {
+                    m_clientCertificate = value;
+                    m_hasOverride = true;
+                }
+            }
+
+            public Task<X509Certificate2?> GetClientCertificateAsync(CancellationToken cancellationToken)
+            {
+                return m_hasOverride
+                    ? Task.FromResult(m_clientCertificate)
+                    : m_inner.GetClientCertificateAsync(cancellationToken);
             }
         }
 
