@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
 
@@ -21,6 +24,136 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
     [Parallelizable]
     public class ComplexTypeSystemUnitTests
     {
+        /// <summary>
+        /// A load depends on encoding targets even when a cached Browse avoids reading them.
+        /// Other loads and unrelated instance changes must not consume its retries.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DiscoveryTracksOnlyItsOwnInputsAndEncodingTargetsAsync(bool warm)
+        {
+            var type = new NodeId("structure", 2);
+            var encoding = new NodeId("binary", 2);
+            var other = new NodeId("other", 2);
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.SetupGet(c => c.NamespaceUris).Returns(new NamespaceTable());
+            context.Setup(c => c.FetchReferencesAsync(null, type, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([new ReferenceDescription
+                {
+                    ReferenceTypeId = ReferenceTypeIds.HasEncoding,
+                    IsForward = true,
+                    BrowseName = new QualifiedName(BrowseNames.DefaultBinary),
+                    NodeId = encoding
+                }]);
+            context.Setup(c => c.FetchReferencesAsync(null, other, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([]);
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+            if (warm)
+            {
+                _ = await cache.FindSuperTypeAsync(type, default).ConfigureAwait(false);
+            }
+
+            using var first = (IComplexTypeLoadScope)cache.BeginDiscovery();
+            _ = await cache.FindSuperTypeAsync(type, default).ConfigureAwait(false);
+            long initial = first.Generation;
+            using var second = (IComplexTypeLoadScope)cache.BeginDiscovery();
+            _ = await cache.FindSuperTypeAsync(other, default).ConfigureAwait(false);
+            long otherInitial = second.Generation;
+
+            for (uint i = 1; i <= 3; i++)
+            {
+                cache.InvalidateNode(new NodeId(i, 3));
+            }
+            Assert.That(first.Generation, Is.EqualTo(initial));
+            Assert.That(second.Generation, Is.EqualTo(otherInitial));
+
+            cache.InvalidateNode(encoding);
+            Assert.That(first.Generation, Is.GreaterThan(initial));
+            Assert.That(second.Generation, Is.EqualTo(otherInitial));
+            long afterEncoding = first.Generation;
+            cache.InvalidateNode(other);
+            Assert.That(first.Generation, Is.EqualTo(afterEncoding));
+            Assert.That(second.Generation, Is.GreaterThan(otherInitial));
+
+            long beforeClear = second.Generation;
+            cache.Clear();
+            Assert.That(first.Generation, Is.GreaterThan(afterEncoding));
+            Assert.That(second.Generation, Is.GreaterThan(beforeClear));
+            context.Verify(c => c.FetchReferencesAsync(null, type, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
+        /// A load must track the target even if another caller started the Browse outside the load.
+        /// </summary>
+        [Test]
+        public async Task DiscoveryTracksEncodingFromJoinedBrowseAsync()
+        {
+            var type = new NodeId("shared", 2);
+            var encoding = new NodeId("encoding", 2);
+            var response = new TaskCompletionSource<ArrayOf<ReferenceDescription>>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.Setup(c => c.FetchReferencesAsync(null, type, It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<ArrayOf<ReferenceDescription>>(response.Task));
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+            Task<NodeId> producer = cache.FindSuperTypeAsync(type, default).AsTask();
+            using var scope = (IComplexTypeLoadScope)cache.BeginDiscovery();
+            Task<NodeId> waiter = cache.FindSuperTypeAsync(type, default).AsTask();
+            response.SetResult([new ReferenceDescription
+            {
+                ReferenceTypeId = ReferenceTypeIds.HasEncoding,
+                IsForward = true,
+                NodeId = encoding
+            }]);
+            await Task.WhenAll(producer, waiter).ConfigureAwait(false);
+
+            long initial = scope.Generation;
+            cache.InvalidateNode(encoding);
+            Assert.That(scope.Generation, Is.GreaterThan(initial));
+            context.Verify(c => c.FetchReferencesAsync(null, type, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
+        /// An invalidation before the first response must reach the load holding the pending lookup.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DiscoveryTracksInFlightInputsAsync(bool read)
+        {
+            var id = new NodeId("input", 2);
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+            using var scope = (IComplexTypeLoadScope)cache.BeginDiscovery();
+            long generation = scope.Generation;
+            int calls = 0;
+            context.Setup(c => c.FetchNodeAsync(null, id, NodeClass.Unspecified, false, It.IsAny<CancellationToken>()))
+                .Callback(() => InvalidateOnce(true))
+                .ReturnsAsync(new Node { NodeId = id });
+            context.Setup(c => c.FetchReferencesAsync(null, id, It.IsAny<CancellationToken>()))
+                .Callback(() => InvalidateOnce(false))
+                .ReturnsAsync([]);
+
+            if (read)
+            {
+                _ = await cache.GetNodeAsync(id, default).ConfigureAwait(false);
+            }
+            else
+            {
+                _ = await cache.FindSuperTypeAsync(id, default).ConfigureAwait(false);
+            }
+
+            Assert.That(scope.Generation, Is.GreaterThan(generation));
+            Assert.That(calls, Is.EqualTo(2));
+
+            void InvalidateOnce(bool isRead)
+            {
+                if (read == isRead && ++calls == 1)
+                {
+                    cache.InvalidateNode(id);
+                }
+            }
+        }
+
         /// <summary>
         /// The complex type system exposes the resolver data type system dictionary as-is.
         /// </summary>
@@ -189,6 +322,98 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
                 Assert.That(definitions, Has.Count.EqualTo(1));
                 Assert.That(definitions[structureNode.NodeId], Is.EqualTo(structureDefinition));
             });
+        }
+
+        /// <summary>
+        /// A discarded CLR type must not reserve the name for a retry or leak into the exported types.
+        /// </summary>
+        [TestCase(false, 1)]
+        [TestCase(true, 1)]
+        [TestCase(true, 3)]
+        public async Task InvalidationDuringEmissionAllowsRebuildingTheSameTypeAsync(bool emit, int changes)
+        {
+            IComplexTypeFactory factory = emit ? new ComplexTypeBuilderFactory() : new DefaultComplexTypeFactory();
+            var resolver = new EmissionResolver(factory, changes);
+            _ = CreateCarTypeResolver(out DataTypeNode node, out _, resolver);
+            var stale = NodeId.ToExpandedNodeId(node.References[0].TargetId.InnerNodeId, resolver.NamespaceUris);
+            using var system = new ComplexTypeSystem(resolver, factory, NUnitTelemetryContext.Create());
+            if (changes == 3)
+            {
+                await Assert.ThatAsync(
+                    () => system.LoadTypeAsync(node.NodeId, throwOnError: true),
+                    Throws.InstanceOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadInvalidState))
+                    .ConfigureAwait(false);
+                Assert.That(factory.GetTypes(), Is.Empty);
+                Assert.That(system.GetDefinedDataTypeIds(), Is.Empty);
+            }
+
+            IType? loaded = await system.LoadTypeAsync(node.NodeId, throwOnError: true).ConfigureAwait(false);
+            Assert.That(loaded, Is.Not.Null);
+            Assert.That(resolver.Changes, Is.EqualTo(changes));
+            Assert.That(loaded!.XmlName, Is.EqualTo(new XmlQualifiedName("CarType", Namespaces.MockResolverUrl)));
+            var current = NodeId.ToExpandedNodeId(node.References[0].TargetId.InnerNodeId, resolver.NamespaceUris);
+            Assert.That(resolver.Factory.TryGetEncodeableType(stale, out _), Is.False);
+            Assert.That(resolver.Factory.TryGetEncodeableType(current, out var registered), Is.True);
+            Assert.That(registered!.CreateInstance().BinaryEncodingId, Is.EqualTo(current));
+            Assert.That(factory.GetTypes(), Has.Count.EqualTo(1));
+            Assert.That(factory.GetTypes()[0].Type, Is.EqualTo(loaded.Type));
+            if (emit)
+            {
+                Assert.That(loaded.Type, Is.Not.EqualTo(resolver.DiscardedType));
+            }
+        }
+
+        /// <summary>
+        /// An external decorator can forward cleanup even if the builder throws before returning a type.
+        /// </summary>
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        [TestCase(false, true)]
+        public async Task DecoratedFactoryRetriesFailedEmissionAsync(bool emit, bool finishType)
+        {
+            IDiscardableTypeFactory inner = emit ? new ComplexTypeBuilderFactory() : new DefaultComplexTypeFactory();
+            var resolver = new EmissionResolver(inner, 0);
+            _ = CreateCarTypeResolver(out DataTypeNode node, out _, resolver);
+            IComplexTypeBuilder builder = inner.Create(Namespaces.MockResolverUrl, node.NodeId.NamespaceIndex);
+            var decoratedBuilder = new Mock<IComplexTypeBuilder>(MockBehavior.Strict);
+            decoratedBuilder.Setup(b => b.AddStructuredType(node.BrowseName, It.IsAny<StructureDefinition>()))
+                .Returns((QualifiedName name, StructureDefinition definition) =>
+                {
+                    IComplexTypeFieldBuilder fields = builder.AddStructuredType(name, definition);
+                    if (resolver.Changes != 0)
+                    {
+                        return fields;
+                    }
+                    if (finishType)
+                    {
+                        _ = fields.CreateType();
+                    }
+                    resolver.Invalidate();
+                    throw new DataTypeNotSupportedException("The model changed during emission.");
+                });
+            var factory = new Mock<IDiscardableTypeFactory>(MockBehavior.Strict);
+            factory.Setup(f => f.Create(Namespaces.MockResolverUrl, node.NodeId.NamespaceIndex, null))
+                .Returns(decoratedBuilder.Object);
+            factory.Setup(f => f.GetTypes()).Returns(inner.GetTypes);
+            factory.Setup(f => f.DiscardType(node.BrowseName, null))
+                .Callback<QualifiedName, IEncodeableType?>(inner.DiscardType);
+            factory.Setup(f => f.CommitType(node.BrowseName, It.IsAny<IEncodeableType>()))
+                .Callback<QualifiedName, IEncodeableType>(inner.CommitType);
+            using var system = new ComplexTypeSystem(resolver, factory.Object, NUnitTelemetryContext.Create());
+
+            IType? loaded = await system.LoadTypeAsync(node.NodeId, throwOnError: true).ConfigureAwait(false);
+
+            Assert.That(loaded, Is.Not.Null);
+            factory.Verify(f => f.DiscardType(node.BrowseName, null), Times.Once);
+            factory.Verify(f => f.CommitType(node.BrowseName, It.IsAny<IEncodeableType>()), Times.Once);
+            // A subsequent attempt that fails before reserving anything must not hide the registered type.
+            inner.DiscardType(node.BrowseName, null);
+            Assert.That(system.GetDefinedTypes(), Is.EqualTo(new[] { loaded!.XmlName }));
+            Assert.That(inner.GetTypes().Single().Type, Is.EqualTo(loaded.Type));
+            var current = NodeId.ToExpandedNodeId(node.References[0].TargetId.InnerNodeId, resolver.NamespaceUris);
+            Assert.That(resolver.Factory.TryGetEncodeableType(current, out var type), Is.True);
+            Assert.That(type!.CreateInstance().BinaryEncodingId, Is.EqualTo(current));
         }
 
         /// <summary>
@@ -470,12 +695,14 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
         /// </summary>
         /// <param name="structureNode">The created structure data type node.</param>
         /// <param name="structureDefinition">The structure definition of the node.</param>
+        /// <param name="resolver">An optional resolver with a controlled discovery scope.</param>
         /// <returns>The mock resolver populated with the structure and its encodings.</returns>
         private static MockResolver CreateCarTypeResolver(
             out DataTypeNode structureNode,
-            out StructureDefinition structureDefinition)
+            out StructureDefinition structureDefinition,
+            MockResolver? resolver = null)
         {
-            var mockResolver = new MockResolver();
+            var mockResolver = resolver ?? new MockResolver();
             ushort namespaceIndex = mockResolver.NamespaceUris.GetIndexOrAppend(
                 Namespaces.MockResolverUrl);
             uint nodeId = 7000;
@@ -568,6 +795,54 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
 
             mockResolver.DataTypeNodes[encoding.NodeId] = encoding;
             dataTypeNode.References += reference;
+        }
+
+        /// <summary>
+        /// Changes the model on the first generation check after each new type is emitted.
+        /// </summary>
+        private sealed class EmissionResolver(IComplexTypeFactory factory, int changes) :
+            MockResolver, IComplexTypeLoadScopeProvider, IComplexTypeLoadScope
+        {
+            public int Changes { get; private set; }
+
+            public Type? DiscardedType { get; private set; }
+
+            public long Generation
+            {
+                get
+                {
+                    if (Changes < changes && factory.GetTypes() is [.., IType emitted] &&
+                        emitted.Type != DiscardedType)
+                    {
+                        DiscardedType = emitted.Type;
+                        Invalidate();
+                    }
+                    return Changes;
+                }
+            }
+
+            public void Invalidate()
+            {
+                Changes++;
+                DataTypeNode node = DataTypeNodes.Values.OfType<DataTypeNode>().Single();
+                node.References = [];
+                uint nextId = 7100 + (uint)Changes * 2;
+                AddEncodingNodes(this, node, node.NodeId.NamespaceIndex, ref nextId);
+            }
+
+            public IComplexTypeLoadScope BeginLoad()
+            {
+                return this;
+            }
+
+            public ValueTask PrefetchIncompleteEncodingsAsync(List<INode> types, CancellationToken ct)
+            {
+                return default;
+            }
+
+            public void Dispose()
+            {
+            }
         }
     }
 }
