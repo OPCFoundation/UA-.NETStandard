@@ -6,6 +6,17 @@ using System.Collections.Generic;
 namespace Opc.Ua
 {
     /// <summary>
+    /// Removes an emitted type that was invalidated before registration.
+    /// </summary>
+    internal interface IDiscardableTypeFactory
+    {
+        /// <summary>
+        /// Excludes the discarded type from the factory and allows a replacement with the same XML name.
+        /// </summary>
+        void DiscardType(QualifiedName name, IEncodeableType type);
+    }
+
+    /// <summary>
     /// Factory class for the complex type builder.
     /// </summary>
     public interface IComplexTypeFactory

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -324,6 +325,46 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
         }
 
         /// <summary>
+        /// A discarded CLR type must not reserve the name for a retry or leak into the exported types.
+        /// </summary>
+        [TestCase(false, 1)]
+        [TestCase(true, 1)]
+        [TestCase(true, 3)]
+        public async Task InvalidationDuringEmissionAllowsRebuildingTheSameTypeAsync(bool emit, int changes)
+        {
+            IComplexTypeFactory factory = emit ? new ComplexTypeBuilderFactory() : new DefaultComplexTypeFactory();
+            var resolver = new EmissionResolver(factory, changes);
+            _ = CreateCarTypeResolver(out DataTypeNode node, out _, resolver);
+            var stale = NodeId.ToExpandedNodeId(node.References[0].TargetId.InnerNodeId, resolver.NamespaceUris);
+            using var system = new ComplexTypeSystem(resolver, factory, NUnitTelemetryContext.Create());
+            if (changes == 3)
+            {
+                await Assert.ThatAsync(
+                    () => system.LoadTypeAsync(node.NodeId, throwOnError: true),
+                    Throws.InstanceOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadInvalidState))
+                    .ConfigureAwait(false);
+                Assert.That(factory.GetTypes(), Is.Empty);
+                Assert.That(system.GetDefinedDataTypeIds(), Is.Empty);
+            }
+
+            IType? loaded = await system.LoadTypeAsync(node.NodeId, throwOnError: true).ConfigureAwait(false);
+            Assert.That(loaded, Is.Not.Null);
+            Assert.That(resolver.Changes, Is.EqualTo(changes));
+            Assert.That(loaded!.XmlName, Is.EqualTo(new XmlQualifiedName("CarType", Namespaces.MockResolverUrl)));
+            var current = NodeId.ToExpandedNodeId(node.References[0].TargetId.InnerNodeId, resolver.NamespaceUris);
+            Assert.That(resolver.Factory.TryGetEncodeableType(stale, out _), Is.False);
+            Assert.That(resolver.Factory.TryGetEncodeableType(current, out var registered), Is.True);
+            Assert.That(registered!.CreateInstance().BinaryEncodingId, Is.EqualTo(current));
+            Assert.That(factory.GetTypes(), Has.Count.EqualTo(1));
+            Assert.That(factory.GetTypes()[0].Type, Is.EqualTo(loaded.Type));
+            if (emit)
+            {
+                Assert.That(loaded.Type, Is.Not.EqualTo(resolver.DiscardedType));
+            }
+        }
+
+        /// <summary>
         /// Clearing the data type cache removes loaded definitions but keeps created types.
         /// </summary>
         [Test]
@@ -602,12 +643,14 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
         /// </summary>
         /// <param name="structureNode">The created structure data type node.</param>
         /// <param name="structureDefinition">The structure definition of the node.</param>
+        /// <param name="resolver">An optional resolver with a controlled discovery scope.</param>
         /// <returns>The mock resolver populated with the structure and its encodings.</returns>
         private static MockResolver CreateCarTypeResolver(
             out DataTypeNode structureNode,
-            out StructureDefinition structureDefinition)
+            out StructureDefinition structureDefinition,
+            MockResolver? resolver = null)
         {
-            var mockResolver = new MockResolver();
+            var mockResolver = resolver ?? new MockResolver();
             ushort namespaceIndex = mockResolver.NamespaceUris.GetIndexOrAppend(
                 Namespaces.MockResolverUrl);
             uint nodeId = 7000;
@@ -700,6 +743,49 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
 
             mockResolver.DataTypeNodes[encoding.NodeId] = encoding;
             dataTypeNode.References += reference;
+        }
+
+        /// <summary>
+        /// Changes the model on the first generation check after each new type is emitted.
+        /// </summary>
+        private sealed class EmissionResolver(IComplexTypeFactory factory, int changes) :
+            MockResolver, IComplexTypeLoadScopeProvider, IComplexTypeLoadScope
+        {
+            public int Changes { get; private set; }
+
+            public Type? DiscardedType { get; private set; }
+
+            public long Generation
+            {
+                get
+                {
+                    if (Changes < changes && factory.GetTypes() is [.., IType emitted] &&
+                        emitted.Type != DiscardedType)
+                    {
+                        DiscardedType = emitted.Type;
+                        Changes++;
+                        DataTypeNode node = DataTypeNodes.Values.OfType<DataTypeNode>().Single();
+                        node.References = [];
+                        uint nextId = 7100 + (uint)Changes * 2;
+                        AddEncodingNodes(this, node, node.NodeId.NamespaceIndex, ref nextId);
+                    }
+                    return Changes;
+                }
+            }
+
+            public IComplexTypeLoadScope BeginLoad()
+            {
+                return this;
+            }
+
+            public ValueTask PrefetchIncompleteEncodingsAsync(List<INode> types, CancellationToken ct)
+            {
+                return default;
+            }
+
+            public void Dispose()
+            {
+            }
         }
     }
 }

@@ -43,7 +43,42 @@ namespace Opc.Ua.Client.ComplexTypes
             "Uses Assembly.GetTypes which requires unreferenced code.")]
         public Type[] GetTypes()
         {
-            return m_assemblyBuilder.GetTypes();
+            Type[] types = m_assemblyBuilder.GetTypes();
+            lock (m_runtimeTypesLock)
+            {
+                return m_discardedTypes == null
+                    ? types
+                    : Array.FindAll(types, type => !m_discardedTypes.Contains(type));
+            }
+        }
+
+        /// <summary>
+        /// Reflection.Emit cannot remove a type from the module. Hide discarded types and
+        /// reserve a different CLR namespace for replacements, keeping the wire name intact.
+        /// </summary>
+        internal void DiscardType(QualifiedName name, IEncodeableType type)
+        {
+            lock (m_runtimeTypesLock)
+            {
+                if (!m_runtimeTypes.Remove(type))
+                {
+                    (m_discardedTypes ??= []).Add(type.Type);
+                    (m_retryNames ??= [])[name] = m_discardedTypes.Count;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Returns the original CLR name unless an earlier emission for this type was discarded.
+        /// </summary>
+        internal string GetAvailableTypeName(string fullName, QualifiedName name)
+        {
+            lock (m_runtimeTypesLock)
+            {
+                return m_retryNames != null && m_retryNames.TryGetValue(name, out int attempt)
+                    ? $"Retry{attempt}.{fullName}"
+                    : fullName;
+            }
         }
 
         /// <summary>
@@ -73,6 +108,8 @@ namespace Opc.Ua.Client.ComplexTypes
         private readonly ModuleBuilder m_moduleBuilder;
         private readonly List<IType> m_runtimeTypes = [];
         private readonly Lock m_runtimeTypesLock = new();
+        private HashSet<Type>? m_discardedTypes;
+        private Dictionary<QualifiedName, int>? m_retryNames;
         private const string kOpcTypesModuleName = "Opc.Ua.ComplexTypes.Module";
     }
 }

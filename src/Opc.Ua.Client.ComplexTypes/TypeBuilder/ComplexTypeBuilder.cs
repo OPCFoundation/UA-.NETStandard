@@ -142,7 +142,7 @@ namespace Opc.Ua.Client.ComplexTypes
                     $"{Encoders.StructureWithOptionalFields.MaxOptionalFields} optional fields.");
             }
             TypeBuilder structureBuilder = m_moduleBuilder.DefineType(
-                GetFullQualifiedTypeName(name),
+                m_moduleFactory.GetAvailableTypeName(GetFullQualifiedTypeName(name), name),
                 TypeAttributes.Public,
                 baseType);
             structureBuilder.DataContractAttribute(TargetNamespace);

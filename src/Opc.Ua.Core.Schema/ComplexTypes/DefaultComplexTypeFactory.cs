@@ -9,7 +9,7 @@ namespace Opc.Ua
     /// <summary>
     /// Default complex type factory
     /// </summary>
-    public sealed class DefaultComplexTypeFactory : IComplexTypeFactory
+    public sealed class DefaultComplexTypeFactory : IComplexTypeFactory, IDiscardableTypeFactory
     {
         /// <inheritdoc/>
         public DefaultComplexTypeFactory()
@@ -32,6 +32,15 @@ namespace Opc.Ua
         public IReadOnlyList<IType> GetTypes()
         {
             return [.. m_types.Values];
+        }
+
+        /// <inheritdoc/>
+        void IDiscardableTypeFactory.DiscardType(QualifiedName name, IEncodeableType type)
+        {
+            if (m_types.TryGetValue(type.XmlName, out IType? current) && ReferenceEquals(current, type))
+            {
+                m_types.Remove(type.XmlName);
+            }
         }
 
         /// <summary>
