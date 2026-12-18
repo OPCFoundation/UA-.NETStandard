@@ -5,7 +5,7 @@
 
 2.1 completes issue
 [#4735](https://github.com/OPCFoundation/UA-.NETStandard/issues/4735) for
-node managers. Three breaking changes come together:
+node managers. Four breaking changes come together:
 
 1. The synchronous node manager API, deprecated in 2.0.3 (`UA0031`, see
    [`../2.0.3/node-managers.md`](../2.0.3/node-managers.md)), is removed.
@@ -18,6 +18,11 @@ node managers. Three breaking changes come together:
    are removed; callbacks receive a typed `NodeCallbackContext`; attribute
    middleware handles cross-cutting checks. See
    [Value sources and method binding](#value-sources-and-method-binding).
+4. Monitoring is push-first with an opt-in shared sampler
+   (`ValueSamplingPolicy` replaces the `useSamplingGroups` flag), external
+   sources use batched value I/O (`IValueIo`, which can also monitor its
+   values), and the manager-wide write lock is gone: writes serialize per
+   node. See [Monitoring, value I/O and write concurrency](#monitoring-value-io-and-write-concurrency).
 
 Node managers that derive from `AsyncCustomNodeManager`, `FluentNodeManagerBase`
 or the `[NodeManager]` source generator and only override per-node hooks
@@ -33,6 +38,7 @@ implements `IAsyncNodeManager` directly, must move to the new signatures.
 - [Porting an override](#porting-an-override)
 - [AsyncCustomNodeManager hooks](#asynccustomnodemanager-hooks)
 - [Value sources and method binding](#value-sources-and-method-binding)
+- [Monitoring, value I/O and write concurrency](#monitoring-value-io-and-write-concurrency)
 - [Behaviour changes](#behaviour-changes)
 
 ## Removed synchronous API
@@ -207,7 +213,7 @@ for the full description.
 | `AttributeReadResult`, `AttributeSimpleReadResult` | `ValueReadResult` (`ValueReadResult.FromError` for a bad result) |
 | `CancellationToken` parameter of the async slots | `context.CancellationToken` |
 | `x.OnReadValue -= H` / `= null` | `x.ValueSource = VariableValueSource.Stored` |
-| a device or PLC behind many variables | `VariableValueSource.External(provider, address)`; `IExternalValueProvider.ReadAsync` receives all reads of a Read request for that provider in one call |
+| a device or PLC behind many variables | `VariableValueSource.External(io, address)`; `IValueIo.ReadAsync` / `WriteAsync` receive all reads / writes of one request for that I/O in one call |
 | overriding `ReadValueAttribute` / `WriteValueAttribute` (now sealed), `ValidateAsyncValueWrite` | override `ValidateValueWrite(ISystemContext, NumericRange, Variant)`, or node middleware |
 | `NodeValueEventHandler`, `NodeValueSimpleEventHandler`, `NodeValue*EventHandlerAsync` | `ValueReadHandler`, `ValueWriteHandler`, `ValueReadCallback`, `ValueWriteCallback` |
 | `BaseVariableTypeState.OnSimpleReadValue` / `OnSimpleWriteValue` | the stored value only |
@@ -280,6 +286,41 @@ differ in parameter count, `ref` parameters or return type, so a lambda or
 method group binds without a cast. One `OnRead` and one `OnWrite` still combine
 into one value source, and a second read, write, source or call binding on the
 same node throws `Bad_ConfigurationError`, as before.
+
+## Monitoring, value I/O and write concurrency
+
+| 2.0 / earlier 2.1 previews | 2.1 |
+| --- | --- |
+| `AsyncCustomNodeManager(server, configuration, useSamplingGroups: true, ...)` (also `FluentNodeManagerBase`, generated and companion managers) | `AsyncCustomNodeManager(server, configuration, ValueSamplingPolicy.Always, ...)` |
+| `useSamplingGroups: false` (the default) | the default is now `ValueSamplingPolicy.Auto`; pass `ValueSamplingPolicy.Never` for exactly the old behaviour |
+| `MonitoredNodeMonitoredItemManager`, `SamplingGroupMonitoredItemManager` (public engines) | internal halves of one manager that decides per item; implement `IMonitoredItemManager` for a custom engine |
+| `IExternalValueProvider`, `ExternalValueRead`, `ExternalValueWrite`, `ExternalValueSource.Provider` | `IValueIo`, `ValueIoRead`, `ValueIoWrite`, `ExternalValueSource.Io` |
+| a source that pushes values through a custom monitored item (`MonitoredItemTypeMask.ExternalValueSource`) | still supported; for the Value of a variable prefer an `IValueIo` that implements `IValueMonitor` and calls `MonitoredValue.ReportAsync` |
+| Write operations serialized by the manager-wide `m_writeSemaphore` | writes serialize per node; the semaphore no longer exists |
+| `ReferenceServer.UseSamplingGroupsInReferenceNodeManager`, `Utils.UseSamplingGroupsInReferenceNodeManager(server)` | `ReferenceServer.ReferenceNodeManagerSamplingPolicy`, `Utils.SetReferenceNodeManagerSamplingPolicy(server, policy)` |
+
+`ValueSamplingPolicy.Auto` samples only the Value items of variables whose
+source cannot report its changes (`VariableValueSource.ReportsChanges` is
+false: an external source whose I/O is not an `IValueMonitor`). Stored and
+callback values stay pushed, as with `useSamplingGroups: false`. An external
+source without a monitor used to update subscribers only when the application
+called `ClearChangeMasksAsync`; with `Auto` the sampler now polls it at the
+item's sampling interval. Set `ReportsChanges = true` on the source, or choose
+`Never`, to keep the old behaviour.
+
+`IValueMonitor.StartMonitoringAsync` / `StopMonitoringAsync` receive the
+`MonitoredValue`s of one monitor in one call, with the effective (fastest
+enabled) sampling interval. See
+[Pushing values from a source](../../NodeManagers.md#pushing-values-from-a-source).
+
+Writes to different nodes now run concurrently, including the writes of one
+Write request. Code that relied on the write semaphore to serialize writes
+across nodes (for example a write callback that updates a second node, or two
+callbacks sharing a device connection) must synchronize itself. Value writes to
+an `ExternalValueSource` are batched per `IValueIo` after the request's other
+writes, so their callbacks run after the writes of other sources in the same
+request. See the
+[concurrency contract](../../NodeManagers.md#concurrency-contract-for-value-sources).
 
 ## Behaviour changes
 

@@ -44,7 +44,7 @@ namespace Opc.Ua
     /// <para>
     /// The hierarchy is closed: <see cref="StoredValueSource"/>,
     /// <see cref="CallbackValueSource"/> and <see cref="ExternalValueSource"/>. Use an
-    /// <see cref="IExternalValueProvider"/> to connect a data source of your own.
+    /// <see cref="IValueIo"/> to connect a data source of your own.
     /// </para>
     /// </remarks>
     public abstract class VariableValueSource
@@ -90,14 +90,60 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Creates a source backed by an I/O provider.
+        /// Creates a source backed by a batched value I/O.
         /// </summary>
-        /// <param name="provider">The provider.</param>
-        /// <param name="address">What identifies the variable to the provider.</param>
-        public static ExternalValueSource External(IExternalValueProvider provider, object? address = null)
+        /// <param name="io">The value I/O, usually shared by many variables.</param>
+        /// <param name="address">What identifies the variable to the value I/O.</param>
+        public static ExternalValueSource External(IValueIo io, object? address = null)
         {
-            return new ExternalValueSource(provider, address);
+            return new ExternalValueSource(io, address);
         }
+
+        /// <summary>
+        /// Whether the source reports every change of the value itself, so that monitored
+        /// items receive changes without being sampled. When <c>false</c> the node manager's
+        /// shared sampler polls the value for its monitored items (under the default
+        /// sampling policy).
+        /// </summary>
+        /// <remarks>
+        /// The default depends on the source: a stored value reports changes through its
+        /// writes and <c>ClearChangeMasks</c> (always <c>true</c>). A callback source reports
+        /// changes when the application calls <c>ClearChangeMasks</c> after a change or
+        /// reports them through <see cref="MonitoredValue.ReportAsync"/> (default
+        /// <c>true</c>; set <c>false</c> for a value that changes without the application
+        /// knowing). An external source reports changes when its value I/O is an
+        /// <see cref="IValueMonitor"/> (the default).
+        /// </remarks>
+        public bool ReportsChanges
+        {
+            get => m_reportsChanges ?? DefaultReportsChanges;
+            init => m_reportsChanges = value;
+        }
+
+        /// <summary>
+        /// Receives a notification when monitored items start or stop monitoring the value,
+        /// and when its effective sampling interval changes; <c>null</c> when the source
+        /// does not need to know. The default of an external source is its value I/O when
+        /// that is an <see cref="IValueMonitor"/>.
+        /// </summary>
+        public IValueMonitor? Monitor
+        {
+            get => m_monitor ?? DefaultMonitor;
+            init => m_monitor = value;
+        }
+
+        /// <summary>
+        /// The value of <see cref="ReportsChanges"/> when it is not set.
+        /// </summary>
+        private protected virtual bool DefaultReportsChanges => true;
+
+        /// <summary>
+        /// The value of <see cref="Monitor"/> when it is not set.
+        /// </summary>
+        private protected virtual IValueMonitor? DefaultMonitor => null;
+
+        private readonly bool? m_reportsChanges;
+        private readonly IValueMonitor? m_monitor;
 
         /// <summary>
         /// Whether the source produces read values. When <c>false</c> reads return the
@@ -295,24 +341,25 @@ namespace Opc.Ua
     }
 
     /// <summary>
-    /// The value is read from and written to an I/O provider.
+    /// The value is read from and written to a batched value I/O (<see cref="IValueIo"/>).
     /// </summary>
     /// <remarks>
-    /// A node manager reads all variables of one provider that a request routes to it with
-    /// one call of <see cref="IExternalValueProvider.ReadAsync"/>. A single read or write
-    /// through the attribute API of the variable calls the provider with one operation.
+    /// A node manager reads all variables of one value I/O that a request routes to it with
+    /// one call of <see cref="IValueIo.ReadAsync"/>, and writes them with one call of
+    /// <see cref="IValueIo.WriteAsync"/>. A single read or write through the attribute API
+    /// of the variable calls the value I/O with one operation.
     /// </remarks>
     public sealed class ExternalValueSource : VariableValueSource
     {
         /// <summary>
-        /// Creates a source backed by a provider.
+        /// Creates a source backed by a value I/O.
         /// </summary>
-        /// <param name="provider">The provider.</param>
-        /// <param name="address">What identifies the variable to the provider.</param>
-        /// <exception cref="ArgumentNullException"><paramref name="provider"/> is <c>null</c>.</exception>
-        public ExternalValueSource(IExternalValueProvider provider, object? address = null)
+        /// <param name="io">The value I/O.</param>
+        /// <param name="address">What identifies the variable to the value I/O.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="io"/> is <c>null</c>.</exception>
+        public ExternalValueSource(IValueIo io, object? address = null)
         {
-            Provider = provider ?? throw new ArgumentNullException(nameof(provider));
+            Io = io ?? throw new ArgumentNullException(nameof(io));
             Address = address;
         }
 
@@ -320,27 +367,31 @@ namespace Opc.Ua
         public override ValueSourceKind Kind => ValueSourceKind.External;
 
         /// <summary>
-        /// The provider.
+        /// The value I/O.
         /// </summary>
-        public IExternalValueProvider Provider { get; }
+        public IValueIo Io { get; }
 
         /// <summary>
-        /// What identifies the variable to the provider (a tag name, a register, ...).
+        /// What identifies the variable to the value I/O (a tag name, a register, ...).
         /// </summary>
         public object? Address { get; }
 
         /// <summary>
-        /// Whether the provider accepts writes. When <c>false</c> writes update the stored
+        /// Whether the value I/O accepts writes. When <c>false</c> writes update the stored
         /// value, as without a source.
         /// </summary>
         public bool Writable { get; init; } = true;
 
         /// <summary>
-        /// Whether a write with an index range is passed to the provider. When
+        /// Whether a write with an index range is passed to the value I/O. When
         /// <c>false</c> (the default) such a write is rejected with
         /// <see cref="StatusCodes.BadWriteNotSupported"/>.
         /// </summary>
         public bool SupportsIndexRangeWrites { get; init; }
+
+        private protected override bool DefaultReportsChanges => Io is IValueMonitor;
+
+        private protected override IValueMonitor? DefaultMonitor => Io as IValueMonitor;
 
         internal override bool HasReader => true;
 
@@ -353,8 +404,8 @@ namespace Opc.Ua
             BaseVariableState variable,
             ValueReadRequest request)
         {
-            var reads = new ExternalValueRead[] { new(variable, Address, request) };
-            await Provider.ReadAsync(context, reads).ConfigureAwait(false);
+            var reads = new ValueIoRead[] { new(variable, Address, request) };
+            await Io.ReadAsync(context, reads).ConfigureAwait(false);
             return reads[0].Result;
         }
 
@@ -363,44 +414,56 @@ namespace Opc.Ua
             BaseVariableState variable,
             ValueWriteRequest request)
         {
-            var writes = new ExternalValueWrite[] { new(variable, Address, request) };
-            await Provider.WriteAsync(context, writes).ConfigureAwait(false);
+            var writes = new ValueIoWrite[] { new(variable, Address, request) };
+            await Io.WriteAsync(context, writes).ConfigureAwait(false);
             return writes[0].Result;
         }
     }
 
     /// <summary>
-    /// A data source of variables backed by <see cref="ExternalValueSource"/>.
+    /// Batched value I/O of the variables backed by <see cref="ExternalValueSource"/>:
+    /// reads and writes many values in one call.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The operations are value types in a buffer the caller owns: set
-    /// <see cref="ExternalValueRead.Result"/> / <see cref="ExternalValueWrite.Result"/>
+    /// <see cref="ValueIoRead.Result"/> / <see cref="ValueIoWrite.Result"/>
     /// through the span (<c>reads.Span[i].Result = ...</c>), and do not hold a span
     /// across an <c>await</c>. The access, status, timestamp and data type checks of the
     /// variables ran before the call; the variable applies the index range and data
-    /// encoding to a read value unless the result says the provider did.
+    /// encoding to a read value unless the result says the value I/O did.
+    /// </para>
+    /// <para>
+    /// A node manager calls <see cref="ReadAsync"/> once per Read request (and once per
+    /// sampling pass of its shared sampler) and <see cref="WriteAsync"/> once per Write
+    /// request with all operations of that request that target this value I/O, in request
+    /// order. Calls can run concurrently (other requests, the sampler, single attribute
+    /// accesses); an implementation that needs to order the accesses of a device
+    /// serializes them itself. A value I/O that can report changes implements
+    /// <see cref="IValueMonitor"/> as well.
+    /// </para>
     /// </remarks>
-    public interface IExternalValueProvider
+    public interface IValueIo
     {
         /// <summary>
         /// Reads the values of a batch of variables.
         /// </summary>
         /// <param name="context">The context of the operations.</param>
         /// <param name="reads">The reads; set the result of each.</param>
-        ValueTask ReadAsync(NodeCallbackContext context, Memory<ExternalValueRead> reads);
+        ValueTask ReadAsync(NodeCallbackContext context, Memory<ValueIoRead> reads);
 
         /// <summary>
         /// Writes the values of a batch of variables.
         /// </summary>
         /// <param name="context">The context of the operations.</param>
         /// <param name="writes">The writes; set the result of each.</param>
-        ValueTask WriteAsync(NodeCallbackContext context, Memory<ExternalValueWrite> writes);
+        ValueTask WriteAsync(NodeCallbackContext context, Memory<ValueIoWrite> writes);
     }
 
     /// <summary>
-    /// One read of an <see cref="IExternalValueProvider"/>.
+    /// One read of an <see cref="IValueIo"/>.
     /// </summary>
-    public struct ExternalValueRead
+    public struct ValueIoRead
     {
         /// <summary>
         /// Creates a read.
@@ -408,7 +471,7 @@ namespace Opc.Ua
         /// <param name="variable">The variable.</param>
         /// <param name="address">The address of the variable at the provider.</param>
         /// <param name="request">What is read.</param>
-        public ExternalValueRead(BaseVariableState variable, object? address, ValueReadRequest request)
+        public ValueIoRead(BaseVariableState variable, object? address, ValueReadRequest request)
         {
             Variable = variable;
             Address = address;
@@ -438,9 +501,9 @@ namespace Opc.Ua
     }
 
     /// <summary>
-    /// One write of an <see cref="IExternalValueProvider"/>.
+    /// One write of an <see cref="IValueIo"/>.
     /// </summary>
-    public struct ExternalValueWrite
+    public struct ValueIoWrite
     {
         /// <summary>
         /// Creates a write.
@@ -448,7 +511,7 @@ namespace Opc.Ua
         /// <param name="variable">The variable.</param>
         /// <param name="address">The address of the variable at the provider.</param>
         /// <param name="request">What is written.</param>
-        public ExternalValueWrite(BaseVariableState variable, object? address, ValueWriteRequest request)
+        public ValueIoWrite(BaseVariableState variable, object? address, ValueWriteRequest request)
         {
             Variable = variable;
             Address = address;

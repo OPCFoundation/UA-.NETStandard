@@ -1,0 +1,437 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
+
+namespace Opc.Ua.Server.Tests
+{
+    /// <summary>
+    /// Verifies push-first value monitoring, the sampling policy and the per-node write
+    /// serialization of asynchronous node managers.
+    /// </summary>
+    public partial class AsyncCustomNodeManagerTests
+    {
+        /// <summary>
+        /// Verifies that the Auto policy pushes the items of a stored variable and of an
+        /// external source that monitors its values, and samples the item of an external
+        /// source that cannot report its changes.
+        /// </summary>
+        [Test]
+        public async Task AutoPolicyPushesReportingSourcesAndSamplesTheRestAsync()
+        {
+            using TestableAsyncCustomNodeManager manager = CreateManager(ValueSamplingPolicy.Auto);
+            var monitor = new RecordingValueMonitor();
+            BaseDataVariableState stored = await AddVariableAsync(manager, "Stored", 1).ConfigureAwait(false);
+            BaseDataVariableState polled = await AddVariableAsync(manager, "Polled", 0).ConfigureAwait(false);
+            BaseDataVariableState pushed = await AddVariableAsync(manager, "Pushed", 0).ConfigureAwait(false);
+            polled.ValueSource = new ExternalValueSource(new BatchRecordingProvider(), 2);
+            pushed.ValueSource = new ExternalValueSource(monitor, 3);
+
+            Assert.That(stored.ValueSource.ReportsChanges, Is.True);
+            Assert.That(polled.ValueSource.ReportsChanges, Is.False);
+            Assert.That(pushed.ValueSource.ReportsChanges, Is.True);
+
+            IMonitoredItem[] items = await CreateValueItemsAsync(
+                manager, (stored.NodeId, 100), (polled.NodeId, 100), (pushed.NodeId, 100)).ConfigureAwait(false);
+
+            Assert.That(manager.SamplingPolicy, Is.EqualTo(ValueSamplingPolicy.Auto));
+            Assert.That(manager.MonitoredNodes.ContainsKey(stored.NodeId), Is.True, "stored values are pushed");
+            Assert.That(manager.MonitoredNodes.ContainsKey(polled.NodeId), Is.False, "polled values are sampled");
+            Assert.That(manager.MonitoredNodes.ContainsKey(pushed.NodeId), Is.True, "monitored values are pushed");
+            Assert.That(items.All(item => manager.MonitoredItems.ContainsKey(item.Id)), Is.True);
+            Assert.That(manager.GetMonitoredValue(stored.NodeId), Is.Null, "a stored source has no monitor");
+            Assert.That(manager.GetMonitoredValue(polled.NodeId), Is.Null);
+            Assert.That(manager.GetMonitoredValue(pushed.NodeId), Is.Not.Null);
+            Assert.That(monitor.Log, Is.EqualTo(s_startedAt100));
+        }
+
+        private static readonly string[] s_startedAt100 = ["start 3@100"];
+
+        private static readonly string[] s_effectiveIntervalLog =
+        [
+            "start plc:1@500",
+            "start plc:1@100",
+            "start plc:1@500",
+            "start plc:1@1000",
+            "stop plc:1",
+            "start plc:1@500",
+            "stop plc:1"
+        ];
+
+        /// <summary>
+        /// Verifies that the Always policy samples every data-change item and never starts
+        /// the monitor of a source, and that the Never policy pushes even the items of a
+        /// source that cannot report its changes.
+        /// </summary>
+        [TestCase(ValueSamplingPolicy.Always)]
+        [TestCase(ValueSamplingPolicy.Never)]
+        public async Task ExplicitPoliciesOverrideTheSourceAsync(ValueSamplingPolicy policy)
+        {
+            using TestableAsyncCustomNodeManager manager = CreateManager(policy);
+            var monitor = new RecordingValueMonitor();
+            BaseDataVariableState polled = await AddVariableAsync(manager, "Polled", 0).ConfigureAwait(false);
+            BaseDataVariableState pushed = await AddVariableAsync(manager, "Pushed", 0).ConfigureAwait(false);
+            polled.ValueSource = new ExternalValueSource(new BatchRecordingProvider(), 2);
+            pushed.ValueSource = new ExternalValueSource(monitor, 3);
+
+            await CreateValueItemsAsync(manager, (polled.NodeId, 100), (pushed.NodeId, 100)).ConfigureAwait(false);
+
+            bool pushedByPolicy = policy == ValueSamplingPolicy.Never;
+            Assert.That(manager.MonitoredNodes.ContainsKey(polled.NodeId), Is.EqualTo(pushedByPolicy));
+            Assert.That(manager.MonitoredNodes.ContainsKey(pushed.NodeId), Is.EqualTo(pushedByPolicy));
+            Assert.That(monitor.Log, Is.EqualTo(pushedByPolicy ? s_startedAt100 : Array.Empty<string>()));
+        }
+
+        /// <summary>
+        /// Verifies that the monitor of a source is started with the fastest sampling
+        /// interval of the enabled items of its variable, restarted when that interval
+        /// changes, and stopped when no enabled item is left.
+        /// </summary>
+        [Test]
+        public async Task ValueMonitorFollowsTheEffectiveSamplingIntervalAsync()
+        {
+            using TestableAsyncCustomNodeManager manager = CreateManager(ValueSamplingPolicy.Auto);
+            var monitor = new RecordingValueMonitor();
+            BaseDataVariableState variable = await AddVariableAsync(manager, "Pushed", 0).ConfigureAwait(false);
+            variable.ValueSource = new ExternalValueSource(monitor, "plc:1");
+
+            IMonitoredItem[] slow = await CreateValueItemsAsync(manager, (variable.NodeId, 500)).ConfigureAwait(false);
+            MonitoredValue? value = manager.GetMonitoredValue(variable.NodeId);
+            Assert.That(value, Is.Not.Null);
+            Assert.That(value!.IsMonitored, Is.True);
+            Assert.That(value.SamplingInterval, Is.EqualTo(500));
+            Assert.That(value.Address, Is.EqualTo("plc:1"));
+            Assert.That(value.Variable, Is.SameAs(variable));
+
+            IMonitoredItem[] fast = await CreateValueItemsAsync(manager, (variable.NodeId, 100)).ConfigureAwait(false);
+            Assert.That(value.SamplingInterval, Is.EqualTo(100));
+
+            await ModifyIntervalAsync(manager, fast[0], 1000).ConfigureAwait(false);
+            Assert.That(value.SamplingInterval, Is.EqualTo(500), "the slow item is now the fastest");
+
+            await SetModeAsync(manager, slow[0], MonitoringMode.Disabled).ConfigureAwait(false);
+            Assert.That(value.SamplingInterval, Is.EqualTo(1000), "disabled items do not count");
+
+            await DeleteItemsAsync(manager, fast[0]).ConfigureAwait(false);
+            Assert.That(value.IsMonitored, Is.False, "only a disabled item is left");
+            Assert.That(manager.GetMonitoredValue(variable.NodeId), Is.Null);
+
+            await SetModeAsync(manager, slow[0], MonitoringMode.Reporting).ConfigureAwait(false);
+            Assert.That(value.IsMonitored, Is.True);
+
+            await DeleteItemsAsync(manager, slow[0]).ConfigureAwait(false);
+            Assert.That(value.IsMonitored, Is.False);
+
+            Assert.That(monitor.Log, Is.EqualTo(s_effectiveIntervalLog));
+        }
+
+        /// <summary>
+        /// Verifies that the values a monitored source reports reach the pushed items of its
+        /// variable without a read, and that a stopped value no longer reports.
+        /// </summary>
+        [Test]
+        public async Task ReportedValuesReachPushedItemsAsync()
+        {
+            using TestableAsyncCustomNodeManager manager = CreateManager(ValueSamplingPolicy.Auto);
+            var monitor = new RecordingValueMonitor();
+            BaseDataVariableState variable = await AddVariableAsync(manager, "Pushed", 0).ConfigureAwait(false);
+            variable.ValueSource = new ExternalValueSource(monitor, 7);
+
+            IMonitoredItem[] items = await CreateValueItemsAsync(manager, (variable.NodeId, 0)).ConfigureAwait(false);
+            var item = (IDataChangeMonitoredItem)items[0];
+            _ = await DrainAsync(item, _ => true).ConfigureAwait(false);
+            int readsAfterCreate = monitor.Reads;
+
+            MonitoredValue value = manager.GetMonitoredValue(variable.NodeId)!;
+            await value.ReportAsync(new DataValue(new Variant(77)))
+                .ConfigureAwait(false);
+
+            List<int> reported = await DrainAsync(item, values => values.Contains(77)).ConfigureAwait(false);
+            Assert.That(reported, Does.Contain(77));
+            Assert.That(monitor.Reads, Is.EqualTo(readsAfterCreate), "a reported value is not read again");
+
+            await DeleteItemsAsync(manager, item).ConfigureAwait(false);
+            Assert.That(value.IsMonitored, Is.False);
+            // a stopped value ignores reports.
+            await value.ReportAsync(new DataValue(new Variant(78))).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Verifies that a write blocked in the source of one node does not hold back a write
+        /// to another node of the same manager, while a second write to the blocked node waits
+        /// for the first.
+        /// </summary>
+        [Test]
+        public async Task WritesToDifferentNodesDoNotSerializeAsync()
+        {
+            using ITestNodeManager manager = CreateManager();
+            BaseDataVariableState slow = await AddVariableAsync(manager, "Slow", 0).ConfigureAwait(false);
+            BaseDataVariableState fast = await AddVariableAsync(manager, "Fast", 0).ConfigureAwait(false);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int slowWriters = 0;
+            int maxSlowWriters = 0;
+            int slowWrites = 0;
+            slow.ValueSource = new CallbackValueSource(
+                (_, _, request) => new ValueTask<ValueReadResult>(request.CachedValue),
+                async (_, _, _) =>
+                {
+                    int writers = Interlocked.Increment(ref slowWriters);
+                    maxSlowWriters = Math.Max(maxSlowWriters, writers);
+                    if (Interlocked.Increment(ref slowWrites) == 1)
+                    {
+                        entered.TrySetResult(true);
+                        await release.Task.ConfigureAwait(false);
+                    }
+                    Interlocked.Decrement(ref slowWriters);
+                    return new AttributeWriteResult(ServiceResult.Good);
+                });
+
+            Task<ServiceResult> blocked = WriteValueAsync(manager, slow.NodeId, new Variant(1));
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+
+            ServiceResult other = await WriteValueAsync(manager, fast.NodeId, new Variant(2))
+                .WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(other), Is.True, other.ToString());
+            Assert.That(fast.Value, Is.EqualTo(new Variant(2)));
+
+            Task<ServiceResult> queued = WriteValueAsync(manager, slow.NodeId, new Variant(3));
+            await Task.Delay(50).ConfigureAwait(false);
+            Assert.That(queued.IsCompleted, Is.False, "the second write to the node waits for the first");
+            Assert.That(Volatile.Read(ref slowWrites), Is.EqualTo(1));
+
+            release.TrySetResult(true);
+            ServiceResult[] results = await Task.WhenAll(blocked, queued)
+                .WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            Assert.That(results.All(ServiceResult.IsGood), Is.True);
+            Assert.That(slowWrites, Is.EqualTo(2));
+            Assert.That(maxSlowWriters, Is.EqualTo(1), "writes to one node never overlap");
+            Assert.That(slow.Value, Is.EqualTo(new Variant(3)));
+        }
+
+        /// <summary>
+        /// Verifies that the Value writes of one Write request to variables of one value I/O
+        /// reach it in one batch, in request order, and that each variable stores its value.
+        /// </summary>
+        [Test]
+        public async Task ExternalValueWritesAreBatchedPerValueIoAsync()
+        {
+            using ITestNodeManager manager = CreateManager();
+            var io = new RecordingValueMonitor();
+            BaseDataVariableState first = await AddVariableAsync(manager, "First", 0).ConfigureAwait(false);
+            BaseDataVariableState stored = await AddVariableAsync(manager, "Stored", 0).ConfigureAwait(false);
+            BaseDataVariableState second = await AddVariableAsync(manager, "Second", 0).ConfigureAwait(false);
+            first.ValueSource = new ExternalValueSource(io, "a");
+            second.ValueSource = new ExternalValueSource(io, "b");
+
+            ServiceResult[] errors = await NodeManagerOperations.WriteAsync(
+                manager,
+                new OperationContext(new RequestHeader(), null, RequestType.Write, RequestLifetime.None),
+                [
+                new WriteValue { NodeId = second.NodeId, AttributeId = Attributes.Value, Value = new DataValue(new Variant(20)) },
+                new WriteValue { NodeId = stored.NodeId, AttributeId = Attributes.Value, Value = new DataValue(new Variant(5)) },
+                new WriteValue { NodeId = first.NodeId, AttributeId = Attributes.Value, Value = new DataValue(new Variant(10)) }
+                ]).ConfigureAwait(false);
+
+            Assert.That(errors.All(ServiceResult.IsGood), Is.True, string.Join(", ", errors.Select(e => e.ToString())));
+            Assert.That(io.WriteBatches, Is.EqualTo(new[] { new object[] { "b", "a" } }));
+            Assert.That(first.Value, Is.EqualTo(new Variant(10)));
+            Assert.That(second.Value, Is.EqualTo(new Variant(20)));
+            Assert.That(stored.Value, Is.EqualTo(new Variant(5)));
+        }
+
+        private TestableAsyncCustomNodeManager CreateManager(ValueSamplingPolicy policy)
+        {
+            var manager = new TestableAsyncCustomNodeManager(
+                m_mockServer.Object,
+                m_configuration,
+                policy,
+                m_mockLogger.Object,
+                m_testNamespaceUri);
+            SetupMasterNodeManager(manager);
+            return manager;
+        }
+
+        private async Task<IMonitoredItem[]> CreateValueItemsAsync(
+            ITestNodeManager manager,
+            params (NodeId NodeId, double SamplingInterval)[] requests)
+        {
+            var itemsToCreate = new List<MonitoredItemCreateRequest>();
+            var errors = new List<ServiceResult>();
+            var filterErrors = new List<MonitoringFilterResult>();
+            var monitoredItems = new List<IMonitoredItem>();
+            uint handle = 1;
+            foreach ((NodeId nodeId, double samplingInterval) in requests)
+            {
+                itemsToCreate.Add(new MonitoredItemCreateRequest
+                {
+                    ItemToMonitor = new ReadValueId { NodeId = nodeId, AttributeId = Attributes.Value },
+                    MonitoringMode = MonitoringMode.Reporting,
+                    RequestedParameters = new MonitoringParameters
+                    {
+                        ClientHandle = handle++,
+                        SamplingInterval = samplingInterval,
+                        QueueSize = 10
+                    }
+                });
+                errors.Add(null!);
+                filterErrors.Add(null!);
+                monitoredItems.Add(null!);
+            }
+
+            await manager.CreateMonitoredItemsAsync(
+                CreateMonitoredItemsContext(),
+                1,
+                1000,
+                TimestampsToReturn.Both,
+                itemsToCreate,
+                errors,
+                filterErrors,
+                monitoredItems,
+                false,
+                m_valueItemIds).ConfigureAwait(false);
+
+            for (int ii = 0; ii < errors.Count; ii++)
+            {
+                Assert.That(ServiceResult.IsGood(errors[ii]), Is.True, $"{ii}: {errors[ii]}");
+            }
+            return [.. monitoredItems];
+        }
+
+        private async Task ModifyIntervalAsync(ITestNodeManager manager, IMonitoredItem item, double samplingInterval)
+        {
+            var errors = new List<ServiceResult> { null! };
+            await manager.ModifyMonitoredItemsAsync(
+                new OperationContext(
+                    new RequestHeader(), null!, RequestType.ModifyMonitoredItems, RequestLifetime.None, m_mockSession.Object),
+                TimestampsToReturn.Both,
+                [item],
+                [
+                new MonitoredItemModifyRequest
+                {
+                    MonitoredItemId = item.Id,
+                    RequestedParameters = new MonitoringParameters
+                    {
+                        ClientHandle = item.ClientHandle,
+                        SamplingInterval = samplingInterval,
+                        QueueSize = 10
+                    }
+                }
+                ],
+                errors,
+                [null!]).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(errors[0]), Is.True, errors[0]?.ToString());
+        }
+
+        private async Task SetModeAsync(ITestNodeManager manager, IMonitoredItem item, MonitoringMode mode)
+        {
+            var errors = new List<ServiceResult> { null! };
+            await manager.SetMonitoringModeAsync(
+                new OperationContext(
+                    new RequestHeader(), null!, RequestType.SetMonitoringMode, RequestLifetime.None, m_mockSession.Object),
+                mode,
+                [item],
+                [false],
+                errors).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(errors[0]), Is.True, errors[0]?.ToString());
+        }
+
+        private static async Task DeleteItemsAsync(ITestNodeManager manager, IMonitoredItem item)
+        {
+            var errors = new List<ServiceResult> { null! };
+            await manager.DeleteMonitoredItemsAsync(
+                new OperationContext(new RequestHeader(), null, RequestType.DeleteMonitoredItems, RequestLifetime.None),
+                [item],
+                [false],
+                errors).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(errors[0]), Is.True, errors[0]?.ToString());
+        }
+
+        private async Task<List<int>> DrainAsync(IDataChangeMonitoredItem item, Func<List<int>, bool> done)
+        {
+            var values = new List<int>();
+            for (int attempt = 0; attempt < 100; attempt++)
+            {
+                var notifications = new Queue<MonitoredItemNotification>();
+                _ = item.Publish(
+                    new OperationContext(new RequestHeader(), null, RequestType.Publish, RequestLifetime.None),
+                    notifications,
+                    new Queue<DiagnosticInfo>(),
+                    10,
+                    m_mockLogger.Object);
+                values.AddRange(notifications.Select(n => n.Value.WrappedValue.GetInt32()));
+                if (values.Count > 0 && done(values))
+                {
+                    return values;
+                }
+                await Task.Delay(20).ConfigureAwait(false);
+            }
+            return values;
+        }
+
+        private readonly MonitoredItemIdFactory m_valueItemIds = new();
+
+        /// <summary>
+        /// A value I/O that monitors its values: records start and stop notifications and
+        /// the addresses of each write batch, and answers reads with zero.
+        /// </summary>
+        private sealed class RecordingValueMonitor : IValueIo, IValueMonitor
+        {
+            public List<string> Log { get; } = [];
+
+            public List<object[]> WriteBatches { get; } = [];
+
+            public int Reads { get; private set; }
+
+            public ValueTask ReadAsync(NodeCallbackContext context, Memory<ValueIoRead> reads)
+            {
+                Span<ValueIoRead> span = reads.Span;
+                for (int ii = 0; ii < span.Length; ii++)
+                {
+                    Reads++;
+                    span[ii].Result = new ValueReadResult(new Variant(0));
+                }
+                return default;
+            }
+
+            public ValueTask WriteAsync(NodeCallbackContext context, Memory<ValueIoWrite> writes)
+            {
+                var addresses = new object[writes.Length];
+                Span<ValueIoWrite> span = writes.Span;
+                for (int ii = 0; ii < span.Length; ii++)
+                {
+                    addresses[ii] = span[ii].Address!;
+                    span[ii].Result = new AttributeWriteResult(ServiceResult.Good);
+                }
+                WriteBatches.Add(addresses);
+                return default;
+            }
+
+            public ValueTask StartMonitoringAsync(NodeCallbackContext context, ReadOnlyMemory<MonitoredValue> values)
+            {
+                foreach (MonitoredValue value in values.Span)
+                {
+                    Assert.That(value.IsMonitored, Is.True);
+                    Log.Add($"start {value.Address}@{value.SamplingInterval}");
+                }
+                return default;
+            }
+
+            public ValueTask StopMonitoringAsync(NodeCallbackContext context, ReadOnlyMemory<MonitoredValue> values)
+            {
+                foreach (MonitoredValue value in values.Span)
+                {
+                    Assert.That(value.IsMonitored, Is.False);
+                    Log.Add($"stop {value.Address}");
+                }
+                return default;
+            }
+        }
+    }
+}
