@@ -130,16 +130,13 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Registers a node the server configuration created, linking it to a parent another
-        /// node manager owns through <paramref name="externalReferences"/>.
+        /// Registers a node the server configuration created through the address space
+        /// editor. During activation its references to nodes another manager owns are
+        /// published with the activation's external references.
         /// </summary>
-        internal ValueTask AddServerNodeAsync(
-            ISystemContext context,
-            NodeState node,
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken)
+        internal async ValueTask AddServerNodeAsync(NodeState node, CancellationToken cancellationToken)
         {
-            return AddPredefinedNodeAsync(context, node, externalReferences, cancellationToken);
+            await AddressSpace.AddNodeAsync(node, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -159,13 +156,13 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         ValueTask IKeyCredentialPushHost.AddPredefinedNodeAsync(NodeState node, CancellationToken cancellationToken)
         {
-            return AddPredefinedNodeAsync(node, cancellationToken);
+            return new ValueTask(AddressSpace.AddNodeAsync(node, cancellationToken).AsTask());
         }
 
         /// <inheritdoc/>
         async ValueTask IKeyCredentialPushHost.DeleteNodeAsync(NodeState node, CancellationToken cancellationToken)
         {
-            await DeleteNodeAsync(SystemContext, node.NodeId, cancellationToken).ConfigureAwait(false);
+            await AddressSpace.RemoveNodeAsync(node.NodeId, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>

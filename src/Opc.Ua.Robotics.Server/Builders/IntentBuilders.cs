@@ -422,7 +422,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             EnsureControllerBrowseNameIsUnique();
             PublishSupportedFacets();
             m_context.Root.Controllers!.AddChild(State);
-            await m_context.Manager.AddPredefinedNodeAsync(State, cancellationToken).ConfigureAwait(false);
+            await m_context.Manager.AddressSpace.AddNodeAsync(State, cancellationToken).ConfigureAwait(false);
             m_host = CreateHost();
             if (m_safetySource != null)
             {
@@ -478,7 +478,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             var host = new IntentControllerHost(
                 State,
                 executor,
-                m_context.Manager.AddPredefinedNodeAsync,
+                async (node, ct) => await m_context.Manager.AddressSpace.AddNodeAsync(node, ct).ConfigureAwait(false),
                 m_hostOptions,
                 RemovePredefinedNodeAsync);
 
@@ -495,13 +495,11 @@ namespace Opc.Ua.Robotics.Server.Builders
 
         private async ValueTask RemovePredefinedNodeAsync(NodeState node, CancellationToken cancellationToken)
         {
-            if (node.NodeId.IsNull || m_context.Context is not ServerSystemContext serverContext)
+            if (node.NodeId.IsNull || m_context.Context is not ServerSystemContext)
             {
                 return;
             }
-            await m_context.Manager.DeleteNodeAsync(
-                serverContext,
-                node.NodeId,
+            await m_context.Manager.AddressSpace.RemoveNodeAsync(node.NodeId,
                 cancellationToken).ConfigureAwait(false);
         }
 

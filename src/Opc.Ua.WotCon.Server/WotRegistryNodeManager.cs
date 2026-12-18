@@ -99,9 +99,19 @@ namespace Opc.Ua.WotCon.Server
         }
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            base.DefineAddressSpace(definition);
+            definition
+                .AddNodes(CreatePredefinedNodes)
+                .OnInstanceOf<BaseObjectState>(
+                    ObjectTypeIds.WoTRegistryType,
+                    (hook, registry) => AttachRegistryBehaviour(hook.SystemContext, registry),
+                    includeSubtypes: false)
+                .Configure(ConfigureRegistryAsync);
+        }
+
+        private static NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
             // Load the xRegistry base plus the combined WoT-Con model, then keep
             // only the additive registry slice. The incorporated (deprecated)
@@ -111,19 +121,19 @@ namespace Opc.Ua.WotCon.Server
                 .AddOpcUaXRegistry(context)
                 .AddOpcUaWotCon(context);
             WotConModelPartition.RetainRegistryNodes(nodes, context);
-            return new ValueTask<NodeStateCollection>(nodes);
+            return nodes;
         }
 
-        /// <inheritdoc/>
-        protected override ValueTask<NodeState> AddBehaviourToPredefinedNodeAsync(
-            ISystemContext context,
-            NodeState predefinedNode,
-            CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Wires the well-known WoTRegistry singleton before its subtree is registered,
+        /// so the optional children added here are indexed with it.
+        /// </summary>
+        private void AttachRegistryBehaviour(ISystemContext context, BaseObjectState predefinedNode)
         {
             var registryNodeId = ExpandedNodeId.ToNodeId(
                 ObjectIds.WoTRegistry,
                 Server.NamespaceUris);
-            if (predefinedNode is BaseObjectState registry &&
+            if (predefinedNode is { } registry &&
                 registry.NodeId == registryNodeId)
             {
                 m_registryNode = registry;
@@ -140,7 +150,6 @@ namespace Opc.Ua.WotCon.Server
                 WireRefreshMethod(registry);
                 ApplyRegistrySettings(context, registry);
             }
-            return new ValueTask<NodeState>(predefinedNode);
         }
 
         private void EnsureRegistryManagementMethods(
@@ -185,15 +194,12 @@ namespace Opc.Ua.WotCon.Server
         /// <summary>
         /// Does any initialization required before the address space can be used.
         /// </summary>
-        /// <inheritdoc/>
+        /// <param name="activation">The activation.</param>
         /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
-        /// <param name="externalReferences">The external references.</param>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        private async ValueTask ConfigureRegistryAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
         {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken)
-                .ConfigureAwait(false);
 
             // Register WoTRegistry as a root notifier so Server event MonitoredItems subscribe to
             // it, and publish the forward HasNotifier reference for browseability.
@@ -201,17 +207,12 @@ namespace Opc.Ua.WotCon.Server
             {
                 await AddRootNotifierAsync(m_registryNode, cancellationToken)
                     .ConfigureAwait(false);
-                if (externalReferences.TryGetValue(
+                await AddressSpace.AddReferenceAsync(
+                    m_registryNode.NodeId,
+                    Ua.ReferenceTypeIds.HasNotifier,
+                    true,
                     Ua.ObjectIds.Server,
-                    out IList<IReference>? serverRefs) ||
-                    (serverRefs = EnsureList(externalReferences, Ua.ObjectIds.Server)) != null)
-                {
-                    serverRefs.Add(
-                        new NodeStateReference(
-                            Ua.ReferenceTypeIds.HasNotifier,
-                            false,
-                            m_registryNode.NodeId));
-                }
+                    cancellationToken).ConfigureAwait(false);
             }
 
             await Registry.InitializeAsync(cancellationToken).ConfigureAwait(false);
@@ -533,7 +534,8 @@ namespace Opc.Ua.WotCon.Server
                 binding.Capabilities!.Value = capability;
                 folder.AddChild(binding);
             }
-            AddPredefinedNodeSynchronously(folder);
+            // runs inside the registry's instance hook: the folder and its bindings
+            // are registered with the registry's subtree.
             var selectedName = new QualifiedName(BrowseNames.SelectedBindings, ns);
             NodeState? existingSelected = registry.FindChild(SystemContext, selectedName);
             if (existingSelected is not null and not BaseVariableState)
@@ -565,7 +567,6 @@ namespace Opc.Ua.WotCon.Server
                 return new ValueReadResult(
                     new Variant(active.ConvertAll(capability => new ExtensionObject(capability))));
             });
-            AddPredefinedNodeSynchronously(selected);
         }
 
         private async ValueTask<ServiceResult> OnRefreshAsync(
@@ -926,18 +927,6 @@ namespace Opc.Ua.WotCon.Server
                 return StatusCodes.BadUserAccessDenied;
             }
             return ServiceResult.Good;
-        }
-
-        private static IList<IReference> EnsureList(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            NodeId nodeId)
-        {
-            if (!externalReferences.TryGetValue(nodeId, out IList<IReference>? list))
-            {
-                list = [];
-                externalReferences[nodeId] = list;
-            }
-            return list;
         }
 
         private void SetChildValue(BaseObjectState parent, string browseName, Variant value)

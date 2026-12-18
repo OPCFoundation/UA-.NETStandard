@@ -416,9 +416,9 @@ namespace Opc.Ua.Server.Tests.Historian
             {
             }
 
-            public ValueTask AddNodeAsync(ISystemContext context, NodeState node)
+            public async ValueTask AddNodeAsync(ISystemContext context, NodeState node)
             {
-                return AddPredefinedNodeAsync(context, node, PredefinedNodeRegistration.TopLevel);
+                await AddressSpace.AddNodeAsync(node).ConfigureAwait(false);
             }
         }
 
@@ -462,21 +462,19 @@ namespace Opc.Ua.Server.Tests.Historian
             {
             }
 
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                await AddPredefinedNodeAsync(
-                    SystemContext,
-                    CreateReadPathVariable(NoHistorianNodeId, "ReadPathNoHistorian"),
-                    PredefinedNodeRegistration.TopLevel,
-                    cancellationToken).ConfigureAwait(false);
+                base.DefineAddressSpace(definition);
+                definition.Configure(async (activation, cancellationToken) =>
+                {
+                    await activation.Editor.AddNodeAsync(
+                        CreateReadPathVariable(NoHistorianNodeId, "ReadPathNoHistorian"),
+                        cancellationToken).ConfigureAwait(false);
 
-                await AddPredefinedNodeAsync(
-                    SystemContext,
-                    CreateReadPathVariable(HistorianNodeId, "ReadPathWithHistorian"),
-                    PredefinedNodeRegistration.TopLevel,
-                    cancellationToken).ConfigureAwait(false);
+                    await activation.Editor.AddNodeAsync(
+                        CreateReadPathVariable(HistorianNodeId, "ReadPathWithHistorian"),
+                        cancellationToken).ConfigureAwait(false);
+                });
             }
 
             private BaseDataVariableState CreateReadPathVariable(NodeId nodeId, string name)

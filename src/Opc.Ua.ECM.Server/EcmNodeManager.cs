@@ -146,16 +146,13 @@ namespace Opc.Ua.ECM.Server
         }
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
-            cancellationToken.ThrowIfCancellationRequested();
             var nodes = new NodeStateCollection();
             nodes.AddOpcUaDi(context);
             nodes.AddOpcUaIA(context);
             nodes.AddOpcUaECM(context);
-            return new ValueTask<NodeStateCollection>(nodes);
+            return nodes;
         }
 
         /// <summary>
@@ -213,7 +210,7 @@ namespace Opc.Ua.ECM.Server
                         SystemContext, standby, provider, powerOff, wolProvider, exclusiveAccess, authorize);
                     await binding.RefreshAsync(cancellationToken).ConfigureAwait(false);
                     owner.AddChild(standby);
-                    await AddPredefinedNodeAsync(standby, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(standby, cancellationToken).ConfigureAwait(false);
                     RegisterResource(binding);
                     m_conformance.Register(binding);
                     await m_conformance.PublishAsync(binding, cancellationToken).ConfigureAwait(false);
@@ -260,7 +257,7 @@ namespace Opc.Ua.ECM.Server
                 {
                     binding = new EcmWolBinding(SystemContext, powerOff, provider, exclusiveAccess, authorize);
                     owner.AddChild(powerOff);
-                    await AddPredefinedNodeAsync(powerOff, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(powerOff, cancellationToken).ConfigureAwait(false);
                     RegisterResource(binding);
                     m_conformance.Register(binding);
                     await m_conformance.PublishAsync(binding, cancellationToken).ConfigureAwait(false);
@@ -310,7 +307,7 @@ namespace Opc.Ua.ECM.Server
                         nodeId => FindPredefinedNode(nodeId));
                     await binding.RefreshAsync(cancellationToken).ConfigureAwait(false);
                     owner.AddChild(measurement);
-                    await AddPredefinedNodeAsync(measurement, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(measurement, cancellationToken).ConfigureAwait(false);
                     RegisterResource(binding);
                     m_conformance.Register(binding);
                     await m_conformance.PublishAsync(binding, cancellationToken).ConfigureAwait(false);
@@ -370,7 +367,7 @@ namespace Opc.Ua.ECM.Server
                 owner.AddChild(domain);
                 try
                 {
-                    await AddPredefinedNodeAsync(domain, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(domain, cancellationToken).ConfigureAwait(false);
                     return domain;
                 }
                 catch
@@ -417,7 +414,7 @@ namespace Opc.Ua.ECM.Server
             {
                 if (ReferenceEquals(FindPredefinedNode(standby.NodeId), standby))
                 {
-                    await DeleteNodeAsync(SystemContext, standby.NodeId, CancellationToken.None).ConfigureAwait(false);
+                    await AddressSpace.RemoveNodeAsync(standby.NodeId, CancellationToken.None).ConfigureAwait(false);
                 }
             }
             catch (Exception exception)

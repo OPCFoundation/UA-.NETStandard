@@ -318,7 +318,7 @@ namespace Opc.Ua.Vision.Server
                         SuperTypeId = declaredType,
                         IsAbstract = false
                     };
-                    await m_context.Manager.AddPredefinedNodeAsync(concrete, ct).ConfigureAwait(false);
+                    await m_context.Manager.AddressSpace.AddNodeAsync(concrete, ct).ConfigureAwait(false);
                 }
                 condition.TypeDefinitionId = concreteId;
             }
@@ -343,7 +343,7 @@ namespace Opc.Ua.Vision.Server
             condition.ReferenceTypeId = ReferenceTypeIds.HasCondition;
             MachineVisionNodes.Rebase(m_context.Context, condition);
             State.AddChild(condition);
-            await m_context.Manager.AddPredefinedNodeAsync(condition, ct).ConfigureAwait(false);
+            await m_context.Manager.AddressSpace.AddNodeAsync(condition, ct).ConfigureAwait(false);
             var entry = new ConditionEntry(condition, warning);
             condition.RetainStateProvider = _ => entry.Active;
             BindConditionMethod(entry, condition.Acknowledge!);

@@ -595,20 +595,26 @@ namespace Opc.Ua.Server.Tests
             {
                 NodeId = new NodeId("BehaviourReplacement", namespaceIndex),
                 BrowseName = new QualifiedName("BehaviourReplacement", namespaceIndex),
-                DisplayName = new LocalizedText("BehaviourReplacement")
+                DisplayName = new LocalizedText("BehaviourReplacement"),
+                TypeDefinitionId = ObjectTypeIds.BaseObjectType
             };
-            var replacement = new LifecycleProbeState(null!)
+            var replacement = new ReplacementLifecycleProbeState(null!)
             {
                 NodeId = original.NodeId,
                 BrowseName = original.BrowseName,
                 DisplayName = original.DisplayName
             };
             bool hookSawCreatedNode = false;
-            manager.AddBehaviourCallback = node =>
-            {
-                hookSawCreatedNode = node.IsCreated;
-                return replacement;
-            };
+            // an instance hook upgrades the passive node through its create factory.
+            manager.DefinitionCallback = definition => definition.OnInstanceOf<ReplacementLifecycleProbeState>(
+                ObjectTypeIds.BaseObjectType,
+                (_, _) => { },
+                create: _ =>
+                {
+                    hookSawCreatedNode = original.IsCreated;
+                    return replacement;
+                },
+                includeSubtypes: false);
 
             await manager
                 .AddPredefinedNodeAsync(manager.SystemContext, original)
@@ -634,20 +640,25 @@ namespace Opc.Ua.Server.Tests
             {
                 NodeId = new NodeId("CanceledBehaviourReplacement", namespaceIndex),
                 BrowseName = new QualifiedName("CanceledBehaviourReplacement", namespaceIndex),
-                DisplayName = new LocalizedText("CanceledBehaviourReplacement")
+                DisplayName = new LocalizedText("CanceledBehaviourReplacement"),
+                TypeDefinitionId = ObjectTypeIds.BaseObjectType
             };
-            var replacement = new LifecycleProbeState(null!)
+            var replacement = new ReplacementLifecycleProbeState(null!)
             {
                 NodeId = original.NodeId,
                 BrowseName = original.BrowseName,
                 DisplayName = original.DisplayName
             };
             using var cts = new CancellationTokenSource();
-            manager.AddBehaviourCallback = _ =>
-            {
-                cts.Cancel();
-                return replacement;
-            };
+            manager.DefinitionCallback = definition => definition.OnInstanceOf<ReplacementLifecycleProbeState>(
+                ObjectTypeIds.BaseObjectType,
+                (_, _) => { },
+                create: _ =>
+                {
+                    cts.Cancel();
+                    return replacement;
+                },
+                includeSubtypes: false);
 
             Assert.That(
                 async () => await manager
@@ -671,14 +682,14 @@ namespace Opc.Ua.Server.Tests
             {
                 NodeId = new NodeId("CanceledSameInstance", namespaceIndex),
                 BrowseName = new QualifiedName("CanceledSameInstance", namespaceIndex),
-                DisplayName = new LocalizedText("CanceledSameInstance")
+                DisplayName = new LocalizedText("CanceledSameInstance"),
+                TypeDefinitionId = ObjectTypeIds.BaseObjectType
             };
             using var cts = new CancellationTokenSource();
-            manager.AddBehaviourCallback = activeNode =>
-            {
-                cts.Cancel();
-                return activeNode;
-            };
+            manager.DefinitionCallback = definition => definition.OnInstanceOf<LifecycleProbeState>(
+                ObjectTypeIds.BaseObjectType,
+                (_, _) => cts.Cancel(),
+                includeSubtypes: false);
 
             Assert.That(
                 async () => await manager
@@ -1517,7 +1528,7 @@ namespace Opc.Ua.Server.Tests
             m_mockServer.Invocations.Clear();
 
             await Assert.ThatAsync(
-                async () => await manager.DeleteNodeAsync(manager.SystemContext, rootId).ConfigureAwait(false),
+                async () => await manager.AddressSpace.RemoveNodeAsync(rootId).ConfigureAwait(false),
                 Throws.TypeOf<InvalidOperationException>().And.SameAs(failure)).ConfigureAwait(false);
 
             Assert.That(manager.Find(rootId), Is.Null);
@@ -1601,7 +1612,7 @@ namespace Opc.Ua.Server.Tests
             m_mockServer.Setup(value => value.ReportEvent(It.IsAny<IFilterTarget>())).Throws(reportingFailure);
 
             await Assert.ThatAsync(
-                async () => await manager.DeleteNodeAsync(manager.SystemContext, id).ConfigureAwait(false),
+                async () => await manager.AddressSpace.RemoveNodeAsync(id).ConfigureAwait(false),
                 Throws.TypeOf<AggregateException>()
                     .With.Property(nameof(AggregateException.InnerExceptions))
                     .EquivalentTo(new[] { deletionFailure, reportingFailure })).ConfigureAwait(false);
@@ -1635,9 +1646,7 @@ namespace Opc.Ua.Server.Tests
                 node).ConfigureAwait(false);
             m_mockServer.Invocations.Clear();
 
-            bool deleted = await manager.DeleteNodeAsync(
-                manager.SystemContext,
-                nodeId).ConfigureAwait(false);
+            bool deleted = await manager.AddressSpace.RemoveNodeAsync(nodeId).ConfigureAwait(false);
 
             Assert.That(deleted, Is.True);
             m_mockServer.Verify(
@@ -1858,7 +1867,6 @@ namespace Opc.Ua.Server.Tests
             };
             declaration.AddChild(declarationLeaf);
             type.AddChild(declaration);
-            await manager.AddPredefinedNodeAsync(context, type).ConfigureAwait(false);
 
             var externalParent = new BaseObjectState(null)
             {
@@ -1882,14 +1890,15 @@ namespace Opc.Ua.Server.Tests
             externalParent.AddChild(instance);
             var externalReferences = new Dictionary<NodeId, IList<IReference>>();
 
-            await asyncManager.AddPredefinedNodeWithExternalReferencesAsync(
-                context,
-                instance,
-                externalReferences).ConfigureAwait(false);
-            await asyncManager.AddPredefinedNodeWithExternalReferencesAsync(
-                context,
-                instance,
-                externalReferences).ConfigureAwait(false);
+            // the activation collects the references to nodes of other managers.
+            asyncManager.DefinitionCallback = definition => definition.Configure(
+                async (activation, cancellationToken) =>
+                {
+                    await activation.Editor.AddNodeAsync(instance, cancellationToken).ConfigureAwait(false);
+                    await activation.Editor.AddNodeAsync(instance, cancellationToken).ConfigureAwait(false);
+                });
+            await manager.AddPredefinedNodeAsync(context, type).ConfigureAwait(false);
+            await asyncManager.CreateAddressSpaceAsync(externalReferences).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -2018,12 +2027,14 @@ namespace Opc.Ua.Server.Tests
             };
 
             BaseInstanceState replacedSlot = null!;
-            BaseInstanceState result = await acnm.ReplacePredefinedInstanceSubtypeAsync(
-                context,
+            BaseInstanceState result = await acnm.AddressSpace.ReplaceInstanceAsync(
                 existing,
                 replacement,
-                newChildNodeIds,
-                node => replacedSlot = node).ConfigureAwait(false);
+                new ReplaceInstanceOptions
+                {
+                    NewChildNodeIds = newChildNodeIds,
+                    OnReplaced = node => replacedSlot = node
+                }).ConfigureAwait(false);
 
             // Identity preserved.
             Assert.That(result, Is.SameAs(replacement));
@@ -2061,11 +2072,11 @@ namespace Opc.Ua.Server.Tests
             var node = new BaseObjectState(null);
 
             Assert.That(
-                async () => await acnm.ReplacePredefinedInstanceSubtypeAsync(context, null!, node)
+                async () => await acnm.AddressSpace.ReplaceInstanceAsync(null!, node)
                     .ConfigureAwait(false),
                 Throws.ArgumentNullException);
             Assert.That(
-                async () => await acnm.ReplacePredefinedInstanceSubtypeAsync(context, node, null!)
+                async () => await acnm.AddressSpace.ReplaceInstanceAsync(node, null!)
                     .ConfigureAwait(false),
                 Throws.ArgumentNullException);
         }
@@ -7878,67 +7889,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Verifies that setting namespace indexes resolves their URIs from the server namespace table.
-        /// </summary>
-        [Test]
-        public void SetNamespaceIndexesLooksUpUrisFromServerTable()
-        {
-            using ITestNodeManager manager = CreateManager();
-            const string ns1 = "http://test.org/idx1/";
-            const string ns2 = "http://test.org/idx2/";
-            ushort idx1 = m_namespaceTable.GetIndexOrAppend(ns1);
-            ushort idx2 = m_namespaceTable.GetIndexOrAppend(ns2);
-
-            manager.SetNamespaceIndexesPublic([idx1, idx2]);
-
-            Assert.That(manager.NamespaceIndexes, Is.EqualTo([idx1, idx2]));
-            Assert.That(manager.NamespaceUris, Is.EqualTo([ns1, ns2]));
-        }
-
-        /// <summary>
-        /// Verifies that an empty namespace-index array clears managed URIs and indexes.
-        /// </summary>
-        [Test]
-        public void SetNamespaceIndexesEmptyArrayClearsNamespacesAndIndexes()
-        {
-            using ITestNodeManager manager = CreateManager();
-
-            manager.SetNamespaceIndexesPublic([]);
-
-            Assert.That(manager.NamespaceIndexes, Is.Empty);
-            Assert.That(manager.NamespaceUris, Is.Empty);
-        }
-
-        /// <summary>
-        /// Verifies that assigning namespace URIs appends server-table entries and updates managed indexes.
-        /// </summary>
-        [Test]
-        public void NamespaceUrisSetterAppendsToServerTableAndUpdatesIndexes()
-        {
-            using ITestNodeManager manager = CreateManager();
-            const string ns1 = "http://test.org/setter1/";
-            const string ns2 = "http://test.org/setter2/";
-
-            manager.SetNamespaceUrisPublic([ns1, ns2]);
-
-            Assert.That(manager.NamespaceUris, Is.EqualTo([ns1, ns2]));
-            Assert.That(manager.NamespaceIndexes, Has.Count.EqualTo(2));
-            Assert.That(m_namespaceTable.GetString(manager.NamespaceIndexes[0]), Is.EqualTo(ns1));
-            Assert.That(m_namespaceTable.GetString(manager.NamespaceIndexes[1]), Is.EqualTo(ns2));
-        }
-
-        /// <summary>
-        /// Verifies that assigning null namespace URIs throws ArgumentNullException.
-        /// </summary>
-        [Test]
-        public void NamespaceUrisSetterNullThrowsArgumentNullException()
-        {
-            using ITestNodeManager manager = CreateManager();
-
-            Assert.Throws<ArgumentNullException>(() => manager.SetNamespaceUrisPublic(null));
-        }
-
-        /// <summary>
         /// Verifies that the primary namespace index is the first managed index.
         /// </summary>
         [Test]
@@ -11013,8 +10963,7 @@ namespace Opc.Ua.Server.Tests
             }
             else
             {
-                Assert.That(await manager.DeleteNodeAsync(
-                    manager.SystemContext, nodeId, cancellationToken).ConfigureAwait(false), Is.True);
+                Assert.That(await manager.AddressSpace.RemoveNodeAsync(nodeId, cancellationToken).ConfigureAwait(false), Is.True);
             }
         }
 
@@ -11102,7 +11051,15 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
-        private sealed class LifecycleProbeState : BaseObjectState
+        private sealed class ReplacementLifecycleProbeState : LifecycleProbeState
+        {
+            public ReplacementLifecycleProbeState(NodeState parent)
+                : base(parent)
+            {
+            }
+        }
+
+        private class LifecycleProbeState : BaseObjectState
         {
             public LifecycleProbeState(NodeState parent)
                 : base(parent)
@@ -11277,9 +11234,10 @@ namespace Opc.Ua.Server.Tests
         public Func<NodeState, CancellationToken, ValueTask> NodeRemovedCallback { get; set; } = null!;
 
         /// <summary>
-        /// Gets or sets the callback that supplies replacement behavior during predefined-node registration.
+        /// Gets or sets the callback that adds hooks and steps to the address space
+        /// definition; set it before the first registration builds the definition.
         /// </summary>
-        public Func<NodeState, NodeState>? AddBehaviourCallback { get; set; }
+        public Action<AddressSpaceDefinitionBuilder>? DefinitionCallback { get; set; }
 
         /// <summary>
         /// Gets or sets the asynchronous callback invoked when a sampled monitored item is modified.
@@ -11396,33 +11354,12 @@ namespace Opc.Ua.Server.Tests
                 default;
         }
 
-        protected override ValueTask<NodeState> AddBehaviourToPredefinedNodeAsync(
-            ISystemContext context,
-            NodeState predefinedNode,
-            CancellationToken cancellationToken = default)
+        /// <inheritdoc/>
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            return AddBehaviourCallback != null
-                ? new ValueTask<NodeState>(AddBehaviourCallback(predefinedNode))
-                : base.AddBehaviourToPredefinedNodeAsync(
-                    context,
-                    predefinedNode,
-                    cancellationToken);
-        }
-
-        /// <summary>
-        /// Registers a predefined node while collecting references to external nodes.
-        /// </summary>
-        public ValueTask AddPredefinedNodeWithExternalReferencesAsync(
-            ISystemContext context,
-            NodeState node,
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
-        {
-            return AddPredefinedNodeAsync(
-                context,
-                node,
-                externalReferences,
-                cancellationToken);
+            base.DefineAddressSpace(definition);
+            definition.AddNodes(_ => NodesToLoad ?? new NodeStateCollection());
+            DefinitionCallback?.Invoke(definition);
         }
 
         /// <summary>
@@ -11452,27 +11389,11 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Replaces the managed namespace URIs through the protected namespace setter.
+        /// Replaces the managed namespace URIs after construction.
         /// </summary>
         public void SetNamespacesPublic(params string[] namespaceUris)
         {
-            SetNamespaces(namespaceUris);
-        }
-
-        /// <summary>
-        /// Replaces the managed namespace indexes through the protected index setter.
-        /// </summary>
-        public void SetNamespaceIndexesPublic(ushort[] namespaceIndexes)
-        {
-            SetNamespaceIndexes(namespaceIndexes);
-        }
-
-        /// <summary>
-        /// Assigns the namespace URI property so the fixture can exercise its setter.
-        /// </summary>
-        public void SetNamespaceUrisPublic(IEnumerable<string>? uris)
-        {
-            NamespaceUris = uris!;
+            ReplaceNamespaces(namespaceUris);
         }
 
         /// <summary>
@@ -11573,27 +11494,51 @@ namespace Opc.Ua.Server.Tests
             return result.Error;
         }
 
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
-        {
-            if (NodesToLoad != null)
-            {
-                return new ValueTask<NodeStateCollection>(NodesToLoad);
-            }
-
-            return base.LoadPredefinedNodesAsync(context, cancellationToken);
-        }
-
         /// <summary>
         /// Exposes asynchronous predefined-node registration to the fixture.
         /// </summary>
-        public ValueTask AddPredefinedNodePublicAsync(
+        public async ValueTask AddPredefinedNodePublicAsync(
             ISystemContext context,
             NodeState node,
             CancellationToken cancellationToken = default)
         {
-            return AddPredefinedNodeAsync(context, node, PredefinedNodeRegistration.TopLevel, cancellationToken);
+            await RegisterSubtreeAsync(context, node, PredefinedNodeRegistration.TopLevel, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        /// <inheritdoc/>
+        public async ValueTask<NodeId> AddNodeAsync(
+            ServerSystemContext context,
+            NodeId parentId,
+            BaseInstanceState node,
+            CancellationToken ct = default)
+        {
+            NodeState added = await AddressSpace.AddNodeAsync(
+                node,
+                new AddNodeOptions { ParentId = parentId, NodeIds = NodeIdAssignment.Assign },
+                ct).ConfigureAwait(false);
+            return added.NodeId;
+        }
+
+        /// <inheritdoc/>
+        public ValueTask<NodeId> CreateNodeAsync(
+            ServerSystemContext context,
+            NodeId parentId,
+            NodeId referenceTypeId,
+            QualifiedName browseName,
+            BaseInstanceState instance,
+            CancellationToken ct = default)
+        {
+            return AddressSpace.CreateInstanceAsync(parentId, referenceTypeId, browseName, instance, ct);
+        }
+
+        /// <inheritdoc/>
+        public ValueTask<bool> DeleteNodeAsync(
+            ServerSystemContext context,
+            NodeId nodeId,
+            CancellationToken ct = default)
+        {
+            return AddressSpace.RemoveNodeAsync(nodeId, ct);
         }
 
         /// <summary>
@@ -11601,7 +11546,7 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         public void AddPredefinedNodeSynchronouslyPublic(NodeState node)
         {
-            AddPredefinedNodeSynchronously(node);
+            AddressSpace.AddNode(node);
         }
 
         private readonly IServerInternal m_testServer;
@@ -11611,7 +11556,7 @@ namespace Opc.Ua.Server.Tests
             NodeState node,
             CancellationToken ct)
         {
-            return AddPredefinedNodeAsync(context, node, PredefinedNodeRegistration.TopLevel, ct);
+            return AddPredefinedNodePublicAsync(context, node, ct);
         }
 
         T ITestNodeManager.FindPredefinedNode<T>(NodeId nodeId)
@@ -12312,9 +12257,14 @@ namespace Opc.Ua.Server.Tests
         Func<ServerSystemContext, NodeId, NodeState, bool>? IsNodeInViewOverride { get; set; }
 
         /// <summary>
-        /// Gets or sets the callback that supplies replacement behavior for predefined nodes.
+        /// Gets or sets the callback that adds hooks and steps to the address space definition.
         /// </summary>
-        Func<NodeState, NodeState>? AddBehaviourCallback { get; set; }
+        Action<AddressSpaceDefinitionBuilder>? DefinitionCallback { get; set; }
+
+        /// <summary>
+        /// Gets the editor through which nodes are added and removed at runtime.
+        /// </summary>
+        IAddressSpaceEditor AddressSpace { get; }
 
         /// <summary>
         /// Tests whether a NodeId belongs to a managed namespace.
@@ -12434,17 +12384,5 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         /// <param name="namespaceUris">The namespace URIs managed by the fixture.</param>
         void SetNamespacesPublic(params string[] namespaceUris);
-
-        /// <summary>
-        /// Sets namespace indexes.
-        /// </summary>
-        /// <param name="namespaceIndexes">The namespace indexes managed by the fixture.</param>
-        void SetNamespaceIndexesPublic(ushort[] namespaceIndexes);
-
-        /// <summary>
-        /// Sets namespace URIs via the property setter.
-        /// </summary>
-        /// <param name="uris">The replacement namespace URI collection.</param>
-        void SetNamespaceUrisPublic(IEnumerable<string>? uris);
     }
 }

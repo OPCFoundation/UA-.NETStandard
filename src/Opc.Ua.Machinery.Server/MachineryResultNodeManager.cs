@@ -224,13 +224,23 @@ namespace Opc.Ua.Machinery.Server
         }
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override ushort DefaultBrowseNamespaceIndex => InstanceNamespaceIndex;
+
+        /// <inheritdoc/>
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            base.DefineAddressSpace(definition);
+            definition
+                .AddNodes(CreatePredefinedNodes)
+                .ConfigureFluent(ConfigureResultManagementAsync)
+                .OnActivated(ActivateResultManagementAsync);
+        }
+
+        private static NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
             var nodes = new NodeStateCollection();
             nodes.AddMachineryResultTypeSystem(context);
-            return new ValueTask<NodeStateCollection>(nodes);
+            return nodes;
         }
 
         /// <inheritdoc/>
@@ -241,15 +251,10 @@ namespace Opc.Ua.Machinery.Server
                 : node.NodeId;
         }
 
-        /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        private async ValueTask ConfigureResultManagementAsync(
+            INodeManagerBuilder builder,
+            CancellationToken cancellationToken)
         {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken)
-                .ConfigureAwait(false);
-
-            NodeManagerBuilder builder = CreateFluentBuilder(InstanceNamespaceIndex);
             var browseName = new QualifiedName(
                 m_options.RootBrowseName,
                 InstanceNamespaceIndex);
@@ -276,11 +281,16 @@ namespace Opc.Ua.Machinery.Server
                 cancellationToken).ConfigureAwait(false);
 
             builder.AddRoot(management);
-            await RegisterAuthoredNodesAsync(builder, cancellationToken).ConfigureAwait(false);
-            await CompleteConfigureAsync(externalReferences, cancellationToken)
-                .ConfigureAwait(false);
-            await builder.SealAsync(cancellationToken).ConfigureAwait(false);
+            m_pendingBinder = binder;
+            ResultManagement = management;
+        }
 
+        private ValueTask ActivateResultManagementAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
+        {
+            MachineryResultManagementBinder binder = m_pendingBinder!;
+            m_pendingBinder = null;
             if (m_options.EnableFileTransfer)
             {
                 m_transfer = binder.BindTransfer(
@@ -290,8 +300,8 @@ namespace Opc.Ua.Machinery.Server
                     m_resultLogger);
             }
 
-            ResultManagement = management;
             Publisher = new StandaloneResultPublisher(this, binder, m_store);
+            return default;
         }
 
         /// <inheritdoc/>
@@ -331,6 +341,11 @@ namespace Opc.Ua.Machinery.Server
         private readonly IMachineryResultStore m_store;
         private readonly ILogger m_resultLogger;
         private MachineryResultTransferManager? m_transfer;
+        [System.Diagnostics.CodeAnalysis.SuppressMessage(
+            "Usage",
+            "CA2213:Disposable fields should be disposed",
+            Justification = "The binder is attached to the fluent builder, which disposes it.")]
+        private MachineryResultManagementBinder? m_pendingBinder;
         private uint m_lastUsedNodeId;
 
         /// <summary>

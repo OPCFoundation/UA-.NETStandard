@@ -219,13 +219,13 @@ namespace Opc.Ua.PubSub.Server
         /// <summary>
         /// <see langword="true"/> once the standard PubSub method
         /// nodes have been located and bound by
-        /// <see cref="CreateAddressSpaceAsync"/>. Test-only.
+        /// the address space activation. Test-only.
         /// </summary>
         internal bool AreMethodsBound => m_methodsBound;
 
         /// <summary>
         /// The status / diagnostics binding allocated by
-        /// <see cref="CreateAddressSpaceAsync"/>; null until the
+        /// the address space activation; null until the
         /// address space is initialised. Test-only.
         /// </summary>
         internal PubSubStatusBinding? StatusBinding => m_statusBinding;
@@ -251,13 +251,19 @@ namespace Opc.Ua.PubSub.Server
         }
 
         /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken)
-                .ConfigureAwait(false);
+            base.DefineAddressSpace(definition);
+            definition.Configure(ConfigureAddressSpaceAsync);
+        }
 
+        /// <summary>
+        /// Activation work that runs once the predefined nodes are indexed.
+        /// </summary>
+        private async ValueTask ConfigureAddressSpaceAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
+        {
             IServerNodeManager? diagnosticsNodeManager = Server.ServerNodeManager;
             if (diagnosticsNodeManager is null)
             {
@@ -335,9 +341,9 @@ namespace Opc.Ua.PubSub.Server
                 .AddRemoveConnection(SystemContext)
                 .AddPubSubConfiguration(SystemContext);
 
-            diagnosticsNodeManager.AddNode(publishSubscribe.SetSecurityKeys!);
-            diagnosticsNodeManager.AddNode(publishSubscribe.AddConnection!);
-            diagnosticsNodeManager.AddNode(publishSubscribe.RemoveConnection!);
+            diagnosticsNodeManager.AddressSpace.AddNode(publishSubscribe.SetSecurityKeys!);
+            diagnosticsNodeManager.AddressSpace.AddNode(publishSubscribe.AddConnection!);
+            diagnosticsNodeManager.AddressSpace.AddNode(publishSubscribe.RemoveConnection!);
 
             PubSubConfigurationState file = publishSubscribe.PubSubConfiguration ??
                 throw new ServiceResultException(StatusCodes.BadConfigurationError,
@@ -355,7 +361,7 @@ namespace Opc.Ua.PubSub.Server
             BindStandardMethod(file.Write, OnWritePubSubConfigurationFile);
             BindStandardMethod(file.ReserveIds, OnReservePubSubConfigurationIds);
             BindStandardMethod(file.CloseAndUpdate, OnCloseAndUpdatePubSubConfigurationFile);
-            diagnosticsNodeManager.AddNode(file);
+            diagnosticsNodeManager.AddressSpace.AddNode(file);
 
             // The DataSetFolderType methods of PublishSubscribe.PublishedDataSets
             // are Optional, so the standard address space does not contain them.
@@ -363,7 +369,7 @@ namespace Opc.Ua.PubSub.Server
             {
                 foreach (MethodState method in AddPublishedDataSetsMethods(SystemContext, publishedDataSets))
                 {
-                    diagnosticsNodeManager.AddNode(method);
+                    diagnosticsNodeManager.AddressSpace.AddNode(method);
                 }
             }
         }
@@ -681,7 +687,7 @@ namespace Opc.Ua.PubSub.Server
 
             foreach (NodeState oldRoot in oldRoots)
             {
-                await RemovePredefinedNodeAsync(SystemContext, oldRoot, [], cancellationToken)
+                await AddressSpace.RemoveNodeAsync(oldRoot.NodeId, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -815,7 +821,7 @@ namespace Opc.Ua.PubSub.Server
 
             foreach (NodeState root in newRoots)
             {
-                await AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(root, cancellationToken).ConfigureAwait(false);
             }
 
             lock (m_addressSpaceGate)
@@ -851,7 +857,7 @@ namespace Opc.Ua.PubSub.Server
 
             foreach (NodeState oldRoot in oldRoots)
             {
-                await RemovePredefinedNodeAsync(SystemContext, oldRoot, [], cancellationToken)
+                await AddressSpace.RemoveNodeAsync(oldRoot.NodeId, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -881,7 +887,7 @@ namespace Opc.Ua.PubSub.Server
 
             foreach (NodeState root in newRoots)
             {
-                await AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(root, cancellationToken).ConfigureAwait(false);
             }
 
             lock (m_addressSpaceGate)
@@ -915,7 +921,7 @@ namespace Opc.Ua.PubSub.Server
 
             foreach (NodeState oldRoot in oldRoots)
             {
-                await RemovePredefinedNodeAsync(SystemContext, oldRoot, [], cancellationToken)
+                await AddressSpace.RemoveNodeAsync(oldRoot.NodeId, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -933,7 +939,7 @@ namespace Opc.Ua.PubSub.Server
 
             foreach (NodeState root in newRoots)
             {
-                await AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(root, cancellationToken).ConfigureAwait(false);
             }
 
             lock (m_addressSpaceGate)

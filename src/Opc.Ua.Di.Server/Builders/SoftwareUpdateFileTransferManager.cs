@@ -598,7 +598,7 @@ namespace Opc.Ua.Di.Server.Builders
                 file.GetPosition?.OnCall = getPositionHandler;
                 file.SetPosition?.OnCall = setPositionHandler;
                 parent.AddChild(file);
-                manager.AddPredefinedNodeAsync(file, CancellationToken.None)
+                manager.AddressSpace.AddNodeAsync(file, CancellationToken.None)
                     .AsTask()
                     .GetAwaiter()
                     .GetResult();
@@ -615,7 +615,7 @@ namespace Opc.Ua.Di.Server.Builders
                 }
                 try
                 {
-                    manager.DeleteNodeAsync(manager.SystemContext, file.NodeId)
+                    manager.AddressSpace.RemoveNodeAsync(file.NodeId)
                         .AsTask()
                         .GetAwaiter()
                         .GetResult();

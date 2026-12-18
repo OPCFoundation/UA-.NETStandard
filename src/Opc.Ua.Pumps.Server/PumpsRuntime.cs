@@ -209,7 +209,7 @@ namespace Opc.Ua.Pumps.Server
 
                 try
                 {
-                    await Manager.AddPredefinedNodeAsync(pump, cancellationToken)
+                    await Manager.AddressSpace.AddNodeAsync(pump, cancellationToken)
                         .ConfigureAwait(false);
                     await Manager.RegisterRootNotifierAsync(pump, cancellationToken).ConfigureAwait(false);
                     if (PumpRegisteredForTest != null)
@@ -354,7 +354,7 @@ namespace Opc.Ua.Pumps.Server
         private void Register(NodeState node)
         {
             ThrowIfDisposed();
-            Manager.AddNode(node);
+            Manager.AddressSpace.AddNode(node);
         }
 
         /// <summary>
@@ -385,7 +385,7 @@ namespace Opc.Ua.Pumps.Server
                 // same NodeId that belongs to someone else is left alone.
                 if (ReferenceEquals(Manager.FindPredefinedNode(pump.NodeId), pump))
                 {
-                    await Manager.DeleteNodeAsync(Manager.SystemContext, pump.NodeId, CancellationToken.None)
+                    await Manager.AddressSpace.RemoveNodeAsync(pump.NodeId, CancellationToken.None)
                         .ConfigureAwait(false);
                 }
             }

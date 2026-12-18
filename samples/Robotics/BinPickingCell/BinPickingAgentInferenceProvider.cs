@@ -670,7 +670,7 @@ namespace Vision.BinPickingCell
             state.NodeId = context.RequireNodeIdFactory().New(context, state);
             context.AssignInstanceChildNodeIds(state, state.NodeId);
             target.ResultsFolder.AddChild(state);
-            await target.NodeManager.AddPredefinedNodeAsync(state, cancellationToken).ConfigureAwait(false);
+            await target.NodeManager.AddressSpace.AddNodeAsync(state, cancellationToken).ConfigureAwait(false);
             m_results[resultId] = state;
         }
 

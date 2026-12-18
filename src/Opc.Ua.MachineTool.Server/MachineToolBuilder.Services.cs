@@ -212,7 +212,7 @@ namespace Opc.Ua.MachineTool.Server
                         NodeState? registered = m_context.Manager.FindPredefinedNode(node.NodeId);
                         if (registered == null)
                         {
-                            await m_context.Manager.AddPredefinedNodeAsync(node, ct).ConfigureAwait(false);
+                            await m_context.Manager.AddressSpace.AddNodeAsync(node, ct).ConfigureAwait(false);
                         }
                         else if (!ReferenceEquals(registered, node))
                         {
@@ -224,7 +224,7 @@ namespace Opc.Ua.MachineTool.Server
                     {
                         if (ReferenceEquals(m_context.Manager.FindPredefinedNode(node.NodeId), node))
                         {
-                            await m_context.Manager.DeleteNodeAsync(m_context.Manager.SystemContext, node.NodeId, ct)
+                            await m_context.Manager.AddressSpace.RemoveNodeAsync(node.NodeId, ct)
                                 .ConfigureAwait(false);
                         }
                     },

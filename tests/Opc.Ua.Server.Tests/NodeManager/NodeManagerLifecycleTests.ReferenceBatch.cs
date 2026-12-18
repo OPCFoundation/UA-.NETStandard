@@ -2477,22 +2477,24 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public int ValidationCount => Volatile.Read(ref m_validationCount);
 
             /// <inheritdoc/>
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
+                base.DefineAddressSpace(definition);
                 if (m_sourceExists)
                 {
-                    var source = new BaseObjectState(null)
+                    definition.Configure(async (activation, cancellationToken) =>
                     {
-                        NodeId = new NodeId(kRootNodeId, NamespaceIndexes[0]),
-                        BrowseName = new QualifiedName(kRootBrowseName, NamespaceIndexes[0]),
-                        DisplayName = LocalizedText.From(kRootBrowseName)
-                    };
-                    source.AddReference(ReferenceTypeIds.HasComponent, false, m_targetId);
-                    source.AddReference(ReferenceTypeIds.HasComponent, false, ObjectIds.Server);
-                    Source = source;
-                    await AddPredefinedNodeAsync(source, cancellationToken).ConfigureAwait(false);
+                        var source = new BaseObjectState(null)
+                        {
+                            NodeId = new NodeId(kRootNodeId, NamespaceIndexes[0]),
+                            BrowseName = new QualifiedName(kRootBrowseName, NamespaceIndexes[0]),
+                            DisplayName = LocalizedText.From(kRootBrowseName)
+                        };
+                        source.AddReference(ReferenceTypeIds.HasComponent, false, m_targetId);
+                        source.AddReference(ReferenceTypeIds.HasComponent, false, ObjectIds.Server);
+                        Source = source;
+                        await activation.Editor.AddNodeAsync(source, cancellationToken).ConfigureAwait(false);
+                    });
                 }
             }
 
@@ -2676,17 +2678,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_references = references;
             }
 
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-                foreach (LocalReference reference in m_references)
+                base.DefineAddressSpace(definition);
+                definition.Configure((activation, _) =>
                 {
-                    MasterNodeManager.CreateExternalReference(
-                        externalReferences, reference.SourceId, reference.ReferenceTypeId,
-                        reference.IsInverse, reference.TargetId);
-                }
+                    foreach (LocalReference reference in m_references)
+                    {
+                        MasterNodeManager.CreateExternalReference(
+                            activation.ExternalReferences, reference.SourceId, reference.ReferenceTypeId,
+                            reference.IsInverse, reference.TargetId);
+                    }
+                    return default;
+                });
             }
 
             private readonly ArrayOf<LocalReference> m_references;

@@ -139,19 +139,21 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             m_counters = counters;
         }
 
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-            if (!externalReferences.TryGetValue(ObjectIds.ObjectsFolder, out IList<IReference>? references))
-            {
-                externalReferences[ObjectIds.ObjectsFolder] = references = new List<IReference>();
-            }
+            base.DefineAddressSpace(definition);
+            definition.Configure(CreateCountersAsync);
+        }
+
+        // Each node carries the inverse Organizes reference to the Objects folder;
+        // the activation publishes the forward reference on the folder.
+        private async ValueTask CreateCountersAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
+        {
             foreach (BaseDataVariableState node in m_counters.CreateNodes(NamespaceIndex))
             {
-                references.Add(new NodeStateReference(ReferenceTypeIds.Organizes, false, node.NodeId));
-                await AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(node, cancellationToken).ConfigureAwait(false);
             }
         }
 

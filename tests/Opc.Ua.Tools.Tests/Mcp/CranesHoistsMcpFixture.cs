@@ -144,7 +144,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
             Minimal = await Define(context, "McpMinimal", m_minimalProvider, full: false).BuildAsync()
                 .ConfigureAwait(false);
             VendorType = new NodeId("VendorCraneType", Crane.NodeId.NamespaceIndex);
-            await manager.AddPredefinedNodeAsync(new BaseObjectTypeState
+            await manager.AddressSpace.AddNodeAsync(new BaseObjectTypeState
             {
                 NodeId = VendorType,
                 BrowseName = new QualifiedName("VendorCraneType", Crane.NodeId.NamespaceIndex),
@@ -156,7 +156,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
             }).ConfigureAwait(false);
             Crane.State.TypeDefinitionId = VendorType;
             EventType = new NodeId("CraneDiagnosticEventType", Crane.NodeId.NamespaceIndex);
-            await manager.AddPredefinedNodeAsync(new BaseObjectTypeState
+            await manager.AddressSpace.AddNodeAsync(new BaseObjectTypeState
             {
                 NodeId = EventType,
                 BrowseName = new QualifiedName("CraneDiagnosticEventType", Crane.NodeId.NamespaceIndex),

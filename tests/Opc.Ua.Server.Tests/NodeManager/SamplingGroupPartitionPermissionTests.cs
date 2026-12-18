@@ -186,7 +186,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 foreach (BaseDataVariableState node in m_nodes)
                 {
-                    await m_owner.AddNodeAsync(m_owner.SystemContext, NodeId.Null, node).ConfigureAwait(false);
+                    await m_owner.AddressSpace.AddNodeAsync(node, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
                 }
 
                 m_context = new OperationContext(

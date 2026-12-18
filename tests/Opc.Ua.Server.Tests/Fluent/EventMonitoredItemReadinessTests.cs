@@ -518,12 +518,12 @@ namespace Opc.Ua.Server.Tests.Fluent
             }
 
             /// <inheritdoc/>
+            /// <param name="builder">The fluent builder of the activation.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override async ValueTask ConfigureAsync(
+                INodeManagerBuilder builder,
+                CancellationToken cancellationToken)
             {
-                NodeManagerBuilder builder = CreateFluentBuilder(NamespaceIndexes[0]);
                 for (int ii = 0; ii < m_sources.Count; ii++)
                 {
                     ControlledEventSource source = m_sources[ii];
@@ -537,8 +537,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                     };
                     source.NodeId = notifier.NodeId;
                     source.NotifierId = notifier.NodeId;
-                    await AddPredefinedNodeAsync(
-                        SystemContext, notifier, PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(notifier, cancellationToken).ConfigureAwait(false);
                     builder.Node<BaseObjectState>(source.Name).Publish((_, _, _) => source.Open());
                     BaseObjectState root = notifier;
                     if (source.UseAncestor)
@@ -554,12 +553,10 @@ namespace Opc.Ua.Server.Tests.Fluent
                         root.AddNotifier(SystemContext, ReferenceTypeIds.HasNotifier, false, notifier);
                         notifier.AddNotifier(SystemContext, ReferenceTypeIds.HasNotifier, true, root);
                         source.NotifierId = root.NodeId;
-                        await AddPredefinedNodeAsync(
-                            SystemContext, root, PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
+                        await AddressSpace.AddNodeAsync(root, cancellationToken).ConfigureAwait(false);
                     }
                     await AddRootNotifierAsync(root, cancellationToken).ConfigureAwait(false);
                 }
-                await builder.SealAsync(cancellationToken).ConfigureAwait(false);
             }
 
             private readonly ArrayOf<ControlledEventSource> m_sources;

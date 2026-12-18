@@ -96,7 +96,7 @@ namespace Opc.Ua.Di.Server.Builders
 
             device.Device.AddChild(child);
 
-            device.Manager.AddPredefinedNodeAsync(child, CancellationToken.None)
+            device.Manager.AddressSpace.AddNodeAsync(child, CancellationToken.None)
                 .AsTask().GetAwaiter().GetResult();
 
             configure?.Invoke(child);

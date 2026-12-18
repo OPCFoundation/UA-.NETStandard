@@ -169,7 +169,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 AssertSharedSourceReference(peer.Source, firstNode.NodeId, expected: true);
                 AssertSharedSourceReference(peer.Source, peerNode.NodeId, expected: true);
 
-                Assert.That(await first.DeleteNodeAsync(first.SystemContext, firstNode.NodeId, ct)
+                Assert.That(await first.AddressSpace.RemoveNodeAsync(firstNode.NodeId, ct)
                     .ConfigureAwait(false), Is.True);
                 AssertSharedSourceReference(first.Source, firstNode.NodeId, expected: false);
                 AssertSharedSourceReference(peer.Source, firstNode.NodeId, expected: false);
@@ -263,7 +263,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     DisplayName = new LocalizedText("failed"),
                     TypeDefinitionId = ObjectTypeIds.BaseObjectType
                 };
-                await first.AddPredefinedNodeAsync(target, ct).ConfigureAwait(false);
+                await first.AddressSpace.AddNodeAsync(target, ct).ConfigureAwait(false);
                 if (preexisting)
                 {
                     Assert.That(first.Source.AddReferenceIfMissing(
@@ -289,15 +289,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 if (cancel)
                 {
                     await Assert.ThatAsync(
-                        async () => await first.AddReferenceFromNodeAsync(
-                            target, first.Source.NodeId, ReferenceTypeIds.Organizes, false, operation.Token)
+                        async () => await first.AddressSpace.AddReferenceAsync(
+                            first.Source.NodeId, ReferenceTypeIds.Organizes, false, target.NodeId, operation.Token)
                             .ConfigureAwait(false),
                         Throws.InstanceOf<OperationCanceledException>()).ConfigureAwait(false);
                 }
                 else
                 {
-                    await Assert.ThrowsAsync<SentinelException>(async () => await first.AddReferenceFromNodeAsync(
-                        target, first.Source.NodeId, ReferenceTypeIds.Organizes, false, operation.Token)
+                    await Assert.ThrowsAsync<SentinelException>(async () => await first.AddressSpace.AddReferenceAsync(
+                        first.Source.NodeId, ReferenceTypeIds.Organizes, false, target.NodeId, operation.Token)
                         .ConfigureAwait(false)).ConfigureAwait(false);
                 }
 
@@ -369,8 +369,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     DisplayName = new LocalizedText("nested"),
                     TypeDefinitionId = ObjectTypeIds.BaseObjectType
                 };
-                await currentPeer.AddPredefinedNodeAsync(failed, ct).ConfigureAwait(false);
-                await currentPeer.AddPredefinedNodeAsync(nested, ct).ConfigureAwait(false);
+                await currentPeer.AddressSpace.AddNodeAsync(failed, ct).ConfigureAwait(false);
+                await currentPeer.AddressSpace.AddNodeAsync(nested, ct).ConfigureAwait(false);
                 var expected = new SentinelException("The source failed after adding the reference.");
                 currentPeer.AfterReferenceAddAsync = (references, _) =>
                 {
@@ -387,14 +387,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     currentFirst.BeforeReferenceDeleteAsync = null;
                     callbacks++;
-                    reentrant = currentPeer.AddReferenceFromNodeAsync(
-                        nested, currentFirst.Source.NodeId, ReferenceTypeIds.Organizes, false, ct).AsTask();
+                    reentrant = currentPeer.AddressSpace.AddReferenceAsync(
+                        currentFirst.Source.NodeId, ReferenceTypeIds.Organizes, false, nested.NodeId, ct).AsTask();
                     return default;
                 };
 
                 SentinelException? failure = await Assert.ThrowsAsync<SentinelException>(async () =>
-                    await currentPeer.AddReferenceFromNodeAsync(
-                        failed, currentFirst.Source.NodeId, ReferenceTypeIds.Organizes, false, ct)
+                    await currentPeer.AddressSpace.AddReferenceAsync(
+                        currentFirst.Source.NodeId, ReferenceTypeIds.Organizes, false, failed.NodeId, ct)
                         .ConfigureAwait(false)).ConfigureAwait(false);
                 Assert.That(reentrant, Is.Not.Null);
                 await reentrant!.WaitAsync(ct).ConfigureAwait(false);
@@ -508,7 +508,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     DisplayName = new LocalizedText("target"),
                     TypeDefinitionId = ObjectTypeIds.BaseObjectType
                 };
-                await peer.AddPredefinedNodeAsync(target, ct).ConfigureAwait(false);
+                await peer.AddressSpace.AddNodeAsync(target, ct).ConfigureAwait(false);
                 var replacement = new FolderState(null)
                 {
                     NodeId = currentFirst.Source.NodeId,
@@ -525,8 +525,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     return default;
                 };
                 InvalidOperationException? rejected = await Assert.ThrowsAsync<InvalidOperationException>(
-                    async () => await peer.AddReferenceFromNodeAsync(
-                        target, currentFirst.Source.NodeId, ReferenceTypeIds.Organizes, false, ct)
+                    async () => await peer.AddressSpace.AddReferenceAsync(
+                        currentFirst.Source.NodeId, ReferenceTypeIds.Organizes, false, target.NodeId, ct)
                         .ConfigureAwait(false)).ConfigureAwait(false);
                 currentFirst.AfterReferenceAddAsync = null;
 
@@ -579,7 +579,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     DisplayName = new LocalizedText("target"),
                     TypeDefinitionId = ObjectTypeIds.BaseObjectType
                 };
-                await peer.AddPredefinedNodeAsync(target, ct).ConfigureAwait(false);
+                await peer.AddressSpace.AddNodeAsync(target, ct).ConfigureAwait(false);
                 if (preexisting)
                 {
                     Assert.That(currentFirst.Source.AddReferenceIfMissing(
@@ -595,8 +595,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     return default;
                 };
                 InvalidOperationException? rejected = await Assert.ThrowsAsync<InvalidOperationException>(
-                    async () => await peer.AddReferenceFromNodeAsync(
-                        target, currentFirst.Source.NodeId, ReferenceTypeIds.Organizes, false, ct)
+                    async () => await peer.AddressSpace.AddReferenceAsync(
+                        currentFirst.Source.NodeId, ReferenceTypeIds.Organizes, false, target.NodeId, ct)
                         .ConfigureAwait(false)).ConfigureAwait(false);
                 currentFirst.AfterReferenceAddAsync = null;
 
@@ -647,7 +647,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     DisplayName = new LocalizedText("target"),
                     TypeDefinitionId = ObjectTypeIds.BaseObjectType
                 };
-                await peer.AddPredefinedNodeAsync(target, ct).ConfigureAwait(false);
+                await peer.AddressSpace.AddNodeAsync(target, ct).ConfigureAwait(false);
                 var expected = new SentinelException("The opaque source failed after adding the reference.");
                 currentFirst.AfterReferenceAddAsync = (references, _) =>
                 {
@@ -659,8 +659,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     return default;
                 };
                 SentinelException? failure = await Assert.ThrowsAsync<SentinelException>(
-                    async () => await peer.AddReferenceFromNodeAsync(
-                        target, currentFirst.Source.NodeId, ReferenceTypeIds.Organizes, false, ct)
+                    async () => await peer.AddressSpace.AddReferenceAsync(
+                        currentFirst.Source.NodeId, ReferenceTypeIds.Organizes, false, target.NodeId, ct)
                         .ConfigureAwait(false)).ConfigureAwait(false);
                 currentFirst.AfterReferenceAddAsync = null;
 
@@ -722,7 +722,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     DisplayName = new LocalizedText("addition"),
                     TypeDefinitionId = ObjectTypeIds.BaseObjectType
                 };
-                await targetOwner.AddPredefinedNodeAsync(addition, ct).ConfigureAwait(false);
+                await targetOwner.AddressSpace.AddNodeAsync(addition, ct).ConfigureAwait(false);
                 int callbacks = 0;
                 currentSource.BeforeReferenceDeleteAsync = async token =>
                 {
@@ -731,11 +731,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     using var reentry = CancellationTokenSource.CreateLinkedTokenSource(token);
                     reentry.CancelAfter(TimeSpan.FromSeconds(1));
                     await Assert.CatchAsync<OperationCanceledException>(
-                        async () => await targetOwner.AddReferenceFromNodeAsync(
-                            addition,
+                        async () => await targetOwner.AddressSpace.AddReferenceAsync(
                             currentSource.Source.NodeId,
                             ReferenceTypeIds.Organizes,
                             false,
+                            addition.NodeId,
                             reentry.Token).ConfigureAwait(false)).ConfigureAwait(false);
                     Assert.That(token.IsCancellationRequested, Is.False);
                 };
@@ -750,7 +750,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         using (ExecutionContext.SuppressFlow())
                         {
                             deletion = Task.Run(async () =>
-                                await targetOwner.DeleteNodeAsync(targetOwner.SystemContext, removed.NodeId, token)
+                                await targetOwner.AddressSpace.RemoveNodeAsync(removed.NodeId, token)
                                     .ConfigureAwait(false), token);
                         }
                         Assert.That(await deletion.WaitAsync(TimeSpan.FromSeconds(10), token).ConfigureAwait(false),
@@ -820,7 +820,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     DisplayName = new LocalizedText("target"),
                     TypeDefinitionId = ObjectTypeIds.BaseObjectType
                 };
-                await targetOwner.AddPredefinedNodeAsync(target, ct).ConfigureAwait(false);
+                await targetOwner.AddressSpace.AddNodeAsync(target, ct).ConfigureAwait(false);
                 Task? retirement = null;
                 NodeManagerRegistration sourceRegistration = owned[0];
                 currentSource.AfterReferenceAddAsync = (references, _) =>
@@ -845,8 +845,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(result.CleanupFailure, Is.Null);
                 }
 
-                await targetOwner.AddReferenceFromNodeAsync(
-                    target, currentSource.Source.NodeId, ReferenceTypeIds.Organizes, false, ct)
+                await targetOwner.AddressSpace.AddReferenceAsync(
+                    currentSource.Source.NodeId, ReferenceTypeIds.Organizes, false, target.NodeId, ct)
                     .ConfigureAwait(false);
                 currentSource.AfterReferenceAddAsync = null;
                 Assert.That(retirement, Is.Not.Null, "The source retirement was not started.");
@@ -861,7 +861,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 owned.Add(await AddIdentityManagerAsync(lifecycle, joiningFactory, ct).ConfigureAwait(false));
                 EqualSharedSourceManager joining = RequireLifecycleValue(joiningFactory.Created);
                 AssertSharedSourceReference(joining.Source, target.NodeId, expected: true);
-                Assert.That(await targetOwner.DeleteNodeAsync(targetOwner.SystemContext, target.NodeId, ct)
+                Assert.That(await targetOwner.AddressSpace.RemoveNodeAsync(target.NodeId, ct)
                     .ConfigureAwait(false), Is.True);
                 AssertSharedSourceReference(targetOwner.Source, target.NodeId, expected: false);
                 AssertSharedSourceReference(joining.Source, target.NodeId, expected: false);
@@ -1066,7 +1066,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         using (ExecutionContext.SuppressFlow())
                         {
                             deletion = Task.Run(async () =>
-                                await targetOwner.DeleteNodeAsync(targetOwner.SystemContext, target.NodeId, token)
+                                await targetOwner.AddressSpace.RemoveNodeAsync(target.NodeId, token)
                                     .ConfigureAwait(false), token);
                         }
                         await entered.Task.WaitAsync(token).ConfigureAwait(false);
@@ -1281,13 +1281,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public EqualReferenceNode Second { get; }
 
             /// <inheritdoc/>
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-                await AddPredefinedNodeAsync(First, cancellationToken).ConfigureAwait(false);
-                await AddPredefinedNodeAsync(Second, cancellationToken).ConfigureAwait(false);
+                base.DefineAddressSpace(definition);
+                definition.Configure(async (activation, cancellationToken) =>
+                {
+                    await activation.Editor.AddNodeAsync(First, cancellationToken).ConfigureAwait(false);
+                    await activation.Editor.AddNodeAsync(Second, cancellationToken).ConfigureAwait(false);
+                });
             }
         }
 
@@ -1400,12 +1401,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public Action<ExpandedNodeId>? AfterReferenceDelete { get; set; }
 
             /// <inheritdoc/>
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-                await AddPredefinedNodeAsync(Source, cancellationToken).ConfigureAwait(false);
+                base.DefineAddressSpace(definition);
+                definition.Configure(async (activation, cancellationToken) =>
+                    await activation.Editor.AddNodeAsync(Source, cancellationToken).ConfigureAwait(false));
             }
 
             /// <inheritdoc/>
@@ -1470,9 +1470,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     DisplayName = new LocalizedText(name),
                     TypeDefinitionId = ObjectTypeIds.BaseObjectType
                 };
-                await AddPredefinedNodeAsync(probe, cancellationToken).ConfigureAwait(false);
-                await AddReferenceFromNodeAsync(
-                    probe, Source.NodeId, ReferenceTypeIds.Organizes, false, cancellationToken)
+                await AddressSpace.AddNodeAsync(probe, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddReferenceAsync(
+                    Source.NodeId, ReferenceTypeIds.Organizes, false, probe.NodeId, cancellationToken)
                     .ConfigureAwait(false);
                 return probe;
             }
@@ -1553,13 +1553,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
             : AsyncCustomNodeManager(server, configuration, NullLogger.Instance, namespaceUri)
         {
             /// <inheritdoc/>
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-                MasterNodeManager.CreateExternalReference(
-                    externalReferences, ObjectIds.ObjectsFolder, ReferenceTypeIds.HasComponent, false, target);
+                base.DefineAddressSpace(definition);
+                definition.Configure((activation, _) =>
+                {
+                    MasterNodeManager.CreateExternalReference(
+                        activation.ExternalReferences,
+                        ObjectIds.ObjectsFolder,
+                        ReferenceTypeIds.HasComponent,
+                        false,
+                        target);
+                    return default;
+                });
             }
 
             /// <inheritdoc/>

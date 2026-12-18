@@ -297,7 +297,7 @@ namespace Opc.Ua.Di.Tests
             {
                 foreach (NodeState node in new NodeStateCollection().AddOpcUa(SystemContext))
                 {
-                    await AddPredefinedNodeAsync(node).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(node).ConfigureAwait(false);
                 }
             }
         }

@@ -493,15 +493,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
             /// <inheritdoc/>
-            protected override async ValueTask AddPredefinedNodeAsync(
-                ISystemContext context,
-                NodeState node,
-                PredefinedNodeRegistration registration,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                RestorationEntered.TrySetResult(true);
-                await ReleaseRestoration.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-                await base.AddPredefinedNodeAsync(context, node, registration, cancellationToken).ConfigureAwait(false);
+                base.DefineAddressSpace(definition);
+                // the restored session diagnostics node is registered through the
+                // instance hooks; pause its registration there.
+                definition.OnInstanceOf<BaseInstanceState>(
+                    ObjectTypeIds.SessionDiagnosticsObjectType,
+                    async (hookContext, _) =>
+                    {
+                        RestorationEntered.TrySetResult(true);
+                        await ReleaseRestoration.Task.WaitAsync(hookContext.CancellationToken).ConfigureAwait(false);
+                    },
+                    includeSubtypes: false);
             }
         }
     }

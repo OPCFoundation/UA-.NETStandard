@@ -75,21 +75,14 @@ namespace Opc.Ua.Server
             TimeProvider? timeProvider,
             AliasNameServerOptions? aliasNameOptions = null,
             PushConfigurationDependencies? pushConfiguration = null)
-            : base(server, configuration, logger)
+            : base(server, configuration, logger, Ua.Namespaces.OpcUa, Ua.Namespaces.OpcUa + "Diagnostics")
         {
             TimeProvider diagnosticsTimeProvider = timeProvider
                 ?? (server as ITimeProviderProvider)?.TimeProvider
                 ?? TimeProvider.System;
             AliasRoot = "Core";
 
-            string[] namespaceUris =
-            [
-                Ua.Namespaces.OpcUa,
-                Ua.Namespaces.OpcUa + "Diagnostics"
-            ];
-            SetNamespaces(namespaceUris);
-
-            m_namespaceIndex = Server.NamespaceUris.GetIndexOrAppend(namespaceUris[1]);
+            m_namespaceIndex = NamespaceIndexes[1];
 
             // counter identifiers in the diagnostics namespace rather than
             // the first one, which is the OPC UA namespace this manager only
@@ -167,19 +160,91 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Does any initialization required before the address space can be used.
+        /// Describes the server's address space: the standard nodeset with the
+        /// optional children this SDK implements, the hooks that wire the
+        /// server-owned behaviour, and the server's configure steps.
         /// </summary>
         /// <remarks>
-        /// The externalReferences is an out parameter that allows the node manager to link to nodes
-        /// in other node managers. For example, the 'Objects' node is managed by the server node manager (<see cref="ServerNodeManager"/>) and
-        /// should have a reference to the root folder node(s) exposed by this node manager.
+        /// The configure steps link nodes of other node managers (for example the
+        /// alias name nodes and the certificate alarms) through the activation's
+        /// external references.
         /// </remarks>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+            base.DefineAddressSpace(definition);
 
+            definition.AddNodes(context =>
+            {
+                NodeStateCollection nodes = new NodeStateCollection().AddOpcUa(context);
+                AddSdkImplementedOptionalChildren(context, nodes);
+                return nodes;
+            });
+
+            // the server object is the root notifier.
+            definition.OnInstanceOf<BaseObjectState>(
+                ObjectTypeIds.ServerType,
+                (context, node) => AddRootNotifierAsync(node, context.CancellationToken),
+                includeSubtypes: false);
+
+            if (m_serverConfiguration is { } serverConfiguration)
+            {
+                definition.OnInstanceOf<BaseObjectState>(
+                    ObjectTypeIds.ServerConfigurationType,
+                    (context, node) => serverConfiguration.ReplacePredefinedNode(context.SystemContext, node),
+                    includeSubtypes: false);
+                definition.OnInstanceOf<BaseObjectState>(
+                    ObjectTypeIds.CertificateGroupFolderType,
+                    (context, node) => serverConfiguration.ReplacePredefinedNode(context.SystemContext, node),
+                    includeSubtypes: false);
+            }
+
+            definition.OnNode<ConditionRefreshMethodState>(
+                MethodIds.ConditionType_ConditionRefresh,
+                (_, method) => method.OnCall = (c, m, o, subscriptionId) =>
+                    new ValueTask<ConditionRefreshMethodStateResult>(
+                        OnConditionRefresh(c.SystemContext, m, o, subscriptionId)),
+                optional: true);
+            definition.OnNode<ConditionRefresh2MethodState>(
+                MethodIds.ConditionType_ConditionRefresh2,
+                (_, method) => method.OnCall = (c, m, o, subscriptionId, monitoredItemId) =>
+                    new ValueTask<ConditionRefresh2MethodStateResult>(
+                        OnConditionRefresh2(c.SystemContext, m, o, subscriptionId, monitoredItemId)),
+                optional: true);
+            if (m_durableSubscriptionsEnabled)
+            {
+                definition.OnNode<SetSubscriptionDurableMethodState>(
+                    MethodIds.Server_SetSubscriptionDurable,
+                    (_, method) => method.OnCall = (c, m, o, subscriptionId, lifetimeInHours) =>
+                    {
+                        uint revisedLifetimeInHours = 0;
+                        ServiceResult result = OnSetSubscriptionDurable(
+                            c.SystemContext, m, o, subscriptionId, lifetimeInHours, ref revisedLifetimeInHours);
+                        return new ValueTask<SetSubscriptionDurableMethodStateResult>(
+                            new SetSubscriptionDurableMethodStateResult
+                            {
+                                ServiceResult = result,
+                                RevisedLifetimeInHours = revisedLifetimeInHours
+                            });
+                    },
+                    optional: true);
+            }
+            definition.OnNode<GetMonitoredItemsMethodState>(
+                MethodIds.Server_GetMonitoredItems,
+                (_, method) => method.OnCall = OnGetMonitoredItems,
+                optional: true);
+            definition.OnNode<ResendDataMethodState>(
+                MethodIds.Server_ResendData,
+                (_, method) => method.OnCall = OnResendData,
+                optional: true);
+
+            definition.Configure(ConfigureServerAsync);
+        }
+
+        private async ValueTask ConfigureServerAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
+        {
+            IDictionary<NodeId, IList<IReference>> externalReferences = activation.ExternalReferences;
             // OPC UA Part 17 — wire the standard well-known Aliases /
             // TagVariables / Topics methods through the server-wide
             // IAliasNameStoreRegistry. See ServerNodeManager.AliasNames.cs.
@@ -327,23 +392,9 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Loads a node set from a file or resource and adds them to the set of predefined nodes.
-        /// </summary>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
-        {
-            NodeStateCollection nodes = new NodeStateCollection().AddOpcUa(context);
-
-            AddSdkImplementedOptionalChildren(context, nodes);
-
-            return new ValueTask<NodeStateCollection>(nodes);
-        }
-
-        /// <summary>
         /// Programmatically adds Optional children of the well-known
         /// singletons that this SDK implements. Hook for subclasses that
-        /// override <see cref="LoadPredefinedNodesAsync"/> — call after the
+        /// replace the predefined node source — call after the
         /// base collection is built to preserve SDK-visible behaviour.
         /// </summary>
         protected virtual void AddSdkImplementedOptionalChildren(
@@ -533,94 +584,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Replaces the generic node with a node specific to the model.
-        /// </summary>
-        protected override async ValueTask<NodeState> AddBehaviourToPredefinedNodeAsync(
-            ISystemContext context,
-            NodeState predefinedNode,
-            CancellationToken cancellationToken = default)
-        {
-            if (m_serverConfiguration != null &&
-                predefinedNode is BaseObjectState configurationNode &&
-                m_serverConfiguration.ReplacePredefinedNode(context, configurationNode) is { } activeConfigurationNode)
-            {
-                return activeConfigurationNode;
-            }
-
-            if (predefinedNode is not BaseObjectState passiveNode)
-            {
-                if (predefinedNode is not MethodState passiveMethod)
-                {
-                    return predefinedNode;
-                }
-
-                if (passiveMethod.NodeId == MethodIds.ConditionType_ConditionRefresh)
-                {
-                    var activeNode = (ConditionRefreshMethodState)passiveMethod;
-
-                    activeNode.OnCall = (c, m, o, subscriptionId) =>
-                        new ValueTask<ConditionRefreshMethodStateResult>(OnConditionRefresh(c.SystemContext, m, o, subscriptionId));
-                }
-                else if (passiveMethod.NodeId == MethodIds.ConditionType_ConditionRefresh2)
-                {
-                    var activeNode = (ConditionRefresh2MethodState)passiveMethod;
-
-                    activeNode.OnCall = (c, m, o, subscriptionId, monitoredItemId) =>
-                        new ValueTask<ConditionRefresh2MethodStateResult>(
-                            OnConditionRefresh2(c.SystemContext, m, o, subscriptionId, monitoredItemId));
-                }
-                else if (passiveMethod.NodeId == MethodIds.Server_SetSubscriptionDurable)
-                {
-                    var activeNode = (SetSubscriptionDurableMethodState)passiveMethod;
-                    if (m_durableSubscriptionsEnabled)
-                    {
-                        activeNode.OnCall = (c, m, o, subscriptionId, lifetimeInHours) =>
-                        {
-                            uint revisedLifetimeInHours = 0;
-                            ServiceResult result = OnSetSubscriptionDurable(
-                                c.SystemContext, m, o, subscriptionId, lifetimeInHours, ref revisedLifetimeInHours);
-                            return new ValueTask<SetSubscriptionDurableMethodStateResult>(
-                                new SetSubscriptionDurableMethodStateResult
-                                {
-                                    ServiceResult = result,
-                                    RevisedLifetimeInHours = revisedLifetimeInHours
-                                });
-                        };
-                    }
-                }
-                else if (passiveMethod.NodeId == MethodIds.Server_GetMonitoredItems)
-                {
-                    var activeNode = (GetMonitoredItemsMethodState)passiveMethod;
-                    activeNode.OnCall = OnGetMonitoredItems;
-                }
-                else if (passiveMethod.NodeId == MethodIds.Server_ResendData)
-                {
-                    var activeNode = (ResendDataMethodState)passiveMethod;
-                    activeNode.OnCall = OnResendData;
-                }
-
-                return predefinedNode;
-            }
-
-            NodeId typeId = passiveNode.TypeDefinitionId;
-
-            if (!IsNodeIdInNamespace(typeId) || !typeId.TryGetValue(out uint numericId))
-            {
-                return predefinedNode;
-            }
-
-            switch (numericId)
-            {
-                case ObjectTypes.ServerType:
-                    // add the server object as the root notifier.
-                    await AddRootNotifierAsync(passiveNode, cancellationToken).ConfigureAwait(false);
-                    return passiveNode;
-            }
-
-            return predefinedNode;
-        }
-
-        /// <summary>
         /// Handles a request to refresh conditions for a subscription.
         /// </summary>
         protected ServiceResult OnConditionRefresh(
@@ -753,13 +716,16 @@ namespace Opc.Ua.Server
             BaseInstanceState instance,
             CancellationToken cancellationToken)
         {
-            return CreateNodeAsync(context, parentId, referenceTypeId, browseName, instance, cancellationToken);
+            // the caller's context carries its NodeId factory, for example the one that
+            // keeps the SessionId of a session restored from another replica.
+            return EditorCreateInstanceAsync(
+                parentId, referenceTypeId, browseName, instance, cancellationToken, context);
         }
 
         /// <inheritdoc/>
         ValueTask IServerNodeManagerHost.AddPredefinedNodeAsync(NodeState node, CancellationToken cancellationToken)
         {
-            return AddPredefinedNodeAsync(node, cancellationToken);
+            return new ValueTask(AddressSpace.AddNodeAsync(node, cancellationToken).AsTask());
         }
 
         /// <inheritdoc/>
@@ -768,7 +734,7 @@ namespace Opc.Ua.Server
             NodeId nodeId,
             CancellationToken cancellationToken)
         {
-            return DeleteNodeAsync(context, nodeId, cancellationToken);
+            return AddressSpace.RemoveNodeAsync(nodeId, cancellationToken);
         }
 
         /// <inheritdoc/>

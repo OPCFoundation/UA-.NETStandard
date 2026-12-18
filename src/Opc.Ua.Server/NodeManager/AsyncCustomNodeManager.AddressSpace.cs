@@ -1,0 +1,1186 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+
+namespace Opc.Ua.Server
+{
+    /// <summary>
+    /// Declarative address-space definition, activation, instance hooks and the
+    /// address-space editor.
+    /// </summary>
+    public partial class AsyncCustomNodeManager
+    {
+        /// <summary>
+        /// Describes the manager's address space: node sources, instance hooks, node
+        /// bindings and the steps that run during activation.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Called once, when the definition is first needed (at the latest by
+        /// <see cref="CreateAddressSpaceAsync"/>). Overrides call the base
+        /// implementation first so that the hooks and steps of a base class run
+        /// before those of a derived class.
+        /// </para>
+        /// <para>
+        /// The method only describes; it must not touch the address space or do I/O.
+        /// Work that needs the indexed address space goes into a
+        /// <see cref="AddressSpaceDefinitionBuilder.Configure"/> step.
+        /// </para>
+        /// </remarks>
+        /// <param name="definition">The builder to describe the address space into.</param>
+        protected virtual void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+        }
+
+        /// <summary>
+        /// The manager's immutable address-space definition.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">
+        /// <see cref="DefineAddressSpace"/> reads the definition while building it.
+        /// </exception>
+        public AddressSpaceDefinition Definition
+        {
+            get
+            {
+                AddressSpaceDefinition? definition = Volatile.Read(ref m_definition);
+                if (definition != null)
+                {
+                    return definition;
+                }
+                lock (m_definitionLock)
+                {
+                    if (m_definition != null)
+                    {
+                        return m_definition;
+                    }
+                    if (m_definingAddressSpace)
+                    {
+                        throw new InvalidOperationException(
+                            "The address space definition is read while it is being defined.");
+                    }
+                    m_definingAddressSpace = true;
+                    try
+                    {
+                        var builder = new AddressSpaceDefinitionBuilder(NamespaceUris);
+                        DefineAddressSpace(builder);
+                        definition = builder.Build();
+                    }
+                    finally
+                    {
+                        m_definingAddressSpace = false;
+                    }
+                    Volatile.Write(ref m_definition, definition);
+                    return definition;
+                }
+            }
+        }
+
+        /// <summary>
+        /// The editor through which nodes and references are added and removed at
+        /// runtime (and by the configure steps of the activation).
+        /// </summary>
+        public IAddressSpaceEditor AddressSpace => m_editor ??= new AddressSpaceEditor(this);
+
+        /// <summary>
+        /// Whether the manager is activating its definition.
+        /// </summary>
+        internal bool IsActivatingAddressSpace => m_activationExternalReferences != null;
+
+        /// <summary>
+        /// The external references dictionary of the running activation, or <c>null</c>.
+        /// </summary>
+        internal IDictionary<NodeId, IList<IReference>>? ActivationExternalReferences =>
+            Volatile.Read(ref m_activationExternalReferences);
+
+        /// <summary>
+        /// Activates the manager's <see cref="Definition"/>.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The steps, in order: bind the namespaces; register the nodes of every
+        /// node source (types first, so instance hooks can match subtypes), running
+        /// the instance hooks; run the configure steps; complete authored nodes and
+        /// imports; run the node hooks and bindings; publish references to nodes of
+        /// other managers into <paramref name="externalReferences"/>; seal; run the
+        /// activated steps.
+        /// </para>
+        /// <para>
+        /// When a step before the seal fails or is cancelled, every node the activation
+        /// indexed is removed again before the exception propagates.
+        /// </para>
+        /// <para>
+        /// The host calls this once per manager. It is not virtual: a manager
+        /// changes what is activated through
+        /// <see cref="DefineAddressSpace(AddressSpaceDefinitionBuilder)"/>.
+        /// </para>
+        /// </remarks>
+        /// <param name="externalReferences">
+        /// Receives the references to add to nodes of other managers; the host
+        /// publishes them once every manager is activated.
+        /// </param>
+        /// <param name="cancellationToken">Cancels activation.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="externalReferences"/> is <c>null</c>.</exception>
+        /// <exception cref="InvalidOperationException">The manager is already activating.</exception>
+        public async ValueTask CreateAddressSpaceAsync(
+            IDictionary<NodeId, IList<IReference>> externalReferences,
+            CancellationToken cancellationToken = default)
+        {
+            if (externalReferences == null)
+            {
+                throw new ArgumentNullException(nameof(externalReferences));
+            }
+
+            AddressSpaceDefinition definition = Definition;
+            BindNamespaces();
+            m_compiledInstanceHooks = null;
+
+            if (Interlocked.CompareExchange(ref m_activationExternalReferences, externalReferences, null) != null)
+            {
+                throw new InvalidOperationException("The address space is already being activated.");
+            }
+
+            var activation = new AddressSpaceActivationContext(this, definition);
+            try
+            {
+                ServerSystemContext context = SystemContext;
+
+                // 1. node sources: every root of every source, types registered first.
+                var roots = new List<NodeState>();
+                for (int ii = 0; ii < definition.NodeSources.Count; ii++)
+                {
+                    NodeStateCollection nodes = await definition.NodeSources[ii]
+                        .LoadAsync(context, cancellationToken)
+                        .ConfigureAwait(false);
+                    roots.AddRange(nodes);
+                }
+                RegisterSourceTypes(roots);
+                for (int ii = 0; ii < roots.Count; ii++)
+                {
+                    await RegisterSubtreeAsync(
+                        context,
+                        roots[ii],
+                        PredefinedNodeRegistration.TopLevel,
+                        cancellationToken).ConfigureAwait(false);
+                }
+
+                // 2. configure steps.
+                for (int ii = 0; ii < definition.ConfigureSteps.Count; ii++)
+                {
+                    await definition.ConfigureSteps[ii](activation, cancellationToken).ConfigureAwait(false);
+                }
+
+                // 3. authored nodes and imports (fluent).
+                await OnCompleteAuthoringAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+
+                // 4. node hooks and bindings.
+                await ApplyNodeHooksAsync(definition, cancellationToken).ConfigureAwait(false);
+
+                // 5. references to nodes of other managers.
+                await AddReverseReferencesAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+
+                // 6. seal.
+                await OnSealAddressSpaceAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception activationError)
+            {
+                // roll back: a failed or cancelled activation leaves no node indexed. A
+                // failing rollback must not hide the activation's own error.
+                try
+                {
+                    await DeletePredefinedNodesAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception rollbackError)
+                {
+                    m_logger.ActivationRollbackFailed(rollbackError, GetType().Name, activationError.Message);
+                }
+                throw;
+            }
+            finally
+            {
+                Volatile.Write(ref m_activationExternalReferences, null);
+            }
+
+            // 7. activated steps.
+            for (int ii = 0; ii < definition.ActivatedSteps.Count; ii++)
+            {
+                await definition.ActivatedSteps[ii](activation, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Registers the nodes the configure steps staged outside the editor and
+        /// completes pending imports. The fluent base registers its builders' authored
+        /// nodes and NodeSet imports here.
+        /// </summary>
+        private protected virtual ValueTask OnCompleteAuthoringAsync(
+            IDictionary<NodeId, IList<IReference>> externalReferences,
+            CancellationToken cancellationToken)
+        {
+            return default;
+        }
+
+        /// <summary>
+        /// Seals the activation. The fluent base seals its builder, replays
+        /// <c>NotifyNodeAdded</c> and starts behaviors and simulations here.
+        /// </summary>
+        private protected virtual ValueTask OnSealAddressSpaceAsync(CancellationToken cancellationToken)
+        {
+            return default;
+        }
+
+        /// <summary>
+        /// Raised after a node and its children were removed from the address space,
+        /// for every node of the removed subtree.
+        /// </summary>
+        /// <remarks>
+        /// An observer: keep it short and do not edit the address space from it.
+        /// </remarks>
+        /// <param name="context">The system context of the removal.</param>
+        /// <param name="node">The removed node.</param>
+        protected virtual void OnPredefinedNodeRemoved(ISystemContext context, NodeState node)
+        {
+        }
+
+        /// <summary>
+        /// Replaces the namespaces the manager owns after activation and binds them.
+        /// For managers whose namespaces are only known at runtime (authored views);
+        /// the caller registers the route with the master node manager.
+        /// </summary>
+        /// <param name="namespaceUris">The namespace URIs, the default first.</param>
+        internal void ReplaceNamespaces(IReadOnlyList<string> namespaceUris)
+        {
+            m_namespaceUris = namespaceUris ?? throw new ArgumentNullException(nameof(namespaceUris));
+            BindNamespaces();
+        }
+
+        /// <summary>
+        /// Adds the manager's namespaces to the server namespace table and caches their
+        /// indexes. The only place a manager registers its namespaces; idempotent.
+        /// </summary>
+        internal void BindNamespaces()
+        {
+            IReadOnlyList<string>? namespaceUris = m_namespaceUris;
+            if (namespaceUris == null)
+            {
+                return;
+            }
+
+            ushort[] namespaceIndexes = new ushort[namespaceUris.Count];
+            for (int ii = 0; ii < namespaceUris.Count; ii++)
+            {
+                namespaceIndexes[ii] = Server.NamespaceUris.GetIndexOrAppend(namespaceUris[ii]);
+            }
+
+            if (namespaceIndexes.AsSpan().SequenceEqual(m_namespaceIndexes))
+            {
+                return;
+            }
+
+            ushort previousDefault = DefaultNamespaceIndex;
+            m_namespaceIndexes = namespaceIndexes;
+            if (m_nodeIdFactory != null)
+            {
+                RebaseNodeIdFactory(previousDefault);
+            }
+        }
+
+        /// <summary>
+        /// Adds the type nodes among the source roots to the type tree before any
+        /// instance is registered, so that instance hooks match subtypes the manager
+        /// itself defines.
+        /// </summary>
+        private void RegisterSourceTypes(List<NodeState> roots)
+        {
+            if (!Definition.HasInstanceHooks)
+            {
+                return;
+            }
+
+            var types = new Dictionary<NodeId, BaseTypeState>();
+            foreach (NodeState root in roots)
+            {
+                if (root is BaseTypeState type && !type.NodeId.IsNull)
+                {
+                    types[type.NodeId] = type;
+                }
+            }
+
+            var registered = new HashSet<NodeId>();
+            foreach (BaseTypeState type in types.Values)
+            {
+                RegisterSourceType(type, types, registered);
+            }
+
+            void RegisterSourceType(
+                BaseTypeState type,
+                Dictionary<NodeId, BaseTypeState> types,
+                HashSet<NodeId> registered)
+            {
+                if (!registered.Add(type.NodeId))
+                {
+                    return;
+                }
+                if (!type.SuperTypeId.IsNull &&
+                    !Server.TypeTree.IsKnown(type.SuperTypeId) &&
+                    types.TryGetValue(type.SuperTypeId, out BaseTypeState? superType))
+                {
+                    RegisterSourceType(superType, types, registered);
+                }
+                AddTypesToTypeTree(type);
+            }
+        }
+
+        /// <summary>
+        /// Runs the instance hooks that match <paramref name="node"/> and returns the
+        /// node to register: <paramref name="node"/> or its replacement.
+        /// </summary>
+        private async ValueTask<NodeState> ApplyInstanceHooksAsync(
+            ISystemContext context,
+            NodeState node,
+            CancellationToken cancellationToken)
+        {
+            CompiledInstanceHook[] hooks = GetCompiledInstanceHooks();
+            if (hooks.Length == 0 ||
+                node is not BaseInstanceState ||
+                node.IsPartOfTypeHierarchy)
+            {
+                return node;
+            }
+
+            var hookContext = new InstanceHookContext(
+                this,
+                context,
+                IsActivatingAddressSpace,
+                cancellationToken);
+            AsyncCustomNodeManager? previous = s_editingManager.Value;
+            s_editingManager.Value = this;
+            try
+            {
+                NodeState current = node;
+                for (int ii = 0; ii < hooks.Length; ii++)
+                {
+                    if (current is BaseInstanceState instance && hooks[ii].Matches(Server.TypeTree, instance))
+                    {
+                        current = await hooks[ii].Registration
+                            .Invoke(hookContext, current)
+                            .ConfigureAwait(false);
+                    }
+                }
+                return current;
+            }
+            finally
+            {
+                s_editingManager.Value = previous;
+            }
+        }
+
+        /// <summary>
+        /// Synchronous form of <see cref="ApplyInstanceHooksAsync"/>: every matching
+        /// hook must complete synchronously.
+        /// </summary>
+        /// <exception cref="ServiceResultException">A hook did not complete synchronously.</exception>
+        private NodeState ApplyInstanceHooks(ISystemContext context, NodeState node)
+        {
+            CompiledInstanceHook[] hooks = GetCompiledInstanceHooks();
+            if (hooks.Length == 0 ||
+                node is not BaseInstanceState ||
+                node.IsPartOfTypeHierarchy)
+            {
+                return node;
+            }
+
+            var hookContext = new InstanceHookContext(
+                this,
+                context,
+                IsActivatingAddressSpace,
+                CancellationToken.None);
+            AsyncCustomNodeManager? previous = s_editingManager.Value;
+            s_editingManager.Value = this;
+            try
+            {
+                NodeState current = node;
+                for (int ii = 0; ii < hooks.Length; ii++)
+                {
+                    if (current is not BaseInstanceState instance || !hooks[ii].Matches(Server.TypeTree, instance))
+                    {
+                        continue;
+                    }
+                    ValueTask<NodeState> pending = hooks[ii].Registration.Invoke(hookContext, current);
+                    if (!pending.IsCompleted)
+                    {
+                        throw ServiceResultException.Create(
+                            StatusCodes.BadConfigurationError,
+                            "The instance hook for type '{0}' did not complete synchronously for node '{1}'; " +
+                            "add the node with IAddressSpaceEditor.AddNodeAsync.",
+                            hooks[ii].Registration.TypeDefinitionId,
+                            node.NodeId);
+                    }
+                    current = pending.GetAwaiter().GetResult();
+                }
+                return current;
+            }
+            finally
+            {
+                s_editingManager.Value = previous;
+            }
+        }
+
+        private CompiledInstanceHook[] GetCompiledInstanceHooks()
+        {
+            CompiledInstanceHook[]? compiled = m_compiledInstanceHooks;
+            if (compiled != null)
+            {
+                return compiled;
+            }
+
+            IReadOnlyList<InstanceHookRegistration> registrations = Definition.InstanceHooks;
+            var hooks = new List<CompiledInstanceHook>(registrations.Count);
+            for (int ii = 0; ii < registrations.Count; ii++)
+            {
+                InstanceHookRegistration registration = registrations[ii];
+                NodeId typeId = ExpandedNodeId.ToNodeId(registration.TypeDefinitionId, Server.NamespaceUris);
+                if (typeId.IsNull)
+                {
+                    if (m_logger.IsEnabled(LogLevel.Debug))
+                    {
+                        m_logger.LogDebug(
+                            "Instance hook for type {TypeDefinitionId} is inactive: its namespace is not registered.",
+                            registration.TypeDefinitionId);
+                    }
+                    continue;
+                }
+                hooks.Add(new CompiledInstanceHook(typeId, registration));
+            }
+
+            compiled = [.. hooks];
+            m_compiledInstanceHooks = compiled;
+            return compiled;
+        }
+
+        /// <summary>
+        /// Runs the definition's node hooks and bindings.
+        /// </summary>
+        /// <exception cref="ServiceResultException">A required node does not exist.</exception>
+        private async ValueTask ApplyNodeHooksAsync(
+            AddressSpaceDefinition definition,
+            CancellationToken cancellationToken)
+        {
+            if (definition.NodeHooks.Count == 0)
+            {
+                return;
+            }
+
+            var hookContext = new InstanceHookContext(this, SystemContext, true, cancellationToken);
+            AsyncCustomNodeManager? previous = s_editingManager.Value;
+            s_editingManager.Value = this;
+            try
+            {
+                for (int ii = 0; ii < definition.NodeHooks.Count; ii++)
+                {
+                    NodeHookRegistration registration = definition.NodeHooks[ii];
+                    NodeId nodeId = ExpandedNodeId.ToNodeId(registration.NodeId, Server.NamespaceUris);
+                    NodeState? node = nodeId.IsNull ? null : Find(nodeId);
+                    if (node == null)
+                    {
+                        if (registration.Optional)
+                        {
+                            continue;
+                        }
+                        throw ServiceResultException.Create(
+                            StatusCodes.BadConfigurationError,
+                            "The address space definition binds node '{0}', which the node manager {1} does not own.",
+                            registration.NodeId,
+                            GetType().Name);
+                    }
+                    await registration.Invoke(hookContext, node).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                s_editingManager.Value = previous;
+            }
+        }
+
+        /// <summary>
+        /// Enters an editor operation: rejects re-entrant edits and serializes
+        /// operations on this manager.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The call is a re-entrant edit.</exception>
+        private async ValueTask<EditScope> EnterEditAsync(CancellationToken cancellationToken)
+        {
+            ThrowIfReentrantEdit();
+            await m_editGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return new EditScope(this);
+        }
+
+        private EditScope EnterEdit()
+        {
+            ThrowIfReentrantEdit();
+            m_editGate.Wait();
+            return new EditScope(this);
+        }
+
+        private void ThrowIfReentrantEdit()
+        {
+            if (ReferenceEquals(s_editingManager.Value, this))
+            {
+                throw new InvalidOperationException(
+                    "The address space of a node manager cannot be edited from an instance hook, " +
+                    "a node hook or OnPredefinedNodeAdded; change the node passed to the hook instead.");
+            }
+        }
+
+        /// <summary>
+        /// Holds the edit gate and marks the async flow as editing.
+        /// </summary>
+        private readonly struct EditScope : IDisposable
+        {
+            public EditScope(AsyncCustomNodeManager manager)
+            {
+                m_manager = manager;
+                m_previous = s_editingManager.Value;
+                s_editingManager.Value = manager;
+            }
+
+            public void Dispose()
+            {
+                s_editingManager.Value = m_previous;
+                m_manager.m_editGate.Release();
+            }
+
+            private readonly AsyncCustomNodeManager m_manager;
+            private readonly AsyncCustomNodeManager? m_previous;
+        }
+
+        /// <summary>
+        /// Adds a subtree (the core of <see cref="IAddressSpaceEditor.AddNodeAsync(NodeState, AddNodeOptions, CancellationToken)"/>).
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="node"/> is <c>null</c>.</exception>
+        private async ValueTask<NodeState> EditorAddNodeAsync(
+            NodeState node,
+            AddNodeOptions options,
+            CancellationToken cancellationToken)
+        {
+            if (node == null)
+            {
+                throw new ArgumentNullException(nameof(node));
+            }
+
+            using EditScope scope = await EnterEditAsync(cancellationToken).ConfigureAwait(false);
+            ServerSystemContext context = SystemContext;
+            (NodeState? localParent, NodeId externalParentId, NodeId referenceTypeId) =
+                AttachToParent(context, node, options);
+
+            if (options.NodeIds == NodeIdAssignment.Assign)
+            {
+                var mappingTable = new Dictionary<NodeId, NodeId>();
+                node.AssignNodeIds(context, mappingTable);
+                node.UpdateReferenceTargets(context, mappingTable);
+            }
+
+            NodeState active = await RegisterSubtreeAsync(
+                context,
+                node,
+                PredefinedNodeRegistration.TopLevel,
+                cancellationToken).ConfigureAwait(false);
+
+            if (!externalParentId.IsNull &&
+                options.ParentId.IsNull &&
+                m_activationExternalReferences == null &&
+                (await Server.NodeManager.GetManagerHandleAsync(externalParentId, cancellationToken)
+                    .ConfigureAwait(false)).Item1 is null)
+            {
+                // an in-memory parent the caller linked but no manager serves: the
+                // node keeps the in-memory link only, as before the editor.
+                externalParentId = NodeId.Null;
+            }
+
+            if (!externalParentId.IsNull)
+            {
+                await PublishParentReferenceAsync(
+                    externalParentId,
+                    referenceTypeId,
+                    active.NodeId,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            NodeId parentId = localParent?.NodeId ?? externalParentId;
+            if (!parentId.IsNull)
+            {
+                await RefreshParentComponentCacheAsync(parentId, cancellationToken).ConfigureAwait(false);
+            }
+
+            RecordAddedForModelChange(context, active, parentId, options.EmitModelChange);
+            return active;
+        }
+
+        /// <summary>
+        /// Synchronous core of <see cref="IAddressSpaceEditor.AddNode"/>.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="node"/> is <c>null</c>.</exception>
+        /// <exception cref="InvalidOperationException">The parent is owned by another manager.</exception>
+        private NodeState EditorAddNode(NodeState node, AddNodeOptions options)
+        {
+            if (node == null)
+            {
+                throw new ArgumentNullException(nameof(node));
+            }
+
+            using EditScope scope = EnterEdit();
+            ServerSystemContext context = SystemContext;
+            (NodeState? localParent, NodeId externalParentId, NodeId referenceTypeId) =
+                AttachToParent(context, node, options);
+
+            if (!externalParentId.IsNull && !IsActivatingAddressSpace && options.ParentId.IsNull)
+            {
+                // an in-memory parent the caller linked that this manager has not
+                // indexed (for example a node a builder seals later): the sync path
+                // cannot ask the master, so the node keeps the in-memory link only.
+                externalParentId = NodeId.Null;
+            }
+            else if (!externalParentId.IsNull && !IsActivatingAddressSpace)
+            {
+                DetachFromParent(node, localParent, externalParentId, referenceTypeId);
+                throw new InvalidOperationException(
+                    "A node under a parent of another node manager must be added with AddNodeAsync.");
+            }
+
+            if (options.NodeIds == NodeIdAssignment.Assign)
+            {
+                var mappingTable = new Dictionary<NodeId, NodeId>();
+                node.AssignNodeIds(context, mappingTable);
+                node.UpdateReferenceTargets(context, mappingTable);
+            }
+
+            NodeState active = RegisterSubtree(context, node);
+            m_localAddressSpace?.NotifyAdded(active);
+
+            if (!externalParentId.IsNull)
+            {
+                AddExternalReference(
+                    externalParentId,
+                    referenceTypeId,
+                    false,
+                    active.NodeId,
+                    m_activationExternalReferences!);
+            }
+
+            RefreshComponentCache(active.NodeId, active);
+            RecordAddedForModelChange(context, active, localParent?.NodeId ?? externalParentId, options.EmitModelChange);
+            return active;
+        }
+
+        /// <summary>
+        /// Links <paramref name="node"/> to the parent the options name, or detects a
+        /// parent of another manager the node already points at.
+        /// </summary>
+        private (NodeState? LocalParent, NodeId ExternalParentId, NodeId ReferenceTypeId) AttachToParent(
+            ISystemContext context,
+            NodeState node,
+            AddNodeOptions options)
+        {
+            var instance = node as BaseInstanceState;
+            NodeId referenceTypeId = !options.ReferenceTypeId.IsNull
+                ? options.ReferenceTypeId
+                : instance != null && !instance.ReferenceTypeId.IsNull
+                    ? instance.ReferenceTypeId
+                    : ReferenceTypeIds.HasComponent;
+
+            if (options.ParentId.IsNull)
+            {
+                // a child linked without a reference type is not browsable from its
+                // parent: default it, as the parent references of the 2.0 path did. A
+                // child the parent already references explicitly (for example with
+                // HasHistoricalConfiguration) keeps that reference only.
+                if (instance?.Parent != null && instance.ReferenceTypeId.IsNull &&
+                    !HasForwardReferenceTo(context, instance.Parent, instance.NodeId))
+                {
+                    instance.ReferenceTypeId = referenceTypeId;
+                }
+
+                // a parent object the caller already linked; publish the reference when
+                // another manager owns it.
+                if (instance?.Parent is { } linkedParent &&
+                    !linkedParent.NodeId.IsNull &&
+                    !ReferenceEquals(Find(linkedParent.NodeId), linkedParent))
+                {
+                    instance.ReferenceTypeId = referenceTypeId;
+                    return (null, linkedParent.NodeId, referenceTypeId);
+                }
+                return (instance?.Parent, NodeId.Null, referenceTypeId);
+            }
+
+            NodeState? parent = Find(options.ParentId);
+            if (instance != null)
+            {
+                instance.ReferenceTypeId = referenceTypeId;
+            }
+
+            if (parent != null)
+            {
+                if (instance != null)
+                {
+                    // a generated factory sets Parent without adding the child, so
+                    // the parent's own child list decides.
+                    if (!ReferenceEquals(parent.FindChild(context, instance.BrowseName), instance))
+                    {
+                        parent.AddChild(instance);
+                    }
+                }
+                else
+                {
+                    parent.AddReferenceIfMissing(referenceTypeId, false, node.NodeId);
+                    node.AddReferenceIfMissing(referenceTypeId, true, parent.NodeId);
+                }
+                return (parent, NodeId.Null, referenceTypeId);
+            }
+
+            node.AddReferenceIfMissing(referenceTypeId, true, options.ParentId);
+            return (null, options.ParentId, referenceTypeId);
+        }
+
+        /// <summary>
+        /// Returns <c>true</c> when <paramref name="parent"/> has an explicit forward
+        /// reference of any type to <paramref name="targetId"/>.
+        /// </summary>
+        private static bool HasForwardReferenceTo(ISystemContext context, NodeState parent, NodeId targetId)
+        {
+            if (targetId.IsNull)
+            {
+                return false;
+            }
+
+            var references = new List<IReference>();
+            parent.GetReferences(context, references);
+            foreach (IReference reference in references)
+            {
+                if (!reference.IsInverse && reference.TargetId == targetId)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static void DetachFromParent(
+            NodeState node,
+            NodeState? localParent,
+            NodeId externalParentId,
+            NodeId referenceTypeId)
+        {
+            if (node is BaseInstanceState instance && localParent != null)
+            {
+                localParent.RemoveChild(instance);
+            }
+            if (!externalParentId.IsNull)
+            {
+                node.RemoveReference(referenceTypeId, true, externalParentId);
+            }
+        }
+
+        /// <summary>
+        /// Adds the forward reference from a parent owned by another manager: staged
+        /// for the host during activation, through the owner afterwards.
+        /// </summary>
+        private async ValueTask PublishParentReferenceAsync(
+            NodeId parentId,
+            NodeId referenceTypeId,
+            NodeId childId,
+            CancellationToken cancellationToken)
+        {
+            IDictionary<NodeId, IList<IReference>>? externalReferences = m_activationExternalReferences;
+            if (externalReferences != null)
+            {
+                AddExternalReference(parentId, referenceTypeId, false, childId, externalReferences);
+                return;
+            }
+
+            NodeState child = Find(childId) ??
+                throw ServiceResultException.Create(StatusCodes.BadNodeIdUnknown, "The added node is not indexed.");
+            await AddReferenceFromNodeCoreAsync(
+                child,
+                parentId,
+                referenceTypeId,
+                isInverse: false,
+                requireExternalSource: true,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        private void RecordAddedForModelChange(
+            ISystemContext context,
+            NodeState node,
+            NodeId parentId,
+            bool? emitModelChange)
+        {
+            if (IsActivatingAddressSpace ||
+                !(emitModelChange ?? true) ||
+                !ModelChangeEmissionEnabled)
+            {
+                return;
+            }
+
+            ModelChangeAggregator.RecordNodeAdded(
+                node.NodeId,
+                (node as BaseInstanceState)?.TypeDefinitionId);
+            if (!parentId.IsNull)
+            {
+                ModelChangeAggregator.RecordReferenceAdded(parentId);
+            }
+            EmitModelChange(context);
+        }
+
+        /// <summary>
+        /// Creates an instance from its type under a local parent and adds it.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="instance"/> is <c>null</c>.</exception>
+        /// <remarks>
+        /// <paramref name="createContext"/> creates the NodeIds, so a caller can request ids
+        /// through its own NodeId factory; <c>null</c> uses <see cref="SystemContext"/>.
+        /// </remarks>
+        /// <exception cref="ServiceResultException">The parent does not exist.</exception>
+        internal async ValueTask<NodeId> EditorCreateInstanceAsync(
+            NodeId parentId,
+            NodeId referenceTypeId,
+            QualifiedName browseName,
+            BaseInstanceState instance,
+            CancellationToken cancellationToken,
+            ServerSystemContext? createContext = null)
+        {
+            if (instance == null)
+            {
+                throw new ArgumentNullException(nameof(instance));
+            }
+
+            NodeState? parent = null;
+            if (!parentId.IsNull)
+            {
+                parent = Find(parentId) ??
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadNodeIdUnknown,
+                        "Cannot find parent with id: {0}",
+                        parentId);
+            }
+
+            instance.ReferenceTypeId = referenceTypeId;
+            parent?.AddChild(instance);
+            instance.Create(createContext ?? SystemContext, default, browseName, default, true);
+
+            NodeState active = await EditorAddNodeAsync(
+                instance,
+                AddNodeOptions.Default,
+                cancellationToken).ConfigureAwait(false);
+            return active.NodeId;
+        }
+
+        /// <summary>
+        /// Removes a subtree (the core of <see cref="IAddressSpaceEditor.RemoveNodeAsync(NodeId, RemoveNodeOptions, CancellationToken)"/>).
+        /// </summary>
+        private ValueTask<bool> EditorRemoveNodeAsync(
+            NodeId nodeId,
+            RemoveNodeOptions options,
+            CancellationToken cancellationToken)
+        {
+            // the edit gate is not held: removal awaits Deleted callbacks and other
+            // managers, which may add a replacement node to this manager.
+            ThrowIfReentrantEdit();
+            return DeleteNodeAsync(
+                SystemContext,
+                nodeId,
+                emitModelChange: !IsActivatingAddressSpace && (options.EmitModelChange ?? true),
+                cancellationToken);
+        }
+
+        private async ValueTask<BaseInstanceState> EditorReplaceInstanceAsync(
+            BaseInstanceState existing,
+            BaseInstanceState replacement,
+            ReplaceInstanceOptions options,
+            CancellationToken cancellationToken)
+        {
+            using EditScope scope = await EnterEditAsync(cancellationToken).ConfigureAwait(false);
+            return await ReplaceInstanceCoreAsync(
+                SystemContext,
+                existing,
+                replacement,
+                options.NewChildNodeIds,
+                options.OnReplaced,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Adds a reference between a node of this manager and any other node.
+        /// </summary>
+        /// <exception cref="ArgumentException">A NodeId is null.</exception>
+        /// <exception cref="ServiceResultException">Neither end is owned by this manager.</exception>
+        private async ValueTask EditorAddReferenceAsync(
+            NodeId sourceId,
+            NodeId referenceTypeId,
+            bool isInverse,
+            NodeId targetId,
+            CancellationToken cancellationToken)
+        {
+            if (sourceId.IsNull || targetId.IsNull || referenceTypeId.IsNull)
+            {
+                throw new ArgumentException("The source, reference type and target are required.");
+            }
+
+            using EditScope scope = await EnterEditAsync(cancellationToken).ConfigureAwait(false);
+            NodeState? source = Find(sourceId);
+            NodeState? target = Find(targetId);
+            if (source == null && target == null)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadNodeIdUnknown,
+                    "Neither '{0}' nor '{1}' is owned by the node manager {2}.",
+                    sourceId,
+                    targetId,
+                    GetType().Name);
+            }
+
+            IDictionary<NodeId, IList<IReference>>? externalReferences = m_activationExternalReferences;
+            if (source != null && target != null &&
+                (ChangePreparer.GetServer(this)?.IsStaging == true ||
+                 (await Server.NodeManager.GetManagerHandleAsync(sourceId, cancellationToken)
+                    .ConfigureAwait(false)).handle is not null))
+            {
+                // a shared source NodeId may also be served by peer managers (a local
+                // copy of a folder another manager serves): the core links the local
+                // ends and publishes the reference through the serving owners.
+                await AddReferenceFromNodeCoreAsync(
+                    target, sourceId, referenceTypeId, isInverse, requireExternalSource: false, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else if (source != null && target != null)
+            {
+                source.AddReferenceIfMissing(referenceTypeId, isInverse, targetId);
+                target.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId);
+            }
+            else if (externalReferences != null)
+            {
+                // during activation the external end is staged for the host.
+                if (source != null)
+                {
+                    source.AddReferenceIfMissing(referenceTypeId, isInverse, targetId);
+                    AddExternalReference(targetId, referenceTypeId, !isInverse, sourceId, externalReferences);
+                }
+                else
+                {
+                    target!.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId);
+                    AddExternalReference(sourceId, referenceTypeId, isInverse, targetId, externalReferences);
+                }
+            }
+            else if (target != null)
+            {
+                await AddReferenceFromNodeCoreAsync(
+                    target, sourceId, referenceTypeId, isInverse, requireExternalSource: true, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await AddReferenceFromNodeCoreAsync(
+                    source!, targetId, referenceTypeId, !isInverse, requireExternalSource: true, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            if (!IsActivatingAddressSpace && ModelChangeEmissionEnabled)
+            {
+                ModelChangeAggregator.RecordReferenceAdded(source != null ? sourceId : targetId);
+                EmitModelChange(SystemContext);
+            }
+        }
+
+        /// <summary>
+        /// Removes a reference in both directions.
+        /// </summary>
+        private async ValueTask<bool> EditorRemoveReferenceAsync(
+            NodeId sourceId,
+            NodeId referenceTypeId,
+            bool isInverse,
+            NodeId targetId,
+            CancellationToken cancellationToken)
+        {
+            using EditScope scope = await EnterEditAsync(cancellationToken).ConfigureAwait(false);
+            NodeState? source = Find(sourceId);
+            NodeState? target = Find(targetId);
+            bool removed = false;
+            if (source != null)
+            {
+                removed |= source.RemoveReference(referenceTypeId, isInverse, targetId);
+            }
+            if (target != null)
+            {
+                removed |= target.RemoveReference(referenceTypeId, !isInverse, sourceId);
+            }
+
+            if (source == null || target == null)
+            {
+                // the other end belongs to another manager.
+                NodeId localId = source != null ? sourceId : targetId;
+                NodeId remoteId = source != null ? targetId : sourceId;
+                bool remoteIsInverse = source != null ? !isInverse : isInverse;
+                if (source == null && target == null)
+                {
+                    return false;
+                }
+                await Server.NodeManager.DeleteReferencesAsync(
+                    localId,
+                    [new ReferenceNode
+                    {
+                        ReferenceTypeId = referenceTypeId,
+                        IsInverse = !remoteIsInverse,
+                        TargetId = remoteId
+                    }],
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            if (removed && !IsActivatingAddressSpace && ModelChangeEmissionEnabled)
+            {
+                ModelChangeAggregator.RecordReferenceDeleted(source != null ? sourceId : targetId);
+                EmitModelChange(SystemContext);
+            }
+            return removed;
+        }
+
+        /// <summary>
+        /// An instance hook resolved against the server namespace table.
+        /// </summary>
+        private sealed class CompiledInstanceHook
+        {
+            public CompiledInstanceHook(NodeId typeDefinitionId, InstanceHookRegistration registration)
+            {
+                TypeDefinitionId = typeDefinitionId;
+                Registration = registration;
+            }
+
+            public NodeId TypeDefinitionId { get; }
+
+            public InstanceHookRegistration Registration { get; }
+
+            public bool Matches(TypeTable typeTree, BaseInstanceState instance)
+            {
+                NodeId typeDefinitionId = instance.TypeDefinitionId;
+                if (typeDefinitionId.IsNull)
+                {
+                    return false;
+                }
+                if (typeDefinitionId == TypeDefinitionId)
+                {
+                    return true;
+                }
+                return Registration.IncludeSubtypes &&
+                    typeTree.IsTypeOf(typeDefinitionId, TypeDefinitionId);
+            }
+        }
+
+        /// <summary>
+        /// The <see cref="IAddressSpaceEditor"/> of a manager.
+        /// </summary>
+        private sealed class AddressSpaceEditor : IAddressSpaceEditor
+        {
+            public AddressSpaceEditor(AsyncCustomNodeManager manager)
+            {
+                m_manager = manager;
+            }
+
+            public NodeState? Find(NodeId nodeId)
+            {
+                return m_manager.Find(nodeId);
+            }
+
+            public ValueTask<NodeState> AddNodeAsync(
+                NodeState node,
+                CancellationToken cancellationToken = default)
+            {
+                return m_manager.EditorAddNodeAsync(node, AddNodeOptions.Default, cancellationToken);
+            }
+
+            public ValueTask<NodeState> AddNodeAsync(
+                NodeState node,
+                AddNodeOptions options,
+                CancellationToken cancellationToken = default)
+            {
+                return m_manager.EditorAddNodeAsync(node, options ?? AddNodeOptions.Default, cancellationToken);
+            }
+
+            public NodeState AddNode(NodeState node, AddNodeOptions? options = null)
+            {
+                return m_manager.EditorAddNode(node, options ?? AddNodeOptions.Default);
+            }
+
+            public ValueTask<NodeId> CreateInstanceAsync(
+                NodeId parentId,
+                NodeId referenceTypeId,
+                QualifiedName browseName,
+                BaseInstanceState instance,
+                CancellationToken cancellationToken = default)
+            {
+                return m_manager.EditorCreateInstanceAsync(
+                    parentId, referenceTypeId, browseName, instance, cancellationToken);
+            }
+
+            public ValueTask<bool> RemoveNodeAsync(NodeId nodeId, CancellationToken cancellationToken = default)
+            {
+                return m_manager.EditorRemoveNodeAsync(nodeId, RemoveNodeOptions.Default, cancellationToken);
+            }
+
+            public ValueTask<bool> RemoveNodeAsync(
+                NodeId nodeId,
+                RemoveNodeOptions options,
+                CancellationToken cancellationToken = default)
+            {
+                return m_manager.EditorRemoveNodeAsync(nodeId, options ?? RemoveNodeOptions.Default, cancellationToken);
+            }
+
+            public ValueTask<BaseInstanceState> ReplaceInstanceAsync(
+                BaseInstanceState existing,
+                BaseInstanceState replacement,
+                ReplaceInstanceOptions? options = null,
+                CancellationToken cancellationToken = default)
+            {
+                return m_manager.EditorReplaceInstanceAsync(
+                    existing, replacement, options ?? ReplaceInstanceOptions.Default, cancellationToken);
+            }
+
+            public ValueTask AddReferenceAsync(
+                NodeId sourceId,
+                NodeId referenceTypeId,
+                bool isInverse,
+                NodeId targetId,
+                CancellationToken cancellationToken = default)
+            {
+                return m_manager.EditorAddReferenceAsync(
+                    sourceId, referenceTypeId, isInverse, targetId, cancellationToken);
+            }
+
+            public ValueTask<bool> RemoveReferenceAsync(
+                NodeId sourceId,
+                NodeId referenceTypeId,
+                bool isInverse,
+                NodeId targetId,
+                CancellationToken cancellationToken = default)
+            {
+                return m_manager.EditorRemoveReferenceAsync(
+                    sourceId, referenceTypeId, isInverse, targetId, cancellationToken);
+            }
+
+            private readonly AsyncCustomNodeManager m_manager;
+        }
+
+        private static readonly AsyncLocal<AsyncCustomNodeManager?> s_editingManager = new();
+        [System.Diagnostics.CodeAnalysis.SuppressMessage(
+            "Usage",
+            "CA2213:Disposable fields should be disposed",
+            Justification = "No wait handle is created; an edit may still be leaving the gate on dispose.")]
+        private readonly SemaphoreSlim m_editGate = new(1, 1);
+        private readonly object m_definitionLock = new();
+        private AddressSpaceDefinition? m_definition;
+        private bool m_definingAddressSpace;
+        private CompiledInstanceHook[]? m_compiledInstanceHooks;
+        private IDictionary<NodeId, IList<IReference>>? m_activationExternalReferences;
+        private AddressSpaceEditor? m_editor;
+    }
+}

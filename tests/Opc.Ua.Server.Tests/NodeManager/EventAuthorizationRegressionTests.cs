@@ -761,8 +761,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<CancellationToken>()))
                     .Returns(async (OperationContext context, DeleteNodesItem item, CancellationToken ct) =>
                     {
-                        bool deleted = await m_nodes.DeleteNodeAsync(
-                            m_nodes.SystemContext, item.NodeId, ct).ConfigureAwait(false);
+                        bool deleted = await m_nodes.AddressSpace.RemoveNodeAsync(item.NodeId, ct).ConfigureAwait(false);
                         return deleted ? ServiceResult.Good : new ServiceResult(StatusCodes.BadNodeIdUnknown);
                     });
                 manager.Setup(value => value.AddNodeAsync(

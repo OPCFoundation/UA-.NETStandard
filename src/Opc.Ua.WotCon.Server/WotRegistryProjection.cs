@@ -42,8 +42,8 @@ namespace Opc.Ua.WotCon.Server
                 manager.SystemContext,
                 manager.Server.NamespaceUris,
                 m_modelNs,
-                manager.AddPredefinedNodeAsync,
-                async (nodeId, ct) => await manager.DeleteNodeAsync(manager.SystemContext, nodeId, ct)
+                async (node, ct) => await manager.AddressSpace.AddNodeAsync(node, ct).ConfigureAwait(false),
+                async (nodeId, ct) => await manager.AddressSpace.RemoveNodeAsync(nodeId, ct)
                     .ConfigureAwait(false),
                 manager.CheckManagementAccess,
                 options.XRegistryEvents)

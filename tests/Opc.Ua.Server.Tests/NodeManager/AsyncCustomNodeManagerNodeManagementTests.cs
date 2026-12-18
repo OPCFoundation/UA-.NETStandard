@@ -1296,14 +1296,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Throws(failure);
 
                 await Assert.ThatAsync(
-                    async () => await h.Manager.DeleteNodeAsync(
-                        h.Context, childId, emitModelChange, CancellationToken.None).ConfigureAwait(false),
+                    async () => await h.Manager.AddressSpace.RemoveNodeAsync(
+                        childId,
+                        new RemoveNodeOptions { EmitModelChange = emitModelChange },
+                        CancellationToken.None).ConfigureAwait(false),
                     Throws.TypeOf<InvalidOperationException>().And.SameAs(failure)).ConfigureAwait(false);
             }
             else
             {
-                bool deleted = await h.Manager.DeleteNodeAsync(
-                    h.Context, childId, emitModelChange, CancellationToken.None).ConfigureAwait(false);
+                bool deleted = await h.Manager.AddressSpace.RemoveNodeAsync(
+                    childId,
+                    new RemoveNodeOptions { EmitModelChange = emitModelChange },
+                    CancellationToken.None).ConfigureAwait(false);
                 Assert.That(deleted, Is.True);
             }
 
@@ -2232,29 +2236,28 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 return RemoveRootNotifierAsync(node);
             }
 
-            public ValueTask AddPredefinedNodeAsyncPublic(ISystemContext context, NodeState node, CancellationToken ct = default)
+            public async ValueTask AddPredefinedNodeAsyncPublic(ISystemContext context, NodeState node, CancellationToken ct = default)
             {
-                return AddPredefinedNodeAsync(context, node, PredefinedNodeRegistration.TopLevel, ct);
+                await RegisterSubtreeAsync(context, node, PredefinedNodeRegistration.TopLevel, ct).ConfigureAwait(false);
             }
 
             /// <summary>
-            /// Runs before a node is registered, to interleave another registration.
+            /// Runs before an object instance is indexed, to interleave another registration.
             /// </summary>
             public Action<NodeState>? BeforeRegistration { get; set; }
 
-            protected override ValueTask AddPredefinedNodeAsync(
-                ISystemContext context,
-                NodeState node,
-                PredefinedNodeRegistration registration,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                BeforeRegistration?.Invoke(node);
-                return base.AddPredefinedNodeAsync(context, node, registration, cancellationToken);
+                base.DefineAddressSpace(definition);
+                // an instance hook runs inside the registration, before the node is indexed.
+                definition.OnInstanceOf<BaseInstanceState>(
+                    ObjectTypeIds.BaseObjectType,
+                    (_, node) => BeforeRegistration?.Invoke(node));
             }
 
             public void AddPredefinedNodeSynchronouslyPublic(NodeState node)
             {
-                AddPredefinedNodeSynchronously(node);
+                AddressSpace.AddNode(node);
             }
 
             public void SeedRootNotifier(NodeId nodeId)

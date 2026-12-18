@@ -2169,15 +2169,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Interlocked.Increment(ref m_readinessCompletedCount);
             }
 
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-                if (PreparationFailure is not null)
+                base.DefineAddressSpace(definition);
+                // fails the preparation after the address space is complete.
+                definition.OnActivated((_, _) =>
                 {
-                    throw PreparationFailure;
-                }
+                    if (PreparationFailure is not null)
+                    {
+                        throw PreparationFailure;
+                    }
+                    return default;
+                });
             }
 
             public override async ValueTask DeleteAddressSpaceAsync(CancellationToken cancellationToken = default)
@@ -2238,15 +2241,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
             internal int DisposeCount => Volatile.Read(ref m_disposeCount);
 
             /// <inheritdoc/>
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-                new HistorianBuilder(SystemContext.Server)
-                    .UseProvider(m_provider)
-                    .RegisterAsDefault();
-                Interlocked.Increment(ref m_addressSpaceRegistrationCount);
+                base.DefineAddressSpace(definition);
+                definition.OnActivated((_, _) =>
+                {
+                    new HistorianBuilder(SystemContext.Server)
+                        .UseProvider(m_provider)
+                        .RegisterAsDefault();
+                    Interlocked.Increment(ref m_addressSpaceRegistrationCount);
+                    return default;
+                });
             }
 
             /// <inheritdoc/>

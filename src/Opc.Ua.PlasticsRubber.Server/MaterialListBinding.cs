@@ -183,12 +183,13 @@ namespace Opc.Ua.PlasticsRubber.Server
                     }
                     added.Add(new KeyValuePair<int, MaterialState>(entry.Number, material));
                     Node.AddChild(material);
-                    await m_owner.AddPredefinedNodeAsync(material, ct).ConfigureAwait(false);
+                    // the list versions itself and reports one model change per snapshot.
+                    await m_owner.AddressSpace.AddNodeAsync(material, new AddNodeOptions { EmitModelChange = false }, ct).ConfigureAwait(false);
                 }
                 for (int index = 0; index < removed.Count; index++)
                 {
                     MaterialState material = removed[index].Value;
-                    await m_owner.DeleteNodeAsync(m_owner.SystemContext, material.NodeId, ct).ConfigureAwait(false);
+                    await m_owner.AddressSpace.RemoveNodeAsync(material.NodeId, ct).ConfigureAwait(false);
                     Node.RemoveChild(material);
                 }
             }
@@ -278,8 +279,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                 try
                 {
                     Node.RemoveChild(material);
-                    await m_owner.DeleteNodeAsync(
-                        m_owner.SystemContext, material.NodeId, CancellationToken.None).ConfigureAwait(false);
+                    await m_owner.AddressSpace.RemoveNodeAsync(material.NodeId, CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (Exception failure)
                 {
@@ -293,7 +293,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                     if (m_owner.FindPredefinedNode<NodeState>(entry.Value.NodeId) == null)
                     {
                         Node.AddChild(entry.Value);
-                        await m_owner.AddPredefinedNodeAsync(entry.Value, CancellationToken.None).ConfigureAwait(false);
+                        await m_owner.AddressSpace.AddNodeAsync(entry.Value, CancellationToken.None).ConfigureAwait(false);
                     }
                 }
                 catch (Exception failure)
