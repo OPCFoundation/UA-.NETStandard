@@ -13,7 +13,7 @@ namespace Opc.Ua.Client.ComplexTypes
     /// Factory function for the default complex type builder
     /// using classes created with Reflection.Emit.
     /// </summary>
-    public class ComplexTypeBuilderFactory : IComplexTypeFactory, IDiscardableTypeFactory
+    public class ComplexTypeBuilderFactory : IDiscardableTypeFactory
     {
         private readonly AssemblyModule m_moduleFactory;
 
@@ -56,9 +56,15 @@ namespace Opc.Ua.Client.ComplexTypes
         }
 
         /// <inheritdoc/>
-        void IDiscardableTypeFactory.DiscardType(QualifiedName name, IEncodeableType type)
+        void IDiscardableTypeFactory.CommitType(QualifiedName name, IEncodeableType type)
         {
-            m_moduleFactory.DiscardType(name, type);
+            m_moduleFactory.CompleteType(name, type, discard: false);
+        }
+
+        /// <inheritdoc/>
+        void IDiscardableTypeFactory.DiscardType(QualifiedName name, IEncodeableType? type)
+        {
+            m_moduleFactory.CompleteType(name, type, discard: true);
         }
 
         /// <summary>

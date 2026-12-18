@@ -576,6 +576,28 @@ using var complexTypeSystem = ComplexTypeSystem.Create(
 await complexTypeSystem.LoadAsync();
 ```
 
+If a factory reserves names or makes types visible before registration, implement
+`IDiscardableTypeFactory`. The loader calls `CommitType` after registration. It calls
+`DiscardType` if the model changes during emission, or if emission fails. The type
+argument is `null` when the builder threw before it returned a type. Discard only the
+pending attempt. Keep previously registered types available.
+
+If your factory wraps another factory, forward both calls:
+
+```csharp
+public sealed class FactoryDecorator(IDiscardableTypeFactory inner) : IDiscardableTypeFactory
+{
+    public IComplexTypeBuilder Create(string targetNamespace, int targetNamespaceIndex, string? moduleName = null)
+        => inner.Create(targetNamespace, targetNamespaceIndex, moduleName);
+
+    public IReadOnlyList<IType> GetTypes() => inner.GetTypes();
+
+    public void CommitType(QualifiedName name, IEncodeableType type) => inner.CommitType(name, type);
+
+    public void DiscardType(QualifiedName name, IEncodeableType? type) => inner.DiscardType(name, type);
+}
+```
+
 ### Working with Telemetry and Logging
 
 Pass the session's telemetry context, or an application-provided `ITelemetryContext`,

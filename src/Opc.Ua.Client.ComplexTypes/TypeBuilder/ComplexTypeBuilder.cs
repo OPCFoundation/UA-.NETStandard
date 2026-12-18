@@ -141,10 +141,8 @@ namespace Opc.Ua.Client.ComplexTypes
                     $"The structure has more than " +
                     $"{Encoders.StructureWithOptionalFields.MaxOptionalFields} optional fields.");
             }
-            TypeBuilder structureBuilder = m_moduleBuilder.DefineType(
-                m_moduleFactory.GetAvailableTypeName(GetFullQualifiedTypeName(name), name),
-                TypeAttributes.Public,
-                baseType);
+            TypeBuilder structureBuilder = m_moduleFactory.DefineStructure(
+                GetFullQualifiedTypeName(name), name, baseType);
             structureBuilder.DataContractAttribute(TargetNamespace);
             structureBuilder.StructureDefinitionAttribute(structureDefinition);
             return new ComplexTypeFieldBuilder(structureBuilder, structureDefinition.StructureType);
@@ -178,7 +176,7 @@ namespace Opc.Ua.Client.ComplexTypes
                 binaryEncodingId,
                 xmlEncodingId,
                 enumDefinition);
-            m_moduleFactory.AddRuntimeType(type);
+            m_moduleFactory.AddRuntimeType(typeName, type);
             return type;
         }
 

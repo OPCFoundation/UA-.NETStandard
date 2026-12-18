@@ -426,7 +426,14 @@ namespace Opc.Ua.Schema.Tests
         [TestCase(true, false)]
         [TestCase(false, true)]
         [TestCase(true, true)]
-        public async Task EncodingInvalidationDuringFieldResolutionAsync(bool dictionary, bool persistent)
+        [TestCase(false, false, typeof(DataTypeNotSupportedException))]
+        [TestCase(false, false, typeof(ServiceResultException))]
+        [TestCase(true, false, typeof(ServiceResultException))]
+        [TestCase(false, true, typeof(DataTypeNotSupportedException))]
+        public async Task EncodingInvalidationDuringFieldResolutionAsync(
+            bool dictionary,
+            bool persistent,
+            Type? failure = null)
         {
             NodeId id = TestIds.StructureNodeId;
             var primitive = new NodeId(7801, SchemaTestData.TestNamespaceIndex);
@@ -435,6 +442,9 @@ namespace Opc.Ua.Schema.Tests
                 UseLoadScope = true,
                 InvalidateOnSuperType = primitive,
                 SuperTypeInvalidationsRemaining = persistent ? 10 : 1,
+                SuperTypeFailure = failure == null ? null : failure == typeof(DataTypeNotSupportedException)
+                    ? new DataTypeNotSupportedException("The field type has changed.")
+                    : new ServiceResultException(StatusCodes.BadNodeIdUnknown),
                 ReplacementOnInvalidation = persistent
                     ? null
                     : CreateConcreteStructure(id, "UpdatedStructure", DataTypeIds.Int64)
@@ -1344,6 +1354,8 @@ namespace Opc.Ua.Schema.Tests
 
             public int SuperTypeInvalidationsRemaining { get; set; }
 
+            public Exception? SuperTypeFailure { get; set; }
+
             public DataTypeNode? ReplacementOnInvalidation { get; set; }
 
             public bool InvalidateOnEnumRead { get; set; }
@@ -1537,6 +1549,10 @@ namespace Opc.Ua.Schema.Tests
                         AddDataType(ReplacementOnInvalidation, DataTypeIds.Structure);
                     }
                     _ = Interlocked.Increment(ref m_generation);
+                    if (SuperTypeFailure != null)
+                    {
+                        throw SuperTypeFailure;
+                    }
                 }
                 return m_superTypes.TryGetValue(typeId, out NodeId superType) ? superType : NodeId.Null;
             }

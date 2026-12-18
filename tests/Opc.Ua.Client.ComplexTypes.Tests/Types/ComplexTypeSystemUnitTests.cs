@@ -365,6 +365,58 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
         }
 
         /// <summary>
+        /// An external decorator can forward cleanup even if the builder throws before returning a type.
+        /// </summary>
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        [TestCase(false, true)]
+        public async Task DecoratedFactoryRetriesFailedEmissionAsync(bool emit, bool finishType)
+        {
+            IDiscardableTypeFactory inner = emit ? new ComplexTypeBuilderFactory() : new DefaultComplexTypeFactory();
+            var resolver = new EmissionResolver(inner, 0);
+            _ = CreateCarTypeResolver(out DataTypeNode node, out _, resolver);
+            IComplexTypeBuilder builder = inner.Create(Namespaces.MockResolverUrl, node.NodeId.NamespaceIndex);
+            var decoratedBuilder = new Mock<IComplexTypeBuilder>(MockBehavior.Strict);
+            decoratedBuilder.Setup(b => b.AddStructuredType(node.BrowseName, It.IsAny<StructureDefinition>()))
+                .Returns((QualifiedName name, StructureDefinition definition) =>
+                {
+                    IComplexTypeFieldBuilder fields = builder.AddStructuredType(name, definition);
+                    if (resolver.Changes != 0)
+                    {
+                        return fields;
+                    }
+                    if (finishType)
+                    {
+                        _ = fields.CreateType();
+                    }
+                    resolver.Invalidate();
+                    throw new DataTypeNotSupportedException("The model changed during emission.");
+                });
+            var factory = new Mock<IDiscardableTypeFactory>(MockBehavior.Strict);
+            factory.Setup(f => f.Create(Namespaces.MockResolverUrl, node.NodeId.NamespaceIndex, null))
+                .Returns(decoratedBuilder.Object);
+            factory.Setup(f => f.GetTypes()).Returns(inner.GetTypes);
+            factory.Setup(f => f.DiscardType(node.BrowseName, null))
+                .Callback<QualifiedName, IEncodeableType?>(inner.DiscardType);
+            factory.Setup(f => f.CommitType(node.BrowseName, It.IsAny<IEncodeableType>()))
+                .Callback<QualifiedName, IEncodeableType>(inner.CommitType);
+            using var system = new ComplexTypeSystem(resolver, factory.Object, NUnitTelemetryContext.Create());
+
+            IType? loaded = await system.LoadTypeAsync(node.NodeId, throwOnError: true).ConfigureAwait(false);
+
+            Assert.That(loaded, Is.Not.Null);
+            factory.Verify(f => f.DiscardType(node.BrowseName, null), Times.Once);
+            factory.Verify(f => f.CommitType(node.BrowseName, It.IsAny<IEncodeableType>()), Times.Once);
+            // A subsequent attempt that fails before reserving anything must not hide the registered type.
+            inner.DiscardType(node.BrowseName, null);
+            Assert.That(system.GetDefinedTypes(), Is.EqualTo(new[] { loaded!.XmlName }));
+            Assert.That(inner.GetTypes().Single().Type, Is.EqualTo(loaded.Type));
+            var current = NodeId.ToExpandedNodeId(node.References[0].TargetId.InnerNodeId, resolver.NamespaceUris);
+            Assert.That(resolver.Factory.TryGetEncodeableType(current, out var type), Is.True);
+            Assert.That(type!.CreateInstance().BinaryEncodingId, Is.EqualTo(current));
+        }
+
+        /// <summary>
         /// Clearing the data type cache removes loaded definitions but keeps created types.
         /// </summary>
         [Test]
@@ -763,14 +815,19 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
                         emitted.Type != DiscardedType)
                     {
                         DiscardedType = emitted.Type;
-                        Changes++;
-                        DataTypeNode node = DataTypeNodes.Values.OfType<DataTypeNode>().Single();
-                        node.References = [];
-                        uint nextId = 7100 + (uint)Changes * 2;
-                        AddEncodingNodes(this, node, node.NodeId.NamespaceIndex, ref nextId);
+                        Invalidate();
                     }
                     return Changes;
                 }
+            }
+
+            public void Invalidate()
+            {
+                Changes++;
+                DataTypeNode node = DataTypeNodes.Values.OfType<DataTypeNode>().Single();
+                node.References = [];
+                uint nextId = 7100 + (uint)Changes * 2;
+                AddEncodingNodes(this, node, node.NodeId.NamespaceIndex, ref nextId);
             }
 
             public IComplexTypeLoadScope BeginLoad()

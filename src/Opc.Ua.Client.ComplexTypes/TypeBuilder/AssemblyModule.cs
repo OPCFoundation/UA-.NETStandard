@@ -40,15 +40,15 @@ namespace Opc.Ua.Client.ComplexTypes
         /// Get the types defined in this assembly.
         /// </summary>
         [RequiresUnreferencedCode(
-            "Uses Assembly.GetTypes which requires unreferenced code.")]
+            "Uses ModuleBuilder.GetTypes which requires unreferenced code.")]
         public Type[] GetTypes()
         {
-            Type[] types = m_assemblyBuilder.GetTypes();
+            Type[] types = m_moduleBuilder.GetTypes();
             lock (m_runtimeTypesLock)
             {
-                return m_discardedTypes == null
+                return m_discardedNames == null
                     ? types
-                    : Array.FindAll(types, type => !m_discardedTypes.Contains(type));
+                    : Array.FindAll(types, type => !m_discardedNames.Contains(type.FullName!));
             }
         }
 
@@ -56,28 +56,50 @@ namespace Opc.Ua.Client.ComplexTypes
         /// Reflection.Emit cannot remove a type from the module. Hide discarded types and
         /// reserve a different CLR namespace for replacements, keeping the wire name intact.
         /// </summary>
-        internal void DiscardType(QualifiedName name, IEncodeableType type)
+        internal void CompleteType(QualifiedName name, IEncodeableType? type, bool discard)
         {
             lock (m_runtimeTypesLock)
             {
-                if (!m_runtimeTypes.Remove(type))
+                if (m_pendingRuntimeTypes.TryGetValue(name, out IType? runtimeType) &&
+                    (type == null || ReferenceEquals(type, runtimeType)))
                 {
-                    (m_discardedTypes ??= []).Add(type.Type);
-                    (m_retryNames ??= [])[name] = m_discardedTypes.Count;
+                    m_pendingRuntimeTypes.Remove(name);
+                    if (discard)
+                    {
+                        m_runtimeTypes.Remove(runtimeType);
+                    }
+                    return;
+                }
+                if (m_pendingNames.TryGetValue(name, out string? fullName) &&
+                    (type == null || type.Type.FullName == fullName))
+                {
+                    m_pendingNames.Remove(name);
+                    if (discard)
+                    {
+                        (m_discardedNames ??= new(StringComparer.Ordinal)).Add(fullName);
+                        (m_retryNames ??= [])[name] = m_discardedNames.Count;
+                    }
                 }
             }
         }
 
         /// <summary>
-        /// Returns the original CLR name unless an earlier emission for this type was discarded.
+        /// Track the reserved name before attributes or fields can fail to emit.
         /// </summary>
-        internal string GetAvailableTypeName(string fullName, QualifiedName name)
+        internal TypeBuilder DefineStructure(
+            string fullName,
+            QualifiedName name,
+            [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] Type baseType)
         {
             lock (m_runtimeTypesLock)
             {
-                return m_retryNames != null && m_retryNames.TryGetValue(name, out int attempt)
-                    ? $"Retry{attempt}.{fullName}"
-                    : fullName;
+                if (m_retryNames != null && m_retryNames.TryGetValue(name, out int attempt))
+                {
+                    fullName = $"Retry{attempt}.{fullName}";
+                }
+                TypeBuilder builder = m_moduleBuilder.DefineType(fullName, TypeAttributes.Public, baseType);
+                m_pendingNames[name] = builder.FullName!;
+                return builder;
             }
         }
 
@@ -85,11 +107,12 @@ namespace Opc.Ua.Client.ComplexTypes
         /// Register a type that is created without Reflection.Emit,
         /// e.g. a Structure-backed OptionSet sub-type.
         /// </summary>
-        internal void AddRuntimeType(IType type)
+        internal void AddRuntimeType(QualifiedName name, IType type)
         {
             lock (m_runtimeTypesLock)
             {
                 m_runtimeTypes.Add(type);
+                m_pendingRuntimeTypes[name] = type;
             }
         }
 
@@ -108,7 +131,9 @@ namespace Opc.Ua.Client.ComplexTypes
         private readonly ModuleBuilder m_moduleBuilder;
         private readonly List<IType> m_runtimeTypes = [];
         private readonly Lock m_runtimeTypesLock = new();
-        private HashSet<Type>? m_discardedTypes;
+        private readonly Dictionary<QualifiedName, string> m_pendingNames = [];
+        private readonly Dictionary<QualifiedName, IType> m_pendingRuntimeTypes = [];
+        private HashSet<string>? m_discardedNames;
         private Dictionary<QualifiedName, int>? m_retryNames;
         private const string kOpcTypesModuleName = "Opc.Ua.ComplexTypes.Module";
     }

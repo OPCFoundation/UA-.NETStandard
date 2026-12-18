@@ -1401,30 +1401,37 @@ namespace Opc.Ua
                 IEncodeableType? type;
                 DataTypeDefinition? resolvedDefinition;
                 List<ExpandedNodeId>? missingTypes = null;
-                if (definition != null)
+                try
                 {
-                    try
+                    if (definition != null)
                     {
                         (type, missingTypes, resolvedDefinition) = await AddStructuredTypeAsync(
                             builder, definition, node.BrowseName, normalizedId, encodings, ct).ConfigureAwait(false);
                     }
-                    catch (DataTypeNotSupportedException) when (dictionary == null)
+                    else
                     {
-                        m_logger.SkipTypeNotSupported(node.BrowseName.Name);
-                        return (null, null);
-                    }
-                    catch (Exception ex) when (dictionary == null &&
-                        ex is not UnstableTypeDiscoveryException and not OperationCanceledException)
-                    {
-                        // Only construction failures can be missing dependencies. Let Browse
-                        // and registration errors propagate to the caller.
-                        return (null, null);
+                        (type, resolvedDefinition) = await AddOptionSetTypeAsync(
+                            builder, node, normalizedId, encodings, ct).ConfigureAwait(false);
                     }
                 }
-                else
+                catch (Exception ex) when (ex is not UnstableTypeDiscoveryException and not OperationCanceledException
+                    and not OutOfMemoryException)
                 {
-                    (type, resolvedDefinition) = await AddOptionSetTypeAsync(
-                        builder, node, normalizedId, encodings, ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    if (!encodings.IsCurrent)
+                    {
+                        continue;
+                    }
+                    if (dictionary != null || definition == null)
+                    {
+                        throw;
+                    }
+                    if (ex is DataTypeNotSupportedException)
+                    {
+                        m_logger.SkipTypeNotSupported(node.BrowseName.Name);
+                    }
+                    // A current structure can still have missing dependencies.
+                    return (null, null);
                 }
 
                 if (!encodings.IsCurrent || ct.IsCancellationRequested)
@@ -1444,6 +1451,7 @@ namespace Opc.Ua
                     }
                     AddEncodeableType(typeId, type);
                     AddDataTypeDefinitionToCache(node.NodeId, node.BrowseName, resolvedDefinition);
+                    (m_complexTypeBuilderFactory as IDiscardableTypeFactory)?.CommitType(node.BrowseName, type);
                 }
                 return (type, missingTypes);
             }
@@ -1497,14 +1505,21 @@ namespace Opc.Ua
                 enumDefinition.IsOptionSet = true;
             }
 
-            IEncodeableType optionSetType = complexTypeBuilder.AddOptionSetType(
-                name,
-                typeId,
-                encodings.BinaryId,
-                encodings.XmlId,
-                enumDefinition);
-
-            return (optionSetType, enumDefinition);
+            try
+            {
+                IEncodeableType optionSetType = complexTypeBuilder.AddOptionSetType(
+                    name,
+                    typeId,
+                    encodings.BinaryId,
+                    encodings.XmlId,
+                    enumDefinition);
+                return (optionSetType, enumDefinition);
+            }
+            catch
+            {
+                (m_complexTypeBuilderFactory as IDiscardableTypeFactory)?.DiscardType(name, null);
+                throw;
+            }
         }
 
         /// <summary>
@@ -1636,9 +1651,36 @@ namespace Opc.Ua
                 structureDefinition.Fields = resolvedFields;
             }
 
-            IComplexTypeFieldBuilder fieldBuilder = complexTypeBuilder.AddStructuredType(
-                typeName,
-                structureDefinition);
+            try
+            {
+                IEncodeableType type = EmitStructure(
+                    complexTypeBuilder,
+                    structureDefinition,
+                    typeName,
+                    complexTypeId,
+                    encodings,
+                    typeList,
+                    allowSubTypes);
+                return (type, missingTypes, structureDefinition);
+            }
+            catch
+            {
+                // DefineType can reserve the name even if the builder never returns a type.
+                (m_complexTypeBuilderFactory as IDiscardableTypeFactory)?.DiscardType(typeName, null);
+                throw;
+            }
+        }
+
+        private IEncodeableType EmitStructure(
+            IComplexTypeBuilder complexTypeBuilder,
+            StructureDefinition structureDefinition,
+            QualifiedName typeName,
+            ExpandedNodeId complexTypeId,
+            EncodingSnapshot encodings,
+            List<IType?> typeList,
+            bool allowSubTypes)
+        {
+            IComplexTypeFieldBuilder fieldBuilder = complexTypeBuilder.AddStructuredType(typeName, structureDefinition);
 
             fieldBuilder.AddTypeIdAttribute(complexTypeId, encodings.BinaryId, encodings.XmlId);
 
@@ -1673,7 +1715,7 @@ namespace Opc.Ua
                 order++;
             }
 
-            return (fieldBuilder.CreateType(), missingTypes, structureDefinition);
+            return fieldBuilder.CreateType();
         }
 
         private void AddDataTypeDefinitionToCache(
