@@ -899,6 +899,13 @@ number and epoch, not just the truncated wire sequence. Both peers must use this
 record authentication; implementations that authenticate only the truncated
 sequence are not wire-compatible. AEAD profile record authentication is unchanged.
 
+DTLS 1.3 key derivation uses the RFC 9147 §5.9 `"dtls13"` HKDF label prefix and
+hash-length zero input keying material for master-secret extraction. Because
+this changes both handshake and application keys, an updated `opc.dtls://`
+endpoint cannot communicate with an older build that used the `"tls13 "` prefix
+or empty master-secret input; coordinate upgrades of both publisher and
+subscriber endpoints together.
+
 ### MQTT (3.1.1 / 5.0)
 
 Implemented in `Opc.Ua.PubSub.Mqtt` on top of MQTTnet. Wire profiles
