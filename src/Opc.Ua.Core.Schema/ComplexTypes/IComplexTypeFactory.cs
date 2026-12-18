@@ -6,6 +6,27 @@ using System.Collections.Generic;
 namespace Opc.Ua
 {
     /// <summary>
+    /// Optional support for rolling back a type that could not be registered.
+    /// Decorators should forward both calls to the factory that created the builder.
+    /// </summary>
+    public interface IDiscardableTypeFactory : IComplexTypeFactory
+    {
+        /// <summary>
+        /// Finish the pending emission after the loader registers the type. A later
+        /// failed attempt with the same browse name must not discard this type.
+        /// </summary>
+        void CommitType(QualifiedName name, IEncodeableType type);
+
+        /// <summary>
+        /// Exclude the abandoned emission from <see cref="IComplexTypeFactory.GetTypes"/>
+        /// and allow another attempt with the same name.
+        /// </summary>
+        /// <param name="name">The browse name passed to the builder.</param>
+        /// <param name="type">The emitted type, or null if emission threw before returning it.</param>
+        void DiscardType(QualifiedName name, IEncodeableType? type);
+    }
+
+    /// <summary>
     /// Factory class for the complex type builder.
     /// </summary>
     public interface IComplexTypeFactory

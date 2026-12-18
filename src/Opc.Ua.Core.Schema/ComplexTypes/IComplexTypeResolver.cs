@@ -1,12 +1,40 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace Opc.Ua
 {
+    /// <summary>
+    /// Keeps discovery results available for one load without extending the lifetime of the session cache.
+    /// </summary>
+    internal interface IComplexTypeLoadScope : IDisposable
+    {
+        /// <summary>
+        /// Gets the current generation of discovery data.
+        /// </summary>
+        long Generation { get; }
+    }
+
+    /// <summary>
+    /// Provides a generation-aware scope for one complex type load.
+    /// </summary>
+    internal interface IComplexTypeLoadScopeProvider
+    {
+        /// <summary>
+        /// Starts an isolated discovery scope, if the resolver supports one.
+        /// </summary>
+        IComplexTypeLoadScope? BeginLoad();
+
+        /// <summary>
+        /// Reads missing encoding metadata for the structures selected for registration.
+        /// </summary>
+        ValueTask PrefetchIncompleteEncodingsAsync(List<INode> types, CancellationToken ct);
+    }
+
     /// <summary>
     /// Interface for the complex type builder.
     /// </summary>

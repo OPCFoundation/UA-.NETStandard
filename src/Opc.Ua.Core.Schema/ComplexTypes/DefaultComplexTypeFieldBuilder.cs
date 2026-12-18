@@ -106,7 +106,7 @@ namespace Opc.Ua
             }
             if (m_structureToBuild != null)
             {
-                m_defaultComplexTypeBuilder.OnTypeCreated(m_structureToBuild);
+                m_defaultComplexTypeBuilder.OnTypeCreated(m_name, m_structureToBuild);
             }
             // m_structureToBuild may still be null when StructureType is unrecognized;
             // callers historically receive a null IEncodeableType (and observe an NRE on
