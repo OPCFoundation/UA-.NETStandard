@@ -16,7 +16,7 @@ namespace Opc.Ua.Client.ComplexTypes
     /// <summary>
     /// Implements the complex type resolver for a Session using a cache.
     /// </summary>
-    public class NodeCacheResolver : IComplexTypeResolver, IDisposable
+    public class NodeCacheResolver : IComplexTypeResolver, IComplexTypeLoadScopeProvider, IDisposable
     {
         /// <summary>
         /// Initializes the type resolver with a session to load the custom type information.
@@ -111,6 +111,12 @@ namespace Opc.Ua.Client.ComplexTypes
         public NodeIdDictionary<DataDictionary> DataTypeSystem { get; } = [];
 
         /// <inheritdoc/>
+        IComplexTypeLoadScope? IComplexTypeLoadScopeProvider.BeginLoad()
+        {
+            return (m_nodeCache as NodeCache)?.BeginDiscovery() as IComplexTypeLoadScope;
+        }
+
+        /// <inheritdoc/>
         public async Task<IReadOnlyDictionary<NodeId, DataDictionary>> LoadDataTypeSystem(
             NodeId dataTypeSystem = default,
             CancellationToken ct = default)
@@ -183,7 +189,7 @@ namespace Opc.Ua.Client.ComplexTypes
                         ct)
                         .ConfigureAwait(false);
                 }
-                catch (ServiceResultException exception)
+                catch (ServiceResultException exception) when (exception is not UnstableTypeDiscoveryException)
                 {
                     m_logger.DictionaryLoadErrorDictionaryDitionaryIdErrorMessage(
                         dictionaryNodeId, exception.Message);
@@ -288,7 +294,7 @@ namespace Opc.Ua.Client.ComplexTypes
                         }
                         DataTypeSystem[dictionaryId] = dictionaryToLoad;
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (ex is not UnstableTypeDiscoveryException)
                     {
                         m_logger.DictionaryLoadErrorDictionaryDitionaryIdErrorMessage(
                             r.NodeId,
@@ -339,41 +345,59 @@ namespace Opc.Ua.Client.ComplexTypes
             string[] supportedEncodings,
             CancellationToken ct = default)
         {
-            ArrayOf<INode> references = await FindReferencesAsync(
-                nodeId,
-                ReferenceTypeIds.HasEncoding,
-                false,
-                ct)
-                .ConfigureAwait(false);
-            references = references.Filter(r =>
-            {
-                if (r is { BrowseName.Name.Length: > 0 })
-                {
-                    return true;
-                }
-                if (r is not null)
-                {
-                    m_logger.UnresolvedEncodingTarget(nodeId, r.NodeId);
-                }
-                return false;
-            });
+            ct.ThrowIfCancellationRequested();
+            var ids = new List<NodeId>();
+            ExpandedNodeId binary = default;
+            ExpandedNodeId xml = default;
 
-            ExpandedNodeId binaryEncodingId = references
-                .Find(r => r.BrowseName.Name == BrowseNames.DefaultBinary)?
-                .NodeId ??
-                ExpandedNodeId.Null;
-            binaryEncodingId = NormalizeExpandedNodeId(binaryEncodingId);
-            ExpandedNodeId xmlEncodingId = references
-                .Find(r => r.BrowseName.Name == BrowseNames.DefaultXml)?
-                .NodeId ??
-                ExpandedNodeId.Null;
-            xmlEncodingId = NormalizeExpandedNodeId(xmlEncodingId);
-            return (
-                references
-                    .Filter(r => supportedEncodings.Contains(r.BrowseName.Name))
-                    .ConvertAll(r => ExpandedNodeId.ToNodeId(r.NodeId, NamespaceUris)),
-                binaryEncodingId,
-                xmlEncodingId);
+            // A complete HasEncoding description saves a Read and Browse of the encoding object.
+            if (m_nodeCache is NodeCache cache &&
+                cache.TryGetDiscoveredReferences(
+                    ExpandedNodeId.ToNodeId(nodeId, NamespaceUris),
+                    out ArrayOf<ReferenceDescription> discovered) &&
+                !NeedsEncodingRead(cache, discovered))
+            {
+                foreach (ReferenceDescription reference in discovered)
+                {
+                    if (IsEncoding(reference))
+                    {
+                        AddEncoding(reference.NodeId, reference.BrowseName.Name!);
+                    }
+                }
+            }
+            else
+            {
+                ArrayOf<INode> references = await FindReferencesAsync(
+                    nodeId, ReferenceTypeIds.HasEncoding, false, ct).ConfigureAwait(false);
+                foreach (INode reference in references)
+                {
+                    if (reference is { BrowseName.Name.Length: > 0 })
+                    {
+                        AddEncoding(reference.NodeId, reference.BrowseName.Name);
+                    }
+                    else if (reference is not null)
+                    {
+                        m_logger.UnresolvedEncodingTarget(nodeId, reference.NodeId);
+                    }
+                }
+            }
+            return (ids.ToArrayOf(), NormalizeExpandedNodeId(binary), NormalizeExpandedNodeId(xml));
+
+            void AddEncoding(ExpandedNodeId id, string name)
+            {
+                if (binary.IsNull && name == BrowseNames.DefaultBinary)
+                {
+                    binary = id;
+                }
+                if (xml.IsNull && name == BrowseNames.DefaultXml)
+                {
+                    xml = id;
+                }
+                if (supportedEncodings.Contains(name))
+                {
+                    ids.Add(ExpandedNodeId.ToNodeId(id, NamespaceUris));
+                }
+            }
         }
 
         /// <inheritdoc/>
@@ -816,6 +840,57 @@ namespace Opc.Ua.Client.ComplexTypes
                         dictName,
                         datatypeId.NamespaceIndex);
                 }
+            }
+        }
+
+        private static bool IsEncoding(ReferenceDescription reference)
+        {
+            return reference.IsForward &&
+                reference.ReferenceTypeId == ReferenceTypeIds.HasEncoding &&
+                !reference.NodeId.IsNull;
+        }
+
+        private static bool NeedsEncodingRead(NodeCache cache, ArrayOf<ReferenceDescription> references)
+        {
+            foreach (ReferenceDescription reference in references)
+            {
+                if (IsEncoding(reference) && !cache.IsEncodingNameCurrent(reference))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <inheritdoc/>
+        async ValueTask IComplexTypeLoadScopeProvider.PrefetchIncompleteEncodingsAsync(
+            List<INode> types,
+            CancellationToken ct)
+        {
+            if (m_nodeCache is not NodeCache cache)
+            {
+                return;
+            }
+            List<NodeId>? targets = null;
+            foreach (INode type in types)
+            {
+                if (type is not DataTypeNode { IsAbstract: false } dataType ||
+                    !cache.TryGetDiscoveredReferences(dataType.NodeId, out ArrayOf<ReferenceDescription> references) ||
+                    !NeedsEncodingRead(cache, references))
+                {
+                    continue;
+                }
+                foreach (ReferenceDescription reference in references)
+                {
+                    if (IsEncoding(reference))
+                    {
+                        (targets ??= []).Add(ExpandedNodeId.ToNodeId(reference.NodeId, cache.NamespaceUris));
+                    }
+                }
+            }
+            if (targets != null)
+            {
+                await cache.GetNodesAsync(targets.ToArrayOf(), ct).ConfigureAwait(false);
             }
         }
 

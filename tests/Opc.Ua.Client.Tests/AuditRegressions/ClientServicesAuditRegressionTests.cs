@@ -297,6 +297,12 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
                         ? throw new ServiceResultException(StatusCodes.BadUserAccessDenied)
                         : new[] { Reference(id.IdentifierAsString + "Target") }.ToArrayOf());
             context
+                .Setup(c => c.FetchReferencesAsync(
+                    null, It.IsAny<ArrayOf<NodeId>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ResultSet<ArrayOf<ReferenceDescription>>(
+                    [[Reference("ReadableTarget")], []],
+                    [ServiceResult.Good, new ServiceResult(StatusCodes.BadUserAccessDenied)]));
+            context
                 .Setup(c => c.FetchNodesAsync(
                     It.IsAny<RequestHeader>(),
                     It.IsAny<ArrayOf<NodeId>>(),
