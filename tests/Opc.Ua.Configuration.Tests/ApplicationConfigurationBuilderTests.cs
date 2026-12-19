@@ -2560,6 +2560,117 @@ namespace Opc.Ua.Configuration.Tests
             }
         }
 
+        [Test]
+        public async Task AddSecurityConfigurationDetectsStoreTypeOfAssignedCertificateManagerAsync()
+        {
+            const string storeTypeName = "BuilderTestProvider";
+            const string pkiRoot = "buildertest:pki";
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var provider = new Mock<ICertificateStoreProvider>();
+            provider.SetupGet(p => p.StoreTypeName).Returns(storeTypeName);
+            provider.Setup(p => p.SupportsStorePath(It.IsAny<string>()))
+                .Returns((string path) => path.StartsWith("buildertest:", StringComparison.Ordinal));
+            var appInstance = new ApplicationInstance(telemetry) { ApplicationName = ApplicationName };
+            await using (appInstance.ConfigureAwait(false))
+            {
+                await using var manager = new CertificateManager(
+                    telemetry,
+                    [provider.Object, new DirectoryStoreProvider(), new X509StoreProvider()]);
+                IApplicationConfigurationBuilderClientSelected client = appInstance
+                    .Build(ApplicationUri, ProductUri)
+                    .AsClient();
+                // A hosted application assigns its certificate manager before the security configuration.
+                appInstance.ApplicationConfiguration!.CertificateManager = manager;
+
+                client.AddSecurityConfiguration(SubjectName, pkiRoot);
+
+                SecurityConfiguration secConfig = appInstance.ApplicationConfiguration.SecurityConfiguration;
+                Assert.Multiple(() =>
+                {
+                    foreach (CertificateIdentifier id in secConfig.ApplicationCertificates)
+                    {
+                        Assert.That(id.StoreType, Is.EqualTo(storeTypeName));
+                        Assert.That(id.StorePath, Is.EqualTo(pkiRoot));
+                    }
+                    foreach (CertificateStoreIdentifier store in new CertificateStoreIdentifier[]
+                    {
+                        secConfig.TrustedPeerCertificates!,
+                        secConfig.TrustedIssuerCertificates!,
+                        secConfig.TrustedHttpsCertificates!,
+                        secConfig.HttpsIssuerCertificates!,
+                        secConfig.TrustedUserCertificates!,
+                        secConfig.UserIssuerCertificates!,
+                        secConfig.RejectedCertificateStore!
+                    })
+                    {
+                        Assert.That(store.StoreType, Is.EqualTo(storeTypeName));
+                        Assert.That(store.StorePath, Is.EqualTo(pkiRoot));
+                    }
+                });
+            }
+        }
+
+        [Test]
+        public async Task ApplicationInstanceStoreProvidersDetectAndValidateCustomStoresAsync()
+        {
+            const string pkiRoot = InstanceProviderStoreProvider.Prefix + "pki";
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var provider = new InstanceProviderStoreProvider();
+            var appInstance = new ApplicationInstance(telemetry) { ApplicationName = ApplicationName };
+            await using (appInstance.ConfigureAwait(false))
+            {
+                // The built-in directory provider is a catch-all and must not claim the path.
+                appInstance.CertificateStoreProviders.Add(new DirectoryStoreProvider());
+                appInstance.CertificateStoreProviders.Add(provider);
+
+                ApplicationConfiguration config = await appInstance
+                    .Build(ApplicationUri, ProductUri)
+                    .AsClient()
+                    .AddSecurityConfiguration(SubjectName, pkiRoot)
+                    .CreateAsync()
+                    .ConfigureAwait(false);
+
+                SecurityConfiguration secConfig = config.SecurityConfiguration;
+                Assert.Multiple(() =>
+                {
+                    foreach (CertificateIdentifier id in secConfig.ApplicationCertificates)
+                    {
+                        Assert.That(id.StoreType, Is.EqualTo(InstanceProviderStoreProvider.Name));
+                        Assert.That(id.StorePath, Is.EqualTo(pkiRoot));
+                    }
+                    Assert.That(secConfig.TrustedPeerCertificates.StoreType, Is.EqualTo(InstanceProviderStoreProvider.Name));
+                    Assert.That(secConfig.TrustedPeerCertificates.StorePath, Is.EqualTo(pkiRoot));
+                    Assert.That(secConfig.RejectedCertificateStore!.StorePath, Is.EqualTo(pkiRoot));
+                    Assert.That(config.CertificateStoreProviders, Does.Contain(provider));
+                    Assert.That(provider.StoresCreated, Is.GreaterThan(0), "Validation must open the stores through the provider.");
+                });
+            }
+        }
+
+        /// <summary>
+        /// A provider whose store type is never registered with the static registry.
+        /// </summary>
+        private sealed class InstanceProviderStoreProvider : ICertificateStoreProvider
+        {
+            public const string Name = "InstanceProviderStoreType";
+
+            public const string Prefix = "instanceprovider:";
+
+            public int StoresCreated { get; private set; }
+
+            public string StoreTypeName => Name;
+
+            public ICertificateStore CreateStore(ITelemetryContext telemetry)
+            {
+                StoresCreated++;
+                return new CertificateIdentifierCollectionStore(telemetry);
+            }
+
+            public bool SupportsStorePath(string storePath)
+            {
+                return storePath != null && storePath.StartsWith(Prefix, StringComparison.Ordinal);
+            }
+        }
         private string m_pkiRoot;
     }
 }

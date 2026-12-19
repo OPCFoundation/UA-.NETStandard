@@ -159,7 +159,14 @@ namespace Opc.Ua
                 try
                 {
                     Certificate? certificate = await m_host.Configuration.SecurityConfiguration
-                        .FindApplicationCertificateAsync(securityPolicy, privateKey: true, telemetry, ct)
+                        .FindApplicationCertificateAsync(
+                            securityPolicy,
+                            privateKey: true,
+                            telemetry,
+                            loadedKeys: null,
+                            loadedKeysApplicationUri: null,
+                            m_host.Configuration.CertificateManager as ICertificateStoreResolver,
+                            ct)
                         .ConfigureAwait(false);
                     if (certificate != null)
                     {

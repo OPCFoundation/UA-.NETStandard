@@ -83,6 +83,49 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// Verifies a session without a channel manager loads its certificate from a store type
+        /// that only a provider of the configuration's certificate manager can open.
+        /// </summary>
+        [Test]
+        public async Task SessionCertificateLoadsFromProviderStoreOfTheCertificateManagerAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            const string storePath = "simhw:session-application";
+            using var provider = new Core.TestFramework.SimulatedHardwareCertificateStoreProvider();
+            using Certificate created = provider.GetStore(storePath).CreateRsaCertificate("CN=ProviderSessionCertificate");
+            await using var manager = new CertificateManager(
+                telemetry,
+                [provider, new DirectoryStoreProvider(), new X509StoreProvider()]);
+            var configuration = new ApplicationConfiguration(telemetry)
+            {
+                CertificateManager = manager,
+                SecurityConfiguration = new SecurityConfiguration
+                {
+                    SendCertificateChain = false,
+                    ApplicationCertificates =
+                    [
+                        new CertificateIdentifier
+                        {
+                            StoreType = Core.TestFramework.SimulatedHardwareCertificateStore.StoreTypeName,
+                            StorePath = storePath,
+                            SubjectName = "CN=ProviderSessionCertificate",
+                            CertificateType = ObjectTypeIds.RsaSha256ApplicationCertificateType
+                        }
+                    ]
+                }
+            };
+
+            using CertificateEntry loaded = await Session.LoadInstanceCertificateEntryAsync(
+                configuration,
+                SecurityPolicies.Basic256Sha256,
+                telemetry,
+                useCertificateRegistry: false).ConfigureAwait(false);
+
+            Assert.That(loaded.Certificate.Thumbprint, Is.EqualTo(created.Thumbprint));
+            Assert.That(loaded.Certificate.HasPrivateKey, Is.True);
+        }
+
+        /// <summary>
         /// Verifies a cancelled certificate load never acquires a reference from the active registry.
         /// </summary>
         [Test]

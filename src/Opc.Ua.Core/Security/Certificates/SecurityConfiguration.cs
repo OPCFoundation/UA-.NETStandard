@@ -165,6 +165,7 @@ namespace Opc.Ua
                 telemetry,
                 loadedKeys: null,
                 loadedKeysApplicationUri: null,
+                storeResolver: null,
                 ct);
         }
 
@@ -181,6 +182,9 @@ namespace Opc.Ua
         /// configuration's keys, or <see langword="null"/>.</param>
         /// <param name="loadedKeysApplicationUri">The application URI the
         /// manager loaded the keys with.</param>
+        /// <param name="storeResolver">The resolver that opens the configured
+        /// stores, such as the application's certificate manager, or
+        /// <see langword="null"/> to open them by store type alone.</param>
         /// <param name="ct">The cancellation token.</param>
         internal async Task<Certificate?> FindApplicationCertificateAsync(
             string securityPolicy,
@@ -188,6 +192,7 @@ namespace Opc.Ua
             ITelemetryContext telemetry,
             CertificateManager? loadedKeys,
             string? loadedKeysApplicationUri,
+            ICertificateStoreResolver? storeResolver,
             CancellationToken ct)
         {
             foreach (NodeId certType in CertificateIdentifier.MapSecurityPolicyToCertificateTypes(
@@ -217,22 +222,24 @@ namespace Opc.Ua
                                 CertificatePasswordProvider,
                                 loadedKeysApplicationUri)
                             ?? await CertificateIdentifierResolver
-                            .LoadPrivateKeyAsync(
+                            .LoadPrivateKeyCoreAsync(
                                 id,
                                 CertificatePasswordProvider,
                                 applicationUri: null,
                                 telemetry,
+                                storeResolver,
                                 ct)
                             .ConfigureAwait(false);
                     }
 
                     return await CertificateIdentifierResolver
-                        .ResolveAsync(
+                        .ResolveCoreAsync(
                             id,
                             registry: null,
                             needPrivateKey: false,
                             applicationUri: null,
                             telemetry,
+                            storeResolver,
                             ct)
                         .ConfigureAwait(false);
                 }
@@ -241,6 +248,7 @@ namespace Opc.Ua
                     certType,
                     privateKey,
                     telemetry,
+                    storeResolver,
                     ct).ConfigureAwait(false);
                 if (certificate != null)
                 {
@@ -258,6 +266,7 @@ namespace Opc.Ua
             NodeId requiredConcreteCertificateType,
             bool privateKey,
             ITelemetryContext telemetry,
+            ICertificateStoreResolver? storeResolver,
             CancellationToken ct)
         {
             foreach (CertificateIdentifier id in (ApplicationCertificates.ToArray() ?? []).Where(certId =>
@@ -276,20 +285,22 @@ namespace Opc.Ua
 
                 Certificate? certificate = privateKey
                     ? await CertificateIdentifierResolver
-                        .LoadPrivateKeyAsync(
+                        .LoadPrivateKeyCoreAsync(
                             candidateId,
                             CertificatePasswordProvider,
                             applicationUri: null,
                             telemetry,
+                            storeResolver,
                             ct)
                         .ConfigureAwait(false)
                     : await CertificateIdentifierResolver
-                        .ResolveAsync(
+                        .ResolveCoreAsync(
                             candidateId,
                             registry: null,
                             needPrivateKey: false,
                             applicationUri: null,
                             telemetry,
+                            storeResolver,
                             ct)
                         .ConfigureAwait(false);
 

@@ -122,7 +122,12 @@ namespace Opc.Ua
             {
                 throw new ArgumentException("Store path must not be null or empty.", nameof(storePath));
             }
-            storeType ??= ResolveStoreType(storePath);
+            // Directory is also the type a configuration infers for any path it
+            // does not recognize, so a provider that claims the path wins over it.
+            if (storeType == null || storeType == CertificateStoreType.Directory)
+            {
+                storeType = ResolveStoreType(storePath);
+            }
 
             ICertificateStore store = CertificateStoreIdentifier.CreateStore(storeType, m_telemetry, m_storeProviders);
             try
@@ -1083,7 +1088,10 @@ namespace Opc.Ua
             }
             try
             {
-                string storeType = string.IsNullOrEmpty(identifier.StoreType)
+                // Resolve Directory too, the way OpenCertificateStore does, so a
+                // provider that claims the path is never served from a snapshot.
+                string storeType = string.IsNullOrEmpty(identifier.StoreType) ||
+                    identifier.StoreType == CertificateStoreType.Directory
                     ? ResolveStoreType(identifier.StorePath!)
                     : identifier.StoreType!;
                 if (storeType != CertificateStoreType.Directory)
@@ -2163,6 +2171,12 @@ namespace Opc.Ua
         /// replacement of a key file could go unnoticed.
         /// </summary>
         private static readonly TimeSpan kLoadedKeyMaxAge = TimeSpan.FromSeconds(30);
+
+        /// <summary>
+        /// The store providers this manager opens stores through.
+        /// </summary>
+        internal IReadOnlyList<ICertificateStoreProvider> StoreProviders => m_storeProviders;
+
         private readonly List<ICertificateStoreProvider> m_storeProviders;
         private readonly CertificateChangeSubject m_changeSubject;
         private readonly ITelemetryContext m_telemetry;

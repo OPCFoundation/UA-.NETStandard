@@ -77,6 +77,128 @@ namespace Opc.Ua
         public string? SourceFilePath { get; private set; }
 
         /// <summary>
+        /// The providers of the custom certificate store types the configuration names.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The list is runtime state and is not serialized. Validation opens the configured
+        /// stores through these providers before the built-in store types, and the
+        /// <see cref="CertificateManager"/> this configuration creates on demand receives them
+        /// too. A manager assigned to <see cref="CertificateManager"/> uses its own providers.
+        /// </para>
+        /// <para>
+        /// Add the providers before the configuration is validated: pass them to
+        /// <see cref="LoadWithStoreProvidersAsync(FileInfo, ApplicationType, Type, ITelemetryContext, IEnumerable{ICertificateStoreProvider}, ICertificatePasswordProvider, CancellationToken)"/>,
+        /// or add them here before calling <see cref="ValidateAsync(ApplicationType, CancellationToken)"/>.
+        /// A configuration created from a template shares the template's list.
+        /// </para>
+        /// </remarks>
+        public IList<ICertificateStoreProvider> CertificateStoreProviders => m_certificateStoreProviders;
+
+        /// <summary>
+        /// Returns the store providers this configuration opens stores through: those of its
+        /// certificate manager first, then its own <see cref="CertificateStoreProviders"/>.
+        /// </summary>
+        /// <remarks>
+        /// A reload passes them to the configuration it loads, so the manager that configuration
+        /// creates opens custom store types like the running one, including providers registered
+        /// only with a dependency-injected manager. The manager's providers come first, so a
+        /// store type both lists name resolves to the manager's backend.
+        /// The built-in directory and X509 providers are left out: every manager adds its own and
+        /// every resolver falls back to the built-in store types, so copying them would add another
+        /// pair on each reload.
+        /// </remarks>
+        internal IReadOnlyList<ICertificateStoreProvider> GetActiveCertificateStoreProviders()
+        {
+            var providers = new List<ICertificateStoreProvider>();
+            void AddCustomProviders(IEnumerable<ICertificateStoreProvider> candidates)
+            {
+                foreach (ICertificateStoreProvider provider in candidates)
+                {
+                    if (!IsBuiltInStoreProvider(provider) && !providers.Contains(provider))
+                    {
+                        providers.Add(provider);
+                    }
+                }
+            }
+            if (GetAssignedCertificateManager() is CertificateManager concrete)
+            {
+                AddCustomProviders(concrete.StoreProviders);
+            }
+            AddCustomProviders(m_certificateStoreProviders);
+            return providers;
+        }
+
+        /// <summary>
+        /// Returns whether a provider is one of the built-in store providers that each
+        /// <see cref="CertificateManager"/> creates for itself.
+        /// </summary>
+        /// <param name="provider">The provider.</param>
+        internal static bool IsBuiltInStoreProvider(ICertificateStoreProvider provider)
+        {
+            return provider is DirectoryStoreProvider or X509StoreProvider;
+        }
+
+        /// <summary>
+        /// Returns the resolver this configuration opens its stores through: an application-supplied
+        /// manager that resolves stores itself, otherwise the providers of
+        /// <see cref="GetActiveCertificateStoreProviders"/> with the built-in store types as fallback.
+        /// </summary>
+        /// <remarks>
+        /// A server reload validates the updated stores through this resolver before applying
+        /// them, so a file that names a custom store type is accepted when the running
+        /// configuration can open it. A store type that a <see cref="CertificateManager"/> and
+        /// <see cref="CertificateStoreProviders"/> both name opens the manager's backend.
+        /// </remarks>
+        /// <param name="telemetry">The telemetry context of the provider resolver.</param>
+        internal ICertificateStoreResolver GetActiveCertificateStoreResolver(ITelemetryContext? telemetry)
+        {
+            if (GetApplicationSuppliedCertificateManager() is ICertificateStoreResolver resolver)
+            {
+                return resolver;
+            }
+            return new CertificateStoreProviderResolver(GetActiveCertificateStoreProviders(), telemetry!);
+        }
+
+        /// <summary>
+        /// Returns the certificate manager the application assigned when it is not a
+        /// <see cref="CertificateManager"/>, otherwise <c>null</c>.
+        /// </summary>
+        /// <remarks>
+        /// A reload assigns it to the configuration it loads, so the loaded stores and application
+        /// certificates open through it as they do in the running configuration. A built-in
+        /// manager is not shared: the loaded configuration creates its own from
+        /// <see cref="GetActiveCertificateStoreProviders"/>.
+        /// </remarks>
+        internal ICertificateManager? GetApplicationSuppliedCertificateManager()
+        {
+            ICertificateManager? manager = GetAssignedCertificateManager();
+            return manager is CertificateManager ? null : manager;
+        }
+
+        /// <summary>
+        /// Returns the certificate manager assigned or created so far, without creating one.
+        /// </summary>
+        private ICertificateManager? GetAssignedCertificateManager()
+        {
+            lock (m_certificateManagerLock)
+            {
+                return m_certificateManager;
+            }
+        }
+
+        /// <summary>
+        /// Returns a resolver over <see cref="CertificateStoreProviders"/>, or <c>null</c>
+        /// when the list is empty.
+        /// </summary>
+        private CertificateStoreProviderResolver? CreateCertificateStoreProviderResolver(ITelemetryContext telemetry)
+        {
+            return m_certificateStoreProviders.Count == 0
+                ? null
+                : new CertificateStoreProviderResolver(m_certificateStoreProviders, telemetry);
+        }
+
+        /// <summary>
         /// Gets or sets the certificate manager that owns this application's
         /// certificates and trust lists.
         /// </summary>
@@ -255,7 +377,17 @@ namespace Opc.Ua
                     CertificateManager? created = null;
                     try
                     {
-                        created = CertificateManagerFactory.Create(SecurityConfiguration, telemetry);
+                        ICertificateStoreProvider[] storeProviders = [.. m_certificateStoreProviders];
+                        created = CertificateManagerFactory.Create(
+                            SecurityConfiguration,
+                            telemetry,
+                            options =>
+                            {
+                                foreach (ICertificateStoreProvider provider in storeProviders)
+                                {
+                                    options.AddStoreProvider(provider);
+                                }
+                            });
                         lock (m_certificateManagerLock)
                         {
                             releasedDuringCreation = m_certificateManagerLeaseReleased ||
@@ -847,7 +979,7 @@ namespace Opc.Ua
         /// <param name="ct">Cancellation token to cancel action</param>
         /// <returns>Application configuration</returns>
         /// <exception cref="ServiceResultException"></exception>
-        public static async Task<ApplicationConfiguration> LoadAsync(
+        public static Task<ApplicationConfiguration> LoadAsync(
             FileInfo file,
             ApplicationType applicationType,
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type? systemType,
@@ -856,18 +988,91 @@ namespace Opc.Ua
             ICertificatePasswordProvider? certificatePasswordProvider = null,
             CancellationToken ct = default)
         {
+            // Retained for binary/source compatibility with 1.5.378 callers.
+            _ = applyTraceSettings;
+            return LoadWithStoreProvidersAsync(file, applicationType, systemType, telemetry, [], certificatePasswordProvider, ct);
+        }
+
+        /// <summary>
+        /// Loads the application configuration from a file and validates it, opening the
+        /// certificate stores it names through the supplied store providers.
+        /// </summary>
+        /// <param name="file">The file.</param>
+        /// <param name="applicationType">Type of the application.</param>
+        /// <param name="systemType">Type of the system.</param>
+        /// <param name="telemetry">The telemetry context to use to create obvservability instruments</param>
+        /// <param name="storeProviders">
+        /// The providers of the custom store types the configuration names. They are added to
+        /// <see cref="CertificateStoreProviders"/> before validation.
+        /// </param>
+        /// <param name="certificatePasswordProvider">The certificate password provider.</param>
+        /// <param name="ct">Cancellation token to cancel action</param>
+        /// <returns>Application configuration</returns>
+        /// <exception cref="ServiceResultException"></exception>
+        public static Task<ApplicationConfiguration> LoadWithStoreProvidersAsync(
+            FileInfo file,
+            ApplicationType applicationType,
+            [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type? systemType,
+            ITelemetryContext? telemetry,
+            IEnumerable<ICertificateStoreProvider> storeProviders,
+            ICertificatePasswordProvider? certificatePasswordProvider = null,
+            CancellationToken ct = default)
+        {
+            return LoadWithStoreProvidersAsync(
+                file,
+                applicationType,
+                systemType,
+                telemetry,
+                storeProviders,
+                certificatePasswordProvider,
+                applicationCertificateManager: null,
+                ct);
+        }
+
+        /// <summary>
+        /// Loads the application configuration from a file for a reload, keeping the
+        /// application-supplied certificate manager of the running configuration.
+        /// </summary>
+        /// <param name="file">The file.</param>
+        /// <param name="applicationType">Type of the application.</param>
+        /// <param name="systemType">Type of the system.</param>
+        /// <param name="telemetry">The telemetry context.</param>
+        /// <param name="storeProviders">The providers added to <see cref="CertificateStoreProviders"/>.</param>
+        /// <param name="certificatePasswordProvider">The certificate password provider.</param>
+        /// <param name="applicationCertificateManager">
+        /// The manager assigned to the loaded configuration before it is validated, so its stores
+        /// open through that manager's resolver; <c>null</c> to create one from
+        /// <paramref name="storeProviders"/>. The configuration never owns or disposes it.
+        /// </param>
+        /// <param name="ct">Cancellation token to cancel action</param>
+        /// <exception cref="ServiceResultException"></exception>
+        internal static async Task<ApplicationConfiguration> LoadWithStoreProvidersAsync(
+            FileInfo file,
+            ApplicationType applicationType,
+            [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type? systemType,
+            ITelemetryContext? telemetry,
+            IEnumerable<ICertificateStoreProvider> storeProviders,
+            ICertificatePasswordProvider? certificatePasswordProvider,
+            ICertificateManager? applicationCertificateManager,
+            CancellationToken ct)
+        {
+            if (file == null)
+            {
+                throw new ArgumentNullException(nameof(file));
+            }
             ApplicationConfiguration configuration;
 
             try
             {
                 using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read);
-                configuration = await LoadAsync(
+                configuration = await LoadWithStoreProvidersAsync(
                     stream,
                     applicationType,
                     systemType,
-                    applyTraceSettings,
                     telemetry,
+                    storeProviders,
                     certificatePasswordProvider,
+                    applicationCertificateManager,
                     ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -926,7 +1131,7 @@ namespace Opc.Ua
         /// <param name="ct">Cancellation token to cancel action</param>
         /// <returns>Application configuration</returns>
         /// <exception cref="ServiceResultException"></exception>
-        public static async Task<ApplicationConfiguration> LoadAsync(
+        public static Task<ApplicationConfiguration> LoadAsync(
             Stream stream,
             ApplicationType applicationType,
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type? systemType,
@@ -937,6 +1142,63 @@ namespace Opc.Ua
         {
             // Retained for binary/source compatibility with 1.5.378 callers.
             _ = applyTraceSettings;
+            return LoadWithStoreProvidersAsync(stream, applicationType, systemType, telemetry, [], certificatePasswordProvider, ct);
+        }
+
+        /// <summary>
+        /// Loads the application configuration from a stream and validates it, opening the
+        /// certificate stores it names through the supplied store providers.
+        /// </summary>
+        /// <param name="stream">The stream.</param>
+        /// <param name="applicationType">Type of the application.</param>
+        /// <param name="systemType">Type of the system.</param>
+        /// <param name="telemetry">The telemetry context to use to create obvservability instruments</param>
+        /// <param name="storeProviders">
+        /// The providers of the custom store types the configuration names. They are added to
+        /// <see cref="CertificateStoreProviders"/> before validation.
+        /// </param>
+        /// <param name="certificatePasswordProvider">The certificate password provider.</param>
+        /// <param name="ct">Cancellation token to cancel action</param>
+        /// <returns>Application configuration</returns>
+        /// <exception cref="ServiceResultException"></exception>
+        public static Task<ApplicationConfiguration> LoadWithStoreProvidersAsync(
+            Stream stream,
+            ApplicationType applicationType,
+            [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type? systemType,
+            ITelemetryContext? telemetry,
+            IEnumerable<ICertificateStoreProvider> storeProviders,
+            ICertificatePasswordProvider? certificatePasswordProvider = null,
+            CancellationToken ct = default)
+        {
+            return LoadWithStoreProvidersAsync(
+                stream,
+                applicationType,
+                systemType,
+                telemetry,
+                storeProviders,
+                certificatePasswordProvider,
+                applicationCertificateManager: null,
+                ct);
+        }
+
+        /// <summary>
+        /// Loads the application configuration from a stream, assigning
+        /// <paramref name="applicationCertificateManager"/> before validation when one is given.
+        /// </summary>
+        private static async Task<ApplicationConfiguration> LoadWithStoreProvidersAsync(
+            Stream stream,
+            ApplicationType applicationType,
+            [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type? systemType,
+            ITelemetryContext? telemetry,
+            IEnumerable<ICertificateStoreProvider> storeProviders,
+            ICertificatePasswordProvider? certificatePasswordProvider,
+            ICertificateManager? applicationCertificateManager,
+            CancellationToken ct)
+        {
+            if (storeProviders == null)
+            {
+                throw new ArgumentNullException(nameof(storeProviders));
+            }
             systemType ??= typeof(ApplicationConfiguration);
 
             ApplicationConfiguration? configuration = null;
@@ -983,6 +1245,16 @@ namespace Opc.Ua
                 if (certificatePasswordProvider != null)
                 {
                     configuration.SecurityConfiguration.CertificatePasswordProvider = certificatePasswordProvider;
+                }
+                foreach (ICertificateStoreProvider provider in storeProviders)
+                {
+                    configuration.CertificateStoreProviders.Add(
+                        provider ?? throw new ArgumentException(
+                            "Store providers must not be null.", nameof(storeProviders)));
+                }
+                if (applicationCertificateManager != null)
+                {
+                    configuration.CertificateManager = applicationCertificateManager;
                 }
                 await configuration.ValidateAsync(applicationType, ct).ConfigureAwait(false);
             }
@@ -1152,7 +1424,10 @@ namespace Opc.Ua
 
             try
             {
-                SecurityConfiguration.Validate(m_telemetry, validationManager as ICertificateStoreResolver);
+                SecurityConfiguration.Validate(
+                    m_telemetry,
+                    validationManager as ICertificateStoreResolver ??
+                        CreateCertificateStoreProviderResolver(m_telemetry));
             }
             catch (ServiceResultException)
             {
@@ -1458,6 +1733,7 @@ namespace Opc.Ua
         /// The currently configured certificate manager.
         /// </summary>
         private ICertificateManager? m_certificateManager;
+        private List<ICertificateStoreProvider> m_certificateStoreProviders = [];
 
         /// <summary>
         /// Shares pending initialization across application instances without holding ownership locks across callbacks.
