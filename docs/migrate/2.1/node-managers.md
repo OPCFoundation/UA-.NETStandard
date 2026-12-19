@@ -236,7 +236,9 @@ The `ISystemContext` is `context.SystemContext` and the separate
 
 A generated method type's typed `OnCall` reads through to the untyped
 `MethodState.OnCall` slot. Once code assigns `((MethodState)x).OnCall` directly,
-the typed getter returns null instead of the handler it no longer calls.
+the typed getter returns null instead of the handler it no longer calls. Code
+that wraps a typed handler keeps its own reference to it, and an "is the method
+bound" check reads the untyped slot: `((MethodState)x).OnCall != null`.
 
 ### Typed callback context
 
