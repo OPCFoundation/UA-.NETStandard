@@ -17,7 +17,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
     [TestFixture]
     [Platform("Win")]
     [Category("Integration")]
-    public sealed class WotAuthoritativeRefreshStateTests
+    public sealed class WotAuthoritativeRefreshStateTests : IAsyncDisposable
     {
         /// <summary>
         /// Starts the prepared test runtime and initializes the test registry.
@@ -40,8 +40,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// <summary>
         /// Disposes the materialization coordinator and the prepared test runtime.
         /// </summary>
-        [TearDown]
-        public async Task TearDownAsync()
+        public async ValueTask DisposeAsync()
         {
             m_coordinator.Dispose();
             await m_runtime.DisposeAsync();
@@ -266,7 +265,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         }
 
         private readonly List<WotMaterializationEventArgs> m_events = [];
+        // CA2213: not owned here - the prepared test runtime creates this registry and disposes it.
+#pragma warning disable CA2213
         private WotRegistryService m_registry = null!;
+#pragma warning restore CA2213
         private readonly List<WotProjectionChange> m_operations = [];
         private PreparedWotTestRuntime m_runtime = null!;
         private FakeWotDocumentConverter m_converter = null!;

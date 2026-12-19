@@ -23,7 +23,7 @@ public sealed class TestThreadPoolSetup
     private const int kMinThreads = 10;
 
     [OneTimeSetUp]
-    public void RaiseThreadPoolMinimum()
+    public static void RaiseThreadPoolMinimum()
     {
         ThreadPool.GetMinThreads(out int workerThreads, out int completionPortThreads);
         ThreadPool.SetMinThreads(
