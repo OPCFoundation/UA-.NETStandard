@@ -84,6 +84,26 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
         }
 
         [Test]
+        public void FactoryAdapterRejectsMissingFactoryAndNodeManager()
+        {
+            var factory = new Mock<INodeManagerFactory>();
+            factory.Setup(f => f.Create(It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>()))
+                .Returns((INodeManager)null!);
+            IAsyncNodeManagerFactory adapter = factory.Object.AsAsync();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(() => ((INodeManagerFactory)null!).AsAsync(), Throws.ArgumentNullException);
+                Assert.That(
+                    () => adapter.CreateAsync(null!, null!).AsTask().GetAwaiter().GetResult(),
+                    Throws.InvalidOperationException);
+                Assert.That(
+                    () => ((IStandardServer)null!).AddNodeManager(factory.Object),
+                    Throws.ArgumentNullException);
+            });
+        }
+
+        [Test]
         public void ServerRegistersAndRemovesTheSameAdapter()
         {
             var factory = new Mock<INodeManagerFactory>().Object;
