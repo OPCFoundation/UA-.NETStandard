@@ -1408,9 +1408,9 @@ namespace Opc.Ua.Di.Server
             foreach (NodeState node in PredefinedNodes.Values)
             {
                 if (node is LockingServicesState lockState &&
-                    (lockState.InitLock?.OnCall != null ||
-                        lockState.RenewLock?.OnCall != null ||
-                        lockState.ExitLock?.OnCall != null))
+                    (((MethodState?)lockState.InitLock)?.OnCall != null ||
+                        ((MethodState?)lockState.RenewLock)?.OnCall != null ||
+                        ((MethodState?)lockState.ExitLock)?.OnCall != null))
                 {
                     return true;
                 }
@@ -1423,7 +1423,7 @@ namespace Opc.Ua.Di.Server
             foreach (NodeState node in PredefinedNodes.Values)
             {
                 if (node is LockingServicesState lockState &&
-                    lockState.BreakLock?.OnCall != null)
+                    ((MethodState?)lockState.BreakLock)?.OnCall != null)
                 {
                     return true;
                 }
