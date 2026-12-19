@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     OPC UA peer built from the released 1.5.378 NuGet packages. The interop tests in
@@ -18,7 +20,7 @@
     <RootNamespace>Opc.Ua.Interop.LegacyPeer</RootNamespace>
     <IsPackable>false</IsPackable>
     <IsTestProject>false</IsTestProject>
-    <LegacyStackVersion Condition="'$(LegacyStackVersion)' == ''">1.5.378.176</LegacyStackVersion>
+    <LegacyStackVersion Condition="'$(LegacyStackVersion)' == ''">1.5.378.210</LegacyStackVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="OPCFoundation.NetStandard.Opc.Ua.Server" Version="$(LegacyStackVersion)" />
