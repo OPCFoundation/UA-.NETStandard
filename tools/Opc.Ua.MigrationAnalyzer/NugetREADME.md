@@ -95,6 +95,30 @@ Restored:
   `ICertificateStoreProvider` that 2.1 resolves custom stores with; add it to
   `ApplicationInstance.CertificateStoreProviders` or register it with the
   `CertificateManager`.
+- **System node managers.** The `DiagnosticsNodeManager` and
+  `ConfigurationNodeManager` classes, as subclasses of `ServerNodeManager`
+  with their 2.0.3 constructors. A `ConfigurationNodeManager` passes its push
+  collaborators to `ServerNodeManager` as `PushConfigurationDependencies`, so
+  it hosts the Part 12 `ServerConfiguration`; a `DiagnosticsNodeManager` does
+  not. The `DiagnosticsNodeManager` and `ConfigurationNodeManager` properties
+  of `IServerInternal` and `IMasterNodeManager`, and
+  `IMainNodeManagerFactory.CreateConfigurationNodeManager()`, return the
+  `IServerNodeManager`. The members of the 2.0.3 `IDiagnosticsNodeManager`
+  and `IConfigurationNodeManager` interfaces (`DiagnosticsEnabled`,
+  `SetDiagnosticsEnabledAsync`, `ForceDiagnosticsScan`, `Create…` /
+  `Delete…DiagnosticsAsync`, `AddAggregateFunctionAsync`,
+  `AddModellingRuleAsync`, `PublishConformanceUnitsAsync`,
+  `GetDefaultHistoryCapabilitiesAsync`, `UpdateServerEventNotifierAsync`,
+  `Create…` / `GetNamespaceMetadataStateAsync`, the synchronous
+  `CreateServerConfiguration`, `BindKeyCredentialPushAsync`,
+  `HasApplicationSecureAdminAccess`, `Start…` / `StopAlarmMonitoring`,
+  `ApplyChangesGracePeriod`, `DrainPendingApplyChangesAsync`) are restored on
+  `IServerNodeManager` and on the two classes, and forward to its
+  `Diagnostics`, `Capabilities`, `ServerConfiguration` and `NamespaceMetadata`
+  services. The configuration members throw `InvalidOperationException` when
+  the server node manager hosts no `ServerConfiguration`.
+  `DefaultPermissionsChanged` is restored on the `ConfigurationNodeManager`
+  class only, because C# has no extension events.
 
 Things to know:
 
@@ -106,8 +130,9 @@ Things to know:
   2.1. Lambdas and method groups need no change; code that names one of these
   types needs `using Opc.Ua.Server.Fluent;`. The shim adds only
   `GenericMethodCalledEventHandler`, which 2.1 does not keep.
-- **Sync over async.** `MethodState.Call` blocks on `CallAsync`. Do not call it
-  on a thread with a single-threaded synchronization context.
+- **Sync over async.** `MethodState.Call` blocks on `CallAsync`, and
+  `CreateServerConfiguration` on `CreateServerConfigurationAsync`. Do not call
+  them on a thread with a single-threaded synchronization context.
 - **Not restored.** C# cannot add these from outside a type; the
   [2.1 node manager notes](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/migrate/2.1/node-managers.md)
   list the replacements:
@@ -120,8 +145,13 @@ Things to know:
   - `ValidateAsyncValueWrite`
   - `BaseVariableTypeState.OnSimpleReadValue` / `OnSimpleWriteValue`
   - the generated typed `OnCall` / `OnCallAsync` of the generated method states
-  - `CoreNodeManager`, `DiagnosticsNodeManager`, `ConfigurationNodeManager` and
-    their interfaces
+  - `CoreNodeManager` and `ICoreNodeManager` (namespace 0 nodes belong to
+    `ServerNodeManager`; there is no forward for `ImportNodesAsync`), the
+    `IDiagnosticsNodeManager` and `IConfigurationNodeManager` interfaces
+    (declare variables as `IServerNodeManager` or `var`), the
+    `IMainNodeManagerFactory` members a factory implements, and the
+    diagnostics hooks a `DiagnosticsNodeManager` subclass could override
+    (`OnReadDiagnosticsArray`, `OnBeforeReadDiagnostics`)
   - the NodeManager lifecycle types that 2.1 made internal
 
 ## Diagnostic IDs
