@@ -884,7 +884,12 @@ lookups (`ICertificateStoreType`, `GetCertificateStoreTypeByName`,
 `ConfigurationNodeManager` classes, accessors and interface members, which
 forward to `ServerNodeManager` and its services. Code that built against 2.0.3
 without warnings then builds against 2.1, and the warnings name the
-replacements. API that 2.0.3 already marked `[Obsolete]` is not restored.
+replacements. API that 2.0.3 already marked `[Obsolete]` is not restored,
+except the synchronous node manager base class `CustomNodeManager2` (its
+constructors, `Lock` and synchronous hooks, bridged onto
+`AsyncCustomNodeManager`) and its `INodeManager` / `INodeManagerFactory`
+registration, because most 2.0 servers still use them. Its synchronous
+service-method overrides (`Read`, `Write`, `Call`, ...) are not restored.
 Overrides, constructors and interface members cannot be shimmed. The shim is a
 compile asset of a development dependency, so the `PackageReference` must
 include `compile` in `IncludeAssets`. The
