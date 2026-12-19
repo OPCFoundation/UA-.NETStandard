@@ -123,6 +123,47 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
         }
 
         [Test]
+        public void ApplyChangesGracePeriodReadsTheServerConfiguration()
+        {
+            var configuration = new Mock<IServerConfigurationService>();
+            configuration.Setup(c => c.ApplyChangesGracePeriod).Returns(TimeSpan.FromSeconds(3));
+            var manager = new Mock<IServerNodeManager>();
+            manager.Setup(m => m.ServerConfiguration).Returns(configuration.Object);
+
+            Assert.That(manager.Object.ApplyChangesGracePeriod, Is.EqualTo(TimeSpan.FromSeconds(3)));
+        }
+
+        [Test]
+        public void CreateServerConfigurationBlocksUntilThePendingTaskCompletes()
+        {
+            var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var configuration = new Mock<IServerConfigurationService>();
+            configuration
+                .Setup(c => c.CreateServerConfigurationAsync(
+                    It.IsAny<ServerSystemContext>(),
+                    It.IsAny<ApplicationConfiguration>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask(pending.Task));
+            var manager = new Mock<IServerNodeManager>();
+            manager.Setup(m => m.ServerConfiguration).Returns(configuration.Object);
+
+            using var timer = new Timer(_ => pending.TrySetResult(true), null, 50, Timeout.Infinite);
+            manager.Object.CreateServerConfiguration(null!, null!);
+
+            Assert.That(pending.Task.IsCompleted, Is.True);
+        }
+
+        [Test]
+        public void NamespaceMetadataMembersThrowWithoutNamespaceMetadata()
+        {
+            var manager = new Mock<IServerNodeManager>();
+
+            Assert.That(
+                async () => await manager.Object.GetNamespaceMetadataStateAsync("urn:test").ConfigureAwait(false),
+                Throws.InvalidOperationException);
+        }
+
+        [Test]
         public void DiagnosticsNodeManagerIsAServerNodeManagerWithoutServerConfiguration()
         {
             using var manager = new DiagnosticsNodeManager(
