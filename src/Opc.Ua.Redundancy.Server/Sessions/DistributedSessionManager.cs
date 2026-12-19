@@ -115,7 +115,7 @@ namespace Opc.Ua.Redundancy.Server
             CancellationToken cancellationToken)
         {
             m_committedActivations.TryGetValue(session, out SharedSessionEntry? localActivation);
-            ByteString localNonce = session is Session concrete ? concrete.GetServerNonceData() : default;
+            ByteString localNonce = Session.Resolve(session)?.GetServerNonceData() ?? default;
             SharedSessionEntry? current;
             try
             {
@@ -203,53 +203,15 @@ namespace Opc.Ua.Redundancy.Server
         }
 
         /// <inheritdoc/>
-        protected override ISession CreateSession(
-            OperationContext context,
-            IServerInternal server,
-            Certificate serverCertificate,
-            NodeId sessionCookie,
-            ByteString clientNonce,
-            Nonce serverNonce,
-            string sessionName,
-            ApplicationDescription clientDescription,
-            string endpointUrl,
-            Certificate clientCertificate,
-            CertificateCollection clientCertificateChain,
-            double sessionTimeout,
-            uint maxResponseMessageSize,
-            int maxRequestAge,
-            int maxContinuationPoints)
+        protected override SessionCreationParameters ConfigureNewSession(SessionCreationParameters parameters)
         {
-            ISession session = base.CreateSession(
-                context,
-                server,
-                serverCertificate,
-                sessionCookie,
-                clientNonce,
-                serverNonce,
-                sessionName,
-                clientDescription,
-                endpointUrl,
-                clientCertificate,
-                clientCertificateChain,
-                sessionTimeout,
-                maxResponseMessageSize,
-                maxRequestAge,
-                maxContinuationPoints);
-
             // A per-process counter would hand two replicas the same SessionId, and a
             // restored session keeps the id it was created with, so the replica set
-            // mints SessionIds that are unique across it. A restore replaces it with the
-            // mirrored id.
-            if (session is Session created)
-            {
-                int namespaceIndex = m_server.NamespaceUris.GetIndex(kDiagnosticsNamespaceUri);
-                if (namespaceIndex > 0)
-                {
-                    created.RequestedId = new NodeId(Guid.NewGuid(), (ushort)namespaceIndex);
-                }
-            }
-            return session;
+            // mints SessionIds that are unique across it. A restore uses the mirrored id.
+            int namespaceIndex = m_server.NamespaceUris.GetIndex(kDiagnosticsNamespaceUri);
+            return namespaceIndex > 0
+                ? parameters with { RequestedId = new NodeId(Guid.NewGuid(), (ushort)namespaceIndex) }
+                : parameters;
         }
 
         /// <inheritdoc/>
@@ -498,7 +460,7 @@ namespace Opc.Ua.Redundancy.Server
                 bool authoritative = UsesAuthoritativeActivation(session.EndpointDescription);
                 ByteString committedNonce = m_committedActivations.TryGetValue(session, out SharedSessionEntry? current)
                     ? current.ServerNonce
-                    : session is Session localSession ? localSession.GetServerNonceData() : default;
+                    : Session.Resolve(session)?.GetServerNonceData() ?? default;
                 try
                 {
                     await CloseMirroredSessionAsync(
@@ -526,7 +488,7 @@ namespace Opc.Ua.Redundancy.Server
         }
 
         /// <inheritdoc/>
-        protected override async ValueTask<ISession?> RestoreSessionAsync(
+        protected override async ValueTask<Session?> RestoreSessionAsync(
             NodeId authenticationToken,
             OperationContext context,
             CancellationToken cancellationToken = default)
@@ -568,7 +530,7 @@ namespace Opc.Ua.Redundancy.Server
                 return null;
             }
 
-            ISession? session = ReconstructSession(entry, authenticationToken, context);
+            Session? session = ReconstructSession(entry, authenticationToken, context);
             if (session != null)
             {
                 try
@@ -603,7 +565,7 @@ namespace Opc.Ua.Redundancy.Server
             {
                 return !isRestoredSession;
             }
-            if (session is not Session localSession)
+            if (Session.Resolve(session) is not { } localSession)
             {
                 return false;
             }
@@ -699,7 +661,7 @@ namespace Opc.Ua.Redundancy.Server
             SharedSessionEntry entry,
             CancellationToken cancellationToken)
         {
-            if (session is Session restoredSession)
+            if (Session.Resolve(session) is { } restoredSession)
             {
                 try
                 {
@@ -814,7 +776,7 @@ namespace Opc.Ua.Redundancy.Server
             return RestoreDecision.Authorized;
         }
 
-        private ISession? ReconstructSession(
+        private Session? ReconstructSession(
             SharedSessionEntry entry,
             NodeId authenticationToken,
             OperationContext context)
@@ -867,22 +829,30 @@ namespace Opc.Ua.Redundancy.Server
                 clientCertificate = parsed[0].AddRef();
                 issuers = [];
                 serverNonce = Nonce.CreateNonce(SecurityPolicies.None, entry.ServerNonce.ToArray());
-                ISession session = CreateSession(
-                    context,
-                    m_server,
-                    serverCertificate,
-                    authenticationToken,
-                    entry.ClientNonce,
-                    serverNonce,
-                    entry.SessionName,
-                    entry.ClientDescription,
-                    entry.EndpointUrl,
-                    clientCertificate!,
-                    issuers,
-                    entry.SessionTimeout,
-                    0,
-                    0,
-                    0);
+                Session session = CreateSession(new SessionCreationParameters
+                {
+                    Context = context,
+                    ServerCertificate = serverCertificate,
+                    AuthenticationToken = authenticationToken,
+                    ClientNonce = entry.ClientNonce,
+                    ServerNonce = serverNonce,
+                    SessionName = entry.SessionName,
+                    ClientDescription = entry.ClientDescription,
+                    EndpointUrl = entry.EndpointUrl,
+                    ClientCertificate = clientCertificate,
+                    ClientCertificateChain = issuers,
+                    SessionTimeout = entry.SessionTimeout,
+
+                    // The session keeps the SessionId the client got from CreateSession
+                    // (OPC 10000-4 5.7.2.2), so its diagnostics, audit events and mirrored
+                    // continuation points stay addressable after the failover.
+                    RequestedId = entry.SessionId,
+
+                    // A client may keep signing the certificate of the server that
+                    // created the session; the replicas of a non-transparent set have
+                    // their own certificates (OPC 10000-4 6.6.2.4.1).
+                    OriginalServerCertificate = entry.ServerCertificate
+                });
                 SetRestoredSessionTransferSecurityState(
                     session,
                     entry.OriginalClientChannelCertificate,
@@ -896,19 +866,6 @@ namespace Opc.Ua.Redundancy.Server
                 // (or of an entry that predates the mirrored provenance) does not become
                 // a trusted application identity after failover (OPC 10000-3 4.9).
                 ClientCertificateProvenance.SetValidated(session, entry.ClientCertificateValidated);
-
-                if (session is Session restored)
-                {
-                    // The session keeps the SessionId the client got from CreateSession
-                    // (OPC 10000-4 5.7.2.2), so its diagnostics, audit events and mirrored
-                    // continuation points stay addressable after the failover.
-                    restored.RequestedId = entry.SessionId;
-
-                    // A client may keep signing the certificate of the server that
-                    // created the session; the replicas of a non-transparent set have
-                    // their own certificates (OPC 10000-4 6.6.2.4.1).
-                    restored.OriginalServerCertificate = entry.ServerCertificate;
-                }
 
                 // Ownership transferred to the session; prevent the finally below
                 // from disposing handles the session now manages.

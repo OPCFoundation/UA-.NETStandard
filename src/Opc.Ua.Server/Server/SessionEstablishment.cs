@@ -782,7 +782,7 @@ namespace Opc.Ua.Server
             ISession session,
             AdditionalParametersType? parameters)
         {
-            if (session is not Session serverSession)
+            if (Session.Resolve(session) is not { } serverSession)
             {
                 return parameters;
             }

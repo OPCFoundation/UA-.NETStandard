@@ -125,13 +125,13 @@ namespace Opc.Ua.Server.Tests.Hosting
         public void ServerSessionManagerWinsOverAHostComponentFactory()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
-            ISessionManager local = Mock.Of<ISessionManager>();
+            ISessionManager local = CreateTestSessionManager();
             bool hostFactoryCalled = false;
             var services = new ServiceCollection();
             services.AddOpcUa().AddServer(static _ => { }).AddServerComponent<ISessionManager>((_, _, _) =>
             {
                 hostFactoryCalled = true;
-                return Mock.Of<ISessionManager>();
+                return CreateTestSessionManager();
             });
             using ServiceProvider provider = services.BuildServiceProvider();
             using var server = new StandardServer(telemetry, TimeProvider.System);
@@ -153,7 +153,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         public void ServerSessionManagerFactoryWinsOverAHostSessionManager()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
-            ISessionManager created = Mock.Of<ISessionManager>();
+            SessionManager created = CreateTestSessionManager();
             var factory = new Mock<ISessionManagerFactory>();
             factory.Setup(f => f.Create(
                     It.IsAny<IServerInternal>(),
@@ -162,7 +162,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                     It.IsAny<Func<string, Opc.Ua.Security.Certificates.Certificate?>>()))
                 .Returns(created);
             var services = new ServiceCollection();
-            services.AddSingleton(Mock.Of<ISessionManager>());
+            services.AddSingleton<ISessionManager>(CreateTestSessionManager());
             using ServiceProvider provider = services.BuildServiceProvider();
             using var server = new StandardServer(telemetry, TimeProvider.System);
             server.UseServices(provider);
@@ -441,8 +441,8 @@ namespace Opc.Ua.Server.Tests.Hosting
         public void RegisteredSessionManagerIsNotOwnedByTheServer()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
-            ISessionManager registered = Mock.Of<ISessionManager>();
-            ISessionManager created = Mock.Of<ISessionManager>();
+            ISessionManager registered = CreateTestSessionManager();
+            ISessionManager created = CreateTestSessionManager();
             using var registeringServer = new StandardServer(telemetry, TimeProvider.System);
             registeringServer.Services.AddSingleton(registered);
             using var factoryServer = new StandardServer(telemetry, TimeProvider.System);
@@ -457,6 +457,32 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(instanceOwned, Is.False);
             Assert.That(fromFactory, Is.SameAs(created));
             Assert.That(factoryOwned, Is.True);
+        }
+
+        /// <summary>
+        /// A session manager that does not derive from SessionManager is refused at startup.
+        /// </summary>
+        [Test]
+        public void SessionManagerOfAnotherTypeIsRefused()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
+            using var server = new StandardServer(telemetry, TimeProvider.System);
+            server.Services.AddSingleton(Mock.Of<ISessionManager>());
+
+            ServiceResultException error = Assert.Throws<ServiceResultException>(() => server.CreateSessionManager(
+                Mock.Of<IServerInternal>(), new ApplicationConfiguration()))!;
+
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
+        }
+
+        private static SessionManager CreateTestSessionManager()
+        {
+            var server = new Mock<IServerInternal>();
+            server.SetupGet(s => s.Telemetry).Returns(NUnitTelemetryContext.Create(isServer: true));
+            server.SetupGet(s => s.NamespaceUris).Returns(new NamespaceTable());
+            return new SessionManager(
+                server.Object,
+                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() });
         }
 
         /// <summary>

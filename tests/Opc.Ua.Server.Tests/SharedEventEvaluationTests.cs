@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests
@@ -539,11 +540,9 @@ namespace Opc.Ua.Server.Tests
             MonitoredNode2 monitored = CreateMonitoredNode(true);
             var item = CreateCountedItem(1, CreateFilter(SelectA(), null), monitored.NodeManager);
             m_disposables.Add(item);
-            var session = new Mock<ISession>();
-            bool stale = false;
-            session.SetupGet(value => value.IsIdentityStale).Returns(() => stale);
+            Opc.Ua.Server.Session session = TestSessions.Create(m_server, new UserIdentity());
             var subscription = new Mock<ISubscription>();
-            ISession currentSession = session.Object;
+            ISession currentSession = session;
             subscription.SetupGet(value => value.Session).Returns(() => currentSession);
             item.SubscriptionCallback = subscription.Object;
             using MasterNodeManager master = CreateMaster([monitored.NodeManager]);
@@ -557,27 +556,27 @@ namespace Opc.Ua.Server.Tests
                     target.QueueEvent(CreateEvent(EventSeverity.High));
                     if (transfer)
                     {
-                        currentSession = new Mock<ISession>().Object;
+                        currentSession = TestSessions.Create(m_server, new UserIdentity(), sessionId: new NodeId(2));
                     }
                     else
                     {
-                        stale = true;
+                        session.MarkIdentityStale();
                     }
                     target.QueueEvent(CreateEvent(EventSeverity.High));
                     attempted = true;
                     return new ValueTask<ServiceResult>(ServiceResult.Good);
                 });
-            using var context = new OperationContext(session.Object, DiagnosticsMasks.All);
+            using var context = new OperationContext(session, DiagnosticsMasks.All);
 
             await master.ConditionRefreshAsync(context, [item]).ConfigureAwait(false);
 
-            stale = false;
-            currentSession = session.Object;
+            // back on its own session; an invalidated identity also discards what it queued before.
+            currentSession = session;
             Assert.Multiple(() =>
             {
                 Assert.That(attempted, Is.True);
                 Assert.That(item.ItemsInQueue, Is.EqualTo(1));
-                Assert.That(Publish(item), Has.Count.EqualTo(1));
+                Assert.That(Publish(item), Has.Count.EqualTo(transfer ? 1 : 0));
                 Assert.That(master.Generations.GetOrCreate(monitored.NodeManager).Gate.ActiveCount, Is.Zero);
             });
         }
@@ -599,7 +598,7 @@ namespace Opc.Ua.Server.Tests
             await monitoredNode.OnReportEventAsync(
                 m_systemContext, monitoredNode.Node, CreateEvent(EventSeverity.High)).ConfigureAwait(false);
             await monitoredNode.WaitForPendingNotificationsAsync(CancellationToken.None).ConfigureAwait(false);
-            locales = ["en-US"];
+            Assert.That(changing.Session.UpdateLocaleIds(["en-US"]), Is.True);
             await monitoredNode.OnReportEventAsync(
                 m_systemContext, monitoredNode.Node, CreateEvent(EventSeverity.High)).ConfigureAwait(false);
             await monitoredNode.DisposeAsync().ConfigureAwait(false);
@@ -963,17 +962,16 @@ namespace Opc.Ua.Server.Tests
             return item;
         }
 
-        private static void AttachSession(MonitoredItem item, Func<string[]>? locales)
+        private void AttachSession(MonitoredItem item, Func<string[]>? locales)
         {
             if (locales == null)
             {
                 return;
             }
 
-            var session = new Mock<ISession>();
-            session.Setup(s => s.PreferredLocales).Returns(locales);
+            ISession session = TestSessions.Create(m_server, new UserIdentity(), localeIds: locales());
             var subscription = new Mock<ISubscription>();
-            subscription.Setup(s => s.Session).Returns(session.Object);
+            subscription.Setup(s => s.Session).Returns(session);
             item.SubscriptionCallback = subscription.Object;
         }
 

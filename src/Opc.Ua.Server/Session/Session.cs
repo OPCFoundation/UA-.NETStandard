@@ -15,10 +15,29 @@ using Opc.Ua.Security.Certificates;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// A generic session manager object for a server.
+    /// A session of the server.
     /// </summary>
-    public class Session : ISession
+    /// <remarks>
+    /// Only <see cref="SessionManager"/> creates sessions; the server runs every request,
+    /// subscription and continuation point of a session through this type. Code that only
+    /// reads a session uses <see cref="ISession"/>. An <see cref="ISession"/> that a
+    /// <see cref="SessionManager"/> did not create is treated as an unknown session.
+    /// </remarks>
+    public sealed class Session : ISession
     {
+        /// <summary>
+        /// The session that a session view belongs to.
+        /// </summary>
+        /// <param name="session">The session view.</param>
+        /// <returns>
+        /// The session, or <c>null</c> for no session or an <see cref="ISession"/> that no
+        /// <see cref="SessionManager"/> created, which callers treat as an unknown session.
+        /// </returns>
+        internal static Session? Resolve(ISession? session)
+        {
+            return session as Session;
+        }
+
         /// <summary>
         /// Initializes a new instance of the <see cref="Session"/> class.
         /// </summary>
@@ -36,7 +55,7 @@ namespace Opc.Ua.Server
         /// <param name="sessionTimeout">The session timeout.</param>
         /// <param name="maxBrowseContinuationPoints">The maximum number of browse continuation points.</param>
         /// <param name="maxHistoryContinuationPoints">The maximum number of history continuation points.</param>
-        public Session(
+        internal Session(
             OperationContext context,
             IServerInternal server,
             Certificate serverCertificate,
@@ -95,7 +114,7 @@ namespace Opc.Ua.Server
         /// <see cref="ITimeProviderProvider"/>) is used, falling back to
         /// <see cref="TimeProvider.System"/>.
         /// </param>
-        public Session(
+        internal Session(
             OperationContext context,
             IServerInternal server,
             Certificate serverCertificate,
@@ -138,8 +157,8 @@ namespace Opc.Ua.Server
             SessionName = sessionName;
             // The session owns an independent ref-counted handle on the server
             // certificate so it stays valid for the whole session lifetime even
-            // if the certificate registry is updated.
-            m_serverCertificate = serverCertificate.AddRef();
+            // if the certificate registry is updated. Only test sessions have none.
+            m_serverCertificate = serverCertificate?.AddRef()!;
             ClientCertificate = clientCertificate;
 
             m_clientIssuerCertificates = clientCertificateChain;
@@ -269,15 +288,16 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// An overrideable version of the Dispose.
+        /// Releases the resources of the session.
         /// </summary>
         /// <exception cref="AggregateException">
         /// Managed-resource disposal was requested and more than one session resource cleanup fails.
         /// </exception>
-        protected virtual void Dispose(bool disposing)
+        private void Dispose(bool disposing)
         {
             if (disposing)
             {
+                Volatile.Write(ref m_disposed, 1);
                 Nonce? retired;
                 Nonce? prepared;
                 lock (m_lock)
@@ -296,7 +316,7 @@ namespace Opc.Ua.Server
                 Cleanup(() => m_clientIssuerCertificates?.Dispose());
                 try
                 {
-                    m_serverCertificate.Dispose();
+                    m_serverCertificate?.Dispose();
                 }
                 catch (Exception failure) when (failure is not OutOfMemoryException)
                 {
@@ -328,7 +348,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets the identifier assigned to the session when it was created.
         /// </summary>
-        public NodeId Id { get; private set; }
+        public NodeId Id { get; internal set; }
 
         /// <summary>
         /// Checks exact membership in the stock manager without publishing the private session token.
@@ -756,7 +776,7 @@ namespace Opc.Ua.Server
         /// Set the ECC security policy URI
         /// </summary>
         /// <exception cref="ObjectDisposedException"></exception>
-        public virtual void SetUserTokenSecurityPolicy(string securityPolicyUri)
+        public void SetUserTokenSecurityPolicy(string securityPolicyUri)
         {
             Nonce? retired;
             lock (m_lock)
@@ -776,7 +796,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <returns>A new ephemeral key</returns>
         /// <exception cref="ObjectDisposedException"></exception>
-        public virtual EphemeralKeyType? GetNewEphemeralKey()
+        public EphemeralKeyType? GetNewEphemeralKey()
         {
             Nonce? retired;
             EphemeralKeyType key;
@@ -908,9 +928,9 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// allow derived classes access
+        /// The maximum number of browse continuation points of the session.
         /// </summary>
-        protected int MaxBrowseContinuationPoints
+        internal int MaxBrowseContinuationPoints
         {
             get => m_continuationPoints.MaxBrowse;
             set => m_continuationPoints.MaxBrowse = value;
@@ -921,7 +941,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="requestHeader"/> is <c>null</c>.</exception>
         /// <exception cref="ServiceResultException"></exception>
-        public virtual void ValidateRequest(RequestHeader requestHeader, SecureChannelContext secureChannelContext, RequestType requestType)
+        public void ValidateRequest(RequestHeader requestHeader, SecureChannelContext secureChannelContext, RequestType requestType)
         {
             if (requestHeader == null)
             {
@@ -987,7 +1007,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="requestHeader">The request header whose diagnostic flags must be validated.</param>
         /// <exception cref="ArgumentNullException">The request header is null.</exception>
-        public virtual void ValidateDiagnosticInfo(RequestHeader requestHeader)
+        public void ValidateDiagnosticInfo(RequestHeader requestHeader)
         {
             if (requestHeader is null)
             {
@@ -1015,7 +1035,7 @@ namespace Opc.Ua.Server
         /// Checked for every request; the channel id is written under the session lock
         /// and published with a volatile write, so it is read without the lock.
         /// </remarks>
-        public virtual bool IsSecureChannelValid(string secureChannelId)
+        public bool IsSecureChannelValid(string secureChannelId)
         {
             return SecureChannelId == secureChannelId;
         }
@@ -1453,7 +1473,36 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public ISessionContinuationPoints ContinuationPoints => m_continuationPoints;
+        public ISessionContinuationPoints ContinuationPoints =>
+            Volatile.Read(ref m_continuationPointsView) ?? m_continuationPoints;
+
+        /// <summary>
+        /// Exposes a wrapper of the built-in continuation point store as <see cref="ContinuationPoints"/>.
+        /// </summary>
+        /// <param name="wrapper">
+        /// The built-in store, or a wrapper whose <see cref="IDelegatingSessionContinuationPoints"/> chain
+        /// leads to it.
+        /// </param>
+        /// <exception cref="ArgumentException">The wrapper does not lead to the built-in store.</exception>
+        internal void UseContinuationPoints(ISessionContinuationPoints wrapper)
+        {
+            if (!ReferenceEquals(SessionContinuationPoints.Resolve(wrapper), m_continuationPoints))
+            {
+                throw new ArgumentException(
+                    "A continuation point store must be the session's own store or an " +
+                    "IDelegatingSessionContinuationPoints that leads to it.",
+                    nameof(wrapper));
+            }
+            Volatile.Write(
+                ref m_continuationPointsView,
+                ReferenceEquals(wrapper, m_continuationPoints) ? null : wrapper);
+        }
+
+        /// <summary>
+        /// The built-in continuation point store of the session, which the server pins
+        /// history continuation points and resumed reads in (OPC 10000-4 7.9).
+        /// </summary>
+        internal SessionContinuationPoints HistoryContinuationPoints => m_continuationPoints;
 
         /// <summary>
         /// Loads mirrored continuation point envelopes for a session restored on a backup replica.
@@ -2439,6 +2488,13 @@ namespace Opc.Ua.Server
         private bool m_userTokenNonceStopped;
         private readonly CertificateCollection? m_clientIssuerCertificates;
         private readonly SessionContinuationPoints m_continuationPoints;
+        private ISessionContinuationPoints? m_continuationPointsView;
+        private int m_disposed;
+
+        /// <summary>
+        /// Whether the session has been disposed.
+        /// </summary>
+        internal bool IsDisposed => Volatile.Read(ref m_disposed) != 0;
         private readonly SessionSecurityDiagnosticsDataType m_securityDiagnostics;
 
         /// <summary>

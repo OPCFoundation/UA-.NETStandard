@@ -783,7 +783,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Checks that a sampling pass still belongs to the current item owner.
+        /// Checks that a sampling pass still belongs to the current item owner. A session that no
+        /// <see cref="SessionManager"/> created never owns a pass.
         /// </summary>
         private static bool IsCurrentOwner(ISampledDataChangeMonitoredItem item, OperationContext context)
         {
@@ -793,8 +794,9 @@ namespace Opc.Ua.Server
                 (session is null ||
                 (context.ChannelContext?.SecureChannelId ?? string.Empty) ==
                     (session.SecureChannelId ?? string.Empty)) &&
-                (session is not Session concreteSession ||
-                    ReferenceEquals(context.NotificationAuthorization, concreteSession.NotificationAuthorization));
+                (session is null ||
+                    (Session.Resolve(session) is { } runtime &&
+                        ReferenceEquals(context.NotificationAuthorization, runtime.NotificationAuthorization)));
         }
 
         /// <summary>
@@ -812,8 +814,6 @@ namespace Opc.Ua.Server
                 ReferenceEquals(verdict.ReadNode, node) &&
                 verdict.Epoch == PermissionEpoch &&
                 IsCurrentOwner(item, context) &&
-                (item.Session is Session ||
-                    verdict.IdentityGeneration == (item.Session?.CaptureIdentityRefreshSnapshot().Generation ?? 0)) &&
                 MonitoredReadVerdict.TryReuse(
                     verdict.Read, m_server, m_nodeManager, node, item.AttributeId,
                     MonitoredReadInputs.Capture(item.Session, node), out result);
@@ -846,21 +846,20 @@ namespace Opc.Ua.Server
                 while (true)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (!IsCurrentOwner(item, readContext) || item.Session?.IsIdentityStale == true)
+                    // A session that no SessionManager created is an unknown session: no grants.
+                    if (!IsCurrentOwner(item, readContext) ||
+                        item.Session?.IsIdentityStale == true ||
+                        (item.Session is not null && Session.Resolve(item.Session) is null))
                     {
                         return (StatusCodes.BadUserAccessDenied, null, 0);
                     }
                     MonitoredReadInputs inputs = MonitoredReadInputs.Capture(item.Session, node);
                     long epoch = PermissionEpoch;
-                    long identityGeneration = item.Session is Session
-                        ? 0 : item.Session?.CaptureIdentityRefreshSnapshot().Generation ?? 0;
                     m_metrics?.VerdictValidated(NodeManagerMetrics.SampledPath);
                     (ServiceResult result, MonitoredReadVerdict? verdict) = await MonitoredReadVerdict.ValidateAsync(
                         m_server, m_nodeManager, node, systemContext, item.AttributeId, inputs, cancellationToken)
                         .ConfigureAwait(false);
                     if (IsCurrentOwner(item, readContext) &&
-                        (item.Session is Session ||
-                            identityGeneration == (item.Session?.CaptureIdentityRefreshSnapshot().Generation ?? 0)) &&
                         inputs.IsCurrent(item.Session, node) &&
                         epoch == PermissionEpoch)
                     {

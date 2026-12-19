@@ -166,7 +166,7 @@ namespace Opc.Ua.Server
                     // created, so node manager constructors and startup callbacks see a
                     // bound SessionManager. It does not depend on the address space.
                     m_server.m_logger.ServerCreateSessionManager();
-                    ISessionManager sessionManager = m_server.CreateSessionManager(
+                    SessionManager sessionManager = m_server.CreateSessionManager(
                         m_server.m_serverInternal,
                         configuration,
                         out ownsSessionManager);

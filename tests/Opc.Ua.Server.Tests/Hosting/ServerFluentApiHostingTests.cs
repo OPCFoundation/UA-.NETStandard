@@ -219,16 +219,21 @@ namespace Opc.Ua.Server.Tests.Hosting
         [Test]
         public void AddSessionAndSubscriptionManagersFeedStandardServerHooks()
         {
-            Mock<ISessionManager> sessionManager = new(MockBehavior.Strict);
+            var sessionServer = new Mock<IServerInternal>();
+            sessionServer.SetupGet(s => s.Telemetry).Returns(NUnitTelemetryContext.Create(isServer: true));
+            sessionServer.SetupGet(s => s.NamespaceUris).Returns(new NamespaceTable());
+            using var sessionManager = new SessionManager(
+                sessionServer.Object,
+                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() });
             Mock<ISubscriptionManager> subscriptionManager = new(MockBehavior.Strict);
             using ServiceProvider sp = CreateServerBuilder()
-                .AddSessionManager((_, _, _) => sessionManager.Object)
+                .AddSessionManager((_, _, _) => sessionManager)
                 .AddSubscriptionManager((_, _, _) => subscriptionManager.Object)
                 .Services.BuildServiceProvider();
 
             using StandardServer server = CreateServer(sp);
 
-            Assert.That(InvokeProtected(server, "CreateSessionManager"), Is.SameAs(sessionManager.Object));
+            Assert.That(InvokeProtected(server, "CreateSessionManager"), Is.SameAs(sessionManager));
             Assert.That(InvokeProtected(server, "CreateSubscriptionManager"), Is.SameAs(subscriptionManager.Object));
         }
 
@@ -999,7 +1004,7 @@ namespace Opc.Ua.Server.Tests.Hosting
 
             Assert.That(() => ((IOpcUaServerBuilder)null!).AddDurableSubscriptions(store.Object, queueFactory.Object),
                 Throws.ArgumentNullException);
-            Assert.That(() => ((IOpcUaServerBuilder)null!).AddSessionManager((_, _, _) => Mock.Of<ISessionManager>()),
+            Assert.That(() => ((IOpcUaServerBuilder)null!).AddSessionManager((_, _, _) => null!),
                 Throws.ArgumentNullException);
             Assert.That(() => ((IOpcUaServerBuilder)null!).AddSubscriptionManager(
                     (_, _, _) => Mock.Of<ISubscriptionManager>()),

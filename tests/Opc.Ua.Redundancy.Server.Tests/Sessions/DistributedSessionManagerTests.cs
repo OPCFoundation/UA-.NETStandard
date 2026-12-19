@@ -1755,7 +1755,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             MethodInfo method = typeof(DistributedSessionManager).GetMethod(
                 "RestoreSessionAsync",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var task = (ValueTask<ISession?>)method.Invoke(manager, [authenticationToken, context, default(CancellationToken)])!;
+            var task = (ValueTask<Opc.Ua.Server.Session?>)method.Invoke(manager, [authenticationToken, context, default(CancellationToken)])!;
             return await task.ConfigureAwait(false);
         }
 

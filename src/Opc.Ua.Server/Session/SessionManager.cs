@@ -97,7 +97,7 @@ namespace Opc.Ua.Server
             m_lockoutDurationTicks = ticksPerSecond * 5 * 60;
             m_failureExpirationTicks = ticksPerSecond * 1 * 60;
 
-            m_sessions = new NodeIdDictionary<ISession>(m_maxSessionCount);
+            m_sessions = new NodeIdDictionary<Session>(m_maxSessionCount);
 
             // create a event to signal shutdown.
             m_shutdownEvent = new ManualResetEvent(true);
@@ -320,7 +320,7 @@ namespace Opc.Ua.Server
             lock (m_bindingsLock)
             {
                 m_stopping = true;
-                foreach (KeyValuePair<NodeId, ISession> sessionKeyValue in m_sessions)
+                foreach (KeyValuePair<NodeId, Session> sessionKeyValue in m_sessions)
                 {
                     if (sessionKeyValue.Value != null)
                     {
@@ -355,7 +355,7 @@ namespace Opc.Ua.Server
             ByteString serverNonce;
             double revisedSessionTimeout = requestedSessionTimeout;
 
-            ISession session;
+            Session session;
             Nonce? tempNonce = null;
             Nonce? serverNonceObject = null;
             bool reserved = false;
@@ -427,29 +427,24 @@ namespace Opc.Ua.Server
                 }
 
                 // create instance of session.
-                session = CreateSession(
-                    context,
-                    m_server,
-                    serverCertificate,
-                    authenticationToken,
-                    clientNonce,
-                    serverNonceObject,
-                    sessionName!,
-                    clientDescription!,
-                    endpointUrl!,
-                    clientCertificate!,
-                    clientCertificateChain!,
-                    revisedSessionTimeout,
-                    maxResponseMessageSize,
-                    m_maxRequestAge,
-                    m_maxBrowseContinuationPoints);
+                session = CreateSession(ConfigureNewSession(new SessionCreationParameters
+                {
+                    Context = context,
+                    ServerCertificate = serverCertificate,
+                    AuthenticationToken = authenticationToken,
+                    ClientNonce = clientNonce,
+                    ServerNonce = serverNonceObject,
+                    SessionName = sessionName!,
+                    ClientDescription = clientDescription!,
+                    EndpointUrl = endpointUrl!,
+                    ClientCertificate = clientCertificate,
+                    ClientCertificateChain = clientCertificateChain,
+                    SessionTimeout = revisedSessionTimeout
+                }));
                 tempNonce = null; // ownership transferred to session
 
                 // bound the values the history continuation points of the session may buffer.
-                if (SessionContinuationPoints.Resolve(session.ContinuationPoints) is { } sessionContinuationPoints)
-                {
-                    sessionContinuationPoints.MaxHistoryValues = m_maxHistoryContinuationPointValues;
-                }
+                session.HistoryContinuationPoints.MaxHistoryValues = m_maxHistoryContinuationPointValues;
 
                 // A client certificate whose validation error was accepted establishes
                 // no trusted application identity. Recorded before the session is
@@ -517,7 +512,7 @@ namespace Opc.Ua.Server
             {
                 await session.InitializeAsync(context, cancellationToken)
                     .ConfigureAwait(false);
-                if (!m_sessions.TryGetValue(authenticationToken, out ISession? current) ||
+                if (!m_sessions.TryGetValue(authenticationToken, out Session? current) ||
                     !ReferenceEquals(current, session))
                 {
                     throw new ServiceResultException(StatusCodes.BadSessionClosed);
@@ -529,7 +524,7 @@ namespace Opc.Ua.Server
                 {
                     lock (m_bindingsLock)
                     {
-                        if (m_sessions.TryGetValue(authenticationToken, out ISession? current) &&
+                        if (m_sessions.TryGetValue(authenticationToken, out Session? current) &&
                             ReferenceEquals(current, session))
                         {
                             m_sessions.TryRemove(authenticationToken, out _);
@@ -577,7 +572,7 @@ namespace Opc.Ua.Server
             }
 
             // iterate over key/value pairs in the dictionary with a thread safe iterator
-            foreach (KeyValuePair<NodeId, ISession> sessionKeyValueIterator in m_sessions)
+            foreach (KeyValuePair<NodeId, Session> sessionKeyValueIterator in m_sessions)
             {
                 ByteString sessionClientNonce =
                     sessionKeyValueIterator.Value?.ClientNonce ?? default;
@@ -601,8 +596,8 @@ namespace Opc.Ua.Server
             ArrayOf<string> localeIds,
             CancellationToken cancellationToken = default)
         {
-            ISession? session = null;
-            ISession? restoredSession = null;
+            Session? session = null;
+            Session? restoredSession = null;
             ISession? admittedRestore = null;
             bool activated = false;
             IUserIdentityTokenHandler? newIdentity = null;
@@ -727,7 +722,7 @@ namespace Opc.Ua.Server
                         activationState.ActivationInFlight = true;
                     }
 
-                    if (!m_sessions.TryGetValue(authenticationToken, out ISession? currentSession) ||
+                    if (!m_sessions.TryGetValue(authenticationToken, out Session? currentSession) ||
                         !ReferenceEquals(currentSession, session) ||
                         SessionTermination.IsClosingOrClaimed(session))
                     {
@@ -989,22 +984,9 @@ namespace Opc.Ua.Server
                     activationState.Impersonated = impersonated;
                     try
                     {
-                        if (session is Session concreteSession)
-                        {
-                            contextChanged = concreteSession.ActivateWithRoleGeneration(
-                                context, newIdentity!, identity, effectiveIdentity, localeIds,
-                                serverNonceObject, roleGeneration);
-                        }
-                        else
-                        {
-                            bool rolesChanged = roleGeneration != session.CaptureIdentityRefreshSnapshot().Generation;
-                            contextChanged = session.Activate(
-                                context, newIdentity!, identity, effectiveIdentity, localeIds, serverNonceObject);
-                            if (rolesChanged)
-                            {
-                                session.MarkIdentityStale();
-                            }
-                        }
+                        contextChanged = session.ActivateWithRoleGeneration(
+                            context, newIdentity!, identity, effectiveIdentity, localeIds,
+                            serverNonceObject, roleGeneration);
                     }
                     catch
                     {
@@ -1120,7 +1102,7 @@ namespace Opc.Ua.Server
         /// the identity of the session (for example its SessionId) nor fails because the
         /// first attempt consumed the restore.
         /// </summary>
-        private async ValueTask<(PendingRestore Pending, ISession? Session)> JoinRestoreAsync(
+        private async ValueTask<(PendingRestore Pending, Session? Session)> JoinRestoreAsync(
             NodeId authenticationToken,
             OperationContext context,
             CancellationToken cancellationToken)
@@ -1200,7 +1182,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private sealed class PendingRestore
         {
-            public TaskCompletionSource<ISession?> Completion { get; } =
+            public TaskCompletionSource<Session?> Completion { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
             public int Users { get; set; }
@@ -1211,7 +1193,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Releases a restored Session that was never admitted to the session table.
         /// </summary>
-        private async ValueTask CloseUnadmittedRestoredSessionAsync(ISession session)
+        private async ValueTask CloseUnadmittedRestoredSessionAsync(Session session)
         {
             try
             {
@@ -1238,11 +1220,11 @@ namespace Opc.Ua.Server
         /// </remarks>
         public virtual async ValueTask CloseSessionAsync(NodeId sessionId, CancellationToken cancellationToken = default)
         {
-            ISession? session = null;
+            Session? session = null;
             NodeId authenticationToken = NodeId.Null;
 
             // thread safe search for the session.
-            foreach (KeyValuePair<NodeId, ISession> current in m_sessions)
+            foreach (KeyValuePair<NodeId, Session> current in m_sessions)
             {
                 if (current.Value.Id == sessionId)
                 {
@@ -1265,7 +1247,7 @@ namespace Opc.Ua.Server
                 bool removed = false;
                 try
                 {
-                    if (!m_sessions.TryGetValue(authenticationToken, out ISession? foundSession) ||
+                    if (!m_sessions.TryGetValue(authenticationToken, out Session? foundSession) ||
                         !ReferenceEquals(foundSession, session))
                     {
                         return;
@@ -1289,7 +1271,7 @@ namespace Opc.Ua.Server
                         {
                             if (!m_sessions.TryGetValue(
                                     authenticationToken,
-                                    out ISession? currentSession) ||
+                                    out Session? currentSession) ||
                                 !ReferenceEquals(currentSession, session) ||
                                 !m_sessions.TryRemove(authenticationToken, out _))
                             {
@@ -1361,7 +1343,7 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(channelContext));
             }
             context = null;
-            ISession session;
+            Session session;
             SessionActivationState state;
             SessionBindingContext binding;
             ByteString originalClientChannelCertificate;
@@ -1372,7 +1354,7 @@ namespace Opc.Ua.Server
             // the binding, so the candidate snapshot is lock free; the re-check at the end
             // confirms that it is still the committed binding before it is returned.
             if (authenticationToken.IsNull ||
-                !m_sessions.TryGetValue(authenticationToken, out ISession? currentSession) ||
+                !m_sessions.TryGetValue(authenticationToken, out Session? currentSession) ||
                 !m_sessionActivationStates.TryGetValue(currentSession, out SessionActivationState? currentState) ||
                 currentState.DispatchBinding is not SessionBindingContext currentBinding)
             {
@@ -1406,7 +1388,7 @@ namespace Opc.Ua.Server
             // was mapped when the binding was read: both held at that instant, as under
             // the lock the writers take.
             if (!ReferenceEquals(state.DispatchBinding, binding) ||
-                !m_sessions.TryGetValue(authenticationToken, out ISession? committedSession) ||
+                !m_sessions.TryGetValue(authenticationToken, out Session? committedSession) ||
                 !ReferenceEquals(committedSession, session))
             {
                 return false;
@@ -1417,14 +1399,14 @@ namespace Opc.Ua.Server
 
         private void CommitSessionBinding(
             NodeId authenticationToken,
-            ISession session,
+            Session session,
             SessionActivationState state)
         {
             lock (m_bindingsLock)
             {
                 // Shutdown can remove the session while authentication is awaiting a provider,
                 // and a timeout or termination can start closing it.
-                if (!m_sessions.TryGetValue(authenticationToken, out ISession? current) ||
+                if (!m_sessions.TryGetValue(authenticationToken, out Session? current) ||
                     !ReferenceEquals(current, session) ||
                     SessionTermination.IsClosingOrClaimed(session))
                 {
@@ -1649,7 +1631,7 @@ namespace Opc.Ua.Server
                     // A restored session that an activation committed is bound; one whose
                     // activation failed after Session.Activate (or after its admission) is not.
                     if (state.BindingContext != null ||
-                        !m_sessions.TryGetValue(authenticationToken, out ISession? current) ||
+                        !m_sessions.TryGetValue(authenticationToken, out Session? current) ||
                         !ReferenceEquals(current, session) ||
                         !SessionTermination.TryClaimClose(session) ||
                         !m_sessions.TryRemove(authenticationToken, out _))
@@ -1740,7 +1722,7 @@ namespace Opc.Ua.Server
             }
 
             requestHeader.ReturnDiagnostics &= ~(uint)DiagnosticsMasks.UserPermissionAdditionalInfo;
-            ISession? session = null;
+            Session? session = null;
 
             try
             {
@@ -1800,7 +1782,7 @@ namespace Opc.Ua.Server
                     }
                     catch (ServiceResultException error)
                     {
-                        (session as Session)?.UpdateRejectedRequestCounters(requestType, error.StatusCode);
+                        session.UpdateRejectedRequestCounters(requestType, error.StatusCode);
                         throw;
                     }
                 }
@@ -1835,7 +1817,7 @@ namespace Opc.Ua.Server
                     catch (ServiceResultException error)
                     {
                         context.Dispose();
-                        (session as Session)?.UpdateRejectedRequestCounters(requestType, error.StatusCode);
+                        session.UpdateRejectedRequestCounters(requestType, error.StatusCode);
                         throw;
                     }
                 }
@@ -1911,7 +1893,7 @@ namespace Opc.Ua.Server
 
         private void EnsureSessionRequestBinding(
             NodeId authenticationToken,
-            ISession session,
+            Session session,
             SessionActivationState? state,
             SessionBindingContext? binding)
         {
@@ -2762,9 +2744,10 @@ namespace Opc.Ua.Server
         /// distributed manager overrides this to reconstruct a mirrored session
         /// (e.g. from a shared store), after which the normal activation path
         /// performs the full client-certificate signature validation — the
-        /// token is never an authenticator on its own. The returned session
-        /// must be fully initialized (its diagnostics node registered, i.e.
-        /// <see cref="ISession.InitializeAsync"/> awaited).
+        /// token is never an authenticator on its own. Build the session with
+        /// <see cref="CreateSession"/>; the returned session must be fully
+        /// initialized (its diagnostics node registered, i.e. its
+        /// <c>InitializeAsync</c> awaited).
         /// </remarks>
         /// <param name="authenticationToken">The unknown authentication token.</param>
         /// <param name="context">The operation context of the activation.</param>
@@ -2773,50 +2756,102 @@ namespace Opc.Ua.Server
         /// The restored session to admit to the local table, or <c>null</c> to
         /// reject the activation.
         /// </returns>
-        protected virtual ValueTask<ISession?> RestoreSessionAsync(
+        protected virtual ValueTask<Session?> RestoreSessionAsync(
             NodeId authenticationToken,
             OperationContext context,
             CancellationToken cancellationToken = default)
         {
-            return new ValueTask<ISession?>((ISession?)null);
+            return new ValueTask<Session?>((Session?)null);
         }
 
         /// <summary>
-        /// Creates a new instance of a session.
+        /// Adjusts the parameters of a session that a CreateSession request creates, before the
+        /// session is created.
         /// </summary>
-        protected virtual ISession CreateSession(
-            OperationContext context,
-            IServerInternal server,
-            Certificate serverCertificate,
-            NodeId sessionCookie,
-            ByteString clientNonce,
-            Nonce serverNonce,
-            string sessionName,
-            ApplicationDescription clientDescription,
-            string endpointUrl,
-            Certificate clientCertificate,
-            CertificateCollection clientCertificateChain,
-            double sessionTimeout,
-            uint maxResponseMessageSize,
-            int maxRequestAge, // TBD - Remove unused parameter.
-            int maxContinuationPoints) // TBD - Remove unused parameter.
+        /// <remarks>
+        /// The default returns <paramref name="parameters"/> unchanged. A derived manager returns a
+        /// copy with its changes, for example
+        /// <c>parameters with { RequestedId = ... }</c> for a SessionId that is unique across
+        /// the replicas of a redundant server set. Ownership of the nonce and the certificates
+        /// stays with the parameters: do not dispose them.
+        /// </remarks>
+        /// <param name="parameters">The parameters the manager built for the request.</param>
+        /// <returns>The parameters to create the session with.</returns>
+        protected virtual SessionCreationParameters ConfigureNewSession(SessionCreationParameters parameters)
         {
-            return new Session(
-                context,
+            return parameters;
+        }
+
+        /// <summary>
+        /// Creates a session owned by this manager, for a CreateSession request or for a
+        /// <see cref="RestoreSessionAsync"/> override.
+        /// </summary>
+        /// <param name="parameters">The parameters to create the session with.</param>
+        /// <returns>The session, not yet initialized or registered.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="parameters"/> is <c>null</c>.</exception>
+        protected Session CreateSession(SessionCreationParameters parameters)
+        {
+            if (parameters == null)
+            {
+                throw new ArgumentNullException(nameof(parameters));
+            }
+            var session = new Session(
+                parameters.Context,
                 m_server,
-                serverCertificate,
-                sessionCookie,
-                clientNonce,
-                serverNonce,
-                sessionName,
-                clientDescription,
-                endpointUrl,
-                clientCertificate,
-                clientCertificateChain,
-                sessionTimeout,
+                parameters.ServerCertificate,
+                parameters.AuthenticationToken,
+                parameters.ClientNonce,
+                parameters.ServerNonce,
+                parameters.SessionName,
+                parameters.ClientDescription,
+                parameters.EndpointUrl,
+                parameters.ClientCertificate!,
+                parameters.ClientCertificateChain!,
+                parameters.SessionTimeout,
                 m_maxBrowseContinuationPoints,
                 m_maxHistoryContinuationPoints,
-                m_timeProvider);
+                m_timeProvider)
+            {
+                RequestedId = parameters.RequestedId,
+                OriginalServerCertificate = parameters.OriginalServerCertificate
+            };
+            try
+            {
+                ISessionContinuationPoints builtIn = session.HistoryContinuationPoints;
+                ISessionContinuationPoints view = WrapContinuationPoints(session, builtIn);
+                if (!ReferenceEquals(view, builtIn))
+                {
+                    session.UseContinuationPoints(view);
+                }
+                return session;
+            }
+            catch
+            {
+                session.Dispose();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Wraps the continuation point store of a new session, for example to observe or log the
+        /// continuation points that node managers save.
+        /// </summary>
+        /// <remarks>
+        /// The default returns <paramref name="continuationPoints"/>. A wrapper implements
+        /// <see cref="IDelegatingSessionContinuationPoints"/> with
+        /// <see cref="IDelegatingSessionContinuationPoints.InnerContinuationPoints"/> leading to
+        /// <paramref name="continuationPoints"/>, and keeps every history point in that store, so the
+        /// server pins points to their HistoryRead request and reserves the slot of a resumed read
+        /// (OPC 10000-4 7.9). Any other store is refused and the session is not created.
+        /// </remarks>
+        /// <param name="session">The new session, not yet initialized.</param>
+        /// <param name="continuationPoints">The built-in store of the session.</param>
+        /// <returns>The store that <see cref="ISession.ContinuationPoints"/> returns.</returns>
+        protected virtual ISessionContinuationPoints WrapContinuationPoints(
+            ISession session,
+            ISessionContinuationPoints continuationPoints)
+        {
+            return continuationPoints;
         }
 
         /// <inheritdoc />
@@ -2893,7 +2928,7 @@ namespace Opc.Ua.Server
         /// session monitor can all observe the same expiry, and a client close, a
         /// termination or a cap eviction may already be closing the session.
         /// </summary>
-        private async ValueTask CloseTimedOutSessionAsync(ISession session)
+        private async ValueTask CloseTimedOutSessionAsync(Session session)
         {
             if (session.IsClosing || !SessionTermination.TryClaimClose(session))
             {
@@ -2942,12 +2977,12 @@ namespace Opc.Ua.Server
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                ISession? victim = null;
+                Session? victim = null;
                 DateTimeUtc victimConnectionTime = DateTimeUtc.MaxValue;
                 long victimSequence = long.MaxValue;
-                foreach (KeyValuePair<NodeId, ISession> entry in m_sessions)
+                foreach (KeyValuePair<NodeId, Session> entry in m_sessions)
                 {
-                    ISession candidate = entry.Value;
+                    Session candidate = entry.Value;
                     if (candidate == null ||
                         candidate.Id.IsNull ||
                         !IsCapEvictionCandidate(candidate) ||
@@ -3009,7 +3044,7 @@ namespace Opc.Ua.Server
         /// lock, so it can be called under the bindings lock; the in-flight flag is only
         /// authoritative there.
         /// </summary>
-        private bool IsCapEvictionCandidate(ISession session)
+        private bool IsCapEvictionCandidate(Session session)
         {
             return !session.Activated &&
                 !SessionTermination.IsClosingOrClaimed(session) &&
@@ -3036,9 +3071,9 @@ namespace Opc.Ua.Server
                     PruneExpiredAuthenticationLockouts();
 
                     // enumerator is thread safe
-                    foreach (KeyValuePair<NodeId, ISession> sessionKeyValue in m_sessions)
+                    foreach (KeyValuePair<NodeId, Session> sessionKeyValue in m_sessions)
                     {
-                        ISession session = sessionKeyValue.Value;
+                        Session session = sessionKeyValue.Value;
                         try
                         {
                             if (session.HasExpired)
@@ -3096,7 +3131,7 @@ namespace Opc.Ua.Server
         private readonly Func<Task, Task>? m_sessionMonitorWorkerDecorator;
 
         private readonly ILogger m_logger;
-        private readonly NodeIdDictionary<ISession> m_sessions;
+        private readonly NodeIdDictionary<Session> m_sessions;
         private readonly Lock m_bindingsLock = new();
         private readonly Dictionary<NodeId, PendingRestore> m_pendingRestores = [];
         private readonly Dictionary<string, int> m_channelSessionCounts = new(StringComparer.Ordinal);
@@ -3499,7 +3534,7 @@ namespace Opc.Ua.Server
         public ISession? GetSession(NodeId authenticationToken)
         {
             // find session.
-            if (m_sessions.TryGetValue(authenticationToken, out ISession? session))
+            if (m_sessions.TryGetValue(authenticationToken, out Session? session))
             {
                 return session;
             }
@@ -3511,12 +3546,12 @@ namespace Opc.Ua.Server
         /// </summary>
         internal static bool ContainsRegisteredSession(ISessionManager manager, ISession session)
         {
-            if (TryGetStockRegistration(manager, session, out bool registered))
+            if (TryGetRegistration(manager, session, out bool registered))
             {
                 return registered;
             }
 
-            // A custom manager may override GetSessions or register its sessions differently.
+            // A session manager view that is not a SessionManager answers through its session list.
             foreach (ISession current in manager.GetSessions())
             {
                 if (ReferenceEquals(current, session))
@@ -3528,24 +3563,38 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Checks the exact registration of a stock session in a stock manager by token lookup, without listing
+        /// The session manager that a session manager view belongs to.
+        /// </summary>
+        /// <param name="manager">The session manager view.</param>
+        /// <returns>
+        /// The session manager, or <c>null</c> for no manager or an <see cref="ISessionManager"/> that does
+        /// not derive from <see cref="SessionManager"/>. The server never runs with such a manager; callers
+        /// treat it as one that holds no sessions.
+        /// </returns>
+        internal static SessionManager? Resolve(ISessionManager? manager)
+        {
+            return manager as SessionManager;
+        }
+
+        /// <summary>
+        /// Checks the exact registration of a session in a session manager by token lookup, without listing
         /// the sessions.
         /// </summary>
         /// <param name="manager">The session manager.</param>
         /// <param name="session">The session object to check.</param>
-        /// <param name="registered">Whether the session object is registered, when the check applies.</param>
+        /// <param name="registered">
+        /// Whether the session object is registered; <c>false</c> for an <see cref="ISession"/> that no
+        /// <see cref="SessionManager"/> created.
+        /// </param>
         /// <returns>
-        /// <c>false</c> when the manager or the session is a custom type, whose registration only its session list
-        /// can answer.
+        /// <c>false</c> when <paramref name="manager"/> is only a session manager view (a test double), whose
+        /// registration only its session list can answer.
         /// </returns>
-        internal static bool TryGetStockRegistration(ISessionManager manager, ISession session, out bool registered)
+        internal static bool TryGetRegistration(ISessionManager manager, ISession session, out bool registered)
         {
-            if (manager is SessionManager stock &&
-                stock.GetType() == typeof(SessionManager) &&
-                session is Session stockSession &&
-                stockSession.GetType() == typeof(Session))
+            if (Resolve(manager) is { } owner)
             {
-                registered = stockSession.IsRegisteredWith(stock);
+                registered = Session.Resolve(session) is { } runtime && runtime.IsRegisteredWith(owner);
                 return true;
             }
             registered = false;

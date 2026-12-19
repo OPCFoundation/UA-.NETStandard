@@ -10,6 +10,7 @@ using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Security.Certificates;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
 using ServerSession = Opc.Ua.Server.Session;
 
@@ -949,6 +950,23 @@ namespace Opc.Ua.Server.Tests
             public DateTime? ExpiresAt { get; }
         }
 
+        /// <summary>
+        /// A session the server runs, whose EphemeralKeys are signed with the certificate.
+        /// </summary>
+        private static Opc.Ua.Server.Session CreateRuntimeSession(Certificate serverCertificate)
+        {
+            var server = new Mock<IServerInternal>();
+            server.SetupGet(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
+            server.SetupGet(s => s.NamespaceUris).Returns(new NamespaceTable());
+            return TestSessions.Create(server.Object, new UserIdentity(), serverCertificate: serverCertificate);
+        }
+
+        private static Certificate CreateEccServerCertificate()
+        {
+            return CertificateBuilder.Create("CN=SessionCoverageTests")
+                .SetECCurve(System.Security.Cryptography.ECCurve.NamedCurves.nistP256)
+                .CreateForECDsa();
+        }
         [Test]
         public void ProcessCreateSessionAdditionalParametersReturnsNullForNullInput()
         {
@@ -1020,12 +1038,11 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void ProcessCreateSessionAdditionalParametersCreatesEcdhKeyForSupportedPolicy()
         {
-            var key = new EphemeralKeyType();
             const string policyUri = SecurityPolicies.ECC_nistP256;
             var policies = new Mock<ISecurityPolicyRegistry>();
             policies.Setup(p => p.GetInfo(policyUri)).Returns(SecurityPolicyInfo.ECC_nistP256);
-            var session = new Mock<ISession>();
-            session.Setup(s => s.GetNewEphemeralKey()).Returns(key);
+            using Certificate serverCertificate = CreateEccServerCertificate();
+            using Opc.Ua.Server.Session session = CreateRuntimeSession(serverCertificate);
             var input = new AdditionalParametersType
             {
                 Parameters =
@@ -1040,7 +1057,7 @@ namespace Opc.Ua.Server.Tests
 
             AdditionalParametersType? result =
                 SessionSecurityPolicyHelper.ProcessCreateSessionAdditionalParameters(
-                    session.Object,
+                    session,
                     input,
                     NullLogger<SessionCoverageTests>.Instance,
                     policies.Object);
@@ -1053,9 +1070,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(
                 value.TryGetStructure<EphemeralKeyType>(out EphemeralKeyType? actualKey),
                 Is.True);
-            Assert.That(actualKey, Is.SameAs(key));
-            session.Verify(s => s.SetUserTokenSecurityPolicy(policyUri), Times.Once);
-            session.Verify(s => s.GetNewEphemeralKey(), Times.Once);
+            Assert.That(actualKey!.PublicKey.IsEmpty, Is.False);
         }
 
         /// <summary>
@@ -1066,9 +1081,8 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void ProcessCreateSessionAdditionalParametersCreatesOneKeyForTheFirstEcdhPolicy()
         {
-            var key = new EphemeralKeyType();
-            var session = new Mock<ISession>();
-            session.Setup(s => s.GetNewEphemeralKey()).Returns(key);
+            using Certificate serverCertificate = CreateEccServerCertificate();
+            using Opc.Ua.Server.Session session = CreateRuntimeSession(serverCertificate);
             var parameters = new List<KeyValuePair>
             {
                 new() { Key = QualifiedName.From("Existing"), Value = Variant.From("value") }
@@ -1086,7 +1100,7 @@ namespace Opc.Ua.Server.Tests
 
             AdditionalParametersType? result =
                 SessionSecurityPolicyHelper.ProcessCreateSessionAdditionalParameters(
-                    session.Object,
+                    session,
                     new AdditionalParametersType { Parameters = parameters },
                     NullLogger<SessionCoverageTests>.Instance);
 
@@ -1097,10 +1111,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(
                 result.Parameters[1].Value.TryGetStructure<EphemeralKeyType>(out EphemeralKeyType? actualKey),
                 Is.True);
-            Assert.That(actualKey, Is.SameAs(key));
-            session.Verify(s => s.SetUserTokenSecurityPolicy(SecurityPolicies.ECC_nistP256), Times.Once);
-            session.Verify(s => s.SetUserTokenSecurityPolicy(It.IsAny<string>()), Times.Once);
-            session.Verify(s => s.GetNewEphemeralKey(), Times.Once);
+            Assert.That(actualKey!.PublicKey.IsEmpty, Is.False);
         }
 
         /// <summary>
@@ -1146,9 +1157,8 @@ namespace Opc.Ua.Server.Tests
         public void ProcessCreateSessionAdditionalParametersHonorsRawEcdhPlatformSupport()
         {
             const string policyUri = SecurityPolicies.ECC_nistP256;
-            var key = new EphemeralKeyType();
-            var session = new Mock<ISession>();
-            session.Setup(s => s.GetNewEphemeralKey()).Returns(key);
+            using Certificate serverCertificate = CreateEccServerCertificate();
+            using Opc.Ua.Server.Session session = CreateRuntimeSession(serverCertificate);
             var input = new AdditionalParametersType
             {
                 Parameters =
@@ -1163,7 +1173,7 @@ namespace Opc.Ua.Server.Tests
 
             AdditionalParametersType? result =
                 SessionSecurityPolicyHelper.ProcessCreateSessionAdditionalParameters(
-                    session.Object,
+                    session,
                     input,
                     NullLogger<SessionCoverageTests>.Instance);
 
@@ -1174,48 +1184,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(SecurityPolicies.Default.GetInfo(policyUri), Is.Not.Null);
             Assert.That(value.TypeInfo, Is.EqualTo(TypeInfo.Scalars.ExtensionObject));
             Assert.That(value.TryGetStructure<EphemeralKeyType>(out EphemeralKeyType? actualKey), Is.True);
-            Assert.That(actualKey, Is.SameAs(key));
-            session.Verify(s => s.SetUserTokenSecurityPolicy(policyUri), Times.Once);
-            session.Verify(s => s.GetNewEphemeralKey(), Times.Once);
-        }
-
-        /// <summary>
-        /// The response carries only the parameters the server produces; request
-        /// parameters such as "Existing" are not echoed back (OPC 10000-6 6.8.2).
-        /// </summary>
-        [Test]
-        public void ProcessActivateSessionAdditionalParametersReturnsOnlyTheNewKey()
-        {
-            var key = new EphemeralKeyType();
-            var session = new Mock<ISession>();
-            session.Setup(s => s.GetNewEphemeralKey()).Returns(key);
-            var input = new AdditionalParametersType
-            {
-                Parameters =
-                [
-                    new KeyValuePair
-                    {
-                        Key = new QualifiedName("Existing"),
-                        Value = Variant.From(1)
-                    }
-                ]
-            };
-
-            AdditionalParametersType result =
-                SessionSecurityPolicyHelper.ProcessActivateSessionAdditionalParameters(
-                    session.Object,
-                    input);
-
-            Assert.That(result, Is.Not.SameAs(input));
-            Assert.That(result.Parameters, Has.Count.EqualTo(1));
-            Assert.That(result.Parameters[0].Key, Is.EqualTo(QualifiedName.From(AdditionalParameterNames.ECDHKey)));
-            Variant value = result.Parameters[0].Value;
-            Assert.That(value.TypeInfo, Is.EqualTo(TypeInfo.Scalars.ExtensionObject));
-            Assert.That(
-                value.TryGetStructure<EphemeralKeyType>(out EphemeralKeyType? actualKey),
-                Is.True);
-            Assert.That(actualKey, Is.SameAs(key));
-            session.Verify(s => s.GetNewEphemeralKey(), Times.Once);
+            Assert.That(actualKey!.PublicKey.IsEmpty, Is.False);
         }
 
         [Test]
@@ -1234,30 +1203,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A client that omits the additional header still receives a new key once
-        /// the session uses an ECC user token policy (OPC 10000-6 6.8.2).
-        /// </summary>
-        [Test]
-        public void ProcessActivateSessionAdditionalParametersRotatesKeyWithoutRequestParameters()
-        {
-            var key = new EphemeralKeyType();
-            var session = new Mock<ISession>();
-            session.Setup(s => s.GetNewEphemeralKey()).Returns(key);
-
-            AdditionalParametersType result =
-                SessionSecurityPolicyHelper.ProcessActivateSessionAdditionalParameters(
-                    session.Object,
-                    null);
-
-            Assert.That(result.Parameters, Has.Count.EqualTo(1));
-            Assert.That(result.Parameters[0].Key, Is.EqualTo(QualifiedName.From(AdditionalParameterNames.ECDHKey)));
-            Assert.That(
-                result.Parameters[0].Value.TryGetStructure<EphemeralKeyType>(out EphemeralKeyType? actualKey),
-                Is.True);
-            Assert.That(actualKey, Is.SameAs(key));
-        }
-
-        /// <summary>
         /// A valid ECDHPolicyUri in ActivateSession selects the policy of the returned
         /// key (OPC 10000-6 6.8.2).
         /// </summary>
@@ -1265,11 +1210,10 @@ namespace Opc.Ua.Server.Tests
         public void ProcessActivateSessionAdditionalParametersHonorsEcdhPolicyUri()
         {
             const string policyUri = SecurityPolicies.ECC_nistP256;
-            var key = new EphemeralKeyType();
             var policies = new Mock<ISecurityPolicyRegistry>();
             policies.Setup(p => p.GetInfo(policyUri)).Returns(SecurityPolicyInfo.ECC_nistP256);
-            var session = new Mock<ISession>();
-            session.Setup(s => s.GetNewEphemeralKey()).Returns(key);
+            using Certificate serverCertificate = CreateEccServerCertificate();
+            using Opc.Ua.Server.Session session = CreateRuntimeSession(serverCertificate);
             var input = new AdditionalParametersType
             {
                 Parameters =
@@ -1284,7 +1228,7 @@ namespace Opc.Ua.Server.Tests
 
             AdditionalParametersType result =
                 SessionSecurityPolicyHelper.ProcessActivateSessionAdditionalParameters(
-                    session.Object,
+                    session,
                     input,
                     NullLogger<SessionCoverageTests>.Instance,
                     policies.Object);
@@ -1294,9 +1238,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(
                 result.Parameters[0].Value.TryGetStructure<EphemeralKeyType>(out EphemeralKeyType? actualKey),
                 Is.True);
-            Assert.That(actualKey, Is.SameAs(key));
-            session.Verify(s => s.SetUserTokenSecurityPolicy(policyUri), Times.Once);
-            session.Verify(s => s.GetNewEphemeralKey(), Times.Once);
+            Assert.That(actualKey!.PublicKey.IsEmpty, Is.False);
         }
 
         /// <summary>

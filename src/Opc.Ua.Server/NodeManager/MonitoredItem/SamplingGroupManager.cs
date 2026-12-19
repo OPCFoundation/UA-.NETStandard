@@ -297,7 +297,7 @@ namespace Opc.Ua.Server
                     !ReferenceEquals(endpoint, currentEndpoint))
                 {
                     if (session?.IsIdentityStale == true &&
-                        m_server.TryGetSessionManager() is SessionManager sessionManager)
+                        SessionManager.Resolve(m_server.TryGetSessionManager()) is { } sessionManager)
                     {
                         _ = sessionManager.TryRefreshEffectiveIdentity(session, context.ChannelContext);
                     }
