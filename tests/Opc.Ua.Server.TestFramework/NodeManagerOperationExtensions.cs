@@ -198,28 +198,35 @@ namespace Opc.Ua.Server.TestFramework
                 out MonitoringFilterResult?[] filterResults,
                 out ServiceResult[] resultErrors);
             ServiceResult[] initial = (ServiceResult[])resultErrors.Clone();
-            await manager.CreateMonitoredItemsAsync(
-                context,
-                subscriptionId,
-                publishingInterval,
-                timestampsToReturn,
-                operations,
-                createDurable,
-                monitoredItemIdFactory,
-                cancellationToken).ConfigureAwait(false);
-            for (int ii = 0; ii < operations.Length; ii++)
+            try
             {
-                if (filterResults[ii] != null)
+                await manager.CreateMonitoredItemsAsync(
+                    context,
+                    subscriptionId,
+                    publishingInterval,
+                    timestampsToReturn,
+                    operations,
+                    createDurable,
+                    monitoredItemIdFactory,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                // Like the dispatcher, keep the results the manager published before it threw.
+                for (int ii = 0; ii < operations.Length; ii++)
                 {
-                    filterErrors[ii] = filterResults[ii]!;
-                }
-                if (!ReferenceEquals(initial[ii], resultErrors[ii]))
-                {
-                    if (createdItems[ii] != null)
+                    if (filterResults[ii] != null)
                     {
-                        monitoredItems[ii] = createdItems[ii]!;
+                        filterErrors[ii] = filterResults[ii]!;
                     }
-                    errors[ii] = resultErrors[ii];
+                    if (!ReferenceEquals(initial[ii], resultErrors[ii]))
+                    {
+                        if (createdItems[ii] != null)
+                        {
+                            monitoredItems[ii] = createdItems[ii]!;
+                        }
+                        errors[ii] = resultErrors[ii];
+                    }
                 }
             }
         }

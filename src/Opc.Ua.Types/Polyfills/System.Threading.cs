@@ -139,16 +139,23 @@ namespace System.Threading
         /// A <see cref="Scope"/> that may be disposed to exit the lock.
         /// </returns>
         /// <remarks>
+        /// <para>
         /// If the lock cannot be entered immediately, the calling thread waits for the lock to be
         /// exited. If the lock is already held by the calling thread, the lock is entered again.
         /// The calling thread should exit the lock, such as by disposing the returned
         /// <see cref="Scope"/>, as many times as it had entered the lock to fully exit the lock and
         /// allow other threads to enter the lock.
+        /// </para>
+        /// <para>
+        /// The C# <c>lock</c> statement on a <see cref="Lock"/> calls this method, as it does for the
+        /// .NET 9 type. Before .NET 5 a thread abort can still arrive after this method returns and
+        /// before the caller's <c>try</c>/<c>finally</c> is entered, which leaves the lock held; the
+        /// method exits the lock for an abort it observes itself. .NET 5 and later have no thread
+        /// aborts. This is a documented limit of the polyfill, not a deprecation.
+        /// </para>
         /// </remarks>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #if !NET5_0_OR_GREATER
-        [Obsolete("This method is a best-effort at hardening against thread aborts, " +
-            "but can theoretically retain lock on pre-.NET 5.0. Use with caution.")]
         public Scope EnterScope()
         {
             bool lockTaken = false;

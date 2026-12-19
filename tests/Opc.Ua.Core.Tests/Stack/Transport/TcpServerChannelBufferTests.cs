@@ -708,6 +708,42 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         }
 
         /// <summary>
+        /// A handshake protects its channel only while it makes progress: a peer that
+        /// connected and sends nothing, or stops after its Hello, could otherwise hold
+        /// every channel slot until the handshake deadline without a credential.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AdmissionReclaimsHandshakeThePeerLeftWaiting(bool helloReceived)
+        {
+            var clock = new FakeTimeProvider();
+            var pool = new TrackingArrayPool();
+            using TestServerChannel channel = CreateOpenChannel(pool, clock: clock);
+            if (helloReceived)
+            {
+                channel.StartOpeningForTest(1);
+            }
+            else
+            {
+                channel.StartConnectingForTest(1);
+            }
+            channel.UpdateLastActiveTime();
+
+            clock.Advance(TcpListenerChannel.HandshakeStallGrace);
+            Assert.That(channel.TryIdleCleanupForAdmission(), Is.False);
+
+            clock.Advance(TimeSpan.FromMilliseconds(1));
+            using (IDisposable message = channel.TrackPendingRequest())
+            {
+                // A handshake message being processed is not a stalled handshake.
+                Assert.That(channel.TryIdleCleanupForAdmission(), Is.False);
+            }
+            Assert.That(channel.TryIdleCleanupForAdmission(), Is.True);
+            Assert.That(channel.CurrentState, Is.EqualTo(TcpChannelState.Closed));
+            Assert.That(pool.OutstandingCount, Is.Zero);
+        }
+
+        /// <summary>
         /// An unfinished message must not pin a channel without a session: a peer
         /// without credentials could otherwise hold every channel slot by trickling
         /// chunks it never finishes (Part 4 §5.6.2.1 closes the oldest channel without
@@ -2413,6 +2449,15 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             {
                 ChannelId = channelId;
                 State = TcpChannelState.Opening;
+            }
+
+            /// <summary>
+            /// Puts the channel into the state of an accepted connection that has not sent its Hello.
+            /// </summary>
+            public void StartConnectingForTest(uint channelId)
+            {
+                ChannelId = channelId;
+                State = TcpChannelState.Connecting;
             }
 
             /// <summary>

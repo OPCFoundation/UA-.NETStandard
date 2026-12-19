@@ -160,6 +160,30 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     .EqualTo((uint)StatusCodes.BadUnknownResponse));
         }
 
+        /// <summary>
+        /// The activity of a request is tagged with the service when it starts,
+        /// also when the request then fails.
+        /// </summary>
+        [Test]
+        public async Task SendRequestActivityIsTaggedWithTheServiceWhenItStartsAsync()
+        {
+            using HttpsTransportChannel channel = await CreateChannelAsync(
+                new StubHandler(_ => new HttpResponseMessage(
+                    HttpStatusCode.InternalServerError)
+                {
+                    Content = new ByteArrayContent([])
+                })).ConfigureAwait(false);
+
+            using var recorder = new RequestActivityRecorder();
+            Assert.That(
+                async () => await channel
+                    .SendRequestAsync(new PublishRequest(), CancellationToken.None)
+                    .ConfigureAwait(false),
+                Throws.TypeOf<ServiceResultException>());
+
+            recorder.AssertSingleRequestActivity("Publish");
+        }
+
         private async Task<HttpsTransportChannel> CreateChannelAsync(StubHandler handler)
         {
             var channel = new HttpsTransportChannel(

@@ -243,6 +243,14 @@ namespace Opc.Ua.SourceGeneration
                     context.Out.Write(field.Name);
                     context.Out.Write(" = ");
                     context.Out.Write(field.Name.ToLowerCamelCase());
+                    if (field.Name == kRequestHeaderField)
+                    {
+                        // The request constructor already created a default header:
+                        // keep it when the caller passes none, instead of replacing
+                        // it with null and letting UpdateRequestHeader create another.
+                        context.Out.Write(" ?? request.");
+                        context.Out.Write(field.Name);
+                    }
                     context.Out.WriteLine(";");
                 }
             }
@@ -323,6 +331,7 @@ namespace Opc.Ua.SourceGeneration
             }
         }
 
+        private const string kRequestHeaderField = "RequestHeader";
         private readonly IGeneratorContext m_context;
     }
 }

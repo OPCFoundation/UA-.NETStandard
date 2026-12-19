@@ -58,7 +58,7 @@ namespace Opc.Ua.Server
 
             // Reclamation exclusively owns this detached manager's removed-reference list.
             // Reference callbacks may publish dependencies, so no publication semaphore may be held.
-            IAsyncNodeManager resourceOwner = MasterNodeManager.GetReferenceOwnerIdentity(nodeManager);
+            IAsyncNodeManager resourceOwner = NodeManagerGenerationRegistry.GetIdentity(nodeManager);
             List<LocalReference> referencesToRemove = resourceOwner switch
             {
                 AsyncCustomNodeManager asyncCustomNodeManager =>

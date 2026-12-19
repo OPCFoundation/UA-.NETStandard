@@ -1,0 +1,125 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using NUnit.Framework;
+
+namespace Opc.Ua.Server.Tests
+{
+    /// <summary>
+    /// Verifies the pool of the per-request <see cref="OperationBatch{TRequest, TResult}"/>.
+    /// </summary>
+    [TestFixture]
+    [Category("NodeManager")]
+    [Parallelizable(ParallelScope.All)]
+    public sealed class OperationBatchPoolTests
+    {
+        /// <summary>
+        /// A rented batch carries what it was rented with, and a returned batch releases
+        /// everything it referenced.
+        /// </summary>
+        [Test]
+        public void RentBindsAndReturnReleasesTheRequest()
+        {
+            // a request type of its own, so no other test shares the pool.
+            ArrayOf<PoolProbe> requests = new[] { new PoolProbe(), new PoolProbe() };
+            var handles = new NodeHandle?[2];
+            var nodes = new NodeState?[2];
+            int[] results = [1, 2];
+            var errors = new ServiceResult[2];
+            NumericRange[] indexRanges = [default, default];
+
+            var batch = OperationBatch<PoolProbe, int>.Rent(requests, handles, nodes, results, errors, indexRanges);
+            Assert.Multiple(() =>
+            {
+                Assert.That(batch.Requests.Count, Is.EqualTo(2));
+                Assert.That(batch.Handles, Is.SameAs(handles));
+                Assert.That(batch.Nodes, Is.SameAs(nodes));
+                Assert.That(batch.Results, Is.SameAs(results));
+                Assert.That(batch.Errors, Is.SameAs(errors));
+                Assert.That(batch.IndexRanges, Is.SameAs(indexRanges));
+            });
+
+            batch.Return();
+            Assert.Multiple(() =>
+            {
+                Assert.That(batch.Requests.Count, Is.Zero);
+                Assert.That(batch.Handles, Is.Null);
+                Assert.That(batch.Nodes, Is.Null);
+                Assert.That(batch.Results, Is.Null);
+                Assert.That(batch.Errors, Is.Empty);
+                Assert.That(batch.IndexRanges, Is.Null);
+            });
+
+            // the next request rents the returned batch, bound to its own storage.
+            var next = OperationBatch<PoolProbe, int>.Rent(requests, null, null, null, errors, null);
+            Assert.Multiple(() =>
+            {
+                Assert.That(next, Is.SameAs(batch));
+                Assert.That(next.Handles, Is.Null);
+                Assert.That(next.IndexRanges, Is.Null);
+                Assert.That(next.Requests.Count, Is.EqualTo(2));
+            });
+            next.Return();
+        }
+
+        /// <summary>
+        /// Batches rented at the same time are distinct.
+        /// </summary>
+        [Test]
+        public void ConcurrentRentsGetDistinctBatches()
+        {
+            var errors = new ServiceResult[1];
+            var first = OperationBatch<PoolProbe2, int>.Rent(default, null, null, null, errors, null);
+            var second = OperationBatch<PoolProbe2, int>.Rent(default, null, null, null, errors, null);
+
+            Assert.That(second, Is.Not.SameAs(first));
+            first.Return();
+            second.Return();
+        }
+
+        /// <summary>
+        /// When every slot is taken, a returned batch is dropped instead of kept, so the
+        /// pool never holds more batches than it has slots.
+        /// </summary>
+        [Test]
+        public void ReturnDropsTheBatchWhenThePoolIsFull()
+        {
+            // more than the largest pool (64 slots) can hold.
+            const int count = 80;
+            var errors = new ServiceResult[1];
+            var rented = new OperationBatch<PoolProbe3, int>[count];
+            for (int ii = 0; ii < count; ii++)
+            {
+                rented[ii] = OperationBatch<PoolProbe3, int>.Rent(default, null, null, null, errors, null);
+            }
+            foreach (OperationBatch<PoolProbe3, int> batch in rented)
+            {
+                batch.Return();
+            }
+
+            var returned = new System.Collections.Generic.HashSet<OperationBatch<PoolProbe3, int>>(rented);
+            var again = new OperationBatch<PoolProbe3, int>[count];
+            int reused = 0;
+            for (int ii = 0; ii < count; ii++)
+            {
+                again[ii] = OperationBatch<PoolProbe3, int>.Rent(default, null, null, null, errors, null);
+                if (returned.Contains(again[ii]))
+                {
+                    reused++;
+                }
+            }
+            foreach (OperationBatch<PoolProbe3, int> batch in again)
+            {
+                batch.Return();
+            }
+
+            Assert.That(reused, Is.GreaterThan(0).And.LessThan(count));
+        }
+
+        private sealed class PoolProbe;
+
+        private sealed class PoolProbe2;
+
+        private sealed class PoolProbe3;
+    }
+}

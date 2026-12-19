@@ -189,24 +189,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Rejects namespace and node-management mutations on the host that owns this reservation.
-        /// The check remains in effect until publication releases its reservation.
-        /// </summary>
-        /// <param name="host">The host to call.</param>
-        /// <exception cref="ArgumentNullException"><paramref name="host"/> is null.</exception>
-        internal void CheckAddressSpaceMutation(IMasterNodeManager host)
-        {
-            if (host is null)
-            {
-                throw new ArgumentNullException(nameof(host));
-            }
-            if (host is MasterNodeManager stock)
-            {
-                stock.ThrowIfDecisionReservesAddressSpace(this);
-            }
-        }
-
-        /// <summary>
         /// Gets the identity of the writer invoking the decision.
         /// </summary>
         internal Guid WriterId { get; }

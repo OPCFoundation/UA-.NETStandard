@@ -477,6 +477,7 @@ namespace Opc.Ua.Client
                 foreach (ArrayOf<NodeId> nodesToBrowseBatch in
                     nodesToBrowseForPass.ToArrayOf().Batch(batchSize))
                 {
+                    ct.ThrowIfCancellationRequested();
                     int nodesToBrowseBatchCount = nodesToBrowseBatch.Count;
 
                     ResultSet<ArrayOf<ReferenceDescription>> results = await BrowseAsync(
@@ -842,17 +843,23 @@ namespace Opc.Ua.Client
             }
             while (nextContinuationPoints.Count > 0)
             {
-                requestHeader?.RequestHandle = 0;
-                (
-                    _,
-                    ArrayOf<ByteString> revisedContinuationPoints,
-                    ArrayOf<ArrayOf<ReferenceDescription>> browseNextResults,
-                    ArrayOf<ServiceResult> browseNextErrors
-                ) = await session.BrowseNextAsync(
-                    requestHeader,
-                    nextContinuationPoints,
-                    false,
-                    ct).ConfigureAwait(false);
+                ArrayOf<ByteString> revisedContinuationPoints;
+                ArrayOf<ArrayOf<ReferenceDescription>> browseNextResults;
+                ArrayOf<ServiceResult> browseNextErrors;
+                try
+                {
+                    ct.ThrowIfCancellationRequested();
+                    requestHeader?.RequestHandle = 0;
+                    (_, revisedContinuationPoints, browseNextResults, browseNextErrors) =
+                        await session.BrowseNextAsync(requestHeader, nextContinuationPoints, false, ct)
+                            .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // The helper observes release failures. Do not wait for an unresponsive server.
+                    _ = ReleaseContinuationPointsAsync(session, nextContinuationPoints, logger).AsTask();
+                    throw;
+                }
 
                 for (int ii = 0; ii < browseNextResults.Count; ii++)
                 {

@@ -57,9 +57,25 @@ namespace Opc.Ua.Gds.Server
 
         protected string SubjectName { get; }
 
-        public CertificateGroup(ITelemetryContext telemetry)
+        /// <summary>
+        /// The resolver that opens the group's stores through the application's store
+        /// providers, or <c>null</c> to open only the built-in store types.
+        /// </summary>
+        protected ICertificateStoreResolver? StoreResolver { get; }
+
+        /// <summary>
+        /// Creates the factory that <see cref="Create"/> uses to create certificate groups.
+        /// </summary>
+        /// <param name="telemetry">The telemetry context.</param>
+        /// <param name="storeResolver">
+        /// The resolver that opens the stores of the created groups, such as the
+        /// application's <see cref="CertificateManager"/>, or <c>null</c> to open only
+        /// the built-in store types.
+        /// </param>
+        public CertificateGroup(ITelemetryContext telemetry, ICertificateStoreResolver? storeResolver = null)
         {
             m_telemetry = telemetry;
+            StoreResolver = storeResolver;
             m_logger = telemetry.CreateLogger<CertificateGroup>();
             UpdateRequired = false;
             // Configuration/SubjectName/AuthoritiesStore/Certificates are populated by the
@@ -76,8 +92,24 @@ namespace Opc.Ua.Gds.Server
             CertificateGroupConfiguration certificateGroupConfiguration,
             ITelemetryContext telemetry,
             [Optional] string? trustedIssuerCertificatesStorePath)
+            : this(
+                authoritiesStorePath,
+                certificateGroupConfiguration,
+                telemetry,
+                trustedIssuerCertificatesStorePath,
+                storeResolver: null)
+        {
+        }
+
+        protected CertificateGroup(
+            string authoritiesStorePath,
+            CertificateGroupConfiguration certificateGroupConfiguration,
+            ITelemetryContext telemetry,
+            string? trustedIssuerCertificatesStorePath,
+            ICertificateStoreResolver? storeResolver)
         {
             m_telemetry = telemetry;
+            StoreResolver = storeResolver;
             m_logger = telemetry.CreateLogger<CertificateGroup>();
             // DefaultTrustList is assigned by the consumer (ApplicationsNodeManager.SetCertificateGroupNodes).
             DefaultTrustList = null!;
@@ -124,7 +156,9 @@ namespace Opc.Ua.Gds.Server
         {
             m_logger.InitializeCertificateGroup(SubjectName);
 
-            ICertificateStore store = AuthoritiesStore.OpenStore(m_telemetry);
+            ICertificateStore store = OpenStore(AuthoritiesStore) ??
+                throw ServiceResultException.ConfigurationError(
+                    "The authorities store {0} cannot be opened.", AuthoritiesStore);
             try
             {
                 using CertificateCollection certificates = await store.EnumerateAsync(ct)
@@ -196,7 +230,43 @@ namespace Opc.Ua.Gds.Server
                 authoritiesStorePath,
                 certificateGroupConfiguration,
                 m_telemetry,
-                issuerCertificatesStorePath);
+                issuerCertificatesStorePath,
+                StoreResolver);
+        }
+
+        /// <summary>
+        /// Opens a store of the group through <see cref="StoreResolver"/>.
+        /// </summary>
+        /// <param name="storeIdentifier">The store to open.</param>
+        /// <returns>
+        /// A store the caller owns and must dispose, or <c>null</c> when the identifier
+        /// describes no store.
+        /// </returns>
+        protected ICertificateStore? OpenStore(CertificateStoreIdentifier storeIdentifier)
+        {
+            return OpenStore(storeIdentifier, m_telemetry, StoreResolver);
+        }
+
+        /// <summary>
+        /// Opens the authorities store through <see cref="StoreResolver"/>.
+        /// </summary>
+        /// <exception cref="ArgumentException">The authorities store cannot be opened.</exception>
+        private ICertificateStore OpenAuthoritiesStore()
+        {
+            return OpenStore(AuthoritiesStore) ?? throw new ArgumentException("Invalid store type");
+        }
+
+        /// <summary>
+        /// Opens a store through an optional resolver.
+        /// </summary>
+        private static ICertificateStore? OpenStore(
+            CertificateStoreIdentifier storeIdentifier,
+            ITelemetryContext? telemetry,
+            ICertificateStoreResolver? storeResolver)
+        {
+            // telemetry may be null on legacy callers of the static helpers; the built-in
+            // stores tolerate it, so forward it as-is.
+            return storeIdentifier.OpenStore(telemetry!, storeResolver);
         }
 
         /// <summary>
@@ -293,7 +363,7 @@ namespace Opc.Ua.Gds.Server
             {
                 X509CRL crl = await RevokeCertificateCoreAsync(
                     AuthoritiesStore, certificate, null, m_telemetry,
-                    CertificateIssuer, ct)
+                    CertificateIssuer, StoreResolver, ct)
                     .ConfigureAwait(false);
 
                 // Also update TrustedList CRL so registerd Applications can get the new CRL
@@ -851,11 +921,10 @@ namespace Opc.Ua.Gds.Server
                     .SetRSAKeySize(Configuration.CACertificateKeySize)
                     .CreateForRSA();
 
-            await certificate.AddToStoreAsync(
-                AuthoritiesStore,
-                password: null,
-                m_telemetry,
-                ct).ConfigureAwait(false);
+            using (ICertificateStore authorities = OpenAuthoritiesStore())
+            {
+                await authorities.AddAsync(certificate, password: null, ct).ConfigureAwait(false);
+            }
 
             // save only public key
             SetCertificate(certificateType, Certificate.FromRawData(certificate.RawData));
@@ -865,10 +934,14 @@ namespace Opc.Ua.Gds.Server
             try
             {
                 // initialize revocation list
-                X509CRL initialCrl = await LoadCrlCreateEmptyIfNonExistantAsync(certificate, AuthoritiesStore, m_telemetry, ct: ct).ConfigureAwait(false);
+                X509CRL initialCrl = await LoadCrlCreateEmptyIfNonExistantCoreAsync(
+                    certificate, AuthoritiesStore, m_telemetry, StoreResolver, null, null, ct).ConfigureAwait(false);
 
                 //Update TrustedList Store
-                await initialCrl.AddToStoreAsync(AuthoritiesStore, m_telemetry, ct).ConfigureAwait(false);
+                using (ICertificateStore authorities = OpenAuthoritiesStore())
+                {
+                    await authorities.AddCRLAsync(initialCrl, ct).ConfigureAwait(false);
+                }
                 // TODO: make CA trust selectable
                 var certificateStoreIdentifier = new CertificateStoreIdentifier(
                     Configuration.TrustedListPath);
@@ -952,8 +1025,9 @@ namespace Opc.Ua.Gds.Server
                 CertificateType = CertificateIdentifier.GetCertificateType(signingCertificate)
             };
             return await CertificateIdentifierResolver
-                .LoadPrivateKeyAsync(
+                .LoadPrivateKeyWithStoreResolverAsync(
                     certIdentifier,
+                    StoreResolver,
                     new CertificatePasswordProvider(signingKeyPassword),
                     applicationUri: null,
                     telemetry,
@@ -1004,7 +1078,7 @@ namespace Opc.Ua.Gds.Server
         /// <returns>Crl for the CA Certificate</returns>
         /// <exception cref="ArgumentException">Non-CA certificates or when no store is provided</exception>
         /// <exception cref="ServiceResultException"></exception>
-        public static async Task<X509CRL> LoadCrlCreateEmptyIfNonExistantAsync(
+        public static Task<X509CRL> LoadCrlCreateEmptyIfNonExistantAsync(
             Certificate caCertificate,
             CertificateStoreIdentifier storeIdentifier,
             ITelemetryContext? telemetry = null,
@@ -1012,14 +1086,29 @@ namespace Opc.Ua.Gds.Server
             DateTime? nextUpdate = null,
             CancellationToken ct = default)
         {
+            return LoadCrlCreateEmptyIfNonExistantCoreAsync(
+                caCertificate, storeIdentifier, telemetry, null, thisUpdate, nextUpdate, ct);
+        }
+
+        /// <summary>
+        /// Loads or creates the crl of a CA certificate in a store opened through an optional resolver.
+        /// </summary>
+        private static async Task<X509CRL> LoadCrlCreateEmptyIfNonExistantCoreAsync(
+            Certificate caCertificate,
+            CertificateStoreIdentifier storeIdentifier,
+            ITelemetryContext? telemetry,
+            ICertificateStoreResolver? storeResolver,
+            DateTime? thisUpdate,
+            DateTime? nextUpdate,
+            CancellationToken ct)
+        {
             bool isCACert = X509Utils.IsCertificateAuthority(caCertificate);
             if (!isCACert)
             {
                 throw new ArgumentException("Cannot create an empty Crl for non-CA certificate!");
             }
-            // telemetry may be null on legacy callers; OpenStore's signature is non-nullable but
-            // implementations tolerate null. Forward as-is to preserve existing behavior.
-            ICertificateStore store = storeIdentifier.OpenStore(telemetry!) ?? throw new ArgumentException("Invalid store path/type");
+            ICertificateStore store = OpenStore(storeIdentifier, telemetry, storeResolver) ??
+                throw new ArgumentException("Invalid store path/type");
             try
             {
                 X509CRLCollection certCACrl = await store.EnumerateCRLsAsync(caCertificate, false, ct)
@@ -1099,6 +1188,7 @@ namespace Opc.Ua.Gds.Server
                     issuerKeyFilePassword,
                     telemetry,
                     certificateIssuer,
+                    storeResolver: null,
                     ct).ConfigureAwait(false);
             }
             finally
@@ -1149,6 +1239,7 @@ namespace Opc.Ua.Gds.Server
             char[]? issuerKeyFilePassword,
             ITelemetryContext? telemetry,
             ICertificateIssuer? certificateIssuer,
+            ICertificateStoreResolver? storeResolver,
             CancellationToken ct)
         {
             X509CRL? updatedCRL = null;
@@ -1177,7 +1268,7 @@ namespace Opc.Ua.Gds.Server
                     "Cannot revoke self signed (root) certificates");
             }
 
-            ICertificateStore store = storeIdentifier.OpenStore(telemetry!);
+            ICertificateStore? store = OpenStore(storeIdentifier, telemetry, storeResolver);
             try
             {
                 if (store == null)
@@ -1210,8 +1301,9 @@ namespace Opc.Ua.Gds.Server
                     CertificateType = CertificateIdentifier.GetCertificateType(certCA)
                 };
                 using Certificate certCAWithPrivateKey =
-                    await CertificateIdentifierResolver.LoadPrivateKeyAsync(
+                    await CertificateIdentifierResolver.LoadPrivateKeyWithStoreResolverAsync(
                         certCAIdentifier,
+                        storeResolver,
                         new CertificatePasswordProvider(issuerKeyFilePassword),
                         applicationUri: null,
                         telemetry,
@@ -1264,7 +1356,7 @@ namespace Opc.Ua.Gds.Server
             }
             finally
             {
-                store.Dispose();
+                store?.Dispose();
             }
             return updatedCRL!;
         }
@@ -1422,8 +1514,8 @@ namespace Opc.Ua.Gds.Server
             CertificateStoreIdentifier trustedOrIssuerStoreIdentifier,
             CancellationToken ct = default)
         {
-            ICertificateStore authorityStore = AuthoritiesStore.OpenStore(m_telemetry);
-            ICertificateStore trustedOrIssuerStore = trustedOrIssuerStoreIdentifier.OpenStore(m_telemetry);
+            ICertificateStore? authorityStore = OpenStore(AuthoritiesStore);
+            ICertificateStore? trustedOrIssuerStore = OpenStore(trustedOrIssuerStoreIdentifier);
             try
             {
                 if (authorityStore == null || trustedOrIssuerStore == null)
@@ -1477,8 +1569,8 @@ namespace Opc.Ua.Gds.Server
             }
             finally
             {
-                authorityStore.Dispose();
-                trustedOrIssuerStore.Dispose();
+                authorityStore?.Dispose();
+                trustedOrIssuerStore?.Dispose();
             }
         }
 

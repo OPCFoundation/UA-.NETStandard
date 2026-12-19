@@ -396,10 +396,10 @@ namespace Opc.Ua.Server
             IAsyncNodeManager nodeManager,
             OperationContext? operationContext = null)
         {
-            if (server.TryGetNodeManager() is MasterNodeManager { EventSources: { } master })
+            if (server.TryGetSourceGenerationRouting() is { EventSources: { } eventSources })
             {
                 NodeManagerRoutingTable.RoutingSnapshot routing =
-                    operationContext?.RoutingSnapshot ?? master.m_nodeManagers.Revision;
+                    operationContext?.RoutingSnapshot ?? eventSources.m_nodeManagers.Revision;
                 if (routing.TryGetSourceGeneration(nodeManager, out NodeManagerGeneration? generation) ||
                     routing.TryGetSourceGeneration(nodeManager, out generation, includeHidden: true))
                 {
@@ -410,7 +410,7 @@ namespace Opc.Ua.Server
                     throw new InvalidOperationException(
                         "The monitored source does not have a unique registered owner.");
                 }
-                return master.m_nodeManagers.ResolveUnregisteredSource(
+                return eventSources.m_nodeManagers.ResolveUnregisteredSource(
                     nodeManager, operationContext?.RoutingSnapshot);
             }
             return NodeManagerGenerationRegistry.Of(server).GetOrCreate(nodeManager);
@@ -496,12 +496,12 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
-            if (server.TryGetNodeManager() is not MasterNodeManager { EventSources: { } master })
+            if (server.TryGetSourceGenerationRouting() is not { EventSources: { } eventSources })
             {
                 return true;
             }
 
-            return master.TryEnterSourceEmission(nodeManager, generationReference, false, out emission);
+            return eventSources.TryEnterSourceEmission(nodeManager, generationReference, false, out emission);
         }
 
         /// <summary>
@@ -533,7 +533,7 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
-            if (server.TryGetNodeManager() is not MasterNodeManager { EventSources: { } master })
+            if (server.TryGetSourceGenerationRouting() is not { EventSources: { } eventSources })
             {
                 return true;
             }
@@ -547,10 +547,10 @@ namespace Opc.Ua.Server
             if (origin is not null)
             {
                 return origin.TryCapture(
-                    master, nodeManager, generationReference, isGlobalServerEventSink, out emission);
+                    eventSources, nodeManager, generationReference, isGlobalServerEventSink, out emission);
             }
 
-            return master.TryEnterSourceEmission(nodeManager, generationReference, true, out emission);
+            return eventSources.TryEnterSourceEmission(nodeManager, generationReference, true, out emission);
         }
 
         private static bool IsUnboundStagingSource(
@@ -591,12 +591,12 @@ namespace Opc.Ua.Server
             out SourceEmissionAdmission? admission)
         {
             admission = null;
-            if (server.TryGetNodeManager() is not MasterNodeManager { EventSources: { } master })
+            if (server.TryGetSourceGenerationRouting() is not { EventSources: { } eventSources })
             {
                 return true;
             }
 
-            return master.TryEnterSourceEmission(nodeManager, null, false, out admission);
+            return eventSources.TryEnterSourceEmission(nodeManager, null, false, out admission);
         }
 
         /// <summary>

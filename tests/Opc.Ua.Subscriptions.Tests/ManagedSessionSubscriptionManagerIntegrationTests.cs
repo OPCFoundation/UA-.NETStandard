@@ -332,6 +332,157 @@ namespace Opc.Ua.Subscriptions.Tests
             }
         }
 
+        /// <summary>
+        /// With pooled notifications the client recycles the Publish response, its
+        /// notification message and the monitored item arrays of the notification
+        /// bodies after every dispatch. Values copied by the handler must stay intact
+        /// over many recycle cycles: no notification reads another's recycled state.
+        /// </summary>
+        [Test]
+        [CancelAfter(60_000)]
+        public async Task PooledNotificationsDeliverIntactValuesOverManyPublishesAsync(
+            CancellationToken ct)
+        {
+            ConfiguredEndpoint endpoint = await ClientFixture
+                .GetEndpointAsync(ServerUrl, SecurityPolicies.None)
+                .ConfigureAwait(false);
+
+            await using ManagedSessionType session = await new ManagedSessionBuilder(
+                    ClientFixture.Config, Telemetry)
+                .UseEndpoint(endpoint)
+                .WithSessionName(nameof(PooledNotificationsDeliverIntactValuesOverManyPublishesAsync))
+                .WithSessionTimeout(TimeSpan.FromSeconds(60))
+                .WithPoolNotifications()
+                .ConnectAsync(ct)
+                .ConfigureAwait(false);
+
+            var handler = new CopyingHandler(expected: 20);
+            try
+            {
+                ISubscription subscription = session.AddSubscription(
+                    handler,
+                    new Client.Subscriptions.SubscriptionOptions
+                    {
+                        PublishingInterval = TimeSpan.FromMilliseconds(100),
+                        PublishingEnabled = true,
+                        KeepAliveCount = 10,
+                        LifetimeCount = 100
+                    });
+                Assert.That(
+                    subscription.TryAddMonitoredItem(
+                        "CurrentTime",
+                        VariableIds.Server_ServerStatus_CurrentTime,
+                        o => o with { SamplingInterval = TimeSpan.FromMilliseconds(100), QueueSize = 10 },
+                        out _),
+                    Is.True);
+                Assert.That(
+                    subscription.TryAddMonitoredItem(
+                        "StartTime",
+                        VariableIds.Server_ServerStatus_StartTime,
+                        o => o with { SamplingInterval = TimeSpan.FromMilliseconds(100) },
+                        out _),
+                    Is.True);
+
+                bool done = await handler.Completed.WaitAsync(TimeSpan.FromSeconds(30), ct)
+                    .ConfigureAwait(false);
+                Assert.That(done, Is.True);
+
+                List<(string Name, DataValue Value)> values = handler.Snapshot();
+                Assert.That(values, Has.Count.GreaterThanOrEqualTo(20));
+                DateTime last = DateTime.MinValue;
+                foreach ((string name, DataValue value) in values)
+                {
+                    Assert.That(name, Is.EqualTo("CurrentTime").Or.EqualTo("StartTime"));
+                    Assert.That(StatusCode.IsGood(value.StatusCode), Is.True);
+                    Assert.That(value.WrappedValue.TryGetValue(out DateTimeUtc time), Is.True,
+                        "a recycled notification must not leak another value");
+                    if (name == "CurrentTime")
+                    {
+                        Assert.That((DateTime)time, Is.GreaterThanOrEqualTo(last));
+                        last = (DateTime)time;
+                    }
+                }
+
+                await subscription.DisposeAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                await session.CloseAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Copies every data change by value inside the handler, as the pooled
+        /// notification contract requires.
+        /// </summary>
+        private sealed class CopyingHandler(int expected) : ISubscriptionNotificationHandler
+        {
+            private readonly List<(string, DataValue)> m_values = [];
+            private readonly TaskCompletionSource<bool> m_completed
+                = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public Task<bool> Completed => m_completed.Task;
+
+            public List<(string Name, DataValue Value)> Snapshot()
+            {
+                lock (m_values)
+                {
+                    return [.. m_values];
+                }
+            }
+
+            public ValueTask OnDataChangeNotificationAsync(
+                ISubscription subscription,
+                uint sequenceNumber,
+                DateTime publishTime,
+                ReadOnlyMemory<DataValueChange> notification,
+                PublishState publishStateMask,
+                IReadOnlyList<string> stringTable)
+            {
+                lock (m_values)
+                {
+                    foreach (DataValueChange change in notification.Span)
+                    {
+                        m_values.Add((change.MonitoredItem?.Name ?? "?", change.Value));
+                    }
+                    if (m_values.Count >= expected)
+                    {
+                        m_completed.TrySetResult(true);
+                    }
+                }
+                return default;
+            }
+
+            public ValueTask OnEventDataNotificationAsync(
+                ISubscription subscription,
+                uint sequenceNumber,
+                DateTime publishTime,
+                ReadOnlyMemory<EventNotification> notification,
+                PublishState publishStateMask,
+                IReadOnlyList<string> stringTable)
+            {
+                return default;
+            }
+
+            public ValueTask OnKeepAliveNotificationAsync(
+                ISubscription subscription,
+                uint sequenceNumber,
+                DateTime publishTime,
+                PublishState publishStateMask)
+            {
+                return default;
+            }
+
+            public ValueTask OnSubscriptionStateChangedAsync(
+                ISubscription subscription,
+                Client.Subscriptions.SubscriptionState state,
+                PublishState publishStateMask,
+                CancellationToken ct = default)
+            {
+                return default;
+            }
+        }
+
         private sealed class RecordingHandler : ISubscriptionNotificationHandler, ISubscriptionValueSnapshotHandler
         {
             private readonly TaskCompletionSource<bool> m_firstData

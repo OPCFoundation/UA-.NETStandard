@@ -2209,10 +2209,6 @@ namespace Opc.Ua.Server
             {
                 return bound;
             }
-            if (server.TryGetNodeManager() is MasterNodeManager master)
-            {
-                return master.Generations;
-            }
             lock (s_servers)
             {
                 if (!s_servers.TryGetValue(server, out bound))
@@ -2260,20 +2256,47 @@ namespace Opc.Ua.Server
         /// </remarks>
         /// <param name="server">The server.</param>
         /// <param name="routing">The routing table owned by the server's master node manager.</param>
-        internal static void BindHost(IServerInternal server, NodeManagerRoutingTable routing)
+        /// <param name="master">The master node manager that owns the routing table.</param>
+        internal static void BindHost(IServerInternal server, NodeManagerRoutingTable routing, IMasterNodeManagerServices master)
         {
             lock (s_servers)
             {
                 if (s_servers.TryGetValue(server, out NodeManagerGenerationRegistry? existing))
                 {
-                    if (ReferenceEquals(existing, routing.Generations) || routing.TryAdoptGenerations(existing))
+                    if (!ReferenceEquals(existing, routing.Generations) && !routing.TryAdoptGenerations(existing))
                     {
-                        return;
+                        s_servers.Remove(server);
+                        s_servers.Add(server, routing.Generations);
                     }
-                    s_servers.Remove(server);
                 }
-                s_servers.Add(server, routing.Generations);
+                else
+                {
+                    s_servers.Add(server, routing.Generations);
+                }
             }
+            lock (s_masters)
+            {
+                if (!s_masters.TryGetValue(master, out _))
+                {
+                    s_masters.Add(master, master);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gets the capabilities of a master node manager, or <c>null</c> when it is not one of the stack's master
+        /// node managers.
+        /// </summary>
+        /// <remarks>
+        /// Capabilities are keyed by the master's identity, so several masters created for one server each keep
+        /// their own, and the server's bound master resolves to its own capabilities whatever the construction order.
+        /// </remarks>
+        /// <param name="master">The master node manager, usually the server's bound one.</param>
+        internal static IMasterNodeManagerServices? ServicesOf(IMasterNodeManager? master)
+        {
+            return master is not null && s_masters.TryGetValue(master, out IMasterNodeManagerServices? services)
+                ? services
+                : null;
         }
 
         /// <summary>
@@ -3220,6 +3243,12 @@ namespace Opc.Ua.Server
 
         /// <summary>Serializes the cleanup of generations that no server registry associates.</summary>
         private static readonly Lock s_isolatedCleanupLock = new();
+
+        /// <summary>
+        /// The capabilities of each stack master node manager, keyed weakly by the master itself.
+        /// </summary>
+        private static readonly ConditionalWeakTable<IMasterNodeManager, IMasterNodeManagerServices> s_masters =
+            new();
 
         /// <summary>The registry each server is bound to: its master node manager's, or a private one.</summary>
         /// <remarks>

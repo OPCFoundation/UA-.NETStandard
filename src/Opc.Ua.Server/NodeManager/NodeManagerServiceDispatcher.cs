@@ -1792,6 +1792,7 @@ namespace Opc.Ua.Server
 
                 var partition = OwnerPartition.Create(count);
                 ReadOperation[]? operations = null;
+                OperationBatch<ReadValueId, DataValue>? batch = null;
 
                 // the parsed index ranges, allocated for the first request item that has one.
                 NumericRange[]? indexRanges = null;
@@ -1843,11 +1844,9 @@ namespace Opc.Ua.Server
                     // call each owner with the nodes routed to it.
                     if (partition.RoutedCount != 0)
                     {
-                        var batch = new OperationBatch<ReadValueId, DataValue>(nodesToRead, handles, nodes, values, errors)
-                        {
-                            // without a parsed range no request item has one.
-                            IndexRanges = indexRanges
-                        };
+                        // without a parsed range no request item has one.
+                        batch = OperationBatch<ReadValueId, DataValue>.Rent(
+                            nodesToRead, handles, nodes, values, errors, indexRanges);
                         operations = partition.RentOperations<ReadOperation>();
                         partition.BeginPlacement();
                         for (int ii = 0; ii < count; ii++)
@@ -1873,6 +1872,8 @@ namespace Opc.Ua.Server
                 }
                 finally
                 {
+                    // every node manager call has completed: none of them uses the batch any more.
+                    batch?.Return();
                     OwnerPartition.ReturnOperations(operations);
                     partition.Return();
                     if (buffer == null)
@@ -2049,21 +2050,22 @@ namespace Opc.Ua.Server
                     DiagnosticInfo? diagnosticInfo = null;
 
                     if (!nodesToRead[ii].ContinuationPoint.IsEmpty &&
-                        context.Session?.ContinuationPoints is SessionContinuationPoints holder)
+                        context.Session?.ContinuationPoints is { } store &&
+                        SessionContinuationPoints.Resolve(store) is { } holder)
                     {
                         if (eventFilterTooLarge && !releaseContinuationPoints)
                         {
                             // a resumed read passes the filter of the request on to the node
                             // manager, so the limit applies here too. The point cannot be
                             // resumed with this filter, so it is released rather than kept.
-                            holder.ReleaseHistory(nodesToRead[ii].ContinuationPoint);
+                            store.ReleaseHistory(nodesToRead[ii].ContinuationPoint);
                             result = new HistoryReadResult();
                             errors[ii] = StatusCodes.BadEventFilterInvalid;
                         }
                         else
                         {
                             (result, errors[ii]) = await ReadHistoryContinuationAsync(
-                                context, holder, nodesToRead[ii], clientTokens, historyRequest, details!, timestampsToReturn,
+                                context, store, holder, nodesToRead[ii], clientTokens, historyRequest, details!, timestampsToReturn,
                                 releaseContinuationPoints, ii, count, cancellationToken).ConfigureAwait(false);
                         }
                         if (ServiceResult.IsBad(errors[ii]))
@@ -2243,7 +2245,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             SessionContinuationPoints? continuationPoints = !releaseContinuationPoints
-                ? context.Session?.ContinuationPoints as SessionContinuationPoints
+                ? SessionContinuationPoints.Resolve(context.Session?.ContinuationPoints)
                 : null;
             IDisposable? currentRequest = continuationPoints is not null
                 ? historyRequest ?? throw new InvalidOperationException("The history request is unavailable.")
@@ -2296,7 +2298,7 @@ namespace Opc.Ua.Server
         /// points a node manager saved before it faulted without assigning them to a result.
         /// </summary>
         /// <remarks>
-        /// For the built-in session store, an unrecognized result token is reported without
+        /// For the built-in session store, also one a wrapper delegates to, an unrecognized result token is reported without
         /// attempting to release a potentially unrelated point by token.
         /// </remarks>
         /// <returns>The cleanup or attribution failures, or null if none were reported.</returns>
@@ -2338,7 +2340,7 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                if (continuationPoints is SessionContinuationPoints)
+                if (SessionContinuationPoints.Resolve(continuationPoints) is not null)
                 {
                     InvalidOperationException failure = CreateUnattributedHistoryContinuationFailure();
                     m_logger.HistoryContinuationReleaseFailed(failure);
@@ -2381,6 +2383,7 @@ namespace Opc.Ua.Server
             ServiceResult[] errors = ArrayPool<ServiceResult>.Shared.Rent(count);
             var partition = OwnerPartition.Create(count);
             WriteOperation[]? operations = null;
+            OperationBatch<WriteValue, bool>? batch = null;
 
             // the parsed index ranges, allocated for the first write that has one.
             NumericRange[]? indexRanges = null;
@@ -2449,11 +2452,9 @@ namespace Opc.Ua.Server
                 // call each owner with the writes routed to it.
                 if (partition.RoutedCount != 0)
                 {
-                    var batch = new OperationBatch<WriteValue, bool>(nodesToWrite, handles, nodes, null, errors)
-                    {
-                        // without a parsed range no write has one.
-                        IndexRanges = indexRanges
-                    };
+                    // without a parsed range no write has one.
+                    batch = OperationBatch<WriteValue, bool>.Rent(
+                        nodesToWrite, handles, nodes, null, errors, indexRanges);
                     operations = partition.RentOperations<WriteOperation>();
                     partition.BeginPlacement();
                     for (int ii = 0; ii < count; ii++)
@@ -2518,6 +2519,8 @@ namespace Opc.Ua.Server
             }
             finally
             {
+                // every node manager call has completed: none of them uses the batch any more.
+                batch?.Return();
                 OwnerPartition.ReturnOperations(operations);
                 partition.Return();
                 ArrayPool<NodeHandle?>.Shared.Return(handles, clearArray: true);

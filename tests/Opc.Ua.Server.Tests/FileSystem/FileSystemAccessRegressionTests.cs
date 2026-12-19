@@ -40,9 +40,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
         }
 
         [TearDown]
-        public void TearDown()
+        public async Task TearDownAsync()
         {
-            m_manager.Dispose();
+            await m_manager.DisposeAsync().ConfigureAwait(false);
             m_queues.Dispose();
             if (Directory.Exists(m_root))
             {
@@ -69,8 +69,8 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 Assert.That(nested.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
                 Assert.That(unknown.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
                 Assert.That(ServiceResult.IsGood(child), Is.True, child.ToString());
-                Assert.That(System.IO.File.Exists(Path.Combine(m_root, "c", "secret.txt")), Is.True);
-                Assert.That(System.IO.File.Exists(Path.Combine(m_root, "a", "x.txt")), Is.False);
+                Assert.That(File.Exists(Path.Combine(m_root, "c", "secret.txt")), Is.True);
+                Assert.That(File.Exists(Path.Combine(m_root, "a", "x.txt")), Is.False);
             });
         }
 
@@ -88,7 +88,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 false, "stolen.txt").ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
-            Assert.That(System.IO.File.Exists(Path.Combine(m_root, "c", "secret.txt")), Is.True);
+            Assert.That(File.Exists(Path.Combine(m_root, "c", "secret.txt")), Is.True);
         }
 
         /// <summary>
@@ -116,7 +116,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 Assert.That(deleteFile.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
                 Assert.That(deleteDirectory.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
                 Assert.That(move.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
-                Assert.That(System.IO.File.Exists(Path.Combine(m_root, "a", "b", "y.txt")), Is.True);
+                Assert.That(File.Exists(Path.Combine(m_root, "a", "b", "y.txt")), Is.True);
             });
 
             (ServiceResult closed, _) = await FileReadRegressionTests.CallAsync(
@@ -263,7 +263,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 Assert.That(ReadBoolean(file.UserWritable!), Is.False);
                 Assert.That(ReadUserExecutable(a.DeleteFileSystemObject!), Is.False);
                 Assert.That(ReadUserExecutable(file.Write!), Is.False);
-                Assert.That(System.IO.File.Exists(Path.Combine(m_root, "a", "x.txt")), Is.True);
+                Assert.That(File.Exists(Path.Combine(m_root, "a", "x.txt")), Is.True);
             });
         }
 
@@ -302,7 +302,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 createCopy, string.Empty).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
-            Assert.That(System.IO.Directory.Exists(Path.Combine(m_root, "a", "b", "a")), Is.False);
+            Assert.That(Directory.Exists(Path.Combine(m_root, "a", "b", "a")), Is.False);
         }
 
         /// <summary>
@@ -322,8 +322,8 @@ namespace Opc.Ua.Server.Tests.FileSystem
 
             // Part 20 4.3.6: a NodeId of the wrong kind names no organized object.
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
-            Assert.That(System.IO.Directory.Exists(Path.Combine(m_root, "a", "b", "a")), Is.False);
-            Assert.That(System.IO.Directory.Exists(Path.Combine(m_root, "a")), Is.True);
+            Assert.That(Directory.Exists(Path.Combine(m_root, "a", "b", "a")), Is.False);
+            Assert.That(Directory.Exists(Path.Combine(m_root, "a")), Is.True);
         }
 
         /// <summary>
@@ -344,8 +344,8 @@ namespace Opc.Ua.Server.Tests.FileSystem
             {
                 Assert.That(directoryAsFile.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
                 Assert.That(fileAsDirectory.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
-                Assert.That(System.IO.Directory.Exists(Path.Combine(m_root, "a", "b")), Is.True);
-                Assert.That(System.IO.File.Exists(Path.Combine(m_root, "a", "x.txt")), Is.True);
+                Assert.That(Directory.Exists(Path.Combine(m_root, "a", "b")), Is.True);
+                Assert.That(File.Exists(Path.Combine(m_root, "a", "x.txt")), Is.True);
             });
         }
 
@@ -358,7 +358,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
         {
             var openEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var releaseOpen = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            using FileSystemNodeManager manager = CreateGatedManager(provider => provider
+            await using FileSystemNodeManager manager = CreateGatedManager(provider => provider
                 .Setup(p => p.OpenReadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .Returns<string, CancellationToken>(async (path, ct) =>
                 {
@@ -368,7 +368,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 }));
             var file = new FileObjectState(manager.SystemContext, FileId(manager, "a/b/y.txt"), "a/b/y.txt", "y.txt");
 
-            Task<(ServiceResult Result, System.Collections.Generic.List<Variant> Output)> open =
+            Task<(ServiceResult Result, List<Variant> Output)> open =
                 FileReadRegressionTests.CallAsync(file.Open!, manager.SystemContext, file.NodeId, [(byte)0x01])
                     .AsTask();
             await openEntered.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
@@ -392,7 +392,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 Assert.That(deleteDirectory.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
                 Assert.That(move.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
                 Assert.That(ServiceResult.IsGood(opened), Is.True, opened.ToString());
-                Assert.That(System.IO.File.Exists(Path.Combine(m_root, "a", "b", "y.txt")), Is.True);
+                Assert.That(File.Exists(Path.Combine(m_root, "a", "b", "y.txt")), Is.True);
             });
         }
 
@@ -405,7 +405,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
         {
             var deleteEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var releaseDelete = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            using FileSystemNodeManager manager = CreateGatedManager(provider => provider
+            await using FileSystemNodeManager manager = CreateGatedManager(provider => provider
                 .Setup(p => p.DeleteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .Returns<string, CancellationToken>(async (path, ct) =>
                 {
@@ -443,7 +443,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 Assert.That(openDuringDelete.StatusCode, Is.EqualTo(StatusCodes.BadNotReadable));
                 Assert.That(writeOpenDuringDelete.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
                 Assert.That(ServiceResult.IsGood(deleted), Is.True, deleted.ToString());
-                Assert.That(System.IO.Directory.Exists(Path.Combine(m_root, "a", "b")), Is.False);
+                Assert.That(Directory.Exists(Path.Combine(m_root, "a", "b")), Is.False);
             });
 
             // The block ends with the mutation: other files open again.

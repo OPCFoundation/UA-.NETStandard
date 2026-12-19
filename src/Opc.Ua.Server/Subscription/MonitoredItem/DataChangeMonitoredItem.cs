@@ -869,8 +869,8 @@ namespace Opc.Ua.Server
                     ignoreFilters,
                     initialValue: initialValue);
                 if (m_isDeleted &&
-                    m_server.TryGetNodeManager() is MasterNodeManager master &&
-                    !master.EventSources.IsSourceEmissionAllowed(NodeManager))
+                    m_server.TryGetSourceGenerationRouting() is { } sourceRouting &&
+                    !sourceRouting.EventSources.IsSourceEmissionAllowed(NodeManager))
                 {
                     QueueNodeIdUnknown();
                 }

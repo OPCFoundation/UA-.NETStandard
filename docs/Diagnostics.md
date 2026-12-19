@@ -482,6 +482,41 @@ For Console / Jaeger / Application Insights, swap the
 Keep tag cardinality bounded — do not tag on session id or any
 per-request identifier.
 
+#### Client transport request activity
+
+`UaSCUaBinaryClientChannel` (opc.tcp) and `HttpsTransportChannel` (https)
+start one `Internal` activity named `SendRequestAsync` per service request,
+on the `Opc.Ua.Core` source, as a child of the activity that is current when
+the request is sent. It carries these tags from the start, so a sampler (which
+only sees the name, kind, tags and parent) can tell the services apart:
+
+| Tag | Value |
+|---|---|
+| `rpc.system` | `opc.ua` |
+| `rpc.method` | Service name, e.g. `Read`, `Publish`, `Call` |
+| `opc.ua.request.service` | Service name, the same key as on `opc.ua.client.request.duration` |
+
+For example, to drop the continuous Publish traffic of subscriptions but keep
+every other request:
+
+```csharp
+Sample = (ref ActivityCreationOptions<ActivityContext> options) =>
+{
+    foreach (KeyValuePair<string, object?> tag in options.Tags ?? [])
+    {
+        if (tag.Key == "rpc.method" && tag.Value is "Publish")
+        {
+            return ActivitySamplingResult.None;
+        }
+    }
+    return ActivitySamplingResult.AllDataAndRecorded;
+}
+```
+
+The Publish requests of the subscription engine run without an ambient
+activity: they do not join the trace that was current when the session or its
+subscription manager was created.
+
 #### Testing patterns
 
 For unit tests, use a `ListLoggerProvider` or `ITestOutputHelper`-backed

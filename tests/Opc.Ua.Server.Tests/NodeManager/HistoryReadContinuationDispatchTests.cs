@@ -1160,6 +1160,114 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A store that wraps the built-in store and exposes it pins the points a request saves
+        /// through the wrapper to that request: a further operation gets Bad_NoContinuationPoints
+        /// instead of evicting a point the same response returns (Part 4 §7.9).
+        /// </summary>
+        [Test]
+        public async Task WrappedStorePinsPointsSavedByItsRequestAsync()
+        {
+            using var harness = new HistoryHarness(maxHistory: 2, wrapped: true);
+            var created = new List<TrackingPoint>();
+            harness.SaveForEveryOperation(created);
+
+            (ArrayOf<HistoryReadResult> results, _) = await harness.ReadAsync(3).ConfigureAwait(false);
+
+            Assert.That(harness.Wrapper!.HistorySaves, Is.EqualTo(3));
+            Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(results[1].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(results[2].StatusCode, Is.EqualTo(StatusCodes.BadNoContinuationPoints));
+            Assert.That(results[2].ContinuationPoint.IsEmpty, Is.True);
+            Assert.That(created[0].Disposed, Is.False);
+            Assert.That(created[1].Disposed, Is.False);
+            Assert.That(harness.Points.RestoreHistory(results[0].ContinuationPoint), Is.SameAs(created[0]));
+            Assert.That(harness.Points.RestoreHistory(results[1].ContinuationPoint), Is.SameAs(created[1]));
+        }
+
+        /// <summary>
+        /// A read resumed through a wrapping store keeps the slot of the point it continues
+        /// reserved, so a save outside the request cannot take it before the operation saves its
+        /// successor (Part 4 §7.9). Every continuation call still goes through the wrapper.
+        /// </summary>
+        [Test]
+        public async Task WrappedStoreResumedReadKeepsItsSlotReservedAsync()
+        {
+            using var harness = new HistoryHarness(maxHistory: 1, wrapped: true);
+            var created = new List<TrackingPoint>();
+            harness.SaveForEveryOperation(created);
+            (ArrayOf<HistoryReadResult> first, _) = await harness.ReadAsync(1).ConfigureAwait(false);
+            Assert.That(first[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            ByteString token = first[0].ContinuationPoint;
+
+            IHistoryContinuationPoint? restored = null;
+            var competing = new TrackingPoint();
+            StatusCode? competingStatus = null;
+            harness.Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _,
+                    bool _, ArrayOf<HistoryReadValueId> nodesToRead, IList<HistoryReadResult> results,
+                    IList<ServiceResult> errors, CancellationToken cancellationToken) =>
+                    new ValueTask(ResumeAsync(context, nodesToRead, results, errors, cancellationToken)));
+
+            (ArrayOf<HistoryReadResult> second, _) = await harness.ReadAsync(1, token).ConfigureAwait(false);
+
+            Assert.That(restored, Is.SameAs(created[0]));
+            Assert.That(competingStatus, Is.EqualTo((StatusCode)StatusCodes.BadNoContinuationPoints));
+            Assert.That(second[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(second[0].ContinuationPoint, Is.EqualTo(token));
+            Assert.That(created[0].Disposed, Is.False);
+            Assert.That(harness.Wrapper!.HistoryRestores, Is.EqualTo(1));
+            Assert.That(harness.Wrapper.HistorySaves, Is.EqualTo(2));
+            Assert.That(harness.Points.RestoreHistory(token), Is.SameAs(created[0]));
+
+            async Task ResumeAsync(
+                OperationContext context,
+                ArrayOf<HistoryReadValueId> nodesToRead,
+                IList<HistoryReadResult> results,
+                IList<ServiceResult> errors,
+                CancellationToken cancellationToken)
+            {
+                restored = await context
+                    .RestoreHistoryContinuationPointAsync(nodesToRead[0].ContinuationPoint, cancellationToken)
+                    .ConfigureAwait(false);
+                try
+                {
+                    // a save outside the request, as by a concurrent HistoryRead of the session.
+                    harness.Points.SaveHistory(competing);
+                }
+                catch (ServiceResultException e)
+                {
+                    competingStatus = e.StatusCode;
+                }
+                await context
+                    .SaveHistoryContinuationPointAsync(restored!, cancellationToken).ConfigureAwait(false);
+                results[0] = new HistoryReadResult
+                {
+                    StatusCode = StatusCodes.Good,
+                    ContinuationPoint = nodesToRead[0].ContinuationPoint
+                };
+                errors[0] = ServiceResult.Good;
+            }
+        }
+
+        /// <summary>
+        /// The built-in store is found through nested wrappers, and a cycle of wrappers or a
+        /// store of its own resolves to none.
+        /// </summary>
+        [Test]
+        public void ResolveFollowsWrappersToTheBuiltInStore()
+        {
+            var points = new SessionContinuationPoints(() => new NodeId(99, 1), 10, 10, null);
+            var nested = new ForwardingContinuationPoints(new ForwardingContinuationPoints(points));
+            var cycle = new ForwardingContinuationPoints(null!);
+            cycle.Inner = cycle;
+
+            Assert.That(SessionContinuationPoints.Resolve(points), Is.SameAs(points));
+            Assert.That(SessionContinuationPoints.Resolve(nested), Is.SameAs(points));
+            Assert.That(SessionContinuationPoints.Resolve(cycle), Is.Null);
+            Assert.That(SessionContinuationPoints.Resolve(new Mock<ISessionContinuationPoints>().Object), Is.Null);
+            Assert.That(SessionContinuationPoints.Resolve(null), Is.Null);
+        }
+
+        /// <summary>
         /// Runs a node manager's work on a thread-pool thread without the caller's execution context.
         /// </summary>
         private static Task RunWithoutExecutionContextFlowAsync(Action action)
@@ -1235,6 +1343,85 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A custom store that wraps another store, passes every call and its context on and
+        /// counts the history calls it forwards.
+        /// </summary>
+        private sealed class ForwardingContinuationPoints : IDelegatingSessionContinuationPoints
+        {
+            public ForwardingContinuationPoints(ISessionContinuationPoints inner)
+            {
+                Inner = inner;
+            }
+
+            public ISessionContinuationPoints Inner { get; set; }
+
+            public int HistorySaves => Volatile.Read(ref m_historySaves);
+
+            public int HistoryRestores => Volatile.Read(ref m_historyRestores);
+
+            /// <inheritdoc/>
+            public ISessionContinuationPoints InnerContinuationPoints => Inner;
+
+            /// <inheritdoc/>
+            public int MaxBrowse => Inner.MaxBrowse;
+
+            /// <inheritdoc/>
+            public void SaveBrowse(ContinuationPoint continuationPoint)
+            {
+                Inner.SaveBrowse(continuationPoint);
+            }
+
+            /// <inheritdoc/>
+            public ContinuationPoint? RestoreBrowse(ByteString continuationPoint)
+            {
+                return Inner.RestoreBrowse(continuationPoint);
+            }
+
+            /// <inheritdoc/>
+            public void SaveHistory(OperationContext context, IHistoryContinuationPoint continuationPoint)
+            {
+                Interlocked.Increment(ref m_historySaves);
+                Inner.SaveHistory(context, continuationPoint);
+            }
+
+            /// <inheritdoc/>
+            public ValueTask SaveHistoryAsync(
+                OperationContext context,
+                IHistoryContinuationPoint continuationPoint,
+                CancellationToken cancellationToken = default)
+            {
+                Interlocked.Increment(ref m_historySaves);
+                return Inner.SaveHistoryAsync(context, continuationPoint, cancellationToken);
+            }
+
+            /// <inheritdoc/>
+            public IHistoryContinuationPoint? RestoreHistory(OperationContext context, ByteString continuationPoint)
+            {
+                Interlocked.Increment(ref m_historyRestores);
+                return Inner.RestoreHistory(context, continuationPoint);
+            }
+
+            /// <inheritdoc/>
+            public bool ReleaseHistory(ByteString continuationPoint)
+            {
+                return Inner.ReleaseHistory(continuationPoint);
+            }
+
+            /// <inheritdoc/>
+            public ValueTask<IHistoryContinuationPoint?> RestoreHistoryAsync(
+                OperationContext context,
+                ByteString continuationPoint,
+                CancellationToken cancellationToken = default)
+            {
+                Interlocked.Increment(ref m_historyRestores);
+                return Inner.RestoreHistoryAsync(context, continuationPoint, cancellationToken);
+            }
+
+            private int m_historySaves;
+            private int m_historyRestores;
+        }
+
+        /// <summary>
         /// A history continuation point that records its disposal.
         /// </summary>
         private sealed class TrackingPoint : IHistoryContinuationPoint
@@ -1254,7 +1441,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         private sealed class HistoryHarness : IDisposable
         {
-            public HistoryHarness(int maxHistory, IContinuationPointStore? store = null)
+            /// <param name="maxHistory">The session's history continuation point limit.</param>
+            /// <param name="store">The persistence store, or null.</param>
+            /// <param name="wrapped">Whether the session exposes the built-in store through a wrapper.</param>
+            public HistoryHarness(int maxHistory, IContinuationPointStore? store = null, bool wrapped = false)
             {
                 Mock<IServerInternal> server = DeterministicServerMock.Create(out m_queues);
                 var serverNodeManager = new Mock<IServerNodeManager>();
@@ -1282,7 +1472,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Points = new SessionContinuationPoints(() => new NodeId(99, 1), 10, maxHistory, store);
                 var session = new Mock<ISession>();
                 session.SetupGet(value => value.EffectiveIdentity).Returns(new UserIdentity());
-                session.SetupGet(value => value.ContinuationPoints).Returns(Points);
+                Wrapper = wrapped ? new ForwardingContinuationPoints(Points) : null;
+                session.SetupGet(value => value.ContinuationPoints)
+                    .Returns(Wrapper ?? (ISessionContinuationPoints)Points);
                 Context = new OperationContext(
                     new RequestHeader(), null!, RequestType.HistoryRead, RequestLifetime.None, session.Object);
             }
@@ -1292,6 +1484,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public MasterNodeManager Master { get; }
 
             public SessionContinuationPoints Points { get; }
+
+            /// <summary>
+            /// Gets the wrapper the session exposes, or null when it exposes <see cref="Points"/> itself.
+            /// </summary>
+            public ForwardingContinuationPoints? Wrapper { get; }
 
             public OperationContext Context { get; }
 

@@ -73,16 +73,12 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Gets the instruments of the server that hosts the supplied server context, or null when
-        /// the server has no <see cref="MasterNodeManager"/>.
+        /// the server has no stack master node manager.
         /// </summary>
         /// <param name="server">The server, or a staging context of it.</param>
         public static NodeManagerMetrics? Of(IServerInternal? server)
         {
-            while (server is ChangePreparer.StagingServer staging)
-            {
-                server = staging.ServingServer;
-            }
-            return (server?.NodeManager as MasterNodeManager)?.Metrics;
+            return server?.TryGetSourceGenerationRouting()?.Metrics;
         }
 
         /// <summary>

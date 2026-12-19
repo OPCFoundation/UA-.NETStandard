@@ -9,13 +9,7 @@ namespace Opc.Ua.Server
 {
     public partial class MasterNodeManager
     {
-        /// <summary>
-        /// Registers a namespace manager without blocking the calling thread while a lifecycle publication is active.
-        /// </summary>
-        /// <param name="namespaceUri">The namespace URI.</param>
-        /// <param name="nodeManager">The node manager that owns nodes in the namespace.</param>
-        /// <param name="cancellationToken">A token that cancels the wait for namespace registration.</param>
-        /// <returns>A task that completes when the namespace manager is registered.</returns>
+        /// <inheritdoc/>
         public ValueTask RegisterNamespaceManagerAsync(
             string namespaceUri,
             IAsyncNodeManager nodeManager,
@@ -24,13 +18,7 @@ namespace Opc.Ua.Server
             return m_namespaces.RegisterNamespaceManagerAsync(namespaceUri, nodeManager, cancellationToken);
         }
 
-        /// <summary>
-        /// Unregisters a namespace manager without blocking the calling thread while a lifecycle publication is active.
-        /// </summary>
-        /// <param name="namespaceUri">The namespace URI.</param>
-        /// <param name="nodeManager">The node manager that no longer owns nodes in the namespace.</param>
-        /// <param name="cancellationToken">A token that cancels the wait for namespace unregistration.</param>
-        /// <returns>A task that completes with whether the namespace manager was unregistered.</returns>
+        /// <inheritdoc/>
         public ValueTask<bool> UnregisterNamespaceManagerAsync(
             string namespaceUri,
             IAsyncNodeManager nodeManager,
@@ -41,16 +29,17 @@ namespace Opc.Ua.Server
     }
 
     /// <summary>
-    /// Adds asynchronous namespace-manager registration to master node managers.
+    /// Namespace-manager registration from a durable-decision callback, which the master rejects while
+    /// the decision reserves its address space.
     /// </summary>
-    public static class MasterNodeManagerNamespaceRegistrationExtensions
+    internal static class MasterNodeManagerNamespaceRegistrationExtensions
     {
         /// <summary>
         /// Registers a namespace alias from a durable-decision callback.
         /// </summary>
         /// <exception cref="InvalidOperationException">The decision owns the active host reservation.</exception>
         internal static void RegisterNamespaceManager(
-            this IMasterNodeManager master,
+            this IMasterNodeManagerServices master,
             string namespaceUri,
             IAsyncNodeManager nodeManager,
             NodeManagerDecisionContext decisionContext)
@@ -64,7 +53,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <exception cref="InvalidOperationException">The decision owns the active host reservation.</exception>
         internal static bool UnregisterNamespaceManager(
-            this IMasterNodeManager master,
+            this IMasterNodeManagerServices master,
             string namespaceUri,
             IAsyncNodeManager nodeManager,
             NodeManagerDecisionContext decisionContext)
@@ -73,17 +62,17 @@ namespace Opc.Ua.Server
             return master.UnregisterNamespaceManager(namespaceUri, nodeManager);
         }
 
-        private static void CheckDecision(IMasterNodeManager master, NodeManagerDecisionContext decisionContext)
+        private static void CheckDecision(IAddressSpaceDecisionGuard master, NodeManagerDecisionContext decisionContext)
         {
-            (decisionContext ?? throw new ArgumentNullException(nameof(decisionContext)))
-                .CheckAddressSpaceMutation(master);
+            master.ThrowIfDecisionReservesAddressSpace(
+                decisionContext ?? throw new ArgumentNullException(nameof(decisionContext)));
         }
 
         /// <summary>
         /// Registers a namespace alias asynchronously from a durable-decision callback.
         /// </summary>
         internal static ValueTask RegisterNamespaceManagerAsync(
-            this IMasterNodeManager master,
+            this IMasterNodeManagerServices master,
             string namespaceUri,
             IAsyncNodeManager nodeManager,
             NodeManagerDecisionContext decisionContext,
@@ -97,7 +86,7 @@ namespace Opc.Ua.Server
         /// Unregisters a namespace alias asynchronously from a durable-decision callback.
         /// </summary>
         internal static ValueTask<bool> UnregisterNamespaceManagerAsync(
-            this IMasterNodeManager master,
+            this IMasterNodeManagerServices master,
             string namespaceUri,
             IAsyncNodeManager nodeManager,
             NodeManagerDecisionContext decisionContext,
@@ -105,68 +94,6 @@ namespace Opc.Ua.Server
         {
             CheckDecision(master, decisionContext);
             return master.UnregisterNamespaceManagerAsync(namespaceUri, nodeManager, cancellationToken);
-        }
-
-        /// <summary>
-        /// Registers a namespace manager without blocking the calling thread when the master supports asynchronous
-        /// namespace registration.
-        /// </summary>
-        /// <param name="master">The master node manager.</param>
-        /// <param name="namespaceUri">The namespace URI.</param>
-        /// <param name="nodeManager">The node manager that owns nodes in the namespace.</param>
-        /// <param name="cancellationToken">A token that cancels the wait for namespace registration.</param>
-        /// <returns>A task that completes when the namespace manager is registered.</returns>
-        public static ValueTask RegisterNamespaceManagerAsync(
-            this IMasterNodeManager master,
-            string namespaceUri,
-            IAsyncNodeManager nodeManager,
-            CancellationToken cancellationToken = default)
-        {
-            if (master == null)
-            {
-                throw new ArgumentNullException(nameof(master));
-            }
-
-            if (master is MasterNodeManager implementation)
-            {
-                return implementation.RegisterNamespaceManagerAsync(namespaceUri, nodeManager, cancellationToken);
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            master.RegisterNamespaceManager(namespaceUri, nodeManager);
-            return default;
-        }
-
-        /// <summary>
-        /// Unregisters a namespace manager without blocking the calling thread when the master supports asynchronous
-        /// namespace registration.
-        /// </summary>
-        /// <param name="master">The master node manager.</param>
-        /// <param name="namespaceUri">The namespace URI.</param>
-        /// <param name="nodeManager">The node manager that no longer owns nodes in the namespace.</param>
-        /// <param name="cancellationToken">A token that cancels the wait for namespace unregistration.</param>
-        /// <returns>A task that completes with whether the namespace manager was unregistered.</returns>
-        public static ValueTask<bool> UnregisterNamespaceManagerAsync(
-            this IMasterNodeManager master,
-            string namespaceUri,
-            IAsyncNodeManager nodeManager,
-            CancellationToken cancellationToken = default)
-        {
-            if (master == null)
-            {
-                throw new ArgumentNullException(nameof(master));
-            }
-
-            if (master is MasterNodeManager implementation)
-            {
-                return implementation.UnregisterNamespaceManagerAsync(
-                    namespaceUri,
-                    nodeManager,
-                    cancellationToken);
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            return new ValueTask<bool>(master.UnregisterNamespaceManager(namespaceUri, nodeManager));
         }
     }
 }

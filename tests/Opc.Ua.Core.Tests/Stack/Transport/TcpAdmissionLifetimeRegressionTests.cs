@@ -139,7 +139,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
         /// <summary>
         /// Only a reverse connection that has not sent its ReverseHello may be reclaimed while
-        /// it is connecting; one that sent it, and a forward connection, keep their slot.
+        /// it is connecting; one that sent it keeps its slot for as long as its handoff
+        /// to the client takes, and a forward connection keeps it while it is not stalled.
         /// </summary>
         [Test]
         public async Task ReverseConnectionIsReclaimableWhileConnectingOnlyBeforeItsReverseHelloAsync()
@@ -153,13 +154,16 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             state.SetValue(forward, TcpChannelState.Connecting);
             Assert.That(forward.TryIdleCleanupForAdmission(), Is.False);
 
+            var answeredClock = new FakeTimeProvider();
             using var answered = new TcpReverseConnectChannel(
-                "answered", harness.Listener, harness.Buffers, harness.Quotas, [], telemetry, new FakeTimeProvider());
+                "answered", harness.Listener, harness.Buffers, harness.Quotas, [], telemetry, answeredClock);
             state.SetValue(answered, TcpChannelState.Connecting);
             typeof(TcpReverseConnectChannel)
                 .GetField("m_messageReceived", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .SetValue(answered, true);
             Assert.That(answered.TryIdleCleanupForAdmission(), Is.False);
+            answeredClock.Advance(TcpListenerChannel.HandshakeStallGrace + TimeSpan.FromMinutes(1));
+            Assert.That(answered.TryIdleCleanupForAdmission(), Is.False, "the handoff is not the peer's to finish");
 
             using var silent = new TcpReverseConnectChannel(
                 "silent", harness.Listener, harness.Buffers, harness.Quotas, [], telemetry, new FakeTimeProvider());

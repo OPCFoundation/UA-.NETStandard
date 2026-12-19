@@ -179,6 +179,7 @@ namespace Opc.Ua.Wot.Exporter.Tests
             using WotDocument original = WotNodeSetConverter.FromNodeSet(source);
             using var enriched = WotDocument.Parse(mapping.Apply(original.Utf8Json, "model", []));
             Assert.That(enriched.Properties["Speed"].TryGetProperty("uav:euRange", out _), Is.False);
+            Assert.That(enriched.Properties["Speed"].GetRawText(), Does.Not.Contain("separateEngineeringRange"));
             UANodeSet restored = WotNodeSetConverter.ToNodeSet(enriched);
             Assert.That(restored.Items!.OfType<UAVariable>().Single(node => node.BrowseName == "EURange")
                 .Value!.OuterXml, Is.EqualTo(source.Items!.OfType<UAVariable>()
@@ -215,6 +216,49 @@ namespace Opc.Ua.Wot.Exporter.Tests
         }
 
         /// <summary>
+        /// Declares separate range processing without replacing existing types or duplicating the declaration.
+        /// </summary>
+        [TestCase(null)]
+        [TestCase("\"uav:variable\"")]
+        [TestCase("""["uav:variable","urn:example:custom"]""")]
+        [TestCase("\"uav:separateEngineeringRange\"")]
+        [TestCase("""["uav:variable","uav:separateEngineeringRange"]""")]
+        [TestCase("\"http://opcfoundation.org/UA/WoT-Binding/separateEngineeringRange\"")]
+        [TestCase("""["uav:variable","http://opcfoundation.org/UA/WoT-Binding/separateEngineeringRange"]""")]
+        public void EngineeringRangeProcessingMarkerPreservesExistingTypes(string? typesJson)
+        {
+            UANodeSet source = Source(k_analogNodes.Replace("LOW", "0", StringComparison.Ordinal)
+                .Replace("HIGH", "3600", StringComparison.Ordinal));
+            JsonObject json = JsonNode.Parse(k_analogJson)!.AsObject();
+            JsonNode speed = json["properties"]!["Speed"]!;
+            if (typesJson is not null)
+            {
+                speed["@type"] = JsonNode.Parse(typesJson);
+            }
+            var mapping = new ExportModelMapping([source], new ExportMetadata(), false);
+            using JsonDocument document = Apply(mapping, json.ToJsonString());
+            JsonElement property = document.RootElement.GetProperty("properties").GetProperty("Speed");
+            JsonElement type = property.GetProperty("@type");
+            string?[] types = type.ValueKind == JsonValueKind.Array
+                ? [.. type.EnumerateArray().Select(value => value.GetString())]
+                : [type.GetString()];
+            Assert.That(types.Count(value => value is "uav:separateEngineeringRange" or
+                "http://opcfoundation.org/UA/WoT-Binding/separateEngineeringRange"), Is.EqualTo(1));
+            if (typesJson is not null)
+            {
+                using var originalTypes = JsonDocument.Parse(typesJson);
+                string?[] expectedTypes = originalTypes.RootElement.ValueKind == JsonValueKind.Array
+                    ? [.. originalTypes.RootElement.EnumerateArray().Select(value => value.GetString())]
+                    : [originalTypes.RootElement.GetString()];
+                Assert.That(types, Is.SupersetOf(expectedTypes));
+            }
+            Assert.That(property.GetProperty("maximum").GetInt32(), Is.EqualTo(65535));
+            Assert.That(property.GetProperty("uav:euRange").GetProperty("maximum").GetInt32(), Is.EqualTo(3600));
+            using JsonDocument reapplied = Apply(mapping, document.RootElement.GetRawText());
+            Assert.That(reapplied.RootElement.GetRawText(), Is.EqualTo(document.RootElement.GetRawText()));
+        }
+
+        /// <summary>
         /// Keeps engineering bounds separate from integer validation and identifies the run-time unit vocabulary.
         /// </summary>
         [TestCase("0", "3600", 1)]
@@ -234,9 +278,11 @@ namespace Opc.Ua.Wot.Exporter.Tests
             Assert.That(speed.GetProperty("minimum").GetInt32(), Is.Zero);
             Assert.That(speed.GetProperty("maximum").GetInt32(), Is.EqualTo(65535));
             Assert.That(speed.GetProperty("uav:euRange").EnumerateObject().Count(), Is.EqualTo(endpointPairs * 2));
+            Assert.That(speed.GetProperty("@type").GetString(), Is.EqualTo("uav:separateEngineeringRange"));
             Assert.That(speed.TryGetProperty("uav:unitProperty", out _), Is.False);
             Assert.That(speed.GetProperty("uav:withUnit").GetString(), Is.EqualTo("/properties/SpeedUnit"));
             JsonElement unit = document.RootElement.GetProperty("properties").GetProperty("SpeedUnit");
+            Assert.That(unit.TryGetProperty("@type", out _), Is.False);
             Assert.That(unit.GetProperty("default").GetString(), Is.EqualTo("RPM"));
             Assert.That(unit.GetProperty("uav:unitCodeSystem").GetString(),
                 Is.EqualTo("http://www.opcfoundation.org/UA/units/un/cefact"));
@@ -470,7 +516,9 @@ namespace Opc.Ua.Wot.Exporter.Tests
             string json = """
                 {"uav:dataTypeDefinitions":[{"uav:dataTypeId":"nsu=https://models.example.com/pump;i=3001",
                   "uav:fields":[],"example:metadata":
-                """ + literal + """
+                """ +
+                literal +
+                """
                 }],"properties":{"value":{"uav:mapToType":"nsu=https://models.example.com/pump;i=3001"}}}
                 """;
             using var documents = new WotDocumentSet("model", [
@@ -612,7 +660,7 @@ namespace Opc.Ua.Wot.Exporter.Tests
                 using WotDocumentSet documents = result.Value!;
                 mapping.AddDefinitions(documents);
             }
-            const string json = """
+            const string json = /*lang=json,strict*/ """
                 {"actions":{"Scan":{"input":{"uav:mapToType":"nsu=https://models.example.com/pump;i=3004"}}}}
                 """;
             if (conflict)
@@ -658,7 +706,7 @@ namespace Opc.Ua.Wot.Exporter.Tests
                     ]}
                     """)))]);
             mapping.AddDefinitions(documents);
-            const string json = """
+            const string json = /*lang=json,strict*/ """
                 {"actions":{"Scan":{"input":{"uav:mapToType":"nsu=https://models.example.com/pump;i=3003"}}}}
                 """;
             if (conflict)
