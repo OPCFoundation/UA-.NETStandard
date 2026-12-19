@@ -251,11 +251,25 @@ them. Middleware can already express them; moving them is a follow-up.
 
 ## Open questions
 
+Tracked in issue #5276.
+
 1. Per-request `ServerSystemContext` copy: removable only once `NodeState`
    read/write take `NodeCallbackContext` instead of `ISystemContext`.
-2. Batched external writes (ordering vs audit and OptionSet merge).
-3. Async middleware: today sync only (keeps batching simple).
-4. Moving the non-Value attribute hooks onto middleware.
-5. Manager middleware on monitored-item sampling (today: service path only).
-6. `MethodState.OnCallValidationFailedAsync` keeps its `ISystemContext`
-   signature; fold it into the typed context or middleware.
+   Deferred to its own issue.
+2. Batched external writes (ordering vs audit and OptionSet merge). Deferred
+   to its own issue until a provider needs it. Proposed order: per operation
+   pre middleware, audit preparation and OptionSet merge; one write call per
+   provider; then post hooks and audit in request order.
+3. Async middleware: **decided, no.** Sync pre/post phases are what make
+   batching possible; asynchronous work belongs in a value source.
+4. Moving the non-Value attribute hooks onto middleware. Deferred to its own
+   issue (tied to the dispatcher permission stage).
+5. Manager middleware on monitored-item sampling: **decided, service path
+   only.** Sampling is the hottest path; node middleware covers checks that
+   must hold for every caller.
+6. `MethodState.OnCallValidationFailedAsync`: **done**, it takes
+   `NodeCallbackContext` (the cancellation token moved into the context).
+
+Also decided after review: a source without a writer keeps storing written
+values (see above) and logs each such write at Debug level; the generated typed
+`OnCall` getter reads through to the base slot (`MethodState.IsOnCallBoundTo`).

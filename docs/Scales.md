@@ -938,6 +938,13 @@ back a cache mutation made after commit. The internal post-commit hook is not
 part of the public provider contract, and providers cannot return a replacement
 `Variant` through `AttributeWriteResult`.
 
+`ValueAsText` is updated after the numeric value is committed
+(`AfterOrdinaryCacheCommit`), so a concurrent reader can briefly see the new
+value next to the previous text. A write whose cancellation is requested after
+it was admitted (during the synchronous access validation of a stored value)
+still commits: cancellation only stops a write that is still waiting for
+admission.
+
 Bound enum nodes and their descendants require admission for every asynchronous
 notification traversal throughout their lifetime. `ClearChangeMasksAsync`
 retains notification admission throughout the traversal, including overlapping clears that initially

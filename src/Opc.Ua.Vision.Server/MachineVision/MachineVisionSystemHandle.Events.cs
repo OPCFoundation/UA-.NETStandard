@@ -169,8 +169,8 @@ namespace Opc.Ua.Vision.Server
             MethodState method = MachineVisionNodes.Require<MethodState>(m_context.Manager, parent, name);
             method.Executable = true;
             method.UserExecutable = true;
-            method.OnCallValidationFailedAsync = (_, called, _, arguments, _, ct) =>
-                ReportInvalidCallAsync(called, arguments, ct);
+            method.OnCallValidationFailedAsync = (context, called, _, arguments, _) =>
+                ReportInvalidCallAsync(called, arguments, context.CancellationToken);
             method.OnCall = async (context, call) =>
             {
                 CancellationToken ct = context.CancellationToken;
@@ -477,8 +477,8 @@ namespace Opc.Ua.Vision.Server
 
         private void ObserveMethodFailures(MethodState method, MethodCallHandler action)
         {
-            method.OnCallValidationFailedAsync = (_, called, _, arguments, _, ct) =>
-                ReportInvalidCallAsync(called, arguments, ct);
+            method.OnCallValidationFailedAsync = (context, called, _, arguments, _) =>
+                ReportInvalidCallAsync(called, arguments, context.CancellationToken);
             method.OnCall = async (context, call) =>
             {
                 CancellationToken ct = context.CancellationToken;

@@ -228,8 +228,15 @@ silently returning the stored value. Every service uses the asynchronous path.
 | `GenericMethodCalledEventHandler*`, `MethodCalledWithResultEventHandlerAsync` | `MethodCallHandler` |
 | sync `MethodState.Call(...)` | `await MethodState.CallAsync(...)` |
 
-`OnCallValidationFailedAsync`, `OnReadExecutable` and `OnReadUserExecutable`
-are unchanged.
+`OnCallValidationFailedAsync` takes the typed context too:
+`ValueTask (NodeCallbackContext, MethodState, NodeId objectId, ArrayOf<Variant> inputs, ServiceResult error)`.
+The `ISystemContext` is `context.SystemContext` and the separate
+`CancellationToken` parameter is `context.CancellationToken`.
+`OnReadExecutable` and `OnReadUserExecutable` are unchanged.
+
+A generated method type's typed `OnCall` reads through to the untyped
+`MethodState.OnCall` slot. Once code assigns `((MethodState)x).OnCall` directly,
+the typed getter returns null instead of the handler it no longer calls.
 
 ### Typed callback context
 
@@ -260,6 +267,18 @@ middleware (manager before, node before, the access, node after, manager
 after). The AnalogItem InstrumentRange check that `AsyncCustomNodeManager`
 used to hard-code is now `InstrumentRangeMiddleware`, the first middleware of
 every manager.
+
+Middleware is synchronous by design: the manager runs every pre hook, calls
+each external provider once with its batch, then runs every post hook. A
+`next()` chain or an awaited hook could not batch. Put asynchronous work in a
+value source (`CallbackValueSource` or `ExternalValueSource`), not in
+middleware.
+
+Manager middleware runs on the Read and Write services only. It does not run
+when a monitored item samples a node, so sampling stays off the per-operation
+hook path. A check that must hold for every caller, sampling included, belongs
+on the node (`NodeState.UseMiddleware`), which runs inside
+`ReadAttribute[Async]` / `WriteAttribute[Async]`.
 
 ### Fluent API
 
@@ -315,7 +334,15 @@ same node throws `Bad_ConfigurationError`, as before.
   A placeholder binding meant to be replaced the same way calls
   `MethodState.MarkOnCallAsDefault()`.
 - A method that declares no `OutputArguments` returns no outputs unless its
-  handler calls `MethodCall.SetUndeclaredOutputArguments`.
+  handler calls `MethodCall.SetUndeclaredOutputArguments`. Outputs past the
+  declared count are dropped (this affects LADS and Vision handlers that used
+  to append to a `List<Variant>`).
+- A variable whose source has no writer (`CallbackValueSource` without a write
+  callback, `ExternalValueSource { Writable = false }`) stores written values,
+  as a variable with only a read handler did in 2.0. To make it read-only,
+  restrict the access level, override `ValidateValueWrite` or add write
+  middleware. Each such stored write is logged at Debug level, to catch a
+  forgotten write binding.
 - A value read whose source reports a Bad result keeps the source timestamp
   the source returned.
 - `IMasterNodeManager` declares `RegisterNamespaceManagerAsync` and

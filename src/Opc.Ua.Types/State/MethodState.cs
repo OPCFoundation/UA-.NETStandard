@@ -218,21 +218,45 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Whether <see cref="OnCall"/> is bound to <paramref name="handler"/>, directly or
+        /// as the built-in binding (see <see cref="MarkOnCallAsDefault"/>).
+        /// </summary>
+        /// <remarks>
+        /// Generated method types use it so that their typed binding reads through to
+        /// <see cref="OnCall"/>: once the untyped slot is replaced, the typed binding is
+        /// no longer reported.
+        /// </remarks>
+        /// <param name="handler">The handler to look for.</param>
+        protected bool IsOnCallBoundTo(MethodCallHandler? handler)
+        {
+            MethodCallHandler? onCall = OnCall;
+            if (handler == null || onCall == null)
+            {
+                return false;
+            }
+            if (onCall.Target is DefaultCallBinding binding)
+            {
+                onCall = binding.Handler;
+            }
+            return onCall == handler;
+        }
+
+        /// <summary>
         /// A built-in binding; the delegate target marks it as such.
         /// </summary>
         private sealed class DefaultCallBinding
         {
             public DefaultCallBinding(MethodCallHandler handler)
             {
-                m_handler = handler;
+                Handler = handler;
             }
+
+            public MethodCallHandler Handler { get; }
 
             public ValueTask<ServiceResult> InvokeAsync(NodeCallbackContext context, MethodCall call)
             {
-                return m_handler(context, call);
+                return Handler(context, call);
             }
-
-            private readonly MethodCallHandler m_handler;
         }
 
         /// <summary>
@@ -1029,8 +1053,12 @@ namespace Opc.Ua
             {
                 try
                 {
-                    await handler(context, this, objectId, inputArguments, error, cancellationToken)
-                        .ConfigureAwait(false);
+                    await handler(
+                        new NodeCallbackContext(context, cancellationToken),
+                        this,
+                        objectId,
+                        inputArguments,
+                        error).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -1068,19 +1096,19 @@ namespace Opc.Ua
     /// <summary>
     /// Observes a failed asynchronous method-call validation without replacing its service result.
     /// </summary>
-    /// <param name="context">The calling session's system context.</param>
+    /// <param name="context">
+    /// The typed callback context of the call; it carries the call cancellation token.
+    /// </param>
     /// <param name="method">The method that rejected the call.</param>
     /// <param name="objectId">The requested target object.</param>
     /// <param name="inputArguments">The unvalidated inputs; observers must redact sensitive values.</param>
     /// <param name="error">
     /// The validation failure, including per-argument failures summarized as BadInvalidArgument.
     /// </param>
-    /// <param name="cancellationToken">The call cancellation token.</param>
     public delegate ValueTask MethodCallValidationFailedEventHandler(
-        ISystemContext context,
+        NodeCallbackContext context,
         MethodState method,
         NodeId objectId,
         ArrayOf<Variant> inputArguments,
-        ServiceResult error,
-        CancellationToken cancellationToken);
+        ServiceResult error);
 }

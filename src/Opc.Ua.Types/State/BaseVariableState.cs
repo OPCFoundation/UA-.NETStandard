@@ -2378,6 +2378,13 @@ namespace Opc.Ua
                 VariableValueSource? source = m_valueSource;
                 if (source == null || !source.HasWriter)
                 {
+                    if (source != null)
+                    {
+                        // a source without a writer stores written values (by design);
+                        // read-only is expressed by the access level, ValidateValueWrite
+                        // or middleware. Surface it to catch a forgotten write binding.
+                        m_logger.WriterlessSourceStoredWrite(NodeId, source.GetType().Name);
+                    }
                     return new ValueTask<AttributeWriteResult>(StoreWrittenValue(
                         context,
                         indexRange,
@@ -2993,5 +3000,10 @@ namespace Opc.Ua
         [LoggerMessage(EventId = TypesEventIds.BaseVariableState + 0, Level = LogLevel.Error,
             Message = "Unexpected error exporting node")]
         public static partial void ExportNodeError(this ILogger logger, Exception exception);
+
+        [LoggerMessage(EventId = TypesEventIds.BaseVariableState + 1, Level = LogLevel.Debug,
+            Message = "Variable {NodeId} has a {SourceType} without a writer; the written value is stored. " +
+                "Restrict the access level, override ValidateValueWrite or add middleware to make it read-only.")]
+        public static partial void WriterlessSourceStoredWrite(this ILogger logger, NodeId nodeId, string sourceType);
     }
 }
