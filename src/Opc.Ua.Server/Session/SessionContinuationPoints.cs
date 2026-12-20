@@ -787,24 +787,14 @@ namespace Opc.Ua.Server
             return GetHistoryRead(flow)?.GetRestoredProvider(nodeId);
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Saves a history continuation point locally for the HistoryRead request, callback and read of the
+        /// flow, without the durable history store. Used when restoring a claimed point after the durable save
+        /// failed.
+        /// </summary>
         /// <remarks>
         /// A failed resave preserves ownership already transferred to an opaque point's caller.
         /// </remarks>
-        /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
-        public void SaveHistory(OperationContext context, IHistoryContinuationPoint continuationPoint)
-        {
-            if (context == null)
-            {
-                continuationPoint?.Dispose();
-                throw new ArgumentNullException(nameof(context));
-            }
-            SaveHistory(continuationPoint, context.HistoryFlow);
-        }
-
-        /// <summary>
-        /// Saves a history continuation point for the HistoryRead request, callback and read of the flow.
-        /// </summary>
         /// <param name="continuationPoint">The point to save.</param>
         /// <param name="flow">The HistoryRead flow; an empty flow when no request is known.</param>
         /// <exception cref="ArgumentNullException"><paramref name="continuationPoint"/> is <c>null</c>.</exception>
@@ -1035,52 +1025,6 @@ namespace Opc.Ua.Server
                 }
                 throw;
             }
-        }
-
-        /// <inheritdoc/>
-        /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        public IHistoryContinuationPoint? RestoreHistory(OperationContext context, ByteString continuationPoint)
-        {
-            if (context == null)
-            {
-                throw new ArgumentNullException(nameof(context));
-            }
-            return RestoreHistory(continuationPoint, context.HistoryFlow);
-        }
-
-        /// <summary>
-        /// Restores (and removes) a previously saved history continuation point for the HistoryRead flow, or
-        /// <c>null</c> when not found.
-        /// </summary>
-        /// <remarks>
-        /// Runs the same restore as <see cref="RestoreHistoryAsync(ByteString, HistoryFlow, CancellationToken)"/>,
-        /// so both members give the same result for every kind of point. A local point completes without
-        /// blocking; a portable point blocks the caller until the durable history store has answered the claim.
-        /// </remarks>
-        /// <param name="continuationPoint">The token supplied by the caller.</param>
-        /// <param name="flow">The HistoryRead flow; an empty flow when no request is known.</param>
-        /// <returns>The restored point, or null.</returns>
-        internal IHistoryContinuationPoint? RestoreHistory(ByteString continuationPoint, HistoryFlow flow)
-        {
-            return WaitForHistoryStore(RestoreHistoryCoreAsync(
-                continuationPoint, readScope: null, flow, CancellationToken.None));
-        }
-
-        /// <summary>
-        /// Returns the result of a history continuation operation to a synchronous caller, blocking only when
-        /// the operation had to wait for the durable history store.
-        /// </summary>
-        /// <typeparam name="T">The result type.</typeparam>
-        /// <param name="operation">The operation, usually already complete for a local point.</param>
-        /// <returns>The result of the operation.</returns>
-        internal static T WaitForHistoryStore<T>(ValueTask<T> operation)
-        {
-            if (operation.IsCompletedSuccessfully)
-            {
-                return operation.Result;
-            }
-            // The synchronous history members keep their contract by blocking on the portable claim.
-            return operation.AsTask().GetAwaiter().GetResult();
         }
 
         /// <inheritdoc/>

@@ -115,7 +115,7 @@ Every other row concerns servers.
 | Most NodeManager lifecycle types are internal | uses `NodeManagerRegistration`, `INodeManagerCallbackLifecycle`, `NodeManagerDecisionContext` or the cleanup recovery types | [NodeManager lifecycle public surface](#nodemanager-lifecycle-public-surface-in-21) |
 | `ReadValueId` and `WriteValue` are value types | treats them as references (`null` elements, mutating a list element or `ItemToMonitor.NodeId` in place), or reads `ParsedIndexRange` / `WriteValue.Handle` | [Value-type ReadValueId and WriteValue](#value-type-readvalueid-and-writevalue-in-21) |
 | Custom certificate store types are `ICertificateStoreProvider` instances | registers a store type with `CertificateStoreType.RegisterCertificateStoreType`, or opens a custom store with `CertificateStoreIdentifier.OpenStore(telemetry)` | [Custom certificate store types](#custom-certificate-store-types) |
-| History continuation point stores receive the `OperationContext` | implements `ISessionContinuationPoints` | [Custom history continuation stores](#custom-history-continuation-stores) |
+| History continuation point stores receive the `OperationContext`; the history members are asynchronous only | implements `ISessionContinuationPoints`, or calls `SaveHistoryContinuationPoint`, `RestoreHistoryContinuationPoint` or `HistorianDispatcher.ReleaseContinuationPoint` | [Custom history continuation stores](#custom-history-continuation-stores) |
 | The migration analyzer drops the 1.x rules | still migrates 1.x code | [Migration analyzer](#migration-analyzer) |
 
 ### Removed obsolete API
@@ -221,14 +221,34 @@ unchanged until you implement `ICertificateStoreProvider` directly.
 ### Custom history continuation stores
 
 `ISessionContinuationPoints` passes the `OperationContext` of the HistoryRead
-request to every history member: `SaveHistory(context, point)`,
-`SaveHistoryAsync(context, point, ct)`, `RestoreHistory(context, token)` and
+request to every history member: `SaveHistoryAsync(context, point, ct)` and
 `RestoreHistoryAsync(context, token, ct)`. The context identifies the request,
 the node manager callback and the resumed read. A custom store implements the
 new signatures; a store that wraps the built-in store of a `Session` passes the
-context on unchanged. Node managers keep calling
-`OperationContext.SaveHistoryContinuationPoint[Async]` and
-`RestoreHistoryContinuationPoint[Async]`.
+context on unchanged. Node managers call
+`OperationContext.SaveHistoryContinuationPointAsync` and
+`RestoreHistoryContinuationPointAsync`.
+
+History continuation points are asynchronous only in 2.1. These synchronous
+members are removed:
+
+| Removed | Replacement |
+| --- | --- |
+| `ISessionContinuationPoints.SaveHistory(OperationContext, IHistoryContinuationPoint)` | `SaveHistoryAsync(OperationContext, IHistoryContinuationPoint, CancellationToken)` |
+| `ISessionContinuationPoints.RestoreHistory(OperationContext, ByteString)` | `RestoreHistoryAsync(OperationContext, ByteString, CancellationToken)` |
+| `OperationContext.SaveHistoryContinuationPoint(IHistoryContinuationPoint)` | `SaveHistoryContinuationPointAsync` |
+| `OperationContext.RestoreHistoryContinuationPoint(ByteString)` | `RestoreHistoryContinuationPointAsync` |
+| `HistorianDispatcher.ReleaseContinuationPoint(ServerSystemContext, HistoryReadValueId)` | `ReleaseContinuationPointAsync` |
+
+The synchronous restore could not claim a portable point, one the session
+persisted in its durable `IHistoryContinuationPointStore`: it returned `null`
+where the asynchronous restore returned the point, and the synchronous release
+reported a point another server had already taken as released. The
+asynchronous members give one answer for every kind of point.
+`ISessionContinuationPoints.ReleaseHistory` stays synchronous; it does not wait
+for the durable store. When the durable save of a claimed point fails, the
+built-in store keeps the point locally. A custom store has no local-only save,
+so it gets one more `SaveHistoryAsync` call with the original point.
 
 The dispatcher pins history points to their request and keeps the Part 4 §7.9
 slot reservation of a resumed read when the session store is the built-in
@@ -247,10 +267,13 @@ public sealed class AuditingContinuationPoints(ISessionContinuationPoints inner)
 {
     public ISessionContinuationPoints InnerContinuationPoints => inner;
 
-    public void SaveHistory(OperationContext context, IHistoryContinuationPoint point)
+    public ValueTask SaveHistoryAsync(
+        OperationContext context,
+        IHistoryContinuationPoint point,
+        CancellationToken cancellationToken = default)
     {
         // audit, then pass the call and its context on unchanged
-        inner.SaveHistory(context, point);
+        return inner.SaveHistoryAsync(context, point, cancellationToken);
     }
 
     // ... forward the other members the same way

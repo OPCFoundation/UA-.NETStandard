@@ -1276,7 +1276,7 @@ This state is passed explicitly instead of through an ambient slot:
 
 | State | Explicit carrier |
 | --- | --- |
-| HistoryRead request, manager callback and resumed read | the `OperationContext` history flow; `SaveHistoryContinuationPoint[Async]`, `RestoreHistoryContinuationPoint[Async]` |
+| HistoryRead request, manager callback and resumed read | the `OperationContext` history flow; `SaveHistoryContinuationPointAsync`, `RestoreHistoryContinuationPointAsync` |
 | `AddPredefinedNodeAsync` registration scope, AddNodes NodeId, driving address-space operation | the `PredefinedNodeRegistration` overload of `AddPredefinedNodeAsync` |
 | All-events root change and dispatch binding | the `SubscribeToEventsAsync` overload with `AllEventsRootChange`; `IAllEventsSubscriptionAsyncNodeManager` with `AllEventsBinding` |
 | Custom lookup context | `INodeManagerHandleLookup.GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)` |
@@ -1290,8 +1290,8 @@ request: the request pins the point, holds the continuation-slot reservation
 this request, the manager callback and the resumed read to the
 `OperationContext` it passes to `HistoryReadAsync`, as
 `SessionContinuationPoints.HistoryFlow`. Calls through
-`SaveHistoryContinuationPoint`, `RestoreHistoryContinuationPoint` and their
-asynchronous variants use that explicit flow. So do the historian and every
+`SaveHistoryContinuationPointAsync` and `RestoreHistoryContinuationPointAsync`
+use that explicit flow. So do the historian and every
 other in-tree caller. The `ISessionContinuationPoints` history members take
 the `OperationContext` too, so a custom store passes the request on. The
 dispatcher opens the request scope on the built-in store, also when the session

@@ -13,7 +13,8 @@ namespace Opc.Ua.Server.Tests
     /// <remarks>
     /// The public members take the <see cref="OperationContext"/> of a request. These helpers use
     /// the store's internal empty flow, which is what a save or restore through a context outside a
-    /// dispatched HistoryRead request gets.
+    /// dispatched HistoryRead request gets. The synchronous restore helpers wait for the
+    /// asynchronous restore, which completes inline for a local point.
     /// </remarks>
     internal static class RequestFreeHistoryContinuationExtensions
     {
@@ -37,7 +38,18 @@ namespace Opc.Ua.Server.Tests
             this SessionContinuationPoints points,
             ByteString continuationPoint)
         {
-            return points.RestoreHistory(continuationPoint, default(SessionContinuationPoints.HistoryFlow));
+            return Wait(points.RestoreHistoryAsync(continuationPoint));
+        }
+
+        /// <summary>
+        /// Restores a point for an explicit HistoryRead flow and waits for the result.
+        /// </summary>
+        public static IHistoryContinuationPoint? RestoreHistory(
+            this SessionContinuationPoints points,
+            ByteString continuationPoint,
+            SessionContinuationPoints.HistoryFlow flow)
+        {
+            return Wait(points.RestoreHistoryAsync(continuationPoint, flow, CancellationToken.None));
         }
 
         public static ValueTask<IHistoryContinuationPoint?> RestoreHistoryAsync(
@@ -49,11 +61,14 @@ namespace Opc.Ua.Server.Tests
                 continuationPoint, default(SessionContinuationPoints.HistoryFlow), cancellationToken);
         }
 
+        /// <summary>
+        /// Saves a point locally in the built-in store a session exposes, or saves it through a custom store.
+        /// </summary>
         public static void SaveHistory(
             this ISessionContinuationPoints points,
             IHistoryContinuationPoint continuationPoint)
         {
-            HistoryContinuationPointExtensions.SaveHistory(points, null, continuationPoint);
+            Wait(HistoryContinuationPointExtensions.SaveHistoryLocallyAsync(points, null, continuationPoint));
         }
 
         public static ValueTask SaveHistoryAsync(
@@ -69,7 +84,7 @@ namespace Opc.Ua.Server.Tests
             this ISessionContinuationPoints points,
             ByteString continuationPoint)
         {
-            return HistoryContinuationPointExtensions.RestoreHistory(points, null, continuationPoint);
+            return Wait(points.RestoreHistoryAsync(continuationPoint));
         }
 
         public static ValueTask<IHistoryContinuationPoint?> RestoreHistoryAsync(
@@ -79,6 +94,39 @@ namespace Opc.Ua.Server.Tests
         {
             return HistoryContinuationPointExtensions.RestoreHistoryAsync(
                 points, null, continuationPoint, cancellationToken);
+        }
+
+        /// <summary>
+        /// Saves a point through the context, the way a node manager does, and waits for the save.
+        /// </summary>
+        public static void SaveHistoryContinuationPointAndWait(
+            this OperationContext context,
+            IHistoryContinuationPoint continuationPoint)
+        {
+            Wait(context.SaveHistoryContinuationPointAsync(continuationPoint));
+        }
+
+        /// <summary>
+        /// Restores a point through the context, the way a node manager does, and waits for the result.
+        /// </summary>
+        public static IHistoryContinuationPoint? RestoreHistoryContinuationPointAndWait(
+            this OperationContext context,
+            ByteString continuationPoint)
+        {
+            return Wait(context.RestoreHistoryContinuationPointAsync(continuationPoint));
+        }
+
+        private static T Wait<T>(ValueTask<T> operation)
+        {
+            return operation.IsCompletedSuccessfully ? operation.Result : operation.AsTask().GetAwaiter().GetResult();
+        }
+
+        private static void Wait(ValueTask operation)
+        {
+            if (!operation.IsCompletedSuccessfully)
+            {
+                operation.AsTask().GetAwaiter().GetResult();
+            }
         }
     }
 }

@@ -141,7 +141,9 @@ namespace Opc.Ua.Server.Historian
                 {
                     try
                     {
-                        HistoryContinuationPointExtensions.SaveHistory(continuationPoints, operationContext, state);
+                        await HistoryContinuationPointExtensions
+                            .SaveHistoryLocallyAsync(continuationPoints, operationContext, state)
+                            .ConfigureAwait(false);
                     }
                     catch (Exception localFailure) when (localFailure is not OutOfMemoryException)
                     {

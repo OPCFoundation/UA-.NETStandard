@@ -19,8 +19,8 @@ namespace Opc.Ua.Server.Historian
     /// <para>
     /// The dispatcher is stateless apart from continuation-point storage,
     /// which lives in the session via
-    /// <see cref="ISessionContinuationPoints.SaveHistory"/> /
-    /// <see cref="ISessionContinuationPoints.RestoreHistory"/>.
+    /// <see cref="ISessionContinuationPoints.SaveHistoryAsync"/> /
+    /// <see cref="ISessionContinuationPoints.RestoreHistoryAsync"/>.
     /// </para>
     /// </remarks>
     public static class HistorianDispatcher
@@ -2960,35 +2960,8 @@ namespace Opc.Ua.Server.Historian
         }
 
         /// <summary>
-        /// Releases a continuation point that was previously saved by the
-        /// dispatcher.
-        /// </summary>
-        /// <remarks>
-        /// Gives the same result as <see cref="ReleaseContinuationPointAsync"/>. Releasing a portable point
-        /// blocks the caller until the durable history store has answered the claim; prefer the asynchronous
-        /// member.
-        /// </remarks>
-        /// <exception cref="ArgumentNullException"><paramref name="systemContext"/> is <c>null</c>.</exception>
-        public static ServiceResult ReleaseContinuationPoint(
-            ServerSystemContext systemContext,
-            HistoryReadValueId nodeToRead)
-        {
-            if (systemContext == null)
-            {
-                throw new ArgumentNullException(nameof(systemContext));
-            }
-            if (nodeToRead == null)
-            {
-                throw new ArgumentNullException(nameof(nodeToRead));
-            }
-
-            // One release for both members, so a portable point is claimed from the durable store here too.
-            return SessionContinuationPoints.WaitForHistoryStore(
-                ReleaseContinuationPointAsync(systemContext, nodeToRead, CancellationToken.None));
-        }
-
-        /// <summary>
-        /// Asynchronously releases a portable continuation point.
+        /// Releases a continuation point that was previously saved by the dispatcher, claiming a portable
+        /// point from the durable history store first.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="systemContext"/> is <c>null</c>.</exception>
         public static async ValueTask<ServiceResult> ReleaseContinuationPointAsync(
