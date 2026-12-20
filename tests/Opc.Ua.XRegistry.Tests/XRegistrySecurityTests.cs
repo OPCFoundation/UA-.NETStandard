@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.XRegistry.Server;
 
 namespace Opc.Ua.XRegistry.Tests
@@ -810,16 +811,18 @@ namespace Opc.Ua.XRegistry.Tests
                 serverChannelCertificate: null,
                 channelThumbprint: null);
 
-            // OperationContext derives the SessionId from its session, so a mocked session is what
-            // makes two contexts look like two distinct clients.
-            var session = new Mock<ISession>();
-            session.SetupGet(s => s.Id).Returns(sessionId);
-            session.SetupGet(s => s.EffectiveIdentity).Returns(new UserIdentity());
-            session.SetupGet(s => s.PreferredLocales).Returns([]);
-            session.SetupGet(s => s.EndpointDescription).Returns(channel.EndpointDescription!);
+            // OperationContext derives the SessionId from its session, so a session per id is what
+            // makes two contexts look like two distinct clients. It is a session the server runs, so
+            // the notifications of its monitored items are authorized.
+            Opc.Ua.Server.Session session = TestSessions.Create(
+                server.Object,
+                new UserIdentity(),
+                sessionId: sessionId,
+                endpoint: channel.EndpointDescription,
+                secureChannelId: channel.SecureChannelId);
 
             var operation = new OperationContext(
-                new RequestHeader(), channel, requestType, RequestLifetime.None, session.Object);
+                new RequestHeader(), channel, requestType, RequestLifetime.None, session);
             return new ServerSystemContext(server.Object, operation);
         }
 
