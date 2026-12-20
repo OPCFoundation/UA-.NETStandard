@@ -149,10 +149,21 @@ namespace Opc.Ua.Security.Certificates
         }
 
         /// <summary>
-        /// Add array of serialnumbers of revoked certificates.
+        /// Adds revoked certificates by unsigned serial number.
         /// </summary>
-        /// <param name="serialNumbers">The array of serial numbers to revoke.</param>
-        /// <param name="crlReason">The revocation reason</param>
+        /// <param name="serialNumbers">
+        /// Unsigned serial numbers in big-endian order. Each string must be non-empty
+        /// and contain an even number of ASCII hex digits in either case, without prefixes or separators.
+        /// </param>
+        /// <param name="crlReason">The revocation reason.</param>
+        /// <remarks>
+        /// The builder validates the entire array before adding any entries. It converts
+        /// hex digits to uppercase and removes redundant leading zero bytes, keeping
+        /// one byte for zero. If the high bit is set, it prefixes <c>00</c>.
+        /// For example, <c>8102</c> becomes <c>008102</c>.
+        /// To preserve a legacy negative serial number, pass the certificate to
+        /// <see cref="AddRevokedCertificate(Certificate, CRLReason)"/>.
+        /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="serialNumbers"/> is <c>null</c>.</exception>
         /// <exception cref="ArgumentException"><paramref name="serialNumbers"/> contains a <c>null</c> entry.</exception>
         /// <exception cref="FormatException">A serial number is empty, has odd length, or contains non-hexadecimal characters.</exception>
