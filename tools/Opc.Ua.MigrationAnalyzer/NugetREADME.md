@@ -128,6 +128,13 @@ Things to know:
 
 `UA0001` to `UA0031` are retired and are not reused. New rules start at
 `UA0032`. Each diagnostic links to the matching section of the migration guide.
+
+| ID | Reports | Code fix |
+| --- | --- | --- |
+| `UA0032` | a call of an obsolete `AsyncCustomNodeManager` address space helper (`AddPredefinedNodeAsync`, `AddNode`, `AddNodeAsync`, `CreateNodeAsync`, `DeleteNodeAsync`, `ReplacePredefinedInstanceSubtypeAsync`, ...). On .NET 5 and later the compiler reports it from the `[Obsolete]` attribute; on .NET Framework the analyzer does | rewrites the call to the `AddressSpace` editor call with the same model change behaviour |
+| `UA0033` | an override of a removed activation virtual (`LoadPredefinedNodesAsync`, `CreateAddressSpaceAsync`, `AddBehaviourToPredefinedNodeAsync`, the registration observers) | moves a `LoadPredefinedNodesAsync` override that only returns its nodes into `DefineAddressSpace` |
+| `UA0034` | a call of a removed helper that has no forwarder (`AddReverseReferencesAsync`, `AddExternalReference`, the activation `AddPredefinedNodeAsync` overloads, `IAsyncNodeManager.AddNode`, ...) | none |
+
 Severities can be changed in `.editorconfig`:
 
 ```ini

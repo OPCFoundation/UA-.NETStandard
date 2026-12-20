@@ -30,7 +30,10 @@ usually need no change. Code that overrides the public service methods, or
 implements `IAsyncNodeManager` directly, must move to the new signatures.
 Code that overrides `LoadPredefinedNodesAsync`, `CreateAddressSpaceAsync` or
 `AddBehaviourToPredefinedNodeAsync`, or adds and removes nodes at runtime,
-moves to `DefineAddressSpace` and the editor.
+moves to `DefineAddressSpace` and the editor. The runtime helpers remain as
+`[Obsolete]` forwarders, and the migration analyzer reports the overrides
+(`UA0032`–`UA0034`, see
+[Obsolete forwarders and analyzer rules](#obsolete-forwarders-and-analyzer-rules)).
 
 ## Contents
 
@@ -446,6 +449,65 @@ Configure steps run against the indexed address space before references to
 other managers are published and the manager is sealed; edits made there emit
 no model change events. Activated steps run after the seal, once every earlier
 step succeeded.
+
+### Obsolete forwarders and analyzer rules
+
+Calls of the 2.0 runtime helpers keep compiling: they are `[Obsolete]`
+members that forward to the editor. Overrides of the activation virtuals
+cannot keep working, because activation no longer calls them; the
+`OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer` package reports them.
+
+| 2.0 member | 2.1 | Fixed automatically |
+| --- | --- | --- |
+| `AddPredefinedNodeAsync(node, ct)` | forwarder to `AddressSpace.AddNodeAsync(node, new AddNodeOptions { EmitModelChange = false }, ct)` (`UA0032`) | yes |
+| `AddNode(node)`, `AddPredefinedNodeSynchronously(node)` | forwarder to `AddressSpace.AddNode(node, new AddNodeOptions { EmitModelChange = false })` (`UA0032`) | yes |
+| `AddNodeAsync(ctx, parentId, instance, ct)` | forwarder to `AddressSpace.AddNodeAsync(instance, new AddNodeOptions { ParentId = parentId, NodeIds = NodeIdAssignment.Assign }, ct)`; returns the NodeId (`UA0032`) | yes, when awaited (reads `.NodeId`) |
+| `CreateNodeAsync(ctx, parentId, refType, name, instance, ct)` | forwarder to `AddressSpace.CreateInstanceAsync(parentId, refType, name, instance, ct)` (`UA0032`) | yes |
+| `DeleteNodeAsync(ctx, id, ct)`, `DeleteNodeAsync(ctx, id, emitModelChange, ct)` | forwarder to `AddressSpace.RemoveNodeAsync(id, ct)`, or with `new RemoveNodeOptions { EmitModelChange = emitModelChange }` (`UA0032`) | yes |
+| `ReplacePredefinedInstanceSubtypeAsync(...)`, `IPredefinedNodeSubtypeReplacer` | forwarder to the replacement of `AddressSpace.ReplaceInstanceAsync`; `AsyncCustomNodeManager` still implements the interface (`UA0032`) | yes, for the method |
+| `AddReferenceFromNodeAsync`, `AddExternalReferenceAsync` | forwarders that serialize with the editor and emit no model change event, as in 2.0 (`UA0032`) | no: `AddressSpace.AddReferenceAsync` also emits a model change event |
+| `SetNamespaces`, `SetNamespaceIndexes`, the `NamespaceUris` setter | forwarders that re-bind the namespaces; call them from the constructor only (`UA0032`) | no: pass the URIs to the base constructor |
+| `override LoadPredefinedNodesAsync`, `CreateAddressSpaceAsync`, `AddBehaviourToPredefinedNodeAsync`, `AddPredefinedNodeAsync(ctx, node, registration, ct)`, `RemovePredefinedNodeAsync`, `AddReverseReferencesAsync` | not called: `UA0033` names the replacement from the [porting table](#porting-table) | an override of `LoadPredefinedNodesAsync(ISystemContext, CancellationToken)` that only returns its nodes becomes `DefineAddressSpace` with `definition.AddNodes(context => nodes)` |
+| calls of `LoadPredefinedNodesAsync`, `AddPredefinedNodeAsync(ctx, node, externalReferences, ct)` or `(ctx, node, registration, ct)`, `AddReverseReferencesAsync`, `AddExternalReference`, `RemovePredefinedNodeAsync`, the `FluentNodeManagerBase` helpers `CompleteConfigureAsync`, `RegisterAuthoredNodesAsync`, `SealConfigurationAsync`, `NotifyPredefinedNodeAdded`, and `IAsyncNodeManager.AddNode` | removed: `UA0034` names the replacement | no |
+
+Each forwarder keeps the model change behaviour of the 2.0 member: the
+predefined-node registrations and the reference helpers emit no
+`GeneralModelChangeEvent`, while `AddNodeAsync`, `CreateNodeAsync` and
+`DeleteNodeAsync` emit one after activation. The code fix of `UA0032` keeps
+it too. Like every editor call, a forwarder throws
+`InvalidOperationException` when it is called from an instance hook, a node
+hook or `OnPredefinedNodeAdded`, and the `context` parameter of the
+forwarders is ignored (the editor uses `SystemContext`; `CreateNodeAsync`
+still creates NodeIds with a copy of it). `AddNodeAsync` still rejects a
+parent that is not a node of the manager with `Bad_NodeIdUnknown`; the
+editor call the code fix writes links a parent of another manager instead.
+
+#### UA0032
+
+A use of an obsolete address space helper. On .NET 5 and later this is the
+DiagnosticId of the `[Obsolete]` attributes, reported by the compiler. On
+.NET Framework the attribute carries no id, so the compiler reports `CS0618`
+and the analyzer reports `UA0032` as well, so that the code fix applies on
+every target. Suppress both with `#pragma warning disable CS0618, UA0032`
+while a manager is ported.
+
+#### UA0033
+
+An override of a 2.0 activation virtual that activation no longer calls. The
+compiler also reports it (`CS0115`, or `CS0506` for `CreateAddressSpaceAsync`,
+which is no longer virtual). Move the code into `DefineAddressSpace`, as the
+[porting table](#porting-table) shows; an override that a base class of your
+own still declares virtual is not reported.
+
+#### UA0034
+
+A call of a helper that belonged to the 2.0 activation overrides and has no
+forwarder. Calls inside a `CreateAddressSpaceAsync` override usually go away
+with the override: describe the nodes with `AddNodes` / `AddNodeSetResource`,
+add nodes in a `Configure` step through `activation.Editor`, which publishes
+the references to parents of other managers, and drop
+`AddReverseReferencesAsync`. A call that binds to a method of your own code is
+not reported.
 
 ## Behaviour changes
 
