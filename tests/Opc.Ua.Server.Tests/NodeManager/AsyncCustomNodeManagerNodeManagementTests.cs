@@ -759,6 +759,59 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         [Test]
+        public async Task AddNodeAsync_WaitsForAnEditorEditInProgressAsync()
+        {
+            using Harness h = CreateHarness(allowNodeManagement: true);
+            ushort ns = h.Manager.NamespaceIndexes[0];
+            NodeId parentId = await h.AddObjectAsync("Parent").ConfigureAwait(false);
+
+            // an editor add that stays inside its registration (holding the edit gate)
+            // until released.
+            using var editing = new ManualResetEventSlim(false);
+            using var release = new ManualResetEventSlim(false);
+            h.Manager.BeforeRegistration = node =>
+            {
+                if (node.BrowseName.Name == "Blocker")
+                {
+                    editing.Set();
+                    release.Wait(TimeSpan.FromSeconds(30));
+                }
+            };
+            var blocker = new BaseObjectState(null);
+            blocker.CreateAsPredefinedNode(h.Context);
+            blocker.NodeId = new NodeId("Blocker", ns);
+            blocker.BrowseName = new QualifiedName("Blocker", ns);
+            blocker.TypeDefinitionId = ObjectTypeIds.BaseObjectType;
+            Task<NodeState> edit = Task.Run(async () =>
+                await h.Manager.AddressSpace.AddNodeAsync(blocker).ConfigureAwait(false));
+            Assert.That(editing.Wait(TimeSpan.FromSeconds(30)), Is.True, "the editor add did not start");
+
+            Task<(ServiceResult result, NodeId addedNodeId)> service = Task.Run(async () =>
+                await h.Manager.AddNodeAsync(
+                    h.OperationContext,
+                    new AddNodesItem
+                    {
+                        ParentNodeId = parentId,
+                        ReferenceTypeId = ReferenceTypeIds.Organizes,
+                        BrowseName = new QualifiedName("ServiceNode", ns),
+                        NodeClass = NodeClass.Object,
+                        TypeDefinition = ObjectTypeIds.BaseObjectType
+                    }).ConfigureAwait(false));
+
+            Task first = await Task.WhenAny(service, Task.Delay(200)).ConfigureAwait(false);
+            Assert.That(first, Is.Not.SameAs(service), "the AddNodes service must wait for the edit gate");
+
+            release.Set();
+            await edit.ConfigureAwait(false);
+            (ServiceResult result, NodeId added) = await service.ConfigureAwait(false);
+            h.Manager.BeforeRegistration = null;
+
+            Assert.That(ServiceResult.IsGood(result), Is.True, result.ToString());
+            Assert.That(h.Manager.PredefinedNodes.ContainsKey(added), Is.True);
+            Assert.That(h.Manager.PredefinedNodes.ContainsKey(blocker.NodeId), Is.True);
+        }
+
+        [Test]
         public async Task AddNodeAsync_HonoursRequestedNewNodeIdAsync()
         {
             using Harness h = CreateHarness(allowNodeManagement: true);

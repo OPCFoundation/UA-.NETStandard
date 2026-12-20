@@ -139,7 +139,11 @@ namespace Opc.Ua.Server
             BindNamespaces();
             m_compiledInstanceHooks = null;
 
-            if (Interlocked.CompareExchange(ref m_activationExternalReferences, externalReferences, null) != null)
+            // references to other managers are staged privately and handed to the host
+            // only once the activation is sealed, so a failed or cancelled activation
+            // leaves no reference to a node it rolled back.
+            var staged = new Dictionary<NodeId, IList<IReference>>();
+            if (Interlocked.CompareExchange(ref m_activationExternalReferences, staged, null) != null)
             {
                 throw new InvalidOperationException("The address space is already being activated.");
             }
@@ -175,16 +179,18 @@ namespace Opc.Ua.Server
                 }
 
                 // 3. authored nodes and imports (fluent).
-                await OnCompleteAuthoringAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+                await OnCompleteAuthoringAsync(staged, cancellationToken).ConfigureAwait(false);
 
                 // 4. node hooks and bindings.
                 await ApplyNodeHooksAsync(definition, cancellationToken).ConfigureAwait(false);
 
                 // 5. references to nodes of other managers.
-                await AddReverseReferencesAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+                await AddReverseReferencesAsync(staged, cancellationToken).ConfigureAwait(false);
 
                 // 6. seal.
                 await OnSealAddressSpaceAsync(cancellationToken).ConfigureAwait(false);
+
+                CommitStagedReferences(staged, externalReferences);
             }
             catch (Exception activationError)
             {
@@ -209,6 +215,31 @@ namespace Opc.Ua.Server
             for (int ii = 0; ii < definition.ActivatedSteps.Count; ii++)
             {
                 await definition.ActivatedSteps[ii](activation, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Hands the references a sealed activation staged to the host's dictionary.
+        /// </summary>
+        private static void CommitStagedReferences(
+            Dictionary<NodeId, IList<IReference>> staged,
+            IDictionary<NodeId, IList<IReference>> externalReferences)
+        {
+            foreach (KeyValuePair<NodeId, IList<IReference>> entry in staged)
+            {
+                if (entry.Value.Count == 0)
+                {
+                    continue;
+                }
+                if (!externalReferences.TryGetValue(entry.Key, out IList<IReference>? references))
+                {
+                    externalReferences[entry.Key] = entry.Value;
+                    continue;
+                }
+                foreach (IReference reference in entry.Value)
+                {
+                    references.Add(reference);
+                }
             }
         }
 
@@ -558,6 +589,30 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// An <see cref="EditScope"/> that can be left before the end of its
+        /// <c>using</c> block; leaving it twice releases the gate once.
+        /// </summary>
+        private sealed class EditLease : IDisposable
+        {
+            public EditLease(EditScope scope)
+            {
+                m_scope = scope;
+            }
+
+            public void Dispose()
+            {
+                if (m_held)
+                {
+                    m_held = false;
+                    m_scope.Dispose();
+                }
+            }
+
+            private readonly EditScope m_scope;
+            private bool m_held = true;
+        }
+
+        /// <summary>
         /// Adds a subtree (the core of <see cref="IAddressSpaceEditor.AddNodeAsync(NodeState, AddNodeOptions, CancellationToken)"/>).
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="node"/> is <c>null</c>.</exception>
@@ -883,16 +938,19 @@ namespace Opc.Ua.Server
         private ValueTask<bool> EditorRemoveNodeAsync(
             NodeId nodeId,
             RemoveNodeOptions options,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            NodeState? expected = null)
         {
             // the edit gate is not held: removal awaits Deleted callbacks and other
-            // managers, which may add a replacement node to this manager.
+            // managers, which may add a replacement node to this manager. The indexed
+            // instance is captured synchronously and only that instance is removed.
             ThrowIfReentrantEdit();
             return DeleteNodeAsync(
                 SystemContext,
                 nodeId,
                 emitModelChange: !IsActivatingAddressSpace && (options.EmitModelChange ?? true),
-                cancellationToken);
+                cancellationToken,
+                expected);
         }
 
         private async ValueTask<BaseInstanceState> EditorReplaceInstanceAsync(
@@ -1133,6 +1191,19 @@ namespace Opc.Ua.Server
                 CancellationToken cancellationToken = default)
             {
                 return m_manager.EditorRemoveNodeAsync(nodeId, options ?? RemoveNodeOptions.Default, cancellationToken);
+            }
+
+            public ValueTask<bool> RemoveNodeAsync(
+                NodeState node,
+                RemoveNodeOptions? options = null,
+                CancellationToken cancellationToken = default)
+            {
+                if (node == null)
+                {
+                    throw new ArgumentNullException(nameof(node));
+                }
+                return m_manager.EditorRemoveNodeAsync(
+                    node.NodeId, options ?? RemoveNodeOptions.Default, cancellationToken, node);
             }
 
             public ValueTask<BaseInstanceState> ReplaceInstanceAsync(

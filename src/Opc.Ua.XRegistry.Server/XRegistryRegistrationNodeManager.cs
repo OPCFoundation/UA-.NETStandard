@@ -3662,12 +3662,10 @@ namespace Opc.Ua.XRegistry.Server
             await m_gate.WaitAsync().ConfigureAwait(false);
             try
             {
-                if (!ReferenceEquals(Find(node.NodeId), node))
-                {
-                    return;
-                }
-                // Capture the exact instance under the gate, but await callbacks outside it.
-                deletion = AddressSpace.RemoveNodeAsync(node.NodeId);
+                // Start under the gate so the registry state and the index agree, but await
+                // callbacks outside it; the instance-checked removal never deletes a
+                // replacement published under the same NodeId in between.
+                deletion = AddressSpace.RemoveNodeAsync(node);
             }
             finally
             {

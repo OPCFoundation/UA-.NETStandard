@@ -2078,19 +2078,23 @@ namespace Opc.Ua.Server
         /// This does not modify the manager's policy or suppress deletion lifecycle callbacks.
         /// </param>
         /// <param name="cancellationToken">Cancels deletion.</param>
+        /// <param name="expected">
+        /// When set, the node is removed only while <paramref name="nodeId"/> indexes this instance.
+        /// </param>
         /// <returns>Whether the node existed and was removed.</returns>
         private ValueTask<bool> DeleteNodeAsync(
             ServerSystemContext context,
             NodeId nodeId,
             bool emitModelChange,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            NodeState? expected = null)
         {
             return CompleteNodeDeletionAsync(
                 SystemContext.Copy(context),
                 nodeId,
                 deleteTargetReferences: true,
                 emitModelChange,
-                () => DeleteNodeCoreAsync(context, nodeId, notifyAddressSpace: true, cancellationToken));
+                () => DeleteNodeCoreAsync(context, nodeId, notifyAddressSpace: true, cancellationToken, expected));
         }
 
         /// <summary>
@@ -2145,7 +2149,8 @@ namespace Opc.Ua.Server
             ServerSystemContext context,
             NodeId nodeId,
             bool notifyAddressSpace,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            NodeState? expected = null)
         {
             ServerSystemContext contextToUse = SystemContext.Copy(context);
 
@@ -2153,7 +2158,11 @@ namespace Opc.Ua.Server
                 ? new List<LocalReference>()
                 : new UnannouncedRemovalReferences();
 
-            if (!PredefinedNodes.TryGetValue(nodeId, out NodeState? node))
+            // the lookup runs before the first await; RemovePredefinedNodeAsync removes
+            // the captured instance only, so a same-id replacement published while the
+            // removal awaits is never deleted.
+            if (!PredefinedNodes.TryGetValue(nodeId, out NodeState? node) ||
+                (expected != null && !ReferenceEquals(node, expected)))
             {
                 return false;
             }
@@ -2300,6 +2309,14 @@ namespace Opc.Ua.Server
                 instance.DisplayName = new LocalizedText(item.BrowseName.Name);
             }
 
+            // Serialize with the address space editor: the NodeId and BrowseName checks
+            // and the registration must not interleave with an editor edit of this
+            // manager. The gate is left before the call into the owning manager of a
+            // remote parent, which this manager does not control and which may wait on
+            // another add; from there the reservations keep the identifiers and the
+            // BrowseName unique, and a rollback, like a removal, is not gated.
+            using var editLease = new EditLease(await EnterEditAsync(cancellationToken).ConfigureAwait(false));
+
             // Resolve target NodeId: honour caller-supplied NodeId when present and
             // valid, otherwise allocate a fresh one from this manager's namespace.
             //
@@ -2421,6 +2438,7 @@ namespace Opc.Ua.Server
                     instance,
                     PredefinedNodeRegistration.ForAddNodes(newNodeId),
                     cancellationToken).ConfigureAwait(false);
+                editLease.Dispose();
 
                 // Remote parents need an explicit reference added through their owning manager.
                 if (parentNode == null)

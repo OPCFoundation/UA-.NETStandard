@@ -1110,15 +1110,19 @@ its definition. The steps run in this order:
    NodeSet imports are registered.
 5. **Node hooks and bindings**, in registration order (see below).
 6. **References to other managers**: the reverse-reference pass stages
-   references to nodes of other managers into `externalReferences`; the host
-   publishes them once every manager is activated.
+   references to nodes of other managers. They reach the host's
+   `externalReferences` only once the activation is sealed; the host publishes
+   them once every manager is activated.
 7. **Seal** (fluent): no more graph authoring, `NotifyNodeAdded` replay,
    staged root notifiers and simulations start.
 8. **Activated steps**, only when every earlier step succeeded. The editor is
    in runtime mode from here: edits emit model change events.
 
 A failure in any step propagates out of `CreateAddressSpaceAsync`; the
-lifecycle's abort path disposes the candidate manager.
+lifecycle's abort path disposes the candidate manager. A failure or
+cancellation before the seal removes every node the activation indexed and
+hands none of its staged references to the host, so no other manager is left
+with a reference to a rolled-back node.
 
 ### Instance hooks
 
@@ -1197,6 +1201,7 @@ address space during and after activation. The node-management services and
 | `AddNode(node, AddNodeOptions?)` | synchronous add for callers that cannot await: hooks must complete synchronously, a parent of another manager is not supported, and pending monitored-item sources of other managers are not resolved |
 | `CreateInstanceAsync(parentId, referenceTypeId, browseName, instance, ct)` | creates an instance from its type under a parent of this manager and adds it |
 | `RemoveNodeAsync(nodeId, ct)`, `RemoveNodeAsync(nodeId, RemoveNodeOptions, ct)` | removes a subtree; returns whether it existed |
+| `RemoveNodeAsync(node, RemoveNodeOptions?, ct)` | removes the subtree only while the manager still indexes this instance; returns `false` when the NodeId is unknown or now indexes a replacement |
 | `ReplaceInstanceAsync(existing, replacement, ReplaceInstanceOptions?, ct)` | swaps an instance for another type under the same NodeId (see [Runtime subtype replacement](#runtime-subtype-replacement-replaceinstanceasync)) |
 | `AddReferenceAsync(sourceId, referenceTypeId, isInverse, targetId, ct)` | adds a reference; either end may belong to another manager, the end this manager owns must exist |
 | `RemoveReferenceAsync(sourceId, referenceTypeId, isInverse, targetId, ct)` | removes a reference in both directions |
@@ -1234,11 +1239,20 @@ The contract, for every operation:
   `ModelChangeEmissionEnabled` is `true`; `EmitModelChange = false` suppresses
   the event for one operation (`null` and `true` follow the manager setting).
   Never emitted during activation: no client can have seen the earlier state.
-- **Serialization.** Operations on one manager are serialized by an edit gate
-  held for the whole operation, so two adds under the same parent, or an add
-  racing the removal of its parent, are ordered. The gate is independent of the
-  manager's node lock and of service reads, which see a node once it is
+- **Serialization.** Adds, instance replacement and reference edits on one
+  manager are serialized by an edit gate held for the whole operation, and the
+  AddNodes service takes the same gate around its checks and local
+  registration, so two adds under the same parent are ordered whether they
+  come from code or from a client. It leaves the gate before it adds the
+  reference to a parent owned by another manager. The gate is independent
+  of the manager's node lock and of service reads, which see a node once it is
   indexed. Operations on different managers do not share a gate.
+- **Removal.** Removal does not hold the gate, because it awaits `Deleted`
+  callbacks and other managers that may add a replacement node. It captures
+  the indexed instance before its first await and removes only that instance,
+  so a replacement published under the same NodeId meanwhile survives. Code
+  that holds a node and must not remove a later replacement passes the
+  instance: `RemoveNodeAsync(node)`.
 - **Re-entrancy.** Calling the editor of the same manager from an instance
   hook, a node hook or `OnPredefinedNodeAdded` is a re-entrant edit and throws
   `InvalidOperationException` instead of deadlocking. Change the node passed to

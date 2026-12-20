@@ -342,6 +342,71 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(h.Events, Is.Empty);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ActivationHandsStagedReferencesToTheHostOnlyOnSuccessAsync(bool fail)
+        {
+            using Harness h = CreateHarness(definition => definition
+                .AddNodes(context => [CreateObject(context, "Staged", 0, ObjectTypeIds.BaseObjectType)])
+                .Configure(async (activation, ct) => await activation.Editor
+                    .AddReferenceAsync(
+                        new NodeId("Staged", activation.NamespaceIndexes[0]),
+                        ReferenceTypeIds.Organizes,
+                        true,
+                        ObjectIds.ObjectsFolder,
+                        ct)
+                    .ConfigureAwait(false))
+                .Configure((_, _) =>
+                {
+                    if (fail)
+                    {
+                        throw new InvalidOperationException("The configure step failed.");
+                    }
+                    return default;
+                }));
+            var host = new Dictionary<NodeId, IList<IReference>>();
+
+            if (fail)
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(
+                    async () => await h.Manager.CreateAddressSpaceAsync(host).ConfigureAwait(false));
+                Assert.That(h.Manager.PredefinedNodes, Is.Empty, "the activation rolled back its nodes");
+                Assert.That(host, Is.Empty, "a failed activation hands no reference to the host");
+                return;
+            }
+
+            await h.Manager.CreateAddressSpaceAsync(host).ConfigureAwait(false);
+            Assert.That(host.ContainsKey(ObjectIds.ObjectsFolder), Is.True);
+            Assert.That(
+                host[ObjectIds.ObjectsFolder].Any(r =>
+                    !r.IsInverse && r.TargetId == new NodeId("Staged", h.Namespace)),
+                Is.True,
+                "the sealed activation hands the staged reference to the host");
+        }
+
+        [Test]
+        public async Task RemoveByInstanceKeepsASameIdReplacementAsync()
+        {
+            using Harness h = CreateHarness(
+                definition => definition.AddNodes(context => [CreateTree(context, 0)]));
+            await h.ActivateAsync().ConfigureAwait(false);
+            var id = new NodeId("Root.B", h.Namespace);
+            NodeState original = h.Manager.AddressSpace.Find(id)!;
+
+            Assert.That(await h.Manager.AddressSpace.RemoveNodeAsync(id).ConfigureAwait(false), Is.True);
+            BaseObjectState replacement = CreateObject(h.Context, "Root.B", h.Namespace, ObjectTypeIds.BaseObjectType, "B");
+            await h.Manager.AddressSpace.AddNodeAsync(replacement).ConfigureAwait(false);
+
+            Assert.That(
+                await h.Manager.AddressSpace.RemoveNodeAsync(original).ConfigureAwait(false),
+                Is.False,
+                "a stale instance does not remove the node now indexed under its NodeId");
+            Assert.That(h.Manager.AddressSpace.Find(id), Is.SameAs(replacement));
+
+            Assert.That(await h.Manager.AddressSpace.RemoveNodeAsync(replacement).ConfigureAwait(false), Is.True);
+            Assert.That(h.Manager.AddressSpace.Find(id), Is.Null);
+        }
+
         private static string[] Ids(DefinitionTestNodeManager manager)
         {
             return [.. manager.PredefinedNodes.Keys.Select(id => Name(id))];

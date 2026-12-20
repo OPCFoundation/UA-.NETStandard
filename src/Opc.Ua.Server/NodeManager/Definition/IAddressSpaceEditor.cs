@@ -200,6 +200,23 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default);
 
         /// <summary>
+        /// Removes a node and its children only while the manager still indexes this
+        /// instance under its NodeId, so a removal never deletes a replacement that
+        /// another edit published under the same NodeId in between.
+        /// </summary>
+        /// <param name="node">The instance to remove.</param>
+        /// <param name="options">Options; null for the defaults.</param>
+        /// <param name="cancellationToken">Cancels the removal.</param>
+        /// <returns>
+        /// Whether the instance was indexed and removed; <c>false</c> when the NodeId is
+        /// unknown or indexes another instance.
+        /// </returns>
+        ValueTask<bool> RemoveNodeAsync(
+            NodeState node,
+            RemoveNodeOptions? options = null,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// Replaces an instance with another (typically a subtype) under the same
         /// NodeId, keeping the NodeIds and values of the children both share.
         /// </summary>
