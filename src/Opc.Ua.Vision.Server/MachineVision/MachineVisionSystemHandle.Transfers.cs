@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Server;
 using Opc.Ua.Server.FileSystem;
 using Opc.Ua.Vision.MachineVision;
 
@@ -126,7 +127,9 @@ namespace Opc.Ua.Vision.Server
                     var slot = new TransferSlot(transfer, binding, handle, SessionId(context), writing,
                         m_clock.GetUtcNow());
                     transfer.AddChild(file);
-                    await m_context.Manager.AddressSpace.AddNodeAsync(file, ct).ConfigureAwait(false);
+                    await m_context.Manager.AddressSpace.AddNodeAsync(
+                        file, new AddNodeOptions { EmitModelChange = false }, ct)
+                        .ConfigureAwait(false);
                     m_transfers.Add((transfer.NodeId, handle), slot);
                     BindTransferActivity(slot);
                     if (writing)

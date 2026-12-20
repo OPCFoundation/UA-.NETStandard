@@ -88,7 +88,9 @@ namespace Vision.VisualInspectionCell
                     }
                 }
             }
-            await target.NodeManager.AddressSpace.AddNodeAsync(state, cancellationToken).ConfigureAwait(false);
+            await target.NodeManager.AddressSpace.AddNodeAsync(
+                state, new AddNodeOptions { EmitModelChange = false }, cancellationToken)
+                .ConfigureAwait(false);
             for (int ii = 0; ii < evicted.Count; ii++)
             {
                 if (target.SystemContext is ServerSystemContext serverContext)

@@ -821,7 +821,9 @@ namespace Opc.Ua.PubSub.Server
 
             foreach (NodeState root in newRoots)
             {
-                await AddressSpace.AddNodeAsync(root, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(
+                    root, new AddNodeOptions { EmitModelChange = false }, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             lock (m_addressSpaceGate)
@@ -887,7 +889,9 @@ namespace Opc.Ua.PubSub.Server
 
             foreach (NodeState root in newRoots)
             {
-                await AddressSpace.AddNodeAsync(root, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(
+                    root, new AddNodeOptions { EmitModelChange = false }, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             lock (m_addressSpaceGate)
@@ -939,7 +943,9 @@ namespace Opc.Ua.PubSub.Server
 
             foreach (NodeState root in newRoots)
             {
-                await AddressSpace.AddNodeAsync(root, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(
+                    root, new AddNodeOptions { EmitModelChange = false }, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             lock (m_addressSpaceGate)

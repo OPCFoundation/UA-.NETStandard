@@ -126,7 +126,9 @@ namespace Opc.Ua.Extrusion.Server
         /// </summary>
         internal async ValueTask RegisterAsync(NodeState node, CancellationToken cancellationToken)
         {
-            await Manager.AddressSpace.AddNodeAsync(node, cancellationToken).ConfigureAwait(false);
+            await Manager.AddressSpace.AddNodeAsync(
+                node, new AddNodeOptions { EmitModelChange = false }, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         /// <summary>

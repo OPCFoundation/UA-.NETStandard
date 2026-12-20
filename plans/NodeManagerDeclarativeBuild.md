@@ -198,6 +198,8 @@ public interface IAddressSpaceEditor
         QualifiedName browseName, BaseInstanceState instance, CancellationToken ct = default);
     ValueTask<bool> RemoveNodeAsync(NodeId nodeId, CancellationToken ct = default);
     ValueTask<bool> RemoveNodeAsync(NodeId nodeId, RemoveNodeOptions options, CancellationToken ct = default);
+    ValueTask<bool> RemoveNodeAsync(NodeState node, RemoveNodeOptions? options = null,
+        CancellationToken ct = default);                                       // only while indexed
     ValueTask<BaseInstanceState> ReplaceInstanceAsync(BaseInstanceState existing, BaseInstanceState replacement,
         ReplaceInstanceOptions? options = null, CancellationToken ct = default);
     ValueTask AddReferenceAsync(NodeId sourceId, NodeId referenceTypeId, bool isInverse,
@@ -243,9 +245,16 @@ Contract, for every operation:
   node once it is indexed; the dictionary is concurrent). Calling the editor
   from inside an instance hook or `OnPredefinedNodeAdded` is a re-entrant edit
   and throws instead of deadlocking. Operations on different managers do not
-  share a gate. Removal does not hold the gate: it awaits `Deleted` callbacks
-  and the cleanup in other managers, which may add a replacement node to this
-  manager (the old `DeleteNodeAsync` allowed that too).
+  share a gate. The AddNodes service takes the same gate around its NodeId and
+  BrowseName checks and local registration, and leaves it before the call
+  into the owning manager of a remote parent (that manager may itself wait on
+  another add); the reservations cover the rest, and a rollback is not gated
+  either. Removal does not hold the
+  gate: it awaits `Deleted` callbacks and the cleanup in other managers, which
+  may add a replacement node to this manager (the old `DeleteNodeAsync` allowed
+  that too). It captures the indexed instance before its first await and
+  removes only that instance; `RemoveNodeAsync(node)` additionally refuses when
+  the NodeId already indexes another instance.
 - **References**: `AddReferenceAsync` between two local nodes goes through the
   master when it resolves the source, so a local copy of a node another manager
   serves (a shared folder NodeId) also gets the reference on the serving copy;
@@ -332,25 +341,43 @@ redesigning. Expected textual conflicts: `AsyncCustomNodeManager.cs`
    `AddressSpaceActivationContext.ExternalReferences`; the public editor stages
    them implicitly. Folding those helpers into `AddReferenceAsync` is a
    follow-up.
-7. The AddNodes service registers through the shared pipeline but does not yet
-   take the edit gate, and `RoleStateBinding` still swaps typed method proxies
-   with the internal `ReplacePredefinedNode`; both should move onto the editor.
-8. A failed or cancelled activation removes every node it indexed, but the
-   references it already staged into the host's `externalReferences` stay; a
-   staged set the host commits only on success is open.
-   A rollback that fails itself is logged and the activation's own error
+7. `RoleStateBinding` still swaps typed method proxies with the internal
+   `ReplacePredefinedNode`; it should move onto the editor. (Resolved part: the
+   AddNodes service now takes the edit gate around its checks and local
+   registration.)
+8. Resolved: an activation stages its references to other managers privately
+   and hands them to the host's `externalReferences` only once sealed, so a
+   failed or cancelled activation leaves neither nodes nor references. A
+   rollback that fails itself is logged and the activation's own error
    propagates.
-9. `RemoveNodeAsync` removes by NodeId. The xRegistry registration manager used
-   to compare the indexed instance under its own gate so a removal never deleted
-   a same-id replacement published in between; an instance-checked overload
-   (`RemoveNodeAsync(NodeState expected, ...)`) would restore that guarantee.
+9. Resolved: `RemoveNodeAsync(NodeState node, ...)` removes only while the
+   NodeId indexes that instance (the xRegistry registration manager uses it);
+   every removal already removes only the instance it captured before its
+   first await.
 10. Some companions that need pre-registration normalisation (Vision) now use
    broad `OnInstanceOf<NodeState>(BaseObjectType/BaseVariableType)` hooks; a
    cheaper per-registration pre-hook may be warranted.
-11. Runtime adds now emit a model change unless `EmitModelChange = false`;
-   ports of `AddPredefinedNodeAsync` that run many adds per logical change
-   should be reviewed for event volume (only the MachineTool batch publishers
-   were changed).
+11. Reviewed: runtime adds emit a model change unless `EmitModelChange = false`.
+   All 177 editor add calls were audited against 2.0 (`AddPredefinedNodeAsync`
+   and the sync `AddNode` never emitted; the `AddNodeAsync` / `CreateNodeAsync`
+   helpers did). Most stay silent, because `RequireNodeVersionForModelChange`
+   drops the change when neither the node nor a parent of the same manager
+   carries a NodeVersion. A parent owned by another manager always passes the
+   filter. Sites that pass `EmitModelChange = false`, so they keep their 2.0
+   behaviour:
+   - adds that newly emitted: the PubSub configuration, security-group and
+     push-target rebuilds (their parents belong to the ServerNodeManager), the
+     Extrusion job and group registration, and the PlasticsRubber material-list
+     rollback (both parents carry a NodeVersion and report their own change),
+     and the Pumps re-registration in `HistorizeEventsAsync`;
+   - high-rate runtime paths that are only silent because of the filter:
+     per-call temporary files, per-result inference and vision results, AI jobs
+     and transfers, Vision document refreshes, the Robotics per-invocation
+     adds, WotCon per-source conditions, GranulateDrying errors and MachineTool
+     lazy file listings.
+   Removals were not changed: the 2.0 `DeleteNodeAsync` emitted as well. The
+   open part is a batch scope that turns N adds of one logical change into one
+   event; no audited site needs it today.
 12. Configure steps run before the activation's reverse-reference pass, so a
    node they add publishes its references to other managers through the host,
    and retiring the manager later deletes those edges even when the peer had

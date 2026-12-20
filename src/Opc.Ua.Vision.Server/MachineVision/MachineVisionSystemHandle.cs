@@ -209,7 +209,9 @@ namespace Opc.Ua.Vision.Server
                 BaseVariableState value = MachineVisionNodes.Require<BaseVariableState>(
                     m_context.Manager, State, "SystemState");
                 MachineVisionNodes.Set(m_context.Context, value, Variant.FromStructure(state, copy: true), Now);
-                await m_context.Manager.AddressSpace.AddNodeAsync(value, cancellationToken).ConfigureAwait(false);
+                await m_context.Manager.AddressSpace.AddNodeAsync(
+                    value, new AddNodeOptions { EmitModelChange = false }, cancellationToken)
+                    .ConfigureAwait(false);
                 await value.ClearChangeMasksAsync(m_context.Context, false, CancellationToken.None)
                     .ConfigureAwait(false);
             }

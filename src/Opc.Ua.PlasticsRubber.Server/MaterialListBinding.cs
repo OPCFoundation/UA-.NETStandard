@@ -184,7 +184,9 @@ namespace Opc.Ua.PlasticsRubber.Server
                     added.Add(new KeyValuePair<int, MaterialState>(entry.Number, material));
                     Node.AddChild(material);
                     // the list versions itself and reports one model change per snapshot.
-                    await m_owner.AddressSpace.AddNodeAsync(material, new AddNodeOptions { EmitModelChange = false }, ct).ConfigureAwait(false);
+                    await m_owner.AddressSpace.AddNodeAsync(
+                        material, new AddNodeOptions { EmitModelChange = false }, ct)
+                        .ConfigureAwait(false);
                 }
                 for (int index = 0; index < removed.Count; index++)
                 {
@@ -293,7 +295,9 @@ namespace Opc.Ua.PlasticsRubber.Server
                     if (m_owner.FindPredefinedNode<NodeState>(entry.Value.NodeId) == null)
                     {
                         Node.AddChild(entry.Value);
-                        await m_owner.AddressSpace.AddNodeAsync(entry.Value, CancellationToken.None).ConfigureAwait(false);
+                        await m_owner.AddressSpace.AddNodeAsync(
+                            entry.Value, new AddNodeOptions { EmitModelChange = false }, CancellationToken.None)
+                            .ConfigureAwait(false);
                     }
                 }
                 catch (Exception failure)

@@ -598,7 +598,8 @@ namespace Opc.Ua.Di.Server.Builders
                 file.GetPosition?.OnCall = getPositionHandler;
                 file.SetPosition?.OnCall = setPositionHandler;
                 parent.AddChild(file);
-                manager.AddressSpace.AddNodeAsync(file, CancellationToken.None)
+                manager.AddressSpace.AddNodeAsync(
+                    file, new AddNodeOptions { EmitModelChange = false }, CancellationToken.None)
                     .AsTask()
                     .GetAwaiter()
                     .GetResult();

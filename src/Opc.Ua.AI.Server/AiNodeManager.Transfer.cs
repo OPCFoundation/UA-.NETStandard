@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Server;
 
 namespace Opc.Ua.AI.Server
 {
@@ -133,7 +134,7 @@ namespace Opc.Ua.AI.Server
                 ProtectOwnedTree(node, owner);
                 m_transfers[node.NodeId] = entry;
                 Child<FolderState>(m_root!, BrowseNames.Jobs).AddChild(node);
-                AddressSpace.AddNode(node);
+                AddressSpace.AddNode(node, new AddNodeOptions { EmitModelChange = false });
             }
 
             return new BeginTransferMethodStateResult

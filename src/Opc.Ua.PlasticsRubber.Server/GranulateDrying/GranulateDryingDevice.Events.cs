@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.PlasticsRubber;
+using Opc.Ua.Server;
 
 namespace Opc.Ua.GranulateDrying.Server
 {
@@ -77,7 +78,9 @@ namespace Opc.Ua.GranulateDrying.Server
                 m_errors.Add(error.Id, alarm);
                 if (m_registered)
                 {
-                    await m_runtime.Manager.AddressSpace.AddNodeAsync(alarm, cancellationToken).ConfigureAwait(false);
+                    await m_runtime.Manager.AddressSpace.AddNodeAsync(
+                        alarm, new AddNodeOptions { EmitModelChange = false }, cancellationToken)
+                        .ConfigureAwait(false);
                 }
             }
             for (int ii = 1; ii <= Options.Maintenance.Count; ii++)

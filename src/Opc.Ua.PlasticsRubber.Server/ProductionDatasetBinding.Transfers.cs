@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Server;
 using Opc.Ua.Server.FileSystem;
 using static Opc.Ua.PlasticsRubber.Server.ProductionDatasetValidation;
 
@@ -198,7 +199,9 @@ namespace Opc.Ua.PlasticsRubber.Server
                 WrapFileMethods(slot);
                 GuardFileMetadata(slot);
                 transfer.AddChild(file);
-                await m_owner.AddressSpace.AddNodeAsync(file, ct).ConfigureAwait(false);
+                await m_owner.AddressSpace.AddNodeAsync(
+                    file, new AddNodeOptions { EmitModelChange = false }, ct)
+                    .ConfigureAwait(false);
                 m_transfers.Add(handle, slot);
                 published = true;
                 return slot;

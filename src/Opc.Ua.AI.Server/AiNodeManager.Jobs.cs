@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Opc.Ua.Server;
 
 namespace Opc.Ua.AI.Server
 {
@@ -138,7 +139,7 @@ namespace Opc.Ua.AI.Server
 
                 ProtectOwnedTree(job, owner);
                 Child<FolderState>(m_root!, BrowseNames.Jobs).AddChild(job);
-                AddressSpace.AddNode(job);
+                AddressSpace.AddNode(job, new AddNodeOptions { EmitModelChange = false });
                 m_jobs.Add(job.NodeId);
             }
 

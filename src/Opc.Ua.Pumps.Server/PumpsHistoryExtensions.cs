@@ -224,7 +224,9 @@ namespace Opc.Ua.Pumps.Server
                             captureOptions: captureOptions,
                             cancellationToken: cancellationToken).ConfigureAwait(false);
                         activation.RegisterForNode(pump.NodeId);
-                        await runtime.Manager.AddressSpace.AddNodeAsync(pump.Pump, cancellationToken).ConfigureAwait(false);
+                        await runtime.Manager.AddressSpace.AddNodeAsync(
+                            pump.Pump, new AddNodeOptions { EmitModelChange = false }, cancellationToken)
+                            .ConfigureAwait(false);
                         ValidatePump(runtime, pump);
                         activation.Commit();
                     }

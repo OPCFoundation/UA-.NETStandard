@@ -478,7 +478,9 @@ namespace Opc.Ua.Robotics.Server.Builders
             var host = new IntentControllerHost(
                 State,
                 executor,
-                async (node, ct) => await m_context.Manager.AddressSpace.AddNodeAsync(node, ct).ConfigureAwait(false),
+                async (node, ct) => await m_context.Manager.AddressSpace.AddNodeAsync(
+                    node, new AddNodeOptions { EmitModelChange = false }, ct)
+                    .ConfigureAwait(false),
                 m_hostOptions,
                 RemovePredefinedNodeAsync);
 
