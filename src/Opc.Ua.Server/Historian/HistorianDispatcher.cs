@@ -2963,6 +2963,11 @@ namespace Opc.Ua.Server.Historian
         /// Releases a continuation point that was previously saved by the
         /// dispatcher.
         /// </summary>
+        /// <remarks>
+        /// Gives the same result as <see cref="ReleaseContinuationPointAsync"/>. Releasing a portable point
+        /// blocks the caller until the durable history store has answered the claim; prefer the asynchronous
+        /// member.
+        /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="systemContext"/> is <c>null</c>.</exception>
         public static ServiceResult ReleaseContinuationPoint(
             ServerSystemContext systemContext,
@@ -2977,24 +2982,9 @@ namespace Opc.Ua.Server.Historian
                 throw new ArgumentNullException(nameof(nodeToRead));
             }
 
-            if (nodeToRead.ContinuationPoint.IsEmpty)
-            {
-                return StatusCodes.BadContinuationPointInvalid;
-            }
-
-            ISessionContinuationPoints? points = systemContext.OperationContext?.Session?.ContinuationPoints;
-            IHistoryContinuationPoint? restored = HistoryContinuationPointExtensions.RestoreHistory(
-                points, systemContext.OperationContext, nodeToRead.ContinuationPoint);
-            if (restored != null)
-            {
-                bool matches = restored is HistorianContinuationState state &&
-                    (state.OriginNodeId.IsNull ? state.NodeId : state.OriginNodeId) == nodeToRead.NodeId;
-                restored.Dispose();
-                return matches ? ServiceResult.Good : StatusCodes.BadContinuationPointInvalid;
-            }
-            return points?.ReleaseHistory(nodeToRead.ContinuationPoint) == true
-                ? ServiceResult.Good
-                : StatusCodes.BadContinuationPointInvalid;
+            // One release for both members, so a portable point is claimed from the durable store here too.
+            return SessionContinuationPoints.WaitForHistoryStore(
+                ReleaseContinuationPointAsync(systemContext, nodeToRead, CancellationToken.None));
         }
 
         /// <summary>

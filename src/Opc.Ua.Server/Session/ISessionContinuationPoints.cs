@@ -82,6 +82,11 @@ namespace Opc.Ua.Server
         /// Restores and removes an available history continuation point for the HistoryRead
         /// request of an operation. The caller must dispose it or save its next page.
         /// </summary>
+        /// <remarks>
+        /// Gives the same result as <see cref="RestoreHistoryAsync"/> for every kind of point. The built-in
+        /// store claims a portable point from its durable history store and blocks the caller until the store
+        /// answers; prefer <see cref="RestoreHistoryAsync"/>.
+        /// </remarks>
         /// <param name="context">The context the server passed to the node manager.</param>
         /// <param name="continuationPoint">The identifier the client returned.</param>
         /// <returns>The continuation point, or <c>null</c> when it is not held.</returns>

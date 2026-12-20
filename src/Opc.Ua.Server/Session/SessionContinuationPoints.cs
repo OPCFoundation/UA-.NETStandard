@@ -1052,65 +1052,35 @@ namespace Opc.Ua.Server
         /// Restores (and removes) a previously saved history continuation point for the HistoryRead flow, or
         /// <c>null</c> when not found.
         /// </summary>
+        /// <remarks>
+        /// Runs the same restore as <see cref="RestoreHistoryAsync(ByteString, HistoryFlow, CancellationToken)"/>,
+        /// so both members give the same result for every kind of point. A local point completes without
+        /// blocking; a portable point blocks the caller until the durable history store has answered the claim.
+        /// </remarks>
         /// <param name="continuationPoint">The token supplied by the caller.</param>
         /// <param name="flow">The HistoryRead flow; an empty flow when no request is known.</param>
         /// <returns>The restored point, or null.</returns>
         internal IHistoryContinuationPoint? RestoreHistory(ByteString continuationPoint, HistoryFlow flow)
         {
-            if (GetHistoryRead(flow) is { } current)
-            {
-                if (current.TryRestore(
-                    continuationPoint, requirePoint: false, out IHistoryContinuationPoint? scopedPoint,
-                    out bool expired))
-                {
-                    return scopedPoint;
-                }
-                if (expired)
-                {
-                    return null;
-                }
-            }
-            IHistoryContinuationPoint? point = null;
-            lock (m_lock)
-            {
-                if (!TryGetHistoryContinuationPointId(
-                        continuationPoint,
-                        out Guid id))
-                {
-                    return null;
-                }
-                if (m_history == null)
-                {
-                    RemoveMirroredHistoryOwner(id);
-                    return null;
-                }
-                for (int i = 0; i < m_history.Count; i++)
-                {
-                    HistoryContinuationPoint restored = m_history[i];
-                    if (restored.Id == id)
-                    {
-                        if (restored.Portable ||
-                            restored.PendingPersistence ||
-                            restored.Claiming ||
-                            restored.ActiveReads != 0)
-                        {
-                            return null;
-                        }
-                        m_history.RemoveAt(i);
-                        point = restored.Value;
-                        TrackCheckedOutHistory(restored, includeOpaque: true, callerOwned: true);
-                        ReserveForContinuedOperation(id, flow);
-                        break;
-                    }
-                }
+            return WaitForHistoryStore(RestoreHistoryCoreAsync(
+                continuationPoint, readScope: null, flow, CancellationToken.None));
+        }
 
-                if (point == null)
-                {
-                    RemoveMirroredHistoryOwner(id);
-                }
+        /// <summary>
+        /// Returns the result of a history continuation operation to a synchronous caller, blocking only when
+        /// the operation had to wait for the durable history store.
+        /// </summary>
+        /// <typeparam name="T">The result type.</typeparam>
+        /// <param name="operation">The operation, usually already complete for a local point.</param>
+        /// <returns>The result of the operation.</returns>
+        internal static T WaitForHistoryStore<T>(ValueTask<T> operation)
+        {
+            if (operation.IsCompletedSuccessfully)
+            {
+                return operation.Result;
             }
-            RemoveLocalHistoryMirror(point);
-            return point;
+            // The synchronous history members keep their contract by blocking on the portable claim.
+            return operation.AsTask().GetAwaiter().GetResult();
         }
 
         /// <inheritdoc/>
