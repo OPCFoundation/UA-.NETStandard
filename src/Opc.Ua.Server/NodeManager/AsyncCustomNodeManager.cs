@@ -2082,7 +2082,7 @@ namespace Opc.Ua.Server
         /// When set, the node is removed only while <paramref name="nodeId"/> indexes this instance.
         /// </param>
         /// <returns>Whether the node existed and was removed.</returns>
-        private ValueTask<bool> DeleteNodeAsync(
+        private ValueTask<bool> DeleteSubtreeAsync(
             ServerSystemContext context,
             NodeId nodeId,
             bool emitModelChange,
@@ -3640,7 +3640,19 @@ namespace Opc.Ua.Server
         /// All NodeIds exposed by the node manager must be qualified by a namespace URI. This property
         /// returns the URIs used by the node manager. In this example all NodeIds use a single URI.
         /// </remarks>
-        public virtual IEnumerable<string> NamespaceUris => m_namespaceUris!;
+        /// <exception cref="ArgumentNullException">The value set is <c>null</c>.</exception>
+        public virtual IEnumerable<string> NamespaceUris
+        {
+            get => m_namespaceUris!;
+#if NET5_0_OR_GREATER
+            [Obsolete(AddressSpaceDeprecation.SetNamespaces,
+                DiagnosticId = AddressSpaceDeprecation.DiagnosticId,
+                UrlFormat = AddressSpaceDeprecation.UrlFormat)]
+#else
+            [Obsolete(AddressSpaceDeprecation.SetNamespaces)]
+#endif
+            protected set => ReplaceNamespaces([.. value ?? throw new ArgumentNullException(nameof(value))]);
+        }
 
         /// <summary>
         /// Called after a node and its children are indexed.

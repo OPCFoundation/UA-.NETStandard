@@ -24,7 +24,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
     [TestFixture]
     [Category("NodeManager")]
     [Parallelizable(ParallelScope.All)]
-    public sealed class AddressSpaceDefinitionTests
+    public sealed partial class AddressSpaceDefinitionTests
     {
         private const string TestNamespaceUri = "http://test.org/UA/AddressSpaceDefinition/";
 
@@ -597,7 +597,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private readonly MonitoredItemQueueFactory m_queueFactory;
         }
 
-        private sealed class DefinitionTestNodeManager : AsyncCustomNodeManager
+        private sealed partial class DefinitionTestNodeManager : AsyncCustomNodeManager
         {
             public DefinitionTestNodeManager(
                 IServerInternal server,
