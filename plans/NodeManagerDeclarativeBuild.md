@@ -246,10 +246,10 @@ Contract, for every operation:
   from inside an instance hook or `OnPredefinedNodeAdded` is a re-entrant edit
   and throws instead of deadlocking. Operations on different managers do not
   share a gate. The AddNodes service takes the same gate around its NodeId and
-  BrowseName checks and local registration, and leaves it before the call
-  into the owning manager of a remote parent (that manager may itself wait on
-  another add); the reservations cover the rest, and a rollback is not gated
-  either. Removal does not hold the
+  BrowseName checks and reservations, and leaves it before registration
+  (instance hooks and the owning manager of a remote parent may await, also
+  on another add); the reservations and a registration that never replaces a
+  node cover the rest, and a rollback is not gated either. Removal does not hold the
   gate: it awaits `Deleted` callbacks and the cleanup in other managers, which
   may add a replacement node to this manager (the old `DeleteNodeAsync` allowed
   that too). It captures the indexed instance before its first await and
@@ -343,8 +343,8 @@ redesigning. Expected textual conflicts: `AsyncCustomNodeManager.cs`
    follow-up.
 7. `RoleStateBinding` still swaps typed method proxies with the internal
    `ReplacePredefinedNode`; it should move onto the editor. (Resolved part: the
-   AddNodes service now takes the edit gate around its checks and local
-   registration.)
+   AddNodes service now takes the edit gate around its checks and
+   reservations.)
 8. Resolved: an activation stages its references to other managers privately
    and hands them to the host's `externalReferences` only once sealed, so a
    failed or cancelled activation leaves neither nodes nor references. A

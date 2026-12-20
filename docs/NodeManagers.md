@@ -1241,10 +1241,12 @@ The contract, for every operation:
   Never emitted during activation: no client can have seen the earlier state.
 - **Serialization.** Adds, instance replacement and reference edits on one
   manager are serialized by an edit gate held for the whole operation, and the
-  AddNodes service takes the same gate around its checks and local
-  registration, so two adds under the same parent are ordered whether they
-  come from code or from a client. It leaves the gate before it adds the
-  reference to a parent owned by another manager. The gate is independent
+  AddNodes service takes the same gate around its NodeId and BrowseName
+  checks and reservations, so a client add waits for an edit in progress and
+  sees its nodes. It leaves the gate before registration, because instance
+  hooks and the manager of a remote parent may await; from there its
+  reservations keep the identifiers unique and its registration never
+  replaces a node. The gate is independent
   of the manager's node lock and of service reads, which see a node once it is
   indexed. Operations on different managers do not share a gate.
 - **Removal.** Removal does not hold the gate, because it awaits `Deleted`

@@ -2309,12 +2309,13 @@ namespace Opc.Ua.Server
                 instance.DisplayName = new LocalizedText(item.BrowseName.Name);
             }
 
-            // Serialize with the address space editor: the NodeId and BrowseName checks
-            // and the registration must not interleave with an editor edit of this
-            // manager. The gate is left before the call into the owning manager of a
-            // remote parent, which this manager does not control and which may wait on
-            // another add; from there the reservations keep the identifiers and the
-            // BrowseName unique, and a rollback, like a removal, is not gated.
+            // Serialize the NodeId and BrowseName checks and reservations with the
+            // address space editor, so an add waits for an editor edit in progress and
+            // sees its nodes. The gate is left before registration: instance hooks and
+            // the owning manager of a remote parent may await (another add, too). From
+            // there the reservations keep the identifiers and the BrowseName unique,
+            // registration refuses an identifier another node took, and a rollback,
+            // like a removal, is not gated.
             using var editLease = new EditLease(await EnterEditAsync(cancellationToken).ConfigureAwait(false));
 
             // Resolve target NodeId: honour caller-supplied NodeId when present and
@@ -2432,13 +2433,13 @@ namespace Opc.Ua.Server
                 {
                     instance.AddReference(item.ReferenceTypeId, true, parentNodeId);
                 }
+                editLease.Dispose();
 
                 await RegisterSubtreeAsync(
                     systemContext,
                     instance,
                     PredefinedNodeRegistration.ForAddNodes(newNodeId),
                     cancellationToken).ConfigureAwait(false);
-                editLease.Dispose();
 
                 // Remote parents need an explicit reference added through their owning manager.
                 if (parentNode == null)
@@ -4053,6 +4054,7 @@ namespace Opc.Ua.Server
             {
                 stagingServer.DiscardNodeReferences(node);
             }
+            DiscardStagedActivationReferences(node.NodeId);
             DisposeValueReadAuthorization(node);
             // Drop any cached component view so a later resolution does not
             // return the removed node.
@@ -4534,6 +4536,7 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
+                DiscardStagedActivationReferences(node.NodeId);
 
                 DisposeValueReadAuthorization(node);
                 await OnNodeRemovedAsync(node, cancellationToken).ConfigureAwait(false);

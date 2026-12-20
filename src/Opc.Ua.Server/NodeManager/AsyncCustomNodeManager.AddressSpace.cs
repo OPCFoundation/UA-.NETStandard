@@ -589,6 +589,30 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Drops the references an activation staged toward a node it removes again,
+        /// so a node rolled back during activation is not referenced by another
+        /// manager once the activation commits.
+        /// </summary>
+        private void DiscardStagedActivationReferences(NodeId targetId)
+        {
+            if (Volatile.Read(ref m_activationExternalReferences) is not { } staged)
+            {
+                return;
+            }
+            foreach (IList<IReference> references in staged.Values)
+            {
+                for (int ii = references.Count - 1; ii >= 0; ii--)
+                {
+                    IReference reference = references[ii];
+                    if (!reference.TargetId.IsAbsolute && (NodeId)reference.TargetId == targetId)
+                    {
+                        references.RemoveAt(ii);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
         /// An <see cref="EditScope"/> that can be left before the end of its
         /// <c>using</c> block; leaving it twice releases the gate once.
         /// </summary>

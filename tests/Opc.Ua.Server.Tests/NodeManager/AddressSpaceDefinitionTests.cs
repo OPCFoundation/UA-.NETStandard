@@ -384,6 +384,46 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 "the sealed activation hands the staged reference to the host");
         }
 
+        private static readonly string[] s_keptAndRolledBack = ["Kept", "RolledBack"];
+
+        [Test]
+        public async Task ActivationDropsStagedReferencesToANodeItRemovesAgainAsync()
+        {
+            using Harness h = CreateHarness(definition => definition
+                .AddNodes(context =>
+                [
+                    CreateObject(context, "Kept", 0, ObjectTypeIds.BaseObjectType),
+                    CreateObject(context, "RolledBack", 0, ObjectTypeIds.BaseObjectType)
+                ])
+                .Configure(async (activation, ct) =>
+                {
+                    foreach (string name in s_keptAndRolledBack)
+                    {
+                        await activation.Editor
+                            .AddReferenceAsync(
+                                new NodeId(name, activation.NamespaceIndexes[0]),
+                                ReferenceTypeIds.Organizes,
+                                true,
+                                ObjectIds.ObjectsFolder,
+                                ct)
+                            .ConfigureAwait(false);
+                    }
+                    await activation.Editor
+                        .RemoveNodeAsync(new NodeId("RolledBack", activation.NamespaceIndexes[0]), cancellationToken: ct)
+                        .ConfigureAwait(false);
+                }));
+            var host = new Dictionary<NodeId, IList<IReference>>();
+
+            await h.Manager.CreateAddressSpaceAsync(host).ConfigureAwait(false);
+
+            IList<IReference> references = host[ObjectIds.ObjectsFolder];
+            Assert.That(references.Any(r => r.TargetId == new NodeId("Kept", h.Namespace)), Is.True);
+            Assert.That(
+                references.Any(r => r.TargetId == new NodeId("RolledBack", h.Namespace)),
+                Is.False,
+                "a node removed during activation leaves no staged reference for the host");
+        }
+
         [Test]
         public async Task RemoveByInstanceKeepsASameIdReplacementAsync()
         {
