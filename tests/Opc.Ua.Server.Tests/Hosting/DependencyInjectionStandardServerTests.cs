@@ -286,7 +286,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 TransportQuotas = new TransportQuotas()
             };
             var sessions = new Mock<ISessionManager>();
-            sessions.Setup(manager => manager.Dispose()).Throws(new InvalidOperationException("session"));
+            sessions.As<IDisposable>().Setup(manager => manager.Dispose()).Throws(new InvalidOperationException("session"));
             var subscriptions = new Mock<ISubscriptionManager>();
             var owned = new Mock<IDisposable>();
             var data = new ServerInternalData(
@@ -349,6 +349,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 TransportQuotas = new TransportQuotas()
             };
             var sessions = new Mock<ISessionManager>();
+            sessions.As<IDisposable>();
             var subscriptions = new Mock<ISubscriptionManager>();
             var roles = new Mock<IRoleManager>();
             Mock<IDisposable> disposableRoles = roles.As<IDisposable>();
@@ -360,7 +361,7 @@ namespace Opc.Ua.Server.Tests.Hosting
 
             await data.DisposeAsync().ConfigureAwait(false);
 
-            sessions.Verify(manager => manager.Dispose(), Times.Never);
+            sessions.As<IDisposable>().Verify(manager => manager.Dispose(), Times.Never);
             subscriptions.Verify(manager => manager.Dispose(), Times.Never);
             disposableRoles.Verify(manager => manager.Dispose(), Times.Never);
         }
@@ -383,6 +384,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             };
             var resources = new CountingResourceManager(configuration) { ThrowOnDispose = true };
             var sessions = new Mock<ISessionManager>();
+            sessions.As<IDisposable>();
             var subscriptions = new Mock<ISubscriptionManager>();
             var owned = new Mock<IDisposable>();
             var data = new ServerInternalData(
@@ -395,7 +397,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 async () => await data.DisposeAsync().ConfigureAwait(false)).ConfigureAwait(false);
 
             Assert.That(failure!.InnerExceptions, Has.Some.Message.EqualTo("resources"));
-            sessions.Verify(manager => manager.Dispose(), Times.Once);
+            sessions.As<IDisposable>().Verify(manager => manager.Dispose(), Times.Once);
             subscriptions.Verify(manager => manager.Dispose(), Times.Once);
             owned.Verify(component => component.Dispose(), Times.Once);
         }
@@ -417,6 +419,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 TransportQuotas = new TransportQuotas()
             };
             var sessions = new Mock<ISessionManager>();
+            sessions.As<IDisposable>();
             sessions.SetupAdd(manager => manager.SessionCreated += It.IsAny<SessionEventHandler>());
             sessions.SetupRemove(manager => manager.SessionCreated -= It.IsAny<SessionEventHandler>());
             sessions.SetupAdd(manager => manager.SessionClosing += It.IsAny<SessionEventHandler>());
@@ -431,7 +434,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 manager => manager.SessionCreated -= It.IsAny<SessionEventHandler>(), Times.Once);
             sessions.VerifyRemove(
                 manager => manager.SessionClosing -= It.IsAny<SessionEventHandler>(), Times.Once);
-            sessions.Verify(manager => manager.Dispose(), Times.Never);
+            sessions.As<IDisposable>().Verify(manager => manager.Dispose(), Times.Never);
         }
 
         /// <summary>

@@ -273,8 +273,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 session.SetupGet(value => value.SecureChannelId).Returns("channel-" + id);
                 session.SetupGet(value => value.EndpointDescription).Returns(() => m_endpoint);
                 session.SetupGet(value => value.PreferredLocales).Returns([]);
-                session.Setup(value => value.CaptureIdentityRefreshSnapshot())
-                    .Returns(() => new IdentityRefreshSnapshot(m_identity, 0));
                 return session.Object;
             }
 

@@ -598,7 +598,7 @@ namespace Opc.Ua.Server.Tests
             await monitoredNode.OnReportEventAsync(
                 m_systemContext, monitoredNode.Node, CreateEvent(EventSeverity.High)).ConfigureAwait(false);
             await monitoredNode.WaitForPendingNotificationsAsync(CancellationToken.None).ConfigureAwait(false);
-            Assert.That(changing.Session.UpdateLocaleIds(["en-US"]), Is.True);
+            Assert.That(((Session)changing.Session!).UpdateLocaleIds(["en-US"]), Is.True);
             await monitoredNode.OnReportEventAsync(
                 m_systemContext, monitoredNode.Node, CreateEvent(EventSeverity.High)).ConfigureAwait(false);
             await monitoredNode.DisposeAsync().ConfigureAwait(false);

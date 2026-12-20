@@ -1121,7 +1121,6 @@ namespace Opc.Ua.Server.Tests
         public void ProcessCreateSessionAdditionalParametersIgnoresEcdhPoliciesAfterARejectedOne()
         {
             var session = new Mock<ISession>();
-            session.Setup(s => s.GetNewEphemeralKey()).Returns(new EphemeralKeyType());
             var input = new AdditionalParametersType
             {
                 Parameters =
@@ -1149,8 +1148,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(result!.Parameters, Has.Count.EqualTo(1));
             Assert.That(result.Parameters[0].Value.TryGetValue(out StatusCode status), Is.True);
             Assert.That(status.Code, Is.EqualTo(StatusCodes.BadSecurityPolicyRejected));
-            session.Verify(s => s.SetUserTokenSecurityPolicy(It.IsAny<string>()), Times.Never);
-            session.Verify(s => s.GetNewEphemeralKey(), Times.Never);
         }
 
         [Test]
@@ -1191,7 +1188,6 @@ namespace Opc.Ua.Server.Tests
         public void ProcessActivateSessionAdditionalParametersReturnsNoParametersWhenNoKeyAvailable()
         {
             var session = new Mock<ISession>();
-            session.Setup(s => s.GetNewEphemeralKey()).Returns((EphemeralKeyType?)null);
             var input = new AdditionalParametersType();
 
             AdditionalParametersType result =
@@ -1271,8 +1267,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(result.Parameters[0].Key, Is.EqualTo(QualifiedName.From(AdditionalParameterNames.ECDHKey)));
             Assert.That(result.Parameters[0].Value.TryGetValue(out StatusCode status), Is.True);
             Assert.That(status.Code, Is.EqualTo(StatusCodes.BadSecurityPolicyRejected));
-            session.Verify(s => s.SetUserTokenSecurityPolicy(It.IsAny<string>()), Times.Never);
-            session.Verify(s => s.GetNewEphemeralKey(), Times.Never);
         }
 
         /// <summary>

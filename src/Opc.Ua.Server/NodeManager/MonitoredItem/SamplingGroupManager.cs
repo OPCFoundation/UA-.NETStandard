@@ -237,7 +237,7 @@ namespace Opc.Ua.Server
                 cancellationToken.ThrowIfCancellationRequested();
                 ISession? session = item.Session;
                 IUserIdentity? identity = session?.EffectiveIdentity ?? item.EffectiveIdentity;
-                long identityGeneration = session?.CaptureIdentityRefreshSnapshot().Generation ?? 0;
+                long identityGeneration = session?.GetIdentityGeneration() ?? 0;
                 EndpointDescription? endpoint = MonitoredReadAuthorization.GetEndpoint(session);
 
                 using OperationContext context = MonitoredReadAuthorization.CreateContext(
@@ -292,11 +292,11 @@ namespace Opc.Ua.Server
                 EndpointDescription? currentEndpoint = MonitoredReadAuthorization.GetEndpoint(session);
                 if (!ReferenceEquals(session, item.Session) ||
                     !ReferenceEquals(identity, session?.EffectiveIdentity ?? item.EffectiveIdentity) ||
-                    identityGeneration != (session?.CaptureIdentityRefreshSnapshot().Generation ?? 0) ||
-                    session?.IsIdentityStale == true ||
+                    identityGeneration != (session?.GetIdentityGeneration() ?? 0) ||
+                    session?.HasStaleIdentity() == true ||
                     !ReferenceEquals(endpoint, currentEndpoint))
                 {
-                    if (session?.IsIdentityStale == true &&
+                    if (session?.HasStaleIdentity() == true &&
                         SessionManager.Resolve(m_server.TryGetSessionManager()) is { } sessionManager)
                     {
                         _ = sessionManager.TryRefreshEffectiveIdentity(session, context.ChannelContext);

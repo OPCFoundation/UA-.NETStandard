@@ -1270,14 +1270,14 @@ namespace Opc.Ua.Redundancy.Server
             foreach (ISession session in GetSessions())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!session.Activated ||
+                if (Session.Resolve(session) is not { Activated: true } runtime ||
                     !m_tokensBySession.TryGetValue(session.Id, out NodeId token) ||
                     !m_liveness.TryGetValue(token, out LivenessState? state))
                 {
                     continue;
                 }
 
-                DateTime lastContact = now.AddMilliseconds(-Math.Max(0, nowTicks - session.LastContactTickCount));
+                DateTime lastContact = now.AddMilliseconds(-Math.Max(0, nowTicks - runtime.LastContactTickCount));
                 bool writeHeartbeat = (lastContact - state.MirroredContactUtc).TotalMilliseconds >=
                     state.SessionTimeout / kHeartbeatFraction;
                 bool authoritative = UsesAuthoritativeActivation(session.EndpointDescription);

@@ -726,7 +726,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(((ServerSession)sessions[1]).MarkClosing(), Is.True);
                 await serverInternal.TerminateSessionAsync(sessions[1].Id, false, logger).ConfigureAwait(false);
                 Assert.That(serverInternal.ServerDiagnostics.SessionAbortCount, Is.EqualTo(abortsBefore + 1));
-                await serverInternal.SessionManager.CloseSessionAsync(sessions[1].Id).ConfigureAwait(false);
+                await Opc.Ua.Server.SessionManager.Require(serverInternal.SessionManager).CloseSessionAsync(sessions[1].Id).ConfigureAwait(false);
                 Assert.That(serverInternal.SessionManager.GetSessions(), Is.Empty);
             }
             finally

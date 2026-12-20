@@ -1001,7 +1001,7 @@ namespace Opc.Ua.Server
 
                 if (ownerSession != null)
                 {
-                    ownerSession.UpdateDiagnostics(diagnostics =>
+                    Opc.Ua.Server.Session.Resolve(ownerSession)?.UpdateDiagnostics(diagnostics =>
                     {
                         diagnostics.CurrentSubscriptionsCount--;
                         UpdateCurrentMonitoredItemsCount(diagnostics, -monitoredItemCount);
@@ -1172,7 +1172,7 @@ namespace Opc.Ua.Server
                 diagnostics.PublishingIntervalCount = publishingIntervalCount;
             });
 
-            context.Session?.UpdateDiagnostics(
+            Opc.Ua.Server.Session.Resolve(context.Session)?.UpdateDiagnostics(
                     diagnostics => diagnostics.CurrentSubscriptionsCount++);
 
             // raise subscription event.
@@ -1552,7 +1552,7 @@ namespace Opc.Ua.Server
             subscriptionAcknowledgements = default;
 
             // update diagnostics.
-            context.Session?.UpdateDiagnostics(
+            Opc.Ua.Server.Session.Resolve(context.Session)?.UpdateDiagnostics(
                     diagnostics => diagnostics.CurrentPublishRequestsInQueue++);
 
             try
@@ -1678,7 +1678,7 @@ namespace Opc.Ua.Server
             finally
             {
                 // update diagnostics.
-                context.Session?.UpdateDiagnostics(
+                Opc.Ua.Server.Session.Resolve(context.Session)?.UpdateDiagnostics(
                         diagnostics => diagnostics.CurrentPublishRequestsInQueue--);
             }
         }
@@ -2291,7 +2291,7 @@ namespace Opc.Ua.Server
 
                     // the monitored items move with the subscription (Part 5 12.13).
                     int monitoredItemCount = subscription.MonitoredItemCount;
-                    context.Session?.UpdateDiagnostics(
+                    Opc.Ua.Server.Session.Resolve(context.Session)?.UpdateDiagnostics(
                         diagnostics =>
                         {
                             diagnostics.CurrentSubscriptionsCount++;
@@ -2305,7 +2305,7 @@ namespace Opc.Ua.Server
                     // Notify old session with Good_SubscriptionTransferred.
                     if (ownerSession != null)
                     {
-                        ownerSession.UpdateDiagnostics(
+                        Opc.Ua.Server.Session.Resolve(ownerSession)?.UpdateDiagnostics(
                             diagnostics =>
                             {
                                 diagnostics.CurrentSubscriptionsCount--;
@@ -2544,7 +2544,7 @@ namespace Opc.Ua.Server
             int monitoredItemCountIncrement = added.Count;
 
             // update diagnostics.
-            context.Session?.UpdateDiagnostics(
+            Opc.Ua.Server.Session.Resolve(context.Session)?.UpdateDiagnostics(
                     diagnostics => UpdateCurrentMonitoredItemsCount(
                         diagnostics, monitoredItemCountIncrement));
 
@@ -2791,7 +2791,7 @@ namespace Opc.Ua.Server
             int monitoredItemCountIncrement = removed.Count;
 
             // update diagnostics.
-            context.Session?.UpdateDiagnostics(
+            Opc.Ua.Server.Session.Resolve(context.Session)?.UpdateDiagnostics(
                     diagnostics => UpdateCurrentMonitoredItemsCount(
                         diagnostics, monitoredItemCountIncrement));
 

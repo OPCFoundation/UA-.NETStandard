@@ -233,8 +233,8 @@ namespace Opc.Ua.Server
 
             try
             {
-                session.SetUserTokenSecurityPolicy(policyUri);
-                key = session.GetNewEphemeralKey();
+                serverSession.SetUserTokenSecurityPolicy(policyUri);
+                key = serverSession.GetNewEphemeralKey();
             }
             catch (Exception e) when (e is not ObjectDisposedException)
             {

@@ -860,7 +860,6 @@ namespace Opc.Ua.AI.Tests
             public void Dispose()
             {
                 Operation.Dispose();
-                Session.Dispose();
             }
         }
 

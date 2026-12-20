@@ -140,7 +140,7 @@ namespace Opc.Ua.Server
             using IDisposable? rateLimitLease = admittedLease;
             using OperationContext context = validatedContext;
 
-            ISession? session = null;
+            Session? session = null;
             CertificateCollection? clientIssuerCertificates = null;
             Certificate? parsedClientCertificate = null;
             string? clientCertificateThumbprint = null;
@@ -296,7 +296,7 @@ namespace Opc.Ua.Server
                 // create the session. The session manager marks the Session as not
                 // validated before it publishes it, so nothing reads it as validated.
                 context.ClientCertificateErrorAccepted = clientCertificateErrorAccepted;
-                CreateSessionResult result = await Runtime.Server.SessionManager.CreateSessionAsync(
+                CreateSessionResult result = await Opc.Ua.Server.SessionManager.Require(Runtime.Server.SessionManager).CreateSessionAsync(
                         context,
                         instanceCertificate,
                         sessionName,
@@ -455,7 +455,8 @@ namespace Opc.Ua.Server
 
                 if (session != null)
                 {
-                    await Runtime.Server.SessionManager.CloseSessionAsync(session.Id, CancellationToken.None)
+                    await Opc.Ua.Server.SessionManager.Require(Runtime.Server.SessionManager)
+                        .CloseSessionAsync(session.Id, CancellationToken.None)
                         .ConfigureAwait(false);
                 }
                 else
@@ -710,7 +711,7 @@ namespace Opc.Ua.Server
             async ValueTask<(ByteString ServerNonce, ServiceResult ActivationStatus)> ActivateAndNotifyAsync()
             {
                 (bool identityChanged, ByteString nonce, ServiceResult status) =
-                    await Runtime.Server.SessionManager.ActivateSessionAsync(
+                    await Opc.Ua.Server.SessionManager.Require(Runtime.Server.SessionManager).ActivateSessionAsync(
                         context,
                         requestHeader.AuthenticationToken,
                         clientSignature,

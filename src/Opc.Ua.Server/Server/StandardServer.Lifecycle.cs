@@ -65,10 +65,10 @@ namespace Opc.Ua.Server
                 await m_server.m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureAwait(false);
                 // The managers belong to the datastore once registered with it; until then a
                 // failed startup must release them itself.
-                ISessionManager? unregisteredSessionManager = null;
+                SessionManager? unregisteredSessionManager = null;
                 // bound to the datastore before the node managers start; a failed
                 // startup still has to shut it down.
-                ISessionManager? boundSessionManager = null;
+                SessionManager? boundSessionManager = null;
                 ISubscriptionManager? unregisteredSubscriptionManager = null;
                 // bound and started: a startup that fails later (e.g. in the discovery
                 // setup) still has to shut it down before the datastore is disposed.
@@ -486,8 +486,8 @@ namespace Opc.Ua.Server
             /// disposed, so nothing is stored.
             /// </summary>
             private async ValueTask DisposeUnregisteredManagersAsync(
-                ISessionManager? sessionManager,
-                ISessionManager? ownedSessionManager,
+                SessionManager? sessionManager,
+                SessionManager? ownedSessionManager,
                 ISubscriptionManager? subscriptionManager,
                 List<Exception> failures)
             {
@@ -537,8 +537,8 @@ namespace Opc.Ua.Server
             /// <returns>The cleanup failures to surface together with the original startup failure.</returns>
             private async ValueTask<Exception?> CleanupFailedStartupAsync(
                 NodeManagerLifecycle.InitialPublication? initialPublication,
-                ISessionManager? sessionManager,
-                ISessionManager? boundSessionManager,
+                SessionManager? sessionManager,
+                SessionManager? boundSessionManager,
                 ISubscriptionManager? subscriptionManager,
                 ISubscriptionManager? boundSubscriptionManager,
                 bool ownsSessionManager,
@@ -735,7 +735,7 @@ namespace Opc.Ua.Server
                 }).ConfigureAwait(false);
                 await RunShutdownStageOnceAsync(progress, ShutdownStage.Sessions, failures, async () =>
                 {
-                    if (serverInternal.BoundSessionManager is { } sessionManager)
+                    if (SessionManager.Resolve(serverInternal.BoundSessionManager) is { } sessionManager)
                     {
                         sessionManager.SessionChannelKeepAlive -= m_server.SessionChannelKeepAliveEvent;
                         await sessionManager.ShutdownAsync(cancellationToken).ConfigureAwait(false);

@@ -79,11 +79,6 @@ namespace Opc.Ua.Server.Tests
                     ApplicationUri = "urn:localhost:opcfoundation.org:SubscriptionTests"
                 }
             };
-            m_sessionMock
-                .Setup(s => s.UpdateDiagnostics(
-                    It.IsAny<Action<SessionDiagnosticsDataType>>()))
-                .Callback<Action<SessionDiagnosticsDataType>>(
-                    update => update(sessionDiagnostics));
             m_sessionMock.Setup(s => s.ClientApplicationUri)
                 .Returns(() => sessionDiagnostics.ClientDescription?.ApplicationUri);
             m_session = TestSessions.Create(
@@ -448,11 +443,6 @@ namespace Opc.Ua.Server.Tests
                     ApplicationUri = "urn:localhost:opcfoundation.org:SubscriptionTests"
                 }
             };
-            session
-                .Setup(s => s.UpdateDiagnostics(
-                    It.IsAny<Action<SessionDiagnosticsDataType>>()))
-                .Callback<Action<SessionDiagnosticsDataType>>(
-                    update => update(diagnostics));
             session.Setup(s => s.ClientApplicationUri)
                 .Returns(() => diagnostics.ClientDescription?.ApplicationUri);
         }
@@ -525,7 +515,9 @@ namespace Opc.Ua.Server.Tests
             ISession DestinationSession,
             ISession SourceSession);
 
-        private async Task<TransferFixture> CreateTransferSubscriptionAsync(bool runtimeSource = false)
+        private async Task<TransferFixture> CreateTransferSubscriptionAsync(
+            bool runtimeSource = false,
+            string sourceChannelId = "test-channel")
         {
             var configuration = new ApplicationConfiguration
             {
@@ -545,7 +537,9 @@ namespace Opc.Ua.Server.Tests
                 identity, secureChannelId: "destination-channel");
 
             // a source the server runs delivers notifications; the mock source lets a test drive its closing state.
-            ISession sourceSession = runtimeSource ? CreateTestSession(identity) : m_sessionMock.Object;
+            ISession sourceSession = runtimeSource
+                ? CreateTestSession(identity, secureChannelId: sourceChannelId)
+                : m_sessionMock.Object;
             var sourceContext = new OperationContext(
                 sourceSession,
                 DiagnosticsMasks.None);
@@ -1538,11 +1532,6 @@ namespace Opc.Ua.Server.Tests
             SessionDiagnosticsDataType destinationDiagnostics = CreateSessionDiagnostics();
             destinationSession.SetupGet(session => session.ClientApplicationUri)
                 .Returns(() => destinationDiagnostics.ClientDescription?.ApplicationUri);
-            destinationSession
-                .Setup(session => session.UpdateDiagnostics(
-                    It.IsAny<Action<SessionDiagnosticsDataType>>()))
-                .Callback<Action<SessionDiagnosticsDataType>>(
-                    update => update(destinationDiagnostics));
             var sourceContext = new OperationContext(
                 m_sessionMock.Object,
                 DiagnosticsMasks.None);
@@ -1622,7 +1611,8 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task TransferClaimsSourceBeforeCallbacksAndBlocksStalePublishAsync()
         {
-            TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);
+            TransferFixture fixture = await CreateTransferSubscriptionAsync(
+                runtimeSource: true, sourceChannelId: "source-channel").ConfigureAwait(false);
             using SubscriptionManager manager = fixture.Manager;
             Subscription subscription = fixture.Subscription;
             SessionPublishQueue sourceQueue = GetPublishQueue(
@@ -1633,9 +1623,6 @@ namespace Opc.Ua.Server.Tests
             SetExpiryTime(
                 subscription,
                 TimeProvider.System.GetTimestampMilliseconds() - 100);
-            m_sessionMock
-                .Setup(session => session.IsSecureChannelValid("source-channel"))
-                .Returns(true);
             IReadOnlyList<SessionPublishQueue.QueuedSubscription> staleSnapshot =
                 sourceQueue.CapturePublishTimerSnapshot();
             using var publishCancellation = new CancellationTokenSource();

@@ -848,7 +848,7 @@ namespace Opc.Ua.Server
                     cancellationToken.ThrowIfCancellationRequested();
                     // A session that no SessionManager created is an unknown session: no grants.
                     if (!IsCurrentOwner(item, readContext) ||
-                        item.Session?.IsIdentityStale == true ||
+                        item.Session?.HasStaleIdentity() == true ||
                         (item.Session is not null && Session.Resolve(item.Session) is null))
                     {
                         return (StatusCodes.BadUserAccessDenied, null, 0);
@@ -1500,7 +1500,7 @@ namespace Opc.Ua.Server
                 long epoch = m_group.PermissionEpoch;
                 // local index ii is due when (offset + ii) % stride == cycle % stride.
                 int slice = (int)(((cycle % m_revalidationStride) - m_slotOffset + m_revalidationStride) % m_revalidationStride);
-                long identityGeneration = context.Session?.CaptureIdentityRefreshSnapshot().Generation ?? 0;
+                long identityGeneration = context.Session?.GetIdentityGeneration() ?? 0;
                 ServerSystemContext? systemContext = null;
 
                 // update monitored items, unless the group stopped while reading: its items
@@ -1568,7 +1568,7 @@ namespace Opc.Ua.Server
 
                     if (node != null &&
                         ServiceResult.IsGood(permissionResult) &&
-                        context.Session?.IsIdentityStale != true &&
+                        context.Session?.HasStaleIdentity() != true &&
                         m_group.TryReuseSampleReadAccess(items[ii], node, context, verdict, out ServiceResult? reused))
                     {
                         permissionResult = reused;
@@ -1628,7 +1628,7 @@ namespace Opc.Ua.Server
                     !ReferenceEquals(verdict.Identity, context.UserIdentity) ||
                     !ReferenceEquals(verdict.Handle, m_handles[index]) ||
                     !ServiceResult.IsGood(permissionResult) ||
-                    context.Session?.IsIdentityStale == true)
+                    context.Session?.HasStaleIdentity() == true)
                 {
                     return false;
                 }

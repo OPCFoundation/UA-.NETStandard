@@ -2481,7 +2481,7 @@ namespace Opc.Ua.Server
             OperationContext context;
             try
             {
-                context = await serverInternal.SessionManager
+                context = await SessionManager.Require(serverInternal.SessionManager)
                     .ValidateRequestAsync(requestHeader, secureChannelContext, requestType, requestLifetime).ConfigureAwait(false);
             }
             catch (ServiceResultException e)

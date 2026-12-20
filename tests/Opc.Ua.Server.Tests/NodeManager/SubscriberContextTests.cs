@@ -149,10 +149,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// A new identity, identity refresh or endpoint replaces the shared context.
+        /// A new identity, endpoint or secure channel replaces the shared context.
         /// </summary>
         [TestCase(0)]
-        [TestCase(1)]
         [TestCase(2)]
         [TestCase(3)]
         public void ChangedSubscriberInputReplacesContext(int change)
@@ -165,9 +164,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 case 0:
                     subscriber.Identity = new UserIdentity();
-                    break;
-                case 1:
-                    subscriber.Generation++;
                     break;
                 case 2:
                     subscriber.Endpoint = new EndpointDescription { SecurityMode = MessageSecurityMode.Sign };
@@ -254,7 +250,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// A modeled custom session whose identity, identity refresh generation and endpoint can change.
+        /// A modeled custom session whose identity and endpoint can change.
         /// </summary>
         private sealed class Subscriber
         {
@@ -265,15 +261,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Session.SetupGet(value => value.EffectiveIdentity).Returns(() => Identity);
                 Session.SetupGet(value => value.EndpointDescription).Returns(() => Endpoint);
                 Session.SetupGet(value => value.PreferredLocales).Returns(() => PreferredLocales);
-                Session.Setup(value => value.CaptureIdentityRefreshSnapshot())
-                    .Returns(() => new IdentityRefreshSnapshot(Identity, Generation));
             }
 
             public Mock<ISession> Session { get; } = new();
 
             public IUserIdentity Identity { get; set; } = new UserIdentity();
-
-            public long Generation { get; set; }
 
             public string SecureChannelId { get; set; } = "initial-channel";
 

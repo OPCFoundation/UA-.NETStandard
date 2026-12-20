@@ -491,8 +491,6 @@ namespace Opc.Ua.Server.Tests
                 It.IsAny<OperationContext>(), unrelated.Object.Id, It.IsAny<bool>(), It.IsAny<CancellationToken>()),
                 Times.Never);
             Assert.That(session.Object.IsDisposed, Is.False);
-            sessionManager.Verify(m => m.CloseSessionAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()),
-                Times.Never);
         }
 
         /// <summary>

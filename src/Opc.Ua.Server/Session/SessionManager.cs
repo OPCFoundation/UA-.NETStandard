@@ -24,7 +24,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// A generic session manager object for a server.
     /// </summary>
-    public class SessionManager : ISessionManager, IServerSessionBindingProvider
+    public class SessionManager : ISessionManager, IServerSessionBindingProvider, IDisposable
     {
         /// <summary>
         /// Initializes the manager with its configuration.
@@ -271,7 +271,7 @@ namespace Opc.Ua.Server
             // Sessions still open at shutdown are closed like any other session: the Closing
             // event is raised, the SessionDiagnostics node is removed and the session count
             // is decremented, rather than the sessions only being disposed.
-            foreach (ISession session in DetachAllSessions())
+            foreach (Session session in DetachAllSessions())
             {
                 // The monitor has stopped, so no timeout can claim the session any more. A
                 // session a client close or a timeout claimed before is audited by that close;
@@ -304,7 +304,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private void CloseAllSessions()
         {
-            foreach (ISession session in DetachAllSessions())
+            foreach (Session session in DetachAllSessions())
             {
                 session.Dispose();
             }
@@ -314,9 +314,9 @@ namespace Opc.Ua.Server
         /// Stops admitting sessions and empties the session table.
         /// </summary>
         /// <returns>The sessions that were tracked.</returns>
-        private List<ISession> DetachAllSessions()
+        private List<Session> DetachAllSessions()
         {
-            var sessions = new List<ISession>();
+            var sessions = new List<Session>();
             lock (m_bindingsLock)
             {
                 m_stopping = true;
@@ -598,7 +598,7 @@ namespace Opc.Ua.Server
         {
             Session? session = null;
             Session? restoredSession = null;
-            ISession? admittedRestore = null;
+            Session? admittedRestore = null;
             bool activated = false;
             IUserIdentityTokenHandler? newIdentity = null;
             SemaphoreSlim? activationLock = null;
@@ -1615,7 +1615,7 @@ namespace Opc.Ua.Server
         /// virtual <see cref="CloseSessionAsync"/> and therefore without deleting any
         /// mirrored state. Its diagnostics node is removed and the session disposed.
         /// </summary>
-        private async ValueTask DiscardRestoredSessionAsync(NodeId authenticationToken, ISession session)
+        private async ValueTask DiscardRestoredSessionAsync(NodeId authenticationToken, Session session)
         {
             // Under the activation gate, so a concurrent activation of the same restored
             // session either committed it already or fails once it is removed.
@@ -2587,7 +2587,7 @@ namespace Opc.Ua.Server
             }
             EnsureRoleManagerSubscription();
             ReevaluateIdentityIfStale(session, secureChannelContext);
-            return !session.IsIdentityStale;
+            return !session.HasStaleIdentity();
         }
 
         /// <summary>
@@ -2615,15 +2615,16 @@ namespace Opc.Ua.Server
             ISession session,
             SecureChannelContext secureChannelContext)
         {
-            if (session == null || !session.IsIdentityStale)
+            // A session that this manager did not create has no identity to refresh.
+            if (Session.Resolve(session) is not { IsIdentityStale: true } runtime)
             {
                 return;
             }
 
             try
             {
-                IdentityRefreshSnapshot snapshot = session.CaptureIdentityRefreshSnapshot();
-                if (!session.IsIdentityStale)
+                IdentityRefreshSnapshot snapshot = runtime.CaptureIdentityRefreshSnapshot();
+                if (!runtime.IsIdentityStale)
                 {
                     return;
                 }
@@ -2641,7 +2642,7 @@ namespace Opc.Ua.Server
                 // Start from the effective identity the activation mapped this identity to
                 // (e.g. by an identity authenticator), not from the raw client identity.
                 IUserIdentity baseIdentity = snapshot.Identity;
-                if (m_sessionActivationStates.TryGetValue(session, out SessionActivationState? state) &&
+                if (m_sessionActivationStates.TryGetValue(runtime, out SessionActivationState? state) &&
                     state.Impersonated is ImpersonatedIdentity impersonated &&
                     ReferenceEquals(impersonated.Identity, snapshot.Identity))
                 {
@@ -2649,18 +2650,18 @@ namespace Opc.Ua.Server
                 }
 
                 IUserIdentity refreshed = AddMandatoryRoles(
-                    session,
+                    runtime,
                     refreshContext,
                     baseIdentity);
 
-                _ = session.TryRefreshEffectiveIdentity(
+                _ = runtime.TryRefreshEffectiveIdentity(
                     snapshot.Identity,
                     snapshot.Generation,
                     refreshed);
             }
             catch (Exception ex)
             {
-                m_logger.FailedToReEvaluateSessionSessionIdIdentity(ex, session.Id);
+                m_logger.FailedToReEvaluateSessionSessionIdIdentity(ex, runtime.Id);
             }
         }
 
@@ -2681,7 +2682,7 @@ namespace Opc.Ua.Server
                 // sessions; production walks the SessionManager's own table.
                 foreach (ISession session in GetSessions())
                 {
-                    session?.MarkIdentityStale();
+                    Session.Resolve(session)?.MarkIdentityStale();
                 }
             }
             catch (Exception ex)
@@ -2720,7 +2721,7 @@ namespace Opc.Ua.Server
                 m_subscribedRoleManager = current;
                 foreach (ISession session in GetSessions())
                 {
-                    session.MarkIdentityStale();
+                    Session.Resolve(session)?.MarkIdentityStale();
                 }
             }
         }
@@ -3249,7 +3250,7 @@ namespace Opc.Ua.Server
         {
             public BindingLiveness(
                 SessionManager manager,
-                ISession session,
+                Session session,
                 SessionActivationState state,
                 SessionBindingContext binding)
             {
@@ -3263,7 +3264,7 @@ namespace Opc.Ua.Server
             /// <inheritdoc/>
             public bool IsCurrent(SecureChannelContext channelContext)
             {
-                ISession? session = Volatile.Read(ref m_session);
+                Session? session = Volatile.Read(ref m_session);
                 return session != null &&
                     ReferenceEquals(m_state.DispatchBinding, m_binding) &&
                     m_state.CertificateVersion == m_certificateVersion &&
@@ -3287,7 +3288,7 @@ namespace Opc.Ua.Server
             private readonly SessionActivationState m_state;
             private readonly SessionBindingContext m_binding;
             private readonly int m_certificateVersion;
-            private ISession? m_session;
+            private Session? m_session;
         }
 
         private sealed class SessionActivationState
@@ -3574,6 +3575,24 @@ namespace Opc.Ua.Server
         internal static SessionManager? Resolve(ISessionManager? manager)
         {
             return manager as SessionManager;
+        }
+
+        /// <summary>
+        /// The session manager that runs the session services for a session manager view.
+        /// </summary>
+        /// <param name="manager">The session manager view the server is bound to.</param>
+        /// <returns>The session manager.</returns>
+        /// <exception cref="ServiceResultException">
+        /// <see cref="StatusCodes.BadInternalError"/> when the view does not derive from
+        /// <see cref="SessionManager"/>. Server startup refuses such a manager, so only a server
+        /// bound by hand can reach this.
+        /// </exception>
+        internal static SessionManager Require(ISessionManager manager)
+        {
+            return manager as SessionManager ?? throw ServiceResultException.Create(
+                StatusCodes.BadInternalError,
+                "The session manager {0} does not derive from SessionManager.",
+                manager?.GetType().Name ?? "null");
         }
 
         /// <summary>
@@ -3913,7 +3932,10 @@ namespace Opc.Ua.Server
             }
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Clears all tracked failed authentication attempts and lockouts.
+        /// Intended for diagnostic and test scenarios.
+        /// </summary>
         public void ClearAuthenticationLockouts()
         {
             lock (m_authenticationLockoutLock)

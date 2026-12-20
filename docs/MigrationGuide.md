@@ -117,7 +117,7 @@ Every other row concerns servers.
 | `ReadValueId` and `WriteValue` are value types | treats them as references (`null` elements, mutating a list element or `ItemToMonitor.NodeId` in place), or reads `ParsedIndexRange` / `WriteValue.Handle` | [Value-type ReadValueId and WriteValue](#value-type-readvalueid-and-writevalue-in-21) |
 | Custom certificate store types are `ICertificateStoreProvider` instances | registers a store type with `CertificateStoreType.RegisterCertificateStoreType`, or opens a custom store with `CertificateStoreIdentifier.OpenStore(telemetry)` | [Custom certificate store types](#custom-certificate-store-types) |
 | History continuation point stores receive the `OperationContext` | implements `ISessionContinuationPoints` | [Custom history continuation stores](#custom-history-continuation-stores) |
-| The server runs only `Session` objects created by a `SessionManager` | implements `ISession` or `ISessionManager`, derives from `Session`, or overrides `SessionManager.CreateSession` or `RestoreSessionAsync` | [One session type, one session manager](#one-session-type-one-session-manager) |
+| The server runs only `Session` objects created by a `SessionManager`; `ISession` and `ISessionManager` are read-only views | implements `ISession` or `ISessionManager`, derives from `Session`, overrides `SessionManager.CreateSession` or `RestoreSessionAsync`, or calls a mutating `ISession` member or a session service through `ISessionManager` | [One session type, one session manager](#one-session-type-one-session-manager) |
 | The migration analyzer drops the 1.x rules | still migrates 1.x code | [Migration analyzer](#migration-analyzer) |
 
 ### Removed obsolete API
@@ -285,8 +285,32 @@ in 2.0 it served other `ISession` implementations with weaker guarantees.
   factory overload and `ISessionManagerFactory.Create` return
   `SessionManager`, and a registered `ISessionManager` of another type fails
   server startup with `BadConfigurationError`.
-- `ISessionManager` stays the view that node managers and hosts read
-  (sessions and session events).
+- `ISession` is a read-only view for node managers, event handlers and
+  diagnostics. It keeps `Id`, `SessionName`, `EndpointDescription`,
+  `SecureChannelId`, `ClientApplicationUri`, `ClientCertificate`,
+  `ServerCertificate`, `Identity`, `EffectiveIdentity`, `IdentityToken`,
+  `Activated`, `IsClosing`, `HasExpired`, `ClientLastContactTime`,
+  `PreferredLocales`, `ReadDiagnostics` and `ContinuationPoints`. The members
+  that change a session or take part in authorizing it are internal to
+  `Session`: `InitializeAsync`, `Activate`, `CloseAsync`,
+  `ValidateBeforeActivateAsync`, `ValidateRequest`, `ValidateDiagnosticInfo`,
+  `MarkIdentityStale`, `RefreshEffectiveIdentity`,
+  `TryRefreshEffectiveIdentity`, `CaptureIdentityRefreshSnapshot`,
+  `IsIdentityStale`, `UpdateDiagnostics`, `UpdateLocaleIds`,
+  `SetUserTokenSecurityPolicy`, `GetNewEphemeralKey`, `IsSecureChannelValid`,
+  `ClientNonce` and `LastContactTickCount`. `ISession` no longer extends
+  `IDisposable`; the session manager disposes the sessions it created.
+- `ISessionManager` is the view that node managers and hosts read: the
+  sessions (`GetSessions`, `GetSession`), the five session events and
+  `RaiseSessionDiagnosticsChangedEvent`. The session services
+  (`CreateSessionAsync`, `ActivateSessionAsync`, `CloseSessionAsync`,
+  `ValidateRequestAsync`), `StartupAsync`, `ShutdownAsync` and
+  `ClearAuthenticationLockouts` are members of `SessionManager` only, and
+  `ISessionManager` no longer extends `IDisposable`.
+  `CreateSessionResult.Session` is a `Session`.
+- To let a role change reach the sessions, use the role manager
+  (`IRoleManager.RoleConfigurationChanged`) instead of calling
+  `MarkIdentityStale`; the session manager marks its sessions stale.
 
 | 2.0 | 2.1 |
 | --- | --- |

@@ -1812,7 +1812,7 @@ namespace Opc.Ua.Server
                 return false;
             }
             MonitoredItemPermissionContext context = CapturePermissionContext(monitoredItem);
-            if (context.Session?.IsIdentityStale == true)
+            if (context.Session?.HasStaleIdentity() == true)
             {
                 return false;
             }
@@ -1872,7 +1872,7 @@ namespace Opc.Ua.Server
                 {
                     return (new ServiceResult(StatusCodes.BadUserAccessDenied), authorization.Session, null);
                 }
-                if (authorization.Session?.IsIdentityStale == true)
+                if (authorization.Session?.HasStaleIdentity() == true)
                 {
                     continue;
                 }
@@ -2073,7 +2073,7 @@ namespace Opc.Ua.Server
                 GetRoutingHost()?.RoutingRevision,
                 session,
                 session?.EffectiveIdentity ?? monitoredItem.EffectiveIdentity,
-                session?.CaptureIdentityRefreshSnapshot().Generation ?? 0);
+                session?.GetIdentityGeneration() ?? 0);
         }
 
         /// <summary>
@@ -2382,7 +2382,7 @@ namespace Opc.Ua.Server
             }
             _ = MonitoredReadAuthorization.TryRefreshIdentity(m_server, monitoredItem.Session);
             MonitoredItemPermissionContext authorization = CapturePermissionContext(monitoredItem);
-            if (authorization.Session?.IsIdentityStale == true ||
+            if (authorization.Session?.HasStaleIdentity() == true ||
                 !m_permissionCache.TryGetValue(monitoredItem.Id, out CachedDataChangePermission? cached))
             {
                 return false;
@@ -2445,7 +2445,7 @@ namespace Opc.Ua.Server
                     GetSubscriberContextTemplate(), monitoredItem);
                 OperationContext operationContext = cachedContext.OperationContext!;
                 ServiceResult result;
-                if (authorization.Session?.IsIdentityStale == true)
+                if (authorization.Session?.HasStaleIdentity() == true)
                 {
                     return (new ServiceResult(StatusCodes.BadUserAccessDenied), cachedContext);
                 }
