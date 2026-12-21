@@ -36,7 +36,7 @@ namespace Opc.Ua
         {
             var xmlName = new XmlQualifiedName(typeName.Name, TargetNamespace);
             var type = new Encoders.Enumeration(xmlName, enumDefinition);
-            OnTypeCreated(type);
+            OnTypeCreated(typeName, type);
             return type;
         }
 
@@ -63,16 +63,16 @@ namespace Opc.Ua
                 binaryEncodingId,
                 xmlEncodingId,
                 enumDefinition);
-            OnTypeCreated(type);
+            OnTypeCreated(typeName, type);
             return type;
         }
 
         /// <summary>
         /// Type created
         /// </summary>
-        internal void OnTypeCreated(IType type)
+        internal void OnTypeCreated(QualifiedName name, IType type)
         {
-            m_defaultComplexTypeFactory.OnTypeCreated(type);
+            m_defaultComplexTypeFactory.OnTypeCreated(name, type);
         }
 
         private readonly DefaultComplexTypeFactory m_defaultComplexTypeFactory;

@@ -7,7 +7,7 @@ using System.Security.Cryptography;
 namespace Opc.Ua.PubSub.Udp.Dtls
 {
     /// <summary>
-    /// RFC 5869 HKDF and RFC 8446 HKDF-Expand-Label helpers.
+    /// RFC 5869 HKDF and RFC 9147 §5.9 / RFC 8446 §7.1 HKDF-Expand-Label helpers.
     /// </summary>
     public static class DtlsHkdf
     {
@@ -104,7 +104,7 @@ namespace Opc.Ua.PubSub.Udp.Dtls
         }
 
         /// <summary>
-        /// RFC 8446 §7.1 HKDF-Expand-Label.
+        /// RFC 9147 §5.9 (DTLS 1.3) and RFC 8446 §7.1 HKDF-Expand-Label.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
         public static byte[] ExpandLabel(
@@ -119,7 +119,8 @@ namespace Opc.Ua.PubSub.Udp.Dtls
                 throw new ArgumentNullException(nameof(label));
             }
 
-            byte[] labelBytes = System.Text.Encoding.ASCII.GetBytes("tls13 " + label);
+            // RFC 9147 §5.9: DTLS 1.3 replaces the TLS 1.3 "tls13 " prefix with "dtls13" (no trailing space).
+            byte[] labelBytes = System.Text.Encoding.ASCII.GetBytes("dtls13" + label);
             byte[] info = new byte[2 + 1 + labelBytes.Length + 1 + context.Length];
             info[0] = (byte)(length >> 8);
             info[1] = (byte)length;

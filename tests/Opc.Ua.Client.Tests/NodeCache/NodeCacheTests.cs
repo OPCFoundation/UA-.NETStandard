@@ -22,6 +22,58 @@ namespace Opc.Ua.Client.Tests
     [SetUICulture("en-us")]
     public sealed class NodeCacheTests
     {
+        /// <summary>
+        /// Unknown namespace URIs convert to a null node id and must not reach the server.
+        /// </summary>
+        [Test]
+        public async Task UnknownNamespaceRejectsNodeAndReferenceLookupsAsync()
+        {
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.SetupGet(c => c.NamespaceUris).Returns(new NamespaceTable());
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+            var id = new ExpandedNodeId("type", "urn:unknown");
+
+            ServiceResultException nodeError = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await cache.GetNodeAsync(id, default).ConfigureAwait(false));
+            ServiceResultException referenceError = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await cache.FindSuperTypeAsync(id, default).ConfigureAwait(false));
+
+            Assert.That(nodeError.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
+            Assert.That(referenceError.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
+        }
+
+        /// <summary>
+        /// A forced refresh must bypass references retained by the current discovery scope.
+        /// </summary>
+        [Test]
+        public async Task FetchNodeRefreshesReferencesDuringDiscoveryAsync()
+        {
+            var id = new NodeId("child", 2);
+            var parent = new NodeId("parent", 2);
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.SetupGet(c => c.NamespaceUris).Returns(new NamespaceTable());
+            context.Setup(c => c.FetchNodeAsync(null, id, NodeClass.Unspecified, false, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Node { NodeId = id });
+            context.SetupSequence(c => c.FetchReferencesAsync(null, id, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ArrayOf<ReferenceDescription>.Empty)
+                .ReturnsAsync([new ReferenceDescription
+                {
+                    ReferenceTypeId = ReferenceTypeIds.HasSubtype,
+                    IsForward = false,
+                    NodeId = parent
+                }]);
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+            using IDisposable scope = cache.BeginDiscovery();
+            Assert.That((await cache.FindSuperTypeAsync(id, default).ConfigureAwait(false)).IsNull, Is.True);
+
+            Node? refreshed = await cache.FetchNodeAsync(id).ConfigureAwait(false);
+
+            Assert.That(refreshed, Is.Not.Null);
+            Assert.That(refreshed!.ReferenceTable.Exists(ReferenceTypeIds.HasSubtype, true, parent, false, null),
+                Is.True);
+            context.Verify(c => c.FetchReferencesAsync(null, id, It.IsAny<CancellationToken>()), Times.Exactly(2));
+        }
+
         [TestCase(true)]
         [TestCase(false)]
         public async Task GetNodeCancellationDoesNotPoisonSharedFetchAsync(bool cancelFirst)
@@ -610,6 +662,429 @@ namespace Opc.Ua.Client.Tests
             context.Verify();
         }
 
+        /// <summary>
+        /// Duplicate sources and targets keep their slots but each cold id is fetched only once.
+        /// </summary>
+        [Test]
+        public async Task BulkReferencesBatchMissesAndPreserveDuplicatePositionsAsync()
+        {
+            var first = new NodeId("first", 2);
+            var second = new NodeId("second", 2);
+            var a = new NodeId("a", 2);
+            var b = new NodeId("b", 2);
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.SetupGet(c => c.NamespaceUris).Returns(new NamespaceTable());
+            context.Setup(c => c.FetchReferencesAsync(
+                null,
+                It.Is<ArrayOf<NodeId>>(ids => ids.Count == 2 && ids[0] == first && ids[1] == second),
+                It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ResultSet<ArrayOf<ReferenceDescription>>(
+                    [[Target(a), Target(b)], [Target(b)]], [ServiceResult.Good, ServiceResult.Good]))
+                .Verifiable(Times.Once);
+            context.Setup(c => c.FetchNodesAsync(
+                null,
+                It.Is<ArrayOf<NodeId>>(ids => ids.Count == 2 && ids[0] == a && ids[1] == b),
+                false,
+                It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ResultSet<Node>(
+                    [new Node { NodeId = a }, new Node { NodeId = b }], [ServiceResult.Good, ServiceResult.Good]))
+                .Verifiable(Times.Once);
+            context.Setup(c => c.FetchReferencesAsync(
+                null,
+                It.Is<ArrayOf<NodeId>>(ids => ids.Count == 2 && ids[0] == a && ids[1] == b),
+                It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ResultSet<ArrayOf<ReferenceDescription>>(
+                    [[], []], [ServiceResult.Good, ServiceResult.Good]))
+                .Verifiable(Times.Once);
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+
+            ArrayOf<INode> result = await cache.GetReferencesAsync(
+                [first, second, first], [ReferenceTypeIds.HasComponent], false, false, default)
+                .ConfigureAwait(false);
+
+            Assert.That(result.ToList().Select(n => n.NodeId), Is.EqualTo(new ExpandedNodeId[] { a, b, b, a, b }));
+            context.Verify();
+
+            static ReferenceDescription Target(NodeId target)
+            {
+                return new ReferenceDescription
+                {
+                    IsForward = true,
+                    ReferenceTypeId = ReferenceTypeIds.HasComponent,
+                    NodeId = target
+                };
+            }
+        }
+
+        [Test]
+        public async Task SingleReferenceLookupJoinsAnInFlightBatchAsync()
+        {
+            var first = new NodeId("first-pending", 2);
+            var second = new NodeId("second-pending", 2);
+            var batchStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var batchResult = new TaskCompletionSource<ResultSet<ArrayOf<ReferenceDescription>>>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.SetupGet(c => c.NamespaceUris).Returns(new NamespaceTable());
+            context.Setup(c => c.FetchReferencesAsync(
+                    null,
+                    It.Is<ArrayOf<NodeId>>(ids =>
+                        ids.Count == 2 && ids[0] == first && ids[1] == second),
+                    It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    batchStarted.TrySetResult(true);
+                    return new ValueTask<ResultSet<ArrayOf<ReferenceDescription>>>(batchResult.Task);
+                });
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+
+            Task<ArrayOf<INode>> batch = cache.GetReferencesAsync(
+                [first, second], [ReferenceTypeIds.HasComponent], false, false, default).AsTask();
+            await batchStarted.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            Task<ArrayOf<INode>> single = cache.GetReferencesAsync(
+                first, ReferenceTypeIds.HasComponent, false, false, default).AsTask();
+            batchResult.SetResult(new ResultSet<ArrayOf<ReferenceDescription>>(
+                [[], []],
+                [ServiceResult.Good, ServiceResult.Good]));
+
+            await Task.WhenAll(batch, single).ConfigureAwait(false);
+            context.Verify(c => c.FetchReferencesAsync(
+                null,
+                It.Is<ArrayOf<NodeId>>(ids => ids.Count == 2 && ids[0] == first && ids[1] == second),
+                It.IsAny<CancellationToken>()), Times.Once);
+            context.Verify(c => c.FetchReferencesAsync(
+                null,
+                first,
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        /// <summary>
+        /// A direct caller must see the server error even when a bulk caller started the Browse.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task SingleLookupJoiningBatchPreservesBrowseErrorAsync(bool denied)
+        {
+            StatusCode status = denied ? StatusCodes.BadUserAccessDenied : StatusCodes.BadNodeIdUnknown;
+            var first = new NodeId("denied", 2);
+            var second = new NodeId("allowed", 2);
+            var response = new TaskCompletionSource<ResultSet<ArrayOf<ReferenceDescription>>>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.Setup(c => c.FetchReferencesAsync(
+                    null, It.IsAny<ArrayOf<NodeId>>(), It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<ResultSet<ArrayOf<ReferenceDescription>>>(response.Task));
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+
+            Task<ArrayOf<INode>> batch = cache.GetReferencesAsync(
+                [first, second], [ReferenceTypeIds.HasComponent], false, false, default).AsTask();
+            using IDisposable scope = cache.BeginDiscovery();
+            Task<ArrayOf<INode>> direct = cache.GetReferencesAsync(
+                first, ReferenceTypeIds.HasComponent, false, false, default).AsTask();
+            response.SetResult(new ResultSet<ArrayOf<ReferenceDescription>>(
+                [[], []], [new ServiceResult(status), ServiceResult.Good]));
+
+            Assert.That(await batch.ConfigureAwait(false), Is.Empty);
+            ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await direct.ConfigureAwait(false));
+            Assert.That(error.StatusCode, Is.EqualTo(status));
+            Assert.That(cache.TryGetDiscoveredReferences(first, out _), Is.False);
+        }
+
+        /// <summary>
+        /// A caller joining a successful node must not inherit a sibling's Browse error.
+        /// </summary>
+        [Test]
+        public async Task BatchErrorDoesNotFailSuccessfulJoinedLookupAsync()
+        {
+            var first = new NodeId("failed", 2);
+            var second = new NodeId("successful", 2);
+            var response = new TaskCompletionSource<ResultSet<ArrayOf<ReferenceDescription>>>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.Setup(c => c.FetchReferencesAsync(
+                    null, It.IsAny<ArrayOf<NodeId>>(), It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<ResultSet<ArrayOf<ReferenceDescription>>>(response.Task));
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+
+            Task<ArrayOf<INode>> batch = cache.GetReferencesAsync(
+                [first, second], [ReferenceTypeIds.HasComponent], false, false, default).AsTask();
+            Task<ArrayOf<INode>> direct = cache.GetReferencesAsync(
+                second, ReferenceTypeIds.HasComponent, false, false, default).AsTask();
+            response.SetResult(new ResultSet<ArrayOf<ReferenceDescription>>(
+                [[], []], [new ServiceResult(StatusCodes.BadEncodingLimitsExceeded), ServiceResult.Good]));
+
+            ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await batch.ConfigureAwait(false));
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            Assert.That(await direct.ConfigureAwait(false), Is.Empty);
+            Assert.That(await cache.GetReferencesAsync(
+                second, ReferenceTypeIds.HasComponent, false, false, default).ConfigureAwait(false), Is.Empty);
+        }
+
+        /// <summary>
+        /// Cancel the server Browse only when no caller still needs any node in the batch.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task LastWaiterCancelsSharedBrowseAsync(bool joinSecond)
+        {
+            var first = new NodeId("first", 2);
+            var second = new NodeId("second", 2);
+            var response = new TaskCompletionSource<ResultSet<ArrayOf<ReferenceDescription>>>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            CancellationToken browseToken = default;
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.Setup(c => c.FetchReferencesAsync(
+                    null, It.IsAny<ArrayOf<NodeId>>(), It.IsAny<CancellationToken>()))
+                .Returns((RequestHeader _, ArrayOf<NodeId> _, CancellationToken ct) =>
+                {
+                    browseToken = ct;
+                    return new ValueTask<ResultSet<ArrayOf<ReferenceDescription>>>(response.Task);
+                });
+            context.Setup(c => c.FetchReferencesAsync(null, second, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([]).Verifiable(Times.Once);
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+            using var owner = new CancellationTokenSource();
+            using var waiter = new CancellationTokenSource();
+            Task<ArrayOf<INode>> batch = cache.GetReferencesAsync(
+                [first, second], [ReferenceTypeIds.HasComponent], false, false, owner.Token).AsTask();
+            Task<ArrayOf<INode>>? direct = joinSecond
+                ? cache.GetReferencesAsync(second, ReferenceTypeIds.HasComponent, false, false, waiter.Token).AsTask()
+                : null;
+
+            try
+            {
+                owner.Cancel();
+                Assert.That(() => batch, Throws.InstanceOf<OperationCanceledException>());
+                if (direct != null)
+                {
+                    Assert.That(browseToken.IsCancellationRequested, Is.False);
+                    waiter.Cancel();
+                    Assert.That(() => direct, Throws.InstanceOf<OperationCanceledException>());
+                }
+                Assert.That(browseToken.IsCancellationRequested, Is.True);
+                // A fresh caller must not join the abandoned Browse while the transport unwinds.
+                Assert.That(await cache.GetReferencesAsync(
+                    second, ReferenceTypeIds.HasComponent, false, false, default)
+                    .AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false), Is.Empty);
+                context.Verify();
+            }
+            finally
+            {
+                response.TrySetCanceled();
+            }
+        }
+
+        /// <summary>
+        /// A competing fetch may finish after the fast path misses but before this caller claims the key.
+        /// </summary>
+        [TestCase(true, false)]
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        public async Task CompletedFetchBeforeClaimIsNotRepeatedAsync(bool read, bool bulk)
+        {
+            var id = new NodeId("contested", 2);
+            var other = new NodeId("other", 2);
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.Setup(c => c.FetchNodeAsync(null, id, NodeClass.Unspecified, false, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Node { NodeId = id });
+            context.Setup(c => c.FetchReferencesAsync(null, id, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([]).Verifiable(Times.Once);
+            context.Setup(c => c.FetchReferencesAsync(null, other, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([]);
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+            cache.BeforeFetchClaimForTest = async missed =>
+            {
+                cache.BeforeFetchClaimForTest = null;
+                Assert.That(missed, Is.EqualTo(id));
+                if (read)
+                {
+                    _ = await cache.GetNodeAsync(id, default).ConfigureAwait(false);
+                }
+                else
+                {
+                    _ = await cache.FindSuperTypeAsync(id, default).ConfigureAwait(false);
+                }
+            };
+
+            if (read)
+            {
+                Assert.That((await cache.GetNodeAsync(id, default).ConfigureAwait(false)).NodeId, Is.EqualTo(id));
+                context.Verify(c => c.FetchNodeAsync(
+                    null, id, NodeClass.Unspecified, false, It.IsAny<CancellationToken>()), Times.Once);
+            }
+            else if (bulk)
+            {
+                _ = await cache.GetReferencesAsync(
+                    [id, other], [ReferenceTypeIds.HasComponent], false, false, default).ConfigureAwait(false);
+                context.Verify(c => c.FetchReferencesAsync(
+                    null, other, It.IsAny<CancellationToken>()), Times.Once);
+            }
+            else
+            {
+                _ = await cache.FindSuperTypeAsync(id, default).ConfigureAwait(false);
+            }
+            Assert.That(cache.BeforeFetchClaimForTest, Is.Null);
+            context.Verify();
+        }
+
+        /// <summary>
+        /// A load joining another flow's Browse retains its own encoding descriptions.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DiscoveryRetainsJoinedReferencesAsync(bool bulk)
+        {
+            var id = new NodeId("shared-structure", 2);
+            var encoding = new ReferenceDescription
+            {
+                NodeId = new NodeId("shared-encoding", 2),
+                ReferenceTypeId = ReferenceTypeIds.HasEncoding,
+                IsForward = true
+            };
+            var response = new TaskCompletionSource<ArrayOf<ReferenceDescription>>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.Setup(c => c.FetchReferencesAsync(null, id, It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<ArrayOf<ReferenceDescription>>(response.Task))
+                .Verifiable(Times.Once);
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+
+            Task<ArrayOf<INode>> producer = cache.GetReferencesAsync(
+                id, ReferenceTypeIds.HasComponent, false, false, default).AsTask();
+            using IDisposable scope = cache.BeginDiscovery();
+            Task<ArrayOf<INode>> waiter = bulk
+                ? cache.GetReferencesAsync([id], [ReferenceTypeIds.HasComponent], false, false, default).AsTask()
+                : cache.GetReferencesAsync(id, ReferenceTypeIds.HasComponent, false, false, default).AsTask();
+            response.SetResult([encoding]);
+            await Task.WhenAll(producer, waiter).ConfigureAwait(false);
+
+            Assert.That(cache.TryGetDiscoveredReferences(id, out ArrayOf<ReferenceDescription> references), Is.True);
+            Assert.That(references[0], Is.SameAs(encoding));
+            context.Verify();
+        }
+
+        /// <summary>
+        /// A joined Read must survive eviction from the session cache for the duration of the load.
+        /// </summary>
+        [Test]
+        public async Task DiscoveryRetainsJoinedNodeAfterEvictionAsync()
+        {
+            var id = new NodeId("shared-read", 2);
+            var response = new TaskCompletionSource<Node>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var context = new Mock<INodeCacheContext>();
+            context.Setup(c => c.FetchNodeAsync(
+                    null, It.IsAny<NodeId>(), NodeClass.Unspecified, false, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Node());
+            context.Setup(c => c.FetchNodeAsync(null, id, NodeClass.Unspecified, false, It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<Node>(response.Task))
+                .Verifiable(Times.Once);
+            context.Setup(c => c.FetchReferencesAsync(null, It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync([]);
+            context.Setup(c => c.FetchReferencesAsync(null, id, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([new ReferenceDescription
+                {
+                    NodeId = new NodeId("encoding", 2),
+                    ReferenceTypeId = ReferenceTypeIds.HasEncoding,
+                    IsForward = true
+                }]);
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create(), capacity: 6);
+
+            Task<INode> producer = cache.GetNodeAsync(id, default).AsTask();
+            using IDisposable scope = cache.BeginDiscovery();
+            Task<INode> waiter = cache.GetNodeAsync(id, default).AsTask();
+            response.SetResult(new Node { NodeId = id });
+            await Task.WhenAll(producer, waiter).ConfigureAwait(false);
+            for (uint i = 1; i <= 24; i++)
+            {
+                _ = await cache.GetNodeAsync(new NodeId(i, 2), default).ConfigureAwait(false);
+            }
+
+            _ = await cache.GetNodeAsync(id, default).ConfigureAwait(false);
+            Assert.That(cache.TryGetDiscoveredReferences(id, out ArrayOf<ReferenceDescription> references), Is.True);
+            Assert.That(references, Has.Count.EqualTo(1));
+            context.Verify();
+        }
+
+        [Test]
+        public async Task StaleReferenceBatchDoesNotOverwriteInvalidatedEntryAsync()
+        {
+            var first = new NodeId("first-stale", 2);
+            var second = new NodeId("second-stale", 2);
+            var staleTarget = new NodeId("stale-target", 2);
+            var batchStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var batchResult = new TaskCompletionSource<ResultSet<ArrayOf<ReferenceDescription>>>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var context = new Mock<INodeCacheContext>();
+            context.SetupGet(c => c.NamespaceUris).Returns(new NamespaceTable());
+            context.Setup(c => c.FetchReferencesAsync(
+                    null,
+                    It.Is<ArrayOf<NodeId>>(ids =>
+                        ids.Count == 2 && ids[0] == first && ids[1] == second),
+                    It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    batchStarted.TrySetResult(true);
+                    return new ValueTask<ResultSet<ArrayOf<ReferenceDescription>>>(batchResult.Task);
+                });
+            context.Setup(c => c.FetchReferencesAsync(null, first, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([]);
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+
+            Task<ArrayOf<INode>> batch = cache.GetReferencesAsync(
+                [first, second], [ReferenceTypeIds.HasComponent], false, false, default).AsTask();
+            await batchStarted.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            cache.InvalidateNode(first);
+            _ = await cache.GetReferencesAsync(
+                first, ReferenceTypeIds.HasComponent, false, false, default).ConfigureAwait(false);
+
+            batchResult.SetResult(new ResultSet<ArrayOf<ReferenceDescription>>(
+                [[new ReferenceDescription
+                {
+                    IsForward = true,
+                    ReferenceTypeId = ReferenceTypeIds.HasComponent,
+                    NodeId = staleTarget
+                }], []],
+                [ServiceResult.Good, ServiceResult.Good]));
+            ArrayOf<INode> batchResultNodes = await batch.ConfigureAwait(false);
+            ArrayOf<INode> refreshed = await cache.GetReferencesAsync(
+                first, ReferenceTypeIds.HasComponent, false, false, default).ConfigureAwait(false);
+
+            Assert.That(batchResultNodes, Is.Empty);
+            Assert.That(refreshed, Is.Empty);
+            context.Verify(c => c.FetchReferencesAsync(
+                null,
+                first,
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
+        /// A failed batch entry must not become a cached empty reference list.
+        /// </summary>
+        [Test]
+        public async Task BulkReferencesPropagateServiceErrorsAndAllowRetryAsync()
+        {
+            var first = new NodeId("first", 2);
+            var second = new NodeId("second", 2);
+            var context = new Mock<INodeCacheContext>();
+            context.Setup(c => c.FetchReferencesAsync(
+                    null, It.IsAny<ArrayOf<NodeId>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ResultSet<ArrayOf<ReferenceDescription>>(
+                    [[], []], [ServiceResult.Good, new ServiceResult(StatusCodes.BadSessionClosed)]));
+            context.Setup(c => c.FetchReferencesAsync(null, second, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([]).Verifiable(Times.Once);
+            using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
+
+            ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                await cache.GetReferencesAsync(
+                    [first, second], [ReferenceTypeIds.HasComponent], false, false, default).ConfigureAwait(false));
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadSessionClosed));
+            await cache.GetReferencesAsync(second, ReferenceTypeIds.HasComponent, false, false, default)
+                .ConfigureAwait(false);
+            context.Verify();
+        }
+
         [Test]
         public async Task GetReferencesAsyncShouldHandleEmptyListOfNodeIdsAsync()
         {
@@ -1053,7 +1528,7 @@ namespace Opc.Ua.Client.Tests
                             IsForward = true
                         }
                     ])
-                .Verifiable(Times.Exactly(2));
+                .Verifiable(Times.Once);
 
             var nodeCache = new NodeCache(context.Object, telemetry);
 

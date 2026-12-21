@@ -1233,6 +1233,91 @@ Early disposal and cancellation release the last known continuation point on
 the original session when possible; a replacement never receives the old point.
 Cleanup failures are logged without discarding the original read failure.
 
+### Bounding and observing the continuation-point release
+
+The release after an early end does not use the enumeration's token, which is
+usually already cancelled. By default it is bounded only by the session's
+operation timeout and its outcome is only logged. Three options let the caller
+bound it and learn whether the server still holds the point (each point holds
+one of the session's `MaxHistoryContinuationPoints` slots until it is released
+or the session closes):
+
+```csharp
+var historian = new HistoryClient(session, new HistoryClientOptions
+{
+    // Give up on the release after two seconds.
+    ContinuationPointReleaseTimeout = TimeSpan.FromSeconds(2),
+    // Also give up when the application shuts down.
+    ContinuationPointReleaseToken = applicationStopping,
+    // Called once per release attempt with the node and the outcome.
+    ContinuationPointReleased = (nodeId, result) =>
+    {
+        if (ServiceResult.IsBad(result))
+        {
+            // The point may still be held: report the read as incomplete,
+            // throttle, or recycle the session.
+        }
+    }
+});
+```
+
+The outcome is Good, the status the server returned for the node or the
+service, `BadTimeout` when `ContinuationPointReleaseTimeout` elapsed, or
+`BadRequestCancelledByClient` when `ContinuationPointReleaseToken` was
+cancelled. The callback runs while the enumeration is disposed, but not
+necessarily on the disposing thread: after the release request completes it can
+run on a thread-pool thread, so marshal thread-affine work (for example UI
+updates) yourself. An exception it throws is logged and ignored, so it never
+replaces the enumeration's own exception. Leaving the options unset keeps the
+default behavior.
+
+### Page-level reads of several nodes
+
+`ReadRawPagesAsync` and `ReadEventPagesAsync` read several nodes at once and
+return the pages as the server sent them, as `HistoryReadPage<T>` values. Use
+them to export many variables over the same window with fewer requests, to pace
+work page by page (send a page on, wait for the acknowledgement, then ask for
+the next), or to keep reading the other nodes when one of them fails:
+
+```csharp
+ArrayOf<NodeId> nodes = [temperatureNodeId, pressureNodeId, flowNodeId];
+
+await foreach (HistoryReadPage<DataValue> page in historian.ReadRawPagesAsync(
+    nodes,
+    startTime: DateTime.UtcNow.AddDays(-1),
+    endTime: DateTime.UtcNow,
+    maxValuesPerNode: 1000,
+    cancellationToken: ct))
+{
+    if (StatusCode.IsBad(page.StatusCode))
+    {
+        // Only this node failed, e.g. BadUserAccessDenied; the others continue.
+        Report(page.NodeId, page.StatusCode);
+        continue;
+    }
+
+    // page.Values may be empty while page.HasMore is true.
+    await ForwardAsync(page.NodeIndex, page.Values, ct);
+}
+```
+
+- The nodes are read in batches. A batch holds at most
+  `MaxNodesPerHistoryReadData` (`MaxNodesPerHistoryReadEvents` for events)
+  nodes and, when the server reports it, at most `MaxHistoryContinuationPoints`
+  nodes, so that the batch never needs more continuation points than the
+  session may hold. The next batch starts when every node of the batch is done.
+- Each request returns one page per node of the batch that still has data. The
+  follow-up request carries only the nodes whose page had `HasMore`, and it is
+  only sent when you ask for the next page.
+- A bad status of a node is returned as a page with that status, no values and
+  `HasMore = false`. A bad service result throws a `ServiceResultException`.
+- When you stop early, or the read fails or is cancelled, the continuation
+  points the server still holds for the batch are released in one request, with
+  the release options above (each point is reported to
+  `ContinuationPointReleased`).
+- `MaxPagesPerRead` counts the HistoryRead requests of the enumeration;
+  `MaxReadDuration` and `MaxDecodedPageItems` apply as for the single-node reads.
+
 ### Reads — `IAsyncEnumerable<T>` with automatic continuation handling
 
 Every read method returns an `IAsyncEnumerable<…>`. The client transparently follows server-issued continuation points so iteration ends only when the time window is exhausted (or you `break;` out of the loop, which calls back to release the continuation):
