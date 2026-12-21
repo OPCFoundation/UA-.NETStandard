@@ -1130,6 +1130,7 @@ namespace Opc.Ua.History.Tests
                 AlarmsAndConditionsEventProbe.Select(ObjectTypeIds.BaseEventType, BrowseNames.Message),
                 AlarmsAndConditionsEventProbe.Select(ObjectTypeIds.BaseEventType, BrowseNames.Severity)
             ];
+            int conditionNameIndex = fields.Count;
             if (shelvingFields)
             {
                 fields.AddRange(
@@ -1166,7 +1167,9 @@ namespace Opc.Ua.History.Tests
                 Assert.That(StatusCode.IsGood(probe.Results[i].StatusCode), Is.True, $"Item {i}: {probe.Results[i].StatusCode}");
                 AssertNoSelectClauseErrors(probe.Results[i]);
             }
-            await probe.ConditionRefreshAsync().ConfigureAwait(false);
+            // No ConditionRefresh: RefreshStart/RefreshEnd bypass the where clause
+            // (Part 9 §5.5.7) and would satisfy the checks without one alarm event,
+            // so wait for the events of the alarm simulation instead.
             bool all = await probe.WaitForAsync(
                 p => Enumerable.Range(0, filters.Count).All(i => p.Events(i).Count > 0), s_cycle).ConfigureAwait(false);
             Assert.That(all, Is.True, "Every MonitoredItem receives events.");
@@ -1176,6 +1179,23 @@ namespace Opc.Ua.History.Tests
                 Assert.That(probe.Events(i).All(e => e.Count == expected), Is.True, $"Item {i} gets {expected} fields.");
                 Assert.That(probe.Events(i).All(e => e[0].TryGetValue(out ByteString id) && !id.IsEmpty), Is.True,
                     "The first field is the EventId.");
+                if (expected > 1)
+                {
+                    Assert.That(probe.Events(i).Any(e => !IsRefreshType(e[1])), Is.True, $"Item {i} gets an ordinary event.");
+                }
+                if (shelvingFields && expected > conditionNameIndex)
+                {
+                    Assert.That(
+                        probe.Events(i).All(e => e[conditionNameIndex].TryGetValue(out string? name) && !string.IsNullOrEmpty(name)),
+                        Is.True,
+                        $"Item {i} gets AlarmConditionType events (ConditionName set).");
+                }
+            }
+
+            static bool IsRefreshType(Variant eventType)
+            {
+                return eventType.TryGetValue(out NodeId t) &&
+                    (t == ObjectTypeIds.RefreshStartEventType || t == ObjectTypeIds.RefreshEndEventType);
             }
         }
 
@@ -1213,14 +1233,16 @@ namespace Opc.Ua.History.Tests
                     Element(FilterOperator.LessThanOrEqual, severity, new LiteralOperand(new Variant(1000.5f)))
                 ]
             };
-            // (SourceName == sourceName) OR (EventType == RefreshEndEventType)
+            // (SourceName == sourceName) OR (SourceName == otherName): two ordinary
+            // event branches, so each has to match on its own.
+            string otherName = (await DistinctAlarmValuesAsync(BrowseNames.SourceName, 2, sourceName).ConfigureAwait(false))[1];
             var or2 = new ContentFilter
             {
                 Elements =
                 [
                     Element(FilterOperator.Or, new ElementOperand { Index = 1 }, new ElementOperand { Index = 2 }),
                     Element(FilterOperator.Equals, source, new LiteralOperand(new Variant(sourceName))),
-                    Element(FilterOperator.Equals, type, new LiteralOperand(new Variant(ObjectTypeIds.RefreshEndEventType)))
+                    Element(FilterOperator.Equals, source, new LiteralOperand(new Variant(otherName)))
                 ]
             };
             await using AlarmsAndConditionsEventProbe probe = await AlarmsAndConditionsEventProbe.CreateAsync(
@@ -1233,8 +1255,8 @@ namespace Opc.Ua.History.Tests
             await probe.ConditionRefreshAsync().ConfigureAwait(false);
             bool both = await probe.WaitForAsync(
                 p => p.Events(0).Any(e => !IsRefresh(e)) &&
-                    p.Events(1).Any(e => IsRefreshEnd(e)) &&
-                    p.Events(1).Any(e => !IsRefresh(e)),
+                    p.Events(1).Any(e => !IsRefresh(e) && HasSource(e, sourceName)) &&
+                    p.Events(1).Any(e => !IsRefresh(e) && HasSource(e, otherName)),
                 s_cycle).ConfigureAwait(false);
             Assert.That(both, Is.True, "Both filters deliver events.");
             // RefreshStart/RefreshEnd are queued for every notifier item whatever its
@@ -1246,12 +1268,12 @@ namespace Opc.Ua.History.Tests
             }
             foreach (ArrayOf<Variant> e in probe.Events(1).Where(e => !IsRefresh(e)))
             {
-                Assert.That(IsRefreshEnd(e) || (e[2].TryGetValue(out string? s) && s == sourceName), Is.True, "OR");
+                Assert.That(HasSource(e, sourceName) || HasSource(e, otherName), Is.True, "OR");
             }
 
-            static bool IsRefreshEnd(ArrayOf<Variant> e)
+            static bool HasSource(ArrayOf<Variant> e, string? name)
             {
-                return e[0].TryGetValue(out NodeId t) && t == ObjectTypeIds.RefreshEndEventType;
+                return e[2].TryGetValue(out string? s) && s == name;
             }
         }
 
@@ -1327,31 +1349,39 @@ namespace Opc.Ua.History.Tests
             SimpleAttributeOperand severity = AlarmsAndConditionsEventProbe.Select(ObjectTypeIds.BaseEventType, BrowseNames.Severity);
             SimpleAttributeOperand source = AlarmsAndConditionsEventProbe.Select(ObjectTypeIds.BaseEventType, BrowseNames.SourceName);
             SimpleAttributeOperand type = AlarmsAndConditionsEventProbe.Select(ObjectTypeIds.BaseEventType, BrowseNames.EventType);
+            SimpleAttributeOperand condition = AlarmsAndConditionsEventProbe.Select(ObjectTypeIds.ConditionType, BrowseNames.ConditionName);
+            DataValue conditionNameValue = await ReadChildValueAsync(alarm, BrowseNames.ConditionName).ConfigureAwait(false);
+            Assert.That(conditionNameValue.WrappedValue.TryGetValue(out string? conditionName), Is.True);
+            // The sample has fewer distinct SourceNames than OR branches, so 004 and
+            // 005 tell the branches apart by ConditionName: every branch matches
+            // ordinary condition events of its own, none relies on refresh markers.
+            string[] names = await DistinctAlarmValuesAsync(BrowseNames.ConditionName, 3, conditionName).ConfigureAwait(false);
             var isSource = new LiteralOperand(new Variant(sourceName));
-            var refreshEnd = new LiteralOperand(new Variant(ObjectTypeIds.RefreshEndEventType));
-            var refreshStart = new LiteralOperand(new Variant(ObjectTypeIds.RefreshStartEventType));
+            var isFirst = new LiteralOperand(new Variant(names[0]));
+            var isSecond = new LiteralOperand(new Variant(names[1]));
+            var isThird = new LiteralOperand(new Variant(names[2]));
 
-            // 004: (EventType == RefreshStart) OR (EventType == RefreshEnd) OR (SourceName == source)
+            // 004: (ConditionName == first) OR (ConditionName == second) OR (ConditionName == third)
             var or3 = new ContentFilter
             {
                 Elements =
                 [
                     Element(FilterOperator.Or, new ElementOperand { Index = 1 }, new ElementOperand { Index = 2 }),
                     Element(FilterOperator.Or, new ElementOperand { Index = 3 }, new ElementOperand { Index = 4 }),
-                    Element(FilterOperator.Equals, source, isSource),
-                    Element(FilterOperator.Equals, type, refreshStart),
-                    Element(FilterOperator.Equals, type, refreshEnd)
+                    Element(FilterOperator.Equals, condition, isFirst),
+                    Element(FilterOperator.Equals, condition, isSecond),
+                    Element(FilterOperator.Equals, condition, isThird)
                 ]
             };
-            // 005: ((SourceName == source) AND (Severity >= 1)) OR (EventType == RefreshEnd)
+            // 005: ((ConditionName == first) AND (Severity >= 1)) OR (ConditionName == second)
             var mixed = new ContentFilter
             {
                 Elements =
                 [
                     Element(FilterOperator.Or, new ElementOperand { Index = 1 }, new ElementOperand { Index = 2 }),
                     Element(FilterOperator.And, new ElementOperand { Index = 3 }, new ElementOperand { Index = 4 }),
-                    Element(FilterOperator.Equals, type, refreshEnd),
-                    Element(FilterOperator.Equals, source, isSource),
+                    Element(FilterOperator.Equals, condition, isSecond),
+                    Element(FilterOperator.Equals, condition, isFirst),
                     Element(FilterOperator.GreaterThanOrEqual, severity, new LiteralOperand(new Variant((ushort)1)))
                 ]
             };
@@ -1367,23 +1397,25 @@ namespace Opc.Ua.History.Tests
             };
             Func<ArrayOf<Variant>, bool>[] accepts =
             [
-                e => IsType(e, ObjectTypeIds.RefreshStartEventType) || IsType(e, ObjectTypeIds.RefreshEndEventType) || IsSource(e),
-                e => IsType(e, ObjectTypeIds.RefreshEndEventType) || IsSource(e),
+                e => names.Any(n => HasCondition(e, n)),
+                e => (HasCondition(e, names[0]) && e[1].TryGetValue(out ushort sev) && sev >= 1) || HasCondition(e, names[1]),
                 IsSource
             ];
             await using AlarmsAndConditionsEventProbe probe = await AlarmsAndConditionsEventProbe.CreateAsync(
                 Session,
-                new EventFilter { SelectClauses = [type, severity, source], WhereClause = or3 },
-                new EventFilter { SelectClauses = [type, severity, source], WhereClause = mixed },
-                new EventFilter { SelectClauses = [type, severity, source], WhereClause = duplicate }).ConfigureAwait(false);
+                new EventFilter { SelectClauses = [type, severity, source, condition], WhereClause = or3 },
+                new EventFilter { SelectClauses = [type, severity, source, condition], WhereClause = mixed },
+                new EventFilter { SelectClauses = [type, severity, source, condition], WhereClause = duplicate }).ConfigureAwait(false);
             for (int i = 0; i < 3; i++)
             {
                 Assert.That(StatusCode.IsGood(probe.Results[i].StatusCode), Is.True, $"Filter {i}: {probe.Results[i].StatusCode}");
             }
             await probe.ConditionRefreshAsync().ConfigureAwait(false);
             bool all = await probe.WaitForAsync(
-                p => p.Events(0).Any(IsSource) && p.Events(0).Any(e => IsType(e, ObjectTypeIds.RefreshStartEventType)) &&
-                    p.Events(1).Any(IsSource) && p.Events(2).Any(IsSource),
+                p => names.All(n => p.Events(0).Any(e => !IsRefresh(e) && HasCondition(e, n))) &&
+                    p.Events(1).Any(e => !IsRefresh(e) && HasCondition(e, names[0])) &&
+                    p.Events(1).Any(e => !IsRefresh(e) && HasCondition(e, names[1])) &&
+                    p.Events(2).Any(e => !IsRefresh(e) && IsSource(e)),
                 s_cycle).ConfigureAwait(false);
             Assert.That(all, Is.True, "Every filter delivers events.");
             for (int i = 0; i < 3; i++)
@@ -1396,12 +1428,17 @@ namespace Opc.Ua.History.Tests
 
             bool IsSource(ArrayOf<Variant> e)
             {
-                return e[2].TryGetValue(out string? s) && s == sourceName;
+                return HasSource(e, sourceName);
             }
 
-            static bool IsType(ArrayOf<Variant> e, NodeId t)
+            static bool HasCondition(ArrayOf<Variant> e, string name)
             {
-                return e[0].TryGetValue(out NodeId actual) && actual == t;
+                return e[3].TryGetValue(out string? s) && s == name;
+            }
+
+            static bool HasSource(ArrayOf<Variant> e, string? name)
+            {
+                return e[2].TryGetValue(out string? s) && s == name;
             }
         }
 
@@ -1639,6 +1676,40 @@ namespace Opc.Ua.History.Tests
         {
             return e.Count > 0 && e[0].TryGetValue(out NodeId t) &&
                 (t == ObjectTypeIds.RefreshStartEventType || t == ObjectTypeIds.RefreshEndEventType);
+        }
+
+        /// <summary>
+        /// Returns <paramref name="count"/> distinct string values of the
+        /// <paramref name="browseName"/> property of the CTT alarm instances,
+        /// <paramref name="first"/> first, or marks the test inconclusive when the
+        /// server exposes fewer.
+        /// </summary>
+        private async Task<string[]> DistinctAlarmValuesAsync(string browseName, int count, string? first)
+        {
+            var names = new List<string>();
+            if (!string.IsNullOrEmpty(first))
+            {
+                names.Add(first);
+            }
+            foreach (NodeId alarm in AlarmInstances.Values)
+            {
+                if (names.Count >= count)
+                {
+                    break;
+                }
+                DataValue value = await ReadChildValueAsync(alarm, browseName).ConfigureAwait(false);
+                if (value.WrappedValue.TryGetValue(out string? name) &&
+                    !string.IsNullOrEmpty(name) &&
+                    !names.Contains(name))
+                {
+                    names.Add(name);
+                }
+            }
+            if (names.Count < count)
+            {
+                Assert.Inconclusive($"The alarm instances have only {names.Count} distinct {browseName} values; {count} are needed.");
+            }
+            return [.. names];
         }
 
         private static NodeId ConditionIdOf(ArrayOf<Variant> fields, int index)

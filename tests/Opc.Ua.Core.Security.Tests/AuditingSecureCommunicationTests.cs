@@ -317,9 +317,13 @@ namespace Opc.Ua.Core.Security.Tests
                     s.Dispose();
                     Assert.Fail("A wrong password must be rejected.");
                 }
-                catch (ServiceResultException)
+                catch (ServiceResultException ex) when (
+                    ex.StatusCode == StatusCodes.BadUserAccessDenied ||
+                    ex.StatusCode == StatusCodes.BadIdentityTokenRejected ||
+                    ex.StatusCode == StatusCodes.BadIdentityTokenInvalid)
                 {
-                    // expected
+                    // expected: the identity is rejected; any other failure (a
+                    // transport error before ActivateSession) fails the test.
                 }
                 return user;
             }
@@ -348,9 +352,12 @@ namespace Opc.Ua.Core.Security.Tests
                     s.Dispose();
                     Assert.Fail("An expired certificate must be rejected.");
                 }
-                catch (ServiceResultException)
+                catch (ServiceResultException ex) when (
+                    ex.StatusCode == StatusCodes.BadCertificateTimeInvalid ||
+                    ex.StatusCode == StatusCodes.BadCertificateIssuerTimeInvalid)
                 {
-                    // expected
+                    // expected: the time-validity check rejects the certificate;
+                    // any other failure fails the test.
                 }
             }
             return string.Empty;
