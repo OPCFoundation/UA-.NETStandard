@@ -6851,10 +6851,32 @@ namespace Opc.Ua.Server
 
                 try
                 {
-                    await io.WriteAsync(callbackContext, batch).ConfigureAwait(false);
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        // a cancelled request starts no further value I/O.
+                        for (int jj = 0; jj < batch.Length; jj++)
+                        {
+                            batch[jj].Result = new AttributeWriteResult(StatusCodes.BadRequestCancelledByClient);
+                        }
+                    }
+                    else
+                    {
+                        await io.WriteAsync(callbackContext, batch).ConfigureAwait(false);
+                    }
                 }
-                catch (Exception e) when (e is not OperationCanceledException ||
-                    !cancellationToken.IsCancellationRequested)
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    // the writes the value I/O accepted before the cancellation are on the
+                    // device and still complete below; the others are cancelled.
+                    for (int jj = 0; jj < batch.Length; jj++)
+                    {
+                        if (!ServiceResult.IsGood(batch[jj].Result.Result))
+                        {
+                            batch[jj].Result = new AttributeWriteResult(StatusCodes.BadRequestCancelledByClient);
+                        }
+                    }
+                }
+                catch (Exception e)
                 {
                     ServiceResult error = ServiceResult.Create(
                         e, StatusCodes.BadUnexpectedError, "Failed to write the external values.");
@@ -6887,8 +6909,9 @@ namespace Opc.Ua.Server
 
                 if (ServiceResult.IsGood(result))
                 {
-                    // updates to source finished - report changes to monitored items.
-                    await write.Variable.ClearChangeMasksAsync(systemContext, write.InMemory, cancellationToken)
+                    // updates to source finished - report changes to monitored items, also
+                    // when the request was cancelled meanwhile: the value is on the device.
+                    await write.Variable.ClearChangeMasksAsync(systemContext, write.InMemory, CancellationToken.None)
                         .ConfigureAwait(false);
                 }
 

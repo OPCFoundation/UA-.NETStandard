@@ -328,6 +328,44 @@ namespace Opc.Ua.Server.Tests
             Assert.That(stored.Value, Is.EqualTo(new Variant(5)));
         }
 
+        /// <summary>
+        /// Verifies that a Write request cancelled while a value I/O writes still completes
+        /// the writes that value I/O accepted, cancels the rest, and starts no further value
+        /// I/O.
+        /// </summary>
+        [Test]
+        public async Task CancelledExternalWritesCompleteWhatWasWrittenAsync()
+        {
+            using ITestNodeManager manager = CreateManager();
+            using var cts = new CancellationTokenSource();
+            var cancelling = new CancellingValueIo(cts);
+            var later = new RecordingValueMonitor();
+            BaseDataVariableState written = await AddVariableAsync(manager, "Written", 0).ConfigureAwait(false);
+            BaseDataVariableState interrupted = await AddVariableAsync(manager, "Interrupted", 0).ConfigureAwait(false);
+            BaseDataVariableState skipped = await AddVariableAsync(manager, "Skipped", 0).ConfigureAwait(false);
+            written.ValueSource = new ExternalValueSource(cancelling, "w");
+            interrupted.ValueSource = new ExternalValueSource(cancelling, "i");
+            skipped.ValueSource = new ExternalValueSource(later, "s");
+
+            ServiceResult[] errors = await NodeManagerOperations.WriteAsync(
+                manager,
+                new OperationContext(new RequestHeader(), null, RequestType.Write, RequestLifetime.None),
+                [
+                new WriteValue { NodeId = written.NodeId, AttributeId = Attributes.Value, Value = new DataValue(new Variant(10)) },
+                new WriteValue { NodeId = interrupted.NodeId, AttributeId = Attributes.Value, Value = new DataValue(new Variant(11)) },
+                new WriteValue { NodeId = skipped.NodeId, AttributeId = Attributes.Value, Value = new DataValue(new Variant(12)) }
+                ],
+                cts.Token).ConfigureAwait(false);
+
+            Assert.That(ServiceResult.IsGood(errors[0]), Is.True, errors[0]?.ToString());
+            Assert.That(written.Value, Is.EqualTo(new Variant(10)));
+            Assert.That(errors[1].StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadRequestCancelledByClient));
+            Assert.That(interrupted.Value, Is.EqualTo(new Variant(0)));
+            Assert.That(errors[2].StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadRequestCancelledByClient));
+            Assert.That(skipped.Value, Is.EqualTo(new Variant(0)));
+            Assert.That(later.WriteBatches, Is.Empty, "a cancelled request starts no further value I/O");
+        }
+
         private TestableAsyncCustomNodeManager CreateManager(ValueSamplingPolicy policy)
         {
             var manager = new TestableAsyncCustomNodeManager(
