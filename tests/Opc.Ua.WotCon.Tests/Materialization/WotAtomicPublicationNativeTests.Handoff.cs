@@ -974,6 +974,96 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             await removed.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Remove prepares again from the live serving state when a concurrent serving write rejected
+        /// its commit before anything was published.
+        /// </summary>
+        [Test]
+        public async Task RemovePreparesAgainAfterServingReferenceConflictAsync()
+        {
+            await using var harness = new SocketFreePublicationHarness();
+            INodeManagerLifecycle lifecycle = harness.Server.NodeManagerLifecycle;
+            WotProjectionHandle added = await new LifecycleWotProjectionHost(lifecycle).AddAsync(
+                AdmissionDocument("conflict-remove", "urn:wot:conflict-remove")).ConfigureAwait(false);
+            NodeId root = AdmissionRoot(harness.Data, "urn:wot:conflict-remove");
+            var conflicts = new ConflictInjection(2);
+            var host = new LifecycleWotProjectionHost(new ConflictInjectingLifecycle(lifecycle, conflicts));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+
+            LifecycleResult? removed = await host.RemoveAsync(added, timeout.Token).ConfigureAwait(false);
+
+            Assert.That(removed, Is.Not.Null);
+            Assert.That(removed!.CleanupFailure, Is.Null);
+            await removed.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
+            Assert.That(conflicts.Prepared, Is.EqualTo(3), "Each rejected commit must be prepared again.");
+            Assert.That(
+                await harness.Data.NodeManager.FindNodeInAddressSpaceAsync(root).ConfigureAwait(false),
+                Is.Null);
+            Assert.That(lifecycle.Registrations.ToList().Any(
+                value => value.Id == added.Registration!.Id), Is.False);
+        }
+
+        /// <summary>
+        /// Add prepares again after a serving reference conflict and publishes the projection once.
+        /// </summary>
+        [Test]
+        public async Task AddPreparesAgainAfterServingReferenceConflictAsync()
+        {
+            await using var harness = new SocketFreePublicationHarness();
+            INodeManagerLifecycle lifecycle = harness.Server.NodeManagerLifecycle;
+            long revisionBefore = lifecycle.Revision;
+            var conflicts = new ConflictInjection(1);
+            var host = new LifecycleWotProjectionHost(new ConflictInjectingLifecycle(lifecycle, conflicts));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+
+            WotProjectionHandle added = await host.AddAsync(
+                AdmissionDocument("conflict-add", "urn:wot:conflict-add"), timeout.Token).ConfigureAwait(false);
+
+            Assert.That(conflicts.Prepared, Is.EqualTo(2));
+            Assert.That(lifecycle.Revision, Is.EqualTo(revisionBefore + 1),
+                "The rejected attempt must not publish a routing revision.");
+            Assert.That(
+                await harness.Data.NodeManager.FindNodeInAddressSpaceAsync(
+                    AdmissionRoot(harness.Data, "urn:wot:conflict-add")).ConfigureAwait(false),
+                Is.Not.Null);
+            LifecycleResult? removed = await new LifecycleWotProjectionHost(lifecycle)
+                .RemoveAsync(added, timeout.Token).ConfigureAwait(false);
+            Assert.That(removed, Is.Not.Null);
+            await removed!.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Remove stops preparing again after a bounded number of conflicts and leaves the projection routed.
+        /// </summary>
+        [Test]
+        public async Task RemoveFailsAfterRepeatedServingReferenceConflictsAsync()
+        {
+            await using var harness = new SocketFreePublicationHarness();
+            INodeManagerLifecycle lifecycle = harness.Server.NodeManagerLifecycle;
+            var host = new LifecycleWotProjectionHost(lifecycle);
+            WotProjectionHandle added = await host.AddAsync(
+                AdmissionDocument("conflict-exhausted", "urn:wot:conflict-exhausted")).ConfigureAwait(false);
+            NodeId root = AdmissionRoot(harness.Data, "urn:wot:conflict-exhausted");
+            long revisionBefore = lifecycle.Revision;
+            var conflicts = new ConflictInjection(int.MaxValue);
+            var conflicted = new LifecycleWotProjectionHost(new ConflictInjectingLifecycle(lifecycle, conflicts));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+
+            await Assert.ThatAsync(
+                () => conflicted.RemoveAsync(added, timeout.Token).AsTask(),
+                Throws.InstanceOf<NodeManagerLifecycleConflictException>()).ConfigureAwait(false);
+
+            Assert.That(conflicts.Prepared, Is.EqualTo(5));
+            Assert.That(lifecycle.Revision, Is.EqualTo(revisionBefore));
+            Assert.That(
+                await harness.Data.NodeManager.FindNodeInAddressSpaceAsync(root).ConfigureAwait(false),
+                Is.Not.Null,
+                "A removal that never committed must leave the projection routed.");
+            LifecycleResult? removed = await host.RemoveAsync(added, timeout.Token).ConfigureAwait(false);
+            Assert.That(removed, Is.Not.Null);
+            await removed!.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
+        }
+
         private static TaskCompletionSource<bool> NewAdmissionSignal()
         {
             return new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1124,6 +1214,181 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             public ValueTask DisposeAsync()
             {
                 return inner.DisposeAsync();
+            }
+        }
+
+        /// <summary>
+        /// Counts preparations and rejects the first commits as a concurrent serving write would.
+        /// </summary>
+        private sealed class ConflictInjection(int conflicts)
+        {
+            private int m_remaining = conflicts;
+            private int m_prepared;
+
+            public int Prepared => Volatile.Read(ref m_prepared);
+
+            public void OnPrepared()
+            {
+                Interlocked.Increment(ref m_prepared);
+            }
+
+            public bool TryConsumeConflict()
+            {
+                while (true)
+                {
+                    int remaining = Volatile.Read(ref m_remaining);
+                    if (remaining <= 0)
+                    {
+                        return false;
+                    }
+                    if (Interlocked.CompareExchange(ref m_remaining, remaining - 1, remaining) == remaining)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        private sealed class ConflictInjectingLifecycle(
+            INodeManagerLifecycle inner,
+            ConflictInjection conflicts) : INodeManagerLifecycle
+        {
+            public long Revision => inner.Revision;
+
+            public ArrayOf<NodeManagerSlot> Slots => inner.Slots;
+
+            public ArrayOf<NodeManagerRegistration> Registrations => inner.Registrations;
+
+            public bool IsShuttingDown => inner.IsShuttingDown;
+
+            public ILifecycleCapture CaptureChanges()
+            {
+                return new ConflictInjectingCapture(inner.CaptureChanges(), conflicts);
+            }
+
+            public ValueTask<IPreparedChanges> PrepareAsync(
+                ArrayOf<LifecycleChange> changes,
+                CancellationToken cancellationToken = default)
+            {
+                return inner.PrepareAsync(changes, cancellationToken);
+            }
+        }
+
+        private sealed class ConflictInjectingCapture(
+            ILifecycleCapture inner,
+            ConflictInjection conflicts) : ILifecycleCapture
+        {
+            public async ValueTask<ILifecycleWriter> BeginAsync(CancellationToken cancellationToken = default)
+            {
+                ILifecycleWriter writer = await inner.BeginAsync(cancellationToken).ConfigureAwait(false);
+                return new ConflictInjectingWriter(writer, conflicts);
+            }
+        }
+
+        private sealed class ConflictInjectingWriter(
+            ILifecycleWriter inner,
+            ConflictInjection conflicts) : ILifecycleWriter
+        {
+            public bool IsCurrent => inner.IsCurrent;
+
+            public async ValueTask<IPreparedChanges> PrepareAsync(
+                ArrayOf<LifecycleChange> changes,
+                CancellationToken cancellationToken = default)
+            {
+                IPreparedChanges prepared = await inner.PrepareAsync(changes, cancellationToken)
+                    .ConfigureAwait(false);
+                conflicts.OnPrepared();
+                return new ConflictInjectingPreparedChanges((IInternalPreparedChanges)prepared, conflicts);
+            }
+
+            public ValueTask ValidateAsync(
+                ArrayOf<LifecycleChange> changes,
+                Func<IPreparedChanges, CancellationToken, ValueTask> inspectAsync,
+                CancellationToken cancellationToken = default)
+            {
+                return inner.ValidateAsync(changes, inspectAsync, cancellationToken);
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                return inner.DisposeAsync();
+            }
+        }
+
+        /// <summary>
+        /// Rejects a commit before publication, as the lifecycle does when serving references
+        /// changed between reference preparation and reservation.
+        /// </summary>
+        private sealed class ConflictInjectingPreparedChanges(
+            IInternalPreparedChanges inner,
+            ConflictInjection conflicts) : IInternalPreparedChanges
+        {
+            public ArrayOf<NodeManagerSlot> Slots => inner.Slots;
+
+            public bool IsCommitted => inner.IsCommitted;
+
+            public ArrayOf<NodeManagerRegistrationSnapshot> Registrations => inner.Registrations;
+
+            public ValueTask<LifecycleResult> CommitAsync(
+                Func<CancellationToken, ValueTask>? decideAsync = null,
+                CancellationToken cancellationToken = default)
+            {
+                ThrowIfConflicted();
+                return inner.CommitAsync(decideAsync, cancellationToken);
+            }
+
+            public ValueTask<LifecycleResult> CommitAsync(
+                Func<CancellationToken, ValueTask>? decideAsync,
+                Action publishCommittedState,
+                CancellationToken cancellationToken = default)
+            {
+                ThrowIfConflicted();
+                return inner.CommitAsync(decideAsync, publishCommittedState, cancellationToken);
+            }
+
+            public ValueTask<LifecycleResult> CommitWithDecisionAsync(
+                Func<NodeManagerDecisionContext, CancellationToken, ValueTask> decideAsync,
+                Action? publishCommittedState = null,
+                CancellationToken cancellationToken = default)
+            {
+                ThrowIfConflicted();
+                return inner.CommitWithDecisionAsync(decideAsync, publishCommittedState, cancellationToken);
+            }
+
+            public ValueTask<LifecycleResult> CommitInMemoryAsync(
+                NodeManagerDecisionContext decisionContext,
+                CancellationToken cancellationToken)
+            {
+                return inner.CommitInMemoryAsync(decisionContext, cancellationToken);
+            }
+
+            public void SetMetadata(NodeManagerSlot slot, INodeManagerReadImage metadata)
+            {
+                inner.SetMetadata(slot, metadata);
+            }
+
+            public void SetMetadata(INodeManagerReadImage metadata)
+            {
+                inner.SetMetadata(metadata);
+            }
+
+            public ValueTask DisposeAsync(NodeManagerDecisionContext decisionContext)
+            {
+                return inner.DisposeAsync(decisionContext);
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                return inner.DisposeAsync();
+            }
+
+            private void ThrowIfConflicted()
+            {
+                if (conflicts.TryConsumeConflict())
+                {
+                    throw new NodeManagerLifecycleConflictException(
+                        "Serving references changed during preparation.");
+                }
             }
         }
 
