@@ -135,6 +135,7 @@ namespace Opc.Ua.Server.Tests.Compliance
         /// </summary>
         [Test]
         [Property("Compliance", "Startup and Initialization | 9.1-005")]
+        [Property("Compliance", "Interoperability | Discovery-ConnectLDS")]
         public async Task ServerRegistersWithDiscoveryServerByDefaultAsync()
         {
             var defaults = new ServerConfiguration();
@@ -165,6 +166,19 @@ namespace Opc.Ua.Server.Tests.Compliance
             {
                 await Task.Delay(200, cts.Token).ConfigureAwait(false);
             }
+
+            // Interoperability Discovery-ConnectLDS: a client connects to the
+            // LDS and finds the registered server there.
+            var endpointConfiguration = EndpointConfiguration.Create();
+            endpointConfiguration.OperationTimeout = 10000;
+            using DiscoveryClient client = await DiscoveryClient.CreateAsync(
+                new Uri(registrationEndpoint.EndpointUrl!),
+                endpointConfiguration,
+                m_telemetry).ConfigureAwait(false);
+            ArrayOf<ApplicationDescription> servers =
+                await client.FindServersAsync(default).ConfigureAwait(false);
+            Assert.That(servers.ToArray()!.Select(s => s.ApplicationUri), Does.Contain(applicationUri),
+                "FindServers on the LDS returns the registered server");
         }
 
         /// <summary>

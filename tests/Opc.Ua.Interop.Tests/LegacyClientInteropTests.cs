@@ -270,7 +270,6 @@ namespace Opc.Ua.Interop.Tests
                     data.SetProperty("Compliance", "Interoperability | Attributes-ReadArray");
                     break;
                 case "FindServers":
-                    data.SetProperty("Compliance", "Interoperability | Discovery-ConnectLDS");
                     data.SetProperty("Compliance", "Interoperability | Discovery-GetEndpoints");
                     break;
                 case "ActivateSessionChangeUser":

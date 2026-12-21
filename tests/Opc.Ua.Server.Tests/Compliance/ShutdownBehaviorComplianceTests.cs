@@ -37,8 +37,7 @@ namespace Opc.Ua.Server.Tests.Compliance
     {
 
         /// <summary>
-        /// ShutdownDelay in seconds. It stays below the 5 s teardown watchdog
-        /// of the server fixture, so the fixture stop measures the real stop.
+        /// ShutdownDelay in seconds.
         /// </summary>
         private const int kShutdownDelay = 3;
 
@@ -309,10 +308,14 @@ namespace Opc.Ua.Server.Tests.Compliance
 
         private async Task<TimeSpan> StopServerAsync()
         {
-            ServerFixture<ReferenceServer> server = m_server!;
-            m_server = null;
+            // Stop the server itself, not the fixture: the fixture logs and
+            // suppresses stop failures and bounds the stop with its own 5 s
+            // watchdog. A failed or hung stop fails the test here; the
+            // fixture stays for the cleanup in TearDownAsync.
+            ReferenceServer server = m_server!.Server;
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(kShutdownDelay + 15));
             var stopwatch = Stopwatch.StartNew();
-            await server.StopAsync().ConfigureAwait(false);
+            await server.StopAsync(cts.Token).ConfigureAwait(false);
             return stopwatch.Elapsed;
         }
 
@@ -391,6 +394,8 @@ namespace Opc.Ua.Server.Tests.Compliance
         {
             private readonly TaskCompletionSource<bool> m_shutdown =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly TaskCompletionSource<bool> m_countdown =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
             private readonly List<uint> m_secondsTillShutdown = [];
 
             public ClientObserver(Client.ISession session, bool monitorsServerStatus)
@@ -446,18 +451,30 @@ namespace Opc.Ua.Server.Tests.Compliance
                         {
                             m_secondsTillShutdown.Add(value);
                         }
+                        if (value > 0)
+                        {
+                            m_countdown.TrySetResult(true);
+                        }
                     }
                 };
                 subscription.AddItem(state);
                 subscription.AddItem(seconds);
             }
 
+            /// <summary>
+            /// Waits for State = Shutdown and a positive SecondsTillShutdown.
+            /// The two values arrive in separate notifications, so waiting
+            /// for the state alone can run ahead of the countdown.
+            /// </summary>
             public async Task WaitForShutdownAsync()
             {
-                Task completed = await Task.WhenAny(m_shutdown.Task, Task.Delay(s_observeTimeout))
-                    .ConfigureAwait(false);
+                Task timeout = Task.Delay(s_observeTimeout);
+                Task completed = await Task.WhenAny(m_shutdown.Task, timeout).ConfigureAwait(false);
                 Assert.That(completed, Is.SameAs(m_shutdown.Task),
                     "the client monitoring the ServerStatus did not see State = Shutdown");
+                completed = await Task.WhenAny(m_countdown.Task, timeout).ConfigureAwait(false);
+                Assert.That(completed, Is.SameAs(m_countdown.Task),
+                    "the client monitoring the ServerStatus did not see a positive SecondsTillShutdown");
             }
         }
     }

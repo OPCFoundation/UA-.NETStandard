@@ -4,6 +4,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -218,6 +219,10 @@ namespace Opc.Ua.Server.Tests.Compliance
                 catch (IOException)
                 {
                     // closed without an answer
+                }
+                catch (SocketException) when (!cts.IsCancellationRequested)
+                {
+                    // reset without an answer
                 }
                 error = await peer.ReadUntilErrorOrCloseAsync(cts.Token).ConfigureAwait(false);
                 Assert.That(error is null || StatusCode.IsBad(error.Value), Is.True);

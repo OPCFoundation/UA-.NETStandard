@@ -403,27 +403,76 @@ namespace Opc.Ua.Interop.LegacyPeer
         }
 
         /// <summary>
-        /// SetMonitoringMode disables sampling of an item and enables it
-        /// again; data is delivered again afterwards.
+        /// SetMonitoringMode moves an item on ServerStatus.CurrentTime (a
+        /// value that changes on every sample) through Disabled, Sampling and
+        /// Reporting. While Disabled or Sampling no data change is reported.
+        /// The item has a queue of 10, so the values sampled while in
+        /// Sampling mode are queued (OPC 10000-4 7.23) and, once Reporting
+        /// resumes, delivered: the first data change carries values sampled
+        /// between the switch to Sampling and the switch to Reporting.
         /// </summary>
         private static Task MonitoringModeSamplingAsync(ClientContext c)
         {
             return WithRawSessionAsync(c, async session =>
             {
-                uint id = await CreateRawDataSubscriptionAsync(c, session).ConfigureAwait(false);
+                uint id = await CreateRawDataSubscriptionAsync(c, session, queueSize: 10).ConfigureAwait(false);
                 Require(await PublishUntilDataAsync(c, session).ConfigureAwait(false), "no data while reporting");
+
                 SetMonitoringModeResponse disabled = await session.SetMonitoringModeAsync(null, id,
                     MonitoringMode.Disabled, new UInt32Collection { s_rawItemId }, c.Ct).ConfigureAwait(false);
                 Require(StatusCode.IsGood(disabled.Results[0]), "Disabled returned " + disabled.Results[0]);
+                await RequireNoDataAsync(c, session, "Disabled").ConfigureAwait(false);
+
                 SetMonitoringModeResponse sampling = await session.SetMonitoringModeAsync(null, id,
                     MonitoringMode.Sampling, new UInt32Collection { s_rawItemId }, c.Ct).ConfigureAwait(false);
                 Require(StatusCode.IsGood(sampling.Results[0]), "Sampling returned " + sampling.Results[0]);
+                await RequireNoDataAsync(c, session, "Sampling").ConfigureAwait(false);
+
                 SetMonitoringModeResponse reporting = await session.SetMonitoringModeAsync(null, id,
                     MonitoringMode.Reporting, new UInt32Collection { s_rawItemId }, c.Ct).ConfigureAwait(false);
                 Require(StatusCode.IsGood(reporting.Results[0]), "Reporting returned " + reporting.Results[0]);
-                Require(await PublishUntilDataAsync(c, session).ConfigureAwait(false), "no data after reporting again");
+                DateTime samplingFrom = sampling.ResponseHeader.Timestamp;
+                DateTime reportingFrom = reporting.ResponseHeader.Timestamp;
+                List<DataValue> first = [];
+                for (int ii = 0; ii < 20 && first.Count == 0; ii++)
+                {
+                    PublishResponse response = await session.PublishAsync(null, [], c.Ct).ConfigureAwait(false);
+                    first = [.. DataChanges(response)];
+                }
+                Require(first.Count > 0, "no data after reporting again");
+                Require(first.Any(v => v.ServerTimestamp > samplingFrom && v.ServerTimestamp < reportingFrom),
+                    $"none of the {first.Count} values delivered after Reporting ({string.Join(", ", first.Select(v => v.ServerTimestamp.ToString("O")))}) " +
+                    $"was sampled in Sampling mode ({samplingFrom:O} to {reportingFrom:O})");
                 await DeleteRawAsync(c, session, id).ConfigureAwait(false);
             });
+        }
+
+        /// <summary>
+        /// Drains what was queued before a mode change, then requires that
+        /// the next two Publish responses carry no data change.
+        /// </summary>
+        private static async Task RequireNoDataAsync(ClientContext c, ISession session, string mode)
+        {
+            await session.PublishAsync(null, [], c.Ct).ConfigureAwait(false);
+            for (int ii = 0; ii < 2; ii++)
+            {
+                PublishResponse response = await session.PublishAsync(null, [], c.Ct).ConfigureAwait(false);
+                Require(!DataChanges(response).Any(), "data change reported while the item is " + mode);
+            }
+        }
+
+        private static IEnumerable<DataValue> DataChanges(PublishResponse response)
+        {
+            foreach (ExtensionObject data in response.NotificationMessage.NotificationData)
+            {
+                if (data.Body is DataChangeNotification change)
+                {
+                    foreach (MonitoredItemNotification item in change.MonitoredItems)
+                    {
+                        yield return item.Value;
+                    }
+                }
+            }
         }
 
         /// <summary>
@@ -557,7 +606,7 @@ namespace Opc.Ua.Interop.LegacyPeer
             }
         }
 
-        private static async Task<uint> CreateRawDataSubscriptionAsync(ClientContext c, ISession session)
+        private static async Task<uint> CreateRawDataSubscriptionAsync(ClientContext c, ISession session, uint queueSize = 1)
         {
             CreateSubscriptionResponse created = await session
                 .CreateSubscriptionAsync(null, 100, 300, 10, 0, true, 0, c.Ct).ConfigureAwait(false);
@@ -573,7 +622,7 @@ namespace Opc.Ua.Interop.LegacyPeer
                         {
                             ClientHandle = kRawItemHandle,
                             SamplingInterval = 100,
-                            QueueSize = 1,
+                            QueueSize = queueSize,
                             DiscardOldest = true
                         }
                     }
