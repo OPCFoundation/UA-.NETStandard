@@ -745,8 +745,17 @@ namespace Opc.Ua.InformationModel.Tests
                     foreach (Variant value in MinMaxMid(type))
                     {
                         StatusCode sc = await WriteAsync(nodeId, value).ConfigureAwait(false);
-                        Assert.That(StatusCode.IsGood(sc) || sc == StatusCodes.BadOutOfRange, Is.True,
-                            $"Writing {value} to {id} returned {sc}.");
+                        if (withInstrumentRange)
+                        {
+                            // A value outside the InstrumentRange may be rejected; the value then stays.
+                            Assert.That(StatusCode.IsGood(sc) || sc == StatusCodes.BadOutOfRange, Is.True,
+                                $"Writing {value} to {id} returned {sc}.");
+                        }
+                        else
+                        {
+                            Assert.That(StatusCode.IsGood(sc), Is.True,
+                                $"Without an InstrumentRange writing {value} to {id} must succeed, returned {sc}.");
+                        }
                         if (StatusCode.IsGood(sc))
                         {
                             Assert.That(await ReadGoodValueAsync(nodeId).ConfigureAwait(false),

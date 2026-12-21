@@ -518,14 +518,17 @@ namespace Opc.Ua.InformationModel.Tests
         /// <summary>
         /// Calls Publish until a data change of <paramref name="subscriptionId"/>
         /// with <paramref name="clientHandle"/> matches <paramref name="predicate"/>
-        /// or the timeout elapses. Returns the matching value or null.
+        /// or the timeout elapses. Returns the matching value or null. Notifications of the
+        /// same client handle that follow the match in the same Publish response are added to
+        /// <paramref name="remainder"/> when it is given.
         /// </summary>
         public static async Task<DataValue?> WaitForDataChangeAsync(
             ISession session,
             uint subscriptionId,
             uint clientHandle,
             Func<DataValue, bool> predicate,
-            int timeoutMs = 10_000)
+            int timeoutMs = 10_000,
+            List<DataValue>? remainder = null)
         {
             var sw = Stopwatch.StartNew();
             var acks = new List<SubscriptionAcknowledgement>();
@@ -551,6 +554,7 @@ namespace Opc.Ua.InformationModel.Tests
                 {
                     continue;
                 }
+                DataValue? match = null;
                 foreach (ExtensionObject eo in response.NotificationMessage.NotificationData)
                 {
                     if (!eo.TryGetValue(out DataChangeNotification? dcn) ||
@@ -560,11 +564,23 @@ namespace Opc.Ua.InformationModel.Tests
                     }
                     foreach (MonitoredItemNotification min in dcn.MonitoredItems)
                     {
-                        if (min.ClientHandle == clientHandle && predicate(min.Value))
+                        if (min.ClientHandle != clientHandle)
                         {
-                            return min.Value;
+                            continue;
+                        }
+                        if (match != null)
+                        {
+                            remainder?.Add(min.Value);
+                        }
+                        else if (predicate(min.Value))
+                        {
+                            match = min.Value;
                         }
                     }
+                }
+                if (match != null)
+                {
+                    return match;
                 }
             }
             return null;

@@ -320,7 +320,8 @@ namespace Opc.Ua.InformationModel.Tests
             {
                 try
                 {
-                    await PublishOnceAsync(session, acks, null, null, 2000).ConfigureAwait(false);
+                    // Keep events from this response: it may carry new notifications too.
+                    await PublishOnceAsync(session, acks, events, null, 2000).ConfigureAwait(false);
                 }
                 catch (ServiceResultException)
                 {

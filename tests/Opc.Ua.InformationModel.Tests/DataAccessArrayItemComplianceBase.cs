@@ -421,14 +421,17 @@ namespace Opc.Ua.InformationModel.Tests
                     Assert.That(result, Is.EqualTo(StatusCodes.Good), $"Write [{indexRange}] failed.");
                 }
 
+                var sameResponse = new List<DataValue>();
                 DataValue? change = await WaitForDataChangeAsync(
-                    Session, subscriptionId, kClientHandle, isExpected).ConfigureAwait(false);
+                    Session, subscriptionId, kClientHandle, isExpected, remainder: sameResponse).ConfigureAwait(false);
                 Assert.That(change, Is.Not.Null, "No data change with the written value received.");
                 Assert.That(StatusCode.IsGood(change!.Value.StatusCode), Is.True);
 
                 if (write == ArrayWrite.AllElements)
                 {
-                    // Publish again: the value did not change, so no further notification.
+                    // Neither the rest of the matching response nor a later Publish may carry
+                    // another notification: the value did not change again.
+                    Assert.That(sameResponse, Is.Empty, "Unexpected duplicate data change in the same response.");
                     List<DataValue> more = await CollectDataChangesAsync(
                         Session, subscriptionId, kClientHandle, 1000).ConfigureAwait(false);
                     Assert.That(more, Is.Empty, "Unexpected data change without a value change.");

@@ -158,7 +158,7 @@ namespace Opc.Ua.InformationModel.Tests
         [Property("Compliance", "Base Info Server Capabilities | 023")]
         public async Task AddRoleWithEmptyNameFailsAsync()
         {
-            CallMethodResult add = await AddRoleAsync(m_admin, string.Empty, "http://opcfoundation.org/ctt")
+            CallMethodResult add = await AddRoleAsync(m_admin, string.Empty, string.Empty)
                 .ConfigureAwait(false);
             Assert.That(add.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
@@ -777,9 +777,9 @@ namespace Opc.Ua.InformationModel.Tests
             NodeId add = await RequireRoleMethodAsync(m_appRole, "AddEndpoint").ConfigureAwait(false);
             CallMethodResult result = await CallAsync(
                 m_admin, m_appRole, add,
-                Variant.From("opc.tcp://ctt-compliance-host:4840"), Variant.From(true)).ConfigureAwait(false);
-            Assert.That(result.StatusCode.Code,
-                Is.EqualTo(StatusCodes.BadTooManyArguments).Or.EqualTo(StatusCodes.BadInvalidArgument));
+                Variant.FromStructure(Endpoint("opc.tcp://ctt-compliance-host:4840")),
+                Variant.From(true)).ConfigureAwait(false);
+            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadTooManyArguments));
             Assert.That(await ReadEndpointsAsync().ConfigureAwait(false), Is.Empty);
         }
 
@@ -897,9 +897,9 @@ namespace Opc.Ua.InformationModel.Tests
             NodeId remove = await RequireRoleMethodAsync(m_appRole, "RemoveEndpoint").ConfigureAwait(false);
             CallMethodResult result = await CallAsync(
                 m_admin, m_appRole, remove,
-                Variant.From("opc.tcp://ctt-compliance-host:4840"), Variant.From(true)).ConfigureAwait(false);
-            Assert.That(result.StatusCode.Code,
-                Is.EqualTo(StatusCodes.BadTooManyArguments).Or.EqualTo(StatusCodes.BadInvalidArgument));
+                Variant.FromStructure(Endpoint("opc.tcp://ctt-compliance-host:4840")),
+                Variant.From(true)).ConfigureAwait(false);
+            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadTooManyArguments));
         }
 
         [Test]

@@ -515,6 +515,16 @@ namespace Opc.Ua.InformationModel.Tests
                 .ConfigureAwait(false);
             try
             {
+                // Link x/2 items first so that the measured call removes existing links.
+                SetTriggeringResponse setup = await Session.SetTriggeringAsync(
+                    null,
+                    subscriptionId,
+                    trigger,
+                    items.Take((int)half).ToArray().ToArrayOf(),
+                    default,
+                    CancellationToken.None).ConfigureAwait(false);
+                Assert.That(setup.AddResults.ToArray()!.All(r => r == StatusCodes.Good), Is.True);
+
                 SetTriggeringResponse response = await Session.SetTriggeringAsync(
                     null,
                     subscriptionId,
@@ -526,6 +536,8 @@ namespace Opc.Ua.InformationModel.Tests
                 Assert.That(response.AddResults.Count, Is.EqualTo((int)half));
                 Assert.That(response.AddResults.ToArray()!.All(r => r == StatusCodes.Good), Is.True);
                 Assert.That(response.RemoveResults.Count, Is.EqualTo((int)half));
+                Assert.That(response.RemoveResults.ToArray()!.All(r => r == StatusCodes.Good), Is.True,
+                    "Every link created before must be removed successfully.");
             }
             finally
             {
