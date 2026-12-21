@@ -583,8 +583,11 @@ the fastest sampling interval of the enabled items changes, and
 `StopMonitoringAsync` when the last one is deleted or disabled; each call batches
 the values of one monitor. A value reported through `MonitoredValue.ReportAsync`
 goes to the pushed items of the variable without a read, after each
-subscriber's access checks, and does not change the value stored on the node.
-Reports of a stopped value are ignored. `AsyncCustomNodeManager.GetMonitoredValue`
+subscriber's access checks. It is also stored as the node's cached value,
+status code and timestamp (`BaseVariableState.Value`), so code in the server
+sees the latest reported value; a Read service call still reads the source.
+A stopped value reaches no item, but its reports still update the cache.
+`AsyncCustomNodeManager.GetMonitoredValue`
 returns the current monitored value of a variable.
 
 #### Concurrency contract for value sources

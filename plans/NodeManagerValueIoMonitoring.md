@@ -122,8 +122,11 @@ the value to the variable's `MonitoredNode2` as a Value change with the
 reported value as the snapshot: the same channel, back-pressure, permission
 check, filter, index range and data encoding as a `ClearChangeMasks` change,
 without reading the source again. Reporting a value for a variable that is no
-longer monitored is a no-op. The reported value is not written to the
-variable's cache (a Read still goes to the source).
+longer monitored reaches no item. Every report, monitored or not, is also
+stored as the variable's cached value, status code and timestamp (atomically,
+last-writer-wins, without setting the Value change mask, so a later
+`ClearChangeMasks` does not deliver it twice). A Read service call still goes
+to the source: `AsyncCustomNodeManager.ReadAsync` does not honour `maxAge`.
 
 ### Sampler policy (`Opc.Ua.Server`)
 
@@ -205,16 +208,24 @@ Concurrency contract for implementers (documented in NodeManagers.md):
 | `TransferMonitoredItemsAsync`, durable restore | - | registry re-counts |
 | `HistoryUpdateAsync` | - (history provider) | - |
 
+## Decisions
+
+1. Plain stored Value writes stay lock-free: concurrent writers of one node are
+   last-writer-wins, and `ValidateValueWrite` can run concurrently for one
+   node. Documented in the concurrency contract.
+2. Batched external writes keep running without node locks: the `IValueIo`
+   orders the writes of its device; a single `WriteAttributeAsync` on the same
+   variable is not ordered against a batch.
+3. A reported value updates the variable cache (see Push-first monitoring).
+   Answering a Read with `maxAge` > 0 from that cache is a follow-up.
+
+## Deferred
+
+1. Moving an item between push and sampler when the value source changes at
+   runtime (today: only on manager reload / re-create).
+
 ## Open questions
 
-1. Batched external writes run outside the node lock; a write callback on the
-   same variable via a different path (single `WriteAttributeAsync`) is not
-   ordered against them. Should `IValueIo` writes take the node locks in a
-   fixed (NodeId) order instead?
-2. Should a pushed external value also update the variable cache, so a Read
-   with `maxAge` > 0 can be answered without the device?
-3. Moving an item between push and sampler when the value source changes at
-   runtime (today: only on manager reload / re-create).
-4. Manager middleware on sampled reads (open question 5 of option 4) is still
+1. Manager middleware on sampled reads (open question 5 of option 4) is still
    not applied; reported values skip it as well.
-5. `IValueMonitor` for non-Value attributes (today Value only).
+2. `IValueMonitor` for non-Value attributes (today Value only).
