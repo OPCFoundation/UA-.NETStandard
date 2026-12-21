@@ -56,10 +56,19 @@ namespace Opc.Ua.Server.Tests
             {
                 SecurityNone = true
             };
+            // Registered before the configuration exists, so the running certificate manager,
+            // which validates the reloaded stores, can open the custom store type.
+            fixture.CertificateStoreProviders.Add(new InMemoryStoreProvider(storeType));
             await fixture.LoadConfigurationAsync().ConfigureAwait(false);
-            fixture.Config.CertificateStoreProviders.Add(new InMemoryStoreProvider(storeType));
             await fixture.StartAsync().ConfigureAwait(false);
             ReloadCaptureServer server = fixture.Server;
+            var runningManager = fixture.Config.CertificateManager as ICertificateStoreResolver;
+            Assert.That(runningManager, Is.Not.Null);
+            using (ICertificateStore probe = runningManager!.OpenCertificateStore(storePath, storeType))
+            {
+                Assert.That(probe, Is.InstanceOf<CertificateIdentifierCollectionStore>(),
+                    "The running manager must open the custom store type.");
+            }
             string filePath = Path.Combine(Path.GetTempPath(), $"reload-custom-{Guid.NewGuid():N}.xml");
             try
             {
