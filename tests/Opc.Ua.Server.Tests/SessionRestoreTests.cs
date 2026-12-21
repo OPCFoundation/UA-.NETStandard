@@ -560,8 +560,7 @@ namespace Opc.Ua.Server.Tests
                     await m_restoreGate.Task.ConfigureAwait(false);
                 }
 
-                return await CreateRestoredSessionAsync(authenticationToken, context, cancellationToken)
-                    .ConfigureAwait(false);
+                return CreateRestoredSession(authenticationToken, context);
             }
 
             protected override void Dispose(bool disposing)
@@ -574,10 +573,9 @@ namespace Opc.Ua.Server.Tests
                 base.Dispose(disposing);
             }
 
-            private async ValueTask<Server.Session> CreateRestoredSessionAsync(
+            private Server.Session CreateRestoredSession(
                 NodeId authenticationToken,
-                OperationContext context,
-                CancellationToken cancellationToken)
+                OperationContext context)
             {
                 Server.Session session = CreateSession(new SessionCreationParameters
                 {

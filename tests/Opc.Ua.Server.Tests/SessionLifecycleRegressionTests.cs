@@ -509,6 +509,17 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        public async Task ConfigureNewSessionTimeoutIsReportedToTheClientAsync()
+        {
+            using var harness = new Harness(createManager: (server, configuration, clock) =>
+                new ConfiguringSessionManager(server, configuration, clock, NodeId.Null, sessionTimeout: 12_345));
+
+            CreateSessionResult created = await harness.CreateSessionAsync().ConfigureAwait(false);
+
+            Assert.That(created.RevisedSessionTimeout, Is.EqualTo(12_345));
+        }
+
+        [Test]
         public async Task WrapContinuationPointsExposesTheWrapperAsync()
         {
             using var harness = new Harness(createManager: (server, configuration, clock) =>
@@ -1189,18 +1200,23 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Records the order of identity re-evaluation and the diagnostics privilege check.
+        /// Requests a SessionId, and optionally a session timeout, for every new session.
         /// </summary>
         private sealed class ConfiguringSessionManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
             TimeProvider clock,
-            NodeId requestedId)
+            NodeId requestedId,
+            double? sessionTimeout = null)
             : SessionManager(server, configuration, clock)
         {
             protected override SessionCreationParameters ConfigureNewSession(SessionCreationParameters parameters)
             {
-                return parameters with { RequestedId = requestedId };
+                return parameters with
+                {
+                    RequestedId = requestedId,
+                    SessionTimeout = sessionTimeout ?? parameters.SessionTimeout
+                };
             }
         }
 

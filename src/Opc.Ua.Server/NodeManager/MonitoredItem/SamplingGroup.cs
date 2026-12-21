@@ -836,7 +836,17 @@ namespace Opc.Ua.Server
             ServiceResult permission,
             CancellationToken cancellationToken)
         {
-            if (ServiceResult.IsBad(permission) || node == null)
+            if (ServiceResult.IsBad(permission))
+            {
+                return (permission, null, 0);
+            }
+            // A session that no SessionManager created is an unknown session: no grants,
+            // also for a provider-specific handle.
+            if (item.Session is not null && Session.Resolve(item.Session) is null)
+            {
+                return (StatusCodes.BadUserAccessDenied, null, 0);
+            }
+            if (node == null)
             {
                 // Provider-specific non-NodeState handles retain their existing Read and role validation contracts.
                 return (permission, null, 0);

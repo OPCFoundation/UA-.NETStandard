@@ -427,7 +427,7 @@ namespace Opc.Ua.Server
                 }
 
                 // create instance of session.
-                session = CreateSession(ConfigureNewSession(new SessionCreationParameters
+                SessionCreationParameters parameters = ConfigureNewSession(new SessionCreationParameters
                 {
                     Context = context,
                     ServerCertificate = serverCertificate,
@@ -440,7 +440,11 @@ namespace Opc.Ua.Server
                     ClientCertificate = clientCertificate,
                     ClientCertificateChain = clientCertificateChain,
                     SessionTimeout = revisedSessionTimeout
-                }));
+                });
+                // The response reports the timeout the session runs with, also when
+                // ConfigureNewSession changed it.
+                revisedSessionTimeout = parameters.SessionTimeout;
+                session = CreateSession(parameters);
                 tempNonce = null; // ownership transferred to session
 
                 // bound the values the history continuation points of the session may buffer.
@@ -2792,7 +2796,9 @@ namespace Opc.Ua.Server
         /// The default returns <paramref name="parameters"/> unchanged. A derived manager returns a
         /// copy with its changes, for example
         /// <c>parameters with { RequestedId = ... }</c> for a SessionId that is unique across
-        /// the replicas of a redundant server set. Ownership of the nonce and the certificates
+        /// the replicas of a redundant server set. A changed
+        /// <see cref="SessionCreationParameters.SessionTimeout"/> is the timeout the session runs
+        /// with and the one the response reports. Ownership of the nonce and the certificates
         /// stays with the parameters: do not dispose them.
         /// </remarks>
         /// <param name="parameters">The parameters the manager built for the request.</param>

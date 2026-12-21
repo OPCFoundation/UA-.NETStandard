@@ -251,6 +251,11 @@ namespace Opc.Ua.Server
                     item.NodeId,
                     PermissionType.Read,
                     cancellationToken).ConfigureAwait(false);
+                // A session that no SessionManager created is an unknown session: no grants.
+                if (session is not null && Session.Resolve(session) is null)
+                {
+                    permission = new ServiceResult(StatusCodes.BadUserAccessDenied);
+                }
                 if (!ServiceResult.IsBad(permission))
                 {
                     permission = await MonitoredReadAuthorization.ValidateAsync(
