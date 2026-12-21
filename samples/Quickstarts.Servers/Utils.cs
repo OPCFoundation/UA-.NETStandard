@@ -99,12 +99,15 @@ namespace Quickstarts.Servers
         }
 
         /// <summary>
-        /// Add all available node manager factories to the server.
+        /// Sets which monitored items of the reference node manager its shared sampler polls.
         /// </summary>
-        public static void UseSamplingGroupsInReferenceNodeManager(
-            ReferenceServer.ReferenceServer server)
+        /// <param name="server">The reference server.</param>
+        /// <param name="samplingPolicy">The sampling policy.</param>
+        public static void SetReferenceNodeManagerSamplingPolicy(
+            ReferenceServer.ReferenceServer server,
+            ValueSamplingPolicy samplingPolicy)
         {
-            server.UseSamplingGroupsInReferenceNodeManager = true;
+            server.ReferenceNodeManagerSamplingPolicy = samplingPolicy;
         }
 
         /// <summary>

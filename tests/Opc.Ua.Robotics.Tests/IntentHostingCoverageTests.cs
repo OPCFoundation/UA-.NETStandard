@@ -456,7 +456,7 @@ namespace Opc.Ua.Robotics.Tests
             using var executor = new BlockingExecutor();
             IntentControllerHost host = StartBlockedHost(manager, executor, shutdownTimeoutMs: 0);
             FieldInfo writeField = typeof(AsyncCustomNodeManager).GetField(
-                "m_writeSemaphore", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                "m_monitoredItemSemaphore", BindingFlags.Instance | BindingFlags.NonPublic)!;
             var writeGate = (SemaphoreSlim)writeField.GetValue(manager)!;
             FieldInfo itemsField = typeof(AsyncCustomNodeManager).GetField(
                 "m_monitoredItemManager", BindingFlags.Instance | BindingFlags.NonPublic)!;
