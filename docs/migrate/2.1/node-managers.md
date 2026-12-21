@@ -55,6 +55,17 @@ Manager identity is the `IAsyncNodeManager` instance. Code that compared
 gone; pass `IAsyncNodeManager` instances or `IAsyncNodeManagerFactory`
 instances.
 
+To upgrade in steps, the compatibility shim of the
+`OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer` package restores
+`CustomNodeManager2` as an `[Obsolete]` subclass of `AsyncCustomNodeManager`
+with its constructors, `Lock` and synchronous hooks (`CreateAddressSpace`,
+`LoadPredefinedNodes`, `AddBehaviourToPredefinedNode`, `AddPredefinedNode`,
+...), and `INodeManagerFactory` with its `AddNodeManager` registration. A
+2.0.3 manager that only overrides those hooks builds and runs; overrides of
+the synchronous service methods (`Read`, `Write`, `Call`, ...) must still be
+ported as above. See the
+[package readme](../../../tools/Opc.Ua.MigrationAnalyzer/NugetREADME.md#compatibility-shim).
+
 ## New service method signatures
 
 | 2.0 | 2.1 |
