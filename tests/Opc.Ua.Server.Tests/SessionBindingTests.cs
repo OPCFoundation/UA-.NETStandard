@@ -1193,7 +1193,6 @@ namespace Opc.Ua.Server.Tests
                     ClientCertificateChain = [],
                     SessionTimeout = 60_000
                 });
-                await session.InitializeAsync(context, cancellationToken).ConfigureAwait(false);
                 SetRestoredSessionTransferSecurityState(
                     session, default, SecurityPolicies.None, MessageSecurityMode.None, UserTokenType.Anonymous, null);
                 return session;

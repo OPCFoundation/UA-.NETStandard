@@ -533,16 +533,7 @@ namespace Opc.Ua.Redundancy.Server
             Session? session = ReconstructSession(entry, authenticationToken, context);
             if (session != null)
             {
-                try
-                {
-                    await session.InitializeAsync(context, cancellationToken).ConfigureAwait(false);
-                }
-                catch
-                {
-                    session.Dispose();
-                    throw;
-                }
-
+                // The base manager initializes the session before admitting it.
                 m_pendingRestores.Add(session, entry);
             }
             return session;

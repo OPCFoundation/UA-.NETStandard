@@ -237,8 +237,8 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             // One-shot: session creation completes exactly once. Guard against a
-            // second invocation (InitializeAsync is on the public ISession
-            // interface) re-registering the diagnostics node and overwriting Id.
+            // second invocation re-registering the diagnostics node and
+            // overwriting Id.
             if (!Id.IsNull)
             {
                 throw new InvalidOperationException("The session has already been initialized.");

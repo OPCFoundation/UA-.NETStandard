@@ -1124,10 +1124,27 @@ namespace Opc.Ua.Server
             {
                 try
                 {
-                    pending.Completion.TrySetResult(await RestoreSessionAsync(
+                    Session? restored = await RestoreSessionAsync(
                         authenticationToken,
                         context,
-                        cancellationToken).ConfigureAwait(false));
+                        cancellationToken).ConfigureAwait(false);
+                    if (restored != null && restored.Id.IsNull)
+                    {
+                        // The manager completes the session an override built with
+                        // CreateSession, which a derived class outside this assembly
+                        // cannot do: InitializeAsync is internal.
+                        try
+                        {
+                            await restored.InitializeAsync(context, cancellationToken)
+                                .ConfigureAwait(false);
+                        }
+                        catch
+                        {
+                            restored.Dispose();
+                            throw;
+                        }
+                    }
+                    pending.Completion.TrySetResult(restored);
                 }
                 catch (Exception e)
                 {
@@ -2746,9 +2763,11 @@ namespace Opc.Ua.Server
         /// (e.g. from a shared store), after which the normal activation path
         /// performs the full client-certificate signature validation — the
         /// token is never an authenticator on its own. Build the session with
-        /// <see cref="CreateSession"/>; the returned session must be fully
-        /// initialized (its diagnostics node registered, i.e. its
-        /// <c>InitializeAsync</c> awaited).
+        /// <see cref="CreateSession"/> and return it as it is: the manager then
+        /// initializes it (registers its diagnostics node, which assigns its
+        /// SessionId from <see cref="SessionCreationParameters.RequestedId"/>
+        /// when that id is free) before it admits the session. If that
+        /// initialization fails, the manager disposes the session.
         /// </remarks>
         /// <param name="authenticationToken">The unknown authentication token.</param>
         /// <param name="context">The operation context of the activation.</param>

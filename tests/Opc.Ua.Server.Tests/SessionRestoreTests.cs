@@ -599,7 +599,6 @@ namespace Opc.Ua.Server.Tests
                     SessionTimeout = 60_000
                 });
                 m_restoredSessions.Enqueue((authenticationToken.ToString(), session));
-                await session.InitializeAsync(context, cancellationToken).ConfigureAwait(false);
                 if (m_behavior != RestoreBehavior.RestoreWithoutSecurityState)
                 {
                     EndpointDescription endpoint =

@@ -1756,7 +1756,21 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 "RestoreSessionAsync",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
             var task = (ValueTask<Opc.Ua.Server.Session?>)method.Invoke(manager, [authenticationToken, context, default(CancellationToken)])!;
-            return await task.ConfigureAwait(false);
+            Opc.Ua.Server.Session? session = await task.ConfigureAwait(false);
+            if (session != null)
+            {
+                // The base manager initializes a restored session before admitting it.
+                try
+                {
+                    await session.InitializeAsync(context).ConfigureAwait(false);
+                }
+                catch
+                {
+                    session.Dispose();
+                    throw;
+                }
+            }
+            return session;
         }
 
         private static bool IsClientCertificateValidated(ISession session)

@@ -316,7 +316,7 @@ in 2.0 it served other `ISession` implementations with weaker guarantees.
 | --- | --- |
 | `override ISession CreateSession(context, server, …, maxContinuationPoints)` (15 parameters) | `override SessionCreationParameters ConfigureNewSession(SessionCreationParameters parameters)`, returning `parameters with { … }` |
 | Setting `Session.RequestedId` or the original server certificate after `CreateSession` | `SessionCreationParameters.RequestedId` and `OriginalServerCertificate` |
-| `override ValueTask<ISession?> RestoreSessionAsync(…)` | `override ValueTask<Session?> RestoreSessionAsync(…)`; build the session with the protected `CreateSession(SessionCreationParameters)` |
+| `override ValueTask<ISession?> RestoreSessionAsync(…)` | `override ValueTask<Session?> RestoreSessionAsync(…)`; build the session with the protected `CreateSession(SessionCreationParameters)` and return it uninitialized; the manager initializes it before admitting it |
 | A custom `ISession` whose `ContinuationPoints` wraps the built-in store | `override ISessionContinuationPoints WrapContinuationPoints(ISession session, ISessionContinuationPoints continuationPoints)` |
 | Deriving from `Session` to override `ValidateRequest`, `ValidateDiagnosticInfo`, `GetNewEphemeralKey`, `SetUserTokenSecurityPolicy` or `IsSecureChannelValid` | the admission hooks of `SessionManager` (`ValidateSessionRequestAdmissionAsync`, `AdmitActivationAsync`, `ReevaluateIdentityIfStale`) |
 | A custom `ISessionManager` | a class that derives from `SessionManager` |
