@@ -48,12 +48,37 @@ namespace Opc.Ua
             " See https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/MigrationGuide.md#custom-certificate-store-types";
 
         /// <summary>
+        /// Link to the notes on the server node manager that replaced the
+        /// core, diagnostics and configuration node managers.
+        /// </summary>
+        internal const string ServerNodeManagerGuide =
+            " See https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/MigrationGuide.md#one-servernodemanager-replaces-the-system-node-managers";
+
+        /// <summary>
+        /// Link to the notes on the removed synchronous node manager API.
+        /// </summary>
+        internal const string NodeManagerGuide =
+            " See https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/migrate/2.1/node-managers.md#removed-synchronous-api";
+
+        /// <summary>
         /// Blocks on a value task the way the 2.0.3 synchronous members did.
         /// </summary>
         /// <typeparam name="T">The result type.</typeparam>
         internal static T Wait<T>(ValueTask<T> task)
         {
             return task.IsCompletedSuccessfully ? task.Result : task.AsTask().GetAwaiter().GetResult();
+        }
+
+        /// <summary>
+        /// Blocks on a value task the way the 2.0.3 synchronous members did.
+        /// </summary>
+        internal static void Wait(ValueTask task)
+        {
+            if (task.IsCompletedSuccessfully)
+            {
+                return;
+            }
+            task.AsTask().GetAwaiter().GetResult();
         }
     }
 }
