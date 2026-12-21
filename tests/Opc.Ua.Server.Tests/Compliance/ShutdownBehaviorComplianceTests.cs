@@ -37,9 +37,19 @@ namespace Opc.Ua.Server.Tests.Compliance
     {
 
         /// <summary>
-        /// ShutdownDelay in seconds.
+        /// ShutdownDelay in seconds. It is long enough that a stop which
+        /// waits out the whole countdown is clearly slower than
+        /// <see cref="kCooperativeStopLimit"/>.
         /// </summary>
-        private const int kShutdownDelay = 3;
+        private const int kShutdownDelay = 8;
+
+        /// <summary>
+        /// Upper bound in seconds for a stop after every client has closed
+        /// its session. The server checks for open sessions once a second,
+        /// so this leaves scheduling slack while rejecting a stop that waits
+        /// the full <see cref="kShutdownDelay"/>.
+        /// </summary>
+        private const int kCooperativeStopLimit = kShutdownDelay - 3;
 
         private static readonly TimeSpan s_observeTimeout = TimeSpan.FromSeconds(15);
 
@@ -127,7 +137,7 @@ namespace Opc.Ua.Server.Tests.Compliance
             await CloseAsync(observer).ConfigureAwait(false);
             TimeSpan elapsed = await stop.ConfigureAwait(false);
 
-            Assert.That(elapsed, Is.LessThan(TimeSpan.FromSeconds(kShutdownDelay + 2)),
+            Assert.That(elapsed, Is.LessThan(TimeSpan.FromSeconds(kCooperativeStopLimit)),
                 "the server stops once the notified client has closed its session");
         }
 
@@ -281,7 +291,7 @@ namespace Opc.Ua.Server.Tests.Compliance
 
             if (cooperative)
             {
-                Assert.That(elapsed, Is.LessThan(TimeSpan.FromSeconds(kShutdownDelay + 2)),
+                Assert.That(elapsed, Is.LessThan(TimeSpan.FromSeconds(kCooperativeStopLimit)),
                     "the server stops once every client has closed its session");
             }
             else
