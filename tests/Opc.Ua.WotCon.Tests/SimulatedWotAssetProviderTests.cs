@@ -45,7 +45,12 @@ namespace Opc.Ua.WotCon.Tests
         /// <inheritdoc/>
         public async ValueTask DisposeAsync()
         {
-            await m_provider.DisposeAsync().ConfigureAwait(false);
+            // NUnit also disposes the fixture when SetUp failed.
+            if (m_provider is not null)
+            {
+                await m_provider.DisposeAsync().ConfigureAwait(false);
+                m_provider = null!;
+            }
         }
 
         [Test]

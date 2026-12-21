@@ -48,7 +48,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// <inheritdoc/>
         public void Dispose()
         {
-            m_registry.Dispose();
+            // NUnit also disposes the fixture when SetUp failed.
+            m_registry?.Dispose();
+            m_registry = null!;
         }
 
         /// <summary>

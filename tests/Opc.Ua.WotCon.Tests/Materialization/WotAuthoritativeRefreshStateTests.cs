@@ -40,10 +40,25 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// <summary>
         /// Disposes the materialization coordinator and the prepared test runtime.
         /// </summary>
+        /// <remarks>
+        /// NUnit also disposes the fixture when <see cref="SetUpAsync"/> failed, so
+        /// any field may still be unset.
+        /// </remarks>
         public async ValueTask DisposeAsync()
         {
-            m_coordinator.Dispose();
-            await m_runtime.DisposeAsync();
+            try
+            {
+                m_coordinator?.Dispose();
+            }
+            finally
+            {
+                m_coordinator = null!;
+                if (m_runtime is not null)
+                {
+                    await m_runtime.DisposeAsync().ConfigureAwait(false);
+                    m_runtime = null!;
+                }
+            }
         }
 
         /// <summary>
