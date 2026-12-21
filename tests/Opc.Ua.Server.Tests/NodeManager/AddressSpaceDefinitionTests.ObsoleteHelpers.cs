@@ -189,6 +189,45 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(ModelChanges(h), Is.Zero);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ObsoleteAddExternalReferenceAsyncStagesTheExternalEndDuringActivationAsync(bool fail)
+        {
+            DefinitionTestNodeManager? manager = null;
+            using Harness h = CreateHarness(definition => definition
+                .AddNodes(context => [CreateObject(context, "Staged", 0, ObjectTypeIds.BaseObjectType)])
+                .Configure(async (activation, ct) =>
+                {
+                    NodeState target = activation.Editor.Find(new NodeId("Staged", activation.NamespaceIndexes[0]))!;
+                    await manager!
+                        .AddExternalReferenceAsync(target, ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, ct)
+                        .ConfigureAwait(false);
+                    if (fail)
+                    {
+                        throw new InvalidOperationException("The configure step failed.");
+                    }
+                }));
+            manager = h.Manager;
+            var host = new Dictionary<NodeId, IList<IReference>>();
+
+            if (fail)
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(
+                    async () => await h.Manager.CreateAddressSpaceAsync(host).ConfigureAwait(false));
+                Assert.That(host, Is.Empty, "a failed activation publishes no reference to the rolled-back node");
+                return;
+            }
+
+            await h.Manager.CreateAddressSpaceAsync(host).ConfigureAwait(false);
+            NodeState staged = h.Manager.AddressSpace.Find(new NodeId("Staged", h.Namespace))!;
+            Assert.That(staged.ReferenceExists(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder), Is.True);
+            Assert.That(
+                host[ObjectIds.ObjectsFolder].Any(r => !r.IsInverse && r.TargetId == staged.NodeId),
+                Is.True,
+                "the sealed activation hands the staged reference to the host");
+            Assert.That(h.Events, Is.Empty);
+        }
+
         [Test]
         public async Task ObsoleteAddExternalReferenceAsyncRejectsALocalSourceAsync()
         {
