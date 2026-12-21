@@ -488,7 +488,11 @@ namespace Opc.Ua.Server.Tests.Compliance
         {
             var result = new PublishResult();
             var watch = Stopwatch.StartNew();
-            ArrayOf<SubscriptionAcknowledgement> acks = [];
+
+            // acknowledgements of the last call travel with the next observed Publish request,
+            // so that no response is ever requested only to be discarded.
+            ArrayOf<SubscriptionAcknowledgement> acks = m_pendingAcknowledgements;
+            m_pendingAcknowledgements = [];
             while (watch.ElapsedMilliseconds < timeoutMs)
             {
                 PublishResponse response = await PublishAsync(acks).ConfigureAwait(false);
@@ -510,12 +514,11 @@ namespace Opc.Ua.Server.Tests.Compliance
                     break;
                 }
             }
-            if (acks.Count > 0)
-            {
-                await Server.PublishAsync(Channel, H(), acks, RequestLifetime.None).ConfigureAwait(false);
-            }
+            m_pendingAcknowledgements = acks;
             return result;
         }
+
+        private ArrayOf<SubscriptionAcknowledgement> m_pendingAcknowledgements = [];
     }
 
     /// <summary>

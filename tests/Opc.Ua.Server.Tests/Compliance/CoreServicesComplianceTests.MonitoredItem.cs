@@ -1144,7 +1144,9 @@ namespace Opc.Ua.Server.Tests.Compliance
             }
             finally
             {
-                await m_session.WriteValueAsync(nodeId, initial).ConfigureAwait(false);
+                StatusCode restored = await m_session.WriteValueAsync(nodeId, new DataValue(initial.WrappedValue))
+                    .ConfigureAwait(false);
+                Assert.That(restored, Is.EqualTo(StatusCodes.Good), "restore");
             }
         }
     }

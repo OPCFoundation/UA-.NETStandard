@@ -331,14 +331,17 @@ namespace Opc.Ua.Server.Tests.Compliance
                 }).ContinueWith(t => t.Result[0], TaskScheduler.Default).ConfigureAwait(false);
                 Assert.That(element.StatusCode, Is.EqualTo(StatusCodes.Good), suffix);
 
+                // value only: a write with timestamps is rejected before the IndexRange is checked.
+                var elementValue = new DataValue(element.WrappedValue);
+
                 // every dimension at twice the array size (Err-007).
-                StatusCode outside = await m_session.WriteValueAsync(nodeId, element, "10,10").ConfigureAwait(false);
-                Assert.That(outside, Is.AnyOf(StatusCodes.BadIndexRangeNoData, StatusCodes.BadIndexRangeInvalid, StatusCodes.BadWriteNotSupported), suffix);
+                StatusCode outside = await m_session.WriteValueAsync(nodeId, elementValue, "10,10").ConfigureAwait(false);
+                Assert.That(outside, Is.AnyOf(StatusCodes.BadIndexRangeNoData, StatusCodes.BadIndexRangeInvalid), suffix);
 
                 // a dimension count that the matrix does not have (Err-008).
-                StatusCode dimensions = await m_session.WriteValueAsync(nodeId, element, "0,0,10").ConfigureAwait(false);
+                StatusCode dimensions = await m_session.WriteValueAsync(nodeId, elementValue, "0,0,10").ConfigureAwait(false);
                 Assert.That(dimensions, Is.AnyOf(StatusCodes.BadIndexRangeNoData, StatusCodes.BadIndexRangeInvalid,
-                    StatusCodes.BadTypeMismatch, StatusCodes.BadWriteNotSupported), suffix);
+                    StatusCodes.BadTypeMismatch), suffix);
 
                 DataValue after = await m_session.ReadValueAsync(nodeId).ConfigureAwait(false);
                 Assert.That(after.WrappedValue, Is.EqualTo(current.WrappedValue), suffix);
@@ -502,7 +505,9 @@ namespace Opc.Ua.Server.Tests.Compliance
                 DataValue read = await m_session.ReadValueAsync(nodeId).ConfigureAwait(false);
                 Matrix matrix = ((IConvertableToMatrix)read.WrappedValue.AsBoxedObject()!).ToMatrix(BuiltInType.Int32);
                 Assert.That(matrix.Dimensions, Is.EqualTo(new[] { 6, 6 }));
-                await m_session.WriteValueAsync(nodeId, current).ConfigureAwait(false);
+                StatusCode restored = await m_session.WriteValueAsync(nodeId, new DataValue(current.WrappedValue))
+                    .ConfigureAwait(false);
+                Assert.That(restored, Is.EqualTo(StatusCodes.Good), "restore");
             }
             else
             {
