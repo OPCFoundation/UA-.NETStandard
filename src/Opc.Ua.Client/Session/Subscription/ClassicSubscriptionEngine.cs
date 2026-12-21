@@ -127,7 +127,7 @@ namespace Opc.Ua.Client
 
                 if (!BeginPublishCore(timeout))
                 {
-                    Interlocked.Decrement(ref m_unrecordedPublishRequests);
+                    ReleasePublishReservation();
                     break;
                 }
             }
@@ -250,7 +250,7 @@ namespace Opc.Ua.Client
 
             if (!BeginPublishCore(timeout))
             {
-                Interlocked.Decrement(ref m_unrecordedPublishRequests);
+                ReleasePublishReservation();
                 return false;
             }
 
@@ -259,7 +259,7 @@ namespace Opc.Ua.Client
 
         /// <summary>
         /// Sends a publish request. The caller must have reserved the request
-        /// in <see cref="m_unrecordedPublishRequests"/>. The reservation is
+        /// in <see cref="m_publishReservations"/>. The reservation is
         /// released here once the session has recorded the request, or by the
         /// caller if this returns <c>false</c>.
         /// </summary>
@@ -371,7 +371,7 @@ namespace Opc.Ua.Client
                 // stood in for it is released. Releasing after the record is
                 // published keeps the total conservative: the request is
                 // briefly counted twice rather than not at all.
-                Interlocked.Decrement(ref m_unrecordedPublishRequests);
+                ReleasePublishReservation();
 
                 task.ConfigureAwait(false)
                     .GetAwaiter()
@@ -984,7 +984,7 @@ namespace Opc.Ua.Client
 
             if (!BeginPublishCore(m_context.OperationTimeout))
             {
-                Interlocked.Decrement(ref m_unrecordedPublishRequests);
+                ReleasePublishReservation();
             }
         }
 
@@ -1016,7 +1016,8 @@ namespace Opc.Ua.Client
                 // Read the unrecorded count first. A request that moves from
                 // unrecorded to recorded between the two reads is then counted
                 // twice rather than missed, which errs towards sending less.
-                int unrecorded = Volatile.Read(ref m_unrecordedPublishRequests);
+                long state = Interlocked.Read(ref m_publishReservations);
+                int unrecorded = (int)(state & kReservationCountMask);
                 int current = m_context.GoodPublishRequestCount + unrecorded;
 
                 if (current >= limit)
@@ -1025,15 +1026,34 @@ namespace Opc.Ua.Client
                     return false;
                 }
 
+                // Every reserve and release bumps the version, so the exchange
+                // only succeeds if no request was reserved or recorded since
+                // the reads above. Comparing the count alone is not enough: a
+                // request recorded (-1) while another is reserved (+1) leaves
+                // the count unchanged but the session count one higher, and
+                // the stale check would then send one request too many.
                 if (Interlocked.CompareExchange(
-                        ref m_unrecordedPublishRequests,
-                        unrecorded + 1,
-                        unrecorded) == unrecorded)
+                        ref m_publishReservations,
+                        unchecked(state + kReservationVersion + 1),
+                        state) == state)
                 {
                     outstanding = current;
                     return true;
                 }
             }
+        }
+
+        /// <summary>
+        /// Releases a reservation taken by <see cref="TryReservePublishRequest"/>,
+        /// either because the session has recorded the request or because it
+        /// was not sent.
+        /// </summary>
+        private void ReleasePublishReservation()
+        {
+            // Bumps the version and decrements the count in one step. The
+            // count is at least one here, so the decrement cannot borrow from
+            // the version, and the version wraps around harmlessly.
+            Interlocked.Add(ref m_publishReservations, kReservationVersion - 1);
         }
 
         /// <summary>
@@ -2076,6 +2096,8 @@ namespace Opc.Ua.Client
         private const int kDefaultPublishRequestCount = 1;
         private const int kPublishRequestSequenceNumberOutOfOrderThreshold = 10;
         private const int kPublishRequestSequenceNumberOutdatedThreshold = 100;
+        private const long kReservationVersion = 1L << 32;
+        private const long kReservationCountMask = kReservationVersion - 1;
 
         /// <summary>
         /// The activity source for publish requests, resolved once per telemetry
@@ -2155,7 +2177,16 @@ namespace Opc.Ua.Client
 
         private readonly AcknowledgementOutcomeDispatcher m_outcomeDispatcher;
         private Tuple<ITelemetryContext, ActivitySource>? m_activitySource;
-        private int m_unrecordedPublishRequests;
+
+        /// <summary>
+        /// The publish requests this engine has sent that the session has not
+        /// recorded yet, in the low 32 bits, and a version that every change
+        /// bumps, in the high 32 bits. The version keeps the reservation's
+        /// compare-exchange from succeeding against a count that changed and
+        /// changed back (ABA).
+        /// </summary>
+        private long m_publishReservations;
+
         private int m_tooManyPublishRequests;
         private int m_minPublishRequestCount;
         private int m_maxPublishRequestCount;

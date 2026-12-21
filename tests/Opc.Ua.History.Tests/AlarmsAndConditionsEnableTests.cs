@@ -294,20 +294,6 @@ namespace Opc.Ua.History.Tests
                 $"Disable on an already-disabled condition should fail: {callResult.StatusCode}");
         }
 
-        /// <summary>
-        /// Calls a method of the Alarms folder simulation control and requires success.
-        /// </summary>
-        private async Task CallAlarmsFolderMethodAsync(string methodName, params Variant[] arguments)
-        {
-            ushort ns = AlarmsFolderId.NamespaceIndex;
-            CallMethodResult result = await CallMethodOnAlarmAsync(
-                AlarmsFolderId,
-                new NodeId(methodName, ns),
-                arguments).ConfigureAwait(false);
-            Assert.That(StatusCode.IsGood(result.StatusCode), Is.True,
-                $"{methodName} should succeed: {result.StatusCode}");
-        }
-
         private async Task VerifyDisableEnableCycleAsync(
             AlarmEventCollector collector,
             NodeId alarmId,
