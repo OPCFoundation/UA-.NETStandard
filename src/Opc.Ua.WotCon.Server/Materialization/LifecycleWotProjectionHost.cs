@@ -99,36 +99,104 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 return null;
             }
 
-            PreparedPublication prepared = await PrepareStandaloneAsync(
-                [WotProjectionChange.Remove(handle)], null, cancellationToken).ConfigureAwait(false);
-            await using var preparedLifetime = prepared.ConfigureAwait(false);
-            await prepared.CommitAsync(null, static () => { }, cancellationToken)
-                .ConfigureAwait(false);
-            LifecycleResult result = prepared.Result!;
-            try
-            {
-                await result.Retired.ConfigureAwait(false);
-            }
-            catch (Exception failure) when (failure is not OutOfMemoryException)
-            {
-                // The committed result retains the original faulted retirement task; removal must not be replayed.
-                return result;
-            }
-            return result;
+            return await CommitStandaloneAsync(
+                [WotProjectionChange.Remove(handle)],
+                static async prepared =>
+                {
+                    LifecycleResult result = prepared.Result!;
+                    try
+                    {
+                        await result.Retired.ConfigureAwait(false);
+                    }
+                    catch (Exception failure) when (failure is not OutOfMemoryException)
+                    {
+                        // The committed result retains the original faulted retirement task; removal must not be
+                        // replayed.
+                        return result;
+                    }
+                    return result;
+                },
+                cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
         /// Publishes the runtime and registration in the same prepared transaction before readiness.
         /// </summary>
-        private async ValueTask<WotProjectionHandle> CommitProjectionAsync(
+        private ValueTask<WotProjectionHandle> CommitProjectionAsync(
             WotProjectionChange change,
             CancellationToken cancellationToken)
         {
-            PreparedPublication prepared = await PrepareStandaloneAsync(
-                [change], null, cancellationToken).ConfigureAwait(false);
-            await using var preparedLifetime = prepared.ConfigureAwait(false);
-            await prepared.CommitAsync(null, static () => { }, cancellationToken)
-                .ConfigureAwait(false);
+            return CommitStandaloneAsync(
+                [change],
+                static prepared => new ValueTask<WotProjectionHandle>(CreateCommittedHandle(prepared)),
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Prepares and commits standalone changes, preparing them again when a concurrent
+        /// serving-state write invalidated the candidate before anything was published.
+        /// </summary>
+        /// <remarks>
+        /// Other server components write references of nodes that a projection also edits. The
+        /// registry projection, for example, adds Version nodes to a logical Resource node in the
+        /// background after a registry change, while a projection adds or removes its reference
+        /// on that node. The lifecycle then rejects the reservation with a
+        /// <see cref="NodeManagerLifecycleConflictException"/>, nothing is published, and the
+        /// changes are prepared again from the live serving state. A conflict caused by a competing
+        /// publication still fails, so a stale capture is never rebased.
+        /// </remarks>
+        /// <typeparam name="TResult">The result produced from the committed publication.</typeparam>
+        /// <param name="changes">The projection changes to prepare and commit.</param>
+        /// <param name="completeAsync">Produces the result from the committed publication.</param>
+        /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
+        private async ValueTask<TResult> CommitStandaloneAsync<TResult>(
+            ArrayOf<WotProjectionChange> changes,
+            Func<PreparedPublication, ValueTask<TResult>> completeAsync,
+            CancellationToken cancellationToken)
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                PreparedPublication prepared = await PrepareStandaloneAsync(changes, null, cancellationToken)
+                    .ConfigureAwait(false);
+                await using (prepared.ConfigureAwait(false))
+                {
+                    if (await TryCommitAsync(prepared, attempt < kMaxConflictAttempts, cancellationToken)
+                        .ConfigureAwait(false))
+                    {
+                        return await completeAsync(prepared).ConfigureAwait(false);
+                    }
+                }
+                // Let the concurrent writer finish before preparing again from the live serving state.
+                await Task.Delay(TimeSpan.FromMilliseconds(10 * attempt), cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Commits a prepared publication, returning <c>false</c> when it may be prepared again
+        /// because a conflict rejected it before anything was published while its captured
+        /// address-space revision is still current. A stale capture behind a competing
+        /// publication is rejected, never rebased onto the newer address space.
+        /// </summary>
+        private static async ValueTask<bool> TryCommitAsync(
+            PreparedPublication prepared,
+            bool canRetry,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                await prepared.CommitAsync(null, static () => { }, cancellationToken).ConfigureAwait(false);
+                return true;
+            }
+            catch (NodeManagerLifecycleConflictException) when (
+                canRetry && !prepared.IsCommitted && prepared.OwnedWriter is { IsCurrent: true })
+            {
+                return false;
+            }
+        }
+
+        private static WotProjectionHandle CreateCommittedHandle(PreparedPublication prepared)
+        {
             WotProjectionHandle candidate = prepared.Projections[0];
             return new WotProjectionHandle(
                 candidate.ClosureKey,
@@ -185,6 +253,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
             return options;
         }
+
+        /// <summary>The prepare-and-commit attempts made when concurrent serving writes conflict.</summary>
+        private const int kMaxConflictAttempts = 5;
 
         private readonly INodeManagerLifecycle m_lifecycle;
         private readonly IWotProjectionBindingRuntimeFactory? m_runtimeFactory;
