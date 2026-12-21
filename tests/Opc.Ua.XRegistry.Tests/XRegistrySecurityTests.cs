@@ -348,18 +348,15 @@ namespace Opc.Ua.XRegistry.Tests
             NodeState node = owner.Find(OpaqueNodeId(owner))!;
             var endpoint = new EndpointDescription { SecurityMode = MessageSecurityMode.SignAndEncrypt };
             var identity = new UserIdentity();
-            var session = new Mock<ISession>();
-            session.SetupGet(value => value.Id).Returns(new NodeId("opaque-subscriber", 1));
-            session.SetupGet(value => value.EffectiveIdentity).Returns(identity);
-            session.SetupGet(value => value.EndpointDescription).Returns(endpoint);
-            session.SetupGet(value => value.PreferredLocales).Returns([]);
+            Opc.Ua.Server.Session session = TestSessions.Create(
+                server.Object, identity, sessionId: new NodeId("opaque-subscriber", 1), endpoint: endpoint);
             var item = new Mock<ISampledDataChangeMonitoredItem>();
             item.SetupGet(value => value.Id).Returns(1u);
             item.SetupGet(value => value.AttributeId).Returns(Attributes.Value);
             item.SetupGet(value => value.NodeId).Returns(node.NodeId);
             item.SetupGet(value => value.IndexRange).Returns(NumericRange.Null);
             item.SetupGet(value => value.DataEncoding).Returns(QualifiedName.Null);
-            item.SetupGet(value => value.Session).Returns(session.Object);
+            item.SetupGet(value => value.Session).Returns(session);
             item.SetupGet(value => value.EffectiveIdentity).Returns(identity);
             var delivered = new TaskCompletionSource<DataValue>(TaskCreationOptions.RunContinuationsAsynchronously);
             item.Setup(value => value.QueueValue(It.Ref<DataValue>.IsAny, It.IsAny<ServiceResult>()))

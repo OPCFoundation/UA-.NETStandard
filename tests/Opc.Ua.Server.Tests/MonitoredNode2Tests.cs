@@ -2643,13 +2643,13 @@ namespace Opc.Ua.Server.Tests
             using (queues)
             {
                 server.Setup(value => value.Auditing).Returns(true);
-                var sessionMock = new Mock<ISession>();
-                sessionMock.Setup(value => value.EffectiveIdentity).Returns(new Mock<IUserIdentity>().Object);
-                sessionMock.Setup(value => value.EndpointDescription).Returns(new EndpointDescription
-                {
-                    SecurityMode = MessageSecurityMode.SignAndEncrypt,
-                    TransportProfileUri = Profiles.HttpsBinaryTransport
-                });
+                Opc.Ua.Server.Session session = RuntimeSessions.Create(
+                    new Mock<IUserIdentity>().Object,
+                    endpoint: new EndpointDescription
+                    {
+                        SecurityMode = MessageSecurityMode.SignAndEncrypt,
+                        TransportProfileUri = Profiles.HttpsBinaryTransport
+                    });
 
                 var firstSessionEntered = new TaskCompletionSource<bool>(
                     TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2664,10 +2664,10 @@ namespace Opc.Ua.Server.Tests
                         firstSessionEntered.TrySetResult(true);
                         releaseFirstSession.Wait(TimeSpan.FromSeconds(30));
                     }
-                    return sessionMock.Object;
+                    return session;
                 });
                 Mock<IEventMonitoredItem> secondItem = CreateEventMonitoredItemMock(2u);
-                secondItem.Setup(value => value.Session).Returns(sessionMock.Object);
+                secondItem.Setup(value => value.Session).Returns(session);
 
                 var deliveryStarted = new TaskCompletionSource<bool>(
                     TaskCreationOptions.RunContinuationsAsynchronously);
@@ -3057,15 +3057,86 @@ namespace Opc.Ua.Server.Tests
             Assert.That(queueCount, Is.EqualTo(1));
         }
 
+        /// <summary>
+        /// An event item of a session that no SessionManager created receives no event, even when
+        /// the permission checks grant it.
+        /// </summary>
+        [Test]
+        public async Task OnReportEventUnknownSessionReceivesNoEventAsync()
+        {
+            var node = new BaseDataVariableState(null)
+            {
+                NodeId = new NodeId("testNode", 1),
+                BrowseName = new QualifiedName("testNode", 1),
+                DataType = DataTypeIds.Int32
+            };
+            var nodeManagerMock = new Mock<IAsyncNodeManager>();
+            nodeManagerMock
+                .Setup(m => m.ValidateEventRolePermissionsAsync(
+                    It.IsAny<IEventMonitoredItem>(),
+                    It.IsAny<IFilterTarget>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
+            var serverMock = new Mock<IServerInternal>();
+            var unknown = new Mock<ISession>();
+            unknown.SetupGet(s => s.EffectiveIdentity).Returns(new UserIdentity());
+            var eventItemMock = new Mock<IEventMonitoredItem>();
+            eventItemMock.Setup(m => m.Id).Returns(1u);
+            eventItemMock.Setup(m => m.Session).Returns(unknown.Object);
+
+            var monitoredNode = new MonitoredNode2(nodeManagerMock.Object, serverMock.Object, node);
+            monitoredNode.Add(eventItemMock.Object);
+            await monitoredNode.OnReportEventAsync(
+                new Mock<ISystemContext>().Object, node, new BaseEventState(null)).ConfigureAwait(false);
+            await monitoredNode.DisposeAsync().ConfigureAwait(false);
+
+            eventItemMock.Verify(m => m.QueueEvent(It.IsAny<IFilterTarget>()), Times.Never);
+        }
+
+        /// <summary>
+        /// A data change item of a session that no SessionManager created receives only
+        /// BadUserAccessDenied, even when the permission checks grant the read.
+        /// </summary>
+        [Test]
+        public async Task OnMonitoredNodeChangedUnknownSessionQueuesOnlyAccessDeniedAsync()
+        {
+            var node = new BaseDataVariableState(null)
+            {
+                NodeId = new NodeId("testNode", 1),
+                BrowseName = new QualifiedName("testNode", 1),
+                DataType = DataTypeIds.Int32
+            };
+            var nodeManagerMock = new Mock<IAsyncNodeManager>();
+            nodeManagerMock
+                .Setup(m => m.ValidateRolePermissionsAsync(
+                    It.IsAny<OperationContext>(),
+                    It.IsAny<NodeId>(),
+                    It.IsAny<PermissionType>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
+            var serverMock = new Mock<IServerInternal>();
+            Mock<ISampledDataChangeMonitoredItem> itemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
+            var unknown = new Mock<ISession>();
+            unknown.SetupGet(s => s.EffectiveIdentity).Returns(new UserIdentity());
+            itemMock.Setup(m => m.Session).Returns(unknown.Object);
+
+            var monitoredNode = new MonitoredNode2(nodeManagerMock.Object, serverMock.Object, node);
+            monitoredNode.Add(itemMock.Object);
+            await monitoredNode.OnMonitoredNodeChangedAsync(
+                new Mock<ISystemContext>().Object, node, NodeStateChangeMasks.Value).ConfigureAwait(false);
+            await monitoredNode.DisposeAsync().ConfigureAwait(false);
+
+            AssertOnlyStatusQueued(itemMock, StatusCodes.BadUserAccessDenied, 1);
+        }
+
         private static Mock<IEventMonitoredItem> CreateEventMonitoredItemMock(uint id)
         {
-            var sessionMock = new Mock<ISession>();
             var identityMock = new Mock<IUserIdentity>();
-            sessionMock.Setup(s => s.EffectiveIdentity).Returns(identityMock.Object);
+            Opc.Ua.Server.Session session = RuntimeSessions.Create(identityMock.Object);
 
             var eventItemMock = new Mock<IEventMonitoredItem>();
             eventItemMock.Setup(m => m.Id).Returns(id);
-            eventItemMock.Setup(m => m.Session).Returns(sessionMock.Object);
+            eventItemMock.Setup(m => m.Session).Returns(session);
 
             return eventItemMock;
         }
@@ -3103,14 +3174,12 @@ namespace Opc.Ua.Server.Tests
             uint id,
             NodeId sessionId)
         {
-            var sessionMock = new Mock<ISession>();
             var identityMock = new Mock<IUserIdentity>();
-            sessionMock.Setup(s => s.EffectiveIdentity).Returns(identityMock.Object);
-            sessionMock.Setup(s => s.Id).Returns(sessionId);
+            Opc.Ua.Server.Session session = RuntimeSessions.Create(identityMock.Object, sessionId);
 
             var eventItemMock = new Mock<IEventMonitoredItem>();
             eventItemMock.Setup(m => m.Id).Returns(id);
-            eventItemMock.Setup(m => m.Session).Returns(sessionMock.Object);
+            eventItemMock.Setup(m => m.Session).Returns(session);
 
             return eventItemMock;
         }
@@ -3131,16 +3200,15 @@ namespace Opc.Ua.Server.Tests
             uint id,
             uint attributeId)
         {
-            var sessionMock = new Mock<ISession>();
             var identityMock = new Mock<IUserIdentity>();
-            sessionMock.Setup(s => s.EffectiveIdentity).Returns(identityMock.Object);
+            Opc.Ua.Server.Session session = RuntimeSessions.Create(identityMock.Object);
 
             var monitoredItemMock = new Mock<ISampledDataChangeMonitoredItem>();
             monitoredItemMock.Setup(m => m.Id).Returns(id);
             monitoredItemMock.Setup(m => m.AttributeId).Returns(attributeId);
             monitoredItemMock.Setup(m => m.IndexRange).Returns(NumericRange.Null);
             monitoredItemMock.Setup(m => m.DataEncoding).Returns(QualifiedName.Null);
-            monitoredItemMock.Setup(m => m.Session).Returns(sessionMock.Object);
+            monitoredItemMock.Setup(m => m.Session).Returns(session);
             monitoredItemMock.Setup(m => m.EffectiveIdentity).Returns(identityMock.Object);
 
             return monitoredItemMock;
@@ -3281,17 +3349,15 @@ namespace Opc.Ua.Server.Tests
             uint attributeId,
             NodeId sessionId)
         {
-            var sessionMock = new Mock<ISession>();
             var identityMock = new Mock<IUserIdentity>();
-            sessionMock.Setup(s => s.EffectiveIdentity).Returns(identityMock.Object);
-            sessionMock.Setup(s => s.Id).Returns(sessionId);
+            Opc.Ua.Server.Session session = RuntimeSessions.Create(identityMock.Object, sessionId);
 
             var monitoredItemMock = new Mock<ISampledDataChangeMonitoredItem>();
             monitoredItemMock.Setup(m => m.Id).Returns(id);
             monitoredItemMock.Setup(m => m.AttributeId).Returns(attributeId);
             monitoredItemMock.Setup(m => m.IndexRange).Returns(NumericRange.Null);
             monitoredItemMock.Setup(m => m.DataEncoding).Returns(QualifiedName.Null);
-            monitoredItemMock.Setup(m => m.Session).Returns(sessionMock.Object);
+            monitoredItemMock.Setup(m => m.Session).Returns(session);
             monitoredItemMock.Setup(m => m.EffectiveIdentity).Returns(identityMock.Object);
 
             return monitoredItemMock;

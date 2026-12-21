@@ -520,6 +520,20 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        public async Task ConfigureNewSessionCannotReplaceTheAuthenticationTokenAsync()
+        {
+            using var harness = new Harness(createManager: (server, configuration, clock) =>
+                new ConfiguringSessionManager(
+                    server, configuration, clock, NodeId.Null, authenticationToken: new NodeId(Guid.NewGuid())));
+
+            ServiceResultException? ex = await Assert.ThrowsAsync<ServiceResultException>(
+                () => harness.CreateSessionAsync()).ConfigureAwait(false);
+
+            Assert.That(ex?.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
+            Assert.That(harness.Manager.GetSessions(), Is.Empty);
+        }
+
+        [Test]
         public async Task WrapContinuationPointsExposesTheWrapperAsync()
         {
             using var harness = new Harness(createManager: (server, configuration, clock) =>
@@ -1207,7 +1221,8 @@ namespace Opc.Ua.Server.Tests
             ApplicationConfiguration configuration,
             TimeProvider clock,
             NodeId requestedId,
-            double? sessionTimeout = null)
+            double? sessionTimeout = null,
+            NodeId? authenticationToken = null)
             : SessionManager(server, configuration, clock)
         {
             protected override SessionCreationParameters ConfigureNewSession(SessionCreationParameters parameters)
@@ -1215,7 +1230,8 @@ namespace Opc.Ua.Server.Tests
                 return parameters with
                 {
                     RequestedId = requestedId,
-                    SessionTimeout = sessionTimeout ?? parameters.SessionTimeout
+                    SessionTimeout = sessionTimeout ?? parameters.SessionTimeout,
+                    AuthenticationToken = authenticationToken ?? parameters.AuthenticationToken
                 };
             }
         }

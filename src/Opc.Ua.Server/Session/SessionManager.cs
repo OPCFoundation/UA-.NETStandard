@@ -427,7 +427,7 @@ namespace Opc.Ua.Server
                 }
 
                 // create instance of session.
-                SessionCreationParameters parameters = ConfigureNewSession(new SessionCreationParameters
+                var proposed = new SessionCreationParameters
                 {
                     Context = context,
                     ServerCertificate = serverCertificate,
@@ -440,7 +440,10 @@ namespace Opc.Ua.Server
                     ClientCertificate = clientCertificate,
                     ClientCertificateChain = clientCertificateChain,
                     SessionTimeout = revisedSessionTimeout
-                });
+                };
+                SessionCreationParameters parameters = ConfigureNewSession(proposed);
+                EnsureSecurityParametersUnchanged(proposed, parameters);
+
                 // The response reports the timeout the session runs with, also when
                 // ConfigureNewSession changed it.
                 revisedSessionTimeout = parameters.SessionTimeout;
@@ -2798,7 +2801,10 @@ namespace Opc.Ua.Server
         /// <c>parameters with { RequestedId = ... }</c> for a SessionId that is unique across
         /// the replicas of a redundant server set. A changed
         /// <see cref="SessionCreationParameters.SessionTimeout"/> is the timeout the session runs
-        /// with and the one the response reports. Ownership of the nonce and the certificates
+        /// with and the one the response reports. The context, the authentication token, the
+        /// nonces and the certificates must stay as they are: the manager registers, validates
+        /// and returns them itself, so CreateSession fails with <c>BadInternalError</c> when an
+        /// override replaces one of them. Ownership of the nonce and the certificates
         /// stays with the parameters: do not dispose them.
         /// </remarks>
         /// <param name="parameters">The parameters the manager built for the request.</param>
@@ -2806,6 +2812,31 @@ namespace Opc.Ua.Server
         protected virtual SessionCreationParameters ConfigureNewSession(SessionCreationParameters parameters)
         {
             return parameters;
+        }
+
+        /// <summary>
+        /// Refuses parameters from <see cref="ConfigureNewSession"/> that replace a value the
+        /// manager registers, validates or returns on its own: the operation context, the
+        /// authentication token, the nonces and the certificates.
+        /// </summary>
+        /// <exception cref="ServiceResultException">A security parameter was replaced.</exception>
+        private static void EnsureSecurityParametersUnchanged(
+            SessionCreationParameters proposed,
+            SessionCreationParameters configured)
+        {
+            if (configured == null ||
+                !ReferenceEquals(configured.Context, proposed.Context) ||
+                !ReferenceEquals(configured.ServerCertificate, proposed.ServerCertificate) ||
+                !configured.AuthenticationToken.Equals(proposed.AuthenticationToken) ||
+                !configured.ClientNonce.Equals(proposed.ClientNonce) ||
+                !ReferenceEquals(configured.ServerNonce, proposed.ServerNonce) ||
+                !ReferenceEquals(configured.ClientCertificate, proposed.ClientCertificate) ||
+                !ReferenceEquals(configured.ClientCertificateChain, proposed.ClientCertificateChain))
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadInternalError,
+                    "ConfigureNewSession must not replace the context, the authentication token, the nonces or the certificates of a session.");
+            }
         }
 
         /// <summary>
