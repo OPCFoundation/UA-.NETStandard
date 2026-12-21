@@ -82,7 +82,8 @@ namespace Opc.Ua.Lds.Tests
             await using var harness = new RegistrationHarness();
             await harness.StartLdsAsync().ConfigureAwait(false);
             await harness.StartServerAsync(RegistrationInterval).ConfigureAwait(false);
-            await harness.WaitForAsync(r => r.Any(c => c.IsOnline && c.Succeeded), s_wait).ConfigureAwait(false);
+            // a second registration proves the Server processed the response to the first.
+            await harness.WaitForAsync(r => r.Count(c => c.IsOnline && c.Succeeded) >= 2, s_wait).ConfigureAwait(false);
             Assert.That(harness.IsRegistered, Is.True);
 
             await harness.StopServerAsync().ConfigureAwait(false);
@@ -209,7 +210,8 @@ namespace Opc.Ua.Lds.Tests
             await using var harness = new RegistrationHarness();
             await harness.StartLdsAsync().ConfigureAwait(false);
             await harness.StartServerAsync(RegistrationInterval).ConfigureAwait(false);
-            await harness.WaitForAsync(r => r.Any(c => c.Succeeded && c.IsOnline), s_wait).ConfigureAwait(false);
+            // a second registration proves the Server is registered, so shutdown must unregister.
+            await harness.WaitForAsync(r => r.Count(c => c.Succeeded && c.IsOnline) >= 2, s_wait).ConfigureAwait(false);
             await harness.StopLdsAsync().ConfigureAwait(false);
 
             var stopwatch = Stopwatch.StartNew();

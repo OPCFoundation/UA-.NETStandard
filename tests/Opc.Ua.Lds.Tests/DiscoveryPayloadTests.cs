@@ -72,8 +72,10 @@ namespace Opc.Ua.Lds.Tests
             ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await client.FindServersAsync(null, url, default, default, CancellationToken.None)
                     .ConfigureAwait(false)).ConfigureAwait(false))!;
-            Assert.That(StatusCode.IsBad(ex.StatusCode), Is.True);
             TestContext.Out.WriteLine($"FindServers with a 4 MB endpointUrl: {ex.StatusCode}");
+            Assert.That(StatusCode.IsBad(ex.StatusCode), Is.True);
+            Assert.That(ex.StatusCode, Is.Not.EqualTo(StatusCodes.BadRequestTooLarge),
+                "the request reaches the Server, whose string limit rejects it");
 
             await AssertServerStillAnswersAsync().ConfigureAwait(false);
         }
@@ -134,6 +136,15 @@ namespace Opc.Ua.Lds.Tests
                 TestContext.Out.WriteLine(
                     $"{host}: {string.Join(", ", response.Endpoints.ToArray()!.Select(e => e.EndpointUrl).Distinct())}");
             }
+        }
+
+        /// <summary>
+        /// Lets a request with a 4 MB string reach the server decoder: the message
+        /// limit is raised above it, the string limit stays at 1 MB.
+        /// </summary>
+        protected override void ConfigureServer(ApplicationConfiguration configuration)
+        {
+            configuration.TransportQuotas!.MaxMessageSize = 16 * 1024 * 1024;
         }
 
         /// <summary>
