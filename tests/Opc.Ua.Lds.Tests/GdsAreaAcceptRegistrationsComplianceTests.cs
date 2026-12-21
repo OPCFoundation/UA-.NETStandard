@@ -356,7 +356,13 @@ namespace Opc.Ua.Lds.Tests
         {
             int maxStringLength = ServerFixture.Config.TransportQuotas!.MaxStringLength;
             string oversized = "opc.tcp://" + new string('x', maxStringLength + 16);
-            using DiscoveryClient discovery = await CreateDiscoveryClientAsync().ConfigureAwait(false);
+
+            // the client gets a larger string limit than the LDS, so the
+            // request is encoded and the LDS itself has to reject it.
+            var endpointConfiguration = EndpointConfiguration.Create(ClientFixture.Config);
+            endpointConfiguration.MaxStringLength = maxStringLength * 4;
+            using DiscoveryClient discovery = await DiscoveryClient.CreateAsync(
+                ServerUrl, endpointConfiguration, Telemetry).ConfigureAwait(false);
             ServiceResultException? endpoint = await CatchAsync(
                 () => discovery.FindServersAsync(null, oversized, ["xx-INVALID"], default, CancellationToken.None))
                 .ConfigureAwait(false);

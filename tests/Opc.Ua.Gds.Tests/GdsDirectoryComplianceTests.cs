@@ -34,6 +34,9 @@ namespace Opc.Ua.Gds.Tests
         private const string PlainUser = "user1";
         private static readonly string[] s_abcServers = ["abcServer1", "abcServer2"];
         private static readonly string[] s_allServers = ["abcServer1", "abcServer2", "xyzServer3"];
+
+        // made only of characters in [j-l], so no [^j-l] pattern matches it
+        private const string NoMatchServer = "jkl";
         private static readonly string[] s_rcp = ["RCP"];
 
         private readonly List<ISession> m_sessions = [];
@@ -57,6 +60,7 @@ namespace Opc.Ua.Gds.Tests
             m_registered.Add(await RegisterAsync(Record("abcServer1", ["DA", "HD"])).ConfigureAwait(false));
             m_registered.Add(await RegisterAsync(Record("abcServer2", ["DA"])).ConfigureAwait(false));
             m_registered.Add(await RegisterAsync(Record("xyzServer3", ["NA"])).ConfigureAwait(false));
+            m_registered.Add(await RegisterAsync(Record(NoMatchServer, ["DA"])).ConfigureAwait(false));
         }
 
         [OneTimeTearDown]
@@ -400,6 +404,7 @@ namespace Opc.Ua.Gds.Tests
             string[] names = result.OutputArguments[2].GetStructureArray<ApplicationDescription>().ToArray()!
                 .Select(a => a.ApplicationName.Text!).ToArray();
             Assert.That(names, Is.SupersetOf(s_allServers), pattern);
+            Assert.That(names, Does.Not.Contain(NoMatchServer), pattern);
         }
 
         [Test]

@@ -389,6 +389,9 @@ namespace Opc.Ua.Gds.Tests
         [TestCase("CN")]
         [TestCase("=CTT")]
         [TestCase("XX=CTT")]
+        [TestCase("CN=CTT,O=Example,CN")]
+        [TestCase("CN=CTT,,O")]
+        [TestCase("/CN=CTT/O=Example/CN")]
         [Property("Compliance", Cu + "SNKPR-005")]
         public async Task StartNewKeyPairRequestWithInvalidSubjectIsRejectedAsync(string subject)
         {

@@ -118,22 +118,51 @@ namespace Opc.Ua.Gds.Tests
         [Property("Compliance", Cu + "002")]
         public async Task OpenWithMasksReturnsTheRequestedListsAsync(TrustListMasks mask)
         {
-            uint handle = await OpenWithMasksAsync(Admin, (uint)mask).ConfigureAwait(false);
-            byte[] content;
+            // seed one known entry into each of the four lists, so a masked
+            // read is checked for both what it returns and what it leaves out.
+            TrustListDataType original = await ReadTrustListAsync((uint)TrustListMasks.All).ConfigureAwait(false);
+            using Certificate trusted = CertificateBuilder.Create("CN=Pull TrustList Masks Trusted " + Suffix())
+                .SetCAConstraint().SetRSAKeySize(2048).CreateForRSA();
+            using Certificate issuer = CertificateBuilder.Create("CN=Pull TrustList Masks Issuer " + Suffix())
+                .SetCAConstraint().SetRSAKeySize(2048).CreateForRSA();
+            byte[] trustedCrl = DefaultCertificateIssuer.Instance.RevokeCertificates(trusted, null!, null!).RawData;
+            byte[] issuerCrl = DefaultCertificateIssuer.Instance.RevokeCertificates(issuer, null!, null!).RawData;
+            var seeded = new TrustListDataType
+            {
+                SpecifiedLists = (uint)TrustListMasks.All,
+                TrustedCertificates = original.TrustedCertificates.AddItem(trusted.RawData.ToByteString()),
+                TrustedCrls = original.TrustedCrls.AddItem(trustedCrl.ToByteString()),
+                IssuerCertificates = original.IssuerCertificates.AddItem(issuer.RawData.ToByteString()),
+                IssuerCrls = original.IssuerCrls.AddItem(issuerCrl.ToByteString())
+            };
+            await WriteTrustListAsync(seeded).ConfigureAwait(false);
             try
             {
-                content = await ReadAllAsync(Admin, handle).ConfigureAwait(false);
+                TrustListDataType trustList = await ReadTrustListAsync((uint)mask).ConfigureAwait(false);
+                Assert.That(trustList.SpecifiedLists, Is.EqualTo((uint)mask));
+                AssertList(mask, TrustListMasks.TrustedCertificates, trustList.TrustedCertificates, trusted.RawData);
+                AssertList(mask, TrustListMasks.TrustedCrls, trustList.TrustedCrls, trustedCrl);
+                AssertList(mask, TrustListMasks.IssuerCertificates, trustList.IssuerCertificates, issuer.RawData);
+                AssertList(mask, TrustListMasks.IssuerCrls, trustList.IssuerCrls, issuerCrl);
             }
             finally
             {
-                await CloseAsync(Admin, handle).ConfigureAwait(false);
+                original.SpecifiedLists = (uint)TrustListMasks.All;
+                await WriteTrustListAsync(original).ConfigureAwait(false);
             }
-            var trustList = new TrustListDataType();
-            using (var decoder = new BinaryDecoder(content, Admin.MessageContext))
+        }
+
+        private static void AssertList(TrustListMasks mask, TrustListMasks list, ArrayOf<ByteString> entries, byte[] seeded)
+        {
+            byte[][] values = entries.ToArray()!.Select(e => e.ToArray()).ToArray();
+            if ((mask & list) != 0)
             {
-                trustList.Decode(decoder);
+                Assert.That(values.Any(v => v.AsSpan().SequenceEqual(seeded)), Is.True, list + " is selected");
             }
-            Assert.That(trustList.SpecifiedLists, Is.EqualTo((uint)mask));
+            else
+            {
+                Assert.That(values, Is.Empty, list + " is not selected");
+            }
         }
 
         [Test]

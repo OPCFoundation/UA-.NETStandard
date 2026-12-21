@@ -393,6 +393,24 @@ namespace Opc.Ua.Gds.Tests
                     MethodIds.Directory_RegisterApplication, new Variant(new ExtensionObject(record))).ConfigureAwait(false);
                 m_applicationIds.Add((NodeId)result.OutputArguments[0]);
             }
+
+            // RegisterApplication waits only a bounded time for the GDS to
+            // read the new sources; wait here until every alias arrived.
+            string[] expected = ExpectedOwnAliases().ToArray();
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
+            while (true)
+            {
+                string[] names = await AggregatedAliasNamesAsync().ConfigureAwait(false);
+                if (!expected.Except(names).Any())
+                {
+                    return;
+                }
+                if (DateTime.UtcNow > deadline)
+                {
+                    Assert.Fail("Aliases not aggregated: " + string.Join(", ", expected.Except(names)));
+                }
+                await Task.Delay(250).ConfigureAwait(false);
+            }
         }
 
         private async Task UnregisterAllAsync()
@@ -561,7 +579,11 @@ namespace Opc.Ua.Gds.Tests
                         regex.Append('.');
                         break;
                     case '[':
-                        int end = pattern.IndexOf(']', i + 1);
+                        int end = i + 1;
+                        while (pattern[end] != ']')
+                        {
+                            end++;
+                        }
                         regex.Append(pattern, i, end - i + 1);
                         i = end;
                         break;

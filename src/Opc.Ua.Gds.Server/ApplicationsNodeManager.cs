@@ -1986,6 +1986,76 @@ namespace Opc.Ua.Gds.Server
         /// Whether a subject name is a distinguished name that a certificate
         /// can be issued for: every field is a known attribute with a value.
         /// </summary>
+        /// <summary>
+        /// Whether a subject name has a non-empty field without an unquoted
+        /// '=', such as the trailing "CN" in "CN=A,O=B,CN". The delimiter is
+        /// found the way <see cref="X509Utils.ParseDistinguishedName"/> finds
+        /// it, so slash-delimited and quoted names are handled alike.
+        /// </summary>
+        private static bool HasFieldWithoutValue(string subjectName)
+        {
+            char delimiter = ',';
+            bool quoted = false;
+            for (int ii = subjectName.Length - 1; ii >= 0; ii--)
+            {
+                char ch = subjectName[ii];
+                if (ch == '"')
+                {
+                    quoted = !quoted;
+                    continue;
+                }
+
+                if (!quoted && ch == '=')
+                {
+                    ii--;
+                    while (ii >= 0 && char.IsWhiteSpace(subjectName[ii]))
+                    {
+                        ii--;
+                    }
+                    while (ii >= 0 && (char.IsLetterOrDigit(subjectName[ii]) || subjectName[ii] == '.'))
+                    {
+                        ii--;
+                    }
+                    while (ii >= 0 && char.IsWhiteSpace(subjectName[ii]))
+                    {
+                        ii--;
+                    }
+                    if (ii >= 0)
+                    {
+                        delimiter = subjectName[ii];
+                    }
+                    break;
+                }
+            }
+
+            quoted = false;
+            bool hasContent = false;
+            bool hasEquals = false;
+            foreach (char ch in subjectName)
+            {
+                if (ch == '"')
+                {
+                    quoted = !quoted;
+                    hasContent = true;
+                }
+                else if (!quoted && ch == delimiter)
+                {
+                    if (hasContent && !hasEquals)
+                    {
+                        return true;
+                    }
+                    hasContent = false;
+                    hasEquals = false;
+                }
+                else if (!char.IsWhiteSpace(ch))
+                {
+                    hasContent = true;
+                    hasEquals |= !quoted && ch == '=';
+                }
+            }
+            return hasContent && !hasEquals;
+        }
+
         private static bool IsValidSubjectName(string subjectName)
         {
             try
@@ -2247,6 +2317,15 @@ namespace Opc.Ua.Gds.Server
 
                 if (!string.IsNullOrEmpty(subjectName))
                 {
+                    // the parser behind GetSubjectName drops fields without a
+                    // value, so check the supplied name before it is normalized.
+                    if (HasFieldWithoutValue(subjectName))
+                    {
+                        return result = new ServiceResult(
+                            StatusCodes.BadInvalidArgument,
+                            LocalizedText.From("The SubjectName is not a valid distinguished name."));
+                    }
+
                     subjectName = GetSubjectName(application, certificateGroup, subjectName);
                     if (!IsValidSubjectName(subjectName))
                     {
