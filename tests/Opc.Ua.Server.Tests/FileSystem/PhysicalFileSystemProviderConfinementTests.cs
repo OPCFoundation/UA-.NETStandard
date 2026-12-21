@@ -284,6 +284,10 @@ namespace Opc.Ua.Server.Tests.FileSystem
             {
                 Assert.Ignore("Junctions are Windows-specific.");
             }
+            if (!junction && s_symbolicLinkUnavailableReason.Value is string reason)
+            {
+                Assert.Ignore(reason);
+            }
             if (Path.DirectorySeparatorChar == '\\')
             {
                 string option = junction ? "/J" : directory ? "/D" : string.Empty;
@@ -328,6 +332,72 @@ namespace Opc.Ua.Server.Tests.FileSystem
         }
 
         /// <summary>
+        /// Probes once whether this process can create a symbolic link, returning the reason
+        /// when it cannot (for example a non-admin Windows user without Developer Mode).
+        /// </summary>
+        private static string? ProbeSymbolicLinkSupport()
+        {
+#if NET48
+            if (Path.DirectorySeparatorChar != '\\')
+            {
+                return "Symbolic link creation requires a modern .NET runtime.";
+            }
+#endif
+            string probe = Path.Combine(Path.GetTempPath(), "symlink-probe-" + Guid.NewGuid().ToString("N"));
+            string target = probe + ".target";
+            string link = probe + ".link";
+            try
+            {
+                File.WriteAllText(target, string.Empty);
+                if (Path.DirectorySeparatorChar == '\\')
+                {
+                    using var process = new Process();
+                    process.StartInfo = new ProcessStartInfo
+                    {
+                        FileName = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe",
+                        Arguments = $"/d /c mklink \"{link}\" \"{target}\"",
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true
+                    };
+                    process.Start();
+                    string output = process.StandardOutput.ReadToEnd();
+                    string error = process.StandardError.ReadToEnd();
+                    process.WaitForExit();
+                    if (process.ExitCode != 0)
+                    {
+                        return "Symbolic link creation needs administrator rights or Windows " +
+                            "Developer Mode: " + (output + error).Trim();
+                    }
+                }
+#if !NET48
+                else
+                {
+                    File.CreateSymbolicLink(link, target);
+                }
+#endif
+                return null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return "Symbolic link creation is not available: " + ex.Message;
+            }
+            finally
+            {
+                try
+                {
+                    File.Delete(link);
+                    File.Delete(target);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // best effort cleanup of the probe files
+                }
+            }
+        }
+
+        /// <summary>
         /// Forces lazy enumeration to run through every entry.
         /// </summary>
         private static async Task DrainAsync(PhysicalFileSystemProvider provider, string path)
@@ -338,6 +408,12 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 Assert.That(entry.Path, Is.Not.Empty);
             }
         }
+
+        /// <summary>
+        /// Why symbolic links cannot be created in this environment, or null when they can.
+        /// </summary>
+        private static readonly Lazy<string?> s_symbolicLinkUnavailableReason =
+            new(ProbeSymbolicLinkSupport);
 
         /// <summary>The isolated test directory.</summary>
         private string m_workspace = null!;
