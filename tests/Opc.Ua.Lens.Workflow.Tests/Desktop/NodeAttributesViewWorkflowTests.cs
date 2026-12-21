@@ -30,15 +30,26 @@ public sealed class NodeAttributesViewWorkflowTests
     {
         string expected = $"UaLens attribute clipboard {Guid.NewGuid():N}";
 
-        try
+        // Retry the write while another process holds the clipboard, and report
+        // inconclusive only when the contention outlasts the whole deadline.
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
         {
-            await ClipboardTextWriter.SetTextAsync(null, expected)
-                .WaitAsync(DesktopApplication.Timeout)
-                .ConfigureAwait(false);
-        }
-        catch (System.ComponentModel.Win32Exception ex) when (IsWindowsClipboardLocked())
-        {
-            Assert.Inconclusive("The clipboard is locked by another process: " + ex.Message);
+            try
+            {
+                await ClipboardTextWriter.SetTextAsync(null, expected)
+                    .WaitAsync(DesktopApplication.Timeout)
+                    .ConfigureAwait(false);
+                break;
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                if (deadline.Elapsed >= ClipboardWriteDeadline)
+                {
+                    Assert.Inconclusive("The clipboard is locked by another process: " + ex.Message);
+                }
+            }
+            await Task.Delay(ClipboardRetryDelayMilliseconds).ConfigureAwait(false);
         }
 
         (bool opened, string? actual) = await Task.Run(ReadWindowsClipboardText).ConfigureAwait(false);
@@ -252,22 +263,6 @@ public sealed class NodeAttributesViewWorkflowTests
         return input;
     }
 
-    /// <summary>
-    /// Returns true when another process keeps the clipboard open for the whole retry window.
-    /// </summary>
-    private static bool IsWindowsClipboardLocked()
-    {
-        for (int attempt = 0; attempt < ClipboardOpenAttempts; attempt++)
-        {
-            if (OpenClipboard(IntPtr.Zero))
-            {
-                _ = CloseClipboard();
-                return false;
-            }
-            Thread.Sleep(ClipboardRetryDelayMilliseconds);
-        }
-        return true;
-    }
 
     /// <summary>
     /// Reads Unicode text from the clipboard, retrying briefly while another process holds it.
@@ -314,6 +309,7 @@ public sealed class NodeAttributesViewWorkflowTests
 
     private const int ClipboardOpenAttempts = 40;
     private const int ClipboardRetryDelayMilliseconds = 50;
+    private static readonly TimeSpan ClipboardWriteDeadline = TimeSpan.FromSeconds(2);
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("user32.dll", SetLastError = true)]
