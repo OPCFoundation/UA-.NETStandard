@@ -1982,6 +1982,23 @@ namespace Opc.Ua.Gds.Server
             return "USER";
         }
 
+        /// <summary>
+        /// Whether a subject name is a distinguished name that a certificate
+        /// can be issued for: every field is a known attribute with a value.
+        /// </summary>
+        private static bool IsValidSubjectName(string subjectName)
+        {
+            try
+            {
+                var distinguishedName = new X500DistinguishedName(subjectName);
+                return distinguishedName.RawData.Length > 2;
+            }
+            catch (CryptographicException)
+            {
+                return false;
+            }
+        }
+
         private string GetSubjectName(
             ApplicationRecordDataType application,
             ICertificateGroup certificateGroup,
@@ -2218,9 +2235,25 @@ namespace Opc.Ua.Gds.Server
                         LocalizedText.From("The CertificateType is invalid."));
                 }
 
+                // OPC 10000-12 §7.9.4: the private key is returned as "PFX" or
+                // "PEM"; the certificate group cannot issue any other format, so
+                // reject it now instead of failing the approved request later.
+                if (privateKeyFormat != "PFX" && privateKeyFormat != "PEM")
+                {
+                    return result = new ServiceResult(
+                        StatusCodes.BadInvalidArgument,
+                        LocalizedText.From("The PrivateKeyFormat must be PFX or PEM."));
+                }
+
                 if (!string.IsNullOrEmpty(subjectName))
                 {
                     subjectName = GetSubjectName(application, certificateGroup, subjectName);
+                    if (!IsValidSubjectName(subjectName))
+                    {
+                        return result = new ServiceResult(
+                            StatusCodes.BadInvalidArgument,
+                            LocalizedText.From("The SubjectName is not a valid distinguished name."));
+                    }
                 }
                 else
                 {
