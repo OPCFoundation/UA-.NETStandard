@@ -1256,9 +1256,12 @@ The contract, for every operation:
   that holds a node and must not remove a later replacement passes the
   instance: `RemoveNodeAsync(node)`.
 - **Re-entrancy.** Calling the editor of the same manager from an instance
-  hook, a node hook or `OnPredefinedNodeAdded` is a re-entrant edit and throws
+  hook, a node hook, `OnPredefinedNodeAdded`, a Fluent `OnNodeAdded` handler or
+  an `OnReplaced` callback is a re-entrant edit and throws
   `InvalidOperationException` instead of deadlocking. Change the node passed to
-  the hook instead.
+  the hook instead. Code of another manager that an edit calls (a reference
+  callback, for example) is not marked: an edit it starts on this manager waits
+  for the running one, so it must not be awaited there.
 
 `AsyncCustomNodeManager` implements `IAddressSpaceEditorProvider`, so code
 outside a manager finds the editor by capability:

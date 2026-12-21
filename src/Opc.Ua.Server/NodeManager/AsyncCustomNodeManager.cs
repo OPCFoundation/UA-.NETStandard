@@ -1974,7 +1974,11 @@ namespace Opc.Ua.Server
                 newInstance = registered;
             }
 
-            onReplaced?.Invoke(newInstance);
+            if (onReplaced != null)
+            {
+                using var callbackScope = new EditCallbackScope(this);
+                onReplaced(newInstance);
+            }
 
             if (!IsActivatingAddressSpace && ModelChangeEmissionEnabled)
             {
@@ -3731,7 +3735,10 @@ namespace Opc.Ua.Server
             {
                 m_localAddressSpace?.NotifyAdded(activeNode);
             }
-            OnPredefinedNodeAdded(context, activeNode);
+            using (new EditCallbackScope(this))
+            {
+                OnPredefinedNodeAdded(context, activeNode);
+            }
             return activeNode;
         }
 
@@ -3932,7 +3939,10 @@ namespace Opc.Ua.Server
                 RegisterSubtree(context, children[ii]);
             }
 
-            OnPredefinedNodeAdded(context, activeNode);
+            using (new EditCallbackScope(this))
+            {
+                OnPredefinedNodeAdded(context, activeNode);
+            }
             return activeNode;
         }
 

@@ -562,18 +562,48 @@ namespace Opc.Ua.Server
             {
                 throw new InvalidOperationException(
                     "The address space of a node manager cannot be edited from an instance hook, " +
-                    "a node hook or OnPredefinedNodeAdded; change the node passed to the hook instead.");
+                    "a node hook, OnPredefinedNodeAdded or an OnReplaced callback; " +
+                    "change the node passed to the hook instead.");
             }
         }
 
         /// <summary>
-        /// Holds the edit gate and marks the async flow as editing.
+        /// Holds the edit gate.
         /// </summary>
+        /// <remarks>
+        /// The scope does not mark the flow as editing: an <see cref="AsyncLocal{T}"/>
+        /// value set inside <see cref="EnterEditAsync"/> would be undone when it
+        /// returns, and code of other managers that an edit calls (or that one of
+        /// their callbacks starts) may queue an edit of its own behind the gate. The
+        /// callbacks this manager runs inside an edit are marked one by one with an
+        /// <see cref="EditCallbackScope"/>, the way the instance and node hooks are.
+        /// </remarks>
         private readonly struct EditScope : IDisposable
         {
             public EditScope(AsyncCustomNodeManager manager)
             {
                 m_manager = manager;
+            }
+
+            public void Dispose()
+            {
+                m_manager.m_editGate.Release();
+            }
+
+            private readonly AsyncCustomNodeManager m_manager;
+        }
+
+        /// <summary>
+        /// Marks the flow as editing while this manager runs a callback inside an
+        /// edit (<see cref="OnPredefinedNodeAdded"/>, a Fluent <c>OnNodeAdded</c>
+        /// handler, an <see cref="ReplaceInstanceOptions.OnReplaced"/> callback), so
+        /// an edit the callback makes throws instead of waiting on the gate the
+        /// outer edit holds. Create and dispose it in the same synchronous code.
+        /// </summary>
+        private readonly struct EditCallbackScope : IDisposable
+        {
+            public EditCallbackScope(AsyncCustomNodeManager manager)
+            {
                 m_previous = s_editingManager.Value;
                 s_editingManager.Value = manager;
             }
@@ -581,10 +611,8 @@ namespace Opc.Ua.Server
             public void Dispose()
             {
                 s_editingManager.Value = m_previous;
-                m_manager.m_editGate.Release();
             }
 
-            private readonly AsyncCustomNodeManager m_manager;
             private readonly AsyncCustomNodeManager? m_previous;
         }
 

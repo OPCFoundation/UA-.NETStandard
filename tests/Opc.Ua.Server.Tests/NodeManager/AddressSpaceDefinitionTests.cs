@@ -306,6 +306,41 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         [Test]
+        public async Task EditorInsideAsyncEditCallbackIsRejectedAsync()
+        {
+            using Harness h = CreateHarness();
+            await h.ActivateAsync().ConfigureAwait(false);
+            await h.Manager.AddressSpace
+                .AddNodeAsync(CreateObject(h.Context, "Existing", h.Namespace, ObjectTypeIds.BaseObjectType))
+                .ConfigureAwait(false);
+            var existing = (BaseInstanceState)h.Manager.AddressSpace.Find(new NodeId("Existing", h.Namespace))!;
+            BaseObjectState replacement =
+                CreateObject(h.Context, "Existing", h.Namespace, ObjectTypeIds.FolderType);
+
+            // The callback runs inside the async edit: the nested edit must throw, not
+            // wait on the gate the outer edit holds.
+            Task replace = h.Manager.AddressSpace.ReplaceInstanceAsync(
+                existing,
+                replacement,
+                new ReplaceInstanceOptions
+                {
+                    OnReplaced = _ => h.Manager.AddressSpace.AddNode(
+                        CreateObject(h.Context, "Nested", h.Namespace, ObjectTypeIds.BaseObjectType))
+                }).AsTask();
+            Task finished = await Task.WhenAny(replace, Task.Delay(TimeSpan.FromSeconds(30)))
+                .ConfigureAwait(false);
+
+            Assert.That(finished, Is.SameAs(replace), "The nested edit waited on the edit gate.");
+            Assert.That(async () => await replace.ConfigureAwait(false), Throws.InvalidOperationException);
+
+            // The gate was released: a later edit goes through.
+            await h.Manager.AddressSpace
+                .AddNodeAsync(CreateObject(h.Context, "Later", h.Namespace, ObjectTypeIds.BaseObjectType))
+                .ConfigureAwait(false);
+            Assert.That(h.Manager.AddressSpace.Find(new NodeId("Later", h.Namespace)), Is.Not.Null);
+        }
+
+        [Test]
         public async Task SynchronousAddRejectsAsynchronousHooksAsync()
         {
             using Harness h = CreateHarness(definition => definition
