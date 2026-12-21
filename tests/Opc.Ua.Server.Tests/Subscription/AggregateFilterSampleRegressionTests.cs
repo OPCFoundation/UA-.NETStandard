@@ -147,6 +147,83 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
+        /// <summary>
+        /// A Read operation level error (Part 4 Table 49) is a sampling error even when the read
+        /// path stamped a SourceTimestamp on it (a failed read, an index range that no longer
+        /// matches the value): it bypasses the calculator and is reported to the client.
+        /// </summary>
+        [TestCase(0x80370000u, TestName = "SamplingErrorWithSourceTimestampIsReported(BadIndexRangeNoData)")]
+        [TestCase(0x801F0000u, TestName = "SamplingErrorWithSourceTimestampIsReported(BadUserAccessDenied)")]
+        [TestCase(0x80390000u, TestName = "SamplingErrorWithSourceTimestampIsReported(BadDataEncodingUnsupported)")]
+        public async Task SamplingErrorWithSourceTimestampIsReportedAsync(uint code)
+        {
+            var calculator = new Mock<IAggregateCalculator>();
+            calculator.Setup(value => value.QueueRawValue(It.IsAny<DataValue>())).Returns(true);
+            calculator.Setup(value => value.HasEndTimePassed(It.IsAny<DateTimeUtc>())).Returns(false);
+            DataValue none = default;
+            calculator.Setup(value => value.TryGetProcessedValue(It.IsAny<bool>(), out none)).Returns(false);
+
+            using var fixture = await Fixture.CreateAsync(calculator.Object, s_startTime, 1000).ConfigureAwait(false);
+            var status = new StatusCode(code);
+            DateTimeUtc sourceTimestamp = s_startTime.AddMilliseconds(500);
+            fixture.Item.QueueValue(
+                new DataValue(Variant.Null, status, sourceTimestamp, sourceTimestamp),
+                new ServiceResult(status));
+
+            calculator.Verify(value => value.QueueRawValue(It.IsAny<DataValue>()), Times.Never);
+            List<DataValue> published = fixture.Publish();
+            Assert.That(published, Has.Count.EqualTo(1));
+            Assert.That(published[0].StatusCode.CodeBits, Is.EqualTo(status.CodeBits));
+        }
+
+        /// <summary>
+        /// A Bad sample that is both the newest archived value and a live sample buffered during
+        /// historical priming reaches the calculator once, like a Good sample.
+        /// </summary>
+        [Test]
+        public async Task BadSampleInHistoryAndLiveIsQueuedOnceAsync()
+        {
+            var queued = new List<DataValue>();
+            var calculator = new Mock<IAggregateCalculator>();
+            calculator.Setup(value => value.QueueRawValue(It.IsAny<DataValue>()))
+                .Callback<DataValue>(queued.Add)
+                .Returns(true);
+            calculator.Setup(value => value.HasEndTimePassed(It.IsAny<DateTimeUtc>())).Returns(false);
+            DataValue none = default;
+            calculator.Setup(value => value.TryGetProcessedValue(It.IsAny<bool>(), out none)).Returns(false);
+
+            using var fixture = await Fixture.CreateAsync(
+                calculator.Object, s_startTime, 1000, prime: true).ConfigureAwait(false);
+            DateTimeUtc sourceTimestamp = s_startTime.AddMilliseconds(500);
+            var bad = new DataValue(Variant.Null, StatusCodes.BadSensorFailure, sourceTimestamp, sourceTimestamp);
+
+            // live, during priming: the node manager reports the Bad StatusCode as the error.
+            fixture.Item.QueueValue(bad, new ServiceResult(StatusCodes.BadSensorFailure));
+            // archived: the history read succeeded and the value has a Bad StatusCode.
+            fixture.Item.QueueInitialValue(bad, ServiceResult.Good, ignoreFilters: false);
+            Assert.That(ServiceResult.IsGood(fixture.Item.CompleteInitialValue()), Is.True);
+
+            Assert.That(queued, Has.Count.EqualTo(1), "The Bad sample was counted twice.");
+            Assert.That(queued[0].StatusCode, Is.EqualTo(StatusCodes.BadSensorFailure));
+        }
+
+        /// <summary>
+        /// A processing interval longer than the time since year 1 saturates the partial cutoff
+        /// instead of throwing.
+        /// </summary>
+        [Test]
+        public async Task LargeProcessingIntervalDoesNotUnderflowAsync()
+        {
+            var now = new DateTimeUtc(DateTime.UtcNow);
+            using var fixture = await Fixture.CreateStandardAsync(
+                ObjectIds.AggregateFunction_TimeAverage, now, 1e14).ConfigureAwait(false);
+            fixture.QueueGood(1.0, now);
+
+            Assert.That(() => fixture.Item.IsReadyToPublish, Throws.Nothing);
+            Assert.That(fixture.Item.IsReadyToPublish, Is.False);
+            Assert.That(() => fixture.Publish(), Throws.Nothing);
+        }
+
         private sealed class Fixture : IDisposable
         {
             private Fixture(
@@ -167,13 +244,15 @@ namespace Opc.Ua.Server.Tests
             public static Task<Fixture> CreateAsync(
                 IAggregateCalculator calculator,
                 DateTimeUtc startTime,
-                double interval)
+                double interval,
+                bool prime = false)
             {
                 return CreateCoreAsync(
                     new NodeId("SampleAggregate", 1),
                     (id, start, end, processingInterval, stepped, configuration, telemetry) => calculator,
                     startTime,
-                    interval);
+                    interval,
+                    prime);
             }
 
             public static Task<Fixture> CreateStandardAsync(NodeId aggregateId, DateTimeUtc startTime, double interval)
@@ -185,7 +264,8 @@ namespace Opc.Ua.Server.Tests
                 NodeId aggregateId,
                 AggregatorFactory factory,
                 DateTimeUtc startTime,
-                double interval)
+                double interval,
+                bool prime = false)
             {
                 Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
                 var aggregates = new AggregateManager(server.Object);
@@ -203,7 +283,7 @@ namespace Opc.Ua.Server.Tests
                         PercentDataBad = 100,
                         PercentDataGood = 100
                     },
-                    PrimeInitialValue = false
+                    PrimeInitialValue = prime
                 };
                 fixture.Item = new DataChangeMonitoredItem(
                     server.Object,

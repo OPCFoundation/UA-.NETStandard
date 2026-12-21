@@ -72,7 +72,7 @@ namespace Opc.Ua.Server
                 filter.ProcessingInterval > 0
                 ? filter.ProcessingInterval
                 : 0;
-            return utcNow.AddTicks(-(long)Math.Min(wait * TimeSpan.TicksPerMillisecond, utcNow.Ticks));
+            return ((DateTimeUtc)utcNow).SubtractMilliseconds(wait);
         }
 
         /// <summary>
@@ -254,7 +254,8 @@ namespace Opc.Ua.Server
                     }
 
                     // Timestamp/key identities cover archived samples; unkeyed values require full equality.
-                    bool alreadyRepresented = ServiceResult.IsGood(pending.Error) &&
+                    bool alreadyRepresented =
+                        (ServiceResult.IsGood(pending.Error) || IsBadSample(pending.Value, pending.Error)) &&
                         (TryGetInitialValueKey(value, out HistoricalValueKey key)
                             ? initialValueKeys?.Contains(key) == true
                             : initialValuesWithoutSourceTimestamp?.Exists(candidate => candidate.Equals(value)) == true);
@@ -339,6 +340,49 @@ namespace Opc.Ua.Server
                 existing.StartTime == filter.StartTime &&
                 existing.Stepped == filter.Stepped &&
                 existing.AggregateConfiguration.IsEqual(filter.AggregateConfiguration);
+        }
+
+        /// <summary>
+        /// Returns true if a Bad error is the StatusCode of a sampled value, which the calculator
+        /// counts as data (Part 13 §3.1.7), rather than a sampling error, which is reported as it is.
+        /// </summary>
+        /// <remarks>
+        /// A sampled value has a SourceTimestamp, and its StatusCode is the error. A Read operation
+        /// level result (Part 4 §5.11.2.4 Table 49: unknown node, access denied, index range or
+        /// data encoding failures) is a sampling error even when the read path stamped a
+        /// SourceTimestamp on it.
+        /// </remarks>
+        internal static bool IsBadSample(in DataValue value, ServiceResult? error)
+        {
+            if (error == null ||
+                value.IsNull ||
+                value.SourceTimestamp == DateTimeUtc.MinValue ||
+                !StatusCode.IsBad(value.StatusCode) ||
+                !StatusCode.IsBad(error.StatusCode))
+            {
+                return false;
+            }
+
+            uint codeBits = error.StatusCode.CodeBits;
+            return value.StatusCode.CodeBits == codeBits && !IsReadOperationError(codeBits);
+        }
+
+        /// <summary>
+        /// Returns true for the operation level result codes of a Read (Part 4 Table 49).
+        /// </summary>
+        private static bool IsReadOperationError(uint codeBits)
+        {
+            return codeBits == StatusCodes.BadNodeIdInvalid.CodeBits ||
+                codeBits == StatusCodes.BadNodeIdUnknown.CodeBits ||
+                codeBits == StatusCodes.BadAttributeIdInvalid.CodeBits ||
+                codeBits == StatusCodes.BadIndexRangeInvalid.CodeBits ||
+                codeBits == StatusCodes.BadIndexRangeNoData.CodeBits ||
+                codeBits == StatusCodes.BadIndexRangeDataMismatch.CodeBits ||
+                codeBits == StatusCodes.BadDataEncodingInvalid.CodeBits ||
+                codeBits == StatusCodes.BadDataEncodingUnsupported.CodeBits ||
+                codeBits == StatusCodes.BadNotReadable.CodeBits ||
+                codeBits == StatusCodes.BadUserAccessDenied.CodeBits ||
+                codeBits == StatusCodes.BadSecurityModeInsufficient.CodeBits;
         }
 
         private bool TryGetInitialValueKey(in DataValue value, out HistoricalValueKey key)
