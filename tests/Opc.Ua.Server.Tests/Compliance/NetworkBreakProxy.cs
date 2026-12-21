@@ -78,7 +78,9 @@ namespace Opc.Ua.Server.Tests.Compliance
         {
             m_cts.Cancel();
             m_listener.Stop();
+#if NET
             m_listener.Dispose();
+#endif
             Break();
             try
             {
