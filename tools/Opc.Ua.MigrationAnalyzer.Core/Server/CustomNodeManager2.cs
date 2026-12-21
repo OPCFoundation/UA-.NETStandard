@@ -26,6 +26,15 @@ namespace Opc.Ua.Server
     /// the asynchronous hook then runs the base directly.
     /// </para>
     /// <para>
+    /// The activation hooks (<c>CreateAddressSpace</c>, the
+    /// <c>LoadPredefinedNodes</c> overloads, <c>AddPredefinedNode</c>,
+    /// <c>AddBehaviourToPredefinedNode</c>, <c>AddReverseReferences</c>) run in
+    /// one <see cref="AddressSpaceDefinitionBuilder.Configure"/> step of the
+    /// declarative activation: <c>CreateAddressSpace</c> is called once, the nodes
+    /// it adds go through <see cref="AsyncCustomNodeManager.AddressSpace"/>, and the
+    /// references it writes to <c>externalReferences</c> are staged for the host.
+    /// </para>
+    /// <para>
     /// Not restored: overrides of the synchronous service methods
     /// (<c>Read</c>, <c>Write</c>, <c>Call</c>, <c>HistoryRead</c>, the
     /// monitored-item services, <c>Browse</c>, <c>TranslateBrowsePath</c>).
@@ -41,8 +50,8 @@ namespace Opc.Ua.Server
     /// takes <see cref="Lock"/> waits forever.
     /// </para>
     /// </remarks>
-    [Obsolete(MigrationShim.Removed + "Derive from AsyncCustomNodeManager and override its asynchronous hooks " +
-        "(CreateAddressSpaceAsync, LoadPredefinedNodesAsync, AddBehaviourToPredefinedNodeAsync, ...)." +
+    [Obsolete(MigrationShim.Removed + "Derive from AsyncCustomNodeManager, describe the address space in " +
+        "DefineAddressSpace and override its asynchronous hooks." +
         MigrationShim.NodeManagerGuide)]
     public class CustomNodeManager2 : AsyncCustomNodeManager, INodeManager
     {
@@ -140,7 +149,7 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Creates a node at run time, blocking on
-        /// <see cref="AsyncCustomNodeManager.CreateNodeAsync"/>.
+        /// <see cref="IAddressSpaceEditor.CreateInstanceAsync"/>.
         /// </summary>
         /// <param name="context">The system context.</param>
         /// <param name="parentId">The parent node.</param>
@@ -148,7 +157,8 @@ namespace Opc.Ua.Server
         /// <param name="browseName">The browse name.</param>
         /// <param name="instance">The node to create.</param>
         /// <returns>The NodeId of the created node.</returns>
-        [Obsolete(MigrationShim.Removed + "Use await CreateNodeAsync(...)." + MigrationShim.NodeManagerGuide)]
+        [Obsolete(MigrationShim.Removed + "Use await AddressSpace.CreateInstanceAsync(...)." +
+            MigrationShim.NodeManagerGuide)]
         public NodeId CreateNode(
             ServerSystemContext context,
             NodeId parentId,
@@ -156,27 +166,7 @@ namespace Opc.Ua.Server
             QualifiedName browseName,
             BaseInstanceState instance)
         {
-            return MigrationShim.Wait(CreateNodeAsync(context, parentId, referenceTypeId, browseName, instance));
-        }
-
-        /// <summary>
-        /// Creates the address space of the node manager.
-        /// </summary>
-        /// <param name="externalReferences">The references to add to nodes of other node managers.</param>
-        [Obsolete(kHook + "CreateAddressSpaceAsync." + MigrationShim.NodeManagerGuide)]
-        public virtual void CreateAddressSpace(IDictionary<NodeId, IList<IReference>> externalReferences)
-        {
-            MigrationShim.Wait(base.CreateAddressSpaceAsync(externalReferences));
-        }
-
-        /// <inheritdoc/>
-        public override ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
-        {
-            return Has(Hook.CreateAddressSpace)
-                ? Run(() => CreateAddressSpace(externalReferences))
-                : base.CreateAddressSpaceAsync(externalReferences, cancellationToken);
+            return MigrationShim.Wait(AddressSpace.CreateInstanceAsync(parentId, referenceTypeId, browseName, instance));
         }
 
         /// <summary>
@@ -197,192 +187,196 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Loads predefined nodes from an embedded NodeSet resource.
+        /// Runs the 2.0.3 synchronous activation hooks in one configure step of
+        /// the declarative activation.
+        /// </summary>
+        /// <param name="definition">The builder to describe the address space into.</param>
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            base.DefineAddressSpace(definition);
+            definition.Configure((activation, _) => Run(() => RunCreateAddressSpace(activation.Editor)));
+        }
+
+        /// <summary>
+        /// Calls <see cref="CreateAddressSpace"/> and publishes the references it
+        /// adds to nodes of other managers through the editor, which stages them
+        /// for the host.
+        /// </summary>
+        private void RunCreateAddressSpace(IAddressSpaceEditor editor)
+        {
+            var externalReferences = new Dictionary<NodeId, IList<IReference>>();
+            CreateAddressSpace(externalReferences);
+            foreach (KeyValuePair<NodeId, IList<IReference>> entry in externalReferences)
+            {
+                foreach (IReference reference in entry.Value)
+                {
+                    if (reference.TargetId.IsAbsolute)
+                    {
+                        continue;
+                    }
+                    MigrationShim.Wait(editor.AddReferenceAsync(
+                        entry.Key,
+                        reference.ReferenceTypeId,
+                        reference.IsInverse,
+                        (NodeId)reference.TargetId));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Creates the address space of the node manager. The activation calls it
+        /// once, from a configure step; the default loads the nodes of
+        /// <see cref="LoadPredefinedNodes(ISystemContext, IDictionary{NodeId, IList{IReference}})"/>.
+        /// </summary>
+        /// <param name="externalReferences">
+        /// Receives the references to add to nodes of other node managers.
+        /// </param>
+        [Obsolete(MigrationShim.Removed + "Override DefineAddressSpace and add a Configure step." +
+            MigrationShim.NodeManagerGuide)]
+        public virtual void CreateAddressSpace(IDictionary<NodeId, IList<IReference>> externalReferences)
+        {
+            LoadPredefinedNodes(SystemContext, externalReferences);
+        }
+
+        /// <summary>
+        /// Loads predefined nodes from an embedded NodeSet resource and adds them
+        /// with <see cref="AddPredefinedNode"/>.
         /// </summary>
         /// <param name="context">The system context.</param>
         /// <param name="assembly">The assembly with the resource.</param>
         /// <param name="resourcePath">The resource path.</param>
         /// <param name="externalReferences">The references to add to nodes of other node managers.</param>
-        [Obsolete(kHook + "LoadPredefinedNodesAsync." + MigrationShim.NodeManagerGuide)]
+        [Obsolete(MigrationShim.Removed + "Call definition.AddNodeSetResource in DefineAddressSpace." +
+            MigrationShim.NodeManagerGuide)]
         public virtual void LoadPredefinedNodes(
             ISystemContext context,
             Assembly assembly,
             string resourcePath,
             IDictionary<NodeId, IList<IReference>> externalReferences)
         {
-            MigrationShim.Wait(base.LoadPredefinedNodesAsync(context, assembly, resourcePath, externalReferences));
-        }
-
-        /// <inheritdoc/>
-        public override ValueTask LoadPredefinedNodesAsync(
-            ISystemContext context,
-            Assembly assembly,
-            string resourcePath,
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
-        {
-            return Has(Hook.LoadPredefinedNodesFromResource)
-                ? Run(() => LoadPredefinedNodes(context, assembly, resourcePath, externalReferences))
-                : base.LoadPredefinedNodesAsync(context, assembly, resourcePath, externalReferences, cancellationToken);
+            NodeStateCollection nodes = MigrationShim.Wait(
+                NodeSource.FromResource(assembly, resourcePath).LoadAsync(context, CancellationToken.None));
+            for (int ii = 0; ii < nodes.Count; ii++)
+            {
+                AddPredefinedNode(context, nodes[ii]);
+            }
+            AddReverseReferences(externalReferences);
         }
 
         /// <summary>
-        /// Returns the predefined nodes of the node manager.
+        /// Returns the predefined nodes of the node manager. The default returns
+        /// none.
         /// </summary>
         /// <param name="context">The system context.</param>
-        [Obsolete(kHook + "LoadPredefinedNodesAsync." + MigrationShim.NodeManagerGuide)]
+        [Obsolete(MigrationShim.Removed + "Call definition.AddNodes in DefineAddressSpace." +
+            MigrationShim.NodeManagerGuide)]
         protected virtual NodeStateCollection? LoadPredefinedNodes(ISystemContext context)
         {
-            return MigrationShim.Wait(base.LoadPredefinedNodesAsync(context));
-        }
-
-        /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
-        {
-            return Has(Hook.LoadPredefinedNodes)
-                ? Run(() => LoadPredefinedNodes(context) ?? [])
-                : base.LoadPredefinedNodesAsync(context, cancellationToken);
+            return [];
         }
 
         /// <summary>
-        /// Loads and adds the predefined nodes, then adds the reverse references.
+        /// Loads the nodes of <see cref="LoadPredefinedNodes(ISystemContext)"/>,
+        /// adds each with <see cref="AddPredefinedNode"/>, then calls
+        /// <see cref="AddReverseReferences"/>.
         /// </summary>
         /// <param name="context">The system context.</param>
         /// <param name="externalReferences">The references to add to nodes of other node managers.</param>
-        [Obsolete(kHook + "LoadPredefinedNodesAsync." + MigrationShim.NodeManagerGuide)]
+        [Obsolete(MigrationShim.Removed + "Call definition.AddNodes in DefineAddressSpace." +
+            MigrationShim.NodeManagerGuide)]
         protected virtual void LoadPredefinedNodes(
             ISystemContext context,
             IDictionary<NodeId, IList<IReference>> externalReferences)
         {
-            MigrationShim.Wait(base.LoadPredefinedNodesAsync(context, externalReferences));
-        }
-
-        /// <inheritdoc/>
-        protected override ValueTask LoadPredefinedNodesAsync(
-            ISystemContext context,
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
-        {
-            return Has(Hook.LoadPredefinedNodesWithReferences)
-                ? Run(() => LoadPredefinedNodes(context, externalReferences))
-                : base.LoadPredefinedNodesAsync(context, externalReferences, cancellationToken);
+            NodeStateCollection? nodes = LoadPredefinedNodes(context);
+            if (nodes != null)
+            {
+                for (int ii = 0; ii < nodes.Count; ii++)
+                {
+                    AddPredefinedNode(context, nodes[ii]);
+                }
+            }
+            AddReverseReferences(externalReferences);
         }
 
         /// <summary>
-        /// Replaces a predefined node with the node that implements its behaviour.
+        /// Replaces a predefined node with the node that implements its
+        /// behaviour. <see cref="AddPredefinedNode"/> calls it for every node of
+        /// the subtree it adds, parents first; the default returns the node.
         /// </summary>
         /// <param name="context">The system context.</param>
         /// <param name="predefinedNode">The predefined node.</param>
         /// <returns>The node to register.</returns>
-        [Obsolete(kHook + "AddBehaviourToPredefinedNodeAsync." + MigrationShim.NodeManagerGuide)]
+        [Obsolete(MigrationShim.Removed + "Use definition.OnInstanceOf or definition.OnNode in DefineAddressSpace." +
+            MigrationShim.NodeManagerGuide)]
         protected virtual NodeState AddBehaviourToPredefinedNode(ISystemContext context, NodeState predefinedNode)
         {
-            return MigrationShim.Wait(base.AddBehaviourToPredefinedNodeAsync(context, predefinedNode));
-        }
-
-        /// <inheritdoc/>
-        protected override ValueTask<NodeState> AddBehaviourToPredefinedNodeAsync(
-            ISystemContext context,
-            NodeState predefinedNode,
-            CancellationToken cancellationToken = default)
-        {
-            return Has(Hook.AddBehaviourToPredefinedNode)
-                ? Run(() => AddBehaviourToPredefinedNode(context, predefinedNode))
-                : base.AddBehaviourToPredefinedNodeAsync(context, predefinedNode, cancellationToken);
+            return predefinedNode;
         }
 
         /// <summary>
-        /// Registers a predefined node and its children.
+        /// Registers a predefined node and its children, after
+        /// <see cref="AddBehaviourToPredefinedNode"/> ran for each of them.
         /// </summary>
         /// <param name="context">The system context.</param>
         /// <param name="node">The node.</param>
-        [Obsolete(kHook + "AddPredefinedNodeAsync." + MigrationShim.NodeManagerGuide)]
+        [Obsolete(MigrationShim.Removed + "Use AddressSpace.AddNode or definition.AddNodes." +
+            MigrationShim.NodeManagerGuide)]
         protected virtual void AddPredefinedNode(ISystemContext context, NodeState node)
         {
-            MigrationShim.Wait(base.AddPredefinedNodeAsync(
-                context,
-                node,
-                t_registration ?? PredefinedNodeRegistration.TopLevel));
-        }
-
-        /// <inheritdoc/>
-        protected override ValueTask AddPredefinedNodeAsync(
-            ISystemContext context,
-            NodeState node,
-            PredefinedNodeRegistration registration,
-            CancellationToken cancellationToken = default)
-        {
-            return Has(Hook.AddPredefinedNode)
-                ? Run(() => AddPredefinedNode(context, node, registration))
-                : base.AddPredefinedNodeAsync(context, node, registration, cancellationToken);
+            NodeState activeNode = AddBehaviour(context, node);
+            AddressSpace.AddNode(activeNode, s_noModelChange);
         }
 
         /// <summary>
-        /// Calls the synchronous hook, which has no registration parameter,
-        /// and hands the registration to its default implementation on this
-        /// thread.
+        /// Runs <see cref="AddBehaviourToPredefinedNode"/> over a subtree, parents
+        /// first, and puts each replacement in the place of its node.
         /// </summary>
-        private void AddPredefinedNode(ISystemContext context, NodeState node, PredefinedNodeRegistration registration)
+        private NodeState AddBehaviour(ISystemContext context, NodeState node)
         {
-            PredefinedNodeRegistration? previous = t_registration;
-            t_registration = registration;
-            try
+            NodeState activeNode = AddBehaviourToPredefinedNode(context, node);
+            var children = new List<BaseInstanceState>();
+            activeNode.GetChildren(context, children);
+            for (int ii = 0; ii < children.Count; ii++)
             {
-                AddPredefinedNode(context, node);
+                BaseInstanceState child = children[ii];
+                if (AddBehaviour(context, child) is BaseInstanceState activeChild &&
+                    !ReferenceEquals(activeChild, child))
+                {
+                    activeNode.ReplaceChild(context, activeChild);
+                }
             }
-            finally
-            {
-                t_registration = previous;
-            }
+            return activeNode;
         }
 
         /// <summary>
-        /// Removes a predefined node.
+        /// Removes a predefined node and its children, blocking on
+        /// <see cref="IAddressSpaceEditor.RemoveNodeAsync(NodeState, RemoveNodeOptions, CancellationToken)"/>.
+        /// The stack no longer calls it.
         /// </summary>
         /// <param name="context">The system context.</param>
         /// <param name="node">The node.</param>
-        /// <param name="referencesToRemove">Receives the references to remove from other node managers.</param>
-        [Obsolete(kHook + "RemovePredefinedNodeAsync." + MigrationShim.NodeManagerGuide)]
+        /// <param name="referencesToRemove">Unused: the editor removes the references to other managers.</param>
+        [Obsolete(MigrationShim.Removed + "Use await AddressSpace.RemoveNodeAsync(node)." +
+            MigrationShim.NodeManagerGuide)]
         protected virtual void RemovePredefinedNode(
             ISystemContext context,
             NodeState node,
             List<LocalReference> referencesToRemove)
         {
-            MigrationShim.Wait(base.RemovePredefinedNodeAsync(context, node, referencesToRemove));
-        }
-
-        /// <inheritdoc/>
-        protected override ValueTask RemovePredefinedNodeAsync(
-            ISystemContext context,
-            NodeState node,
-            List<LocalReference> referencesToRemove,
-            CancellationToken cancellationToken = default)
-        {
-            return Has(Hook.RemovePredefinedNode)
-                ? Run(() => RemovePredefinedNode(context, node, referencesToRemove))
-                : base.RemovePredefinedNodeAsync(context, node, referencesToRemove, cancellationToken);
+            MigrationShim.Wait(AddressSpace.RemoveNodeAsync(node, s_noModelChangeRemove));
         }
 
         /// <summary>
-        /// Adds the reverse references of the predefined nodes.
+        /// Called after the predefined nodes are added. The activation adds the
+        /// reverse references itself once the configure steps ran; the default
+        /// does nothing.
         /// </summary>
         /// <param name="externalReferences">The references to add to nodes of other node managers.</param>
-        [Obsolete(kHook + "AddReverseReferencesAsync." + MigrationShim.NodeManagerGuide)]
+        [Obsolete(MigrationShim.Removed + "The activation adds the reverse references." +
+            MigrationShim.NodeManagerGuide)]
         protected virtual void AddReverseReferences(IDictionary<NodeId, IList<IReference>> externalReferences)
         {
-            MigrationShim.Wait(base.AddReverseReferencesAsync(externalReferences));
-        }
-
-        /// <inheritdoc/>
-        protected override ValueTask AddReverseReferencesAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
-        {
-            return Has(Hook.AddReverseReferences)
-                ? Run(() => AddReverseReferences(externalReferences))
-                : base.AddReverseReferencesAsync(externalReferences, cancellationToken);
         }
 
         /// <summary>
@@ -890,19 +884,7 @@ namespace Opc.Ua.Server
             Type context = typeof(ServerSystemContext);
             return
             [
-                Token(Hook.CreateAddressSpace, nameof(CreateAddressSpace), references),
                 Token(Hook.DeleteAddressSpace, nameof(DeleteAddressSpace)),
-                Token(Hook.LoadPredefinedNodesFromResource, nameof(LoadPredefinedNodes),
-                    typeof(ISystemContext), typeof(Assembly), typeof(string), references),
-                Token(Hook.LoadPredefinedNodes, nameof(LoadPredefinedNodes), typeof(ISystemContext)),
-                Token(Hook.LoadPredefinedNodesWithReferences, nameof(LoadPredefinedNodes),
-                    typeof(ISystemContext), references),
-                Token(Hook.AddBehaviourToPredefinedNode, nameof(AddBehaviourToPredefinedNode),
-                    typeof(ISystemContext), typeof(NodeState)),
-                Token(Hook.AddPredefinedNode, nameof(AddPredefinedNode), typeof(ISystemContext), typeof(NodeState)),
-                Token(Hook.RemovePredefinedNode, nameof(RemovePredefinedNode),
-                    typeof(ISystemContext), typeof(NodeState), typeof(List<LocalReference>)),
-                Token(Hook.AddReverseReferences, nameof(AddReverseReferences), references),
                 Token(Hook.RemoveRootNotifier, nameof(RemoveRootNotifier), typeof(NodeState)),
                 Token(Hook.OnNodeRemoved, nameof(OnNodeRemoved), typeof(NodeState)),
                 Token(Hook.SessionActivated, nameof(SessionActivated), typeof(OperationContext), typeof(NodeId)),
@@ -941,9 +923,8 @@ namespace Opc.Ua.Server
             return (hook, method.MetadataToken);
         }
 
-        [ThreadStatic]
-        private static PredefinedNodeRegistration? t_registration;
-
+        private static readonly AddNodeOptions s_noModelChange = new() { EmitModelChange = false };
+        private static readonly RemoveNodeOptions s_noModelChangeRemove = new() { EmitModelChange = false };
         private static readonly ConcurrentDictionary<Type, Hook> s_hooks = new();
         private static readonly Lazy<(Hook, int)[]> s_hookTokens = new(HookTokens);
         private Hook? m_hooks;
@@ -952,15 +933,7 @@ namespace Opc.Ua.Server
         private enum Hook : long
         {
             None = 0,
-            CreateAddressSpace = 1L << 0,
             DeleteAddressSpace = 1L << 1,
-            LoadPredefinedNodesFromResource = 1L << 2,
-            LoadPredefinedNodes = 1L << 3,
-            LoadPredefinedNodesWithReferences = 1L << 4,
-            AddBehaviourToPredefinedNode = 1L << 5,
-            AddPredefinedNode = 1L << 6,
-            RemovePredefinedNode = 1L << 7,
-            AddReverseReferences = 1L << 8,
             RemoveRootNotifier = 1L << 10,
             OnNodeRemoved = 1L << 11,
             SessionActivated = 1L << 12,
