@@ -43,18 +43,52 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
                 ushort namespaceIndex = manager.NamespaceIndex;
                 var valueId = new NodeId("Legacy.Value", namespaceIndex);
 
+                var folderId = new NodeId("Legacy", namespaceIndex);
                 DataValue value = await ReadAsync(fixture.Server, valueId).ConfigureAwait(false);
                 NodeState? node = await fixture.Server.CurrentInstance.NodeManager
                     .FindNodeInAddressSpaceAsync(valueId).ConfigureAwait(false);
+                NodeState? objectsFolder = await fixture.Server.CurrentInstance.NodeManager
+                    .FindNodeInAddressSpaceAsync(ObjectIds.ObjectsFolder).ConfigureAwait(false);
 
                 Assert.Multiple(() =>
                 {
                     Assert.That(manager.CreateAddressSpaceCalls, Is.EqualTo(1));
-                    Assert.That(manager.AddedNodes, Does.Contain(new NodeId("Legacy", namespaceIndex)));
+                    Assert.That(manager.AddedNodes, Is.EqualTo(new[] { folderId, valueId }));
                     Assert.That(manager.BehaviourNodes, Does.Contain(valueId));
                     Assert.That(node, Is.InstanceOf<BaseDataVariableState>());
                     Assert.That(StatusCode.IsGood(value.StatusCode), Is.True, value.StatusCode.ToString());
                     Assert.That(value.WrappedValue, Is.EqualTo(Variant.From(42)));
+                    Assert.That(
+                        objectsFolder?.ReferenceExists(ReferenceTypeIds.Organizes, false, folderId),
+                        Is.True,
+                        "The reference added to externalReferences was not published.");
+                });
+
+                // CreateNode runs the same hooks for a node created at run time.
+                var created = new BaseDataVariableState(null)
+                {
+                    TypeDefinitionId = VariableTypeIds.BaseDataVariableType,
+                    DataType = DataTypeIds.Int32,
+                    ValueRank = ValueRanks.Scalar,
+                    AccessLevel = AccessLevels.CurrentRead,
+                    UserAccessLevel = AccessLevels.CurrentRead,
+                    Value = Variant.From(7)
+                };
+                NodeId createdId = manager.CreateNode(
+                    manager.SystemContext,
+                    folderId,
+                    ReferenceTypeIds.Organizes,
+                    new QualifiedName("Created", namespaceIndex),
+                    created);
+                NodeState? createdNode = await fixture.Server.CurrentInstance.NodeManager
+                    .FindNodeInAddressSpaceAsync(createdId).ConfigureAwait(false);
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That(createdId.IsNull, Is.False);
+                    Assert.That(createdNode, Is.SameAs(created));
+                    Assert.That(manager.AddedNodes, Does.Contain(createdId));
+                    Assert.That(manager.BehaviourNodes, Does.Contain(createdId));
                 });
             }
             finally

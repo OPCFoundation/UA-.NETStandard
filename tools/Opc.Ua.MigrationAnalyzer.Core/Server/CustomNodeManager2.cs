@@ -148,8 +148,9 @@ namespace Opc.Ua.Server
         public object Lock { get; } = new object();
 
         /// <summary>
-        /// Creates a node at run time, blocking on
-        /// <see cref="IAddressSpaceEditor.CreateInstanceAsync"/>.
+        /// Creates a node at run time: creates the instance under its parent and
+        /// registers it through <see cref="AddPredefinedNode"/>, as 2.0.3 did,
+        /// with a model change event.
         /// </summary>
         /// <param name="context">The system context.</param>
         /// <param name="parentId">The parent node.</param>
@@ -157,6 +158,8 @@ namespace Opc.Ua.Server
         /// <param name="browseName">The browse name.</param>
         /// <param name="instance">The node to create.</param>
         /// <returns>The NodeId of the created node.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="instance"/> is <c>null</c>.</exception>
+        /// <exception cref="ServiceResultException">The parent is not a node of this manager.</exception>
         [Obsolete(MigrationShim.Removed + "Use await AddressSpace.CreateInstanceAsync(...)." +
             MigrationShim.NodeManagerGuide)]
         public NodeId CreateNode(
@@ -166,7 +169,37 @@ namespace Opc.Ua.Server
             QualifiedName browseName,
             BaseInstanceState instance)
         {
-            return MigrationShim.Wait(AddressSpace.CreateInstanceAsync(parentId, referenceTypeId, browseName, instance));
+            if (instance == null)
+            {
+                throw new ArgumentNullException(nameof(instance));
+            }
+
+            NodeState? parent = null;
+            if (!parentId.IsNull)
+            {
+                parent = AddressSpace.Find(parentId) ??
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadNodeIdUnknown,
+                        "Cannot find parent with id: {0}",
+                        parentId);
+            }
+
+            ServerSystemContext createContext = context != null ? SystemContext.Copy(context) : SystemContext;
+            instance.ReferenceTypeId = referenceTypeId;
+            parent?.AddChild(instance);
+            instance.Create(createContext, default, browseName, default, true);
+
+            AddNodeOptions? previous = t_registrationOptions;
+            t_registrationOptions = AddNodeOptions.Default;
+            try
+            {
+                AddPredefinedNode(createContext, instance);
+            }
+            finally
+            {
+                t_registrationOptions = previous;
+            }
+            return instance.NodeId;
         }
 
         /// <summary>
@@ -194,33 +227,9 @@ namespace Opc.Ua.Server
         protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
             base.DefineAddressSpace(definition);
-            definition.Configure((activation, _) => Run(() => RunCreateAddressSpace(activation.Editor)));
-        }
-
-        /// <summary>
-        /// Calls <see cref="CreateAddressSpace"/> and publishes the references it
-        /// adds to nodes of other managers through the editor, which stages them
-        /// for the host.
-        /// </summary>
-        private void RunCreateAddressSpace(IAddressSpaceEditor editor)
-        {
-            var externalReferences = new Dictionary<NodeId, IList<IReference>>();
-            CreateAddressSpace(externalReferences);
-            foreach (KeyValuePair<NodeId, IList<IReference>> entry in externalReferences)
-            {
-                foreach (IReference reference in entry.Value)
-                {
-                    if (reference.TargetId.IsAbsolute)
-                    {
-                        continue;
-                    }
-                    MigrationShim.Wait(editor.AddReferenceAsync(
-                        entry.Key,
-                        reference.ReferenceTypeId,
-                        reference.IsInverse,
-                        (NodeId)reference.TargetId));
-                }
-            }
+            // the references CreateAddressSpace adds go into the activation's own
+            // staged references, which the host publishes as 2.0.3 did.
+            definition.Configure((activation, _) => Run(() => CreateAddressSpace(activation.ExternalReferences)));
         }
 
         /// <summary>
@@ -315,8 +324,11 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Registers a predefined node and its children, after
-        /// <see cref="AddBehaviourToPredefinedNode"/> ran for each of them.
+        /// Registers a predefined node and its children. As in 2.0.3 it runs for
+        /// every node of the subtree, parents first: the default replaces the node
+        /// with the one <see cref="AddBehaviourToPredefinedNode"/> returns and
+        /// calls this method for each child; the subtree is registered through
+        /// <see cref="AsyncCustomNodeManager.AddressSpace"/> once its root returns.
         /// </summary>
         /// <param name="context">The system context.</param>
         /// <param name="node">The node.</param>
@@ -324,27 +336,47 @@ namespace Opc.Ua.Server
             MigrationShim.NodeManagerGuide)]
         protected virtual void AddPredefinedNode(ISystemContext context, NodeState node)
         {
-            NodeState activeNode = AddBehaviour(context, node);
-            AddressSpace.AddNode(activeNode, s_noModelChange);
+            if (t_inSubtree)
+            {
+                // a child of a subtree being registered.
+                AddBehaviour(context, node);
+                return;
+            }
+
+            AddNodeOptions options = t_registrationOptions ?? s_noModelChange;
+            t_registrationOptions = null;
+            t_inSubtree = true;
+            NodeState activeNode;
+            try
+            {
+                activeNode = AddBehaviour(context, node);
+            }
+            finally
+            {
+                t_inSubtree = false;
+            }
+            AddressSpace.AddNode(activeNode, options);
         }
 
         /// <summary>
-        /// Runs <see cref="AddBehaviourToPredefinedNode"/> over a subtree, parents
-        /// first, and puts each replacement in the place of its node.
+        /// Runs <see cref="AddBehaviourToPredefinedNode"/> for a node, puts the
+        /// replacement in the place of the node under its parent and dispatches
+        /// <see cref="AddPredefinedNode"/> for each of its children.
         /// </summary>
         private NodeState AddBehaviour(ISystemContext context, NodeState node)
         {
             NodeState activeNode = AddBehaviourToPredefinedNode(context, node);
+            if (!ReferenceEquals(activeNode, node) &&
+                activeNode is BaseInstanceState activeInstance &&
+                node is BaseInstanceState { Parent: { } parent })
+            {
+                parent.ReplaceChild(context, activeInstance);
+            }
             var children = new List<BaseInstanceState>();
             activeNode.GetChildren(context, children);
             for (int ii = 0; ii < children.Count; ii++)
             {
-                BaseInstanceState child = children[ii];
-                if (AddBehaviour(context, child) is BaseInstanceState activeChild &&
-                    !ReferenceEquals(activeChild, child))
-                {
-                    activeNode.ReplaceChild(context, activeChild);
-                }
+                AddPredefinedNode(context, children[ii]);
             }
             return activeNode;
         }
@@ -922,6 +954,12 @@ namespace Opc.Ua.Server
                 null) ?? throw new MissingMethodException(nameof(CustomNodeManager2), name);
             return (hook, method.MetadataToken);
         }
+
+        [ThreadStatic]
+        private static bool t_inSubtree;
+
+        [ThreadStatic]
+        private static AddNodeOptions? t_registrationOptions;
 
         private static readonly AddNodeOptions s_noModelChange = new() { EmitModelChange = false };
         private static readonly RemoveNodeOptions s_noModelChangeRemove = new() { EmitModelChange = false };
