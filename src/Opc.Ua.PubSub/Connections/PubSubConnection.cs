@@ -3009,8 +3009,16 @@ namespace Opc.Ua.PubSub.Connections
                 payload.Length > maxNetworkMessageSize &&
                 networkMessage is UadpNetworkMessage uadpForChunk)
             {
-                await SendChunkedAsync(
-                    transport, uadpForChunk, context, writerGroup, maxNetworkMessageSize, permit, cancellationToken)
+                await SendOversizedAsync(
+                    transport,
+                    uadpForChunk,
+                    encoder,
+                    context,
+                    topic,
+                    writerGroup,
+                    maxNetworkMessageSize,
+                    permit,
+                    cancellationToken)
                     .ConfigureAwait(false);
                 return;
             }
@@ -3105,6 +3113,116 @@ namespace Opc.Ua.PubSub.Connections
         }
 
         /// <summary>
+        /// Sends a UADP NetworkMessage that exceeds the maximum NetworkMessage
+        /// size: its DataSetMessages are filled, in their order, into
+        /// successive NetworkMessages up to the size limit (Part 14
+        /// §6.3.1.1.3), and only a DataSetMessage that does not fit into a
+        /// NetworkMessage on its own is sent as chunk NetworkMessages
+        /// (§7.2.4.4.4). Every NetworkMessage after the first one takes the
+        /// next SequenceNumber and NetworkMessageNumber of the WriterGroup.
+        /// </summary>
+        private async ValueTask SendOversizedAsync(
+            IPubSubTransport transport,
+            UadpNetworkMessage message,
+            INetworkMessageEncoder encoder,
+            PubSubNetworkMessageContext context,
+            string? topic,
+            WriterGroup? writerGroup,
+            int maxNetworkMessageSize,
+            NoncePermit permit,
+            CancellationToken cancellationToken)
+        {
+            ArrayOf<PubSubDataSetMessage> dataSetMessages = message.DataSetMessages;
+            if (dataSetMessages.Count <= 1)
+            {
+                await SendChunkedAsync(
+                    transport, message, context, topic, writerGroup, maxNetworkMessageSize, permit, cancellationToken)
+                    .ConfigureAwait(false);
+                return;
+            }
+
+            UadpSecurityWrapper? wrapper = m_securityWrapper;
+            int overhead = wrapper is null ? 0 : GetSecurityOverhead(wrapper);
+            ushort lastSequenceNumber = message.SequenceNumber;
+            ushort lastNetworkMessageNumber = message.NetworkMessageNumber;
+            bool first = true;
+            int start = 0;
+            while (start < dataSetMessages.Count)
+            {
+                // The longest run of DataSetMessages from start that fits.
+                int count = 1;
+                while (start + count < dataSetMessages.Count &&
+                    FitsNetworkMessage(message, dataSetMessages.Slice(start, count + 1), context, overhead, maxNetworkMessageSize))
+                {
+                    count++;
+                }
+                UadpNetworkMessage piece = message with { DataSetMessages = dataSetMessages.Slice(start, count) };
+                if (!first)
+                {
+                    lastSequenceNumber = writerGroup?.ReserveNetworkSequenceNumbers(1) ??
+                        unchecked((ushort)(lastSequenceNumber + 1));
+                    lastNetworkMessageNumber = writerGroup?.ReserveNetworkMessageNumbers(1) ??
+                        unchecked((ushort)(lastNetworkMessageNumber + 1));
+                    piece = piece with
+                    {
+                        SequenceNumber = lastSequenceNumber,
+                        NetworkMessageNumber = lastNetworkMessageNumber
+                    };
+                }
+                first = false;
+                start += count;
+
+                if (count == 1 &&
+                    !FitsNetworkMessage(message, piece.DataSetMessages, context, overhead, maxNetworkMessageSize))
+                {
+                    await SendChunkedAsync(
+                        transport, piece, context, topic, writerGroup, maxNetworkMessageSize, permit, cancellationToken)
+                        .ConfigureAwait(false);
+                    continue;
+                }
+                ReadOnlyMemory<byte>? encoded = await EncodeOutboundAsync(
+                    piece, encoder, context, permit, cancellationToken).ConfigureAwait(false);
+                if (encoded is null ||
+                    !await HasCurrentFenceAsync(permit, cancellationToken).ConfigureAwait(false))
+                {
+                    return;
+                }
+                await transport.SendAsync(encoded.Value, topic, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Returns true when a NetworkMessage with the header of
+        /// <paramref name="message"/> that carries
+        /// <paramref name="dataSetMessages"/> fits the size limit once secured.
+        /// </summary>
+        private static bool FitsNetworkMessage(
+            UadpNetworkMessage message,
+            ArrayOf<PubSubDataSetMessage> dataSetMessages,
+            PubSubNetworkMessageContext context,
+            int securityOverhead,
+            int maxNetworkMessageSize)
+        {
+            if (dataSetMessages.Count > byte.MaxValue)
+            {
+                return false;
+            }
+            try
+            {
+                byte[] encoded = UadpEncoder.EncodeData(
+                    message with { SecurityEnabled = false, DataSetMessages = dataSetMessages },
+                    context);
+                return encoded.Length + securityOverhead <= maxNetworkMessageSize;
+            }
+            catch (Exception ex) when (ex is ServiceResultException or InvalidOperationException
+                or ArgumentException or OverflowException)
+            {
+                // For example a batch whose DataSetMessage exceeds the UInt16 Sizes field.
+                return false;
+            }
+        }
+
+        /// <summary>
         /// Sends a UADP NetworkMessage that exceeds the maximum
         /// NetworkMessage size as chunk NetworkMessages (Part 14
         /// §7.2.4.4.4). Each chunk carries a piece of one DataSetMessage and
@@ -3115,6 +3233,7 @@ namespace Opc.Ua.PubSub.Connections
             IPubSubTransport transport,
             UadpNetworkMessage message,
             PubSubNetworkMessageContext context,
+            string? topic,
             WriterGroup? writerGroup,
             int maxNetworkMessageSize,
             NoncePermit permit,
@@ -3133,7 +3252,8 @@ namespace Opc.Ua.PubSub.Connections
                     wrapper is null ? 0 : GetSecurityOverhead(wrapper),
                     securityEnabled: wrapper is not null,
                     sequenceNumber,
-                    writerGroup is null ? null : writerGroup.ReserveNetworkSequenceNumbers);
+                    writerGroup is null ? null : writerGroup.ReserveNetworkSequenceNumbers,
+                    writerGroup is null ? null : writerGroup.ReserveNetworkMessageNumbers);
             }
             catch (Exception ex)
             {
@@ -3155,7 +3275,7 @@ namespace Opc.Ua.PubSub.Connections
                 {
                     return;
                 }
-                await transport.SendAsync(frame, topic: null, cancellationToken)
+                await transport.SendAsync(frame, topic, cancellationToken)
                     .ConfigureAwait(false);
             }
         }

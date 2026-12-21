@@ -182,6 +182,33 @@ namespace Opc.Ua.PubSub.Groups
         }
 
         /// <summary>
+        /// Reserves <paramref name="count"/> consecutive NetworkMessageNumbers
+        /// of the current PublishingInterval, e.g. for the additional
+        /// NetworkMessages a NetworkMessage is split or chunked into, so every
+        /// NetworkMessage of the interval keeps a unique number (Part 14
+        /// §6.3.1.3.4).
+        /// </summary>
+        /// <param name="count">Number of NetworkMessageNumbers to reserve.</param>
+        /// <returns>The first reserved NetworkMessageNumber.</returns>
+        internal ushort ReserveNetworkMessageNumbers(int count)
+        {
+            int last = Interlocked.Add(ref m_networkMessageNumber, count);
+            return unchecked((ushort)(last - count + 1));
+        }
+
+        /// <summary>
+        /// Takes the NetworkMessageNumber of the next NetworkMessage of the
+        /// current PublishingInterval: the number configured for its writers
+        /// when it is still free, otherwise the next unused number.
+        /// </summary>
+        private ushort TakeNetworkMessageNumber(ushort requested)
+        {
+            int number = Math.Max(Volatile.Read(ref m_networkMessageNumber) + 1, requested);
+            Volatile.Write(ref m_networkMessageNumber, number);
+            return unchecked((ushort)number);
+        }
+
+        /// <summary>
         /// Enables the writer group and starts its periodic publish loop.
         /// </summary>
         /// <param name="cancellationToken">Cancellation token.</param>
@@ -333,6 +360,9 @@ namespace Opc.Ua.PubSub.Groups
                         return;
                     }
                 }
+                // NetworkMessageNumbers start at 1 in every PublishingInterval
+                // (Part 14 §6.3.1.3.4).
+                Volatile.Write(ref m_networkMessageNumber, 0);
                 foreach ((ushort networkMessageNumber, List<PubSubDataSetMessage> messages)
                     in ArrangeNetworkMessages(dataSetMessages))
                 {
@@ -722,10 +752,14 @@ namespace Opc.Ua.PubSub.Groups
         /// (Part 14 §6.3.1.1.3): <c>Undefined</c> keeps one NetworkMessage in
         /// writer order; <c>AscendingWriterId</c> orders by DataSetWriterId and
         /// groups the DataSetMessages by the NetworkMessageNumber configured on
-        /// their writer (§6.3.1.3.4), 1 when none is configured;
+        /// their writer (§6.3.1.3.4); the DataSetMessages of writers without a
+        /// configured number (0) follow in one NetworkMessage that the
+        /// connection fills up to the MaxNetworkMessageSize and splits into
+        /// further NetworkMessages when they do not fit;
         /// <c>AscendingWriterIdSingle</c> sends one NetworkMessage per
-        /// DataSetMessage in DataSetWriterId order, numbered by the writer's
-        /// NetworkMessageNumber or else by its position.
+        /// DataSetMessage in DataSetWriterId order. The returned number is the
+        /// configured one or 0; <see cref="TakeNetworkMessageNumber"/> makes
+        /// the numbers unique within the PublishingInterval.
         /// </summary>
         private List<(ushort NetworkMessageNumber, List<PubSubDataSetMessage> Messages)> ArrangeNetworkMessages(
             List<PubSubDataSetMessage> dataSetMessages)
@@ -763,8 +797,7 @@ namespace Opc.Ua.PubSub.Groups
             {
                 for (int i = 0; i < ordered.Count; i++)
                 {
-                    ushort configured = GetConfiguredNetworkMessageNumber(ordered[i].DataSetWriterId);
-                    result.Add((configured != 0 ? configured : unchecked((ushort)(i + 1)), [ordered[i]]));
+                    result.Add((GetConfiguredNetworkMessageNumber(ordered[i].DataSetWriterId), [ordered[i]]));
                 }
                 return result;
             }
@@ -772,10 +805,6 @@ namespace Opc.Ua.PubSub.Groups
             foreach (PubSubDataSetMessage message in ordered)
             {
                 ushort number = GetConfiguredNetworkMessageNumber(message.DataSetWriterId);
-                if (number == 0)
-                {
-                    number = 1;
-                }
                 int index = result.FindIndex(entry => entry.Item1 == number);
                 if (index < 0)
                 {
@@ -786,8 +815,11 @@ namespace Opc.Ua.PubSub.Groups
                     result[index].Item2.Add(message);
                 }
             }
-            result.Sort(static (a, b) => a.Item1.CompareTo(b.Item1));
+            // Fixed numbers first in ascending order, the unassigned writers last.
+            result.Sort(static (a, b) => SortKey(a.Item1).CompareTo(SortKey(b.Item1)));
             return result;
+
+            static int SortKey(ushort number) => number == 0 ? ushort.MaxValue + 1 : number;
         }
 
         private ushort GetConfiguredNetworkMessageNumber(ushort dataSetWriterId)
@@ -827,7 +859,8 @@ namespace Opc.Ua.PubSub.Groups
                     DataSetMessages = dataSetMessages,
                     PublisherId = PubSubAddressing.PublisherId,
                     DataSetClassId = GetDataSetClassId(
-                        (mask & JsonNetworkMessageContentMask.DataSetClassId) != 0),
+                        (mask & JsonNetworkMessageContentMask.DataSetClassId) != 0,
+                        dataSetMessages),
                     SingleMessageMode = IsJsonSingleMessageMode() && dataSetMessages.Count == 1
                 };
             }
@@ -845,31 +878,48 @@ namespace Opc.Ua.PubSub.Groups
                 // group publishes per PublishingInterval and their numbers;
                 // the chunk NetworkMessages a NetworkMessage may be split into
                 // continue from its number (Part 14 §6.3.1.3.4).
-                NetworkMessageNumber = networkMessageNumber,
+                NetworkMessageNumber = TakeNetworkMessageNumber(networkMessageNumber),
                 Timestamp = DateTimeUtc.From(m_timeProvider.GetUtcNow()),
                 DataSetClassId = GetDataSetClassId(
-                    (uadpMask & UadpNetworkMessageContentMask.DataSetClassId) != 0),
+                    (uadpMask & UadpNetworkMessageContentMask.DataSetClassId) != 0,
+                    dataSetMessages),
                 DataSetMessages = dataSetMessages,
                 PublisherId = PubSubAddressing.PublisherId
             };
         }
 
-        private Uuid GetDataSetClassId(bool enabled)
+        /// <summary>
+        /// Returns the DataSetClassId of a NetworkMessage that carries
+        /// <paramref name="dataSetMessages"/>: only the writers of these
+        /// DataSetMessages have to share one DataSetClassId, so a group whose
+        /// DataSetOrdering sends them in separate NetworkMessages may mix them.
+        /// </summary>
+        private Uuid GetDataSetClassId(bool enabled, List<PubSubDataSetMessage> dataSetMessages)
         {
             if (!enabled || m_writers.Count == 0)
             {
                 return Uuid.Empty;
             }
-            Uuid classId = m_writers[0].PublishedDataSet.MetaData.DataSetClassId;
-            for (int index = 1; index < m_writers.Count; index++)
+            Uuid? classId = null;
+            foreach (DataSetWriter writer in m_writers)
             {
-                if (m_writers[index].PublishedDataSet.MetaData.DataSetClassId != classId)
+                if (dataSetMessages.Count > 0 &&
+                    !dataSetMessages.Exists(m => m.DataSetWriterId == writer.DataSetWriterId))
+                {
+                    continue;
+                }
+                Uuid writerClassId = writer.PublishedDataSet.MetaData.DataSetClassId;
+                if (classId is null)
+                {
+                    classId = writerClassId;
+                }
+                else if (classId.Value != writerClassId)
                 {
                     throw new ServiceResultException(StatusCodes.BadConfigurationError,
                         "A network message cannot carry different DataSetClassIds.");
                 }
             }
-            return classId;
+            return classId ?? m_writers[0].PublishedDataSet.MetaData.DataSetClassId;
         }
 
         /// <summary>
@@ -1016,6 +1066,7 @@ namespace Opc.Ua.PubSub.Groups
         }
 
         private int m_networkSequenceNumber;
+        private int m_networkMessageNumber;
         private static readonly JsonDataSetMessageV2 s_jsonDataSetDefaults = new();
         private static readonly JsonNetworkMessageV2 s_jsonNetworkDefaults = new();
 

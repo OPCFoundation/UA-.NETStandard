@@ -602,6 +602,7 @@ namespace Opc.Ua.PubSub.Tests.Connections
                     message,
                     context,
                     null,
+                    null,
                     UadpChunker.ChunkHeaderSize,
                     null,
                     CancellationToken.None).ConfigureAwait(false));

@@ -587,13 +587,16 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
                 ]
             };
             int reserved = 0;
+            int nextSequenceNumber = 41;
             IReadOnlyList<UadpChunkFrame> chunks = UadpEncoder.EncodeChunks(
                 message, UadpTestUtilities.NewContext(), maxNetworkMessageSize: 64, securityOverhead: 0,
                 securityEnabled: false, fallbackSequenceNumber: 1,
                 reserveNetworkSequenceNumbers: count =>
                 {
                     reserved += count;
-                    return 41;
+                    int first = nextSequenceNumber;
+                    nextSequenceNumber += count;
+                    return (ushort)first;
                 });
 
             Assert.That(chunks, Has.Count.GreaterThan(2));
@@ -644,6 +647,100 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
                 decoded.DataSetMessages[0].Fields[0].Value.TryGetValue(out ByteString value),
                 Is.True);
             Assert.That(value.Span.ToArray(), Is.EqualTo(CreateFieldBytes(70000)));
+        }
+
+        [Test]
+        public void EncodeChunksSplitsABatchWithADataSetMessageBeyondTheSizesFieldRange()
+        {
+            // The batch itself cannot be encoded (UInt16 Sizes), but every
+            // DataSetMessage is chunked on its own.
+            UadpNetworkMessage message = CreateMessage(fieldBytes: 10) with
+            {
+                DataSetMessages =
+                [
+                    CreateDataSetMessage(21, 70000),
+                    CreateDataSetMessage(22, 10)
+                ]
+            };
+            IReadOnlyList<UadpChunkFrame> chunks = UadpEncoder.EncodeChunks(
+                message, UadpTestUtilities.NewContext(), maxNetworkMessageSize: 1400, securityOverhead: 0,
+                securityEnabled: false, fallbackSequenceNumber: 1);
+
+            var writers = new HashSet<ushort>();
+            foreach (UadpChunkFrame chunk in chunks)
+            {
+                Assert.That(chunk.Frame.Length, Is.LessThanOrEqualTo(1400));
+                Assert.That(UadpDecoder.TryReadPrefix(chunk.Frame, out UadpPrefixInfo prefix), Is.True);
+                Assert.That(prefix.PayloadCount, Is.EqualTo(1));
+                writers.Add(prefix.ChunkDataSetWriterId!.Value);
+            }
+            Assert.That(writers, Is.EquivalentTo(new ushort[] { 21, 22 }));
+        }
+
+        [Test]
+        public void EncodeChunksSplitsMoreDataSetMessagesThanThePayloadHeaderCountHolds()
+        {
+            // The PayloadHeader Count is a Byte: 256 DataSetMessages do not fit
+            // one batch, but each one is chunked on its own.
+            var dataSetMessages = new List<PubSubDataSetMessage>();
+            for (int i = 0; i < 256; i++)
+            {
+                dataSetMessages.Add(CreateDataSetMessage((ushort)(i + 1), 40));
+            }
+            UadpNetworkMessage message = CreateMessage(fieldBytes: 10) with
+            {
+                DataSetMessages = dataSetMessages
+            };
+            IReadOnlyList<UadpChunkFrame> chunks = UadpEncoder.EncodeChunks(
+                message, UadpTestUtilities.NewContext(), maxNetworkMessageSize: 48, securityOverhead: 0,
+                securityEnabled: false, fallbackSequenceNumber: 1);
+
+            var writers = new HashSet<ushort>();
+            foreach (UadpChunkFrame chunk in chunks)
+            {
+                Assert.That(UadpDecoder.TryReadPrefix(chunk.Frame, out UadpPrefixInfo prefix), Is.True);
+                writers.Add(prefix.ChunkDataSetWriterId!.Value);
+            }
+            Assert.That(writers, Has.Count.EqualTo(256));
+        }
+
+        [Test]
+        public void EncodeChunksReservesNetworkMessageNumbersForEveryFurtherNetworkMessage()
+        {
+            UadpNetworkMessage message = CreateMessage(fieldBytes: 100) with
+            {
+                ContentMask =
+                    UadpNetworkMessageContentMask.PublisherId |
+                    UadpNetworkMessageContentMask.GroupHeader |
+                    UadpNetworkMessageContentMask.WriterGroupId |
+                    UadpNetworkMessageContentMask.NetworkMessageNumber |
+                    UadpNetworkMessageContentMask.PayloadHeader,
+                NetworkMessageNumber = 3,
+                DataSetMessages =
+                [
+                    CreateDataSetMessage(21, 100),
+                    CreateDataSetMessage(22, 100)
+                ]
+            };
+            int next = 4;
+            IReadOnlyList<UadpChunkFrame> chunks = UadpEncoder.EncodeChunks(
+                message, UadpTestUtilities.NewContext(), maxNetworkMessageSize: 64, securityOverhead: 0,
+                securityEnabled: false, fallbackSequenceNumber: 1,
+                reserveNetworkMessageNumbers: count =>
+                {
+                    int first = next;
+                    next += count;
+                    return (ushort)first;
+                });
+
+            for (int i = 0; i < chunks.Count; i++)
+            {
+                Assert.That(UadpDecoder.TryReadPrefix(chunks[i].Frame, out UadpPrefixInfo prefix), Is.True);
+                Assert.That(
+                    BinaryPrimitives.ReadUInt16LittleEndian(chunks[i].Frame.Span[prefix.NetworkMessageNumberOffset..]),
+                    Is.EqualTo((ushort)(3 + i)));
+            }
+            Assert.That(next, Is.EqualTo(3 + chunks.Count));
         }
 
         [Test]

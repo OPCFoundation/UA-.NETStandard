@@ -43,8 +43,24 @@ namespace Opc.Ua.PubSub.Tests.Compliance
         /// <summary>Limits the test DataSets to the first N (0 = all eleven).</summary>
         public int DataSetCount { get; init; }
 
+        /// <summary>Limits the test DataSets to these names (null = all).</summary>
+        public IReadOnlyList<string>? DataSetNames { get; init; }
+
         /// <summary>Reverses the DataSetWriter order in the configuration.</summary>
         public bool ReverseWriterOrder { get; init; }
+
+        /// <summary>
+        /// Leaves the NetworkMessageNumber and DataSetOffset of every writer
+        /// unassigned (0) and adds the PayloadHeader, so the publisher
+        /// distributes the DataSetMessages by size.
+        /// </summary>
+        public bool UnassignedNetworkMessageNumbers { get; init; }
+
+        /// <summary>Gives every DataSet its own DataSetClassId and sends it in the NetworkMessage header.</summary>
+        public bool DistinctDataSetClassIds { get; init; }
+
+        /// <summary>Uses a transport that builds broker topics (like MQTT) and records them.</summary>
+        public bool TopicTransport { get; init; }
     }
 
     /// <summary>
@@ -116,6 +132,10 @@ namespace Opc.Ua.PubSub.Tests.Compliance
             {
                 dataSets = dataSets.Take(options.DataSetCount).ToList();
             }
+            if (options.DataSetNames is not null)
+            {
+                dataSets = dataSets.Where(d => options.DataSetNames.Contains(d.Name)).ToList();
+            }
 
             var writers = new List<DataSetWriterDataType>();
             bool secured = options.SecurityMode > MessageSecurityMode.None;
@@ -131,7 +151,11 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                 if (options.DataSetOrdering == DataSetOrderingType.AscendingWriterId)
                 {
                     networkMessageNumber = 1;
-                    if (options.MaxDataSetMessagesPerNetworkMessage > 0)
+                    if (options.UnassignedNetworkMessageNumbers)
+                    {
+                        networkMessageNumber = 0;
+                    }
+                    else if (options.MaxDataSetMessagesPerNetworkMessage > 0)
                     {
                         if (index % options.MaxDataSetMessagesPerNetworkMessage == 0)
                         {
@@ -143,7 +167,15 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                 else if (options.DataSetOrdering == DataSetOrderingType.AscendingWriterIdSingle)
                 {
                     dataSetOffset = headerSize;
-                    networkMessageNumber = (ushort)(index + 1);
+                    networkMessageNumber = options.UnassignedNetworkMessageNumbers ? (ushort)0 : (ushort)(index + 1);
+                }
+                if (options.UnassignedNetworkMessageNumbers)
+                {
+                    dataSetOffset = 0;
+                }
+                if (options.DistinctDataSetClassIds)
+                {
+                    dataSets[index].MetaData.DataSetClassId = new Uuid(Guid.NewGuid());
                 }
 
                 writers.Add(new DataSetWriterDataType
@@ -164,7 +196,10 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                         NetworkMessageNumber = networkMessageNumber
                     })
                 });
-                dataSetOffset += 5 + dataSets[index].RawSize;
+                if (!options.UnassignedNetworkMessageNumbers)
+                {
+                    dataSetOffset += 5 + dataSets[index].RawSize;
+                }
             }
             if (options.ReverseWriterOrder)
             {
@@ -192,7 +227,13 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                         UadpNetworkMessageContentMask.WriterGroupId |
                         UadpNetworkMessageContentMask.GroupVersion |
                         UadpNetworkMessageContentMask.NetworkMessageNumber |
-                        UadpNetworkMessageContentMask.SequenceNumber),
+                        UadpNetworkMessageContentMask.SequenceNumber |
+                        (options.UnassignedNetworkMessageNumbers
+                            ? UadpNetworkMessageContentMask.PayloadHeader
+                            : UadpNetworkMessageContentMask.None) |
+                        (options.DistinctDataSetClassIds
+                            ? UadpNetworkMessageContentMask.DataSetClassId
+                            : UadpNetworkMessageContentMask.None)),
                     PublishingOffset = new ArrayOf<double>(new[] { -1.0 }),
                     SamplingOffset = -1
                 }),
@@ -250,7 +291,7 @@ namespace Opc.Ua.PubSub.Tests.Compliance
             byte[] encryptingKey = Enumerable.Range(0, 32).Select(i => (byte)(0x80 + i)).ToArray();
             byte[] keyNonce = [0xA1, 0xB2, 0xC3, 0xD4];
 
-            var factory = new RecordingTransportFactory();
+            var factory = new RecordingTransportFactory(options.TopicTransport);
             var builder = new PubSubApplicationBuilder(NUnitTelemetryContext.Create())
                 .WithApplicationId("ctt-uadp-publisher")
                 // A fake clock keeps the scheduler quiet; the harness drives
@@ -316,6 +357,12 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                 .ToList();
         }
 
+        /// <summary>
+        /// The topics of the frames <see cref="CollectAsync"/> recorded, in
+        /// send order (all frames, not only the DataSet NetworkMessages).
+        /// </summary>
+        public IReadOnlyList<string?> Topics => m_factory.Transport?.SnapshotTopics() ?? [];
+
         /// <summary>The UADP message settings of a DataSetWriter configuration.</summary>
         public static UadpDataSetWriterMessageDataType UadpSettings(DataSetWriterDataType writer)
         {
@@ -330,7 +377,7 @@ namespace Opc.Ua.PubSub.Tests.Compliance
             m_keyRing?.Dispose();
         }
 
-        private sealed class RecordingTransportFactory : IPubSubTransportFactory
+        private sealed class RecordingTransportFactory(bool topicTransport) : IPubSubTransportFactory
         {
             public string TransportProfileUri => Profiles.PubSubUdpUadpTransport;
 
@@ -341,15 +388,38 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                 ITelemetryContext telemetry,
                 TimeProvider timeProvider)
             {
-                Transport = new RecordingTransport();
+                Transport = topicTransport ? new TopicRecordingTransport() : new RecordingTransport();
                 return Transport;
             }
         }
 
-        private sealed class RecordingTransport : IPubSubTransport
+        /// <summary>A recording transport that builds broker topics like the MQTT transport.</summary>
+        private sealed class TopicRecordingTransport : RecordingTransport, IPubSubTopicProvider
+        {
+            public string BuildMetaDataTopic(PublisherId publisherId, ushort writerGroupId, ushort dataSetWriterId)
+            {
+                return $"ctt/{publisherId}/{writerGroupId}/{dataSetWriterId}/metadata";
+            }
+
+            public string BuildDataTopic(
+                PublisherId publisherId,
+                WriterGroupDataType writerGroup,
+                ushort? dataSetWriterId)
+            {
+                return $"ctt/{publisherId}/{writerGroup.WriterGroupId}/data";
+            }
+
+            public string BuildDiscoveryTopic(PublisherId publisherId, string messageTypeSegment)
+            {
+                return $"ctt/{publisherId}/{messageTypeSegment}";
+            }
+        }
+
+        private class RecordingTransport : IPubSubTransport
         {
             private readonly Lock m_lock = new();
             private readonly Queue<byte[]> m_frames = new();
+            private readonly Queue<string?> m_topics = new();
 
             public string TransportProfileUri => Profiles.PubSubUdpUadpTransport;
 
@@ -370,6 +440,7 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                 lock (m_lock)
                 {
                     m_frames.Clear();
+                    m_topics.Clear();
                 }
             }
 
@@ -378,6 +449,14 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                 lock (m_lock)
                 {
                     return [.. m_frames];
+                }
+            }
+
+            public string?[] SnapshotTopics()
+            {
+                lock (m_lock)
+                {
+                    return [.. m_topics];
                 }
             }
 
@@ -401,9 +480,11 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                 lock (m_lock)
                 {
                     m_frames.Enqueue(payload.ToArray());
+                    m_topics.Enqueue(topic);
                     while (m_frames.Count > KeepLast)
                     {
                         m_frames.Dequeue();
+                        m_topics.Dequeue();
                     }
                 }
                 return default;
