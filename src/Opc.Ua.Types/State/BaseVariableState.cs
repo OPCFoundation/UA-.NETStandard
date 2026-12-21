@@ -2565,14 +2565,18 @@ namespace Opc.Ua
         /// deliver it again. Concurrent reports are last-writer-wins.
         /// </summary>
         /// <param name="value">The reported value, status code and source timestamp.</param>
-        internal void StoreReportedValue(DataValue value)
+        /// <returns>The value stamped the way a Read of the cache returns it: the cached
+        /// source timestamp, and the time the server received it as server timestamp.</returns>
+        internal DataValue StoreReportedValue(DataValue value)
         {
             DateTimeUtc timestamp = value.SourceTimestamp;
+            ushort sourcePicoseconds = value.SourcePicoseconds;
             if (timestamp == DateTimeUtc.MinValue)
             {
                 timestamp = value.ServerTimestamp != DateTimeUtc.MinValue
                     ? value.ServerTimestamp
                     : DateTimeUtc.Now;
+                sourcePicoseconds = 0;
             }
 
             DateTimeUtc cachedAt = DateTimeUtc.Now;
@@ -2584,6 +2588,14 @@ namespace Opc.Ua
                 m_statusCode = value.StatusCode;
                 m_timestamp = timestamp;
             }
+
+            return new DataValue(
+                value.WrappedValue,
+                value.StatusCode,
+                timestamp,
+                cachedAt,
+                sourcePicoseconds,
+                0);
         }
 
         /// <summary>

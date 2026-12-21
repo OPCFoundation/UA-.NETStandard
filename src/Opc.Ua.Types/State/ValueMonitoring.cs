@@ -132,12 +132,14 @@ namespace Opc.Ua
         /// notification queue of the variable is full.</param>
         public ValueTask ReportAsync(DataValue value, CancellationToken cancellationToken = default)
         {
-            Variable.StoreReportedValue(value);
+            // stamped once, so the monitored items and a Read of the cache see the same
+            // source and server timestamps.
+            DataValue stamped = Variable.StoreReportedValue(value);
             if (!IsMonitored)
             {
                 return default;
             }
-            return m_sink.OnValueChangedAsync(this, value, cancellationToken);
+            return m_sink.OnValueChangedAsync(this, stamped, cancellationToken);
         }
 
         /// <summary>

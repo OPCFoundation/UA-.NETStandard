@@ -206,6 +206,45 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// Verifies that a pushed value is delivered with the source and server timestamps
+        /// stored in the cache: a value without timestamps gets both, and a source timestamp
+        /// is kept.
+        /// </summary>
+        [Test]
+        public async Task ReportedValuesAreDeliveredWithTimestampsAsync()
+        {
+            using TestableAsyncCustomNodeManager manager = CreateManager(ValueSamplingPolicy.Auto);
+            var monitor = new RecordingValueMonitor();
+            BaseDataVariableState variable = await AddVariableAsync(manager, "Stamped", 0).ConfigureAwait(false);
+            variable.ValueSource = new ExternalValueSource(monitor, 9);
+            variable.ClearChangeMasks(manager.SystemContext, false);
+
+            IMonitoredItem[] items = await CreateValueItemsAsync(manager, (variable.NodeId, 0)).ConfigureAwait(false);
+            var item = (IDataChangeMonitoredItem)items[0];
+            _ = await DrainAsync(item, _ => true).ConfigureAwait(false);
+
+            MonitoredValue value = manager.GetMonitoredValue(variable.NodeId)!;
+            DateTimeUtc before = DateTimeUtc.Now;
+            await value.ReportAsync(new DataValue(new Variant(93))).ConfigureAwait(false);
+            DataValue unstamped = (await DrainNotificationAsync(item, 93).ConfigureAwait(false)).Value;
+
+            Assert.That(unstamped.SourceTimestamp, Is.GreaterThanOrEqualTo(before));
+            Assert.That(unstamped.ServerTimestamp, Is.GreaterThanOrEqualTo(before));
+            Assert.That(unstamped.SourceTimestamp, Is.EqualTo(variable.Timestamp));
+
+            var sourceTimestamp = new DateTimeUtc(new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc));
+            before = DateTimeUtc.Now;
+            await value.ReportAsync(new DataValue(new Variant(94), StatusCodes.Good, sourceTimestamp))
+                .ConfigureAwait(false);
+            DataValue sourced = (await DrainNotificationAsync(item, 94).ConfigureAwait(false)).Value;
+
+            Assert.That(sourced.SourceTimestamp, Is.EqualTo(sourceTimestamp));
+            Assert.That(sourced.ServerTimestamp, Is.GreaterThanOrEqualTo(before));
+
+            await DeleteItemsAsync(manager, item).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// Verifies that a write blocked in the source of one node does not hold back a write
         /// to another node of the same manager, while a second write to the blocked node waits
         /// for the first.
@@ -418,7 +457,65 @@ namespace Opc.Ua.Server.Tests
             return values;
         }
 
+        private async Task<MonitoredItemNotification> DrainNotificationAsync(
+            IDataChangeMonitoredItem item,
+            int expected)
+        {
+            for (int attempt = 0; attempt < 100; attempt++)
+            {
+                var notifications = new Queue<MonitoredItemNotification>();
+                _ = item.Publish(
+                    new OperationContext(new RequestHeader(), null, RequestType.Publish, RequestLifetime.None),
+                    notifications,
+                    new Queue<DiagnosticInfo>(),
+                    10,
+                    m_mockLogger.Object);
+                foreach (MonitoredItemNotification notification in notifications)
+                {
+                    if (notification.Value.WrappedValue.GetInt32() == expected)
+                    {
+                        return notification;
+                    }
+                }
+                await Task.Delay(20).ConfigureAwait(false);
+            }
+            Assert.Fail($"no notification with value {expected}");
+            return default;
+        }
+
         private readonly MonitoredItemIdFactory m_valueItemIds = new();
+
+        /// <summary>
+        /// A value I/O that writes the first value of a batch, then cancels the request and
+        /// throws before it writes the others.
+        /// </summary>
+        private sealed class CancellingValueIo : IValueIo
+        {
+            public CancellingValueIo(CancellationTokenSource cancellation)
+            {
+                m_cancellation = cancellation;
+            }
+
+            public ValueTask ReadAsync(NodeCallbackContext context, Memory<ValueIoRead> reads)
+            {
+                Span<ValueIoRead> span = reads.Span;
+                for (int ii = 0; ii < span.Length; ii++)
+                {
+                    span[ii].Result = new ValueReadResult(new Variant(0));
+                }
+                return default;
+            }
+
+            public ValueTask WriteAsync(NodeCallbackContext context, Memory<ValueIoWrite> writes)
+            {
+                writes.Span[0].Result = new AttributeWriteResult(ServiceResult.Good);
+                m_cancellation.Cancel();
+                context.CancellationToken.ThrowIfCancellationRequested();
+                return default;
+            }
+
+            private readonly CancellationTokenSource m_cancellation;
+        }
 
         /// <summary>
         /// A value I/O that monitors its values: records start and stop notifications and
