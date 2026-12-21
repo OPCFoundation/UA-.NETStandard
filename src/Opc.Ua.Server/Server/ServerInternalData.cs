@@ -2371,7 +2371,8 @@ namespace Opc.Ua.Server
         private TimeZoneDataType GetLocalTimeZone()
         {
             DateTime nowUtc = TimeProvider.GetUtcNow().UtcDateTime;
-            TimeZoneInfo timeZone = TimeProvider.LocalTimeZone;
+            // a mocked TimeProvider may return no time zone.
+            TimeZoneInfo timeZone = TimeProvider.LocalTimeZone ?? TimeZoneInfo.Local;
             return new TimeZoneDataType
             {
                 Offset = (short)timeZone.GetUtcOffset(nowUtc).TotalMinutes,
