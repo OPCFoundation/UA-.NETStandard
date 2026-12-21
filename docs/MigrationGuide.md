@@ -19,6 +19,7 @@ covers cross-cutting changes.
 - [Migrating confirmation-enabled ConfigurationFile providers](#migrating-confirmation-enabled-configurationfile-providers)
 - [Program state numbers and managed execution](#program-state-numbers-and-managed-execution)
 - [Empty LocalizedText fields in 2.0](#empty-localizedtext-fields-in-20)
+- [Behaviour changes in 2.0.5](#behaviour-changes-in-205)
 - [Per-version migration index](#per-version-migration-index)
 - [Migrating code that used the exposed diagnostics locks](#migrating-code-that-used-the-exposed-diagnostics-locks)
   - [Why there is no `[Obsolete]` shim](#why-there-is-no-obsolete-shim)
@@ -283,6 +284,28 @@ empty selected translation remains absent text rather than selecting fallback
 text; its `Text` property returns `null`. Translation-backed values retain
 their metadata and are not necessarily `IsNull`, even when both exposed fields
 are null.
+
+## Behaviour changes in 2.0.5
+
+These security and bug fixes can affect existing 2.0 applications:
+
+- **CRL issuer checks.** Before calling `X509CRL.IsRevoked(certificate)`,
+  use `X509Utils.CompareDistinguishedName` to filter CRLs by
+  `crl.IssuerName` and `certificate.IssuerName`. A mismatch now raises
+  `CryptographicException`, and a null certificate raises
+  `ArgumentNullException`. Pass the certificate's actual issuer to
+  `ICertificateStore.IsRevokedAsync(issuer, certificate)`. A store that
+  checks a CRL for the wrong issuer can propagate `CryptographicException`.
+- **Revoked serial numbers.** `CrlBuilder.AddRevokedSerialNumbers` now
+  treats each entry as an unsigned, big-endian hexadecimal number. Use a
+  non-empty string with an even number of ASCII hex digits in either case,
+  without prefixes or separators. A null entry raises `ArgumentException`
+  and malformed input raises `FormatException`. The builder validates the
+  whole array before adding any entries. It converts hex digits to uppercase
+  and removes redundant leading zero bytes (`0000` becomes `00`). If the
+  high bit is set, it prefixes `00`. For example, `8102` previously encoded
+  a negative serial and now encodes positive `008102`. To preserve a legacy
+  negative serial, pass the certificate to `CrlBuilder.AddRevokedCertificate`.
 
 ## Per-version migration index
 
