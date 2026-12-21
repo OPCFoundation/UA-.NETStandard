@@ -1,0 +1,257 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using NUnit.Framework;
+using Opc.Ua.Server.Tests.NodeManager;
+
+namespace Opc.Ua.Server.Tests
+{
+    /// <summary>
+    /// Verifies which samples an aggregate-filtered monitored item passes to its calculator, and
+    /// when it publishes an interval whose late bound has not arrived (Part 4 §7.22.4, Part 13 §4.3.2).
+    /// </summary>
+    [TestFixture]
+    [Category("MonitoredItem")]
+    public sealed class AggregateFilterSampleRegressionTests
+    {
+        private static readonly DateTimeUtc s_startTime =
+            new(new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        /// <summary>
+        /// A value with a Bad StatusCode is reported by the node managers with that code as the
+        /// error. It is raw data of the aggregate (Part 13 §3.1.7) and reaches the calculator with
+        /// its SourceTimestamp instead of being published as it is.
+        /// </summary>
+        [Test]
+        public async Task BadSampleIsPassedToTheCalculatorAsync()
+        {
+            var queued = new List<DataValue>();
+            var calculator = new Mock<IAggregateCalculator>();
+            calculator.Setup(value => value.QueueRawValue(It.IsAny<DataValue>()))
+                .Callback<DataValue>(queued.Add)
+                .Returns(true);
+            calculator.Setup(value => value.HasEndTimePassed(It.IsAny<DateTimeUtc>())).Returns(false);
+            DataValue none = default;
+            calculator.Setup(value => value.TryGetProcessedValue(It.IsAny<bool>(), out none)).Returns(false);
+
+            using var fixture = await Fixture.CreateAsync(calculator.Object, s_startTime, 1000).ConfigureAwait(false);
+            DateTimeUtc sourceTimestamp = s_startTime.AddMilliseconds(500);
+            fixture.Item.QueueValue(
+                new DataValue(Variant.Null, StatusCodes.BadSensorFailure, sourceTimestamp, sourceTimestamp),
+                new ServiceResult(StatusCodes.BadSensorFailure));
+
+            Assert.That(queued, Has.Count.EqualTo(1), "The Bad sample did not reach the calculator.");
+            Assert.That(queued[0].StatusCode, Is.EqualTo(StatusCodes.BadSensorFailure));
+            Assert.That(queued[0].SourceTimestamp, Is.EqualTo(sourceTimestamp));
+            Assert.That(fixture.Publish(), Is.Empty, "The Bad sample was published raw.");
+        }
+
+        /// <summary>
+        /// A sampling error (here BadNodeIdUnknown, which carries no SourceTimestamp) is not raw
+        /// data: it bypasses the calculator and is reported to the client.
+        /// </summary>
+        [Test]
+        public async Task SamplingErrorIsReportedAsync()
+        {
+            var calculator = new Mock<IAggregateCalculator>();
+            calculator.Setup(value => value.QueueRawValue(It.IsAny<DataValue>())).Returns(true);
+            calculator.Setup(value => value.HasEndTimePassed(It.IsAny<DateTimeUtc>())).Returns(false);
+            DataValue none = default;
+            calculator.Setup(value => value.TryGetProcessedValue(It.IsAny<bool>(), out none)).Returns(false);
+
+            using var fixture = await Fixture.CreateAsync(calculator.Object, s_startTime, 1000).ConfigureAwait(false);
+            fixture.Item.QueueValue(
+                DataValue.FromStatusCode(StatusCodes.BadNodeIdUnknown, DateTimeUtc.Now),
+                new ServiceResult(StatusCodes.BadNodeIdUnknown));
+
+            calculator.Verify(value => value.QueueRawValue(It.IsAny<DataValue>()), Times.Never);
+            List<DataValue> published = fixture.Publish();
+            Assert.That(published, Has.Count.EqualTo(1));
+            Assert.That(published[0].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+        }
+
+        /// <summary>
+        /// End to end with the standard PercentBad calculator: Good at 0 ms, Bad at 500 ms and the
+        /// late bound at 1000 ms make the first interval 50 % Bad. Before the fix the Bad sample was
+        /// published raw and the interval was 0 % Bad.
+        /// </summary>
+        [Test]
+        public async Task BadSampleCountsForPercentBadAsync()
+        {
+            using var fixture = await Fixture.CreateStandardAsync(
+                ObjectIds.AggregateFunction_PercentBad, s_startTime, 1000).ConfigureAwait(false);
+            fixture.QueueGood(1.0, s_startTime);
+            DateTimeUtc bad = s_startTime.AddMilliseconds(500);
+            fixture.Item.QueueValue(
+                new DataValue(Variant.Null, StatusCodes.BadSensorFailure, bad, bad),
+                new ServiceResult(StatusCodes.BadSensorFailure));
+            fixture.QueueGood(2.0, s_startTime.AddMilliseconds(1000));
+
+            List<DataValue> published = fixture.Publish();
+            Assert.That(published, Is.Not.Empty);
+            Assert.That(published.Any(value => value.StatusCode == StatusCodes.BadSensorFailure), Is.False,
+                "The Bad sample was published raw.");
+            DataValue first = published[0];
+            Assert.That(first.SourceTimestamp, Is.EqualTo(s_startTime));
+            Assert.That(first.WrappedValue.TryGetValue(out double percentBad), Is.True);
+            Assert.That(percentBad, Is.EqualTo(50.0).Within(1e-9));
+        }
+
+        /// <summary>
+        /// An interval whose late bound has not arrived is not published as partial before one
+        /// processing interval has passed since its end, so a late bound that follows within that
+        /// time completes it (Part 13 §4.3.2).
+        /// </summary>
+        [Test]
+        public async Task PartialIntervalWaitsOneProcessingIntervalAsync()
+        {
+            const double interval = 60_000;
+            var now = new DateTimeUtc(DateTime.UtcNow);
+
+            // the first interval ended 30 s ago: within the wait.
+            DateTimeUtc recentStart = now.AddMilliseconds(-1.5 * interval);
+            using (var fixture = await Fixture.CreateStandardAsync(
+                ObjectIds.AggregateFunction_TimeAverage, recentStart, interval).ConfigureAwait(false))
+            {
+                fixture.QueueGood(1.0, recentStart);
+
+                Assert.That(fixture.Item.IsReadyToPublish, Is.False,
+                    "The interval is published before its late bound could arrive.");
+                Assert.That(fixture.Publish(), Is.Empty);
+
+                // the late bound arrives: the interval is complete and published without Partial.
+                fixture.QueueGood(3.0, recentStart.AddMilliseconds(interval + 1000));
+                List<DataValue> published = fixture.Publish();
+                Assert.That(published, Has.Count.EqualTo(1));
+                Assert.That(published[0].SourceTimestamp, Is.EqualTo(recentStart));
+                Assert.That(published[0].StatusCode.AggregateBits & AggregateBits.Partial, Is.EqualTo(AggregateBits.Raw));
+            }
+
+            // the first interval ended 90 s ago: past the wait, it is published as partial.
+            DateTimeUtc oldStart = now.AddMilliseconds(-2.5 * interval);
+            using (var fixture = await Fixture.CreateStandardAsync(
+                ObjectIds.AggregateFunction_TimeAverage, oldStart, interval).ConfigureAwait(false))
+            {
+                fixture.QueueGood(1.0, oldStart.AddMilliseconds(1000));
+
+                Assert.That(fixture.Item.IsReadyToPublish, Is.True);
+                List<DataValue> published = fixture.Publish();
+                Assert.That(published, Is.Not.Empty);
+                Assert.That(published[0].SourceTimestamp, Is.EqualTo(oldStart));
+            }
+        }
+
+        private sealed class Fixture : IDisposable
+        {
+            private Fixture(
+                Mock<IServerInternal> server,
+                MonitoredItemQueueFactory queues,
+                AggregateManager aggregates)
+            {
+                m_queues = queues;
+                m_aggregates = aggregates;
+                server.SetupGet(value => value.AggregateManager).Returns(aggregates);
+                server.SetupGet(value => value.ServerNodeManager).Returns(new Mock<IServerNodeManager>().Object);
+                server.SetupGet(value => value.Capabilities).Returns(new Mock<IServerCapabilitiesRegistry>().Object);
+                m_server = server;
+            }
+
+            public DataChangeMonitoredItem Item { get; private set; } = null!;
+
+            public static Task<Fixture> CreateAsync(
+                IAggregateCalculator calculator,
+                DateTimeUtc startTime,
+                double interval)
+            {
+                return CreateCoreAsync(
+                    new NodeId("SampleAggregate", 1),
+                    (id, start, end, processingInterval, stepped, configuration, telemetry) => calculator,
+                    startTime,
+                    interval);
+            }
+
+            public static Task<Fixture> CreateStandardAsync(NodeId aggregateId, DateTimeUtc startTime, double interval)
+            {
+                return CreateCoreAsync(aggregateId, Aggregators.CreateStandardCalculator, startTime, interval);
+            }
+
+            private static async Task<Fixture> CreateCoreAsync(
+                NodeId aggregateId,
+                AggregatorFactory factory,
+                DateTimeUtc startTime,
+                double interval)
+            {
+                Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+                var aggregates = new AggregateManager(server.Object);
+                var fixture = new Fixture(server, queues, aggregates);
+                await aggregates.RegisterFactoryAsync(aggregateId, "Aggregate", factory).ConfigureAwait(false);
+                var filter = new ServerAggregateFilter
+                {
+                    AggregateType = aggregateId,
+                    StartTime = startTime,
+                    ProcessingInterval = interval,
+                    AggregateConfiguration = new AggregateConfiguration
+                    {
+                        UseServerCapabilitiesDefaults = false,
+                        TreatUncertainAsBad = true,
+                        PercentDataBad = 100,
+                        PercentDataGood = 100
+                    },
+                    PrimeInitialValue = false
+                };
+                fixture.Item = new DataChangeMonitoredItem(
+                    server.Object,
+                    new Mock<IAsyncNodeManager>().Object,
+                    null!,
+                    1,
+                    2,
+                    new ReadValueId { NodeId = new NodeId(1, 1), AttributeId = Attributes.Value },
+                    DiagnosticsMasks.None,
+                    TimestampsToReturn.Both,
+                    MonitoringMode.Reporting,
+                    3,
+                    filter,
+                    filter,
+                    null,
+                    0,
+                    10,
+                    true,
+                    0);
+                return fixture;
+            }
+
+            public void QueueGood(double value, DateTimeUtc sourceTimestamp)
+            {
+                Item.QueueValue(
+                    new DataValue(new Variant(value), StatusCodes.Good, sourceTimestamp, sourceTimestamp),
+                    ServiceResult.Good);
+            }
+
+            public List<DataValue> Publish()
+            {
+                var notifications = new Queue<MonitoredItemNotification>();
+                var diagnostics = new Queue<DiagnosticInfo>();
+                Item.Publish(new OperationContext(Item), notifications, diagnostics, 10, NullLogger.Instance);
+                return [.. notifications.Select(notification => notification.Value)];
+            }
+
+            public void Dispose()
+            {
+                Item?.Dispose();
+                m_aggregates.Dispose();
+                m_queues.Dispose();
+                GC.KeepAlive(m_server);
+            }
+
+            private readonly Mock<IServerInternal> m_server;
+            private readonly MonitoredItemQueueFactory m_queues;
+            private readonly AggregateManager m_aggregates;
+        }
+    }
+}

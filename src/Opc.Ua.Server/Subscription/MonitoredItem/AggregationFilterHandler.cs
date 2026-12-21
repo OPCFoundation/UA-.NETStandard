@@ -46,11 +46,33 @@ namespace Opc.Ua.Server
         public MonitoringFilter? Filter { get; private set; }
 
         /// <summary>
-        /// Checks whether the active calculator's interval has ended.
+        /// Checks whether the active calculator's interval has ended long enough ago to be
+        /// published as a partial interval.
         /// </summary>
+        /// <remarks>
+        /// The bounding value at the end of an interval is the first raw value after it, so it
+        /// arrives after the interval ends. Part 13 §4.3.2 lets the server wait, normally no more
+        /// than one processing interval, before it calculates an interval without its late bound
+        /// (with the Partial bit). The handler waits one processing interval: an interval whose
+        /// late bound arrives within it is published complete, by <see cref="TryQueueValue"/>,
+        /// and has the value a HistoryReadProcessed of the same data returns.
+        /// </remarks>
         internal bool HasEndTimePassed(DateTime utcNow)
         {
-            return m_calculator?.HasEndTimePassed(utcNow) == true;
+            return m_calculator?.HasEndTimePassed(GetPartialCutoff(utcNow)) == true;
+        }
+
+        /// <summary>
+        /// The latest interval end that may be published as partial at the given time.
+        /// </summary>
+        private DateTimeUtc GetPartialCutoff(DateTime utcNow)
+        {
+            double wait = Filter is ServerAggregateFilter filter &&
+                filter.ProcessingInterval.IsFinite() &&
+                filter.ProcessingInterval > 0
+                ? filter.ProcessingInterval
+                : 0;
+            return utcNow.AddTicks(-(long)Math.Min(wait * TimeSpan.TicksPerMillisecond, utcNow.Ticks));
         }
 
         /// <summary>
@@ -247,11 +269,12 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Publishes completed aggregates and an available partial interval when the calculator is ready.
+        /// Publishes completed aggregates and an available partial interval once the late bound
+        /// of the current interval has not arrived within one processing interval of its end.
         /// </summary>
         internal void Publish(DateTime utcNow)
         {
-            if (m_calculator == null || !m_calculator.HasEndTimePassed(utcNow))
+            if (m_calculator == null || !m_calculator.HasEndTimePassed(GetPartialCutoff(utcNow)))
             {
                 return;
             }

@@ -10775,11 +10775,9 @@ namespace Opc.Ua.Server
             ServiceResult error,
             bool failCreation = false)
         {
-            var value = new DataValue(
-                Variant.Null,
-                error.StatusCode,
-                serverTimestamp,
-                serverTimestamp);
+            // an error has no SourceTimestamp: with one, an aggregate monitored item would take
+            // it for a raw value with a Bad StatusCode and pass it to its calculator.
+            DataValue value = DataValue.FromStatusCode(error.StatusCode, serverTimestamp);
             QueueInitialValue(
                 monitoredItem,
                 value,

@@ -929,7 +929,14 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            if (initialValue && ServiceResult.IsBad(error))
+            // a sample whose StatusCode is Bad is data for the aggregate calculator (it counts for
+            // PercentBad, DurationBad and the status of the interval, Part 13 §3.1.7); a sampling
+            // error (unknown node, access denied, a failed read) is reported as it is.
+            bool aggregateBadSample = ServiceResult.IsBad(error) &&
+                AggregateFilter != null &&
+                IsBadSample(value, error!);
+
+            if (initialValue && ServiceResult.IsBad(error) && !aggregateBadSample)
             {
                 ServerUtils.ReportQueuedValue(NodeId, Id, current);
                 AddRequiredValueToQueue(
@@ -940,7 +947,7 @@ namespace Opc.Ua.Server
             }
 
             // apply aggregate filter.
-            if (!ServiceResult.IsBad(error) &&
+            if ((aggregateBadSample || !ServiceResult.IsBad(error)) &&
                 AggregateFilter is { } aggregateFilter &&
                 aggregateFilter.TryQueueValue(current, initialValue, out bool accepted))
             {
@@ -969,6 +976,20 @@ namespace Opc.Ua.Server
 
             // add the value to the queue.
             AddValueToQueue(current, error!);
+        }
+
+        /// <summary>
+        /// Returns true if a Bad error is the StatusCode of a sampled value rather than a sampling
+        /// error. The node managers report a Variable value with a Bad StatusCode with that code as
+        /// the error and keep its SourceTimestamp; an error (DataValue.FromStatusCode, a failed
+        /// read) has no SourceTimestamp, and a calculator cannot place it in an interval.
+        /// </summary>
+        private static bool IsBadSample(in DataValue value, ServiceResult error)
+        {
+            return !value.IsNull &&
+                value.SourceTimestamp != DateTimeUtc.MinValue &&
+                StatusCode.IsBad(value.StatusCode) &&
+                value.StatusCode.CodeBits == error.StatusCode.CodeBits;
         }
 
         private void AddRequiredValueToQueue(
