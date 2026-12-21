@@ -482,7 +482,7 @@ namespace Opc.Ua.History.Tests.Compliance
             {
                 foreach (int index in indexes)
                 {
-                    await AssertStoredAsync(node, Sample(index), 3000 + index, StatusCodes.Good).ConfigureAwait(false);
+                    await AssertStoredAsync(node, Sample(index), 3000 + index, StatusCodes.Good, serverTimestamp.AddSeconds(index)).ConfigureAwait(false);
                 }
             }
         }
@@ -498,13 +498,17 @@ namespace Opc.Ua.History.Tests.Compliance
             }
         }
 
-        private async Task AssertStoredAsync(NodeId node, DateTime at, double value, StatusCode status)
+        private async Task AssertStoredAsync(NodeId node, DateTime at, double value, StatusCode status, DateTime? serverTimestamp = null)
         {
             HistoryReadResponse read = await ReadRawAsync(at, at.AddMilliseconds(1), nodes: node).ConfigureAwait(false);
             List<DataValue> values = Values(read.Results[0]);
             Assert.That(values, Has.Count.EqualTo(1), $"{node} at {at:O}");
             Assert.That(ToDouble(values[0]), Is.EqualTo(value), $"{node} at {at:O}");
             Assert.That(CodeBits(values[0].StatusCode), Is.EqualTo(CodeBits(status)), $"{node} at {at:O}");
+            if (serverTimestamp != null)
+            {
+                Assert.That((DateTime)values[0].ServerTimestamp, Is.EqualTo(serverTimestamp.Value), $"{node} ServerTimestamp at {at:O}");
+            }
         }
     }
 }

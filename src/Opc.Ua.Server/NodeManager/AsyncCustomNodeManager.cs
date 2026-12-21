@@ -8224,10 +8224,13 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    // a Variable with history whose AccessLevel does not allow history updates.
+                    // a Variable with a history archive (collecting or paused) whose AccessLevel
+                    // does not allow history updates.
                     if (node is BaseVariableState readOnlyHistory &&
-                        readOnlyHistory.Historizing &&
-                        (readOnlyHistory.AccessLevel & AccessLevels.HistoryRead) != 0)
+                        (readOnlyHistory.AccessLevel & AccessLevels.HistoryRead) != 0 &&
+                        ResolveHistorianProvider(readOnlyHistory) is IHistorianProvider archive &&
+                        await archive.IsHistorizingAsync(readOnlyHistory.NodeId, cancellationToken)
+                            .ConfigureAwait(false))
                     {
                         operation.SetResult(result, StatusCodes.BadNotWritable);
                         continue;

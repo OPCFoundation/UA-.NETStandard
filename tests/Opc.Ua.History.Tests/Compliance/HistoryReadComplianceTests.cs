@@ -442,11 +442,31 @@ namespace Opc.Ua.History.Tests.Compliance
         {
             DataValue limit = await ReadValueAsync(VariableIds.Server_ServerCapabilities_OperationLimits_MaxNodesPerHistoryReadData).ConfigureAwait(false);
             limit.WrappedValue.TryGetValue(out uint max);
-            int count = max == 0 ? 20 : (int)Math.Min(max, 100);
             string[] types = ["Double", "Float", "Int16", "Int32", "Int64", "UInt16", "UInt32", "UInt64", "Byte", "SByte"];
-            HistoryReadValueId[] nodes = Enumerable.Range(0, count)
+
+            // the full advertised limit, each node returning exactly one value and no
+            // continuation point.
+            int full = max == 0 ? 1000 : (int)max;
+            HistoryReadValueId[] allNodes = Enumerable.Range(0, full)
                 .Select(i => new HistoryReadValueId { NodeId = Node(types[i % types.Length]) })
                 .ToArray();
+            HistoryReadResponse fullRead = await ReadAsync(
+                new ReadRawModifiedDetails { StartTime = Sample(0), EndTime = Sample(0).AddSeconds(1) },
+                TimestampsToReturn.Source,
+                allNodes).ConfigureAwait(false);
+            foreach (HistoryReadResult result in fullRead.Results)
+            {
+                Assert.That(StatusCode.IsGood(result.StatusCode), Is.True, result.StatusCode.ToString());
+                Assert.That(Values(result), Has.Count.EqualTo(1));
+                Assert.That(result.ContinuationPoint.IsEmpty, Is.True);
+            }
+
+            // one value per node with more data left: as many nodes as the session has
+            // history continuation points.
+            DataValue cpLimit = await ReadValueAsync(VariableIds.Server_ServerCapabilities_MaxHistoryContinuationPoints).ConfigureAwait(false);
+            cpLimit.WrappedValue.TryGetValue(out ushort maxContinuationPoints);
+            int count = maxContinuationPoints == 0 ? Math.Min(full, 100) : Math.Min(full, (int)maxContinuationPoints);
+            HistoryReadValueId[] nodes = [.. allNodes.Take(count)];
 
             HistoryReadResponse read = await ReadAsync(
                 new ReadRawModifiedDetails { StartTime = Sample(0), EndTime = DateTime.UtcNow, NumValuesPerNode = 1 },
@@ -558,10 +578,17 @@ namespace Opc.Ua.History.Tests.Compliance
                         new RequestHeader { TimeoutHint = 200 },
                         new ExtensionObject(details),
                         TimestampsToReturn.Source,
-                        true,
+                        false,
                         nodes.ToArrayOf(),
                         CancellationToken.None).ConfigureAwait(false);
                     Assert.That(response.Results, Has.Count.EqualTo(count));
+                    HistoryReadValueId[] pending = [.. response.Results.ToArray()!
+                        .Select((r, i) => new HistoryReadValueId { NodeId = nodes[i].NodeId, ContinuationPoint = r.ContinuationPoint })
+                        .Where(n => !n.ContinuationPoint.IsEmpty)];
+                    if (pending.Length > 0)
+                    {
+                        await ReadAsync(details, TimestampsToReturn.Source, pending, release: true).ConfigureAwait(false);
+                    }
                 }
                 catch (ServiceResultException e) when (e.StatusCode == StatusCodes.BadTimeout ||
                     e.StatusCode == StatusCodes.BadRequestTimeout)

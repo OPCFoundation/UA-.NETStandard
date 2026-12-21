@@ -32,9 +32,12 @@ namespace Opc.Ua.History.Tests.Compliance
         protected NodeId ReadOnlyHistoryNode =>
             ToNodeId(new ExpandedNodeId("AccessRights_AccessAll_RO", Constants.ReferenceServerNamespaceUri));
 
-        /// <summary>A historizing Variable whose UserAccessLevel is None.</summary>
+        /// <summary>
+        /// A historizing Variable whose AccessLevel has HistoryWrite but whose UserAccessLevel
+        /// does not, so only the user-access check can reject a history update.
+        /// </summary>
         protected NodeId NoUserAccessHistoryNode =>
-            ToNodeId(new ExpandedNodeId("AccessRights_AccessAll_RO_NotUser", Constants.ReferenceServerNamespaceUri));
+            ToNodeId(new ExpandedNodeId("AccessRights_AccessAll_RW_NotUser", Constants.ReferenceServerNamespaceUri));
 
         /// <summary>A NodeId in the server's namespace that does not exist.</summary>
         protected NodeId UnknownNode =>
@@ -179,6 +182,14 @@ namespace Opc.Ua.History.Tests.Compliance
                 return [.. data!.DataValues];
             }
 
+            // no history data: only a successful read or an explicit no-data status means the
+            // history is empty; any other Bad status is a failed read.
+            Assert.That(
+                StatusCode.IsNotBad(result.StatusCode) ||
+                    result.StatusCode.Code == StatusCodes.BadNoData.Code ||
+                    result.StatusCode.Code == StatusCodes.BadBoundNotFound.Code,
+                Is.True,
+                $"history read failed: {result.StatusCode}");
             return [];
         }
 
