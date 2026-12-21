@@ -235,6 +235,64 @@ namespace Opc.Ua.Server.Tests
                 Is.EqualTo(StatusCodes.BadAlreadyExists));
         }
 
+        [TestCase("")]
+        [TestCase(" ")]
+        [TestCase("not.a.uri")]
+        [TestCase("/relative/path")]
+        [TestCase("urn:has space")]
+        public void AddApplicationMalformedUriReturnsBadInvalidArgument(string applicationUri)
+        {
+            using var manager = new RoleManager();
+            ServiceResult result = manager.AddApplication(ObjectIds.WellKnownRole_Observer, applicationUri);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+            Assert.That(manager.GetRole(ObjectIds.WellKnownRole_Observer)!.Applications, Is.Empty);
+        }
+
+        [Test]
+        public void AddApplicationOverlongUriReturnsBadInvalidArgument()
+        {
+            using var manager = new RoleManager();
+            string uri = "urn:" + new string('a', 4096);
+            Assert.That(manager.AddApplication(ObjectIds.WellKnownRole_Observer, uri).StatusCode,
+                Is.EqualTo(StatusCodes.BadInvalidArgument));
+        }
+
+        [TestCase("urn:opcfoundation.org:app")]
+        [TestCase("http://example.com/app")]
+        public void AddApplicationWellFormedUriSucceeds(string applicationUri)
+        {
+            using var manager = new RoleManager();
+            Assert.That(ServiceResult.IsGood(
+                manager.AddApplication(ObjectIds.WellKnownRole_Observer, applicationUri)), Is.True);
+        }
+
+        [TestCase("localhost")]
+        [TestCase("tcp.opc://localhost:4840")]
+        [TestCase("://:4840")]
+        [TestCase("& ping localhost")]
+        [TestCase("urn:not-an-endpoint")]
+        [TestCase("opc.tcp://")]
+        public void AddEndpointMalformedUrlReturnsBadInvalidArgument(string endpointUrl)
+        {
+            using var manager = new RoleManager();
+            ServiceResult result = manager.AddEndpoint(
+                ObjectIds.WellKnownRole_Observer, new EndpointType { EndpointUrl = endpointUrl });
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+            Assert.That(manager.GetRole(ObjectIds.WellKnownRole_Observer)!.Endpoints, Is.Empty);
+        }
+
+        [TestCase("opc.tcp://localhost:4840")]
+        [TestCase("opc.tcp://[::1]:4840/path")]
+        [TestCase("opc.https://host/ua")]
+        [TestCase("https://host:443")]
+        [TestCase("opc.wss://host:443")]
+        public void AddEndpointWellFormedUrlSucceeds(string endpointUrl)
+        {
+            using var manager = new RoleManager();
+            Assert.That(ServiceResult.IsGood(manager.AddEndpoint(
+                ObjectIds.WellKnownRole_Observer, new EndpointType { EndpointUrl = endpointUrl })), Is.True);
+        }
+
         [Test]
         public void AddEndpoint_DuplicateEndpoint_ReturnsBadAlreadyExists()
         {

@@ -299,10 +299,10 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public ServiceResult AddApplication(NodeId roleId, string applicationUri)
         {
-            if (string.IsNullOrEmpty(applicationUri))
+            if (!RoleRuleUriValidator.IsValidApplicationUri(applicationUri))
             {
                 return new ServiceResult(StatusCodes.BadInvalidArgument,
-                    new LocalizedText("ApplicationUri must be non-empty."));
+                    new LocalizedText("ApplicationUri must be a non-empty, well-formed absolute URI."));
             }
 
             m_lock.EnterWriteLock();
@@ -368,6 +368,14 @@ namespace Opc.Ua.Server
             {
                 return new ServiceResult(StatusCodes.BadInvalidArgument,
                     new LocalizedText("Endpoint must specify at least one non-default field."));
+            }
+
+            // An empty EndpointUrl is a wildcard (Part 18 §4.4.2); a set one must be a URL.
+            if (!string.IsNullOrEmpty(endpoint.EndpointUrl) &&
+                !RoleRuleUriValidator.IsValidEndpointUrl(endpoint.EndpointUrl))
+            {
+                return new ServiceResult(StatusCodes.BadInvalidArgument,
+                    new LocalizedText("EndpointUrl must be a well-formed endpoint URL with a known scheme and a host."));
             }
 
             m_lock.EnterWriteLock();
