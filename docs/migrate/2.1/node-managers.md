@@ -270,10 +270,15 @@ after). The AnalogItem InstrumentRange check that `AsyncCustomNodeManager`
 used to hard-code is now `InstrumentRangeMiddleware`, the first middleware of
 every manager.
 
-Middleware is synchronous by design: the manager runs every pre hook, calls
-each external provider once with its batch, then runs every post hook. A
-`next()` chain or an awaited hook could not batch. Put asynchronous work in a
-value source (`CallbackValueSource` or `ExternalValueSource`), not in
+Middleware is synchronous by design, so that external reads can be batched.
+On a Read, a value read of a variable with an `ExternalValueSource` and no node
+middleware is deferred: the manager runs its `OnReading` hook, calls each
+provider once with all deferred reads, then runs `OnRead` for each of them in
+request order. A variable with node middleware is read individually. A
+`next()` chain or an awaited hook could not batch. Writes are not batched:
+each write runs its pre hooks, the write (a one-element batch for an external
+source) and its post hooks before the next write starts. Put asynchronous work
+in a value source (`CallbackValueSource` or `ExternalValueSource`), not in
 middleware.
 
 Manager middleware runs on the Read and Write services only. It does not run
