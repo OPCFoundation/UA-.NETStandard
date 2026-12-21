@@ -346,24 +346,28 @@ namespace Opc.Ua.Server
             MigrationShim.NodeManagerGuide)]
         protected virtual void AddPredefinedNode(ISystemContext context, NodeState node)
         {
-            if (t_inSubtree)
+            if (node != null && ReferenceEquals(node, t_pendingChild))
             {
                 // a child of a subtree being registered.
+                t_pendingChild = null;
                 AddBehaviour(context, node);
                 return;
             }
 
+            // a root: also a node a hook adds while another subtree is being
+            // registered, which is registered on its own.
             AddNodeOptions options = t_registrationOptions ?? s_noModelChange;
             t_registrationOptions = null;
-            t_inSubtree = true;
+            NodeState? outerPendingChild = t_pendingChild;
+            t_pendingChild = null;
             NodeState activeNode;
             try
             {
-                activeNode = AddBehaviour(context, node);
+                activeNode = AddBehaviour(context, node!);
             }
             finally
             {
-                t_inSubtree = false;
+                t_pendingChild = outerPendingChild;
             }
             AddressSpace.AddNode(activeNode, options);
         }
@@ -386,7 +390,17 @@ namespace Opc.Ua.Server
             activeNode.GetChildren(context, children);
             for (int ii = 0; ii < children.Count; ii++)
             {
-                AddPredefinedNode(context, children[ii]);
+                // marks the child, so that only this call, and not an independent
+                // add a hook makes, joins the subtree being registered.
+                t_pendingChild = children[ii];
+                try
+                {
+                    AddPredefinedNode(context, children[ii]);
+                }
+                finally
+                {
+                    t_pendingChild = null;
+                }
             }
             return activeNode;
         }
@@ -966,7 +980,7 @@ namespace Opc.Ua.Server
         }
 
         [ThreadStatic]
-        private static bool t_inSubtree;
+        private static NodeState? t_pendingChild;
 
         [ThreadStatic]
         private static AddNodeOptions? t_registrationOptions;

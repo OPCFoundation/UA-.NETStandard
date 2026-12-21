@@ -44,16 +44,20 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
                 var valueId = new NodeId("Legacy.Value", namespaceIndex);
 
                 var folderId = new NodeId("Legacy", namespaceIndex);
+                var sideId = new NodeId("Legacy.Side", namespaceIndex);
                 DataValue value = await ReadAsync(fixture.Server, valueId).ConfigureAwait(false);
                 NodeState? node = await fixture.Server.CurrentInstance.NodeManager
                     .FindNodeInAddressSpaceAsync(valueId).ConfigureAwait(false);
                 NodeState? objectsFolder = await fixture.Server.CurrentInstance.NodeManager
                     .FindNodeInAddressSpaceAsync(ObjectIds.ObjectsFolder).ConfigureAwait(false);
+                NodeState? side = await fixture.Server.CurrentInstance.NodeManager
+                    .FindNodeInAddressSpaceAsync(sideId).ConfigureAwait(false);
 
                 Assert.Multiple(() =>
                 {
                     Assert.That(manager.CreateAddressSpaceCalls, Is.EqualTo(1));
-                    Assert.That(manager.AddedNodes, Is.EqualTo(new[] { folderId, valueId }));
+                    Assert.That(manager.AddedNodes, Is.EqualTo(new[] { folderId, valueId, sideId }));
+                    Assert.That(side, Is.InstanceOf<FolderState>(), "A root a hook added was not registered.");
                     Assert.That(manager.BehaviourNodes, Does.Contain(valueId));
                     Assert.That(node, Is.InstanceOf<BaseDataVariableState>());
                     Assert.That(StatusCode.IsGood(value.StatusCode), Is.True, value.StatusCode.ToString());
@@ -248,6 +252,17 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
             protected override NodeState AddBehaviourToPredefinedNode(ISystemContext context, NodeState predefinedNode)
             {
                 BehaviourNodes.Add(predefinedNode.NodeId);
+                if (predefinedNode.NodeId == new NodeId("Legacy.Value", NamespaceIndex))
+                {
+                    // a second root, added while the Legacy subtree is registered.
+                    AddPredefinedNode(context, new FolderState(null)
+                    {
+                        NodeId = new NodeId("Legacy.Side", NamespaceIndex),
+                        BrowseName = new QualifiedName("Side", NamespaceIndex),
+                        DisplayName = new LocalizedText("Side"),
+                        TypeDefinitionId = ObjectTypeIds.FolderType
+                    });
+                }
                 return base.AddBehaviourToPredefinedNode(context, predefinedNode);
             }
         }
