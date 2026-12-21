@@ -147,8 +147,12 @@ namespace Opc.Ua.History.Tests
                 response = await m_session.PublishAsync(null, acks.ToArrayOf(), CancellationToken.None)
                     .ConfigureAwait(false);
             }
-            catch (ServiceResultException)
+            catch (ServiceResultException ex) when (
+                ex.StatusCode == StatusCodes.BadTimeout ||
+                ex.StatusCode == StatusCodes.BadRequestTimeout)
             {
+                // Only polling timeouts are retried: any other Publish failure means
+                // the probe subscription is broken and must fail the test.
                 await Task.Delay(50).ConfigureAwait(false);
                 return;
             }

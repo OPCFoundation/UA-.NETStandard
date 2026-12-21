@@ -1020,9 +1020,18 @@ namespace Opc.Ua.Core.Security.Tests
             Assert.That(events, Has.Count.EqualTo(2));
             Assert.That(events.All(e => e.Status == true), Is.True);
             Assert.That(events.Select(e => e.SessionId), Is.EquivalentTo(ids));
+            var channelIds = new List<string>();
+            foreach (AuditEventRecord e in events)
+            {
+                Assert.That(
+                    e.Field(BrowseNames.SecureChannelId).TryGetValue(out string? channelId) &&
+                        !string.IsNullOrEmpty(channelId),
+                    Is.True,
+                    "Every ActivateSession event names its SecureChannel.");
+                channelIds.Add(channelId!);
+            }
             Assert.That(
-                events.Select(e => e.Field(BrowseNames.SecureChannelId).TryGetValue(out string? c) ? c : null)
-                    .Distinct().Count(),
+                channelIds.Distinct().Count(),
                 Is.EqualTo(1),
                 "Both ActivateSession events name the same SecureChannel.");
         }
@@ -1230,6 +1239,7 @@ namespace Opc.Ua.Core.Security.Tests
             Assert.That(closed[0].SourceName, Is.EqualTo("SecureChannel/CloseSecureChannel"));
         }
 
+        [Test]
         [Property("Compliance", Cu + "ASET-005")]
         public async Task NewSessionAuditEventsHaveValidStatusCodeIdAsync()
         {

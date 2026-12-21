@@ -1232,7 +1232,9 @@ namespace Opc.Ua.History.Tests
 
             await probe.ConditionRefreshAsync().ConfigureAwait(false);
             bool both = await probe.WaitForAsync(
-                p => p.Events(0).Count > 0 && p.Events(1).Any(e => IsRefreshEnd(e)) && p.Events(1).Any(e => !IsRefreshEnd(e)),
+                p => p.Events(0).Any(e => !IsRefresh(e)) &&
+                    p.Events(1).Any(e => IsRefreshEnd(e)) &&
+                    p.Events(1).Any(e => !IsRefresh(e)),
                 s_cycle).ConfigureAwait(false);
             Assert.That(both, Is.True, "Both filters deliver events.");
             // RefreshStart/RefreshEnd are queued for every notifier item whatever its
@@ -1381,7 +1383,7 @@ namespace Opc.Ua.History.Tests
             await probe.ConditionRefreshAsync().ConfigureAwait(false);
             bool all = await probe.WaitForAsync(
                 p => p.Events(0).Any(IsSource) && p.Events(0).Any(e => IsType(e, ObjectTypeIds.RefreshStartEventType)) &&
-                    p.Events(1).Any(IsSource) && p.Events(2).Count > 0,
+                    p.Events(1).Any(IsSource) && p.Events(2).Any(IsSource),
                 s_cycle).ConfigureAwait(false);
             Assert.That(all, Is.True, "Every filter delivers events.");
             for (int i = 0; i < 3; i++)
