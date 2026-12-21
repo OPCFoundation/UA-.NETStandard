@@ -750,9 +750,16 @@ uadpFlags));
             ushort fallbackSequenceNumber,
             Func<int, ushort>? reserveNetworkSequenceNumbers = null)
         {
-            UadpNetworkMessage plain = message.SecurityEnabled
-                ? message with { SecurityEnabled = false }
-                : message;
+            // Every chunk NetworkMessage carries the PayloadHeader of Table 158
+            // with the DataSetWriterId of its DataSetMessage, also when the
+            // NetworkMessage itself is configured without a PayloadHeader (for
+            // example the UADP-Periodic-Fixed layout), so the message is
+            // encoded with a PayloadHeader before it is split.
+            UadpNetworkMessage plain = message with
+            {
+                SecurityEnabled = false,
+                ContentMask = message.ContentMask | UadpNetworkMessageContentMask.PayloadHeader
+            };
             byte[] encoded = EncodeData(plain, context);
             return UadpChunker.TrySplitNetworkMessage(
                     encoded,

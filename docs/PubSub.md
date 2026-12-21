@@ -1094,9 +1094,19 @@ in full:
   Request / Response / DataSetMessage variants.
 - **Chunking** ([§7.2.4.6](https://reference.opcfoundation.org/specs/OPC-10000-14/v1.05.06/7.2.4.6))
   splits NetworkMessages whose encoded length exceeds the
-  configured `MaxNetworkMessageSize` into ChunkData /
+  `MaxNetworkMessageSize` of the WriterGroup into ChunkData /
   ChunkData-Final fragments at the byte level; the receive side
-  reassembles via `UadpReassembler`.
+  reassembles via `UadpReassembler`. Every chunk NetworkMessage
+  carries the PayloadHeader with the DataSetWriterId of its
+  DataSetMessage (Table 158), also for WriterGroups configured
+  without a PayloadHeader such as UADP-Periodic-Fixed.
+- **DataSetOrdering**
+  ([§6.3.1.1.3](https://reference.opcfoundation.org/specs/OPC-10000-14/v1.05.06/6.3.1.1.3))
+  of `UadpWriterGroupMessageDataType`: `AscendingWriterId` orders the
+  DataSetMessages of a cycle by DataSetWriterId and sends one
+  NetworkMessage per `NetworkMessageNumber` configured on the writers;
+  `AscendingWriterIdSingle` sends one NetworkMessage per DataSetMessage;
+  `Undefined` keeps one NetworkMessage in writer order.
 - **RawData padding**
   ([§7.2.4.5.11](https://reference.opcfoundation.org/specs/OPC-10000-14/v1.05.06/7.2.4.5.11))
   pads strings, byte-strings, XML elements and arrays to the

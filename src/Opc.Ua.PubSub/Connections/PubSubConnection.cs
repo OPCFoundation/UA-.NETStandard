@@ -3004,11 +3004,13 @@ namespace Opc.Ua.PubSub.Connections
             }
             ReadOnlyMemory<byte> payload = encoded.Value;
 
-            if (m_maxNetworkMessageSize > 0 &&
-                payload.Length > m_maxNetworkMessageSize &&
+            int maxNetworkMessageSize = GetMaxNetworkMessageSize(writerGroup);
+            if (maxNetworkMessageSize > 0 &&
+                payload.Length > maxNetworkMessageSize &&
                 networkMessage is UadpNetworkMessage uadpForChunk)
             {
-                await SendChunkedAsync(transport, uadpForChunk, context, writerGroup, permit, cancellationToken)
+                await SendChunkedAsync(
+                    transport, uadpForChunk, context, writerGroup, maxNetworkMessageSize, permit, cancellationToken)
                     .ConfigureAwait(false);
                 return;
             }
@@ -3086,6 +3088,23 @@ namespace Opc.Ua.PubSub.Connections
         }
 
         /// <summary>
+        /// Returns the maximum size of the NetworkMessages sent for
+        /// <paramref name="writerGroup"/>: the MaxNetworkMessageSize of the
+        /// WriterGroup (Part 14 §6.2.6.4), limited by the size the connection was
+        /// created with; 0 when neither sets a limit.
+        /// </summary>
+        private int GetMaxNetworkMessageSize(WriterGroup? writerGroup)
+        {
+            uint configured = writerGroup?.Configuration.MaxNetworkMessageSize ?? 0;
+            int groupLimit = configured is > 0 and <= int.MaxValue ? (int)configured : 0;
+            if (m_maxNetworkMessageSize <= 0)
+            {
+                return groupLimit;
+            }
+            return groupLimit > 0 ? Math.Min(groupLimit, m_maxNetworkMessageSize) : m_maxNetworkMessageSize;
+        }
+
+        /// <summary>
         /// Sends a UADP NetworkMessage that exceeds the maximum
         /// NetworkMessage size as chunk NetworkMessages (Part 14
         /// §7.2.4.4.4). Each chunk carries a piece of one DataSetMessage and
@@ -3097,6 +3116,7 @@ namespace Opc.Ua.PubSub.Connections
             UadpNetworkMessage message,
             PubSubNetworkMessageContext context,
             WriterGroup? writerGroup,
+            int maxNetworkMessageSize,
             NoncePermit permit,
             CancellationToken cancellationToken)
         {
@@ -3109,7 +3129,7 @@ namespace Opc.Ua.PubSub.Connections
                 chunkFrames = UadpEncoder.EncodeChunks(
                     message,
                     context,
-                    m_maxNetworkMessageSize,
+                    maxNetworkMessageSize,
                     wrapper is null ? 0 : GetSecurityOverhead(wrapper),
                     securityEnabled: wrapper is not null,
                     sequenceNumber,
