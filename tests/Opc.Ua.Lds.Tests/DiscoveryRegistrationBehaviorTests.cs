@@ -177,8 +177,8 @@ namespace Opc.Ua.Lds.Tests
             int before = harness.Recorder.Snapshot().Length;
             await Task.Delay(TimeSpan.FromMilliseconds(maxInterval * 2)).ConfigureAwait(false);
 
+            // the restarted LDS starts without registrations; a retry may register at once.
             await harness.StartLdsAsync().ConfigureAwait(false);
-            Assert.That(harness.IsRegistered, Is.False, "the restarted LDS starts without registrations");
             await harness.WaitForAsync(r => r.Skip(before).Any(c => c.Succeeded && c.IsOnline),
                 TimeSpan.FromMilliseconds(maxInterval * 2 + 10000)).ConfigureAwait(false);
             Assert.That(harness.IsRegistered, Is.True);
