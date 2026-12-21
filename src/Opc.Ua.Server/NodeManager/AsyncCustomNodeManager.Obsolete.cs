@@ -409,6 +409,21 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             using EditScope scope = await EnterEditAsync(cancellationToken).ConfigureAwait(false);
+            IDictionary<NodeId, IList<IReference>>? externalReferences = m_activationExternalReferences;
+            if (externalReferences != null)
+            {
+                // during activation the external end is staged for the host, so a failed
+                // activation leaves no reference to a rolled-back node in other managers.
+                StageReferenceFromNode(
+                    target,
+                    sourceId,
+                    referenceTypeId,
+                    isInverse,
+                    requireExternalSource,
+                    externalReferences);
+                return;
+            }
+
             await AddReferenceFromNodeCoreAsync(
                 target,
                 sourceId,
@@ -416,6 +431,50 @@ namespace Opc.Ua.Server
                 isInverse,
                 requireExternalSource,
                 cancellationToken).ConfigureAwait(false);
+        }
+
+        private void StageReferenceFromNode(
+            NodeState target,
+            NodeId sourceId,
+            NodeId referenceTypeId,
+            bool isInverse,
+            bool requireExternalSource,
+            IDictionary<NodeId, IList<IReference>> externalReferences)
+        {
+            if (target is null)
+            {
+                throw new ArgumentNullException(nameof(target));
+            }
+            if (sourceId.IsNull)
+            {
+                throw new ArgumentException(
+                    requireExternalSource ? "An external source NodeId is required." : "A source NodeId is required.",
+                    nameof(sourceId));
+            }
+            if (referenceTypeId.IsNull)
+            {
+                throw new ArgumentException("A reference type NodeId is required.", nameof(referenceTypeId));
+            }
+            if (!ReferenceEquals(Find(target.NodeId), target))
+            {
+                throw new ArgumentException(
+                    "The target must be an indexed node owned by this manager.", nameof(target));
+            }
+            NodeState? localSource = Find(sourceId);
+            if (requireExternalSource && localSource is not null)
+            {
+                throw new ArgumentException("The source node must be owned by another node manager.", nameof(sourceId));
+            }
+
+            target.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId);
+            if (localSource != null)
+            {
+                localSource.AddReferenceIfMissing(referenceTypeId, isInverse, target.NodeId);
+            }
+            else
+            {
+                AddExternalReference(sourceId, referenceTypeId, isInverse, target.NodeId, externalReferences);
+            }
         }
 
         private static readonly AddNodeOptions s_noModelChange = new() { EmitModelChange = false };
