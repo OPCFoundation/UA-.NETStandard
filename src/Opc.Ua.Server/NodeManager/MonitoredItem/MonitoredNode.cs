@@ -761,6 +761,11 @@ namespace Opc.Ua.Server
                         reportedValue = denied == null
                             ? reported
                             : DataValue.FromStatusCode(denied.StatusCode);
+                        if (denied == null)
+                        {
+                            // the node middleware runs around the reported value, as around a read.
+                            node.ApplyReadMiddleware(context, Attributes.Value, ref reportedValue);
+                        }
                     }
                     else
                     {
@@ -816,6 +821,10 @@ namespace Opc.Ua.Server
                             subscriberValue = subscriberDenied == null
                                 ? reported
                                 : DataValue.FromStatusCode(subscriberDenied.StatusCode);
+                            if (subscriberDenied == null)
+                            {
+                                variable.ApplyReadMiddleware(subscriberContext, Attributes.Value, ref subscriberValue);
+                            }
                         }
                         else
                         {

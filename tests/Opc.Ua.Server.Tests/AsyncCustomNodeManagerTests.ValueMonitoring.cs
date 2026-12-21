@@ -366,6 +366,93 @@ namespace Opc.Ua.Server.Tests
             Assert.That(later.WriteBatches, Is.Empty, "a cancelled request starts no further value I/O");
         }
 
+        /// <summary>
+        /// Verifies that the node middleware runs around a reported value: what it returns
+        /// from OnRead is delivered, not the raw value of the source.
+        /// </summary>
+        [Test]
+        public async Task ReportedValuesRunThroughTheNodeMiddlewareAsync()
+        {
+            using TestableAsyncCustomNodeManager manager = CreateManager(ValueSamplingPolicy.Auto);
+            var monitor = new RecordingValueMonitor();
+            BaseDataVariableState variable = await AddVariableAsync(manager, "Doubled", 0).ConfigureAwait(false);
+            variable.ValueSource = new ExternalValueSource(monitor, 10);
+            variable.UseMiddleware(new DoublingMiddleware());
+            variable.ClearChangeMasks(manager.SystemContext, false);
+
+            IMonitoredItem[] items = await CreateValueItemsAsync(manager, (variable.NodeId, 0)).ConfigureAwait(false);
+            var item = (IDataChangeMonitoredItem)items[0];
+            _ = await DrainAsync(item, _ => true).ConfigureAwait(false);
+
+            MonitoredValue value = manager.GetMonitoredValue(variable.NodeId)!;
+            await value.ReportAsync(new DataValue(new Variant(21))).ConfigureAwait(false);
+
+            MonitoredItemNotification notification = await DrainNotificationAsync(item, 42).ConfigureAwait(false);
+            Assert.That(notification.Value.WrappedValue, Is.EqualTo(new Variant(42)));
+
+            await DeleteItemsAsync(manager, item).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Verifies that a write whose request still waits for another value I/O does not
+        /// replace, when it commits, a value the source accepted later from another request.
+        /// </summary>
+        [Test]
+        public async Task OlderExternalWritesDoNotReplaceNewerCommitsAsync()
+        {
+            using ITestNodeManager manager = CreateManager();
+            var fast = new RecordingValueMonitor();
+            var slow = new BlockingValueIo();
+            BaseDataVariableState shared = await AddVariableAsync(manager, "Shared", 0).ConfigureAwait(false);
+            BaseDataVariableState other = await AddVariableAsync(manager, "Other", 0).ConfigureAwait(false);
+            shared.ValueSource = new ExternalValueSource(fast, "x");
+            other.ValueSource = new ExternalValueSource(slow, "y");
+
+            Task<ServiceResult[]> older = NodeManagerOperations.WriteAsync(
+                manager,
+                new OperationContext(new RequestHeader(), null, RequestType.Write, RequestLifetime.None),
+                [
+                new WriteValue { NodeId = shared.NodeId, AttributeId = Attributes.Value, Value = new DataValue(new Variant(1)) },
+                new WriteValue { NodeId = other.NodeId, AttributeId = Attributes.Value, Value = new DataValue(new Variant(5)) }
+                ]).AsTask();
+            await slow.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+
+            ServiceResult newer = await WriteValueAsync(manager, shared.NodeId, new Variant(2))
+                .WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(newer), Is.True, newer.ToString());
+            Assert.That(shared.Value, Is.EqualTo(new Variant(2)));
+
+            slow.Release.TrySetResult(true);
+            ServiceResult[] errors = await older.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+
+            Assert.That(errors.All(ServiceResult.IsGood), Is.True);
+            Assert.That(shared.Value, Is.EqualTo(new Variant(2)), "the older commit keeps the newer value");
+            Assert.That(other.Value, Is.EqualTo(new Variant(5)));
+        }
+
+        /// <summary>
+        /// Verifies that disposing a node manager stops the monitors it started, so they can
+        /// release what they opened for the monitored values.
+        /// </summary>
+        [Test]
+        public async Task DisposeStopsStartedMonitorsAsync()
+        {
+            TestableAsyncCustomNodeManager manager = CreateManager(ValueSamplingPolicy.Auto);
+            var monitor = new RecordingValueMonitor();
+            BaseDataVariableState variable = await AddVariableAsync(manager, "Disposed", 0).ConfigureAwait(false);
+            variable.ValueSource = new ExternalValueSource(monitor, 11);
+            _ = await CreateValueItemsAsync(manager, (variable.NodeId, 100)).ConfigureAwait(false);
+            Assert.That(monitor.Log, Is.EqualTo(s_startedEleven));
+
+            await manager.DisposeAsync().ConfigureAwait(false);
+
+            Assert.That(monitor.Log, Is.EqualTo(s_startedAndStoppedEleven));
+        }
+
+        private static readonly string[] s_startedEleven = ["start 11@100"];
+
+        private static readonly string[] s_startedAndStoppedEleven = ["start 11@100", "stop 11"];
+
         private TestableAsyncCustomNodeManager CreateManager(ValueSamplingPolicy policy)
         {
             var manager = new TestableAsyncCustomNodeManager(
@@ -522,6 +609,52 @@ namespace Opc.Ua.Server.Tests
         }
 
         private readonly MonitoredItemIdFactory m_valueItemIds = new();
+
+        /// <summary>
+        /// Doubles every Int32 value a read returns.
+        /// </summary>
+        private sealed class DoublingMiddleware : AttributeMiddleware
+        {
+            public override void OnRead(in AttributeAccess access, ref DataValue value, ref ServiceResult result)
+            {
+                if (value.WrappedValue.TryGetValue(out int number))
+                {
+                    value = value.WithWrappedValue(new Variant(number * 2));
+                }
+            }
+        }
+
+        /// <summary>
+        /// A value I/O whose writes wait until they are released.
+        /// </summary>
+        private sealed class BlockingValueIo : IValueIo
+        {
+            public TaskCompletionSource<bool> Entered { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public TaskCompletionSource<bool> Release { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public ValueTask ReadAsync(NodeCallbackContext context, Memory<ValueIoRead> reads)
+            {
+                Span<ValueIoRead> span = reads.Span;
+                for (int ii = 0; ii < span.Length; ii++)
+                {
+                    span[ii].Result = new ValueReadResult(new Variant(0));
+                }
+                return default;
+            }
+
+            public async ValueTask WriteAsync(NodeCallbackContext context, Memory<ValueIoWrite> writes)
+            {
+                Entered.TrySetResult(true);
+                await Release.Task.ConfigureAwait(false);
+                for (int ii = 0; ii < writes.Length; ii++)
+                {
+                    writes.Span[ii].Result = new AttributeWriteResult(ServiceResult.Good);
+                }
+            }
+        }
 
         /// <summary>
         /// A value I/O that writes the first value of a batch, then cancels the request and

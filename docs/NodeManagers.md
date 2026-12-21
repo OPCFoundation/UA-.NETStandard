@@ -548,10 +548,14 @@ with the node, and a value the application stored on the variable afterwards
 (`variable.Value`, `variable.StatusCode`), are never served from the cache, so
 such a read goes to the I/O for any `MaxAge`. A value served from the cache
 keeps its source timestamp and status code, and its `ServerTimestamp` is the
-time the server received it, so the client can see its age. A read of the I/O
-does not refresh the cache. Stored values are always current and callback
-sources are always called, so `MaxAge` does not change their reads. A node with
-node middleware, and a node read through `ValidateNodeAsync`, always read the
+time the server received it (also when the clock of the device is ahead), so the
+client can see its age. A read of the I/O does not refresh the cache. Assigning
+another `ValueSource` makes the cache of the old one stale, and so does a write
+with an index range (the I/O confirmed only the written elements). When writes
+of several requests to one variable overlap, the cache keeps the value the
+server got from the source last, even if an older request commits later.
+Stored values are always current and callback sources are always called, so
+`MaxAge` does not change their reads. A node with node middleware, and a node read through `ValidateNodeAsync`, always read the
 source.
 
 A synchronous `ReadValue` / `WriteValue` call on a variable whose source only
@@ -608,11 +612,17 @@ the fastest sampling interval of the enabled items changes, and
 `StopMonitoringAsync` when the last one is deleted or disabled; each call batches
 the values of one monitor. A value reported through `MonitoredValue.ReportAsync`
 goes to the pushed items of the variable without a read, after each
-subscriber's access checks. It is also stored as the node's cached value,
-status code and timestamp (`BaseVariableState.Value`), so code in the server
+subscriber's access checks and the node middleware (`OnReading` may reject it,
+`OnRead` may change it, as for a read). It is stamped once: a missing source
+timestamp becomes the receive time, and the server timestamp is the receive
+time. It is also stored, under the variable's `CopyPolicy`, as the node's
+cached value, status code and timestamp (`BaseVariableState.Value`), so code in the server
 sees the latest reported value, and a Read with a `MaxAge` the report meets is
 answered from it without reading the source (see [Value sources](#value-sources)).
 A stopped value reaches no item, but its reports still update the cache.
+Start and stop notifications, once the registry recorded them, are not
+cancelled with the request that caused them, and disposing the node manager
+stops every started value, so a monitor can release its device subscription.
 `AsyncCustomNodeManager.GetMonitoredValue`
 returns the current monitored value of a variable.
 

@@ -126,6 +126,95 @@ namespace Opc.Ua.Server.Tests
             Assert.That(overwritten.WrappedValue, Is.EqualTo(new Variant(0)));
         }
 
+        /// <summary>
+        /// Verifies that a cached value is stamped with the time the server received it, also
+        /// when the source timestamp is ahead of the clock of the server.
+        /// </summary>
+        [Test]
+        public async Task ReadWithMaxAgeStampsTheReceiveTimeForAFutureSourceTimestampAsync()
+        {
+            using TestableAsyncCustomNodeManager manager = CreateManager(ValueSamplingPolicy.Auto);
+            var monitor = new RecordingValueMonitor();
+            BaseDataVariableState variable = await AddVariableAsync(manager, "Ahead", 0).ConfigureAwait(false);
+            variable.ValueSource = new ExternalValueSource(monitor, 7);
+
+            IMonitoredItem[] items = await CreateValueItemsAsync(manager, (variable.NodeId, 0)).ConfigureAwait(false);
+            _ = await DrainAsync((IDataChangeMonitoredItem)items[0], _ => true).ConfigureAwait(false);
+            MonitoredValue reported = manager.GetMonitoredValue(variable.NodeId)!;
+            DateTimeUtc beforeReport = DateTimeUtc.Now;
+            var sourceTimestamp = new DateTimeUtc(DateTime.UtcNow.AddHours(1));
+            await reported.ReportAsync(new DataValue(new Variant(92), StatusCodes.Good, sourceTimestamp))
+                .ConfigureAwait(false);
+            DateTimeUtc afterReport = DateTimeUtc.Now;
+
+            DataValue value = await ReadValueWithMaxAgeAsync(manager, variable.NodeId, 60_000).ConfigureAwait(false);
+
+            Assert.That(value.WrappedValue, Is.EqualTo(new Variant(92)));
+            Assert.That(value.SourceTimestamp, Is.EqualTo(sourceTimestamp));
+            Assert.That(value.ServerTimestamp, Is.InRange(beforeReport, afterReport));
+
+            await DeleteItemsAsync(manager, items[0]).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Verifies that the cache of a replaced source does not answer a Read with a MaxAge:
+        /// the new source is read.
+        /// </summary>
+        [Test]
+        public async Task ReadWithMaxAgeReadsTheNewSourceAfterTheSourceChangesAsync()
+        {
+            using ITestNodeManager manager = CreateManager();
+            var first = new RecordingValueMonitor();
+            var second = new RecordingValueMonitor();
+            BaseDataVariableState variable = await AddVariableAsync(manager, "Replaced", 0).ConfigureAwait(false);
+            variable.ValueSource = new ExternalValueSource(first, "a");
+            ServiceResult written = await WriteValueAsync(manager, variable.NodeId, new Variant(10)).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(written), Is.True, written.ToString());
+
+            variable.ValueSource = new ExternalValueSource(second, "b");
+            DataValue value = await ReadValueWithMaxAgeAsync(manager, variable.NodeId, int.MaxValue).ConfigureAwait(false);
+
+            Assert.That(second.Reads, Is.EqualTo(1), "the cache of the old source is not fresh");
+            Assert.That(value.WrappedValue, Is.EqualTo(new Variant(0)));
+        }
+
+        /// <summary>
+        /// Verifies that a write of an index range does not make the cache fresh: it verifies
+        /// only the elements it wrote.
+        /// </summary>
+        [Test]
+        public async Task ReadWithMaxAgeReadsTheSourceAfterAnIndexRangeWriteAsync()
+        {
+            using ITestNodeManager manager = CreateManager();
+            var io = new RecordingValueMonitor();
+            BaseDataVariableState variable = await AddVariableAsync(manager, "Partial", 0).ConfigureAwait(false);
+            variable.ValueRank = ValueRanks.OneDimension;
+            variable.Value = new Variant(s_partialInitial);
+            variable.ValueSource = new ExternalValueSource(io, "p") { SupportsIndexRangeWrites = true };
+
+            ServiceResult[] errors = await NodeManagerOperations.WriteAsync(
+                manager,
+                new OperationContext(new RequestHeader(), null, RequestType.Write, RequestLifetime.None),
+                [
+                new WriteValue
+                {
+                    NodeId = variable.NodeId,
+                    AttributeId = Attributes.Value,
+                    IndexRange = "0",
+                    Value = new DataValue(new Variant(s_partialWritten))
+                }
+                ]).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(errors[0]), Is.True, errors[0]?.ToString());
+
+            _ = await ReadValueWithMaxAgeAsync(manager, variable.NodeId, int.MaxValue).ConfigureAwait(false);
+
+            Assert.That(io.Reads, Is.EqualTo(1), "a partial write leaves the cache without an age");
+        }
+
+        private static readonly int[] s_partialInitial = [0, 0];
+
+        private static readonly int[] s_partialWritten = [99];
+
         private static async Task<DataValue> ReadValueWithMaxAgeAsync(ITestNodeManager manager, NodeId nodeId, double maxAge)
         {
             (DataValue[] values, ServiceResult[] errors) = await NodeManagerOperations.ReadAsync(

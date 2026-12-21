@@ -672,41 +672,83 @@ namespace Opc.Ua.Server
                     m_dirty.Clear();
                 }
 
-                var context = new NodeCallbackContext(m_systemContext, cancellationToken);
-                if (stops != null)
-                {
-                    foreach (KeyValuePair<IValueMonitor, List<MonitoredValue>> stop in stops)
-                    {
-                        try
-                        {
-                            await stop.Key.StopMonitoringAsync(context, stop.Value.ToArray()).ConfigureAwait(false);
-                        }
-                        catch (Exception e) when (e is not OperationCanceledException ||
-                            !cancellationToken.IsCancellationRequested)
-                        {
-                            m_logger.ValueMonitorFailed(e, "stop", stop.Value.Count);
-                        }
-                    }
-                }
-                if (starts != null)
-                {
-                    foreach (KeyValuePair<IValueMonitor, List<MonitoredValue>> start in starts)
-                    {
-                        try
-                        {
-                            await start.Key.StartMonitoringAsync(context, start.Value.ToArray()).ConfigureAwait(false);
-                        }
-                        catch (Exception e) when (e is not OperationCanceledException ||
-                            !cancellationToken.IsCancellationRequested)
-                        {
-                            m_logger.ValueMonitorFailed(e, "start", start.Value.Count);
-                        }
-                    }
-                }
+                await NotifyAsync(stops, starts).ConfigureAwait(false);
             }
             finally
             {
                 m_flushGate.Release();
+            }
+        }
+
+        /// <summary>
+        /// Stops every started monitored value (shutdown): the monitors get the stop
+        /// notifications they need to release device subscriptions or polling.
+        /// </summary>
+        public async ValueTask StopAllAsync()
+        {
+            await m_flushGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                Dictionary<IValueMonitor, List<MonitoredValue>>? stops = null;
+                lock (m_lock)
+                {
+                    foreach (Entry entry in m_retired.Concat(m_entries.Values))
+                    {
+                        if (entry.Started)
+                        {
+                            entry.Started = false;
+                            entry.Value.SetMonitored(false);
+                            Add(ref stops, entry);
+                        }
+                    }
+                    m_retired.Clear();
+                    m_dirty.Clear();
+                }
+                await NotifyAsync(stops, null).ConfigureAwait(false);
+            }
+            finally
+            {
+                m_flushGate.Release();
+            }
+        }
+
+        /// <summary>
+        /// Sends committed start and stop notifications. The transitions are already
+        /// recorded, so the request that caused them cannot cancel them: every monitor is
+        /// notified, and a failing monitor does not keep the others from theirs.
+        /// </summary>
+        private async ValueTask NotifyAsync(
+            Dictionary<IValueMonitor, List<MonitoredValue>>? stops,
+            Dictionary<IValueMonitor, List<MonitoredValue>>? starts)
+        {
+            var context = new NodeCallbackContext(m_systemContext, CancellationToken.None);
+            if (stops != null)
+            {
+                foreach (KeyValuePair<IValueMonitor, List<MonitoredValue>> stop in stops)
+                {
+                    try
+                    {
+                        await stop.Key.StopMonitoringAsync(context, stop.Value.ToArray()).ConfigureAwait(false);
+                    }
+                    catch (Exception e)
+                    {
+                        m_logger.ValueMonitorFailed(e, "stop", stop.Value.Count);
+                    }
+                }
+            }
+            if (starts != null)
+            {
+                foreach (KeyValuePair<IValueMonitor, List<MonitoredValue>> start in starts)
+                {
+                    try
+                    {
+                        await start.Key.StartMonitoringAsync(context, start.Value.ToArray()).ConfigureAwait(false);
+                    }
+                    catch (Exception e)
+                    {
+                        m_logger.ValueMonitorFailed(e, "start", start.Value.Count);
+                    }
+                }
             }
         }
 

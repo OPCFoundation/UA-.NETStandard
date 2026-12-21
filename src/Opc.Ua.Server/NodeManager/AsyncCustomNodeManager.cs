@@ -492,6 +492,20 @@ namespace Opc.Ua.Server
                     m_logger.NodeManagerDeferredCleanupFailed(ex);
                     errors.Add(ex);
                 }
+                if (m_monitoredItemManager is ValueMonitoringManager valueMonitoring)
+                {
+                    // the value monitors release what they started (device subscriptions,
+                    // polling) before the registry is cleared.
+                    try
+                    {
+                        await valueMonitoring.Registry.StopAllAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        m_logger.NodeManagerDeferredCleanupFailed(ex);
+                        errors.Add(ex);
+                    }
+                }
                 await DisposeOwnedResourceAsync(m_monitoredItemSemaphore,
                     () => m_monitoredItemManager?.Dispose(), errors).ConfigureAwait(false);
                 m_valuePublicationShutdown.Dispose();
@@ -6028,6 +6042,7 @@ namespace Opc.Ua.Server
                     // at or after this instant) can be told apart from a
                     // stored/static value.
                     DateTimeUtc readTime = DateTimeUtc.Now;
+                    DateTimeUtc servedFromCacheAt = DateTimeUtc.MinValue;
 
                     if (nodeToRead.AttributeId == Attributes.Value &&
                         node is BaseVariableState { ValueSource: ExternalValueSource external } variable &&
@@ -6064,6 +6079,7 @@ namespace Opc.Ua.Server
                             AttributeMiddlewarePipeline.OnRead(middleware, access, ref value, ref cachedResult);
                             error = cachedResult;
                             readTime = request.CachedAt;
+                            servedFromCacheAt = request.CachedAt;
                         }
                         else
                         {
@@ -6082,6 +6098,12 @@ namespace Opc.Ua.Server
                     }
 
                     value = StampReadTimestamps(nodeToRead.AttributeId, value, readTime);
+                    if (servedFromCacheAt != DateTimeUtc.MinValue)
+                    {
+                        // a cached value shows when the server received it, also when the
+                        // clock of the source is ahead of the server.
+                        value = value.WithServerTimestamp(servedFromCacheAt);
+                    }
                 }
 
                 operation.SetResult(value, error);
@@ -6655,10 +6677,13 @@ namespace Opc.Ua.Server
                 }
 
                 // a Value write of an external variable goes into the batch of its value I/O.
+                // An OptionSet write merges with the cached bits, so it stays on the node's
+                // serialized path where each merge sees the value the previous write committed.
                 if (nodeToWrite.AttributeId == Attributes.Value &&
                     node is BaseVariableState { ValueSource: ExternalValueSource { Writable: true } external } variable &&
                     variable.Middleware.Count == 0 &&
-                    node is not PropertyState)
+                    node is not PropertyState &&
+                    !(inMemory && OptionSetWriteMerge.MayMerge(valueToWrite.WrappedValue)))
                 {
                     ExternalWriteOperation? deferred = await PrepareExternalWriteAsync(
                         systemContext,
@@ -6822,6 +6847,7 @@ namespace Opc.Ua.Server
         {
             var callbackContext = new NodeCallbackContext(systemContext, cancellationToken);
             var results = new AttributeWriteResult[externalWrites.Count];
+            long[] tickets = new long[externalWrites.Count];
             var done = new bool[externalWrites.Count];
             for (int ii = 0; ii < externalWrites.Count; ii++)
             {
@@ -6889,6 +6915,9 @@ namespace Opc.Ua.Server
                 for (int jj = 0; jj < batch.Length; jj++)
                 {
                     results[indexes[jj]] = batch[jj].Result;
+                    // the order the source accepted the writes in: a commit of this request
+                    // after other value I/O never replaces a value the source took later.
+                    tickets[indexes[jj]] = batch[jj].Variable.TakeSourceTicket();
                 }
             }
 
@@ -6896,7 +6925,8 @@ namespace Opc.Ua.Server
             {
                 ExternalWriteOperation write = externalWrites[ii];
                 WriteOperation operation = operations.Span[write.Index];
-                ServiceResult result = write.Variable.CompleteValueWrite(write.Request, results[ii], write.AfterCommit);
+                ServiceResult result = write.Variable.CompleteDeferredValueWrite(
+                    write.Request, results[ii], write.AfterCommit, tickets[ii]);
                 if (write.InMemory)
                 {
                     Server?.ReportAuditWriteUpdateEvent(

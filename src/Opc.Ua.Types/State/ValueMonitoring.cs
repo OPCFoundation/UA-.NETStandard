@@ -90,6 +90,9 @@ namespace Opc.Ua
             Variable = variable ?? throw new ArgumentNullException(nameof(variable));
             Address = address;
             m_sink = sink ?? throw new ArgumentNullException(nameof(sink));
+            // the source the reports come from: a report after the source was replaced
+            // does not make the cache of the new source fresh.
+            m_source = variable.ValueSource;
         }
 
         /// <summary>
@@ -134,7 +137,7 @@ namespace Opc.Ua
         {
             // stamped once, so the monitored items and a Read of the cache see the same
             // source and server timestamps.
-            DataValue stamped = Variable.StoreReportedValue(value);
+            DataValue stamped = Variable.StoreReportedValue(value, m_source);
             if (!IsMonitored)
             {
                 return default;
@@ -159,6 +162,7 @@ namespace Opc.Ua
         }
 
         private readonly IMonitoringSink m_sink;
+        private readonly VariableValueSource m_source;
         private double m_samplingInterval;
         private int m_monitored;
     }

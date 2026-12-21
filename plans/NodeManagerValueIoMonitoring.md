@@ -58,10 +58,16 @@ The routed paths call it with the manager's operation slice:
 | Single access (`NodeState.ReadAttributeAsync` / `WriteAttributeAsync`, monitored-node snapshot) | a one-element batch |
 
 A Value write is deferred when the variable has an `ExternalValueSource` that
-is `Writable`, has no node middleware, and is not a Property (a Property write
-can be a semantic change, which compares the stored value). The pre-phase runs
-per operation: manager `OnWriting`, the OptionSet merge, the variable's checks
-(`BaseVariableState.PrepareValueWrite`: access level, user access level,
+is `Writable`, has no node middleware, is not a Property (a Property write
+can be a semantic change, which compares the stored value), and does not write
+an OptionSet (the merge reads the cached bits, so OptionSet writes stay on the
+node's serialized path, where each merge sees the previous commit). Each
+deferred write takes a ticket when its `IValueIo` returns; a commit with an
+older ticket than the cached value (a newer write of another request, or a
+report) leaves the cache as it is. A cancellation during the batch completes
+the writes the I/O accepted and fails the rest with `Bad_RequestCancelledByClient`.
+The pre-phase runs per operation: manager `OnWriting`, the OptionSet merge,
+the variable's checks (`BaseVariableState.PrepareValueWrite`: access level, user access level,
 status/timestamp writability, data type, `ValidateValueWrite`, index-range
 support, copy policy). With auditing on, the old value is read before the batch.
 Then each `IValueIo` gets one `WriteAsync`. The post-phase, per operation in
@@ -237,5 +243,6 @@ Concurrency contract for implementers (documented in NodeManagers.md):
 ## Open questions
 
 1. Manager middleware on sampled reads (open question 5 of option 4) is still
-   not applied; reported values skip it as well.
+   not applied; reported values skip it as well (node middleware runs around
+   reported values).
 2. `IValueMonitor` for non-Value attributes (today Value only).

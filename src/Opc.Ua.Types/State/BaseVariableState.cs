@@ -2108,8 +2108,11 @@ namespace Opc.Ua
         {
             lock (m_attributeLock)
             {
-                // a value stored after the source last delivered one has no cache age.
-                DateTimeUtc cachedAt = m_cachedVersion == Interlocked.Read(ref m_valueVersion)
+                // a value stored after the source last delivered one, or delivered by a
+                // source the variable no longer has, has no cache age.
+                DateTimeUtc cachedAt = m_cachedVersion == Interlocked.Read(ref m_valueVersion) &&
+                    m_cachedSource != null &&
+                    ReferenceEquals(m_cachedSource, Volatile.Read(ref m_valueSource))
                     ? m_cachedAt
                     : DateTimeUtc.MinValue;
                 return new ValueReadRequest(
@@ -2409,6 +2412,36 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Completes a deferred Value write like the public overload, unless a write or
+        /// report the server got from the source after this one (<paramref name="ticket"/>)
+        /// is already cached: then the accepted write leaves the newer cache as it is.
+        /// </summary>
+        /// <param name="request">The request passed to the value I/O.</param>
+        /// <param name="result">What the value I/O returned.</param>
+        /// <param name="afterCommit">The dependent-state update returned by
+        /// <see cref="PrepareValueWrite"/>.</param>
+        /// <param name="ticket">Taken with <see cref="TakeSourceTicket"/> when the value
+        /// I/O returned.</param>
+        /// <returns>The result of the write.</returns>
+        internal ServiceResult CompleteDeferredValueWrite(
+            in ValueWriteRequest request,
+            AttributeWriteResult result,
+            Action? afterCommit,
+            long ticket)
+        {
+            return CommitSourceWrite(request, result, afterCommit, ticket).Result ?? ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// Takes the next ticket in the order the server gets values from the source of
+        /// the variable.
+        /// </summary>
+        internal long TakeSourceTicket()
+        {
+            return Interlocked.Increment(ref m_sourceTickets);
+        }
+
+        /// <summary>
         /// The checks of a Value write before the source: access level, user access level,
         /// status and timestamp write rules, data type and <see cref="ValidateValueWrite"/>.
         /// </summary>
@@ -2562,13 +2595,24 @@ namespace Opc.Ua
         /// Stores a value its source reported (<see cref="MonitoredValue.ReportAsync"/>) as
         /// the cached value of the variable. The Value change mask is not set: the report
         /// already reaches the monitored items, so a later <c>ClearChangeMasks</c> must not
-        /// deliver it again. Concurrent reports are last-writer-wins.
+        /// deliver it again. Concurrent reports are last-writer-wins, and a report replaces
+        /// the commit of a deferred write whose value I/O returned before it
+        /// (<see cref="TakeSourceTicket"/>). The copy policy applies as to a write. Only a
+        /// report of the current source marks the cache as received from the source.
         /// </summary>
         /// <param name="value">The reported value, status code and source timestamp.</param>
+        /// <param name="reportingSource">The source the report comes from.</param>
         /// <returns>The value stamped the way a Read of the cache returns it: the cached
         /// source timestamp, and the time the server received it as server timestamp.</returns>
-        internal DataValue StoreReportedValue(DataValue value)
+        internal DataValue StoreReportedValue(DataValue value, VariableValueSource? reportingSource)
         {
+            Variant stored = value.WrappedValue;
+            if (CopyPolicy is VariableCopyPolicy.CopyOnWrite or VariableCopyPolicy.Always)
+            {
+                // the cache and the queued notification do not share the object of the source.
+                stored = CoreUtils.Clone(stored);
+            }
+
             DateTimeUtc timestamp = value.SourceTimestamp;
             ushort sourcePicoseconds = value.SourcePicoseconds;
             if (timestamp == DateTimeUtc.MinValue)
@@ -2582,15 +2626,18 @@ namespace Opc.Ua
             DateTimeUtc cachedAt = DateTimeUtc.Now;
             lock (m_attributeLock)
             {
-                m_value = value.WrappedValue;
+                m_value = stored;
+                m_committedTicket = Interlocked.Increment(ref m_sourceTickets);
                 m_cachedVersion = Interlocked.Increment(ref m_valueVersion);
                 m_cachedAt = cachedAt;
+                // a late report of a replaced source does not make the cache of the new one fresh.
+                m_cachedSource = ReferenceEquals(reportingSource, m_valueSource) ? reportingSource : null;
                 m_statusCode = value.StatusCode;
                 m_timestamp = timestamp;
             }
 
             return new DataValue(
-                value.WrappedValue,
+                stored,
                 value.StatusCode,
                 timestamp,
                 cachedAt,
@@ -2604,7 +2651,8 @@ namespace Opc.Ua
         private AttributeWriteResult CommitSourceWrite(
             in ValueWriteRequest request,
             AttributeWriteResult writeResult,
-            Action? afterCommit)
+            Action? afterCommit,
+            long ticket = 0)
         {
             try
             {
@@ -2630,6 +2678,18 @@ namespace Opc.Ua
 
                 lock (m_attributeLock)
                 {
+                    if (ticket == 0)
+                    {
+                        // a write that commits as its source returns is the newest the server got.
+                        ticket = Interlocked.Increment(ref m_sourceTickets);
+                    }
+                    else if (ticket < m_committedTicket)
+                    {
+                        // the source accepted a newer write or reported a newer value meanwhile.
+                        return writeResult;
+                    }
+                    m_committedTicket = ticket;
+
                     if (!indexRange.IsNull)
                     {
                         Variant cachedValue = m_value;
@@ -2653,11 +2713,14 @@ namespace Opc.Ua
                     }
                     m_value = valueToWrite;
                     long version = Interlocked.Increment(ref m_valueVersion);
-                    if (effectiveTimestamp != DateTimeUtc.MinValue)
+                    if (effectiveTimestamp != DateTimeUtc.MinValue && indexRange.IsNull)
                     {
-                        // the source accepted the value: the cache holds what the source has now.
+                        // the source accepted the whole value: the cache holds what the source
+                        // has now. A write of an index range verifies only its elements, so the
+                        // rest of the cache keeps no age.
                         m_cachedVersion = version;
                         m_cachedAt = DateTimeUtc.Now;
+                        m_cachedSource = Volatile.Read(ref m_valueSource);
                     }
                     m_statusCode = statusCode;
                     m_timestamp = effectiveTimestamp;
@@ -2804,6 +2867,12 @@ namespace Opc.Ua
         // invalidates it.
         private DateTimeUtc m_cachedAt;
         private long m_cachedVersion;
+        private VariableValueSource? m_cachedSource;
+
+        // orders the cache commits of deferred writes and reports by when the server got
+        // them from the source (TakeSourceTicket): an older one never replaces a newer one.
+        private long m_sourceTickets;
+        private long m_committedTicket;
         private bool m_valueTouched;
         private StatusCode m_statusCode;
         private NodeId m_dataType;
