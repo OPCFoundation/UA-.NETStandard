@@ -777,10 +777,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Test]
         [Category("Integration")]
         [Category("NativeTcp")]
-        // Runs alone: whether the in-flight first page can still bind its continuation point
-        // depends on how far the asynchronous retirement has progressed when it resumes. Under the
-        // load of parallel tests the binding was observed to fail (CI run 45343833827); see
-        // plans/lifecycle-test-suite-redesign.md, "Open items".
+        // Runs alone, as it has since the binding of the in-flight first page was observed to fail
+        // under the load of parallel tests (CI runs 45343833827, 49247929852, 50493545691): the
+        // pass of the retirement that invalidates continuation points before the requests drain
+        // could run between the save of the point and the binding of the result. That pass now
+        // keeps the points a request in flight saved, so the outcome no longer depends on timing;
+        // see plans/lifecycle-test-suite-redesign.md, "Open items".
         [NonParallelizable]
         public async Task FirstHistoryPageInFlightAtRetirementStillRejectsItsSavedContinuationAsync()
         {
