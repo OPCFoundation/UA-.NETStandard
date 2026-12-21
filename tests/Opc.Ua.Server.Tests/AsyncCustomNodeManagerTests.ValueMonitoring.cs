@@ -53,6 +53,8 @@ namespace Opc.Ua.Server.Tests
 
         private static readonly string[] s_startedAt100 = ["start 3@100"];
 
+        private static readonly int[] s_reportedOnce = [91];
+
         private static readonly string[] s_effectiveIntervalLog =
         [
             "start plc:1@500",
@@ -160,6 +162,47 @@ namespace Opc.Ua.Server.Tests
             Assert.That(value.IsMonitored, Is.False);
             // a stopped value ignores reports.
             await value.ReportAsync(new DataValue(new Variant(78))).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Verifies that a reported value becomes the cached value, status code and
+        /// timestamp of the variable, without a second delivery on a later
+        /// <c>ClearChangeMasks</c>, and that a report while not monitored still updates the
+        /// cache.
+        /// </summary>
+        [Test]
+        public async Task ReportedValuesUpdateTheVariableCacheAsync()
+        {
+            using TestableAsyncCustomNodeManager manager = CreateManager(ValueSamplingPolicy.Auto);
+            var monitor = new RecordingValueMonitor();
+            BaseDataVariableState variable = await AddVariableAsync(manager, "Cached", 0).ConfigureAwait(false);
+            variable.ValueSource = new ExternalValueSource(monitor, 8);
+            // the setup changes leave no pending change behind.
+            variable.ClearChangeMasks(manager.SystemContext, false);
+
+            IMonitoredItem[] items = await CreateValueItemsAsync(manager, (variable.NodeId, 0)).ConfigureAwait(false);
+            var item = (IDataChangeMonitoredItem)items[0];
+            _ = await DrainAsync(item, _ => true).ConfigureAwait(false);
+
+            MonitoredValue value = manager.GetMonitoredValue(variable.NodeId)!;
+            var sourceTimestamp = new DateTimeUtc(new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc));
+            await value.ReportAsync(new DataValue(
+                new Variant(91), StatusCodes.UncertainLastUsableValue, sourceTimestamp)).ConfigureAwait(false);
+
+            Assert.That(variable.Value.GetInt32(), Is.EqualTo(91));
+            Assert.That(variable.StatusCode, Is.EqualTo((StatusCode)StatusCodes.UncertainLastUsableValue));
+            Assert.That(variable.Timestamp, Is.EqualTo(sourceTimestamp));
+            List<int> reported = await DrainAsync(item, values => values.Contains(91)).ConfigureAwait(false);
+            Assert.That(reported, Is.EqualTo(s_reportedOnce));
+
+            // the cache update does not set the change mask, so nothing is delivered twice.
+            variable.ClearChangeMasks(manager.SystemContext, false);
+            List<int> again = await DrainAsync(item, _ => true).ConfigureAwait(false);
+            Assert.That(again, Is.Empty);
+
+            await DeleteItemsAsync(manager, item).ConfigureAwait(false);
+            await value.ReportAsync(new DataValue(new Variant(92))).ConfigureAwait(false);
+            Assert.That(variable.Value.GetInt32(), Is.EqualTo(92));
         }
 
         /// <summary>

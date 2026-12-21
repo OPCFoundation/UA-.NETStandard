@@ -2553,6 +2553,32 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Stores a value its source reported (<see cref="MonitoredValue.ReportAsync"/>) as
+        /// the cached value of the variable. The Value change mask is not set: the report
+        /// already reaches the monitored items, so a later <c>ClearChangeMasks</c> must not
+        /// deliver it again. Concurrent reports are last-writer-wins.
+        /// </summary>
+        /// <param name="value">The reported value, status code and source timestamp.</param>
+        internal void StoreReportedValue(DataValue value)
+        {
+            DateTimeUtc timestamp = value.SourceTimestamp;
+            if (timestamp == DateTimeUtc.MinValue)
+            {
+                timestamp = value.ServerTimestamp != DateTimeUtc.MinValue
+                    ? value.ServerTimestamp
+                    : DateTimeUtc.Now;
+            }
+
+            lock (m_attributeLock)
+            {
+                m_value = value.WrappedValue;
+                Interlocked.Increment(ref m_valueVersion);
+                m_statusCode = value.StatusCode;
+                m_timestamp = timestamp;
+            }
+        }
+
+        /// <summary>
         /// Stores what a source accepted, unless the source owns the stored value.
         /// </summary>
         private AttributeWriteResult CommitSourceWrite(

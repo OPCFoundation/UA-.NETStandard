@@ -122,14 +122,17 @@ namespace Opc.Ua
         public object? State { get; set; }
 
         /// <summary>
-        /// Reports a new value to the monitored items of the variable. A value reported
-        /// while the variable is not monitored is dropped.
+        /// Reports a new value to the monitored items of the variable and stores it as the
+        /// cached value of the variable (<see cref="BaseVariableState.Value"/>, its status
+        /// code and timestamp). A value reported while the variable is not monitored only
+        /// updates the cache.
         /// </summary>
         /// <param name="value">The new value with its status code and source timestamp.</param>
         /// <param name="cancellationToken">The cancellation token; the report waits while the
         /// notification queue of the variable is full.</param>
         public ValueTask ReportAsync(DataValue value, CancellationToken cancellationToken = default)
         {
+            Variable.StoreReportedValue(value);
             if (!IsMonitored)
             {
                 return default;
