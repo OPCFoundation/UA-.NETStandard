@@ -1404,6 +1404,82 @@ namespace Opc.Ua.History.Tests
         }
 
         // ---------------------------------------------------------------
+        // Suppression (003-004)
+        // ---------------------------------------------------------------
+
+        /// <summary>
+        /// A where clause SuppressedOrShelved == TRUE delivers only suppressed
+        /// alarms (003), one on SuppressedOrShelved == FALSE none of them (004).
+        /// The simulation suppresses the analog alarm group while its
+        /// MaintenanceMode variable is TRUE (the CTT scripts ask an operator to
+        /// suppress, so they cannot run headless).
+        /// </summary>
+        [Test]
+        [Property("Compliance", "A & C Suppression | 003")]
+        [Property("Compliance", "A & C Suppression | 004")]
+        public async Task SuppressedOrShelvedFilterSeparatesSuppressedAlarmsAsync()
+        {
+            NodeId maintenanceMode = NodeId.Null;
+            foreach (ReferenceDescription r in (await BrowseForwardAsync(AlarmsFolderId).ConfigureAwait(false)).References.ToArray()!)
+            {
+                if (r.BrowseName.Name == "MaintenanceMode")
+                {
+                    maintenanceMode = ToNodeId(r.NodeId);
+                }
+            }
+            Assert.That(maintenanceMode.IsNull, Is.False, "The simulation's MaintenanceMode suppression trigger.");
+
+            SimpleAttributeOperand suppressedOrShelved = AlarmsAndConditionsEventProbe.Select(
+                ObjectTypeIds.AlarmConditionType, BrowseNames.SuppressedOrShelved);
+            SimpleAttributeOperand suppressed = AlarmsAndConditionsEventProbe.Select(
+                ObjectTypeIds.AlarmConditionType, BrowseNames.SuppressedState, BrowseNames.Id);
+            EventFilter Filter(bool value)
+            {
+                return new EventFilter
+                {
+                    SelectClauses = [AlarmsAndConditionsEventProbe.SelectConditionId(), suppressedOrShelved, suppressed],
+                    WhereClause = OfTypeAnd(
+                        ObjectTypeIds.AlarmConditionType, FilterOperator.Equals, suppressedOrShelved, new Variant(value))
+                };
+            }
+            await using AlarmsAndConditionsEventProbe probe = await AlarmsAndConditionsEventProbe.CreateAsync(
+                Session, Filter(true), Filter(false)).ConfigureAwait(false);
+            Assert.That(StatusCode.IsGood(probe.Results[0].StatusCode), Is.True);
+            Assert.That(StatusCode.IsGood(probe.Results[1].StatusCode), Is.True);
+            try
+            {
+                await WriteValueAsync(maintenanceMode, new Variant(true)).ConfigureAwait(false);
+                bool got = await probe.WaitForAsync(
+                    p => p.Events(0).Any(e => !ConditionIdOf(e, 0).IsNull), s_cycle).ConfigureAwait(false);
+                Assert.That(got, Is.True, "Suppressed alarms are reported through the SuppressedOrShelved == TRUE filter.");
+                await probe.CollectAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+
+                var suppressedIds = new HashSet<NodeId>();
+                foreach (ArrayOf<Variant> e in probe.Events(0).Where(e => !ConditionIdOf(e, 0).IsNull))
+                {
+                    Assert.That(e[1].TryGetValue(out bool s) && s, Is.True, "Filter TRUE delivered an unsuppressed alarm.");
+                    suppressedIds.Add(ConditionIdOf(e, 0));
+                }
+                foreach (ArrayOf<Variant> e in probe.Events(1).Where(e => !ConditionIdOf(e, 0).IsNull))
+                {
+                    Assert.That(e[1].TryGetValue(out bool s) && !s, Is.True, "Filter FALSE delivered a suppressed alarm.");
+                }
+            }
+            finally
+            {
+                await WriteValueAsync(maintenanceMode, new Variant(false)).ConfigureAwait(false);
+            }
+        }
+
+        private async Task WriteValueAsync(NodeId node, Variant value)
+        {
+            WriteResponse response = await Session.WriteAsync(
+                null,
+                new[] { new WriteValue { NodeId = node, AttributeId = Attributes.Value, Value = new DataValue(value) } }.ToArrayOf(),
+                CancellationToken.None).ConfigureAwait(false);
+            Assert.That(StatusCode.IsGood(response.Results[0]), Is.True, $"Write {node}: {response.Results[0]}");
+        }
+        // ---------------------------------------------------------------
         // ConditionClasses (001-003)
         // ---------------------------------------------------------------
 
