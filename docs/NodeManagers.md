@@ -529,6 +529,31 @@ committed. A write rejected by the I/O leaves its variable unchanged. With
 variable with only a read handler; restrict the access level, or reject the
 write in `ValidateValueWrite` or node middleware, to make the variable read-only.
 
+A Read honours its `MaxAge` (OPC 10000-4, 5.11.2) for the Value of a variable
+with an external source. The variable caches the last value the server received
+from the source: a `MonitoredValue.ReportAsync`, or a write the I/O accepted.
+The age of that cache is the time since the server received it, not the source
+timestamp of the value, so a value that has not changed at the device for an
+hour is still fresh if it was reported a second ago, and a cache that stopped
+being refreshed (monitoring stopped, the device went quiet) ages out.
+
+| `MaxAge` | Value of an external variable |
+| --- | --- |
+| `0` | always read from the `IValueIo` |
+| `> 0` | the cached value when it is no older than `MaxAge` milliseconds, otherwise read from the `IValueIo` |
+| `>= Int32.MaxValue` | the cached value whatever its age |
+
+A cached value is only served when it came from the source: the value loaded
+with the node, and a value the application stored on the variable afterwards
+(`variable.Value`, `variable.StatusCode`), are never served from the cache, so
+such a read goes to the I/O for any `MaxAge`. A value served from the cache
+keeps its source timestamp and status code, and its `ServerTimestamp` is the
+time the server received it, so the client can see its age. A read of the I/O
+does not refresh the cache. Stored values are always current and callback
+sources are always called, so `MaxAge` does not change their reads. A node with
+node middleware, and a node read through `ValidateNodeAsync`, always read the
+source.
+
 A synchronous `ReadValue` / `WriteValue` call on a variable whose source only
 completes asynchronously returns `Bad_NotSupported`. The services always use the
 asynchronous path. To validate a value before it is stored, override
@@ -585,7 +610,8 @@ the values of one monitor. A value reported through `MonitoredValue.ReportAsync`
 goes to the pushed items of the variable without a read, after each
 subscriber's access checks. It is also stored as the node's cached value,
 status code and timestamp (`BaseVariableState.Value`), so code in the server
-sees the latest reported value; a Read service call still reads the source.
+sees the latest reported value, and a Read with a `MaxAge` the report meets is
+answered from it without reading the source (see [Value sources](#value-sources)).
 A stopped value reaches no item, but its reports still update the cache.
 `AsyncCustomNodeManager.GetMonitoredValue`
 returns the current monitored value of a variable.

@@ -5949,7 +5949,14 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// An in-memory node is read and its timestamps are stamped with the read time; a
         /// node whose handle still has to be validated is validated with
-        /// <see cref="ValidateNodeAsync"/> and read from the underlying source. The values
+        /// <see cref="ValidateNodeAsync"/> and read from the underlying source. The Value of
+        /// a variable with an <see cref="ExternalValueSource"/> is read with one
+        /// <see cref="IValueIo.ReadAsync"/> call per value I/O, unless
+        /// <paramref name="maxAge"/> is greater than 0 and the server received the cached
+        /// value of the variable from its source (a <see cref="MonitoredValue.ReportAsync"/>
+        /// or an accepted write) no more than <paramref name="maxAge"/> milliseconds ago
+        /// (any age from <see cref="int.MaxValue"/>): then the cached value is returned, with
+        /// that receive time as its ServerTimestamp. The values
         /// are not charged against the response byte budget, the dispatcher charges them;
         /// the read stops early once its values exceed
         /// <see cref="OperationContext.ResponseBytesRemaining"/>.
@@ -6039,19 +6046,32 @@ namespace Opc.Ua.Server
                         denied ??= variable.CheckValueReadable(systemContext);
                         if (denied == null)
                         {
-                            (externalReads ??= []).Add(new ExternalReadOperation(
-                                ii,
-                                readTime,
-                                external,
-                                variable.CreateValueReadRequest(
-                                    indexRange, nodeToRead.DataEncoding),
-                                access));
-                            continue;
+                            ValueReadRequest request = variable.CreateValueReadRequest(
+                                indexRange, nodeToRead.DataEncoding);
+                            if (!IsCachedValueFresh(request.CachedAt, maxAge, readTime))
+                            {
+                                (externalReads ??= []).Add(new ExternalReadOperation(
+                                    ii, readTime, external, request, access));
+                                continue;
+                            }
+
+                            // the cache is young enough for the MaxAge: no read of the source.
+                            // The value is stamped as verified when the server received it
+                            // from the source, so its ServerTimestamp shows its age.
+                            ServiceResult cachedResult;
+                            (cachedResult, value) = variable.CompleteValueRead(
+                                systemContext, request, new ValueReadResult(request.CachedValue), value);
+                            AttributeMiddlewarePipeline.OnRead(middleware, access, ref value, ref cachedResult);
+                            error = cachedResult;
+                            readTime = request.CachedAt;
                         }
-                        ServiceResult deniedResult = denied;
-                        value = value.WithStatus(deniedResult.StatusCode);
-                        AttributeMiddlewarePipeline.OnRead(middleware, access, ref value, ref deniedResult);
-                        error = deniedResult;
+                        else
+                        {
+                            ServiceResult deniedResult = denied;
+                            value = value.WithStatus(deniedResult.StatusCode);
+                            AttributeMiddlewarePipeline.OnRead(middleware, access, ref value, ref deniedResult);
+                            error = deniedResult;
+                        }
                     }
                     else
                     {
@@ -6092,6 +6112,26 @@ namespace Opc.Ua.Server
                     responseBytesLeft >= 0 ? responseBytesLeft - responseBytes : -1,
                     cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Whether the cached value of a variable with an external source answers a Read
+        /// with <paramref name="maxAge"/>: a MaxAge of 0 always reads the source, a value
+        /// the server did not receive from the source (<paramref name="cachedAt"/> is
+        /// <see cref="DateTimeUtc.MinValue"/>) is never served, and a MaxAge of
+        /// <see cref="int.MaxValue"/> or more accepts the cache whatever its age.
+        /// </summary>
+        /// <param name="cachedAt">When the server received the cached value
+        /// (<see cref="ValueReadRequest.CachedAt"/>).</param>
+        /// <param name="maxAge">The MaxAge of the Read, in milliseconds.</param>
+        /// <param name="readTime">When the read started.</param>
+        private static bool IsCachedValueFresh(DateTimeUtc cachedAt, double maxAge, DateTimeUtc readTime)
+        {
+            if (maxAge <= 0 || cachedAt == DateTimeUtc.MinValue)
+            {
+                return false;
+            }
+            return maxAge >= int.MaxValue || (readTime - cachedAt).TotalMilliseconds <= maxAge;
         }
 
         /// <summary>

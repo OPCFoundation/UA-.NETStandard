@@ -125,8 +125,8 @@ without reading the source again. Reporting a value for a variable that is no
 longer monitored reaches no item. Every report, monitored or not, is also
 stored as the variable's cached value, status code and timestamp (atomically,
 last-writer-wins, without setting the Value change mask, so a later
-`ClearChangeMasks` does not deliver it twice). A Read service call still goes
-to the source: `AsyncCustomNodeManager.ReadAsync` does not honour `maxAge`.
+`ClearChangeMasks` does not deliver it twice). A Read with `maxAge` > 0 is
+answered from that cache while it is young enough (decision 4).
 
 ### Sampler policy (`Opc.Ua.Server`)
 
@@ -217,7 +217,17 @@ Concurrency contract for implementers (documented in NodeManagers.md):
    orders the writes of its device; a single `WriteAttributeAsync` on the same
    variable is not ordered against a batch.
 3. A reported value updates the variable cache (see Push-first monitoring).
-   Answering a Read with `maxAge` > 0 from that cache is a follow-up.
+4. A Read with `maxAge` > 0 answers the Value of an external variable from that
+   cache when the server received it from the source (a report or an accepted
+   write) no more than `maxAge` ms before the read; `maxAge >= Int32.MaxValue`
+   accepts any age, `maxAge = 0` always reads the `IValueIo`. The age is the
+   server's receive time (`ValueReadRequest.CachedAt`), not the source
+   timestamp: a report-on-change source leaves unchanged values with old source
+   timestamps, and Part 4 measures MaxAge against the ServerTimestamp. Any other
+   store of the value (`Value` / `StatusCode` setters, node load) invalidates the
+   receive time, so it is never served as a source value. The served
+   ServerTimestamp is the receive time. Reads of the I/O do not refresh the
+   cache.
 
 ## Deferred
 

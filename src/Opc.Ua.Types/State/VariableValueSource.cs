@@ -554,12 +554,28 @@ namespace Opc.Ua
             Variant cachedValue,
             StatusCode cachedStatusCode,
             DateTimeUtc cachedTimestamp)
+            : this(indexRange, dataEncoding, cachedValue, cachedStatusCode, cachedTimestamp, DateTimeUtc.MinValue)
+        {
+        }
+
+        /// <summary>
+        /// Creates a request whose cached value was received from the source at
+        /// <paramref name="cachedAt"/>.
+        /// </summary>
+        public ValueReadRequest(
+            NumericRange indexRange,
+            QualifiedName dataEncoding,
+            Variant cachedValue,
+            StatusCode cachedStatusCode,
+            DateTimeUtc cachedTimestamp,
+            DateTimeUtc cachedAt)
         {
             IndexRange = indexRange;
             DataEncoding = dataEncoding;
             CachedValue = cachedValue;
             CachedStatusCode = cachedStatusCode;
             CachedTimestamp = cachedTimestamp;
+            CachedAt = cachedAt;
         }
 
         /// <summary>
@@ -588,6 +604,15 @@ namespace Opc.Ua
         /// The stored source timestamp of the variable when the read started.
         /// </summary>
         public DateTimeUtc CachedTimestamp { get; }
+
+        /// <summary>
+        /// When the server received the cached value from its source: the time of the last
+        /// <see cref="MonitoredValue.ReportAsync"/> or of the last write the source accepted.
+        /// <see cref="DateTimeUtc.MinValue"/> when the cached value did not come from the
+        /// source, or was stored otherwise after it did. A Read with a MaxAge serves the
+        /// cached value while it is no older than the MaxAge.
+        /// </summary>
+        public DateTimeUtc CachedAt { get; }
     }
 
     /// <summary>

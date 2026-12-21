@@ -2099,7 +2099,8 @@ namespace Opc.Ua
 
         /// <summary>
         /// Creates the request a source receives for a Value read, with a snapshot of the
-        /// stored value, status code and timestamp.
+        /// stored value, status code and timestamp, and the time the server received that
+        /// value from its source (<see cref="ValueReadRequest.CachedAt"/>).
         /// </summary>
         /// <param name="indexRange">The index range.</param>
         /// <param name="dataEncoding">The data encoding.</param>
@@ -2107,7 +2108,12 @@ namespace Opc.Ua
         {
             lock (m_attributeLock)
             {
-                return new ValueReadRequest(indexRange, dataEncoding, m_value, m_statusCode, m_timestamp);
+                // a value stored after the source last delivered one has no cache age.
+                DateTimeUtc cachedAt = m_cachedVersion == Interlocked.Read(ref m_valueVersion)
+                    ? m_cachedAt
+                    : DateTimeUtc.MinValue;
+                return new ValueReadRequest(
+                    indexRange, dataEncoding, m_value, m_statusCode, m_timestamp, cachedAt);
             }
         }
 
@@ -2569,10 +2575,12 @@ namespace Opc.Ua
                     : DateTimeUtc.Now;
             }
 
+            DateTimeUtc cachedAt = DateTimeUtc.Now;
             lock (m_attributeLock)
             {
                 m_value = value.WrappedValue;
-                Interlocked.Increment(ref m_valueVersion);
+                m_cachedVersion = Interlocked.Increment(ref m_valueVersion);
+                m_cachedAt = cachedAt;
                 m_statusCode = value.StatusCode;
                 m_timestamp = timestamp;
             }
@@ -2632,7 +2640,13 @@ namespace Opc.Ua
                         }
                     }
                     m_value = valueToWrite;
-                    Interlocked.Increment(ref m_valueVersion);
+                    long version = Interlocked.Increment(ref m_valueVersion);
+                    if (effectiveTimestamp != DateTimeUtc.MinValue)
+                    {
+                        // the source accepted the value: the cache holds what the source has now.
+                        m_cachedVersion = version;
+                        m_cachedAt = DateTimeUtc.Now;
+                    }
                     m_statusCode = statusCode;
                     m_timestamp = effectiveTimestamp;
                     ChangeMasks |= NodeStateChangeMasks.Value;
@@ -2772,6 +2786,12 @@ namespace Opc.Ua
         private Variant m_value;
         private long m_valueVersion;
         private DateTimeUtc m_timestamp;
+
+        // when the cached value was last received from the source (a report or an accepted
+        // write) and the value version it was stored with: any other store of the value
+        // invalidates it.
+        private DateTimeUtc m_cachedAt;
+        private long m_cachedVersion;
         private bool m_valueTouched;
         private StatusCode m_statusCode;
         private NodeId m_dataType;

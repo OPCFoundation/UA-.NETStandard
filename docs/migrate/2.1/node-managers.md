@@ -322,6 +322,17 @@ writes, so their callbacks run after the writes of other sources in the same
 request. See the
 [concurrency contract](../../NodeManagers.md#concurrency-contract-for-value-sources).
 
+`AsyncCustomNodeManager.ReadAsync` now honours `maxAge` for the Value of a
+variable with an `ExternalValueSource`; it used to read the `IValueIo` for every
+Read. With `maxAge > 0` the value last received from the source (reported
+through `MonitoredValue.ReportAsync` or accepted by a write) is returned without
+calling `IValueIo.ReadAsync` while it is no older than `maxAge` milliseconds;
+`maxAge >= Int32.MaxValue` accepts it at any age, and `maxAge = 0` always reads
+the I/O. Its `ServerTimestamp` is the time the server received it. A client that
+sends a `MaxAge` greater than 0 and expects a device read must send 0. The age
+is exposed to sources as `ValueReadRequest.CachedAt`. See
+[Value sources](../../NodeManagers.md#value-sources).
+
 ## Behaviour changes
 
 - Permissions are checked by the dispatcher after routing and before any
