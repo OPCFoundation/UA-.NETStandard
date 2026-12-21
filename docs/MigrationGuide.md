@@ -399,8 +399,11 @@ and [Behaviour changes](migrate/2.1/node-managers.md#behaviour-changes).
 The built-in address space is no longer split across three system node
 managers. `CoreNodeManager`, `DiagnosticsNodeManager` and
 `ConfigurationNodeManager` (with `ICoreNodeManager`,
-`IDiagnosticsNodeManager` and `IConfigurationNodeManager`) are removed
-without shims. The `MasterNodeManager` now hosts exactly one system manager,
+`IDiagnosticsNodeManager` and `IConfigurationNodeManager`) are removed.
+The [migration shim](#migration-analyzer) restores `DiagnosticsNodeManager`
+and `ConfigurationNodeManager` as obsolete subclasses of `ServerNodeManager`,
+the accessors that returned them and the members of their interfaces, as
+forwards to the services below. The `MasterNodeManager` now hosts exactly one system manager,
 `ServerNodeManager` (`IServerNodeManager`), which owns namespace 0 and the
 server's diagnostics namespace. The server features it used to implement
 directly are typed services reached through its properties:
@@ -894,9 +897,16 @@ synchronous `MethodState.Call`, the data change and event members that moved
 off the server `MonitoredItem`, `AddSecurityConfiguration(string, ...)` on
 the `ApplicationConfigurationBuilder` class, and the certificate store-type
 lookups (`ICertificateStoreType`, `GetCertificateStoreTypeByName`,
-`RegisteredStoreTypeNames`). Code that built against 2.0.3
+`RegisteredStoreTypeNames`), and the `DiagnosticsNodeManager` and
+`ConfigurationNodeManager` classes, accessors and interface members, which
+forward to `ServerNodeManager` and its services. Code that built against 2.0.3
 without warnings then builds against 2.1, and the warnings name the
-replacements. API that 2.0.3 already marked `[Obsolete]` is not restored.
+replacements. API that 2.0.3 already marked `[Obsolete]` is not restored,
+except the synchronous node manager base class `CustomNodeManager2` (its
+constructors, `Lock` and synchronous hooks, bridged onto
+`AsyncCustomNodeManager`) and its `INodeManager` / `INodeManagerFactory`
+registration, because most 2.0 servers still use them. Its synchronous
+service-method overrides (`Read`, `Write`, `Call`, ...) are not restored.
 Overrides, constructors and interface members cannot be shimmed. The shim is a
 compile asset of a development dependency, so the `PackageReference` must
 include `compile` in `IncludeAssets`. The
