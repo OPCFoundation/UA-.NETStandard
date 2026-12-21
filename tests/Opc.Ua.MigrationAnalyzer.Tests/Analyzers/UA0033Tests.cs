@@ -171,6 +171,63 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Analyzers
             Assert.That(actual, Is.EqualTo(expected));
         }
 
+        [Test]
+        public async Task FixNamesTheBuilderApartFromTheMovedIdentifiersAsync()
+        {
+            string source = Manager("""
+                    readonly NodeStateCollection definition = new NodeStateCollection();
+
+                    protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(ISystemContext context, CancellationToken ct) =>
+                        new ValueTask<NodeStateCollection>(definition);
+                """);
+            string expected = Manager("""
+                    readonly NodeStateCollection definition = new NodeStateCollection();
+
+                    protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition1)
+                    {
+                        base.DefineAddressSpace(definition1);
+                        definition1.AddNodes(context => definition);
+                    }
+                """);
+
+            string actual = await AnalyzerHarness.ApplyFixAsync(
+                new UA0033RemovedActivationOverrideAnalyzer(),
+                new UA0033LoadPredefinedNodesCodeFix(),
+                source,
+                NodeManagerStubs.NetFramework);
+
+            Assert.That(actual, Is.EqualTo(expected));
+        }
+
+        [Test]
+        public async Task NoFixWhenAnotherPartDeclaresDefineAddressSpaceAsync()
+        {
+            const string source = """
+                using System.Threading;
+                using System.Threading.Tasks;
+                using Opc.Ua;
+                using Opc.Ua.Server;
+                partial class MyManager : AsyncCustomNodeManager
+                {
+                    protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(ISystemContext context, CancellationToken ct) =>
+                        new ValueTask<NodeStateCollection>(new NodeStateCollection());
+                }
+                partial class MyManager
+                {
+                    protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition) { }
+                }
+                """;
+
+            string actual = await AnalyzerHarness.ApplyFixAsync(
+                new UA0033RemovedActivationOverrideAnalyzer(),
+                new UA0033LoadPredefinedNodesCodeFix(),
+                source,
+                NodeManagerStubs.NetFramework);
+
+            Assert.That(actual, Is.EqualTo(source));
+        }
+
+        [TestCase("return new ValueTask<NodeStateCollection>(LoadAsync(context));")]
         [TestCase("return new ValueTask<NodeStateCollection>(Build(ct));")]
         [TestCase("var nodes = new NodeStateCollection(); return new ValueTask<NodeStateCollection>(nodes);")]
         public async Task NoFixWhenTheOverrideDoesMoreThanReturnNodesAsync(string body)
@@ -182,6 +239,7 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Analyzers
                     }
 
                     static NodeStateCollection Build(CancellationToken ct) => new NodeStateCollection();
+                    static Task<NodeStateCollection> LoadAsync(ISystemContext context) => Task.FromResult(new NodeStateCollection());
                 """);
 
             string actual = await AnalyzerHarness.ApplyFixAsync(

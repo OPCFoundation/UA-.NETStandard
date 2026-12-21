@@ -1,8 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Composition;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,8 +28,9 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
     /// <remarks>
     /// Offered when the override returns <c>new ValueTask&lt;NodeStateCollection&gt;(nodes)</c>,
     /// <c>ValueTask.FromResult(nodes)</c> or, for an <c>async</c> override, <c>nodes</c>,
-    /// as its only statement, the nodes do not use the cancellation token or await, and the
-    /// class does not already declare <c>DefineAddressSpace</c>. The other removed
+    /// as its only statement, the nodes are a node collection rather than a task, do not use
+    /// the cancellation token or await, and no part of the class already declares
+    /// <c>DefineAddressSpace</c>. The other removed
     /// overrides need the code to be restructured and have no fix.
     /// </remarks>
     [ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(UA0033LoadPredefinedNodesCodeFix))]
@@ -44,6 +48,8 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
         {
             SyntaxNode root = (await context.Document.GetSyntaxRootAsync(context.CancellationToken)
                 .ConfigureAwait(false))!;
+            SemanticModel model = (await context.Document.GetSemanticModelAsync(context.CancellationToken)
+                .ConfigureAwait(false))!;
 
             foreach (Diagnostic diagnostic in context.Diagnostics)
             {
@@ -57,9 +63,11 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
                 }
 
                 ExpressionSyntax nodes = GetReturnedNodes(method);
-                if (nodes is null || method.Parent is not TypeDeclarationSyntax type ||
-                    type.Members.OfType<MethodDeclarationSyntax>()
-                        .Any(m => m.Identifier.ValueText == "DefineAddressSpace"))
+                if (nodes is null ||
+                    model.GetDeclaredSymbol(method, context.CancellationToken) is not IMethodSymbol symbol ||
+                    !ReturnsNodeCollection(model, symbol, nodes) ||
+                    // any part of a partial class may already declare it.
+                    !symbol.ContainingType.GetMembers("DefineAddressSpace").IsEmpty)
                 {
                     continue;
                 }
@@ -112,6 +120,45 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
             return nodes;
         }
 
+        /// <summary>
+        /// Whether the returned expression is the node collection itself: the
+        /// <c>ValueTask&lt;T&gt;</c> constructor also takes a <c>Task&lt;T&gt;</c>, which the
+        /// synchronous factory of <c>AddNodes</c> cannot take.
+        /// </summary>
+        private static bool ReturnsNodeCollection(SemanticModel model, IMethodSymbol method, ExpressionSyntax nodes)
+        {
+            if (method.ReturnType is not INamedTypeSymbol { TypeArguments.Length: 1 } returnType)
+            {
+                return false;
+            }
+            ITypeSymbol nodesType = model.GetTypeInfo(nodes).Type;
+            if (nodesType is null || nodesType.TypeKind == TypeKind.Error)
+            {
+                return false;
+            }
+            Conversion conversion = model.ClassifyConversion(nodes, returnType.TypeArguments[0]);
+            return conversion.Exists && conversion.IsImplicit;
+        }
+
+        /// <summary>
+        /// A builder parameter name that no identifier of the original method uses, so the
+        /// moved expression keeps its meaning.
+        /// </summary>
+        private static string BuilderName(MethodDeclarationSyntax method)
+        {
+            var used = new HashSet<string>(
+                method.DescendantTokens()
+                    .Where(t => t.IsKind(SyntaxKind.IdentifierToken))
+                    .Select(t => t.ValueText),
+                StringComparer.Ordinal);
+            string name = "definition";
+            for (int ii = 1; used.Contains(name); ii++)
+            {
+                name = "definition" + ii.ToString(CultureInfo.InvariantCulture);
+            }
+            return name;
+        }
+
         private static ExpressionSyntax Unwrap(ExpressionSyntax returned)
         {
             switch (returned)
@@ -140,12 +187,13 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
             SyntaxNode root = (await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false))!;
             string eol = root.ToFullString().Contains("\r\n") ? "\r\n" : "\n";
             string context = method.ParameterList.Parameters[0].Identifier.ValueText;
+            string builder = BuilderName(method);
             string text =
                 "protected override void DefineAddressSpace(" +
-                "global::Opc.Ua.Server.AddressSpaceDefinitionBuilder definition)" + eol +
+                "global::Opc.Ua.Server.AddressSpaceDefinitionBuilder " + builder + ")" + eol +
                 "{" + eol +
-                "    base.DefineAddressSpace(definition);" + eol +
-                "    definition.AddNodes(" + context + " => " + nodes.WithoutTrivia().ToFullString() + ");" + eol +
+                "    base.DefineAddressSpace(" + builder + ");" + eol +
+                "    " + builder + ".AddNodes(" + context + " => " + nodes.WithoutTrivia().ToFullString() + ");" + eol +
                 "}" + eol;
 
             MemberDeclarationSyntax replacement = SyntaxFactory.ParseMemberDeclaration(text)!

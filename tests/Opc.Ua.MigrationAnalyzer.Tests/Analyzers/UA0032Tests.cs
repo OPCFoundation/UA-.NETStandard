@@ -252,6 +252,50 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Analyzers
         }
 
         [Test]
+        public async Task FixKeepsTheContextOfTheReceiverAsync()
+        {
+            string source = Manager("""
+                    static ValueTask<NodeId> M(MyManager m, NodeId p, NodeId r, QualifiedName b, BaseInstanceState i) =>
+                        m.CreateNodeAsync(m.SystemContext, p, r, b, i);
+                """);
+            string expected = Manager("""
+                    static ValueTask<NodeId> M(MyManager m, NodeId p, NodeId r, QualifiedName b, BaseInstanceState i) =>
+                        m.AddressSpace.CreateInstanceAsync(p, r, b, i);
+                """);
+
+            Assert.That(await FixAsync(source), Is.EqualTo(expected));
+        }
+
+        [TestCase("""
+                ValueTask<NodeId> M(ServerSystemContext c, NodeId p, NodeId r, QualifiedName b, BaseInstanceState i) =>
+                    CreateNodeAsync(c, p, r, b, i);
+            """)]
+        [TestCase("""
+                static ValueTask<NodeId> M(MyManager m, MyManager n, NodeId p, NodeId r, QualifiedName b, BaseInstanceState i) =>
+                    m.CreateNodeAsync(n.SystemContext, p, r, b, i);
+            """)]
+        [TestCase("""
+                ValueTask<BaseInstanceState> M(ISystemContext c, BaseInstanceState e, BaseInstanceState r) =>
+                    ReplacePredefinedInstanceSubtypeAsync(c, e, r);
+            """)]
+        public async Task NoFixWhenAnotherContextIsPassedAsync(string member)
+        {
+            string source = Manager(member);
+
+            Assert.That(await FixAsync(source), Is.EqualTo(source));
+        }
+
+        [Test]
+        public async Task NoFixForAReturnedAddPredefinedNodeAsyncTaskAsync()
+        {
+            string source = Manager("""
+                    ValueTask M(NodeState node) => AddPredefinedNodeAsync(node);
+                """);
+
+            Assert.That(await FixAsync(source), Is.EqualTo(source));
+        }
+
+        [Test]
         public async Task NoFixForReferenceHelpersAsync()
         {
             string source = Manager("""

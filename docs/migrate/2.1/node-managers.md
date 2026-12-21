@@ -481,6 +481,19 @@ forwarders is ignored (the editor uses `SystemContext`; `CreateNodeAsync`
 still creates NodeIds with a copy of it). `AddNodeAsync` still rejects a
 parent that is not a node of the manager with `Bad_NodeIdUnknown`; the
 editor call the code fix writes links a parent of another manager instead.
+Called from a `Configure` step, `AddReferenceFromNodeAsync` and
+`AddExternalReferenceAsync` stage the end in the other manager like
+`activation.Editor.AddReferenceAsync`: the host adds it only once activation
+succeeds.
+
+The code fix of `UA0032` is offered only where the rewrite means the same:
+for `AddPredefinedNodeAsync` only when the call is awaited or is a statement
+of its own (the editor returns `ValueTask<NodeState>`), and for
+`CreateNodeAsync` and `ReplacePredefinedInstanceSubtypeAsync` only when the
+context is `null` or the manager's own `SystemContext`, because the editor
+always uses that context. The code fix of `UA0033` is not offered when the
+returned value is a `Task<NodeStateCollection>` or when any part of a partial
+class already declares `DefineAddressSpace`.
 
 #### UA0032
 

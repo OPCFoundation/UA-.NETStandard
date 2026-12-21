@@ -27,6 +27,11 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
     /// <c>AddPredefinedNodeSynchronously</c>, <c>AddNodeAsync</c> (when awaited),
     /// <c>CreateNodeAsync</c>, <c>DeleteNodeAsync</c> and
     /// <c>ReplacePredefinedInstanceSubtypeAsync</c> called with positional arguments.
+    /// <c>AddPredefinedNodeAsync</c> is fixed only when awaited or called as a statement,
+    /// because the editor returns <c>ValueTask&lt;NodeState&gt;</c>, and
+    /// <c>CreateNodeAsync</c> and <c>ReplacePredefinedInstanceSubtypeAsync</c> only when
+    /// the context is <c>null</c> or the manager's own <c>SystemContext</c>, because the
+    /// editor always uses that context.
     /// <c>AddReferenceFromNodeAsync</c> and <c>AddExternalReferenceAsync</c> have no fix,
     /// because the editor also emits a model change event, and the namespace setters have
     /// none, because the URIs move to the constructor.
@@ -63,7 +68,8 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
                     continue;
                 }
 
-                (SyntaxNode Target, SyntaxNode Replacement)? rewrite = Rewrite(invocation);
+                (SyntaxNode Target, SyntaxNode Replacement)? rewrite =
+                    Rewrite(model, invocation, context.CancellationToken);
                 if (rewrite is null)
                 {
                     continue;
@@ -94,19 +100,25 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
         /// Returns the node to replace and its replacement, or <c>null</c> when the call has no
         /// mechanical rewrite.
         /// </summary>
-        private static (SyntaxNode Target, SyntaxNode Replacement)? Rewrite(InvocationExpressionSyntax invocation)
+        private static (SyntaxNode Target, SyntaxNode Replacement)? Rewrite(
+            SemanticModel model,
+            InvocationExpressionSyntax invocation,
+            CancellationToken cancellationToken)
         {
             string editor;
             string methodName;
+            ExpressionSyntax receiver;
             switch (invocation.Expression)
             {
                 case IdentifierNameSyntax identifier:
                     editor = "AddressSpace";
                     methodName = identifier.Identifier.ValueText;
+                    receiver = null;
                     break;
                 case MemberAccessExpressionSyntax memberAccess:
                     editor = memberAccess.Expression + ".AddressSpace";
                     methodName = memberAccess.Name.Identifier.ValueText;
+                    receiver = memberAccess.Expression;
                     break;
                 default:
                     return null;
@@ -118,17 +130,19 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
                 return null;
             }
             List<string> args = [.. arguments.Select(a => a.ToString())];
+            bool hasManagerContext = arguments.Count > 0 &&
+                IsManagerSystemContext(model, arguments[0].Expression, receiver, cancellationToken);
 
             string text;
             switch (methodName)
             {
-                case "AddPredefinedNodeAsync" when args.Count is 1 or 2:
+                case "AddPredefinedNodeAsync" when args.Count is 1 or 2 && IsAwaitedOrStatement(invocation):
                     text = Call(editor, "AddNodeAsync", args[0], kNoModelChange, Optional(args, 1));
                     break;
                 case "AddNode" or "AddPredefinedNodeSynchronously" when args.Count == 1:
                     text = Call(editor, "AddNode", args[0], kNoModelChange);
                     break;
-                case "CreateNodeAsync" when args.Count is 5 or 6:
+                case "CreateNodeAsync" when args.Count is 5 or 6 && hasManagerContext:
                     text = Call(editor, "CreateInstanceAsync", args[1], args[2], args[3], args[4], Optional(args, 5));
                     break;
                 case "DeleteNodeAsync" when args.Count is 2 or 3:
@@ -142,7 +156,7 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
                         "new global::Opc.Ua.Server.RemoveNodeOptions { EmitModelChange = " + args[2] + " }",
                         args[3]);
                     break;
-                case "ReplacePredefinedInstanceSubtypeAsync" when args.Count is >= 3 and <= 6:
+                case "ReplacePredefinedInstanceSubtypeAsync" when args.Count is >= 3 and <= 6 && hasManagerContext:
                     text = Call(
                         editor,
                         "ReplaceInstanceAsync",
@@ -198,6 +212,69 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
                 SyntaxFactory.ParenthesizedExpression(newAwait),
                 SyntaxFactory.IdentifierName("NodeId"));
             return (awaitExpression, nodeId.WithTriviaFrom(awaitExpression));
+        }
+
+        /// <summary>
+        /// Whether the call's task is awaited as a statement or the call is a statement of
+        /// its own, so the result type of the replacement does not matter.
+        /// </summary>
+        private static bool IsAwaitedOrStatement(InvocationExpressionSyntax invocation)
+        {
+            SyntaxNode call = invocation;
+            if (call.Parent is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "ConfigureAwait" } configure &&
+                configure.Parent is InvocationExpressionSyntax configureCall)
+            {
+                call = configureCall;
+            }
+            if (call.Parent is AwaitExpressionSyntax awaitExpression)
+            {
+                call = awaitExpression;
+            }
+            return call.Parent is ExpressionStatementSyntax;
+        }
+
+        /// <summary>
+        /// Whether a context argument is <c>null</c> or the <c>SystemContext</c> of the manager
+        /// the helper is called on: <c>SystemContext</c> or <c>this.SystemContext</c> for an
+        /// unqualified call, <c>x.SystemContext</c> for <c>x.Helper(...)</c>.
+        /// </summary>
+        private static bool IsManagerSystemContext(
+            SemanticModel model,
+            ExpressionSyntax argument,
+            ExpressionSyntax receiver,
+            CancellationToken cancellationToken)
+        {
+            argument = Unparenthesize(argument);
+            if (argument.IsKind(SyntaxKind.NullLiteralExpression) ||
+                argument.IsKind(SyntaxKind.DefaultLiteralExpression))
+            {
+                return true;
+            }
+            if (model.GetSymbolInfo(argument, cancellationToken).Symbol is not IPropertySymbol property ||
+                property.Name != "SystemContext" ||
+                property.OriginalDefinition.ContainingType?.ToDisplayString() != kNodeManager)
+            {
+                return false;
+            }
+
+            ExpressionSyntax contextOwner = argument is MemberAccessExpressionSyntax memberAccess
+                ? Unparenthesize(memberAccess.Expression)
+                : null;
+            if (receiver is null or ThisExpressionSyntax)
+            {
+                return contextOwner is null or ThisExpressionSyntax;
+            }
+            return contextOwner is IdentifierNameSyntax &&
+                SyntaxFactory.AreEquivalent(contextOwner, Unparenthesize(receiver));
+        }
+
+        private static ExpressionSyntax Unparenthesize(ExpressionSyntax expression)
+        {
+            while (expression is ParenthesizedExpressionSyntax parenthesized)
+            {
+                expression = parenthesized.Expression;
+            }
+            return expression;
         }
 
         private static string ReplaceOptions(string newChildNodeIds, string onReplaced, bool hasCancellationToken)
