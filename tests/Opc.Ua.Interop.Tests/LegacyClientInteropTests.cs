@@ -91,6 +91,37 @@ namespace Opc.Ua.Interop.Tests
             "CloseSession"
         ];
 
+        /// <summary>
+        /// Checks of the remaining Interoperability lab cases; only the 1.5
+        /// peer implements them.
+        /// </summary>
+        private static readonly string[] s_labChecks =
+        [
+            "Connect",
+            "ActivateSessionChangeUser",
+            "BrowseReferenceFilter",
+            "BrowseNodeClassFilter",
+            "BrowseResultMaskFilter",
+            "TranslateBrowsePathNonHierarchical",
+            "RegisterUaNodes",
+            "ReadMaxAge",
+            "ReadDataEncoding",
+            "StandardFolders",
+            "StandardTypes",
+            "MultipleSessions",
+            "SubscriptionEmptyKeepAlive",
+            "SubscriptionModify",
+            "SubscriptionSetPublishingMode",
+            "PublishParallel",
+            "SubscriptionDelete",
+            "MonitoringModeSampling",
+            "NodeManagementReferences",
+            "ConditionTypesBrowse",
+            "ConditionEnableDisable",
+            "AlarmConfirm",
+            "CloseSession"
+        ];
+
         private static readonly Dictionary<string, (string Policy, MessageSecurityMode Mode, bool UserName)>
             s_securityConfigurations = new()
             {
@@ -122,19 +153,194 @@ namespace Opc.Ua.Interop.Tests
             {
                 foreach (string check in s_basicChecks)
                 {
-                    yield return new TestCaseData(configuration, check);
+                    var data = new TestCaseData(configuration, check);
+                    if (check == "Connect")
+                    {
+                        if (configuration == "None")
+                        {
+                            data.SetProperty("Compliance", "Interoperability | Session-NoSecurity");
+                        }
+                        if (configuration.EndsWith("-UserName", StringComparison.Ordinal))
+                        {
+                            data.SetProperty("Compliance", "Interoperability | Session-UsernamePassword");
+                        }
+                    }
+                    yield return Tag(data, check);
                 }
             }
         }
 
         public static IEnumerable<TestCaseData> ExtendedCases()
         {
-            return s_extendedChecks.Select(check => new TestCaseData(check));
+            return s_extendedChecks.Select(check => Tag(new TestCaseData(check), check));
         }
 
         public static IEnumerable<TestCaseData> FeatureCases()
         {
-            return s_featureChecks.Select(check => new TestCaseData(check));
+            return s_featureChecks.Select(check => Tag(new TestCaseData(check), check));
+        }
+
+        public static IEnumerable<TestCaseData> LabCases()
+        {
+            return s_labChecks.Select(check => Tag(new TestCaseData(check), check));
+        }
+
+        /// <summary>
+        /// Marks a peer check with the Interoperability test cases of the
+        /// OPC Foundation server test lab (test suite 3335) that it covers.
+        /// </summary>
+        private static TestCaseData Tag(TestCaseData data, string check)
+        {
+            switch (check)
+            {
+                case "Connect":
+                    data.SetProperty("Compliance", "Interoperability | Discovery-GetEndpoints");
+                    data.SetProperty("Compliance", "Interoperability | Session-ActivateSession");
+                    break;
+                case "ReadServerStatusStructure":
+                    data.SetProperty("Compliance", "Interoperability | Attributes-ReadUaNodes");
+                    break;
+                case "BrowseObjectsFolder":
+                    data.SetProperty("Compliance", "Interoperability | View-BrowseSingleNode");
+                    break;
+                case "TranslateBrowsePath":
+                    data.SetProperty("Compliance", "Interoperability | View-TranslateBPNID");
+                    break;
+                case "ReadScalars":
+                case "ReadAttributes":
+                    data.SetProperty("Compliance", "Interoperability | Attributes-ReadVendorNodes");
+                    break;
+                case "WriteAndReadBack":
+                    data.SetProperty("Compliance", "Interoperability | Attributes-WriteAttributes");
+                    break;
+                case "CallMethods":
+                    data.SetProperty("Compliance", "Interoperability | Method-Generic");
+                    break;
+                case "Subscription":
+                    data.SetProperty("Compliance", "Interoperability | Subscription-PublishValueChanges");
+                    data.SetProperty("Compliance", "Interoperability | DataChange-MonitoredItems");
+                    break;
+                case "CloseSession":
+                    data.SetProperty("Compliance", "Interoperability | Session-Close");
+                    break;
+                case "ComplexTypes":
+                    data.SetProperty("Compliance", "Interoperability | View-BrowseMultipleNodes");
+                    break;
+                case "BrowseContinuationPoints":
+                    data.SetProperty("Compliance", "Interoperability | View-BrowseNextCP");
+                    break;
+                case "EventSubscription":
+                    data.SetProperty("Compliance", "Interoperability | Eventing-SubscribeServer");
+                    data.SetProperty("Compliance", "Interoperability | Eventing-SubscribeFilter");
+                    data.SetProperty("Compliance", "Interoperability | Eventing-Publish");
+                    break;
+                case "ConditionRefresh":
+                    data.SetProperty("Compliance", "Interoperability | AC-Refresh");
+                    break;
+                case "AlarmAcknowledge":
+                    data.SetProperty("Compliance", "Interoperability | AC-Ack");
+                    data.SetProperty("Compliance", "Interoperability | AC-Publish");
+                    data.SetProperty("Compliance", "Interoperability | AC-FilterMonitoredItems");
+                    data.SetProperty("Compliance", "Interoperability | Eventing-SusbcribeNonServer");
+                    break;
+                case "DeadbandFilter":
+                    data.SetProperty("Compliance", "Interoperability | DataChange-AbsoluteDeadband");
+                    break;
+                case "Triggering":
+                    data.SetProperty("Compliance", "Interoperability | DataChange-Triggering");
+                    break;
+                case "Republish":
+                    data.SetProperty("Compliance", "Interoperability | Subscription-Republish");
+                    break;
+                case "TransferSubscription":
+                    data.SetProperty("Compliance", "Interoperability | Redundancy-TransferSub");
+                    break;
+                case "WrongPasswordRejected":
+                    data.SetProperty("Compliance", "Interoperability | Session-UsernamePassword");
+                    break;
+                case "RegisterNodes":
+                    data.SetProperty("Compliance", "Interoperability | View-RegisterVendorNodes");
+                    break;
+                case "NodeManagement":
+                    data.SetProperty("Compliance", "Interoperability | NodeManagement-Add");
+                    data.SetProperty("Compliance", "Interoperability | NodeManagement-Delete");
+                    data.SetProperty("Compliance", "Runtime Changes | 002");
+                    break;
+                case "IndexRange":
+                    data.SetProperty("Compliance", "Interoperability | Attributes-ReadArray");
+                    break;
+                case "FindServers":
+                    data.SetProperty("Compliance", "Interoperability | Discovery-ConnectLDS");
+                    data.SetProperty("Compliance", "Interoperability | Discovery-GetEndpoints");
+                    break;
+                case "ActivateSessionChangeUser":
+                    data.SetProperty("Compliance", "Interoperability | Session-ActivateSessionChangeUser");
+                    break;
+                case "BrowseReferenceFilter":
+                    data.SetProperty("Compliance", "Interoperability | View-BrowseReferenceFilter");
+                    break;
+                case "BrowseNodeClassFilter":
+                    data.SetProperty("Compliance", "Interoperability | View-BrowseNodeClassFilter");
+                    break;
+                case "BrowseResultMaskFilter":
+                    data.SetProperty("Compliance", "Interoperability | View-BrowseResultMaskFilter");
+                    break;
+                case "TranslateBrowsePathNonHierarchical":
+                    data.SetProperty("Compliance", "Interoperability | View-TranslateBPNIDNonHier");
+                    break;
+                case "RegisterUaNodes":
+                    data.SetProperty("Compliance", "Interoperability | View-RegisterUaNodes");
+                    break;
+                case "ReadMaxAge":
+                    data.SetProperty("Compliance", "Interoperability | Attributes-ReadMaxAge");
+                    break;
+                case "ReadDataEncoding":
+                    data.SetProperty("Compliance", "Interoperability | Attributes-ReadEncoding");
+                    break;
+                case "StandardFolders":
+                    data.SetProperty("Compliance", "Interoperability | InformationModel-StandardFolders");
+                    break;
+                case "StandardTypes":
+                    data.SetProperty("Compliance", "Interoperability | InformationModel-StandardTypes");
+                    break;
+                case "MultipleSessions":
+                    data.SetProperty("Compliance", "Interoperability | Session-Multiple");
+                    break;
+                case "SubscriptionEmptyKeepAlive":
+                    data.SetProperty("Compliance", "Interoperability | Subscription-Empty");
+                    data.SetProperty("Compliance", "Interoperability | Subscription-PublishKeepAlive");
+                    break;
+                case "SubscriptionModify":
+                    data.SetProperty("Compliance", "Interoperability | Subscription-Modify");
+                    break;
+                case "SubscriptionSetPublishingMode":
+                    data.SetProperty("Compliance", "Interoperability | Subscription-SetPublishingMode");
+                    data.SetProperty("Compliance", "Interoperability | DataChange-Publishing");
+                    break;
+                case "PublishParallel":
+                    data.SetProperty("Compliance", "Interoperability | Subscription-PublishParallel");
+                    break;
+                case "SubscriptionDelete":
+                    data.SetProperty("Compliance", "Interoperability | Subscription-Delete");
+                    break;
+                case "MonitoringModeSampling":
+                    data.SetProperty("Compliance", "Interoperability | DataChange-Sampling");
+                    break;
+                case "NodeManagementReferences":
+                    data.SetProperty("Compliance", "Interoperability | NodeManagement-AddRef");
+                    data.SetProperty("Compliance", "Interoperability | NodeManagement-DeleteRef");
+                    break;
+                case "ConditionTypesBrowse":
+                    data.SetProperty("Compliance", "Interoperability | AC-BrowseTypes");
+                    break;
+                case "ConditionEnableDisable":
+                    data.SetProperty("Compliance", "Interoperability | AC-MethodEnabling");
+                    break;
+                case "AlarmConfirm":
+                    data.SetProperty("Compliance", "Interoperability | AC-Confirm");
+                    break;
+            }
+            return data;
         }
 
         [OneTimeSetUp]
@@ -273,6 +479,34 @@ namespace Opc.Ua.Interop.Tests
                     "--x509-user-cert", m_x509UserCertificatePath,
                     "--x509-user-cert-der", m_x509UserCertificateDerPath,
                     "--x509-user-key-pem", m_x509UserKeyPemPath
+                ]).ConfigureAwait(false);
+            run.AssertPassed(check);
+        }
+
+        /// <summary>
+        /// The 1.5 client's checks for the Interoperability cases of the
+        /// server test lab that the other runs do not cover (view filters,
+        /// session user change, the subscription services one by one,
+        /// references, condition types, Enable/Disable and Confirm), on a
+        /// Basic256Sha256 SignAndEncrypt channel. Only the 1.5 peer
+        /// implements them; the test is skipped with a foreign peer.
+        /// </summary>
+        [Test]
+        [TestCaseSource(nameof(LabCases))]
+        public async Task LegacyClientLabCheckAsync(string check)
+        {
+            string? peer = Environment.GetEnvironmentVariable(LegacyPeerProcess.PeerPathVariable);
+            if (!string.IsNullOrEmpty(peer) &&
+                !peer.EndsWith("Opc.Ua.Interop.LegacyPeer.dll", StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.Ignore("Only the 1.5 peer implements the interoperability lab checks.");
+            }
+            PeerRun run = await GetRunAsync(
+                "lab",
+                [
+                    "--policy", SecurityPolicies.Basic256Sha256,
+                    "--mode", nameof(MessageSecurityMode.SignAndEncrypt),
+                    "--checks", string.Join(",", s_labChecks)
                 ]).ConfigureAwait(false);
             run.AssertPassed(check);
         }
