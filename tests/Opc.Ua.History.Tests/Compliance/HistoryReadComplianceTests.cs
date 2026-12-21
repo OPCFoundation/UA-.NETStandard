@@ -466,7 +466,7 @@ namespace Opc.Ua.History.Tests.Compliance
             DataValue cpLimit = await ReadValueAsync(VariableIds.Server_ServerCapabilities_MaxHistoryContinuationPoints).ConfigureAwait(false);
             cpLimit.WrappedValue.TryGetValue(out ushort maxContinuationPoints);
             int count = maxContinuationPoints == 0 ? Math.Min(full, 100) : Math.Min(full, (int)maxContinuationPoints);
-            HistoryReadValueId[] nodes = allNodes[..count];
+            HistoryReadValueId[] nodes = [.. allNodes.Take(count)];
 
             HistoryReadResponse read = await ReadAsync(
                 new ReadRawModifiedDetails { StartTime = Sample(0), EndTime = DateTime.UtcNow, NumValuesPerNode = 1 },
