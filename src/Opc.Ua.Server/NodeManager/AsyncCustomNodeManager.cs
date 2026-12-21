@@ -5998,7 +5998,7 @@ namespace Opc.Ua.Server
                             .ConfigureAwait(false);
                     }
 
-                    value = StampReadTimestamps(nodeToRead.AttributeId, value, readTime);
+                    value = StampReadTimestamps(nodeToRead.AttributeId, value, error, readTime);
                 }
 
                 operation.SetResult(value, error);
@@ -6108,13 +6108,26 @@ namespace Opc.Ua.Server
         /// keeps ServerTimestamp aligned with SourceTimestamp (issue #2771); a
         /// stored/static value is verified now, so ServerTimestamp is stamped with the
         /// current read time to keep it within the requested MaxAge.
+        /// A failed read gets no SourceTimestamp the source did not report: it is no sample of
+        /// the value, and an aggregate monitored item that samples through this read reports it
+        /// as a sampling error instead of passing it to its calculator. A value with a Bad
+        /// StatusCode has the SourceTimestamp of the variable.
         /// </remarks>
-        private static DataValue StampReadTimestamps(uint attributeId, DataValue value, DateTimeUtc readTime)
+        private static DataValue StampReadTimestamps(
+            uint attributeId,
+            DataValue value,
+            ServiceResult? error,
+            DateTimeUtc readTime)
         {
             if (attributeId == Attributes.Value)
             {
                 if (value.SourceTimestamp == DateTimeUtc.MinValue)
                 {
+                    if (ServiceResult.IsBad(error))
+                    {
+                        return value.WithServerTimestamp(readTime);
+                    }
+
                     value = value.WithSourceTimestamp(readTime);
                 }
                 return value.WithServerTimestamp(
@@ -6199,7 +6212,7 @@ namespace Opc.Ua.Server
                 (ServiceResult error, DataValue value) = variable.CompleteValueRead(
                     systemContext, read.Request, results[ii], new DataValue());
                 AttributeMiddlewarePipeline.OnRead(middleware, read.Access, ref value, ref error);
-                value = StampReadTimestamps(Attributes.Value, value, read.ReadTime);
+                value = StampReadTimestamps(Attributes.Value, value, error, read.ReadTime);
 
                 ReadOperation operation = operations.Span[read.Index];
                 operation.SetResult(value, error);
