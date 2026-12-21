@@ -115,6 +115,8 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        [Property("Compliance", "Security Invalid user token | 001")]
+        [Property("Compliance", "Security User Name Password | 014")]
         public async Task ClientIsLockedOutAfterFiveFailedAttemptsAsync()
         {
             const string sessionName = nameof(ClientIsLockedOutAfterFiveFailedAttemptsAsync);
@@ -473,6 +475,7 @@ namespace Opc.Ua.Server.Tests
 
         [TestCase(true)]
         [TestCase(false)]
+        [Property("Compliance", "Security User Name Password | 013")]
         public async Task UnsecuredLockoutUsesObservedPeerInsteadOfApplicationUriAsync(bool hasPeerAddress)
         {
             const string sessionName = nameof(UnsecuredLockoutUsesObservedPeerInsteadOfApplicationUriAsync);

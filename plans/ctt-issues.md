@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # CTT (Compliance Test Tool) failing test cases
 
 This file lists the test cases of CTT 1.05.06 (scripts 1.05.513) that fail, warn or skip against the OPC
@@ -324,7 +327,12 @@ Tests skipped because of reference server sample-data gaps or missing CTT projec
   channels without a Session idle for about 51 s. The server closes such channels after `ChannelLifetime`
   (default 30 s); `Ctt.ReferenceServer.Config.xml` sets 120000, and both pass (`005.js` keeps the C50 warning).
 - **Security coverage.**
-  - 50 of the 53 Security General CUs contain only *Not Implemented* test cases.
+  - 50 of the 53 Security General CUs contain only *Not Implemented* test cases (`notImplementedMessageBox`
+    stubs in scripts 1.05.513; no project setting enables them). The Server test suite cases behind them are
+    covered by NUnit tests tagged `[Property("Compliance", ...)]`.
+  - Security Aes128-Sha256-RsaOaep and Aes256-Sha256-RsaPss need Aes endpoints (`initialize.js` skips
+    otherwise); `Ctt.ReferenceServer.Config.xml` offers both with Sign and SignAndEncrypt. Basic 128Rsa15 and
+    Basic 256 skip on purpose: the deprecated policies stay disabled (Security Policy Required 003).
   - Certificate Validation `004.js` skips because the CTT cannot send an empty client certificate.
   - `049.js`/`050.js` need the deprecated Basic128Rsa15 policy.
   - Security User Anonymous `003.js` needs a secure endpoint without Anonymous.

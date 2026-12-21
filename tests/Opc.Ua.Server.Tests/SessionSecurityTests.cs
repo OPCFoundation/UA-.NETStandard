@@ -310,6 +310,8 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        [Property("Compliance", "Security User Anonymous | 003")]
+        [Property("Compliance", "Security Administration | 002")]
         public async Task ActivateSessionRejectsAnonymousWhenEndpointOmitsAnonymousPolicyAsync()
         {
             var endpoint = new EndpointDescription
@@ -1579,6 +1581,7 @@ namespace Opc.Ua.Server.Tests
         [TestCase(SecurityPolicies.Basic256Sha256, true)]
         [TestCase(SecurityPolicies.None, false)]
         [TestCase("None", false)]
+        [Property("Compliance", "Security Invalid user token | 002")]
         public async Task UserCertificateLockoutUsesCertificateOnlyWithProofOfPossessionAsync(
             string userTokenSecurityPolicyUri,
             bool verifiesPossession)

@@ -774,6 +774,7 @@ namespace Opc.Ua.Gds.Tests
 
         [Test]
         [DependsOnTest(nameof(CreateSigningRequestNullParmsWithNewPrivateKeyAsync), AllowFailure = true)]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | 008")]
         public async Task CreateSigningRequestAllParmsWithNewPrivateKeyAsync()
         {
             await ConnectPushClientAsync(true).ConfigureAwait(false);
@@ -970,6 +971,9 @@ namespace Opc.Ua.Gds.Tests
 
         [Test]
         [DependsOnTest(nameof(UpdateCertificateCASignedRegeneratePrivateKeyAsync), AllowFailure = true)]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | 017")]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | 020")]
+        [Property("Compliance", "Security Certificate Administration | 005")]
         public async Task UpdateCertificateCASignedAsync()
         {
             await UpdateCertificateCASignedAsync(false).ConfigureAwait(false);
@@ -1078,6 +1082,8 @@ namespace Opc.Ua.Gds.Tests
 
         [Test]
         [DependsOnTest(nameof(UpdateCertificateCASignedAsync), AllowFailure = true)]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | 016")]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | 019")]
         public async Task UpdateCertificateSelfSignedPFXAsync()
         {
             await UpdateCertificateSelfSignedAsync("PFX").ConfigureAwait(false);
@@ -1163,6 +1169,7 @@ namespace Opc.Ua.Gds.Tests
 
         [Test]
         [DependsOnTest(nameof(UpdateCertificateSelfSignedPEMAsync), AllowFailure = true)]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | 009")]
         public async Task UpdateCertificateNewKeyPairPFXAsync()
         {
             await UpdateCertificateWithNewKeyPairAsync("PFX").ConfigureAwait(false);

@@ -348,6 +348,8 @@ namespace Opc.Ua.Gds.Tests
         [TestCase(0)]
         [TestCase(16)]
         [TestCase(31)]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | Err-004")]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | Err-005")]
         public async Task SigningRequestWithRegeneratedKeyRequiresLongNonceAsync(int nonceLength)
         {
             ISession session = await OpenAdminSessionAsync().ConfigureAwait(false);
@@ -403,6 +405,511 @@ namespace Opc.Ua.Gds.Tests
             Assert.That(read.IssuerCrls.Count, Is.Zero, "the CRLs of the removed CA must be removed as well");
             Assert.That(read.TrustedCertificates.Count, Is.EqualTo(1));
         }
+
+        /// <summary>
+        /// OPC 10000-12 §7.10.3: one ServerConfiguration instance is a
+        /// HasComponent of the Server Object, is a ServerConfigurationType,
+        /// and has the mandatory Properties and Methods; its CertificateGroups
+        /// contain the DefaultApplicationGroup with a TrustList and
+        /// CertificateTypes.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | 001")]
+        public async Task ServerConfigurationInformationModelAsync()
+        {
+            ISession session = await OpenAdminSessionAsync().ConfigureAwait(false);
+
+            ArrayOf<ReferenceDescription> serverChildren = await BrowseAsync(
+                session, OpcUa.ObjectIds.Server, OpcUa.ReferenceTypeIds.HasComponent).ConfigureAwait(false);
+            ReferenceDescription[] configurations = serverChildren.ToArray()!
+                .Where(r => r.BrowseName.Name == OpcUa.BrowseNames.ServerConfiguration)
+                .ToArray();
+            Assert.That(configurations, Has.Length.EqualTo(1));
+            Assert.That(
+                ExpandedNodeId.ToNodeId(configurations[0].TypeDefinition, session.NamespaceUris),
+                Is.EqualTo(OpcUa.ObjectTypeIds.ServerConfigurationType));
+
+            ArrayOf<ReferenceDescription> children = await BrowseAsync(
+                session, OpcUa.ObjectIds.ServerConfiguration, OpcUa.ReferenceTypeIds.HierarchicalReferences)
+                .ConfigureAwait(false);
+            string[] names = children.ToArray()!.Select(r => r.BrowseName.Name!).ToArray();
+            Assert.That(names, Is.SupersetOf(new[]
+            {
+                OpcUa.BrowseNames.CertificateGroups,
+                OpcUa.BrowseNames.ServerCapabilities,
+                OpcUa.BrowseNames.SupportedPrivateKeyFormats,
+                OpcUa.BrowseNames.MaxTrustListSize,
+                OpcUa.BrowseNames.MulticastDnsEnabled,
+                OpcUa.BrowseNames.UpdateCertificate,
+                OpcUa.BrowseNames.ApplyChanges,
+                OpcUa.BrowseNames.CreateSigningRequest,
+                OpcUa.BrowseNames.GetRejectedList
+            }));
+
+            ArrayOf<ReferenceDescription> groups = await BrowseAsync(
+                session, OpcUa.ObjectIds.ServerConfiguration_CertificateGroups,
+                OpcUa.ReferenceTypeIds.HierarchicalReferences).ConfigureAwait(false);
+            Assert.That(
+                groups.ToArray()!.Select(r => r.BrowseName.Name),
+                Does.Contain(OpcUa.BrowseNames.DefaultApplicationGroup));
+
+            ArrayOf<ReferenceDescription> appGroup = await BrowseAsync(
+                session, OpcUa.ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup,
+                OpcUa.ReferenceTypeIds.HierarchicalReferences).ConfigureAwait(false);
+            Assert.That(
+                appGroup.ToArray()!.Select(r => r.BrowseName.Name),
+                Is.SupersetOf(new[] { OpcUa.BrowseNames.TrustList, OpcUa.BrowseNames.CertificateTypes }));
+        }
+
+        /// <summary>
+        /// A Session without administrative rights can browse to the
+        /// ServerConfiguration Object and its immediate children.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | 002")]
+        public async Task NonAdministratorCanBrowseServerConfigurationAsync()
+        {
+            ISession session = await OpenSessionAsync(m_pushClient.AppUser).ConfigureAwait(false);
+            Assert.That(session.Identity.TokenType, Is.Not.EqualTo(UserTokenType.UserName));
+
+            ArrayOf<ReferenceDescription> serverChildren = await BrowseAsync(
+                session, OpcUa.ObjectIds.Server, OpcUa.ReferenceTypeIds.HierarchicalReferences).ConfigureAwait(false);
+            Assert.That(
+                serverChildren.ToArray()!.Select(r => r.BrowseName.Name),
+                Does.Contain(OpcUa.BrowseNames.ServerConfiguration));
+
+            ArrayOf<ReferenceDescription> children = await BrowseAsync(
+                session, OpcUa.ObjectIds.ServerConfiguration, OpcUa.ReferenceTypeIds.HierarchicalReferences)
+                .ConfigureAwait(false);
+            Assert.That(
+                children.ToArray()!.Select(r => r.BrowseName.Name),
+                Is.SupersetOf(new[]
+                {
+                    OpcUa.BrowseNames.CertificateGroups,
+                    OpcUa.BrowseNames.ServerCapabilities,
+                    OpcUa.BrowseNames.SupportedPrivateKeyFormats
+                }));
+        }
+
+        /// <summary>
+        /// OPC 10000-12 §7.10.3: ServerCapabilities, SupportedPrivateKeyFormats,
+        /// MaxTrustListSize and MulticastDnsEnabled are readable and match
+        /// the server configuration; MulticastDnsEnabled is read-only here and
+        /// reflects that the GDS test server does not announce over mDNS.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | 003")]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | 010")]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | 012")]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | 013")]
+        public async Task ServerConfigurationPropertiesAreReadableAsync()
+        {
+            ISession session = await OpenAdminSessionAsync().ConfigureAwait(false);
+
+            DataValue capabilities = await session.ReadValueAsync(
+                OpcUa.VariableIds.ServerConfiguration_ServerCapabilities).ConfigureAwait(false);
+            Assert.That(StatusCode.IsGood(capabilities.StatusCode), Is.True);
+            Assert.That(capabilities.WrappedValue.TryGetValue(out ArrayOf<string> _), Is.True);
+
+            DataValue formats = await session.ReadValueAsync(
+                OpcUa.VariableIds.ServerConfiguration_SupportedPrivateKeyFormats).ConfigureAwait(false);
+            Assert.That(formats.WrappedValue.TryGetValue(out ArrayOf<string> keyFormats), Is.True);
+            Assert.That(keyFormats.ToArray(), Is.SubsetOf(s_privateKeyFormats));
+            Assert.That(keyFormats.Count, Is.GreaterThan(0));
+
+            DataValue maxTrustListSize = await session.ReadValueAsync(
+                OpcUa.VariableIds.ServerConfiguration_MaxTrustListSize).ConfigureAwait(false);
+            Assert.That(maxTrustListSize.WrappedValue.TryGetValue(out uint maxSize), Is.True);
+            // MaxTrustListSize 0 is configured, the server advertises its
+            // enforced safety ceiling instead of "unlimited".
+            Assert.That(maxSize, Is.GreaterThan(0u));
+
+            DataValue multicast = await session.ReadValueAsync(
+                OpcUa.VariableIds.ServerConfiguration_MulticastDnsEnabled).ConfigureAwait(false);
+            Assert.That(multicast.WrappedValue.TryGetValue(out bool multicastEnabled), Is.True);
+            Assert.That(multicastEnabled, Is.False, "the GDS test server has no mDNS announcer");
+        }
+
+        /// <summary>
+        /// OPC 10000-12 §7.10.10: CreateSigningRequest returns a verifiable
+        /// PKCS #10 request for every CertificateType of every
+        /// CertificateGroup, keeping the current subject when none is given.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | 006")]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | 022")]
+        public async Task SigningRequestForEveryCertificateGroupAndTypeAsync()
+        {
+            ISession session = await OpenAdminSessionAsync().ConfigureAwait(false);
+            ArrayOf<ReferenceDescription> groups = await BrowseAsync(
+                session, OpcUa.ObjectIds.ServerConfiguration_CertificateGroups,
+                OpcUa.ReferenceTypeIds.HierarchicalReferences).ConfigureAwait(false);
+            int requests = 0;
+            foreach (ReferenceDescription group in groups.ToArray()!)
+            {
+                var groupId = ExpandedNodeId.ToNodeId(group.NodeId, session.NamespaceUris);
+                ArrayOf<ReferenceDescription> members = await BrowseAsync(
+                    session, groupId, OpcUa.ReferenceTypeIds.HasProperty).ConfigureAwait(false);
+                ReferenceDescription? types = members.ToArray()!
+                    .FirstOrDefault(r => r.BrowseName.Name == OpcUa.BrowseNames.CertificateTypes);
+                if (types == null)
+                {
+                    continue;
+                }
+                DataValue typesValue = await session.ReadValueAsync(
+                    ExpandedNodeId.ToNodeId(types.NodeId, session.NamespaceUris)).ConfigureAwait(false);
+                if (!typesValue.WrappedValue.TryGetValue(out ArrayOf<NodeId> certificateTypes))
+                {
+                    continue;
+                }
+                foreach (NodeId certificateType in certificateTypes.ToArray()!)
+                {
+                    if (CryptoUtils.GetCurveFromCertificateTypeId(certificateType) != null)
+                    {
+                        // ECC requests are covered by PushTest per curve.
+                        continue;
+                    }
+                    ByteString csr = await ServerConfiguration(session).CreateSigningRequestAsync(
+                        groupId, certificateType, null!, false, default).ConfigureAwait(false);
+                    var request = new Pkcs10CertificationRequest(csr.ToArray());
+                    Assert.That(request.Verify(), Is.True, $"{group.BrowseName} {certificateType}");
+                    requests++;
+                }
+            }
+            Assert.That(requests, Is.GreaterThan(0));
+        }
+
+        /// <summary>
+        /// OPC 10000-12 §7.10.10: CreateSigningRequest rejects a CertificateTypeId
+        /// that is not a certificate type, an unknown CertificateGroupId and a
+        /// SubjectName that is not a distinguished name with Bad_InvalidArgument.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | Err-001")]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | Err-002")]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | Err-003")]
+        public async Task SigningRequestRejectsInvalidArgumentsAsync()
+        {
+            ISession session = await OpenAdminSessionAsync().ConfigureAwait(false);
+            await AssertStatusAsync(
+                () => ServerConfiguration(session).CreateSigningRequestAsync(
+                    default, OpcUa.ObjectIds.Server, null!, false, default).AsTask(),
+                StatusCodes.BadInvalidArgument).ConfigureAwait(false);
+            await AssertStatusAsync(
+                () => ServerConfiguration(session).CreateSigningRequestAsync(
+                    OpcUa.ObjectIds.Server, RsaType(session), null!, false, default).AsTask(),
+                StatusCodes.BadInvalidArgument).ConfigureAwait(false);
+            await AssertStatusAsync(
+                () => ServerConfiguration(session).CreateSigningRequestAsync(
+                    default, RsaType(session), "Lorem Ipsum\u00e4", false, default).AsTask(),
+                StatusCodes.BadInvalidArgument).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// CreateSigningRequest with a regenerated key, called 100 times, keeps
+        /// returning valid requests and does not change the certificate the
+        /// server uses until UpdateCertificate/ApplyChanges.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | Err-006")]
+        public async Task RepeatedSigningRequestsKeepTheCurrentCertificateAsync()
+        {
+            ISession session = await OpenAdminSessionAsync().ConfigureAwait(false);
+            ByteString before = session.ConfiguredEndpoint.Description.ServerCertificate;
+            for (int ii = 0; ii < 100; ii++)
+            {
+                // CertificateTypeId has no default (OPC 10000-12 §7.10.10) and the
+                // DefaultApplicationGroup has several types, so it is passed.
+                ByteString csr = await ServerConfiguration(session).CreateSigningRequestAsync(
+                    default, RsaType(session), null!, true, CreateNonce(32).ToByteString()).ConfigureAwait(false);
+                Assert.That(new Pkcs10CertificationRequest(csr.ToArray()).Verify(), Is.True, $"request {ii}");
+            }
+            await CancelChangesAsync(session).ConfigureAwait(false);
+
+            ISession reconnected = await OpenAdminSessionAsync().ConfigureAwait(false);
+            using Certificate current = Certificate.FromRawData(reconnected.ConfiguredEndpoint.Description.ServerCertificate);
+            using Certificate original = Certificate.FromRawData(before);
+            Assert.That(current.Thumbprint, Is.EqualTo(original.Thumbprint));
+        }
+
+        /// <summary>
+        /// OPC 10000-12 §7.10.5: UpdateCertificate rejects a certificate with a
+        /// broken signature, and a new certificate with a key pair the server
+        /// does not hold when no private key is passed. The current certificate
+        /// stays in use.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | 018")]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | Err-008")]
+        public async Task UpdateCertificateIntegrityChecksAsync()
+        {
+            ISession session = await OpenAdminSessionAsync().ConfigureAwait(false);
+            using Certificate current = Certificate.FromRawData(session.ConfiguredEndpoint.Description.ServerCertificate);
+
+            // Self-signed with a new key, but no private key passed: the server
+            // cannot use it (Err-008).
+            using Certificate newKey = CreateServerSelfSigned(current, DateTime.UtcNow.AddDays(-1), 12, null);
+            ServiceResultException? noKey = await CatchAsync(
+                () => ServerConfiguration(session).UpdateCertificateAsync(
+                    AppGroup(session), RsaType(session), newKey.RawData.ToByteString(), default, null!, default)
+                .AsTask()).ConfigureAwait(false);
+            Assert.That(noKey, Is.Not.Null);
+            TestContext.Out.WriteLine("no private key: " + noKey!.StatusCode);
+
+            // Same certificate with one byte of the signature flipped (018 step 3).
+            byte[] tampered = newKey.RawData.ToArray();
+            tampered[^5] ^= 0xFF;
+            ServiceResultException? badSignature = await CatchAsync(
+                () => ServerConfiguration(session).UpdateCertificateAsync(
+                    AppGroup(session), RsaType(session), tampered.ToByteString(), default,
+                    "PFX", newKey.Export(X509ContentType.Pfx).ToByteString()).AsTask()).ConfigureAwait(false);
+            Assert.That(badSignature, Is.Not.Null);
+            TestContext.Out.WriteLine("bad signature: " + badSignature!.StatusCode);
+
+            await CancelChangesAsync(session).ConfigureAwait(false);
+            ISession reconnected = await OpenAdminSessionAsync().ConfigureAwait(false);
+            using Certificate after = Certificate.FromRawData(reconnected.ConfiguredEndpoint.Description.ServerCertificate);
+            Assert.That(after.Thumbprint, Is.EqualTo(current.Thumbprint));
+        }
+
+        /// <summary>
+        /// OPC 10000-12 §7.10.5: a certificate issued by an intermediate CA is
+        /// accepted with its issuer chain when the TrustList holds the chain,
+        /// and rejected when the issuers are missing or wrong and the
+        /// intermediate is not in the TrustList.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | 021")]
+        public async Task UpdateCertificateWithMultiLevelChainAsync()
+        {
+            ISession session = await OpenAdminSessionAsync().ConfigureAwait(false);
+            using Certificate root = CreateCa("CN=Push Chain Root");
+            using Certificate intermediate = CreateIntermediate(root, "CN=Push Chain Intermediate");
+            await TrustChainAsync(session, root, intermediate).ConfigureAwait(false);
+
+            session = await OpenAdminSessionAsync().ConfigureAwait(false);
+            using Certificate leaf = await CreateServerCertificateAsync(session, intermediate).ConfigureAwait(false);
+            bool applyChangesRequired = await ServerConfiguration(session).UpdateCertificateAsync(
+                AppGroup(session),
+                RsaType(session),
+                leaf.RawData.ToByteString(),
+                new[] { intermediate.RawData.ToByteString(), root.RawData.ToByteString() },
+                "PFX",
+                leaf.Export(X509ContentType.Pfx).ToByteString()).ConfigureAwait(false);
+            Assert.That(applyChangesRequired, Is.True);
+            await CancelChangesAsync(session).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The multi-level negative cases: without IssuerCertificates, or with
+        /// an unrelated CA as IssuerCertificates, the chain of a certificate
+        /// issued by an intermediate that is not in the TrustList is incomplete
+        /// and UpdateCertificate fails; the certificate stays unchanged.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | Err-009")]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | Err-010")]
+        public async Task UpdateCertificateWithMissingOrWrongIssuersFailsAsync(bool wrongIssuers)
+        {
+            ISession session = await OpenAdminSessionAsync().ConfigureAwait(false);
+            using Certificate root = CreateCa("CN=Push Missing Root");
+            using Certificate intermediate = CreateIntermediate(root, "CN=Push Missing Intermediate");
+            using Certificate unrelated = CreateCa("CN=Push Unrelated CA");
+            await TrustChainAsync(session, root, null).ConfigureAwait(false);
+
+            session = await OpenAdminSessionAsync().ConfigureAwait(false);
+            using Certificate current = Certificate.FromRawData(session.ConfiguredEndpoint.Description.ServerCertificate);
+            using Certificate leaf = await CreateServerCertificateAsync(session, intermediate).ConfigureAwait(false);
+            ArrayOf<ByteString> issuers = wrongIssuers
+                ? new ArrayOf<ByteString>(new[] { unrelated.RawData.ToByteString() })
+                : default;
+            ServiceResultException? error = await CatchAsync(
+                () => ServerConfiguration(session).UpdateCertificateAsync(
+                    AppGroup(session),
+                    RsaType(session),
+                    leaf.RawData.ToByteString(),
+                    issuers,
+                    "PFX",
+                    leaf.Export(X509ContentType.Pfx).ToByteString()).AsTask()).ConfigureAwait(false);
+            Assert.That(error, Is.Not.Null);
+            Assert.That(
+                error!.StatusCode,
+                Is.AnyOf(StatusCodes.BadCertificateChainIncomplete, StatusCodes.BadSecurityChecksFailed),
+                error.Message);
+
+            await CancelChangesAsync(session).ConfigureAwait(false);
+            ISession reconnected = await OpenAdminSessionAsync().ConfigureAwait(false);
+            using Certificate after = Certificate.FromRawData(reconnected.ConfiguredEndpoint.Description.ServerCertificate);
+            Assert.That(after.Thumbprint, Is.EqualTo(current.Thumbprint));
+        }
+
+        /// <summary>
+        /// OPC 10000-12 §7.8.2: writing more than MaxTrustListSize bytes into
+        /// the TrustList fails with Bad_RequestTooLarge and leaves the
+        /// TrustList unchanged.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | Err-007")]
+        public async Task WritingMoreThanMaxTrustListSizeFailsAsync()
+        {
+            ISession session = await OpenAdminSessionAsync().ConfigureAwait(false);
+            DataValue maxValue = await session.ReadValueAsync(
+                OpcUa.VariableIds.ServerConfiguration_MaxTrustListSize).ConfigureAwait(false);
+            Assert.That(maxValue.WrappedValue.TryGetValue(out uint maxSize), Is.True);
+            Assert.That(maxSize, Is.GreaterThan(0u));
+
+            TrustListDataType before = await ReadTrustListAsync(session, (uint)TrustListMasks.All).ConfigureAwait(false);
+            TrustListTypeClient trustList = AppTrustList(session);
+            uint handle = await trustList.OpenAsync(WriteEraseExisting).ConfigureAwait(false);
+            ServiceResultException? error = null;
+            try
+            {
+                byte[] chunk = new byte[256 * 1024];
+                long written = 0;
+                while (written <= maxSize && error == null)
+                {
+                    error = await CatchAsync(
+                        () => trustList.WriteAsync(handle, chunk.ToByteString()).AsTask()).ConfigureAwait(false);
+                    written += chunk.Length;
+                }
+            }
+            finally
+            {
+                await trustList.CloseAsync(handle).ConfigureAwait(false);
+            }
+            Assert.That(error, Is.Not.Null, "writing past MaxTrustListSize must fail");
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadRequestTooLarge), error.Message);
+
+            session = await OpenAdminSessionAsync().ConfigureAwait(false);
+            TrustListDataType read = await ReadTrustListAsync(session, (uint)TrustListMasks.All).ConfigureAwait(false);
+            Assert.That(read.TrustedCertificates.Count, Is.EqualTo(before.TrustedCertificates.Count));
+            Assert.That(read.IssuerCertificates.Count, Is.EqualTo(before.IssuerCertificates.Count));
+        }
+
+        /// <summary>
+        /// OPC 10000-12 §7.10.12: a client certificate the server rejected is
+        /// returned by GetRejectedList.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "Push Model for Global Certificate and TrustList Management | 023")]
+        public async Task GetRejectedListReturnsARejectedClientCertificateAsync()
+        {
+            // The GDS test server auto-accepts untrusted client certificates, so
+            // place a rejected certificate in its rejected store the way the
+            // certificate validator does (RejectedCertificateRetentionTests
+            // covers the validator side).
+            using Certificate rejectedCertificate = CreateSelfSigned();
+            CertificateStoreIdentifier rejectedStore =
+                m_server.Config.SecurityConfiguration.RejectedCertificateStore!;
+            using (ICertificateStore store = rejectedStore.OpenStore(m_telemetry))
+            {
+                await store.AddAsync(rejectedCertificate).ConfigureAwait(false);
+            }
+
+            ISession admin = await OpenAdminSessionAsync().ConfigureAwait(false);
+            ArrayOf<ByteString> rejected = await ServerConfiguration(admin).GetRejectedListAsync().ConfigureAwait(false);
+            Assert.That(
+                rejected.ToArray()!.Any(c => c.ToArray().AsSpan().SequenceEqual(rejectedCertificate.RawData)),
+                Is.True,
+                "the rejected certificate must be in the rejected list");
+        }
+
+        private async Task TrustChainAsync(ISession session, Certificate root, Certificate? intermediate)
+        {
+            X509CRL rootCrl = DefaultCertificateIssuer.Instance.RevokeCertificates(root, null!, null!);
+            TrustListDataType trustList = await ReadTrustListAsync(session, (uint)TrustListMasks.All).ConfigureAwait(false);
+            trustList.SpecifiedLists = (uint)TrustListMasks.All;
+            trustList.TrustedCertificates = trustList.TrustedCertificates.AddItem(root.RawData.ToByteString());
+            trustList.TrustedCrls = trustList.TrustedCrls.AddItem(rootCrl.RawData.ToByteString());
+            if (intermediate != null)
+            {
+                X509CRL intermediateCrl = DefaultCertificateIssuer.Instance.RevokeCertificates(intermediate, null!, null!);
+                trustList.IssuerCertificates = trustList.IssuerCertificates.AddItem(intermediate.RawData.ToByteString());
+                trustList.IssuerCrls = trustList.IssuerCrls.AddItem(intermediateCrl.RawData.ToByteString());
+            }
+            await PushTrustListAsync(session, trustList).ConfigureAwait(false);
+            await ApplyChangesAsync(session).ConfigureAwait(false);
+        }
+
+        private Certificate CreateServerSelfSigned(Certificate current, DateTime notBefore, int months, string? host)
+        {
+            string[] domains = host != null
+                ? new[] { host }
+                : X509Utils.GetDomainsFromCertificate(current).ToArray()!;
+            return CertificateBuilder.Create(current.SubjectName)
+                .AddExtension(new X509SubjectAltNameExtension(m_server.Config.ApplicationUri!, domains))
+                .SetNotBefore(notBefore)
+                .SetLifeTime((ushort)months)
+                .SetRSAKeySize(2048)
+                .CreateForRSA();
+        }
+
+        private static Certificate CreateIntermediate(Certificate root, string subject)
+        {
+            return CertificateBuilder
+                .Create(subject + " " + Guid.NewGuid().ToString("N")[..8])
+                .SetCAConstraint(0)
+                .SetIssuer(root)
+                .SetRSAKeySize(2048)
+                .CreateForRSA();
+        }
+
+        private async Task<ISession> OpenSessionAsync(IUserIdentity identity)
+        {
+            var factory = new DefaultSessionFactory(m_telemetry);
+            ISession session = await factory.CreateAsync(
+                m_pushClient.Config,
+                m_pushClient.PushClient.Endpoint!,
+                false,
+                false,
+                "PushComplianceTests",
+                60000,
+                identity,
+                default,
+                CancellationToken.None).ConfigureAwait(false);
+            m_sessions.Add(session);
+            return session;
+        }
+
+        private static async Task<ArrayOf<ReferenceDescription>> BrowseAsync(
+            ISession session, NodeId nodeId, NodeId referenceTypeId)
+        {
+            BrowseResponse response = await session.BrowseAsync(
+                null,
+                null,
+                0,
+                new[]
+                {
+                    new BrowseDescription
+                    {
+                        NodeId = nodeId,
+                        BrowseDirection = BrowseDirection.Forward,
+                        ReferenceTypeId = referenceTypeId,
+                        IncludeSubtypes = true,
+                        NodeClassMask = 0,
+                        ResultMask = (uint)BrowseResultMask.All
+                    }
+                }.ToArrayOf(),
+                CancellationToken.None).ConfigureAwait(false);
+            Assert.That(StatusCode.IsGood(response.Results[0].StatusCode), Is.True, nodeId.ToString());
+            return response.Results[0].References;
+        }
+
+        private static async Task<ServiceResultException?> CatchAsync(Func<Task> call)
+        {
+            try
+            {
+                await call().ConfigureAwait(false);
+                return null;
+            }
+            catch (ServiceResultException ex)
+            {
+                return ex;
+            }
+        }
+
+        private static readonly string[] s_privateKeyFormats = ["PFX", "PEM"];
 
         private const byte WriteEraseExisting = (byte)((int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting);
 
