@@ -1064,6 +1064,50 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             await removed!.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// A competing publication that commits while the conflicted candidate is disposed makes the
+        /// original capture stale, so add fails with the conflict instead of preparing again on the
+        /// newer revision.
+        /// </summary>
+        [Test]
+        public async Task AddFailsWhenCompetingPublicationCommitsBetweenAttemptsAsync()
+        {
+            await using var harness = new SocketFreePublicationHarness();
+            INodeManagerLifecycle lifecycle = harness.Server.NodeManagerLifecycle;
+            var host = new LifecycleWotProjectionHost(lifecycle);
+            long revisionBefore = lifecycle.Revision;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            WotProjectionHandle? competing = null;
+            var conflicts = new ConflictInjection(1)
+            {
+                AfterConflictDisposed = async () => competing = await host.AddAsync(
+                    AdmissionDocument("conflict-competing", "urn:wot:conflict-competing"),
+                    timeout.Token).ConfigureAwait(false)
+            };
+            var conflicted = new LifecycleWotProjectionHost(new ConflictInjectingLifecycle(lifecycle, conflicts));
+
+            await Assert.ThatAsync(
+                () => conflicted.AddAsync(
+                    AdmissionDocument("conflict-stale", "urn:wot:conflict-stale"), timeout.Token).AsTask(),
+                Throws.InstanceOf<NodeManagerLifecycleConflictException>()).ConfigureAwait(false);
+
+            Assert.That(competing, Is.Not.Null);
+            Assert.That(conflicts.Prepared, Is.EqualTo(1), "A stale capture must not be prepared again.");
+            Assert.That(lifecycle.Revision, Is.EqualTo(revisionBefore + 1),
+                "Only the competing publication may publish a routing revision.");
+            int staleNamespace = harness.Data.NamespaceUris.GetIndex("urn:wot:conflict-stale");
+            if (staleNamespace >= 0)
+            {
+                Assert.That(
+                    await harness.Data.NodeManager.FindNodeInAddressSpaceAsync(
+                        new NodeId(5000u, (ushort)staleNamespace)).ConfigureAwait(false),
+                    Is.Null);
+            }
+            LifecycleResult? removed = await host.RemoveAsync(competing!, timeout.Token).ConfigureAwait(false);
+            Assert.That(removed, Is.Not.Null);
+            await removed!.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
+        }
+
         private static TaskCompletionSource<bool> NewAdmissionSignal()
         {
             return new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1227,6 +1271,19 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             public int Prepared => Volatile.Read(ref m_prepared);
 
+            /// <summary>Runs once after the first conflicted candidate has been disposed.</summary>
+            public Func<Task>? AfterConflictDisposed { get; init; }
+
+            public Task OnConflictDisposedAsync()
+            {
+                return Interlocked.Exchange(ref m_afterConflictDisposedRan, 1) == 0 &&
+                    AfterConflictDisposed is { } callback
+                    ? callback()
+                    : Task.CompletedTask;
+            }
+
+            private int m_afterConflictDisposedRan;
+
             public void OnPrepared()
             {
                 Interlocked.Increment(ref m_prepared);
@@ -1377,15 +1434,22 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 return inner.DisposeAsync(decisionContext);
             }
 
-            public ValueTask DisposeAsync()
+            public async ValueTask DisposeAsync()
             {
-                return inner.DisposeAsync();
+                await inner.DisposeAsync().ConfigureAwait(false);
+                if (m_conflicted)
+                {
+                    await conflicts.OnConflictDisposedAsync().ConfigureAwait(false);
+                }
             }
+
+            private bool m_conflicted;
 
             private void ThrowIfConflicted()
             {
                 if (conflicts.TryConsumeConflict())
                 {
+                    m_conflicted = true;
                     throw new NodeManagerLifecycleConflictException(
                         "Serving references changed during preparation.");
                 }

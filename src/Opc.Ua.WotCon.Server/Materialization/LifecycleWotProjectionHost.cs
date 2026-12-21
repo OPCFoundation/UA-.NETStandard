@@ -142,8 +142,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// background after a registry change, while a projection adds or removes its reference
         /// on that node. The lifecycle then rejects the reservation with a
         /// <see cref="NodeManagerLifecycleConflictException"/>, nothing is published, and the
-        /// changes are prepared again from the live serving state. A conflict caused by a competing
-        /// publication still fails, so a stale capture is never rebased.
+        /// changes are prepared again from the live serving state. Every attempt prepares on the
+        /// writer captured before the first one, so a competing publication at any point, including
+        /// candidate disposal and the delay between attempts, fails the operation with the conflict:
+        /// a stale capture is never rebased onto a newer address-space revision.
         /// </remarks>
         /// <typeparam name="TResult">The result produced from the committed publication.</typeparam>
         /// <param name="changes">The projection changes to prepare and commit.</param>
@@ -154,44 +156,61 @@ namespace Opc.Ua.WotCon.Server.Materialization
             Func<PreparedPublication, ValueTask<TResult>> completeAsync,
             CancellationToken cancellationToken)
         {
-            for (int attempt = 1; ; attempt++)
+            // Capture once: the writer keeps the original revision evidence and owns the cleanup of
+            // every candidate it prepared until it is disposed.
+            ILifecycleWriter writer = await m_lifecycle.CaptureChanges().BeginAsync(cancellationToken)
+                .ConfigureAwait(false);
+            await using (writer.ConfigureAwait(false))
             {
-                PreparedPublication prepared = await PrepareStandaloneAsync(changes, null, cancellationToken)
-                    .ConfigureAwait(false);
-                await using (prepared.ConfigureAwait(false))
+                for (int attempt = 1; ; attempt++)
                 {
-                    if (await TryCommitAsync(prepared, attempt < kMaxConflictAttempts, cancellationToken)
-                        .ConfigureAwait(false))
+                    PreparedPublication prepared = await PrepareCoreAsync(
+                        changes, null, writer, null, cancellationToken).ConfigureAwait(false);
+                    NodeManagerLifecycleConflictException? conflict;
+                    await using (prepared.ConfigureAwait(false))
                     {
-                        return await completeAsync(prepared).ConfigureAwait(false);
+                        conflict = await TryCommitAsync(
+                            prepared, writer, attempt < kMaxConflictAttempts, cancellationToken)
+                            .ConfigureAwait(false);
+                        if (conflict is null)
+                        {
+                            return await completeAsync(prepared).ConfigureAwait(false);
+                        }
+                    }
+                    // Let the concurrent writer finish before preparing again from the live serving state.
+                    await Task.Delay(TimeSpan.FromMilliseconds(10 * attempt), cancellationToken)
+                        .ConfigureAwait(false);
+                    if (!writer.IsCurrent)
+                    {
+                        // A competing publication committed after the conflict: report the conflict
+                        // instead of preparing the operation against the newer address space.
+                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(conflict).Throw();
                     }
                 }
-                // Let the concurrent writer finish before preparing again from the live serving state.
-                await Task.Delay(TimeSpan.FromMilliseconds(10 * attempt), cancellationToken)
-                    .ConfigureAwait(false);
             }
         }
 
         /// <summary>
-        /// Commits a prepared publication, returning <c>false</c> when it may be prepared again
-        /// because a conflict rejected it before anything was published while its captured
-        /// address-space revision is still current. A stale capture behind a competing
+        /// Commits a prepared publication, returning the conflict when it may be prepared again
+        /// because the conflict rejected it before anything was published while the writer's
+        /// captured address-space revision is still current. A stale capture behind a competing
         /// publication is rejected, never rebased onto the newer address space.
         /// </summary>
-        private static async ValueTask<bool> TryCommitAsync(
+        private static async ValueTask<NodeManagerLifecycleConflictException?> TryCommitAsync(
             PreparedPublication prepared,
+            ILifecycleWriter writer,
             bool canRetry,
             CancellationToken cancellationToken)
         {
             try
             {
                 await prepared.CommitAsync(null, static () => { }, cancellationToken).ConfigureAwait(false);
-                return true;
+                return null;
             }
-            catch (NodeManagerLifecycleConflictException) when (
-                canRetry && !prepared.IsCommitted && prepared.OwnedWriter is { IsCurrent: true })
+            catch (NodeManagerLifecycleConflictException conflict) when (
+                canRetry && !prepared.IsCommitted && writer.IsCurrent)
             {
-                return false;
+                return conflict;
             }
         }
 
