@@ -153,7 +153,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Address Space UserWriteMask | 005")]
-        [Ignore("Server defect: Write of AccessLevelEx returns Bad_AttributeIdInvalid instead of Bad_NotWritable")]
         public async Task WriteAllAttributesPerUserWriteMaskAsync()
         {
             List<NodeId> nodes = await NodesToWalkAsync().ConfigureAwait(false);
@@ -250,7 +249,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Address Space UserWriteMask | Err-003")]
-        [Ignore("Server defect: Write of AccessLevelEx returns Bad_AttributeIdInvalid instead of Bad_NotWritable")]
         public async Task WriteNotWritableAttributesPerUserWriteMaskAsync()
         {
             NodeId node = ToNodeId(Constants.ScalarStaticInt32);
@@ -259,23 +257,37 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Address Space UserWriteMask Multilevel | 001")]
-        [Ignore("Server defect: UserWriteMask advertises DisplayName/Description but the write is Bad_UserAccessDenied")]
         public async Task UserWriteMaskMultilevelAsync()
         {
             ISession user1 = await ConnectUserAsync("user1", "password").ConfigureAwait(false);
             try
             {
-                NodeId node = RefNode(user1, "AccessRights_RolePermissions_AuthenticatedUser");
-                ArrayOf<DataValue> before = await ReadAttributesAsync(user1, node,
+                // a node without RolePermissions: the UserWriteMask of user1 allows DisplayName.
+                NodeId open = ToNodeId(Constants.ScalarStaticInt32);
+                ArrayOf<DataValue> openBefore = await ReadAttributesAsync(user1, open,
                     Attributes.UserWriteMask, Attributes.DisplayName).ConfigureAwait(false);
-                Assert.That(before[0].GetValue(0u) & (uint)AttributeWriteMask.DisplayName, Is.Not.Zero,
-                    "user1 UserWriteMask allows DisplayName");
-                StatusCode granted = await WriteAttributeAsync(user1, node, Attributes.DisplayName,
-                    before[1].WrappedValue).ConfigureAwait(false);
+                Assert.That(openBefore[0].GetValue(0u) & (uint)AttributeWriteMask.DisplayName, Is.Not.Zero,
+                    "user1 UserWriteMask allows DisplayName of the unrestricted node");
+                StatusCode granted = await WriteAttributeAsync(user1, open, Attributes.DisplayName,
+                    openBefore[1].WrappedValue).ConfigureAwait(false);
                 Assert.That(StatusCode.IsGood(granted), Is.True, $"user1 DisplayName: {granted}");
 
+                // the RolePermissions of the restricted node grant user1 no WriteAttribute
+                // permission, which the UserWriteMask reflects (OPC 10000-3 8.55).
+                NodeId node = RefNode(user1, "AccessRights_RolePermissions_AuthenticatedUser");
+                ArrayOf<DataValue> before = await ReadAttributesAsync(user1, node,
+                    Attributes.WriteMask, Attributes.UserWriteMask, Attributes.DisplayName).ConfigureAwait(false);
+                Assert.That(before[0].GetValue(0u) & (uint)AttributeWriteMask.DisplayName, Is.Not.Zero,
+                    "WriteMask allows DisplayName");
+                Assert.That(before[1].GetValue(0u) & (uint)AttributeWriteMask.DisplayName, Is.Zero,
+                    "user1 UserWriteMask must not allow DisplayName without the WriteAttribute permission");
+                StatusCode restricted = await WriteAttributeAsync(user1, node, Attributes.DisplayName,
+                    before[2].WrappedValue).ConfigureAwait(false);
+                Assert.That(restricted == StatusCodes.BadUserAccessDenied || restricted == StatusCodes.BadNotWritable,
+                    Is.True, $"user1 DisplayName: {restricted}");
+
                 StatusCode denied = await WriteAttributeAsync(Session, node, Attributes.DisplayName,
-                    before[1].WrappedValue).ConfigureAwait(false);
+                    before[2].WrappedValue).ConfigureAwait(false);
                 Assert.That(denied == StatusCodes.BadUserAccessDenied || denied == StatusCodes.BadNotWritable,
                     Is.True, $"anonymous DisplayName: {denied}");
             }
@@ -296,7 +308,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Address Space WriteMask | 002")]
-        [Ignore("Server defect: Write of AccessLevelEx returns Bad_AttributeIdInvalid instead of Bad_NotWritable")]
         public async Task WriteNotWritableAttributesPerWriteMaskAsync()
         {
             NodeId node = ToNodeId(Constants.ScalarStaticInt32);
