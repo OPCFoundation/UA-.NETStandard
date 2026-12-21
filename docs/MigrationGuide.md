@@ -254,7 +254,10 @@ The compatibility shim of the [migration analyzer](#migration-analyzer)
 package restores the 2.0.3 `OperationContext.SaveHistoryContinuationPoint`,
 `RestoreHistoryContinuationPoint` and
 `HistorianDispatcher.ReleaseContinuationPoint` as `[Obsolete]` members that
-block on the asynchronous ones. The 2.0.3 `ISessionContinuationPoints` history
+block on the asynchronous ones. The save and restore work both as extension
+calls and in the static form
+`HistoryContinuationPointExtensions.SaveHistoryContinuationPoint(context, point)`.
+The 2.0.3 `ISessionContinuationPoints` history
 members without a context were already `[Obsolete]` and are not restored.
 
 HistoryRead continuation points have one store, `IHistoryContinuationPointStore`.

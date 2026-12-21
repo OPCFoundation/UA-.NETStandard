@@ -62,6 +62,52 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
         }
 
         [Test]
+        public void StaticSaveHistoryContinuationPointBlocksOnTheAsynchronousSave()
+        {
+            var points = new Mock<ISessionContinuationPoints>();
+            var point = new Mock<IHistoryContinuationPoint>();
+            OperationContext context = CreateContext(points.Object);
+            bool saved = false;
+            points.Setup(value => value.SaveHistoryAsync(context, point.Object, It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask(SaveLaterAsync()));
+
+            HistoryContinuationPointExtensions.SaveHistoryContinuationPoint(context, point.Object);
+
+            Assert.That(saved, Is.True);
+            points.Verify(
+                value => value.SaveHistoryAsync(context, point.Object, It.IsAny<CancellationToken>()),
+                Times.Once);
+
+            async Task SaveLaterAsync()
+            {
+                await Task.Yield();
+                saved = true;
+            }
+        }
+
+        [Test]
+        public void StaticRestoreHistoryContinuationPointReturnsTheAsynchronousResult()
+        {
+            var points = new Mock<ISessionContinuationPoints>();
+            var point = new Mock<IHistoryContinuationPoint>();
+            OperationContext context = CreateContext(points.Object);
+            var token = ByteString.From(Guid.NewGuid().ToByteArray());
+            points.Setup(value => value.RestoreHistoryAsync(context, token, It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<IHistoryContinuationPoint?>(RestoreLaterAsync()));
+
+            IHistoryContinuationPoint? restored =
+                HistoryContinuationPointExtensions.RestoreHistoryContinuationPoint(context, token);
+
+            Assert.That(restored, Is.SameAs(point.Object));
+
+            async Task<IHistoryContinuationPoint?> RestoreLaterAsync()
+            {
+                await Task.Yield();
+                return point.Object;
+            }
+        }
+
+        [Test]
         public void RestoreHistoryContinuationPointWithoutSessionReturnsNull()
         {
             OperationContext context = CreateContext(null);

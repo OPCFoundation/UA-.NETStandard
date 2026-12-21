@@ -147,7 +147,9 @@ Restored:
 - **History continuation points.** `OperationContext.SaveHistoryContinuationPoint`,
   `RestoreHistoryContinuationPoint` and the static
   `HistorianDispatcher.ReleaseContinuationPoint`, which block on their `…Async`
-  replacements. With a durable `IHistoryContinuationPointStore` the result can
+  replacements. The save and restore also keep the static form
+  `HistoryContinuationPointExtensions.SaveHistoryContinuationPoint(context, point)`.
+  With a durable `IHistoryContinuationPointStore` the result can
   differ from 2.0.3: the save also persists the point, the restore claims a
   portable point that 2.0.3 returned as `null`, and the release reports
   `BadContinuationPointInvalid` for a point another server already took. The

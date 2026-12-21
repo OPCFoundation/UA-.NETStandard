@@ -850,10 +850,59 @@ namespace Opc.Ua.Server.Tests.Historian
         }
 
         /// <summary>
-        /// A successful local fallback retains the original state and reports the lost durable restoration.
+        /// The built-in store keeps the original state locally after the durable restoration fails and
+        /// reports the lost durability.
         /// </summary>
         [Test]
         public async Task LocalRestorationFallbackLogsDegradedDurabilityAsync()
+        {
+            var namespaceUris = new NamespaceTable();
+            namespaceUris.Append("urn:test:history-continuation");
+            var codec = new Mock<IHistoryContinuationPointCodec>();
+            codec.Setup(value => value.EncodeAsync(
+                    It.IsAny<NodeId>(), It.IsAny<IHistoryContinuationPoint>(), It.IsAny<CancellationToken>()))
+                .Throws(new IOException("Durable restoration failed."));
+            var store = new Mock<IHistoryContinuationPointStore>();
+            var points = new SessionContinuationPoints(
+                () => new NodeId(42, 1),
+                maxBrowse: 10,
+                maxHistory: 10,
+                store: null,
+                historyStore: store.Object,
+                historyCodec: codec.Object,
+                namespaceUris: namespaceUris);
+            var logger = new Mock<ILogger>();
+            logger.Setup(value => value.IsEnabled(LogLevel.Warning)).Returns(true);
+            var provider = new Mock<IHistorianProvider>();
+            HistorianContinuationState state = CreateRawState(provider.Object, new NodeId("built-in-fallback", 1));
+            var claim = new HistorianContinuationClaim(
+                points, state, logger.Object, CreateOperationContext(points));
+
+            try
+            {
+                await claim.DisposeAsync().ConfigureAwait(false);
+
+                store.Verify(value => value.StoreAsync(
+                    It.IsAny<HistoryContinuationPointEnvelope>(), It.IsAny<CancellationToken>()), Times.Never);
+                logger.Verify(value => value.Log(
+                    LogLevel.Warning,
+                    It.Is<EventId>(id => id.Name == "HistoryContinuationRestoredOnlyLocally"),
+                    It.IsAny<It.IsAnyType>(),
+                    It.IsAny<Exception?>(),
+                    It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
+            }
+            finally
+            {
+                points.Clear();
+            }
+        }
+
+        /// <summary>
+        /// A custom store that takes the original state again after the durable restoration fails may have
+        /// persisted it, so the claim does not report lost durability.
+        /// </summary>
+        [Test]
+        public async Task CustomStoreRestorationRetryDoesNotLogDegradedDurabilityAsync()
         {
             var points = new Mock<ISessionContinuationPoints>();
             var logger = new Mock<ILogger>();
@@ -885,7 +934,7 @@ namespace Opc.Ua.Server.Tests.Historian
                     It.Is<EventId>(id => id.Name == "HistoryContinuationRestoredOnlyLocally"),
                     It.IsAny<It.IsAnyType>(),
                     It.IsAny<Exception?>(),
-                    It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
+                    It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Never);
             }
             finally
             {

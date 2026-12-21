@@ -68,7 +68,7 @@ namespace Opc.Ua.Server.Tests
             this ISessionContinuationPoints points,
             IHistoryContinuationPoint continuationPoint)
         {
-            Wait(HistoryContinuationPointExtensions.SaveHistoryLocallyAsync(points, null, continuationPoint));
+            _ = Wait(HistoryContinuationPointExtensions.SaveHistoryLocallyAsync(points, null, continuationPoint));
         }
 
         public static ValueTask SaveHistoryAsync(

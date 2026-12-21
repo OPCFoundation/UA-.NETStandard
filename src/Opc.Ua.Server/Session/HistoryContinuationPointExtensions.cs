@@ -94,10 +94,14 @@ namespace Opc.Ua.Server
         /// Saves a point again after its durable save failed: the built-in store keeps it locally without the
         /// durable history store; a custom store gets one more save.
         /// </summary>
+        /// <returns>
+        /// <c>true</c> when the built-in store kept the point only locally; <c>false</c> when a custom store
+        /// took the point again, which may have persisted it.
+        /// </returns>
         /// <exception cref="ArgumentNullException">
         /// A custom store gets no <paramref name="context"/>; the point is disposed.
         /// </exception>
-        internal static ValueTask SaveHistoryLocallyAsync(
+        internal static async ValueTask<bool> SaveHistoryLocallyAsync(
             ISessionContinuationPoints points,
             OperationContext? context,
             IHistoryContinuationPoint continuationPoint)
@@ -105,10 +109,12 @@ namespace Opc.Ua.Server
             if (points is SessionContinuationPoints session)
             {
                 session.SaveHistory(continuationPoint, context?.HistoryFlow ?? default);
-                return default;
+                return true;
             }
-            return points.SaveHistoryAsync(
-                RequireContext(context, continuationPoint), continuationPoint, CancellationToken.None);
+            await points.SaveHistoryAsync(
+                RequireContext(context, continuationPoint), continuationPoint, CancellationToken.None)
+                .ConfigureAwait(false);
+            return false;
         }
 
         /// <summary>
