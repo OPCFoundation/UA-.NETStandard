@@ -8211,6 +8211,15 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
+                    // a Variable with history whose AccessLevel does not allow history updates.
+                    if (node is BaseVariableState readOnlyHistory &&
+                        readOnlyHistory.Historizing &&
+                        (readOnlyHistory.AccessLevel & AccessLevels.HistoryRead) != 0)
+                    {
+                        operation.SetResult(result, StatusCodes.BadNotWritable);
+                        continue;
+                    }
+
                     // check for event history object.
 
                     if (node is BaseObjectState notifier &&

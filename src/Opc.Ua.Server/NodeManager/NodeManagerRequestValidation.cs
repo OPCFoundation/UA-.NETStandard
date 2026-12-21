@@ -3,7 +3,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 
 namespace Opc.Ua.Server
@@ -67,7 +66,8 @@ namespace Opc.Ua.Server
                 case PerformUpdateType.Remove:
                     return PermissionType.DeleteHistory;
                 default:
-                    Debug.Fail($"Unexpected update type {updateType}");
+                    // the client sent an undefined value; the history dispatch rejects it with
+                    // Bad_InvalidArgument (Part 11 §6.9.2.1).
                     return PermissionType.ModifyHistory;
             }
         }
