@@ -221,11 +221,19 @@ namespace Opc.Ua.Gds.Tests
         [Property("Compliance", Directory + "081")]
         public async Task QueryServersReturnsOneRecordAtATimeAsync()
         {
+            // QueryServers returns records with a RecordId greater than
+            // startingRecordId, so passing the last RecordId of a page must
+            // continue with the very next record of the unpaged result.
+            ServerOnNetwork[] all = await QueryServersAsync(0, 0).ConfigureAwait(false);
+            Assert.That(all, Has.Length.GreaterThanOrEqualTo(2));
             ServerOnNetwork[] first = await QueryServersAsync(0, 1).ConfigureAwait(false);
             Assert.That(first, Has.Length.EqualTo(1));
-            ServerOnNetwork[] next = await QueryServersAsync(first[0].RecordId + 1, 1).ConfigureAwait(false);
+            Assert.That(first[0].RecordId, Is.EqualTo(all[0].RecordId));
+            Assert.That(first[0].DiscoveryUrl, Is.EqualTo(all[0].DiscoveryUrl));
+            ServerOnNetwork[] next = await QueryServersAsync(first[0].RecordId, 1).ConfigureAwait(false);
             Assert.That(next, Has.Length.EqualTo(1));
-            Assert.That(next[0].RecordId, Is.GreaterThan(first[0].RecordId));
+            Assert.That(next[0].RecordId, Is.EqualTo(all[1].RecordId));
+            Assert.That(next[0].DiscoveryUrl, Is.EqualTo(all[1].DiscoveryUrl));
         }
 
         [Test]

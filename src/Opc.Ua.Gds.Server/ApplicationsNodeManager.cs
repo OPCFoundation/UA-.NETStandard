@@ -1983,16 +1983,13 @@ namespace Opc.Ua.Gds.Server
         }
 
         /// <summary>
-        /// Whether a subject name is a distinguished name that a certificate
-        /// can be issued for: every field is a known attribute with a value.
-        /// </summary>
-        /// <summary>
         /// Whether a subject name has a non-empty field without an unquoted
-        /// '=', such as the trailing "CN" in "CN=A,O=B,CN". The delimiter is
+        /// '=', such as the trailing "CN" in "CN=A,O=B,CN", an unclosed quote,
+        /// or text around a quoted value, such as "CN="A"B". The delimiter is
         /// found the way <see cref="X509Utils.ParseDistinguishedName"/> finds
         /// it, so slash-delimited and quoted names are handled alike.
         /// </summary>
-        private static bool HasFieldWithoutValue(string subjectName)
+        private static bool IsMalformedSubjectName(string subjectName)
         {
             char delimiter = ',';
             bool quoted = false;
@@ -2031,14 +2028,21 @@ namespace Opc.Ua.Gds.Server
             quoted = false;
             bool hasContent = false;
             bool hasEquals = false;
+            bool valueStarted = false;
+            bool closed = false;
             foreach (char ch in subjectName)
             {
-                if (ch == '"')
+                if (quoted)
                 {
-                    quoted = !quoted;
-                    hasContent = true;
+                    if (ch == '"')
+                    {
+                        quoted = false;
+                        closed = true;
+                    }
+                    continue;
                 }
-                else if (!quoted && ch == delimiter)
+
+                if (ch == delimiter)
                 {
                     if (hasContent && !hasEquals)
                     {
@@ -2046,16 +2050,49 @@ namespace Opc.Ua.Gds.Server
                     }
                     hasContent = false;
                     hasEquals = false;
+                    valueStarted = false;
+                    closed = false;
+                    continue;
                 }
-                else if (!char.IsWhiteSpace(ch))
+
+                if (char.IsWhiteSpace(ch))
                 {
-                    hasContent = true;
-                    hasEquals |= !quoted && ch == '=';
+                    continue;
+                }
+
+                // nothing but white space may follow a closing quote
+                if (closed)
+                {
+                    return true;
+                }
+
+                hasContent = true;
+                if (ch == '"')
+                {
+                    // a quote may only open the value
+                    if (!hasEquals || valueStarted)
+                    {
+                        return true;
+                    }
+                    quoted = true;
+                    valueStarted = true;
+                }
+                else if (ch == '=' && !hasEquals)
+                {
+                    hasEquals = true;
+                }
+                else if (hasEquals)
+                {
+                    valueStarted = true;
                 }
             }
-            return hasContent && !hasEquals;
+            return quoted || (hasContent && !hasEquals);
         }
 
+        /// <summary>
+        /// Whether a subject name is a distinguished name that a certificate
+        /// can be issued for: every field is a known attribute with a value.
+        /// </summary>
         private static bool IsValidSubjectName(string subjectName)
         {
             try
@@ -2319,7 +2356,7 @@ namespace Opc.Ua.Gds.Server
                 {
                     // the parser behind GetSubjectName drops fields without a
                     // value, so check the supplied name before it is normalized.
-                    if (HasFieldWithoutValue(subjectName))
+                    if (IsMalformedSubjectName(subjectName))
                     {
                         return result = new ServiceResult(
                             StatusCodes.BadInvalidArgument,

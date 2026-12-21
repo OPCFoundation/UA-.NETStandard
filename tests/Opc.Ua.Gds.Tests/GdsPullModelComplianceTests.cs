@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -59,7 +60,7 @@ namespace Opc.Ua.Gds.Tests
                         Id = HttpsGroupId,
                         CertificateTypes = [nameof(Ua.ObjectTypeIds.HttpsCertificateType)],
                         SubjectName = "CN=GDS Test Https CA, O=OPC Foundation",
-                        BaseStorePath = "%LocalApplicationData%/OPC/GDS/CA/https",
+                        BaseStorePath = Path.Combine(Path.GetTempPath(), "OPC", "GDS", "CA", "pull-compliance-https"),
                         DefaultCertificateHashSize = 256,
                         DefaultCertificateKeySize = 2048,
                         DefaultCertificateLifetime = 12,
@@ -392,6 +393,9 @@ namespace Opc.Ua.Gds.Tests
         [TestCase("CN=CTT,O=Example,CN")]
         [TestCase("CN=CTT,,O")]
         [TestCase("/CN=CTT/O=Example/CN")]
+        [TestCase("CN=\"CTT")]
+        [TestCase("CN=\"CTT\"garbage")]
+        [TestCase("CN=C\"TT\"")]
         [Property("Compliance", Cu + "SNKPR-005")]
         public async Task StartNewKeyPairRequestWithInvalidSubjectIsRejectedAsync(string subject)
         {
