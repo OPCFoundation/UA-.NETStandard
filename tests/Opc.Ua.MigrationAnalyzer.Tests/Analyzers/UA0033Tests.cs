@@ -200,6 +200,55 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Analyzers
         }
 
         [Test]
+        public async Task FixKeepsAnEscapedContextNameAsync()
+        {
+            string source = Manager("""
+                    protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(ISystemContext @event, CancellationToken ct) =>
+                        new ValueTask<NodeStateCollection>(new NodeStateCollection());
+                """);
+            string expected = Manager("""
+                    protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+                    {
+                        base.DefineAddressSpace(definition);
+                        definition.AddNodes(@event => new NodeStateCollection());
+                    }
+                """);
+
+            string actual = await AnalyzerHarness.ApplyFixAsync(
+                new UA0033RemovedActivationOverrideAnalyzer(),
+                new UA0033LoadPredefinedNodesCodeFix(),
+                source,
+                NodeManagerStubs.NetFramework);
+
+            Assert.That(actual, Is.EqualTo(expected));
+        }
+
+        [Test]
+        public async Task NoFixForAFromResultOfAnotherTypeAsync()
+        {
+            string source = Manager("""
+                    readonly Factory factory = new Factory();
+
+                    protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(ISystemContext context, CancellationToken ct) =>
+                        factory.FromResult(new NodeStateCollection());
+                """) + """
+
+                class Factory
+                {
+                    public ValueTask<NodeStateCollection> FromResult(NodeStateCollection nodes) => new ValueTask<NodeStateCollection>(nodes);
+                }
+                """;
+
+            string actual = await AnalyzerHarness.ApplyFixAsync(
+                new UA0033RemovedActivationOverrideAnalyzer(),
+                new UA0033LoadPredefinedNodesCodeFix(),
+                source,
+                NodeManagerStubs.NetFramework);
+
+            Assert.That(actual, Is.EqualTo(source));
+        }
+
+        [Test]
         public async Task NoFixWhenAnotherPartDeclaresDefineAddressSpaceAsync()
         {
             const string source = """

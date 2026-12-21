@@ -62,7 +62,7 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
                     continue;
                 }
 
-                ExpressionSyntax nodes = GetReturnedNodes(method);
+                ExpressionSyntax nodes = GetReturnedNodes(model, method);
                 if (nodes is null ||
                     model.GetDeclaredSymbol(method, context.CancellationToken) is not IMethodSymbol symbol ||
                     !ReturnsNodeCollection(model, symbol, nodes) ||
@@ -85,7 +85,7 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
         /// The node collection expression the override returns, or <c>null</c> when the
         /// override does more than return it.
         /// </summary>
-        private static ExpressionSyntax GetReturnedNodes(MethodDeclarationSyntax method)
+        private static ExpressionSyntax GetReturnedNodes(SemanticModel model, MethodDeclarationSyntax method)
         {
             ParameterListSyntax parameters = method.ParameterList;
             if (parameters.Parameters.Count != 2)
@@ -105,7 +105,7 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
             }
 
             bool isAsync = method.Modifiers.Any(SyntaxKind.AsyncKeyword);
-            ExpressionSyntax nodes = isAsync ? returned : Unwrap(returned);
+            ExpressionSyntax nodes = isAsync ? returned : Unwrap(model, returned);
             if (nodes is null || nodes.DescendantNodesAndSelf().OfType<AwaitExpressionSyntax>().Any())
             {
                 return null;
@@ -159,8 +159,18 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
             return name;
         }
 
-        private static ExpressionSyntax Unwrap(ExpressionSyntax returned)
+        /// <summary>
+        /// The argument of the framework's <c>new ValueTask&lt;T&gt;(x)</c> or
+        /// <c>ValueTask.FromResult(x)</c>; any other factory may transform the nodes.
+        /// </summary>
+        private static ExpressionSyntax Unwrap(SemanticModel model, ExpressionSyntax returned)
         {
+            ISymbol symbol = model.GetSymbolInfo(returned).Symbol;
+            if (symbol is not IMethodSymbol { ContainingType: { Name: "ValueTask" } valueTask } ||
+                valueTask.ContainingNamespace?.ToDisplayString() != "System.Threading.Tasks")
+            {
+                return null;
+            }
             switch (returned)
             {
                 // new ValueTask<NodeStateCollection>(nodes), new(nodes)
@@ -186,7 +196,8 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
         {
             SyntaxNode root = (await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false))!;
             string eol = root.ToFullString().Contains("\r\n") ? "\r\n" : "\n";
-            string context = method.ParameterList.Parameters[0].Identifier.ValueText;
+            // Text keeps an escaped name such as @event.
+            string context = method.ParameterList.Parameters[0].Identifier.Text;
             string builder = BuilderName(method);
             string text =
                 "protected override void DefineAddressSpace(" +

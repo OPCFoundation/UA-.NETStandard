@@ -251,6 +251,67 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Analyzers
             Assert.That(await FixAsync(source), Is.EqualTo(expected));
         }
 
+        private static void AssertCompiles(string source)
+        {
+            Diagnostic[] errors = [.. AnalyzerHarness.Compile(source, NodeManagerStubs.NetFramework).GetDiagnostics()
+                .Where(d => d.Severity == DiagnosticSeverity.Error)];
+            Assert.That(errors, Is.Empty, source);
+        }
+
+        [Test]
+        public async Task FixQualifiesTheEditorWhenALocalNameShadowsItAsync()
+        {
+            string source = Manager("""
+                    void M(IAddressSpaceEditor AddressSpace, NodeState node) { AddNode(node); }
+                """);
+            string expected = Manager("""
+                    void M(IAddressSpaceEditor AddressSpace, NodeState node) { this.AddressSpace.AddNode(node, new AddNodeOptions { EmitModelChange = false }); }
+                """);
+
+            string actual = await FixAsync(source);
+
+            Assert.That(actual, Is.EqualTo(expected));
+            AssertCompiles(actual);
+        }
+
+        [Test]
+        public async Task FixNamesTheCancellationTokenOfDeleteNodeAsyncAsync()
+        {
+            string source = Manager("""
+                    ValueTask<bool> M(NodeId id) => DeleteNodeAsync(SystemContext, id, default);
+                """);
+            string expected = Manager("""
+                    ValueTask<bool> M(NodeId id) => AddressSpace.RemoveNodeAsync(id, cancellationToken: default);
+                """);
+
+            string actual = await FixAsync(source);
+
+            Assert.That(actual, Is.EqualTo(expected));
+            AssertCompiles(actual);
+        }
+
+        [Test]
+        public async Task FixKeepsTheEvaluationOrderOfTheAddNodeAsyncArgumentsAsync()
+        {
+            string source = Manager("""
+                    async Task M(NodeId[] ids, BaseInstanceState[] instances, int index)
+                    {
+                        await AddNodeAsync(SystemContext, ids[index++], instances[index]);
+                    }
+                """);
+            string expected = Manager("""
+                    async Task M(NodeId[] ids, BaseInstanceState[] instances, int index)
+                    {
+                        await AddressSpace.AddNodeAsync(options: new AddNodeOptions { ParentId = ids[index++], NodeIds = NodeIdAssignment.Assign }, node: instances[index]);
+                    }
+                """);
+
+            string actual = await FixAsync(source);
+
+            Assert.That(actual, Is.EqualTo(expected));
+            AssertCompiles(actual);
+        }
+
         [Test]
         public async Task FixKeepsTheContextOfTheReceiverAsync()
         {

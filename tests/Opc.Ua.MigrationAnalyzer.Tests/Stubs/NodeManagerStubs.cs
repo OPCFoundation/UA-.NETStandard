@@ -47,12 +47,12 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Stubs
                 }
                 public interface IAddressSpaceEditor
                 {
-                    ValueTask<NodeState> AddNodeAsync(NodeState node, AddNodeOptions options, CancellationToken ct = default);
+                    ValueTask<NodeState> AddNodeAsync(NodeState node, AddNodeOptions options, CancellationToken cancellationToken = default);
                     NodeState AddNode(NodeState node, AddNodeOptions options = null);
-                    ValueTask<NodeId> CreateInstanceAsync(NodeId parentId, NodeId referenceTypeId, QualifiedName browseName, BaseInstanceState instance, CancellationToken ct = default);
-                    ValueTask<bool> RemoveNodeAsync(NodeId nodeId, CancellationToken ct = default);
-                    ValueTask<bool> RemoveNodeAsync(NodeId nodeId, RemoveNodeOptions options, CancellationToken ct = default);
-                    ValueTask<BaseInstanceState> ReplaceInstanceAsync(BaseInstanceState existing, BaseInstanceState replacement, ReplaceInstanceOptions options = null, CancellationToken ct = default);
+                    ValueTask<NodeId> CreateInstanceAsync(NodeId parentId, NodeId referenceTypeId, QualifiedName browseName, BaseInstanceState instance, CancellationToken cancellationToken = default);
+                    ValueTask<bool> RemoveNodeAsync(NodeId nodeId, CancellationToken cancellationToken = default);
+                    ValueTask<bool> RemoveNodeAsync(NodeId nodeId, RemoveNodeOptions options, CancellationToken cancellationToken = default);
+                    ValueTask<BaseInstanceState> ReplaceInstanceAsync(BaseInstanceState existing, BaseInstanceState replacement, ReplaceInstanceOptions options = null, CancellationToken cancellationToken = default);
                 }
                 public class AddressSpaceDefinitionBuilder
                 {

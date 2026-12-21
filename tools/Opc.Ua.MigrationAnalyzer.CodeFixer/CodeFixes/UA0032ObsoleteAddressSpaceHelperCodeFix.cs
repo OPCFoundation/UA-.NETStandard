@@ -111,7 +111,10 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
             switch (invocation.Expression)
             {
                 case IdentifierNameSyntax identifier:
-                    editor = "AddressSpace";
+                    // a local or parameter named AddressSpace would capture the bare name.
+                    editor = BindsToManagerAddressSpace(model, invocation.SpanStart)
+                        ? "AddressSpace"
+                        : "this.AddressSpace";
                     methodName = identifier.Identifier.ValueText;
                     receiver = null;
                     break;
@@ -146,7 +149,12 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
                     text = Call(editor, "CreateInstanceAsync", args[1], args[2], args[3], args[4], Optional(args, 5));
                     break;
                 case "DeleteNodeAsync" when args.Count is 2 or 3:
-                    text = Call(editor, "RemoveNodeAsync", args[1], Optional(args, 2));
+                    // a bare default token would be ambiguous with the RemoveNodeOptions overload.
+                    text = Call(
+                        editor,
+                        "RemoveNodeAsync",
+                        args[1],
+                        args.Count == 3 ? "cancellationToken: " + args[2] : null);
                     break;
                 case "DeleteNodeAsync" when args.Count == 4:
                     text = Call(
@@ -166,7 +174,7 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
                         Optional(args, 5));
                     break;
                 case "AddNodeAsync" when args.Count is 3 or 4:
-                    return RewriteAddNode(invocation, editor, args);
+                    return RewriteAddNode(invocation, editor, arguments, args);
                 default:
                     return null;
             }
@@ -181,13 +189,24 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
         private static (SyntaxNode Target, SyntaxNode Replacement)? RewriteAddNode(
             InvocationExpressionSyntax invocation,
             string editor,
+            SeparatedSyntaxList<ArgumentSyntax> arguments,
             List<string> args)
         {
             string options =
                 "new global::Opc.Ua.Server.AddNodeOptions { ParentId = " + args[1] +
                 ", NodeIds = global::Opc.Ua.Server.NodeIdAssignment.Assign }";
-            ExpressionSyntax call = Parse(Call(editor, "AddNodeAsync", args[2], options, Optional(args, 3)))
-                .WithTriviaFrom(invocation);
+
+            // the parent moves into the options after the node: name the arguments to keep
+            // the parent evaluated first unless neither has a side effect.
+            string text = HasNoSideEffect(arguments[1].Expression) && HasNoSideEffect(arguments[2].Expression)
+                ? Call(editor, "AddNodeAsync", args[2], options, Optional(args, 3))
+                : Call(
+                    editor,
+                    "AddNodeAsync",
+                    "options: " + options,
+                    "node: " + args[2],
+                    args.Count == 4 ? "cancellationToken: " + args[3] : null);
+            ExpressionSyntax call = Parse(text).WithTriviaFrom(invocation);
 
             // await AddNodeAsync(...) or await AddNodeAsync(...).ConfigureAwait(x)
             SyntaxNode awaited = invocation;
@@ -231,6 +250,32 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
                 call = awaitExpression;
             }
             return call.Parent is ExpressionStatementSyntax;
+        }
+
+        /// <summary>
+        /// Whether the bare name <c>AddressSpace</c> binds to the editor of the manager.
+        /// </summary>
+        private static bool BindsToManagerAddressSpace(SemanticModel model, int position)
+        {
+            ImmutableArray<ISymbol> symbols = model.LookupSymbols(position, name: "AddressSpace");
+            return symbols.Length > 0 &&
+                symbols[0] is IPropertySymbol property &&
+                property.OriginalDefinition.ContainingType?.ToDisplayString() == kNodeManager;
+        }
+
+        /// <summary>
+        /// Whether evaluating the expression has no side effect another argument could see:
+        /// a literal, a name or a member access chain of names.
+        /// </summary>
+        private static bool HasNoSideEffect(ExpressionSyntax expression)
+        {
+            expression = Unparenthesize(expression);
+            return expression switch
+            {
+                LiteralExpressionSyntax or IdentifierNameSyntax or ThisExpressionSyntax or BaseExpressionSyntax => true,
+                MemberAccessExpressionSyntax memberAccess => HasNoSideEffect(memberAccess.Expression),
+                _ => false
+            };
         }
 
         /// <summary>
