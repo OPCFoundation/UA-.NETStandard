@@ -115,7 +115,7 @@ Every other row concerns servers.
 | Most NodeManager lifecycle types are internal | uses `NodeManagerRegistration`, `INodeManagerCallbackLifecycle`, `NodeManagerDecisionContext` or the cleanup recovery types | [NodeManager lifecycle public surface](#nodemanager-lifecycle-public-surface-in-21) |
 | `ReadValueId` and `WriteValue` are value types | treats them as references (`null` elements, mutating a list element or `ItemToMonitor.NodeId` in place), or reads `ParsedIndexRange` / `WriteValue.Handle` | [Value-type ReadValueId and WriteValue](#value-type-readvalueid-and-writevalue-in-21) |
 | Custom certificate store types are `ICertificateStoreProvider` instances | registers a store type with `CertificateStoreType.RegisterCertificateStoreType`, or opens a custom store with `CertificateStoreIdentifier.OpenStore(telemetry)` | [Custom certificate store types](#custom-certificate-store-types) |
-| History continuation point stores receive the `OperationContext`; the history members are asynchronous only | implements `ISessionContinuationPoints`, or calls `SaveHistoryContinuationPoint`, `RestoreHistoryContinuationPoint` or `HistorianDispatcher.ReleaseContinuationPoint` | [Custom history continuation stores](#custom-history-continuation-stores) |
+| History continuation point stores receive the `OperationContext`; the history members are asynchronous only; `IContinuationPointStore` mirrors Browse points only | implements `ISessionContinuationPoints` or `IContinuationPointStore`, uses `ContinuationPointKind` or `ContinuationPointEnvelope.Kind`, or calls `SaveHistoryContinuationPoint`, `RestoreHistoryContinuationPoint` or `HistorianDispatcher.ReleaseContinuationPoint` | [Custom history continuation stores](#custom-history-continuation-stores) |
 | The migration analyzer drops the 1.x rules | still migrates 1.x code | [Migration analyzer](#migration-analyzer) |
 
 ### Removed obsolete API
@@ -249,6 +249,29 @@ asynchronous members give one answer for every kind of point.
 for the durable store. When the durable save of a claimed point fails, the
 built-in store keeps the point locally. A custom store has no local-only save,
 so it gets one more `SaveHistoryAsync` call with the original point.
+
+The compatibility shim of the [migration analyzer](#migration-analyzer)
+package restores the 2.0.3 `OperationContext.SaveHistoryContinuationPoint`,
+`RestoreHistoryContinuationPoint` and
+`HistorianDispatcher.ReleaseContinuationPoint` as `[Obsolete]` members that
+block on the asynchronous ones. The 2.0.3 `ISessionContinuationPoints` history
+members without a context were already `[Obsolete]` and are not restored.
+
+HistoryRead continuation points have one store, `IHistoryContinuationPointStore`.
+The identifier-only history records that `IContinuationPointStore` mirrored
+could not resume a read on a standby, and no 2.1 path writes them, so
+`IContinuationPointStore` now mirrors Browse continuation points only:
+
+| Removed or changed | Replacement |
+| --- | --- |
+| `ContinuationPointKind` | None: every `ContinuationPointEnvelope` is a Browse envelope |
+| `ContinuationPointEnvelope.Kind` | None |
+| `IContinuationPointStore.RemoveContinuationPoint(NodeId, ContinuationPointKind, Guid)` | `RemoveContinuationPoint(NodeId, Guid)` |
+
+A custom `IContinuationPointStore` drops the kind parameter. A store that keyed
+records by kind can keep its Browse key. `SharedKeyValueSubscriptionStore`
+keeps its record format and deletes the history-kind records of an earlier
+version when it loads a session's records.
 
 The dispatcher pins history points to their request and keeps the Part 4 §7.9
 slot reservation of a resumed read when the session store is the built-in
@@ -900,7 +923,10 @@ synchronous `MethodState.Call`, the data change and event members that moved
 off the server `MonitoredItem`, `AddSecurityConfiguration(string, ...)` on
 the `ApplicationConfigurationBuilder` class, and the certificate store-type
 lookups (`ICertificateStoreType`, `GetCertificateStoreTypeByName`,
-`RegisteredStoreTypeNames`). Code that built against 2.0.3
+`RegisteredStoreTypeNames`), and the synchronous history continuation
+members (`OperationContext.SaveHistoryContinuationPoint`,
+`RestoreHistoryContinuationPoint`, `HistorianDispatcher.ReleaseContinuationPoint`).
+Code that built against 2.0.3
 without warnings then builds against 2.1, and the warnings name the
 replacements. API that 2.0.3 already marked `[Obsolete]` is not restored.
 Overrides, constructors and interface members cannot be shimmed. The shim is a

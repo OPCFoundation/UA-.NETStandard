@@ -95,6 +95,15 @@ Restored:
   `ICertificateStoreProvider` that 2.1 resolves custom stores with; add it to
   `ApplicationInstance.CertificateStoreProviders` or register it with the
   `CertificateManager`.
+- **History continuation points.** `OperationContext.SaveHistoryContinuationPoint`,
+  `RestoreHistoryContinuationPoint` and the static
+  `HistorianDispatcher.ReleaseContinuationPoint`, which block on their `…Async`
+  replacements. With a durable `IHistoryContinuationPointStore` the result can
+  differ from 2.0.3: the save also persists the point, the restore claims a
+  portable point that 2.0.3 returned as `null`, and the release reports
+  `BadContinuationPointInvalid` for a point another server already took. The
+  2.0.3 `ISessionContinuationPoints.SaveHistory` / `RestoreHistory` without a
+  context were already obsolete and are not restored.
 
 Things to know:
 
@@ -106,7 +115,8 @@ Things to know:
   2.1. Lambdas and method groups need no change; code that names one of these
   types needs `using Opc.Ua.Server.Fluent;`. The shim adds only
   `GenericMethodCalledEventHandler`, which 2.1 does not keep.
-- **Sync over async.** `MethodState.Call` blocks on `CallAsync`. Do not call it
+- **Sync over async.** `MethodState.Call` and the history continuation
+  members block on their `…Async` replacements. Do not call it
   on a thread with a single-threaded synchronization context.
 - **Not restored.** C# cannot add these from outside a type; the
   [2.1 node manager notes](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/migrate/2.1/node-managers.md)

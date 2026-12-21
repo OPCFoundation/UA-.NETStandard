@@ -12,8 +12,9 @@ namespace Opc.Ua.Server
 {
     /// <summary>
     /// Encapsulates a session's browse and history continuation points: their in-memory lists, the mirrored-owner
-    /// bookkeeping used by a redundant standby, and the optional <see cref="IContinuationPointStore"/> that persists
-    /// them for cross-replica takeover. Keeping this here lets <see cref="Session"/> delegate through a small surface
+    /// bookkeeping used by a redundant standby, the optional <see cref="IContinuationPointStore"/> that mirrors
+    /// Browse points, and the optional <see cref="IHistoryContinuationPointStore"/> that persists portable history
+    /// points for cross-replica takeover. Keeping this here lets <see cref="Session"/> delegate through a small surface
     /// (save/restore/load/clear) instead of managing the store, lists, and dictionaries inline.
     /// </summary>
     internal sealed class SessionContinuationPoints :
@@ -45,8 +46,8 @@ namespace Opc.Ua.Server
         /// <param name="maxBrowse">The maximum number of browse continuation points retained.</param>
         /// <param name="maxHistory">The maximum number of history continuation points retained.</param>
         /// <param name="store">
-        /// Optional store that mirrors continuation points across a <c>RedundantServerSet</c>; <c>null</c> when the
-        /// server is not distributed.
+        /// Optional store that mirrors Browse continuation points across a <c>RedundantServerSet</c>; <c>null</c> when
+        /// the server is not distributed.
         /// </param>
         /// <param name="historyStore">
         /// Optional durable store for portable HistoryRead continuation points.
@@ -231,7 +232,7 @@ namespace Opc.Ua.Server
                     if (persisted && !admitted)
                     {
                         m_store!.RemoveContinuationPoint(
-                            envelope!.OwnerSessionId, ContinuationPointKind.Browse, envelope.Id);
+                            envelope!.OwnerSessionId, envelope.Id);
                     }
                 }
                 finally
@@ -278,14 +279,14 @@ namespace Opc.Ua.Server
                     m_mirroredBrowseOwners.TryGetValue(id, out NodeId ownerSessionId))
                 {
                     m_mirroredBrowseOwners.Remove(id);
-                    m_store?.RemoveContinuationPoint(ownerSessionId, ContinuationPointKind.Browse, id);
+                    m_store?.RemoveContinuationPoint(ownerSessionId, id);
                 }
             }
             if (restored is not null)
             {
                 try
                 {
-                    m_store?.RemoveContinuationPoint(Id, ContinuationPointKind.Browse, restored.Id);
+                    m_store?.RemoveContinuationPoint(Id, restored.Id);
                 }
                 catch
                 {
@@ -430,7 +431,7 @@ namespace Opc.Ua.Server
             {
                 try
                 {
-                    m_store?.RemoveContinuationPoint(Id, ContinuationPointKind.Browse, point.Id);
+                    m_store?.RemoveContinuationPoint(Id, point.Id);
                 }
                 catch (Exception failure) when (failure is not OutOfMemoryException)
                 {
@@ -806,73 +807,30 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(continuationPoint));
             }
 
-            bool persisted = false;
-            bool reserved = false;
-            Guid reservedId = default;
-            NodeId ownerSessionId = NodeId.Null;
             try
             {
                 if (continuationPoint is Historian.HistorianContinuationState state)
                 {
                     state.ValidateSessionOwner(this);
                 }
-                if (m_store != null)
-                {
-                    reservedId = continuationPoint.Id;
-                    ownerSessionId = Id;
-                    ReserveMirroredHistorySave(continuationPoint, reservedId);
-                    reserved = true;
-                    m_store.StoreContinuationPoint(CreateHistoryEnvelope(reservedId, ownerSessionId));
-                    persisted = true;
-                }
                 _ = AddHistoryContinuationPoint(
                     continuationPoint,
                     flow,
-                    reserved ? ownerSessionId : Id,
-                    portable: false,
-                    mirroredSaveReservation: reserved ? reservedId : null);
+                    Id,
+                    portable: false);
             }
             catch (Exception failure) when (failure is not OutOfMemoryException)
             {
-                var cleanupFailures = new List<Exception>();
-                if (persisted)
-                {
-                    try
-                    {
-                        m_store!.RemoveContinuationPoint(
-                            ownerSessionId, ContinuationPointKind.History, reservedId);
-                    }
-                    catch (Exception cleanupFailure) when (cleanupFailure is not OutOfMemoryException)
-                    {
-                        cleanupFailures.Add(cleanupFailure);
-                    }
-                }
-                if (reserved)
-                {
-                    ReleaseMirroredHistorySave(reservedId);
-                    reserved = false;
-                }
                 try
                 {
                     DisposeUnretainedHistoryPoint(continuationPoint);
                 }
                 catch (Exception cleanupFailure) when (cleanupFailure is not OutOfMemoryException)
                 {
-                    cleanupFailures.Add(cleanupFailure);
-                }
-                if (cleanupFailures.Count != 0)
-                {
-                    cleanupFailures.Insert(0, failure);
-                    throw new AggregateException("History continuation save and cleanup failed.", cleanupFailures);
+                    throw new AggregateException(
+                        "History continuation save and cleanup failed.", failure, cleanupFailure);
                 }
                 throw;
-            }
-            finally
-            {
-                if (reserved)
-                {
-                    ReleaseMirroredHistorySave(reservedId);
-                }
             }
         }
 
@@ -1041,7 +999,6 @@ namespace Opc.Ua.Server
                 }
                 if (m_history == null)
                 {
-                    RemoveMirroredHistoryOwner(id);
                     return false;
                 }
                 for (int i = 0; i < m_history.Count; i++)
@@ -1063,7 +1020,6 @@ namespace Opc.Ua.Server
                 }
                 if (released == null)
                 {
-                    RemoveMirroredHistoryOwner(id);
                     return false;
                 }
             }
@@ -1087,14 +1043,6 @@ namespace Opc.Ua.Server
                 {
                     ScheduleHistoryRemoval(released.OwnerSessionId, released.Id);
                 }
-            }
-            catch (Exception failure) when (failure is not OutOfMemoryException)
-            {
-                failures.Add(failure);
-            }
-            try
-            {
-                m_store?.RemoveContinuationPoint(Id, ContinuationPointKind.History, released.Id);
             }
             catch (Exception failure) when (failure is not OutOfMemoryException)
             {
@@ -1204,7 +1152,6 @@ namespace Opc.Ua.Server
             {
                 if (m_history == null)
                 {
-                    RemoveMirroredHistoryOwner(id);
                     return null;
                 }
                 for (int i = 0; i < m_history.Count; i++)
@@ -1252,7 +1199,6 @@ namespace Opc.Ua.Server
                 }
                 if (restored == null && localPoint == null && rejected is null)
                 {
-                    RemoveMirroredHistoryOwner(id);
                     return null;
                 }
             }
@@ -1264,26 +1210,6 @@ namespace Opc.Ua.Server
             }
             if (localPoint != null)
             {
-                try
-                {
-                    RemoveLocalHistoryMirror(localPoint);
-                }
-                catch (Exception failure) when (failure is not OutOfMemoryException)
-                {
-                    if (admitRead)
-                    {
-                        try
-                        {
-                            EndHistoryRead(localPoint, disposePoint: false, readScope);
-                        }
-                        catch (Exception cleanupFailure) when (cleanupFailure is not OutOfMemoryException)
-                        {
-                            throw new AggregateException(
-                                "History continuation restoration and cleanup failed.", failure, cleanupFailure);
-                        }
-                    }
-                    throw;
-                }
                 return localPoint;
             }
             HistoryContinuationPoint portablePoint = restored!;
@@ -1518,7 +1444,6 @@ namespace Opc.Ua.Server
                 }
                 entry.ActiveReads = 0;
                 bool saved = m_history?.Contains(entry) == true;
-                bool saving = IsMirroredHistorySaveReserved(point);
                 if (entry.CleanupPending)
                 {
                     cleanup = entry.CleanupReady && !entry.CleanupInProgress;
@@ -1531,12 +1456,12 @@ namespace Opc.Ua.Server
                         entry.CleanupGenerationLease = scope?.DetachGenerationLease();
                     }
                 }
-                else if (disposePoint && !saved && !saving)
+                else if (disposePoint && !saved)
                 {
                     entry.CleanupPending = true;
                     cleanup = true;
                 }
-                else if (!saved && !saving && entry.CleanupFailure is null)
+                else if (!saved && entry.CleanupFailure is null)
                 {
                     if (!disposePoint && point is not Historian.HistorianContinuationState)
                     {
@@ -1614,8 +1539,7 @@ namespace Opc.Ua.Server
             HistoryContinuationPoint entry;
             lock (m_lock)
             {
-                if (m_history?.Exists(candidate => ReferenceEquals(candidate.Value, point)) == true ||
-                    IsMirroredHistorySaveReserved(point))
+                if (m_history?.Exists(candidate => ReferenceEquals(candidate.Value, point)) == true)
                 {
                     return;
                 }
@@ -1773,40 +1697,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Removes the local store mirror of a history continuation point.
-        /// </summary>
-        /// <param name="point">The continuation point, or null.</param>
-        /// <exception cref="AggregateException">
-        /// Removing the point's local store mirror fails and disposing the point during rollback also fails.
-        /// </exception>
-        private void RemoveLocalHistoryMirror(IHistoryContinuationPoint? point)
-        {
-            if (point == null)
-            {
-                return;
-            }
-            try
-            {
-                m_store?.RemoveContinuationPoint(Id, ContinuationPointKind.History, point.Id);
-            }
-            catch (Exception mirrorFailure) when (mirrorFailure is not OutOfMemoryException)
-            {
-                try
-                {
-                    DisposeHistoryReadPoint(point);
-                }
-                catch (Exception cleanupFailure) when (cleanupFailure is not OutOfMemoryException)
-                {
-                    throw new AggregateException(
-                        "History continuation mirror removal and cleanup failed.",
-                        mirrorFailure,
-                        cleanupFailure);
-                }
-                throw;
-            }
-        }
-
-        /// <summary>
         /// Removes a history continuation point from the session and raises the released notification.
         /// </summary>
         /// <param name="entry">The history continuation point.</param>
@@ -1852,7 +1742,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Removes history continuation points from the store and disposes them, aggregating failures.
+        /// Removes history continuation points from the history store and disposes them, aggregating failures.
         /// </summary>
         /// <param name="points">The continuation points to dispose.</param>
         private void DisposeHistoryPoints(List<HistoryContinuationPoint> points)
@@ -1860,14 +1750,6 @@ namespace Opc.Ua.Server
             List<Exception>? failures = null;
             foreach (HistoryContinuationPoint point in points)
             {
-                try
-                {
-                    m_store?.RemoveContinuationPoint(Id, ContinuationPointKind.History, point.Id);
-                }
-                catch (Exception failure) when (failure is not OutOfMemoryException)
-                {
-                    (failures ??= []).Add(failure);
-                }
                 if (point.Portable)
                 {
                     try
@@ -1949,88 +1831,19 @@ namespace Opc.Ua.Server
             return true;
         }
 
-        private void RemoveMirroredHistoryOwner(Guid id)
-        {
-            if (m_mirroredHistoryOwners != null &&
-                m_mirroredHistoryOwners.TryGetValue(
-                    id,
-                    out NodeId ownerSessionId))
-            {
-                m_mirroredHistoryOwners.Remove(id);
-                m_store?.RemoveContinuationPoint(
-                    ownerSessionId,
-                    ContinuationPointKind.History,
-                    id);
-            }
-        }
-
         /// <summary>
-        /// Reserves an identifier and exact point before writing its synchronous mirror.
-        /// </summary>
-        private void ReserveMirroredHistorySave(IHistoryContinuationPoint point, Guid id)
-        {
-            lock (m_lock)
-            {
-                ValidateHistoryAdmission(point, id, null);
-                (m_pendingMirroredHistorySaves ??= []).Add(id, point);
-            }
-        }
-
-        /// <summary>
-        /// Releases the reservation after mirror rollback or successful admission.
-        /// </summary>
-        /// <exception cref="InvalidOperationException">
-        /// No pending mirrored-history save reservation exists for the supplied identifier.
-        /// </exception>
-        private void ReleaseMirroredHistorySave(Guid id)
-        {
-            lock (m_lock)
-            {
-                Dictionary<Guid, IHistoryContinuationPoint>? pending = m_pendingMirroredHistorySaves;
-                if (pending is null || !pending.Remove(id))
-                {
-                    throw new InvalidOperationException("The history continuation save reservation was lost.");
-                }
-                if (pending.Count == 0)
-                {
-                    m_pendingMirroredHistorySaves = null;
-                }
-            }
-        }
-
-        /// <summary>
-        /// Checks exact point identity while the session lock is held.
-        /// </summary>
-        private bool IsMirroredHistorySaveReserved(IHistoryContinuationPoint point)
-        {
-            if (m_pendingMirroredHistorySaves is not null)
-            {
-                foreach (IHistoryContinuationPoint reserved in m_pendingMirroredHistorySaves.Values)
-                {
-                    if (ReferenceEquals(reserved, point))
-                    {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// Validates admission while holding the session lock and honors the exact mirror-save reservation.
+        /// Validates admission while holding the session lock.
         /// </summary>
         /// <exception cref="ServiceResultException">
         /// The session is closed (<c>BadSessionClosed</c>),
         /// or the point has been invalidated (<c>BadContinuationPointInvalid</c>).
         /// </exception>
         /// <exception cref="InvalidOperationException">
-        /// The point has an unresolved cleanup failure, cleanup is pending, the identifier is already registered,
-        /// or the mirror-save reservation is invalid or held by another save.
+        /// The point has an unresolved cleanup failure, cleanup is pending, or the identifier is already registered.
         /// </exception>
         private void ValidateHistoryAdmission(
             IHistoryContinuationPoint point,
-            Guid id,
-            Guid? mirroredSaveReservation)
+            Guid id)
         {
             if (m_closed)
             {
@@ -2065,24 +1878,6 @@ namespace Opc.Ua.Server
                 throw new InvalidOperationException(
                     "The history continuation point identifier is already registered.");
             }
-
-            bool ownsReservation = false;
-            if (mirroredSaveReservation is { } reservation &&
-                reservation == id &&
-                m_pendingMirroredHistorySaves is { } pending &&
-                pending.TryGetValue(id, out IHistoryContinuationPoint? reserved))
-            {
-                ownsReservation = ReferenceEquals(reserved, point);
-            }
-            if (mirroredSaveReservation is not null && !ownsReservation)
-            {
-                throw new InvalidOperationException("The history continuation save reservation is invalid.");
-            }
-            if (!ownsReservation &&
-                (m_pendingMirroredHistorySaves?.ContainsKey(id) == true || IsMirroredHistorySaveReserved(point)))
-            {
-                throw new InvalidOperationException("The history continuation is already being saved.");
-            }
         }
 
         /// <summary>
@@ -2096,8 +1891,7 @@ namespace Opc.Ua.Server
             HistoryFlow flow,
             NodeId ownerSessionId,
             bool portable,
-            bool pendingPersistence = false,
-            Guid? mirroredSaveReservation = null)
+            bool pendingPersistence = false)
         {
             var evicted = new List<HistoryContinuationPoint>();
             HistoryContinuationPoint? admittedPoint = null;
@@ -2109,7 +1903,7 @@ namespace Opc.Ua.Server
                 lock (m_lock)
                 {
                     Guid id = continuationPoint.Id;
-                    ValidateHistoryAdmission(continuationPoint, id, mirroredSaveReservation);
+                    ValidateHistoryAdmission(continuationPoint, id);
                     m_history ??= [];
                     HistoryRequestScope? current = GetHistoryRequest(flow.Request);
                     HistoryContinuationPoint? stored = FindCheckedOutHistory(continuationPoint);
@@ -2843,32 +2637,15 @@ namespace Opc.Ua.Server
                 {
                     if (m_closed)
                     {
-                        lateEnvelopes = [];
-                        foreach (ContinuationPointEnvelope envelope in envelopes)
-                        {
-                            if (envelope.Kind is ContinuationPointKind.Browse or ContinuationPointKind.History)
-                            {
-                                lateEnvelopes.Add(envelope);
-                            }
-                        }
+                        lateEnvelopes = [.. envelopes];
                     }
                     else
                     {
                         foreach (ContinuationPointEnvelope envelope in envelopes)
                         {
-                            switch (envelope.Kind)
-                            {
-                                case ContinuationPointKind.Browse:
-                                    m_mirroredBrowseOwners ??= [];
-                                    m_mirroredBrowseOwners[envelope.Id] =
-                                        envelope.OwnerSessionId;
-                                    break;
-                                case ContinuationPointKind.History:
-                                    m_mirroredHistoryOwners ??= [];
-                                    m_mirroredHistoryOwners[envelope.Id] =
-                                        envelope.OwnerSessionId;
-                                    break;
-                            }
+                            m_mirroredBrowseOwners ??= [];
+                            m_mirroredBrowseOwners[envelope.Id] =
+                                envelope.OwnerSessionId;
                         }
                     }
                 }
@@ -2879,7 +2656,6 @@ namespace Opc.Ua.Server
                     {
                         m_store.RemoveContinuationPoint(
                             envelope.OwnerSessionId,
-                            envelope.Kind,
                             envelope.Id);
                     }
                     return;
@@ -3008,8 +2784,7 @@ namespace Opc.Ua.Server
         private bool ContainsHistoryContinuationPoint(Guid id)
         {
             PruneCallerOwnedHistory();
-            if (m_pendingMirroredHistorySaves?.ContainsKey(id) == true ||
-                m_checkedOutHistory.Exists(entry => entry.Id == id))
+            if (m_checkedOutHistory.Exists(entry => entry.Id == id))
             {
                 return true;
             }
@@ -3037,7 +2812,7 @@ namespace Opc.Ua.Server
         {
             var browseCPs = new List<ContinuationPoint>();
             var historyCPs = new List<HistoryContinuationPoint>();
-            var mirrored = new List<(NodeId OwnerSessionId, ContinuationPointKind Kind, Guid Id)>();
+            var mirrored = new List<(NodeId OwnerSessionId, Guid Id)>();
             lock (m_lock)
             {
                 m_closed = true;
@@ -3082,27 +2857,19 @@ namespace Opc.Ua.Server
                 {
                     foreach (KeyValuePair<Guid, NodeId> pair in m_mirroredBrowseOwners)
                     {
-                        mirrored.Add((pair.Value, ContinuationPointKind.Browse, pair.Key));
-                    }
-                }
-                if (m_mirroredHistoryOwners != null)
-                {
-                    foreach (KeyValuePair<Guid, NodeId> pair in m_mirroredHistoryOwners)
-                    {
-                        mirrored.Add((pair.Value, ContinuationPointKind.History, pair.Key));
+                        mirrored.Add((pair.Value, pair.Key));
                     }
                 }
                 m_mirroredBrowseOwners = null;
-                m_mirroredHistoryOwners = null;
                 ReleaseTrackedOwners();
             }
 
             List<Exception>? failures = null;
-            foreach ((NodeId ownerSessionId, ContinuationPointKind kind, Guid id) in mirrored)
+            foreach ((NodeId ownerSessionId, Guid id) in mirrored)
             {
                 try
                 {
-                    m_store?.RemoveContinuationPoint(ownerSessionId, kind, id);
+                    m_store?.RemoveContinuationPoint(ownerSessionId, id);
                 }
                 catch (Exception failure) when (failure is not OutOfMemoryException)
                 {
@@ -3131,29 +2898,12 @@ namespace Opc.Ua.Server
             }
         }
 
-        /// <summary>
-        /// Creates the store envelope for a history continuation point.
-        /// </summary>
-        /// <param name="id">The continuation point identifier.</param>
-        /// <param name="ownerSessionId">The captured session owner.</param>
-        /// <returns>The envelope.</returns>
-        private static ContinuationPointEnvelope CreateHistoryEnvelope(Guid id, NodeId ownerSessionId)
-        {
-            return new ContinuationPointEnvelope
-            {
-                Id = id,
-                OwnerSessionId = NormalizeNodeId(ownerSessionId),
-                Kind = ContinuationPointKind.History
-            };
-        }
-
         private ContinuationPointEnvelope CreateBrowseEnvelope(ContinuationPoint continuationPoint)
         {
             return new ContinuationPointEnvelope
             {
                 Id = continuationPoint.Id,
                 OwnerSessionId = Id,
-                Kind = ContinuationPointKind.Browse,
                 BrowseNodeId = NormalizeNodeId(continuationPoint.RequestedNodeId),
                 View = continuationPoint.View,
                 MaxResultsToReturn = continuationPoint.MaxResultsToReturn,
@@ -3710,9 +3460,7 @@ namespace Opc.Ua.Server
         private int m_availableBrowse;
         private readonly List<HistoryContinuationPoint> m_checkedOutHistory = [];
         private List<HistoryContinuationPoint>? m_history;
-        private Dictionary<Guid, IHistoryContinuationPoint>? m_pendingMirroredHistorySaves;
         private Dictionary<Guid, NodeId>? m_mirroredBrowseOwners;
-        private Dictionary<Guid, NodeId>? m_mirroredHistoryOwners;
         private int m_reservedHistory;
         private bool m_closed;
 

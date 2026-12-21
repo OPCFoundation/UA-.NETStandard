@@ -46,7 +46,6 @@ namespace Opc.Ua.Server.Tests.Redundancy
             ContinuationPointEnvelope envelope = envelopes[0];
             Assert.That(envelope.Id, Is.EqualTo(continuationPointId));
             Assert.That(envelope.OwnerSessionId, Is.EqualTo(sessionId));
-            Assert.That(envelope.Kind, Is.EqualTo(ContinuationPointKind.Browse));
             Assert.That(envelope.BrowseNodeId, Is.EqualTo(new NodeId("Demo", 2)));
             Assert.That(envelope.MaxResultsToReturn, Is.EqualTo(10));
             Assert.That(envelope.ResultMask, Is.EqualTo(BrowseResultMask.All));
@@ -63,7 +62,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             primary.StoreContinuationPoint(CreateBrowseEnvelope(sessionId, continuationPointId));
             await primary.FlushAsync().ConfigureAwait(false);
-            primary.RemoveContinuationPoint(sessionId, ContinuationPointKind.Browse, continuationPointId);
+            primary.RemoveContinuationPoint(sessionId, continuationPointId);
             await primary.FlushAsync().ConfigureAwait(false);
 
             ArrayOf<ContinuationPointEnvelope> envelopes =
@@ -117,7 +116,6 @@ namespace Opc.Ua.Server.Tests.Redundancy
             {
                 Id = continuationPointId,
                 OwnerSessionId = sessionId,
-                Kind = ContinuationPointKind.Browse,
                 Index = 5
             });
             await primary.FlushAsync().ConfigureAwait(false);
@@ -126,34 +124,34 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 await backup.LoadContinuationPointsAsync(sessionId).ConfigureAwait(false);
 
             Assert.That(envelopes, Has.Count.EqualTo(1));
-            Assert.That(envelopes[0].Kind, Is.EqualTo(ContinuationPointKind.Browse));
             Assert.That(envelopes[0].Index, Is.EqualTo(5));
         }
 
         [Test]
-        public async Task HistoryContinuationPointEnvelopeReplicatesAsync()
+        public async Task LegacyHistoryContinuationPointRecordIsDroppedOnLoadAsync()
         {
             using var kv = new InMemorySharedKeyValueStore();
             await using SharedKeyValueSubscriptionStore primary = CreateStore(kv);
             await using SharedKeyValueSubscriptionStore backup = CreateStore(kv);
             var sessionId = new NodeId(Guid.NewGuid(), 1);
-            var continuationPointId = Guid.NewGuid();
+            var browseId = Guid.NewGuid();
+            var historyId = Guid.NewGuid();
 
-            primary.StoreContinuationPoint(new ContinuationPointEnvelope
-            {
-                Id = continuationPointId,
-                OwnerSessionId = sessionId,
-                Kind = ContinuationPointKind.History,
-                BrowseNodeId = new NodeId("HistoryVar", 2)
-            });
+            // A record of the removed history kind (1), in the key format of an earlier version.
+            string legacyHistoryKey = "continuation-point/" + Uri.EscapeDataString(sessionId.ToString()) +
+                "/1/" + historyId.ToString("N", System.Globalization.CultureInfo.InvariantCulture);
+            await kv.SetAsync(legacyHistoryKey, ByteString.From(new byte[] { 1, 2, 3 })).ConfigureAwait(false);
+            primary.StoreContinuationPoint(CreateBrowseEnvelope(sessionId, browseId));
             await primary.FlushAsync().ConfigureAwait(false);
 
             ArrayOf<ContinuationPointEnvelope> envelopes =
                 await backup.LoadContinuationPointsAsync(sessionId).ConfigureAwait(false);
+            await backup.FlushAsync().ConfigureAwait(false);
 
             Assert.That(envelopes, Has.Count.EqualTo(1));
-            Assert.That(envelopes[0].Kind, Is.EqualTo(ContinuationPointKind.History));
-            Assert.That(envelopes[0].BrowseNodeId, Is.EqualTo(new NodeId("HistoryVar", 2)));
+            Assert.That(envelopes[0].Id, Is.EqualTo(browseId));
+            (bool found, _) = await kv.TryGetAsync(legacyHistoryKey).ConfigureAwait(false);
+            Assert.That(found, Is.False);
         }
 
         [Test]
@@ -165,12 +163,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             var sessionId = new NodeId(Guid.NewGuid(), 1);
 
             primary.StoreContinuationPoint(CreateBrowseEnvelope(sessionId, Guid.NewGuid()));
-            primary.StoreContinuationPoint(new ContinuationPointEnvelope
-            {
-                Id = Guid.NewGuid(),
-                OwnerSessionId = sessionId,
-                Kind = ContinuationPointKind.History
-            });
+            primary.StoreContinuationPoint(CreateBrowseEnvelope(sessionId, Guid.NewGuid()));
             await primary.FlushAsync().ConfigureAwait(false);
 
             ArrayOf<ContinuationPointEnvelope> envelopes =
@@ -236,7 +229,6 @@ namespace Opc.Ua.Server.Tests.Redundancy
             {
                 Id = id,
                 OwnerSessionId = sessionId,
-                Kind = ContinuationPointKind.Browse,
                 BrowseNodeId = new NodeId("Demo", 2),
                 View = new ViewDescription { ViewId = ObjectIds.ViewsFolder },
                 MaxResultsToReturn = 10,

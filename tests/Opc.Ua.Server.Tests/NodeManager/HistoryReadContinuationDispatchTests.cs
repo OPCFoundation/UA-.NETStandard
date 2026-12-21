@@ -69,22 +69,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Test]
         public async Task AdmittedHistoryReadDispatchesAfterGenerationRetiresAsync()
         {
-            var store = new Mock<IContinuationPointStore>();
-            using var harness = new HistoryHarness(maxHistory: 1, store: store.Object);
+            var historyStore = new PortableStore();
+            using var harness = new HistoryHarness(maxHistory: 1, historyStore: historyStore);
             var point = new TrackingPoint();
             ByteString token = ToByteString(point.Id);
             NodeManagerGeneration generation = harness.Master.Generations.GetOrCreate(harness.Manager.Object);
-            using var release = new ManualResetEventSlim();
-            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            store.Setup(value => value.RemoveContinuationPoint(
-                It.IsAny<NodeId>(), ContinuationPointKind.History, point.Id)).Callback(() =>
-                {
-                    entered.TrySetResult(true);
-                    if (!release.Wait(TimeSpan.FromSeconds(60)))
-                    {
-                        throw new TimeoutException("History mirror removal was not released.");
-                    }
-                });
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            historyStore.TakeGate = release;
             int calls = 0;
             harness.Manager.SetupHistoryRead((OperationContext _, HistoryReadDetails _, TimestampsToReturn _, bool _,
                     ArrayOf<HistoryReadValueId> nodes, IList<HistoryReadResult> results,
@@ -95,7 +86,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     errors[0] = ServiceResult.Good;
                     return default;
                 });
-            harness.Points.SaveHistory(point);
+            await harness.Points.SaveHistoryAsync(point).ConfigureAwait(false);
             harness.Points.BindHistoryGeneration(token, generation);
             Task<(ArrayOf<HistoryReadResult> values, ArrayOf<DiagnosticInfo> diagnostics)> reading =
                 Task.Factory.StartNew(
@@ -105,14 +96,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     TaskScheduler.Default).Unwrap();
             try
             {
-                await entered.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                await historyStore.TakeStarted.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
                 generation.Gate.Retire();
                 Task drain = generation.Gate.WaitForDrainAsync();
                 Assert.That(drain.IsCompleted, Is.False);
                 Assert.That(calls, Is.Zero);
                 Assert.That(point.Disposed, Is.False);
 
-                release.Set();
+                release.TrySetResult(true);
                 (ArrayOf<HistoryReadResult> results, _) =
                     await reading.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
                 await drain.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
@@ -122,7 +113,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
             finally
             {
-                release.Set();
+                release.TrySetResult(true);
                 await reading.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
             }
         }
@@ -1640,6 +1631,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public TaskCompletionSource<bool> StoreStarted { get; } = new(
                 TaskCreationOptions.RunContinuationsAsynchronously);
 
+            public TaskCompletionSource<bool>? TakeGate { get; set; }
+
+            public TaskCompletionSource<bool> TakeStarted { get; } = new(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+
             public int Count
             {
                 get
@@ -1684,6 +1680,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 // A real store goes to the network; complete asynchronously like one.
                 await Task.Yield();
+                TakeStarted.TrySetResult(true);
+                if (TakeGate is { } gate)
+                {
+                    await gate.Task.ConfigureAwait(false);
+                }
                 lock (m_lock)
                 {
                     return m_stored.RemoveAll(
