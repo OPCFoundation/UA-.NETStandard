@@ -2623,9 +2623,13 @@ namespace Opc.Ua.Configuration.Tests
                 appInstance.CertificateStoreProviders.Add(new DirectoryStoreProvider());
                 appInstance.CertificateStoreProviders.Add(provider);
 
-                ApplicationConfiguration config = await appInstance
+                IApplicationConfigurationBuilderClientSelected client = appInstance
                     .Build(ApplicationUri, ProductUri)
-                    .AsClient()
+                    .AsClient();
+                // A configuration provider of the same store type must not win over the instance's.
+                var conflicting = new InstanceProviderStoreProvider();
+                appInstance.ApplicationConfiguration!.CertificateStoreProviders.Add(conflicting);
+                ApplicationConfiguration config = await client
                     .AddSecurityConfiguration(SubjectName, pkiRoot)
                     .CreateAsync()
                     .ConfigureAwait(false);
@@ -2641,8 +2645,10 @@ namespace Opc.Ua.Configuration.Tests
                     Assert.That(secConfig.TrustedPeerCertificates.StoreType, Is.EqualTo(InstanceProviderStoreProvider.Name));
                     Assert.That(secConfig.TrustedPeerCertificates.StorePath, Is.EqualTo(pkiRoot));
                     Assert.That(secConfig.RejectedCertificateStore!.StorePath, Is.EqualTo(pkiRoot));
-                    Assert.That(config.CertificateStoreProviders, Does.Contain(provider));
+                    Assert.That(config.CertificateStoreProviders[1], Is.SameAs(provider));
+                    Assert.That(config.CertificateStoreProviders, Has.Count.EqualTo(3));
                     Assert.That(provider.StoresCreated, Is.GreaterThan(0), "Validation must open the stores through the provider.");
+                    Assert.That(conflicting.StoresCreated, Is.Zero, "The instance provider must come first.");
                 });
             }
         }

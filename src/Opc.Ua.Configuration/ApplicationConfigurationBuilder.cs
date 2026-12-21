@@ -339,12 +339,13 @@ namespace Opc.Ua.Configuration
                 AddSecurityPolicies();
             }
 
+            // Put the instance providers first, in their order, so validation and the created
+            // manager open a store type with the provider that DetermineStoreType detected it with.
+            int insertAt = 0;
             foreach (ICertificateStoreProvider provider in m_applicationInstance.CertificateStoreProviders)
             {
-                if (!ApplicationConfiguration.CertificateStoreProviders.Contains(provider))
-                {
-                    ApplicationConfiguration.CertificateStoreProviders.Add(provider);
-                }
+                ApplicationConfiguration.CertificateStoreProviders.Remove(provider);
+                ApplicationConfiguration.CertificateStoreProviders.Insert(insertAt++, provider);
             }
 
             try

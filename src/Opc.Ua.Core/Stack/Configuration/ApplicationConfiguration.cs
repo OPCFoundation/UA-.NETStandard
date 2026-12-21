@@ -100,22 +100,30 @@ namespace Opc.Ua
         /// certificate manager first, then its own <see cref="CertificateStoreProviders"/>.
         /// </summary>
         /// <remarks>
+        /// <para>
         /// A reload passes them to the configuration it loads, so the manager that configuration
         /// creates opens custom store types like the running one, including providers registered
-        /// only with a dependency-injected manager. The manager's providers come first, so a
-        /// store type both lists name resolves to the manager's backend.
-        /// The built-in directory and X509 providers are left out: every manager adds its own and
-        /// every resolver falls back to the built-in store types, so copying them would add another
-        /// pair on each reload.
+        /// only with a dependency-injected manager.
+        /// </para>
+        /// <para>
+        /// Only the first provider of each store type is kept, because a store opens through the
+        /// first provider whose <see cref="ICertificateStoreProvider.StoreTypeName"/> matches. The
+        /// manager's providers come first, so a store type both lists name resolves to the
+        /// manager's backend. Configured built-in providers, such as a
+        /// <see cref="DirectoryStoreProvider"/> that leaves private-key permissions alone, are kept
+        /// too; the defaults a manager appends after them are dropped, so the list does not grow
+        /// across reloads.
+        /// </para>
         /// </remarks>
         internal IReadOnlyList<ICertificateStoreProvider> GetActiveCertificateStoreProviders()
         {
             var providers = new List<ICertificateStoreProvider>();
-            void AddCustomProviders(IEnumerable<ICertificateStoreProvider> candidates)
+            void AddProviders(IEnumerable<ICertificateStoreProvider> candidates)
             {
                 foreach (ICertificateStoreProvider provider in candidates)
                 {
-                    if (!IsBuiltInStoreProvider(provider) && !providers.Contains(provider))
+                    if (provider != null &&
+                        !providers.Exists(existing => existing.StoreTypeName == provider.StoreTypeName))
                     {
                         providers.Add(provider);
                     }
@@ -123,37 +131,26 @@ namespace Opc.Ua
             }
             if (GetAssignedCertificateManager() is CertificateManager concrete)
             {
-                AddCustomProviders(concrete.StoreProviders);
+                AddProviders(concrete.StoreProviders);
             }
-            AddCustomProviders(m_certificateStoreProviders);
+            AddProviders(m_certificateStoreProviders);
             return providers;
         }
 
         /// <summary>
-        /// Returns whether a provider is one of the built-in store providers that each
-        /// <see cref="CertificateManager"/> creates for itself.
-        /// </summary>
-        /// <param name="provider">The provider.</param>
-        internal static bool IsBuiltInStoreProvider(ICertificateStoreProvider provider)
-        {
-            return provider is DirectoryStoreProvider or X509StoreProvider;
-        }
-
-        /// <summary>
-        /// Returns the resolver this configuration opens its stores through: an application-supplied
-        /// manager that resolves stores itself, otherwise the providers of
+        /// Returns the resolver this configuration opens its stores through: the assigned or
+        /// created certificate manager when it resolves stores, otherwise the providers of
         /// <see cref="GetActiveCertificateStoreProviders"/> with the built-in store types as fallback.
         /// </summary>
         /// <remarks>
         /// A server reload validates the updated stores through this resolver before applying
-        /// them, so a file that names a custom store type is accepted when the running
-        /// configuration can open it. A store type that a <see cref="CertificateManager"/> and
-        /// <see cref="CertificateStoreProviders"/> both name opens the manager's backend.
+        /// them, so a file that names a custom store type is accepted only when the running
+        /// certificate manager can open it.
         /// </remarks>
         /// <param name="telemetry">The telemetry context of the provider resolver.</param>
         internal ICertificateStoreResolver GetActiveCertificateStoreResolver(ITelemetryContext? telemetry)
         {
-            if (GetApplicationSuppliedCertificateManager() is ICertificateStoreResolver resolver)
+            if (GetAssignedCertificateManager() is ICertificateStoreResolver resolver)
             {
                 return resolver;
             }

@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -235,18 +236,87 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             var configuration = new ApplicationConfiguration(telemetry) { CertificateManager = manager };
             configuration.CertificateStoreProviders.Add(configurationProvider);
 
+            // Both name the same store type: only the manager's provider is kept.
             Assert.That(
                 configuration.GetActiveCertificateStoreProviders(),
-                Is.EqualTo(new ICertificateStoreProvider[] { managerProvider, configurationProvider }));
+                Is.EqualTo(new ICertificateStoreProvider[] { managerProvider }));
             Assert.That(configuration.GetApplicationSuppliedCertificateManager(), Is.Null);
 
-            // Both name the same store type: the resolver opens the manager's backend.
-            using ICertificateStore store = configuration
-                .GetActiveCertificateStoreResolver(telemetry)
-                .OpenCertificateStore(ProviderOnlyStoreProvider.Prefix + "peers");
+            // The running manager validates reloaded stores itself.
+            ICertificateStoreResolver resolver = configuration.GetActiveCertificateStoreResolver(telemetry);
+            Assert.That(resolver, Is.SameAs(manager));
+            using ICertificateStore store = resolver.OpenCertificateStore(ProviderOnlyStoreProvider.Prefix + "peers");
             Assert.That(store, Is.InstanceOf<CertificateIdentifierCollectionStore>());
             Assert.That(managerProvider.StoresCreated, Is.EqualTo(1));
             Assert.That(configurationProvider.StoresCreated, Is.Zero);
+        }
+
+        [Test]
+        public void ActiveResolverRejectsAStoreTypeTheRunningManagerCannotOpen()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            using var manager = new CertificateManager(telemetry);
+            var configuration = new ApplicationConfiguration(telemetry) { CertificateManager = manager };
+
+            // Added after the manager was created: the manager never received it.
+            configuration.CertificateStoreProviders.Add(new ProviderOnlyStoreProvider());
+
+            Assert.That(
+                () => configuration.GetActiveCertificateStoreResolver(telemetry).OpenCertificateStore(
+                    ProviderOnlyStoreProvider.Prefix + "peers",
+                    ProviderOnlyStoreProvider.Name),
+                Throws.ArgumentException);
+        }
+
+        [Test]
+        public void ActiveProvidersKeepAConfiguredBuiltInProvider()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var directory = new DirectoryStoreProvider(restrictPrivateKeyAccess: false);
+            using var manager = new CertificateManager(
+                telemetry,
+                [directory, new DirectoryStoreProvider(), new X509StoreProvider()]);
+            var configuration = new ApplicationConfiguration(telemetry) { CertificateManager = manager };
+
+            IReadOnlyList<ICertificateStoreProvider> active = configuration.GetActiveCertificateStoreProviders();
+
+            Assert.That(active, Does.Contain(directory));
+            Assert.That(active.Count(p => p.StoreTypeName == CertificateStoreType.Directory), Is.EqualTo(1));
+            Assert.That(active.Count(p => p.StoreTypeName == CertificateStoreType.X509Store), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void CertificateManagerKeepsAnExplicitDirectoryNoProviderClaims()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            // The default manager providers include the built-in X509 provider.
+            using var manager = new CertificateManager(telemetry);
+            // The built-in inference maps this path to the OS store when no type is given.
+            const string x509LikePath = @"CurrentUser\My";
+
+            Assert.That(manager.ResolveStoreType(x509LikePath, storeType: null), Is.EqualTo(CertificateStoreType.X509Store));
+            Assert.That(
+                manager.ResolveStoreType(x509LikePath, CertificateStoreType.Directory),
+                Is.EqualTo(CertificateStoreType.Directory));
+            Assert.That(
+                manager.ResolveStoreType(ProviderOnlyStoreProvider.Prefix + "peers", CertificateStoreType.Directory),
+                Is.EqualTo(CertificateStoreType.Directory),
+                "Without a provider that claims it, the path stays Directory.");
+        }
+
+        [Test]
+        public void ProviderResolverKeepsAnExplicitDirectoryForAnX509LikePath()
+        {
+            Assert.That(
+                CertificateStoreProviderResolver.FindClaimingStoreType(
+                    @"CurrentUser\My",
+                    [new DirectoryStoreProvider(), new X509StoreProvider(), new ProviderOnlyStoreProvider()]),
+                Is.Null);
+            Assert.That(
+                CertificateStoreProviderResolver.FindClaimingStoreType(
+                    ProviderOnlyStoreProvider.Prefix + "peers",
+                    [new DirectoryStoreProvider(), new X509StoreProvider(), new ProviderOnlyStoreProvider()]),
+                Is.EqualTo(ProviderOnlyStoreProvider.Name));
         }
 
         [Test]
@@ -263,7 +333,10 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 {
                     IReadOnlyList<ICertificateStoreProvider> active =
                         configuration.GetActiveCertificateStoreProviders();
-                    Assert.That(active, Is.EqualTo(new ICertificateStoreProvider[] { custom }), $"Reload {reload}");
+                    Assert.That(active[0], Is.SameAs(custom), $"Reload {reload}");
+                    // One provider per store type: the custom one, then Directory and X509Store
+                    // once a manager exists.
+                    Assert.That(active, Has.Count.EqualTo(reload == 0 ? 1 : 3), $"Reload {reload}");
 
                     // A reload hands the providers to the loaded configuration, whose manager
                     // adds its own built-in providers, as the certificate manager factory does.
