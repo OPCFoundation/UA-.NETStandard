@@ -321,6 +321,11 @@ namespace Opc.Ua.Server.Historian
             // Err-005, Replace Value Err-003, Update Value Err-003).
             if (details.UpdateValues.Count == 0)
             {
+                ReportAuditUpdateData(
+                    systemContext,
+                    details,
+                    CreateFailureOutcome<DataValue>(StatusCodes.BadHistoryOperationInvalid, 0),
+                    StatusCodes.BadHistoryOperationInvalid);
                 return StatusCodes.BadHistoryOperationInvalid;
             }
 
@@ -563,6 +568,11 @@ namespace Opc.Ua.Server.Historian
             // an empty ReqTimes array is an invalid argument (CTT HA Delete Value dat-Err-003).
             if (times.Count == 0)
             {
+                ReportAuditDeleteAtTime(
+                    systemContext,
+                    details,
+                    CreateFailureOutcome<DataValue>(StatusCodes.BadInvalidArgument, 0),
+                    StatusCodes.BadInvalidArgument);
                 return StatusCodes.BadInvalidArgument;
             }
 
