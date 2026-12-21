@@ -1624,7 +1624,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private sealed class PortableStore : IHistoryContinuationPointStore
         {
             private readonly List<HistoryContinuationPointEnvelope> m_stored = [];
-            private readonly object m_lock = new();
+            private readonly Lock m_lock = new();
 
             public TaskCompletionSource<bool>? StoreGate { get; set; }
 
