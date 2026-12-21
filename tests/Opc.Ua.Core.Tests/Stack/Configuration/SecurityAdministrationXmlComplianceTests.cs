@@ -113,8 +113,13 @@ namespace Opc.Ua.Core.Tests.Stack.Configuration
         [Property("Compliance", "Security Administration XML Schema | 007")]
         public void ElementsOutOfOrderAreReadByName()
         {
-            var document = new XmlDocument();
-            document.Load(WriteValidFile("order-source.xml"));
+            var document = new XmlDocument { XmlResolver = null };
+            using (var reader = XmlReader.Create(
+                WriteValidFile("order-source.xml"),
+                new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null }))
+            {
+                document.Load(reader);
+            }
             System.Xml.XmlElement root = document.DocumentElement!;
             XmlNode name = FindChild(root, "ApplicationName");
             XmlNode uri = FindChild(root, "ApplicationUri");
