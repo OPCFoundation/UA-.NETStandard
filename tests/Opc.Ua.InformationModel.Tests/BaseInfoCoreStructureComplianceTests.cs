@@ -173,7 +173,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Base Info Core Structure | 004")]
-        [Ignore("Server defect: Server.LocalTime.Offset is always 0 instead of the offset of the server time zone.")]
         public async Task LocalTimeMatchesTimeZoneOfServerAsync()
         {
             // The server runs in-process, so its time zone is the local time zone
@@ -779,7 +778,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Address Space Base | 003")]
-        [Ignore("Server defect: Scalar_Static_Decimal has DataType i=17861 (DecimalDataType), which the 1.05 NodeSet does not define.")]
         public async Task VariablesUseValidDataTypesAsync()
         {
             List<ReferenceDescription> instances = await GetInstancesAsync().ConfigureAwait(false);
