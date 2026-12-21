@@ -33,7 +33,7 @@ and [Node managers in 2.1](migrate/2.1/node-managers.md).
   - [Registering an AsyncCustomNodeManager](#registering-an-asynccustomnodemanager)
   - [Async browse iteration](#async-browse-iteration)
   - [Locking strategy](#locking-strategy)
-    - [1. Global write semaphore — `m_writeSemaphore`](#1-global-write-semaphore--m_writesemaphore)
+    - [1. Per-node write serialization](#1-per-node-write-serialization)
     - [2. Monitored-item semaphore — `m_monitoredItemSemaphore`](#2-monitored-item-semaphore--m_monitoreditemsemaphore)
     - [3. Per-node locking for read and attribute access](#3-per-node-locking-for-read-and-attribute-access)
   - [Monitored-item manager selection](#monitored-item-manager-selection)
@@ -123,19 +123,31 @@ for the browser contract.
 
 ### Locking strategy
 
-`AsyncCustomNodeManager` coordinates writes and
-monitored-item management with awaitable semaphores while leaving node-state
-synchronization inside `NodeState`.
+`AsyncCustomNodeManager` serializes writes per node and monitored-item
+management with an awaitable semaphore, while leaving node-state
+synchronization inside `NodeState`. There is no manager-wide write lock.
 
 The following describes the implementation, not locks that application callers
 should acquire. Use the manager's service, lifecycle, and fluent APIs so operation
 admission, cancellation, and disposal remain coordinated.
 
-#### 1. Global write semaphore — `m_writeSemaphore`
+#### 1. Per-node write serialization
 
-The manager serializes its Write service operations through an awaitable semaphore.
-Read operations do not acquire it. The semaphore does not turn external updates or
-several attribute accesses into a transaction; use the node APIs for state access.
+Write operations on the same node run one after another, in request order, when
+they read before they write or run node code (callback sources, node middleware,
+index range and OptionSet merges, Properties, auditing); a plain stored Value
+write commits atomically without a lock. Writes to different nodes never wait for
+each other, even within one Write request or across sessions. A slow write
+callback therefore delays only later writes to its own node. Value writes to an `ExternalValueSource` are collected per `IValueIo`
+and written in one `WriteAsync` batch after the request's other writes; the
+`IValueIo` serializes concurrent batches for the same address itself.
+History updates take no manager lock: the historian serializes per node.
+
+Read operations do not wait for writes. Per-node serialization does not turn
+external updates or several attribute accesses into a transaction; use the node
+APIs for state access. See the
+[concurrency contract](NodeManagers.md#concurrency-contract-for-value-sources)
+for what value sources and callbacks may assume.
 
 #### 2. Monitored-item semaphore — `m_monitoredItemSemaphore`
 
@@ -164,26 +176,38 @@ for supported operations, snapshot boundaries, and browser ownership.
 
 ### Monitored-item manager selection
 
-The constructor accepts an optional `useSamplingGroups` flag:
+Monitoring is push-first. Each data-change item either receives the changes its
+value source pushes, or is polled by the manager's shared sampler. The manager
+decides per item, from the value source of its node and the
+`ValueSamplingPolicy` passed to the constructor:
 
 ```csharp
-// Default: change-triggered (MonitoredNodeMonitoredItemManager)
+// Default: push, and sample only sources that cannot report their changes
 public MyNodeManager(IServerInternal server, ApplicationConfiguration config)
     : base(server, config) { }
 
-// Opt-in: timer-based sampling (SamplingGroupMonitoredItemManager)
+// Sample every data-change item (the former useSamplingGroups: true)
 public MyNodeManager(IServerInternal server, ApplicationConfiguration config)
-    : base(server, config, useSamplingGroups: true) { }
+    : base(server, config, ValueSamplingPolicy.Always) { }
 ```
 
-- **`MonitoredNodeMonitoredItemManager`** (default): node value changes are propagated to
-  subscribers immediately by awaiting `NodeState.ClearChangeMasksAsync` after every successful
-  write (see [Fully asynchronous change notifications](#fully-asynchronous-change-notifications)).
-  No background threads are created per subscription.
-- **`SamplingGroupMonitoredItemManager`**: a background timer thread samples the current node
-  value at the negotiated `SamplingInterval`. Write changes are *not* pushed immediately; instead
-  the next scheduled sample detects and delivers them.  Choose this mode when the data source
-  produces values independently of OPC UA write requests (e.g. hardware polling).
+| Policy | Pushed | Sampled |
+| --- | --- | --- |
+| `Auto` (default) | stored and callback values; external sources whose `IValueIo` is an `IValueMonitor`; non-Value attributes; events | Value items of sources with `ReportsChanges == false` (an external source without a monitor) |
+| `Always` | events | every data-change item |
+| `Never` | everything | nothing |
+
+- **Pushed items**: writes and `ClearChangeMasksAsync` reach subscribers at once
+  (see [Fully asynchronous change notifications](#fully-asynchronous-change-notifications)).
+  A source that monitors its values is told when to start and stop, with the
+  fastest sampling interval of its enabled items, and reports values through
+  `MonitoredValue.ReportAsync`. No thread is created per subscription.
+- **Sampled items**: one shared sampler, created on first use, reads the values at
+  the negotiated `SamplingInterval`, in one batch per group and manager. Writes reach
+  subscribers at the next sample.
+
+The two engines of 2.0 (`MonitoredNodeMonitoredItemManager` and
+`SamplingGroupMonitoredItemManager`) are now internal halves of this one manager.
 
 ### Fully asynchronous change notifications
 

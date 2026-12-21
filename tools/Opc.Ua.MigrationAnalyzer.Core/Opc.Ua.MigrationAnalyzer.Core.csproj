@@ -6,7 +6,8 @@
     without [Obsolete] and 2.1 removed, as [Obsolete] C# 14 extension members
     that forward to the 2.1 replacements, so code that built against 2.0.3
     without warnings keeps building against 2.1, with a warning that names the
-    replacement. API that 2.0.3 already marked [Obsolete] is not restored.
+    replacement. API that 2.0.3 already marked [Obsolete] is not restored,
+    except CustomNodeManager2 and its INodeManagerFactory registration.
     Ships in lib/<tfm> of the OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer
     package; not packed on its own.
   -->

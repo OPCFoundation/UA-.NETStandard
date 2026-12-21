@@ -171,6 +171,8 @@ namespace Opc.Ua.Server
 
             return manager switch
             {
+                ValueMonitoringManager monitoring =>
+                    monitoring.TryQueueSemanticResample(source, item),
                 MonitoredNodeMonitoredItemManager monitoredNodeManager =>
                     monitoredNodeManager.TryQueueSemanticResample(source, item),
                 SamplingGroupMonitoredItemManager samplingGroupManager =>
@@ -191,6 +193,8 @@ namespace Opc.Ua.Server
         {
             return manager switch
             {
+                ValueMonitoringManager monitoring =>
+                    monitoring.WaitForPendingSemanticResamplesAsync(cancellationToken),
                 MonitoredNodeMonitoredItemManager monitoredNodeManager =>
                     monitoredNodeManager.WaitForPendingSemanticResamplesAsync(cancellationToken),
                 SamplingGroupMonitoredItemManager samplingGroupManager =>

@@ -6,8 +6,8 @@
     <RootNamespace>Opc.Ua.MigrationAnalyzer.Core.Tests</RootNamespace>
     <IsTestProject>true</IsTestProject>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
-    <!-- The tests call the [Obsolete] shim surface on purpose. -->
-    <NoWarn>$(NoWarn);CS0618</NoWarn>
+    <!-- The tests call and override the [Obsolete] shim surface on purpose. -->
+    <NoWarn>$(NoWarn);CS0618;CS0672</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
@@ -31,5 +31,6 @@
     <ProjectReference Include="..\..\src\Opc.Ua.Configuration\Opc.Ua.Configuration.csproj" />
     <ProjectReference Include="..\..\src\Opc.Ua.Server\Opc.Ua.Server.csproj" />
     <ProjectReference Include="..\Opc.Ua.Test.Common\Opc.Ua.Test.Common.csproj" />
+    <ProjectReference Include="..\Opc.Ua.Server.TestFramework\Opc.Ua.Server.TestFramework.csproj" />
   </ItemGroup>
 </Project>
