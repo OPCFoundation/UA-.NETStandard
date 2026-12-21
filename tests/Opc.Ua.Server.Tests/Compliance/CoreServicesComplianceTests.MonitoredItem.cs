@@ -232,17 +232,21 @@ namespace Opc.Ua.Server.Tests.Compliance
                 subscriptionId,
                 ValueItem(N("Scalar_Static_Arrays_ByteString"), 1, indexRange: "1000:1001"),
                 ValueItem(N("Scalar_Static_Arrays_String"), 2, indexRange: "1000:1001")).ConfigureAwait(false);
+            var createdHandles = new List<uint>();
             for (int ii = 0; ii < 2; ii++)
             {
                 StatusCode status = created.Results[ii].StatusCode;
                 if (status == StatusCodes.Good)
                 {
+                    createdHandles.Add((uint)ii + 1);
                     continue;
                 }
                 Assert.That(status, Is.EqualTo(StatusCodes.BadIndexRangeNoData));
             }
-            PublishResult result = await DrainInitialAsync(m_session, 2).ConfigureAwait(false);
-            foreach (uint handle in new uint[] { 1, 2 })
+
+            // a rejected item has no notifications; only the created ones are drained and checked.
+            PublishResult result = await DrainInitialAsync(m_session, createdHandles.Count).ConfigureAwait(false);
+            foreach (uint handle in createdHandles)
             {
                 MonitoredItemNotification item = result.ForHandle(handle).First();
                 Assert.That(item.Value.StatusCode, Is.EqualTo(StatusCodes.BadIndexRangeNoData));
@@ -906,20 +910,12 @@ namespace Opc.Ua.Server.Tests.Compliance
                 }).ConfigureAwait(false);
             Assert.That(modified.Results[0].RevisedQueueSize, Is.EqualTo(1u));
             await DrainInitialAsync(m_session, 1).ConfigureAwait(false);
-            for (int ii = 0; ii < 3; ii++)
+
+            // every consumed response is checked; its acknowledgement travels with the next request.
+            for (int ii = 0; ii < 6; ii++)
             {
-                PublishResponse response = await m_session.PublishAsync().ConfigureAwait(false);
-                var single = new PublishResult();
-                single.Add(response);
+                PublishResult single = await m_session.PublishUntilAsync(_ => true).ConfigureAwait(false);
                 Assert.That(single.ForHandle(1).Count(), Is.LessThanOrEqualTo(1));
-                await m_session.PublishAsync(
-                [
-                    new SubscriptionAcknowledgement
-                    {
-                        SubscriptionId = response.SubscriptionId,
-                        SequenceNumber = response.NotificationMessage.SequenceNumber
-                    }
-                ]).ConfigureAwait(false);
             }
         }
 
@@ -965,7 +961,8 @@ namespace Opc.Ua.Server.Tests.Compliance
                 }
             }
             PublishResult result = await DrainInitialAsync(m_session, good.Count).ConfigureAwait(false);
-            await m_session.PublishUntilAsync(r => r.KeepAlives >= 1, 3000).ConfigureAwait(false);
+            PublishResult followUp = await m_session.PublishUntilAsync(r => r.KeepAlives >= 1, 3000).ConfigureAwait(false);
+            Assert.That(followUp.DataChanges, Is.Empty, "repeated attribute notifications");
             foreach (uint handle in good)
             {
                 Assert.That(result.ForHandle(handle).Count(), Is.EqualTo(1), Attributes.GetBrowseName(attributes[handle - 1]));

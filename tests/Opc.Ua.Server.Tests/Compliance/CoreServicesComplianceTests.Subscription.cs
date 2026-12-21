@@ -280,12 +280,8 @@ namespace Opc.Ua.Server.Tests.Compliance
             for (int ii = 0; ii < 3; ii++)
             {
                 await m_session.WriteValueAsync(nodeId, new DataValue(new Variant(500 + ii))).ConfigureAwait(false);
-                PublishResponse response;
-                do
-                {
-                    response = await m_session.PublishAsync().ConfigureAwait(false);
-                }
-                while (response.NotificationMessage.NotificationData.Count == 0);
+                PublishResponse response = await m_session.PublishUnacknowledgedNotificationAsync().ConfigureAwait(false);
+
                 sequenceNumbers.Add(response.NotificationMessage.SequenceNumber);
             }
             foreach (uint sequenceNumber in sequenceNumbers)
@@ -363,12 +359,8 @@ namespace Opc.Ua.Server.Tests.Compliance
             for (int ii = 0; ii < 5; ii++)
             {
                 await m_session.WriteValueAsync(nodeId, new DataValue(new Variant(700 + ii))).ConfigureAwait(false);
-                PublishResponse response;
-                do
-                {
-                    response = await m_session.PublishAsync().ConfigureAwait(false);
-                }
-                while (response.NotificationMessage.NotificationData.Count == 0);
+                PublishResponse response = await m_session.PublishUnacknowledgedNotificationAsync().ConfigureAwait(false);
+
                 sequenceNumbers.Add(response.NotificationMessage.SequenceNumber);
             }
             var random = new Random(3335);
@@ -454,8 +446,9 @@ namespace Opc.Ua.Server.Tests.Compliance
                 PublishResult even = await session
                     .PublishUntilAsync(r => r.DataChanges.Select(d => d.SubscriptionId).Distinct().Count() >= 5)
                     .ConfigureAwait(false);
-                await session.PublishUntilAsync(r => r.KeepAlives >= 2, 2000).ConfigureAwait(false);
+                PublishResult evenFollowUp = await session.PublishUntilAsync(r => r.KeepAlives >= 2, 2000).ConfigureAwait(false);
                 Assert.That(even.DataChanges.Select(d => d.SubscriptionId).Intersect(odd), Is.Empty, "004");
+                Assert.That(evenFollowUp.DataChanges.Select(d => d.SubscriptionId).Intersect(odd), Is.Empty, "004 follow-up");
                 await session.SetPublishingModeAsync(true, odd).ConfigureAwait(false);
 
                 // 005: three rounds of writes reach all ten subscriptions.

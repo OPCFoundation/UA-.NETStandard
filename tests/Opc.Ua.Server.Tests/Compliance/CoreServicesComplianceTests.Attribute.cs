@@ -382,11 +382,19 @@ namespace Opc.Ua.Server.Tests.Compliance
 
                 // the StatusWrite and TimestampWrite bits cover the StatusCode and the
                 // SourceTimestamp; a ServerTimestamp is the server's own and need not be writable.
+                // A Good status needs no StatusWrite, so a non-Good status is written.
                 StatusCode statusAndSource = await m_session
-                    .WriteValueAsync(nodeId, new DataValue(value, StatusCodes.Good, now)).ConfigureAwait(false);
+                    .WriteValueAsync(nodeId, new DataValue(value, StatusCodes.UncertainInitialValue, now))
+                    .ConfigureAwait(false);
                 Assert.That(statusAndSource, Is.EqualTo(statusWrite && timestampWrite
                     ? StatusCodes.Good
                     : StatusCodes.BadWriteNotSupported), identifier + " status and source timestamp");
+                if (StatusCode.IsGood(statusAndSource))
+                {
+                    DataValue written = await m_session.ReadValueAsync(nodeId).ConfigureAwait(false);
+                    Assert.That(written.StatusCode, Is.EqualTo(StatusCodes.UncertainInitialValue),
+                        identifier + " written status");
+                }
 
                 StatusCode all = await m_session.WriteValueAsync(nodeId,
                     new DataValue(value, StatusCodes.Good, now).WithServerTimestamp(now)).ConfigureAwait(false);
@@ -401,7 +409,11 @@ namespace Opc.Ua.Server.Tests.Compliance
                     .WriteValueAsync(nodeId, new DataValue(value).WithServerTimestamp(now))
                     .ConfigureAwait(false);
                 Assert.That(server, Is.AnyOf(StatusCodes.Good, StatusCodes.BadWriteNotSupported), identifier + " 008");
-                await m_session.WriteValueAsync(nodeId, new DataValue(value)).ConfigureAwait(false);
+                StatusCode restored = await m_session.WriteValueAsync(nodeId, new DataValue(value, StatusCodes.Good))
+                    .ConfigureAwait(false);
+                Assert.That(restored, Is.EqualTo(StatusCodes.Good), identifier + " restore");
+                DataValue after = await m_session.ReadValueAsync(nodeId).ConfigureAwait(false);
+                Assert.That(after.StatusCode, Is.EqualTo(StatusCodes.Good), identifier + " restored status");
             }
         }
 

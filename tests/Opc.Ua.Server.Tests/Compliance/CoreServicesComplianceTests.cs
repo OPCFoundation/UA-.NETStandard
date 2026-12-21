@@ -27,6 +27,7 @@ namespace Opc.Ua.Server.Tests.Compliance
     public partial class CoreServicesComplianceTests
     {
         internal const string Ns = Quickstarts.ReferenceServer.Namespaces.ReferenceServer;
+        internal const int MinBrowseContinuationPoints = 50;
         internal const string AdminUser = "sysadmin";
         internal const string AdminPassword = "demo";
         internal const string User1 = "user1";
@@ -46,10 +47,12 @@ namespace Opc.Ua.Server.Tests.Compliance
                 AllNodeManagers = true,
                 OperationLimits = true,
                 DurableSubscriptionsEnabled = false,
-                UseSamplingGroupsInReferenceNodeManager = false,
                 AutoAccept = true
             };
             await m_fixture.LoadConfigurationAsync().ConfigureAwait(false);
+
+            // View Minimum Continuation Point 50 needs fifty browse continuation points.
+            m_fixture.Config.ServerConfiguration!.MaxBrowseContinuationPoints = MinBrowseContinuationPoints;
             m_fixture.Config.ServerConfiguration!.UserTokenPolicies =
             [
                 new UserTokenPolicy(UserTokenType.Anonymous),
@@ -475,6 +478,25 @@ namespace Opc.Ua.Server.Tests.Compliance
             return await Server.PublishAsync(
                 Channel, H(requestHandle), acknowledgements.IsNull ? [] : acknowledgements, RequestLifetime.None)
                 .ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Publish without acknowledging until a response carries notifications; fails when
+        /// none arrives within <paramref name="timeoutMs"/>.
+        /// </summary>
+        public async Task<PublishResponse> PublishUnacknowledgedNotificationAsync(int timeoutMs = 10000)
+        {
+            var watch = Stopwatch.StartNew();
+            while (watch.ElapsedMilliseconds < timeoutMs)
+            {
+                PublishResponse response = await PublishAsync().ConfigureAwait(false);
+                if (response.NotificationMessage.NotificationData.Count > 0)
+                {
+                    return response;
+                }
+            }
+            Assert.Fail($"No notification within {timeoutMs} ms.");
+            return null!;
         }
 
         /// <summary>

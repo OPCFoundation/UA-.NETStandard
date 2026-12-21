@@ -193,7 +193,7 @@ namespace Opc.Ua.Server.Tests.Compliance
         {
             uint max = await ReadUIntAsync(VariableIds.Server_ServerCapabilities_MaxBrowseContinuationPoints)
                 .ConfigureAwait(false);
-            Assert.That(max, Is.GreaterThan(0u), "MaxBrowseContinuationPoints");
+            Assert.That(max, Is.GreaterThanOrEqualTo((uint)MinBrowseContinuationPoints), "MaxBrowseContinuationPoints");
 
             var points = new List<ByteString>();
             for (int ii = 0; ii < (int)max; ii++)
@@ -239,6 +239,7 @@ namespace Opc.Ua.Server.Tests.Compliance
         {
             uint max = await ReadUIntAsync(VariableIds.Server_ServerCapabilities_MaxBrowseContinuationPoints)
                 .ConfigureAwait(false);
+            Assert.That(max, Is.GreaterThanOrEqualTo((uint)MinBrowseContinuationPoints), "MaxBrowseContinuationPoints");
             uint y = await ReadUIntAsync(VariableIds.Server_ServerCapabilities_OperationLimits_MaxNodesPerBrowse)
                 .ConfigureAwait(false);
             int perCall = (int)Math.Min(y == 0 ? 100 : y, max + 5);
