@@ -289,6 +289,23 @@ uses the replacements:
   `SyncNodeManager`; it is a separate manager.
 - **Nonce length.** The process-wide minimum nonce length is fixed at 32
   bytes; set `SecurityConfiguration.NonceLength` per application instead.
+- **CRL issuer checks.** Before calling `X509CRL.IsRevoked(certificate)`,
+  use `X509Utils.CompareDistinguishedName` to filter CRLs by
+  `crl.IssuerName` and `certificate.IssuerName`. A mismatch now raises
+  `CryptographicException`, and a null certificate raises
+  `ArgumentNullException`. Pass the certificate's actual issuer to
+  `ICertificateStore.IsRevokedAsync(issuer, certificate)`. A store that
+  checks a CRL for the wrong issuer can propagate `CryptographicException`.
+- **Revoked serial numbers.** `CrlBuilder.AddRevokedSerialNumbers` now
+  treats each entry as an unsigned, big-endian hexadecimal number. Use a
+  non-empty string with an even number of ASCII hex digits in either case,
+  without prefixes or separators. A null entry raises `ArgumentException`
+  and malformed input raises `FormatException`. The builder validates the
+  whole array before adding any entries. It converts hex digits to uppercase
+  and removes redundant leading zero bytes (`0000` becomes `00`). If the
+  high bit is set, it prefixes `00`. For example, `8102` previously encoded
+  a negative serial and now encodes positive `008102`. To preserve a legacy
+  negative serial, pass the certificate to `CrlBuilder.AddRevokedCertificate`.
 - **XML decoder.** `XmlDecoder.Options` is fixed at construction.
 - **JSON.** `NodeId`, `ExpandedNodeId`, `ExtensionObject` and `Variant` no longer
   carry a `[JsonConstructor]`: it was on the removed `object` constructors.

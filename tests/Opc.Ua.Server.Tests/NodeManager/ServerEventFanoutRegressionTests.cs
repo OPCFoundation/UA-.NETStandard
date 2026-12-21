@@ -1129,7 +1129,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             AvailableSamplingRates = []
                         }
                     },
-                    samplingGroups,
+                    samplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never,
                     NullLogger.Instance,
                     DeterministicServerMock.TestNamespaceUri)
             {

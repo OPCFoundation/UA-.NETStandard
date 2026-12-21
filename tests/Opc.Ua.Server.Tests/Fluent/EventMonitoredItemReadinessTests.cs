@@ -512,7 +512,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 string namespaceUri,
                 ArrayOf<ControlledEventSource> sources,
                 bool useSamplingGroups)
-                : base(server, configuration, useSamplingGroups, namespaceUri)
+                : base(server, configuration, useSamplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never, namespaceUri)
             {
                 m_sources = sources;
             }

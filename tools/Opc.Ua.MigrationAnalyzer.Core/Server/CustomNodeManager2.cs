@@ -118,7 +118,7 @@ namespace Opc.Ua.Server
             ApplicationConfiguration configuration,
             bool useSamplingGroups,
             params string[] namespaceUris)
-            : base(server, configuration, useSamplingGroups, namespaceUris)
+            : base(server, configuration, ToSamplingPolicy(useSamplingGroups), namespaceUris)
         {
         }
 
@@ -136,8 +136,18 @@ namespace Opc.Ua.Server
             bool useSamplingGroups,
             ILogger logger,
             params string[] namespaceUris)
-            : base(server, configuration, useSamplingGroups, logger, namespaceUris)
+            : base(server, configuration, ToSamplingPolicy(useSamplingGroups), logger, namespaceUris)
         {
+        }
+
+        /// <summary>
+        /// Maps the 2.0.3 sampling-group switch to the 2.1 policy: sampling groups sample
+        /// every item (<see cref="ValueSamplingPolicy.Always"/>), monitored nodes push every
+        /// item (<see cref="ValueSamplingPolicy.Never"/>).
+        /// </summary>
+        private static ValueSamplingPolicy ToSamplingPolicy(bool useSamplingGroups)
+        {
+            return useSamplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never;
         }
 
         /// <summary>
