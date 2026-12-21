@@ -20,7 +20,6 @@ namespace Opc.Ua.InformationModel.Tests
     [Category("DataAccessDiscreteCompliance")]
     public class DataAccessDiscreteComplianceTests : DataAccessComplianceTestBase
     {
-        private const string MsvdCu = "Data Access MultiStateValueDiscrete";
         private const string MsvdPrefix =
             "DataAccess_MultiStateValueDiscreteType_DataAccess_MultiStateValueDiscreteType_";
 
@@ -42,7 +41,7 @@ namespace Opc.Ua.InformationModel.Tests
         ];
 
         [Test]
-        [Property("Compliance", MsvdCu + " | 001")]
+        [Property("Compliance", "Data Access MultiStateValueDiscrete | 001")]
         public async Task ReadMultiStateValueDiscreteNodesAsync()
         {
             IList<DataValue> values = await ReadManyAsync(
@@ -56,7 +55,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", MsvdCu + " | 002")]
+        [Property("Compliance", "Data Access MultiStateValueDiscrete | 002")]
         public async Task ReadValueWithEnumValuesAndValueAsTextAsync()
         {
             foreach ((string suffix, _) in MsvdNodes)
@@ -81,7 +80,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", MsvdCu + " | 003")]
+        [Property("Compliance", "Data Access MultiStateValueDiscrete | 003")]
         public async Task WriteNextEnumValueInLoopAsync()
         {
             foreach ((string suffix, BuiltInType type) in MsvdNodes)
@@ -113,7 +112,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", MsvdCu + " | 004")]
+        [Property("Compliance", "Data Access MultiStateValueDiscrete | 004")]
         public async Task WriteEnumValuesAndValueAsTextPropertiesAsync()
         {
             NodeId nodeId = Msvd("002");
@@ -165,7 +164,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", MsvdCu + " | 005")]
+        [Property("Compliance", "Data Access MultiStateValueDiscrete | 005")]
         public async Task SubscribeAndWriteNextEnumValueAsync()
         {
             var nodeIds = MsvdNodes.Select(n => Msvd(n.Suffix)).ToList();
@@ -216,7 +215,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", MsvdCu + " | 006")]
+        [Property("Compliance", "Data Access MultiStateValueDiscrete | 006")]
         public async Task TranslateRequiredPropertiesAsync()
         {
             var paths = new List<(NodeId, string)>();
@@ -234,7 +233,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", MsvdCu + " | 007")]
+        [Property("Compliance", "Data Access MultiStateValueDiscrete | 007")]
         public async Task BrowseForwardReferencesAsync()
         {
             foreach ((string suffix, _) in MsvdNodes)
@@ -255,7 +254,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", MsvdCu + " | Err-001")]
+        [Property("Compliance", "Data Access MultiStateValueDiscrete | Err-001")]
         public async Task WriteValueNotInEnumValuesFailsAsync()
         {
             foreach ((string suffix, BuiltInType type) in MsvdNodes)
@@ -276,7 +275,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", MsvdCu + " | Err-002")]
+        [Property("Compliance", "Data Access MultiStateValueDiscrete | Err-002")]
         public async Task WriteEnumStringInsteadOfNumberFailsAsync()
         {
             NodeId nodeId = Msvd("001");

@@ -27,15 +27,13 @@ namespace Opc.Ua.InformationModel.Tests
     [NonParallelizable]
     public class BaseInfoDiagnosticsComplianceTests : BaseInfoComplianceTestBase
     {
-        private const string DiagnosticsCu = "Base Info Diagnostics";
-        private const string GetMonitoredItemsCu = "Base Info GetMonitoredItems Method";
 
         // ----------------------------------------------------------------
         // Base Info Diagnostics
         // ----------------------------------------------------------------
 
         [Test]
-        [Property("Compliance", DiagnosticsCu + " | 000")]
+        [Property("Compliance", "Base Info Diagnostics | 000")]
         public async Task EnabledFlagAccessLevelAsync()
         {
             DataValue accessLevel = await ReadAsync(
@@ -53,8 +51,8 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", DiagnosticsCu + " | 006")]
-        [Property("Compliance", DiagnosticsCu + " | 007")]
+        [Property("Compliance", "Base Info Diagnostics | 006")]
+        [Property("Compliance", "Base Info Diagnostics | 007")]
         public async Task SubscriptionAppearsInSubscriptionDiagnosticsArrayAsync()
         {
             ISession admin = await ConnectAsAdminAsync().ConfigureAwait(false);
@@ -91,8 +89,8 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", DiagnosticsCu + " | 008")]
-        [Property("Compliance", DiagnosticsCu + " | 009")]
+        [Property("Compliance", "Base Info Diagnostics | 008")]
+        [Property("Compliance", "Base Info Diagnostics | 009")]
         public async Task PublishUpdatesSubscriptionDiagnosticsAsync()
         {
             ISession admin = await ConnectAsAdminAsync().ConfigureAwait(false);
@@ -131,7 +129,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", DiagnosticsCu + " | 010")]
+        [Property("Compliance", "Base Info Diagnostics | 010")]
         public async Task SetPublishingModeUpdatesSubscriptionDiagnosticsAsync()
         {
             ISession admin = await ConnectAsAdminAsync().ConfigureAwait(false);
@@ -160,7 +158,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", DiagnosticsCu + " | 018")]
+        [Property("Compliance", "Base Info Diagnostics | 018")]
         public async Task EnabledFlagReadAndToggleAsync()
         {
             ISession admin = await ConnectAsAdminAsync().ConfigureAwait(false);
@@ -210,7 +208,7 @@ namespace Opc.Ua.InformationModel.Tests
         // ----------------------------------------------------------------
 
         [Test]
-        [Property("Compliance", GetMonitoredItemsCu + " | 005")]
+        [Property("Compliance", "Base Info GetMonitoredItems Method | 005")]
         public async Task GetMonitoredItemsWithInvalidSubscriptionIdAsync()
         {
             CallMethodResult result = await CallAsync(
@@ -220,7 +218,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", GetMonitoredItemsCu + " | 007")]
+        [Property("Compliance", "Base Info GetMonitoredItems Method | 007")]
         public async Task GetMonitoredItemsOfAnotherSessionIsDeniedAsync()
         {
             ISession other = await OpenAuxSessionAsync().ConfigureAwait(false);
@@ -250,7 +248,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", GetMonitoredItemsCu + " | Err-004")]
+        [Property("Compliance", "Base Info GetMonitoredItems Method | Err-004")]
         public async Task GetMonitoredItemsOfAnotherUserIsDeniedAsync()
         {
             ISession user = await ConnectAsPlainUserAsync().ConfigureAwait(false);

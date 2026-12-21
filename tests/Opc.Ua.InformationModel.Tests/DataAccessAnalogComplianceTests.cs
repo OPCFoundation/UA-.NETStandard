@@ -21,10 +21,9 @@ namespace Opc.Ua.InformationModel.Tests
     [Category("DataAccessAnalogCompliance")]
     public class DataAccessAnalogComplianceTests : DataAccessComplianceTestBase
     {
-        private const string BaseAnalogCu = "Data Access BaseAnalogType";
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 000")]
+        [Property("Compliance", "Data Access BaseAnalogType | 000")]
         public async Task BaseAnalogTypeDefinitionAsync()
         {
             NodeId typeId = VariableTypeIds.BaseAnalogType;
@@ -57,7 +56,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 001")]
+        [Property("Compliance", "Data Access BaseAnalogType | 001")]
         public async Task ReadValueOfEachAnalogTypeAsync()
         {
             foreach ((string id, BuiltInType type) in AnalogScalarNodes)
@@ -69,7 +68,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 002")]
+        [Property("Compliance", "Data Access BaseAnalogType | 002")]
         public async Task ReadMultipleAnalogNodesInOneCallAsync()
         {
             IList<DataValue> results = await ReadManyAsync(
@@ -84,7 +83,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 003")]
+        [Property("Compliance", "Data Access BaseAnalogType | 003")]
         public async Task ReadEURangeOfAnalogNodeAsync()
         {
             NodeId euRangeId = await RequireChildAsync(
@@ -94,7 +93,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 004")]
+        [Property("Compliance", "Data Access BaseAnalogType | 004")]
         public async Task ReadEURangeOfMultipleAnalogNodesAsync()
         {
             var nodes = AnalogScalarNodes.Select(n => n.Id).Concat(AnalogArrayNodes).ToList();
@@ -114,7 +113,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 005")]
+        [Property("Compliance", "Data Access BaseAnalogType | 005")]
         public async Task WriteTypeLimitsWithoutInstrumentRangeAsync()
         {
             int tested = await WriteTypeLimitsAsync(withInstrumentRange: false).ConfigureAwait(false);
@@ -123,7 +122,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 006")]
+        [Property("Compliance", "Data Access BaseAnalogType | 006")]
         public async Task WriteEURangeLimitsAndMiddleAsync()
         {
             foreach ((string id, BuiltInType type) in AnalogScalarNodes)
@@ -153,7 +152,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 007")]
+        [Property("Compliance", "Data Access BaseAnalogType | 007")]
         public async Task WriteTypeLimitsWithInstrumentRangeAsync()
         {
             int tested = await WriteTypeLimitsAsync(withInstrumentRange: true).ConfigureAwait(false);
@@ -161,7 +160,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 008")]
+        [Property("Compliance", "Data Access BaseAnalogType | 008")]
         public async Task EURangeChangeSetsSemanticsChangedBitAsync()
         {
             NodeId nodeId = Ref("DataAccess_AnalogType_Double");
@@ -204,7 +203,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 009")]
+        [Property("Compliance", "Data Access BaseAnalogType | 009")]
         public async Task WriteEURangeAsync()
         {
             NodeId euRangeId = await RequireChildAsync(
@@ -213,7 +212,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 010")]
+        [Property("Compliance", "Data Access BaseAnalogType | 010")]
         public async Task MonitorEachAnalogTypeAsync()
         {
             var nodeIds = AnalogScalarNodes.Select(n => Ref(n.Id)).ToList();
@@ -242,7 +241,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 011")]
+        [Property("Compliance", "Data Access BaseAnalogType | 011")]
         public async Task MonitorAnalogTwoStateAndMultiStateItemsAsync()
         {
             var nodeIds = new List<NodeId>
@@ -278,7 +277,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 012")]
+        [Property("Compliance", "Data Access BaseAnalogType | 012")]
         public async Task WriteInstrumentRangeAsync()
         {
             NodeId instrumentRangeId = await RequireChildAsync(
@@ -288,7 +287,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 013")]
+        [Property("Compliance", "Data Access BaseAnalogType | 013")]
         public async Task TranslateInstrumentRangeAndEngineeringUnitsAsync()
         {
             NodeId nodeId = Ref("DataAccess_AnalogType_Double");
@@ -297,7 +296,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 014")]
+        [Property("Compliance", "Data Access BaseAnalogType | 014")]
         public async Task TranslateInstrumentRangeAndEngineeringUnitsOfMultipleNodesAsync()
         {
             var nodeIds = AnalogScalarNodes
@@ -309,7 +308,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 015")]
+        [Property("Compliance", "Data Access BaseAnalogType | 015")]
         public async Task BrowseForwardReferencesOfAnalogItemAsync()
         {
             List<ReferenceDescription> refs = await BrowseAllAsync(
@@ -319,7 +318,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 016")]
+        [Property("Compliance", "Data Access BaseAnalogType | 016")]
         public async Task BrowseInverseReferencesOfAnalogItemAsync()
         {
             List<ReferenceDescription> refs = await BrowseAllAsync(
@@ -330,7 +329,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 017")]
+        [Property("Compliance", "Data Access BaseAnalogType | 017")]
         public async Task BrowseAllReferencesOfAnalogItemAsync()
         {
             List<ReferenceDescription> refs = await BrowseAllAsync(
@@ -340,7 +339,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 018")]
+        [Property("Compliance", "Data Access BaseAnalogType | 018")]
         public async Task WriteEngineeringUnitsAsync()
         {
             NodeId euId = await RequireChildAsync(
@@ -362,7 +361,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 019")]
+        [Property("Compliance", "Data Access BaseAnalogType | 019")]
         public async Task WriteInstrumentRangeLowAndHighAsync()
         {
             int tested = 0;
@@ -398,7 +397,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 021")]
+        [Property("Compliance", "Data Access BaseAnalogType | 021")]
         public async Task TranslateAllAnalogPropertiesOfAllNodesAsync()
         {
             var nodes = AnalogScalarNodes.Select(n => n.Id).Concat(AnalogArrayNodes).ToList();
@@ -422,7 +421,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 022")]
+        [Property("Compliance", "Data Access BaseAnalogType | 022")]
         public async Task WriteNaNToFloatingPointNodesAsync()
         {
             var nodes = new (NodeId NodeId, Variant NaN)[]
@@ -448,7 +447,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | 023")]
+        [Property("Compliance", "Data Access BaseAnalogType | 023")]
         public async Task ValueAttributeWithNaNAsync()
         {
             NodeId nodeId = Ref("DataAccess_AnalogType_Double");
@@ -480,7 +479,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | Err-001")]
+        [Property("Compliance", "Data Access BaseAnalogType | Err-001")]
         public async Task WriteXmlElementToAnalogItemFailsAsync()
         {
             NodeId nodeId = Ref("DataAccess_AnalogType_Double");
@@ -495,7 +494,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | Err-002")]
+        [Property("Compliance", "Data Access BaseAnalogType | Err-002")]
         public async Task WriteEngineeringUnitsPropertyAsync()
         {
             NodeId euId = await RequireChildAsync(
@@ -517,7 +516,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", BaseAnalogCu + " | Err-003")]
+        [Property("Compliance", "Data Access BaseAnalogType | Err-003")]
         public async Task WriteInstrumentRangePropertyAsync()
         {
             NodeId instrumentRangeId = await RequireChildAsync(

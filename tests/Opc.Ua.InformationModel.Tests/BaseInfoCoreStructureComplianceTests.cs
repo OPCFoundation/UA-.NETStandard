@@ -24,12 +24,6 @@ namespace Opc.Ua.InformationModel.Tests
     [Category("BaseInfoCoreStructure")]
     public class BaseInfoCoreStructureComplianceTests : BaseInfoComplianceTestBase
     {
-        private const string CoreCu = "Base Info Core Structure";
-        private const string TypeSystemCu = "Base Info Type System";
-        private const string TypeInfoCu = "Base Info Type Information";
-        private const string PlaceholderCu = "Base Info Placeholder Modelling Rules";
-        private const string DictionaryCu = "Address Space Complex Data Dictionary";
-        private const string AddressSpaceCu = "Address Space Base";
 
         private static readonly string[] s_keyValueFields = ["Key", "Value"];
 
@@ -43,7 +37,7 @@ namespace Opc.Ua.InformationModel.Tests
         // ----------------------------------------------------------------
 
         [Test]
-        [Property("Compliance", CoreCu + " | 000")]
+        [Property("Compliance", "Base Info Core Structure | 000")]
         public async Task OpcUaNamespaceUsesLatestNodeSetAsync()
         {
             ModelDependencyAttribute? builtIn = AppDomain.CurrentDomain.GetAssemblies()
@@ -69,7 +63,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CoreCu + " | 001")]
+        [Property("Compliance", "Base Info Core Structure | 001")]
         public async Task ServerObjectCompliesWithServerTypeAsync()
         {
             DataValue typeDefinition = await ReadAsync(ObjectIds.Server, Attributes.BrowseName).ConfigureAwait(false);
@@ -135,7 +129,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CoreCu + " | 002")]
+        [Property("Compliance", "Base Info Core Structure | 002")]
         public async Task ObjectsTypesAndViewsHaveBrowseNamesAsync()
         {
             var expected = new Dictionary<NodeId, string>
@@ -153,7 +147,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CoreCu + " | 003")]
+        [Property("Compliance", "Base Info Core Structure | 003")]
         public async Task RootReferencesAreCompliantAsync()
         {
             List<ReferenceDescription> references = await BrowseAllAsync(
@@ -178,7 +172,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CoreCu + " | 004")]
+        [Property("Compliance", "Base Info Core Structure | 004")]
         [Ignore("Server defect: Server.LocalTime.Offset is always 0 instead of the offset of the server time zone.")]
         public async Task LocalTimeMatchesTimeZoneOfServerAsync()
         {
@@ -199,7 +193,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CoreCu + " | 005")]
+        [Property("Compliance", "Base Info Core Structure | 005")]
         public async Task ServerHasNamespacesObjectAsync()
         {
             NodeId namespaces = await FindChildAsync(ObjectIds.Server, BrowseNames.Namespaces).ConfigureAwait(false);
@@ -211,7 +205,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CoreCu + " | 006")]
+        [Property("Compliance", "Base Info Core Structure | 006")]
         public async Task NamespacesObjectDescribesNamespaceArrayAsync()
         {
             DataValue namespaceArray = await ReadAsync(VariableIds.Server_NamespaceArray).ConfigureAwait(false);
@@ -251,7 +245,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CoreCu + " | 007")]
+        [Property("Compliance", "Base Info Core Structure | 007")]
         public async Task LocalTimePropertyIsValidAsync()
         {
             NodeId localTime = await FindChildAsync(ObjectIds.Server, BrowseNames.LocalTime).ConfigureAwait(false);
@@ -269,7 +263,7 @@ namespace Opc.Ua.InformationModel.Tests
         // ----------------------------------------------------------------
 
         [Test]
-        [Property("Compliance", TypeSystemCu + " | 001")]
+        [Property("Compliance", "Base Info Type System | 001")]
         public async Task RootContainsTypeSystemFoldersAsync()
         {
             List<ReferenceDescription> root = await BrowseAllAsync(ObjectIds.RootFolder).ConfigureAwait(false);
@@ -299,7 +293,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", TypeSystemCu + " | 002")]
+        [Property("Compliance", "Base Info Type System | 002")]
         public async Task TypeSystemContainsAllStandardTypesAsync()
         {
             // The dictionary of the OPC UA defined types is the NodeSet the stack
@@ -388,14 +382,14 @@ namespace Opc.Ua.InformationModel.Tests
         }
         [TestCase(DataTypes.Structure, DataTypes.StructureField)]
         [TestCase(DataTypes.Structure, DataTypes.DataTypeDefinition)]
-        [Property("Compliance", TypeSystemCu + " | 003")]
+        [Property("Compliance", "Base Info Type System | 003")]
         public async Task StructureHasStructureFieldAndDataTypeDefinitionAsync(uint supertype, uint subtype)
         {
             await AssertSubtypeAsync(new NodeId(supertype), new NodeId(subtype)).ConfigureAwait(false);
         }
 
         [Test]
-        [Property("Compliance", TypeSystemCu + " | 005")]
+        [Property("Compliance", "Base Info Type System | 005")]
         public async Task NumberHasDecimalAsync()
         {
             await AssertSubtypeAsync(DataTypeIds.Number, DataTypeIds.Decimal).ConfigureAwait(false);
@@ -403,21 +397,21 @@ namespace Opc.Ua.InformationModel.Tests
 
         [TestCase(DataTypes.StructureDefinition)]
         [TestCase(DataTypes.EnumDefinition)]
-        [Property("Compliance", TypeSystemCu + " | 006")]
+        [Property("Compliance", "Base Info Type System | 006")]
         public async Task DataTypeDefinitionHasStructureAndEnumDefinitionAsync(uint subtype)
         {
             await AssertSubtypeAsync(DataTypeIds.DataTypeDefinition, new NodeId(subtype)).ConfigureAwait(false);
         }
 
         [Test]
-        [Property("Compliance", TypeSystemCu + " | 007")]
+        [Property("Compliance", "Base Info Type System | 007")]
         public async Task EnumValueTypeHasEnumFieldAsync()
         {
             await AssertSubtypeAsync(DataTypeIds.EnumValueType, DataTypeIds.EnumField).ConfigureAwait(false);
         }
 
         [Test]
-        [Property("Compliance", TypeSystemCu + " | 008")]
+        [Property("Compliance", "Base Info Type System | 008")]
         public async Task StructureHasKeyValuePairAsync()
         {
             await AssertSubtypeAsync(DataTypeIds.Structure, DataTypeIds.KeyValuePair).ConfigureAwait(false);
@@ -429,7 +423,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", TypeSystemCu + " | 009")]
+        [Property("Compliance", "Base Info Type System | 009")]
         public async Task KeyValuePairInstancesHaveValuesAsync()
         {
             List<ReferenceDescription> instances = await GetInstancesAsync().ConfigureAwait(false);
@@ -479,7 +473,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", TypeSystemCu + " | 010")]
+        [Property("Compliance", "Base Info Type System | 010")]
         public async Task FiniteStateMachineTypeHasAvailableStatesAndTransitionsAsync()
         {
             await AssertSubtypeAsync(ObjectTypeIds.StateMachineType, ObjectTypeIds.FiniteStateMachineType)
@@ -503,7 +497,7 @@ namespace Opc.Ua.InformationModel.Tests
         // ----------------------------------------------------------------
 
         [Test]
-        [Property("Compliance", TypeInfoCu + " | 001")]
+        [Property("Compliance", "Base Info Type Information | 001")]
         public async Task InstanceDeclarationBrowsePathsAreUniqueAsync()
         {
             Dictionary<NodeId, NodeId> supertypes = await GetSupertypesAsync().ConfigureAwait(false);
@@ -556,7 +550,7 @@ namespace Opc.Ua.InformationModel.Tests
         // ----------------------------------------------------------------
 
         [Test]
-        [Property("Compliance", PlaceholderCu + " | 001")]
+        [Property("Compliance", "Base Info Placeholder Modelling Rules | 001")]
         public async Task PlaceholderInstanceDeclarationsAreCompliantAsync()
         {
             List<NodeId> placeholders = await GetPlaceholderDeclarationsAsync(ObjectIds.ModellingRule_OptionalPlaceholder)
@@ -606,7 +600,7 @@ namespace Opc.Ua.InformationModel.Tests
         // ----------------------------------------------------------------
 
         [Test]
-        [Property("Compliance", DictionaryCu + " | 001")]
+        [Property("Compliance", "Address Space Complex Data Dictionary | 001")]
         public async Task StructureSubtypesAreConformantAsync()
         {
             List<(NodeId Id, NodeId Supertype, StructureDefinition? Definition, bool IsAbstract)> structures =
@@ -638,7 +632,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", DictionaryCu + " | 002")]
+        [Property("Compliance", "Address Space Complex Data Dictionary | 002")]
         public async Task DataTypeDictionariesAreValidAsync()
         {
             List<ReferenceDescription> dictionaries = await BrowseAllAsync(
@@ -698,7 +692,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", DictionaryCu + " | 003")]
+        [Property("Compliance", "Address Space Complex Data Dictionary | 003")]
         public async Task StructureFieldDataTypesAreValidAsync()
         {
             List<(NodeId Id, NodeId Supertype, StructureDefinition? Definition, bool IsAbstract)> structures =
@@ -742,7 +736,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", DictionaryCu + " | 004")]
+        [Property("Compliance", "Address Space Complex Data Dictionary | 004")]
         public async Task StructureSubtypesExtendSupertypeDefinitionAsync()
         {
             List<(NodeId Id, NodeId Supertype, StructureDefinition? Definition, bool IsAbstract)> structures =
@@ -784,7 +778,7 @@ namespace Opc.Ua.InformationModel.Tests
         // ----------------------------------------------------------------
 
         [Test]
-        [Property("Compliance", AddressSpaceCu + " | 003")]
+        [Property("Compliance", "Address Space Base | 003")]
         [Ignore("Server defect: Scalar_Static_Decimal has DataType i=17861 (DecimalDataType), which the 1.05 NodeSet does not define.")]
         public async Task VariablesUseValidDataTypesAsync()
         {
@@ -842,7 +836,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", AddressSpaceCu + " | 004")]
+        [Property("Compliance", "Address Space Base | 004")]
         public async Task NoInstancesOfAbstractTypesAsync()
         {
             List<ReferenceDescription> instances = await GetInstancesAsync().ConfigureAwait(false);

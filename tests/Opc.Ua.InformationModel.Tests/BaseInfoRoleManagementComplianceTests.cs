@@ -24,7 +24,6 @@ namespace Opc.Ua.InformationModel.Tests
     [Category("BaseInfoRoleManagement")]
     public class BaseInfoRoleManagementComplianceTests : BaseInfoComplianceTestBase
     {
-        private const string CuName = "Base Info Server Capabilities";
         private const string TargetRoleName = "CttComplianceTargetRole";
 
         private ISession m_admin = null!;
@@ -69,7 +68,7 @@ namespace Opc.Ua.InformationModel.Tests
         // ----------------------------------------------------------------
 
         [Test]
-        [Property("Compliance", CuName + " | 020")]
+        [Property("Compliance", "Base Info Server Capabilities | 020")]
         public async Task BrowseRoleSetIdentifiesDefinedRolesAsync()
         {
             List<ReferenceDescription> children = await BrowseAllAsync(
@@ -105,7 +104,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 021")]
+        [Property("Compliance", "Base Info Server Capabilities | 021")]
         public async Task AddRoleWithNamespaceUriAsync()
         {
             // The literal CTT namespace is not registered in this server; a role
@@ -137,7 +136,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 022")]
+        [Property("Compliance", "Base Info Server Capabilities | 022")]
         public async Task AddRoleWithNumericNamespaceUriFailsAsync()
         {
             CallMethodResult add = await CallAsync(
@@ -156,7 +155,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 023")]
+        [Property("Compliance", "Base Info Server Capabilities | 023")]
         public async Task AddRoleWithEmptyNameFailsAsync()
         {
             CallMethodResult add = await AddRoleAsync(m_admin, string.Empty, "http://opcfoundation.org/ctt")
@@ -165,7 +164,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 024")]
+        [Property("Compliance", "Base Info Server Capabilities | 024")]
         public async Task AddRoleWithoutPermissionIsDeniedAsync()
         {
             CallMethodResult add = await AddRoleAsync(m_user, "Role1-Admin", string.Empty).ConfigureAwait(false);
@@ -178,7 +177,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 025")]
+        [Property("Compliance", "Base Info Server Capabilities | 025")]
         public async Task AddRoleWithMissingArgumentsFailsAsync()
         {
             CallMethodResult none = await CallAsync(
@@ -200,7 +199,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 026")]
+        [Property("Compliance", "Base Info Server Capabilities | 026")]
         public async Task AddRoleInLoopOfHundredAsync()
         {
             var added = new List<NodeId>();
@@ -234,7 +233,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 028")]
+        [Property("Compliance", "Base Info Server Capabilities | 028")]
         public async Task AddRoleTwiceFailsWithAlreadyExistsAsync()
         {
             CallMethodResult first = await AddRoleAsync(m_admin, "Role1-Admin", string.Empty).ConfigureAwait(false);
@@ -253,7 +252,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 029")]
+        [Property("Compliance", "Base Info Server Capabilities | 029")]
         public async Task RemoveRoleRemovesRoleNodeAsync()
         {
             CallMethodResult add = await AddRoleAsync(m_admin, "CttRemoveRole", string.Empty).ConfigureAwait(false);
@@ -270,7 +269,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 030")]
+        [Property("Compliance", "Base Info Server Capabilities | 030")]
         public async Task RemoveRoleOfNonRoleNodeFailsAsync()
         {
             CallMethodResult remove = await RemoveRoleAsync(m_admin, ObjectIds.Server).ConfigureAwait(false);
@@ -281,7 +280,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 031")]
+        [Property("Compliance", "Base Info Server Capabilities | 031")]
         public async Task RemoveRoleOfUnknownNodeFailsAsync()
         {
             CallMethodResult remove = await RemoveRoleAsync(
@@ -290,7 +289,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 032")]
+        [Property("Compliance", "Base Info Server Capabilities | 032")]
         public async Task RemoveRoleWithoutPermissionIsDeniedAsync()
         {
             CallMethodResult add = await AddRoleAsync(m_admin, "CttProtectedRole", string.Empty).ConfigureAwait(false);
@@ -310,7 +309,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 033")]
+        [Property("Compliance", "Base Info Server Capabilities | 033")]
         public async Task RemoveRoleOfFixedRoleIsRejectedAsync()
         {
             // Anonymous, AuthenticatedUser and TrustedApplication are fixed by the server.
@@ -336,7 +335,7 @@ namespace Opc.Ua.InformationModel.Tests
         // ----------------------------------------------------------------
 
         [Test]
-        [Property("Compliance", CuName + " | 035")]
+        [Property("Compliance", "Base Info Server Capabilities | 035")]
         public async Task AddIdentityForEachMappingTypeAsync()
         {
             NodeId addIdentity = await RequireRoleMethodAsync(m_targetRole, "AddIdentity").ConfigureAwait(false);
@@ -386,7 +385,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 036")]
+        [Property("Compliance", "Base Info Server Capabilities | 036")]
         public async Task AddIdentityWithEmptyCriteriaFailsAsync()
         {
             NodeId addIdentity = await RequireRoleMethodAsync(m_targetRole, "AddIdentity").ConfigureAwait(false);
@@ -409,7 +408,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 037")]
+        [Property("Compliance", "Base Info Server Capabilities | 037")]
         public async Task AddIdentityNotAllowedByServerFailsAsync()
         {
             NodeId addIdentity = await RequireRoleMethodAsync(m_targetRole, "AddIdentity").ConfigureAwait(false);
@@ -439,7 +438,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 039")]
+        [Property("Compliance", "Base Info Server Capabilities | 039")]
         public async Task AddIdentityTwiceFailsWithAlreadyExistsAsync()
         {
             NodeId addIdentity = await RequireRoleMethodAsync(m_targetRole, "AddIdentity").ConfigureAwait(false);
@@ -464,7 +463,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 041")]
+        [Property("Compliance", "Base Info Server Capabilities | 041")]
         public async Task RemoveIdentityWithoutPermissionIsDeniedAsync()
         {
             NodeId addIdentity = await RequireRoleMethodAsync(m_targetRole, "AddIdentity").ConfigureAwait(false);
@@ -491,7 +490,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 043")]
+        [Property("Compliance", "Base Info Server Capabilities | 043")]
         public async Task UserWithoutConfiguredRoleGetsNoAdministratorAccessAsync()
         {
             // user1 is not named by any identity mapping rule of a configured role;
@@ -518,7 +517,7 @@ namespace Opc.Ua.InformationModel.Tests
         // ----------------------------------------------------------------
 
         [Test]
-        [Property("Compliance", CuName + " | 044")]
+        [Property("Compliance", "Base Info Server Capabilities | 044")]
         [Ignore("Server defect: AddApplication accepts a blank ApplicationUri.")]
         public async Task AddApplicationWithBlankUriFailsAsync()
         {
@@ -526,7 +525,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 045")]
+        [Property("Compliance", "Base Info Server Capabilities | 045")]
         public async Task AddApplicationWithoutArgumentFailsAsync()
         {
             NodeId method = await RequireRoleMethodAsync(m_appRole, "AddApplication").ConfigureAwait(false);
@@ -535,7 +534,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 046")]
+        [Property("Compliance", "Base Info Server Capabilities | 046")]
         [Ignore("Server defect: AddApplication accepts an ApplicationUri that is not a URI.")]
         public async Task AddApplicationWithInvalidUriFailsAsync()
         {
@@ -543,7 +542,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 047")]
+        [Property("Compliance", "Base Info Server Capabilities | 047")]
         public async Task AddApplicationWithServerOwnUriAsync()
         {
             NodeId add = await RequireRoleMethodAsync(m_appRole, "AddApplication").ConfigureAwait(false);
@@ -566,7 +565,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 048")]
+        [Property("Compliance", "Base Info Server Capabilities | 048")]
         public async Task AddApplicationTwiceFailsWithAlreadyExistsAsync()
         {
             NodeId add = await RequireRoleMethodAsync(m_appRole, "AddApplication").ConfigureAwait(false);
@@ -589,7 +588,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 049")]
+        [Property("Compliance", "Base Info Server Capabilities | 049")]
         public async Task AddApplicationWithoutPermissionIsDeniedAsync()
         {
             NodeId add = await RequireRoleMethodAsync(m_appRole, "AddApplication").ConfigureAwait(false);
@@ -600,7 +599,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 050")]
+        [Property("Compliance", "Base Info Server Capabilities | 050")]
         [Ignore("Server defect: AddApplication accepts 4096 random characters as ApplicationUri.")]
         public async Task AddApplicationWithLongRandomUriFailsAsync()
         {
@@ -608,7 +607,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 051")]
+        [Property("Compliance", "Base Info Server Capabilities | 051")]
         public async Task AddApplicationWithWrongArgumentTypeFailsAsync()
         {
             NodeId add = await RequireRoleMethodAsync(m_appRole, "AddApplication").ConfigureAwait(false);
@@ -619,7 +618,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 052")]
+        [Property("Compliance", "Base Info Server Capabilities | 052")]
         public async Task AddApplicationWithTooManyArgumentsFailsAsync()
         {
             NodeId add = await RequireRoleMethodAsync(m_appRole, "AddApplication").ConfigureAwait(false);
@@ -631,7 +630,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 053")]
+        [Property("Compliance", "Base Info Server Capabilities | 053")]
         public async Task RemoveApplicationNotRegisteredFailsAsync()
         {
             NodeId remove = await RequireRoleMethodAsync(m_appRole, "RemoveApplication").ConfigureAwait(false);
@@ -641,7 +640,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 054")]
+        [Property("Compliance", "Base Info Server Capabilities | 054")]
         public async Task RemoveApplicationWithoutPermissionIsDeniedAsync()
         {
             NodeId add = await RequireRoleMethodAsync(m_appRole, "AddApplication").ConfigureAwait(false);
@@ -665,7 +664,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 055")]
+        [Property("Compliance", "Base Info Server Capabilities | 055")]
         public async Task RemoveApplicationWithoutArgumentFailsAsync()
         {
             NodeId remove = await RequireRoleMethodAsync(m_appRole, "RemoveApplication").ConfigureAwait(false);
@@ -674,7 +673,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 056")]
+        [Property("Compliance", "Base Info Server Capabilities | 056")]
         public async Task RemoveApplicationWithInvalidUriFailsAsync()
         {
             NodeId remove = await RequireRoleMethodAsync(m_appRole, "RemoveApplication").ConfigureAwait(false);
@@ -685,7 +684,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 057")]
+        [Property("Compliance", "Base Info Server Capabilities | 057")]
         public async Task RemoveApplicationWithLongRandomUriFailsAsync()
         {
             NodeId remove = await RequireRoleMethodAsync(m_appRole, "RemoveApplication").ConfigureAwait(false);
@@ -696,7 +695,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 058")]
+        [Property("Compliance", "Base Info Server Capabilities | 058")]
         public async Task RemoveApplicationWithWrongArgumentTypeFailsAsync()
         {
             NodeId remove = await RequireRoleMethodAsync(m_appRole, "RemoveApplication").ConfigureAwait(false);
@@ -706,7 +705,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 059")]
+        [Property("Compliance", "Base Info Server Capabilities | 059")]
         public async Task RemoveApplicationWithTooManyArgumentsFailsAsync()
         {
             NodeId remove = await RequireRoleMethodAsync(m_appRole, "RemoveApplication").ConfigureAwait(false);
@@ -721,7 +720,7 @@ namespace Opc.Ua.InformationModel.Tests
         // ----------------------------------------------------------------
 
         [Test]
-        [Property("Compliance", CuName + " | 060")]
+        [Property("Compliance", "Base Info Server Capabilities | 060")]
         public async Task AddEndpointWithValidUrlAsync()
         {
             NodeId add = await RequireRoleMethodAsync(m_appRole, "AddEndpoint").ConfigureAwait(false);
@@ -743,14 +742,14 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 061")]
+        [Property("Compliance", "Base Info Server Capabilities | 061")]
         public async Task AddEndpointWithEmptyUrlFailsAsync()
         {
             await AssertAddEndpointInvalidAsync(string.Empty).ConfigureAwait(false);
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 062")]
+        [Property("Compliance", "Base Info Server Capabilities | 062")]
         [Ignore("Server defect: AddEndpoint accepts EndpointUrls that are not URLs.")]
         public async Task AddEndpointWithInvalidUrlFailsAsync()
         {
@@ -761,7 +760,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 063")]
+        [Property("Compliance", "Base Info Server Capabilities | 063")]
         public async Task AddEndpointWithWrongArgumentTypeFailsAsync()
         {
             NodeId add = await RequireRoleMethodAsync(m_appRole, "AddEndpoint").ConfigureAwait(false);
@@ -772,7 +771,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 064")]
+        [Property("Compliance", "Base Info Server Capabilities | 064")]
         public async Task AddEndpointWithTooManyArgumentsFailsAsync()
         {
             NodeId add = await RequireRoleMethodAsync(m_appRole, "AddEndpoint").ConfigureAwait(false);
@@ -785,7 +784,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 065")]
+        [Property("Compliance", "Base Info Server Capabilities | 065")]
         public async Task AddEndpointTwiceFailsWithAlreadyExistsAsync()
         {
             NodeId add = await RequireRoleMethodAsync(m_appRole, "AddEndpoint").ConfigureAwait(false);
@@ -809,7 +808,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 066")]
+        [Property("Compliance", "Base Info Server Capabilities | 066")]
         public async Task AddEndpointWithoutPermissionIsDeniedAsync()
         {
             NodeId add = await RequireRoleMethodAsync(m_appRole, "AddEndpoint").ConfigureAwait(false);
@@ -821,7 +820,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 067")]
+        [Property("Compliance", "Base Info Server Capabilities | 067")]
         [Ignore("Server defect: AddEndpoint accepts 4096 random characters as EndpointUrl.")]
         public async Task AddEndpointWithLongRandomUrlFailsAsync()
         {
@@ -829,7 +828,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 068")]
+        [Property("Compliance", "Base Info Server Capabilities | 068")]
         public async Task RemoveEndpointThatExistsAsync()
         {
             NodeId add = await RequireRoleMethodAsync(m_appRole, "AddEndpoint").ConfigureAwait(false);
@@ -846,7 +845,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 069")]
+        [Property("Compliance", "Base Info Server Capabilities | 069")]
         public async Task RemoveEndpointThatDoesNotExistFailsAsync()
         {
             NodeId remove = await RequireRoleMethodAsync(m_appRole, "RemoveEndpoint").ConfigureAwait(false);
@@ -857,7 +856,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 070")]
+        [Property("Compliance", "Base Info Server Capabilities | 070")]
         public async Task RemoveEndpointWithoutPermissionIsDeniedAsync()
         {
             NodeId add = await RequireRoleMethodAsync(m_appRole, "AddEndpoint").ConfigureAwait(false);
@@ -882,7 +881,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 071")]
+        [Property("Compliance", "Base Info Server Capabilities | 071")]
         public async Task RemoveEndpointWithWrongArgumentTypeFailsAsync()
         {
             NodeId remove = await RequireRoleMethodAsync(m_appRole, "RemoveEndpoint").ConfigureAwait(false);
@@ -892,7 +891,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 072")]
+        [Property("Compliance", "Base Info Server Capabilities | 072")]
         public async Task RemoveEndpointWithTooManyArgumentsFailsAsync()
         {
             NodeId remove = await RequireRoleMethodAsync(m_appRole, "RemoveEndpoint").ConfigureAwait(false);
@@ -904,7 +903,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 073")]
+        [Property("Compliance", "Base Info Server Capabilities | 073")]
         public async Task RemoveEndpointWithLongRandomUrlFailsAsync()
         {
             NodeId remove = await RequireRoleMethodAsync(m_appRole, "RemoveEndpoint").ConfigureAwait(false);

@@ -31,7 +31,6 @@ namespace Opc.Ua.InformationModel.Tests
     [Category("BaseInfoServerCapabilities")]
     public class BaseInfoServerCapabilitiesComplianceTests : BaseInfoComplianceTestBase
     {
-        private const string CuName = "Base Info Server Capabilities";
         private const int FixtureMaxArrayLength = 4096;
         private const int FixtureMaxStringLength = 65536;
         private const int FixtureMaxByteStringLength = 65536;
@@ -73,7 +72,7 @@ namespace Opc.Ua.InformationModel.Tests
         // ----------------------------------------------------------------
 
         [Test]
-        [Property("Compliance", CuName + " | 004")]
+        [Property("Compliance", "Base Info Server Capabilities | 004")]
         public async Task HistoryReadConsumesAllContinuationPointsAsync()
         {
             uint max = await ReadUInt32CapabilityAsync(
@@ -137,7 +136,7 @@ namespace Opc.Ua.InformationModel.Tests
         // ----------------------------------------------------------------
 
         [Test]
-        [Property("Compliance", CuName + " | 005a")]
+        [Property("Compliance", "Base Info Server Capabilities | 005a")]
         public async Task ArraysRespectMaxArrayLengthAsync()
         {
             uint max = await ReadUInt32CapabilityAsync(
@@ -166,7 +165,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 005c")]
+        [Property("Compliance", "Base Info Server Capabilities | 005c")]
         public async Task EventFilterRespectsMaxArrayLengthAsync()
         {
             uint max = await ReadUInt32CapabilityAsync(
@@ -214,7 +213,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 006a")]
+        [Property("Compliance", "Base Info Server Capabilities | 006a")]
         public async Task StringsRespectMaxStringLengthAsync()
         {
             uint max = await ReadUInt32CapabilityAsync(
@@ -243,7 +242,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 006b")]
+        [Property("Compliance", "Base Info Server Capabilities | 006b")]
         public async Task MethodStringArgumentRespectsMaxStringLengthAsync()
         {
             uint max = await ReadUInt32CapabilityAsync(
@@ -281,7 +280,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 007a")]
+        [Property("Compliance", "Base Info Server Capabilities | 007a")]
         public async Task ByteStringsRespectMaxByteStringLengthAsync()
         {
             uint max = await ReadUInt32CapabilityAsync(
@@ -313,7 +312,7 @@ namespace Opc.Ua.InformationModel.Tests
         // ----------------------------------------------------------------
 
         [Test]
-        [Property("Compliance", CuName + " | 009")]
+        [Property("Compliance", "Base Info Server Capabilities | 009")]
         public async Task HistoryReadDataWithMaxNodesAsync()
         {
             uint max = await ReadLimitAsync(
@@ -333,7 +332,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 010")]
+        [Property("Compliance", "Base Info Server Capabilities | 010")]
         public async Task HistoryReadEventsWithMaxNodesAsync()
         {
             uint max = await ReadLimitAsync(
@@ -357,7 +356,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 012")]
+        [Property("Compliance", "Base Info Server Capabilities | 012")]
         public async Task HistoryUpdateDataWithMaxNodesAsync()
         {
             uint max = await ReadLimitAsync(
@@ -383,7 +382,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 013")]
+        [Property("Compliance", "Base Info Server Capabilities | 013")]
         public async Task HistoryUpdateEventsWithMaxNodesAsync()
         {
             uint max = await ReadLimitAsync(
@@ -408,7 +407,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 014")]
+        [Property("Compliance", "Base Info Server Capabilities | 014")]
         public async Task CallWithMaxMethodsAsync()
         {
             uint max = await ReadLimitAsync(
@@ -432,7 +431,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 018")]
+        [Property("Compliance", "Base Info Server Capabilities | 018")]
         public async Task AddNodesWithMaxNodesAsync()
         {
             uint max = await ReadLimitAsync(
@@ -485,7 +484,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 019")]
+        [Property("Compliance", "Base Info Server Capabilities | 019")]
         public async Task CreateMonitoredItemsWithMaxItemsAsync()
         {
             uint max = await ReadLimitAsync(
@@ -509,7 +508,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 074")]
+        [Property("Compliance", "Base Info Server Capabilities | 074")]
         public async Task SetTriggeringWithHalfAddAndHalfRemoveAsync()
         {
             (uint subscriptionId, uint trigger, uint[] items, uint half) = await PrepareTriggeringAsync(1)
@@ -535,7 +534,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 075")]
+        [Property("Compliance", "Base Info Server Capabilities | 075")]
         public async Task SetTriggeringWithOneTooManyLinksToAddAsync()
         {
             (uint subscriptionId, uint trigger, uint[] items, uint half) = await PrepareTriggeringAsync(1)
@@ -559,7 +558,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
-        [Property("Compliance", CuName + " | 076")]
+        [Property("Compliance", "Base Info Server Capabilities | 076")]
         public async Task SetTriggeringWithOneTooManyLinksToRemoveAsync()
         {
             (uint subscriptionId, uint trigger, uint[] items, uint half) = await PrepareTriggeringAsync(1)
