@@ -2061,6 +2061,96 @@ namespace Opc.Ua.Server.Tests
             secondBinding.Verify(item => item.TryInvalidateSource(0, terminal), Times.Once);
         }
 
+        /// <summary>
+        /// A replacement that reports BadMonitoredItemIdInvalid for an item the client deleted during the
+        /// handoff is not a reconciliation failure; the same status for an item the client still owns is.
+        /// </summary>
+        /// <param name="deleted">Whether the client deletes the item before the replacement answers.</param>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ReturnedIdInvalidAdoptionFailsOnlyForLiveItemAsync(bool deleted)
+        {
+            bool subscriptionOwnsItem = true;
+            var item = new Mock<IMonitoredItem>();
+            var current = new TestNodeManagerLifecycle();
+            var replacement = new TestNodeManagerLifecycle
+            {
+                AttachCallback = _ =>
+                {
+                    subscriptionOwnsItem = !deleted;
+                    return StatusCodes.BadMonitoredItemIdInvalid;
+                }
+            };
+            var transition = new NodeManagerLifecycle.MonitoredItemTransition(
+                current,
+                replacement,
+                compatibleItems: [item.Object],
+                deletedItems: [],
+                isOwnedBySubscription: _ => subscriptionOwnsItem);
+
+            List<Exception> failures = await transition.AdoptAsync(CancellationToken.None).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(replacement.AttachCount, Is.EqualTo(1));
+                Assert.That(failures, Has.Count.EqualTo(deleted ? 0 : 1));
+                if (!deleted)
+                {
+                    Assert.That(
+                        ((ServiceResultException)failures[0]).StatusCode,
+                        Is.EqualTo(StatusCodes.BadMonitoredItemIdInvalid));
+                }
+            });
+        }
+
+        /// <summary>
+        /// When the client deletion reaches the replacement right after adoption, the handoff's own
+        /// release finds no registration left. Only that outcome is expected; other release failures
+        /// are still reported.
+        /// </summary>
+        /// <param name="registrationAlreadyRemoved">Whether the release reports BadMonitoredItemIdInvalid.</param>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ReleaseAfterDeletionDuringAdoptionReportsOnlyUnexpectedFailuresAsync(
+            bool registrationAlreadyRemoved)
+        {
+            bool subscriptionOwnsItem = true;
+            var item = new Mock<IMonitoredItem>();
+            var current = new TestNodeManagerLifecycle();
+            var replacement = new TestNodeManagerLifecycle
+            {
+                AttachCallback = _ =>
+                {
+                    subscriptionOwnsItem = false;
+                    return ServiceResult.Good;
+                },
+                DetachCallback = _ => registrationAlreadyRemoved
+                    ? StatusCodes.BadMonitoredItemIdInvalid
+                    : StatusCodes.BadInvalidState
+            };
+            var transition = new NodeManagerLifecycle.MonitoredItemTransition(
+                current,
+                replacement,
+                compatibleItems: [item.Object],
+                deletedItems: [],
+                isOwnedBySubscription: _ => subscriptionOwnsItem);
+
+            List<Exception> failures = await transition.AdoptAsync(CancellationToken.None).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(replacement.AttachCount, Is.EqualTo(1));
+                Assert.That(replacement.DetachCount, Is.EqualTo(1));
+                Assert.That(failures, Has.Count.EqualTo(registrationAlreadyRemoved ? 0 : 1));
+                if (!registrationAlreadyRemoved)
+                {
+                    Assert.That(
+                        ((ServiceResultException)failures[0]).StatusCode,
+                        Is.EqualTo(StatusCodes.BadInvalidState));
+                }
+            });
+        }
+
         [Test]
         public async Task AdoptionSkipsItemRemovedFromItsSubscriptionDuringReleaseAsync()
         {
