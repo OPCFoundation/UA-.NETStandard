@@ -183,6 +183,47 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// The pass of a retirement that runs before the requests of the generation drained keeps a
+        /// point that a request in flight saved for its response, so the result still binds; the
+        /// pass after the request ended removes it. Without keeping it the result cannot bind.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void RetirementBeforeDrainKeepsUndeliveredHistoryResult(bool keepUndelivered)
+        {
+            var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
+            var point = new TrackingPoint(Guid.NewGuid());
+            var token = new ByteString(point.Id.ToByteArray());
+            NodeManagerGeneration generation = s_generations.GetOrCreate(Mock.Of<IAsyncNodeManager>());
+            IDisposable request = points.BeginHistoryRequest(ArrayOf<HistoryReadValueId>.Empty);
+            try
+            {
+                using (IDisposable dispatch = points.BeginHistoryDispatch(request, generation))
+                {
+                    points.SaveHistory(point, RequestFlow(request, dispatch));
+                    points.BindHistoryGeneration(token, generation);
+                    points.RemoveHistoryForGeneration(generation, keepUndelivered);
+
+                    Assert.That(
+                        points.TryBindHistoryResult(request, dispatch, token, generation),
+                        Is.EqualTo(keepUndelivered));
+                    Assert.That(point.DisposeCount, Is.EqualTo(keepUndelivered ? 0 : 1));
+                }
+                request.Dispose();
+
+                points.RemoveHistoryForGeneration(generation, keepUndelivered);
+                Assert.That(points.HasHistoryForGeneration(generation), Is.False);
+                Assert.That(points.RestoreHistory(token), Is.Null);
+                Assert.That(point.DisposeCount, Is.EqualTo(1));
+            }
+            finally
+            {
+                request.Dispose();
+                points.Clear();
+            }
+        }
+
+        /// <summary>
         /// A closed callback cannot bind a point while its request is still active.
         /// </summary>
         [Test]
