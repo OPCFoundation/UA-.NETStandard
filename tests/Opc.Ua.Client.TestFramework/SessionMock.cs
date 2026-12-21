@@ -5,6 +5,8 @@
 // making CA2000 noisy without a real leak risk. Disabled file-level for the suite.
 #pragma warning disable CA2000
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 using Moq;
 using Opc.Ua.Configuration;
 using Opc.Ua.Tests;
@@ -142,6 +144,16 @@ namespace Opc.Ua.Client.TestFramework
         {
             SetConnected();
             OnKeepAlive(ServerState.Running, DateTime.UtcNow);
+        }
+
+        /// <summary>
+        /// Leaves the session as a recreate that failed after CreateSession leaves it:
+        /// the session ids are cleared and the owned channel is closed and released.
+        /// </summary>
+        public async Task SetFailedRecreateStateAsync()
+        {
+            SessionCreated(default, default);
+            await CloseChannelAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
         private IUserIdentity Sut_RenewUserIdentity(ISession session, IUserIdentity identity)
