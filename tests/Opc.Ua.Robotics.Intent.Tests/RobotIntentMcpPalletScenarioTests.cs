@@ -142,24 +142,21 @@ namespace Opc.Ua.Robotics.Intent.Tests
                 sessionManager.GetSessionOrThrow(kAgentSession),
                 slot01.NodeId).ConfigureAwait(false);
 
-            IntentSubmissionResult pausable = await RoboticsControlTools
+            IntentSubmissionResult cancellable = await RoboticsControlTools
                 .SubmitWaitAsync(
                     robotics,
                     controllerId,
                     new WaitIntentInput
                     {
-                        IntentId = "pause-resume-cancel",
+                        IntentId = "cancel-wait",
                         Duration = 1500,
                         BlockingMode = BlockingModeEnum.None
                     },
                     kAgentSession,
                     CancellationToken.None)
                 .ConfigureAwait(false);
-            await WaitUntilExecutingAsync(robotics, controllerId, pausable, kAgentSession).ConfigureAwait(false);
-            IntentCommandOutcome pause = await RoboticsControlTools
-                .PauseAsync(robotics, controllerId, kAgentSession, CancellationToken.None)
-                .ConfigureAwait(false);
-            OperationListResult operationsWhilePaused = await RoboticsMonitoringTools
+            await WaitUntilExecutingAsync(robotics, controllerId, cancellable, kAgentSession).ConfigureAwait(false);
+            OperationListResult operationsWhileExecuting = await RoboticsMonitoringTools
                 .ListOperationsAsync(
                     robotics,
                     controllerId,
@@ -167,14 +164,11 @@ namespace Opc.Ua.Robotics.Intent.Tests
                     kAgentSession,
                     CancellationToken.None)
                 .ConfigureAwait(false);
-            IntentCommandOutcome resume = await RoboticsControlTools
-                .ResumeAsync(robotics, controllerId, kAgentSession, CancellationToken.None)
-                .ConfigureAwait(false);
             IntentCommandOutcome cancelIntent = await RoboticsControlTools
                 .CancelIntentAsync(
                     robotics,
                     controllerId,
-                    pausable.IntentId,
+                    cancellable.IntentId,
                     StopModeEnum.QuickStop,
                     kAgentSession,
                     CancellationToken.None)
@@ -182,16 +176,8 @@ namespace Opc.Ua.Robotics.Intent.Tests
             IntentOperationWaitResult cancelled = await WaitForCompletionAsync(
                 robotics,
                 controllerId,
-                pausable,
+                cancellable,
                 kAgentSession).ConfigureAwait(false);
-            IntentSubmissionResult retryRefusal = await RoboticsControlTools
-                .RetryAsync(
-                    robotics,
-                    controllerId,
-                    refusedWithoutAuthority.IntentId,
-                    kAgentSession,
-                    CancellationToken.None)
-                .ConfigureAwait(false);
 
             MissionSubmissionResult stackMission = await RoboticsMissionTools
                 .SubmitMissionAsync(
@@ -286,12 +272,9 @@ namespace Opc.Ua.Robotics.Intent.Tests
                 Assert.That(place.Accepted, Is.True);
                 Assert.That(placed.Result.State, Is.EqualTo(ExecutionStateEnum.Succeeded));
                 Assert.That(firstSlotFilled, Is.True);
-                Assert.That(pause.Accepted, Is.True);
-                Assert.That(operationsWhilePaused.Returned, Is.GreaterThan(0));
-                Assert.That(resume.Accepted, Is.True);
+                Assert.That(operationsWhileExecuting.Returned, Is.GreaterThan(0));
                 Assert.That(cancelIntent.Accepted, Is.True);
                 Assert.That(cancelled.Result.State, Is.EqualTo(ExecutionStateEnum.Cancelled));
-                Assert.That(retryRefusal.Accepted, Is.False);
                 Assert.That(missionToCancel.Accepted, Is.True);
                 Assert.That(missionsBeforeCancel.Total, Is.GreaterThan(0));
                 Assert.That(update.Result, Is.EqualTo(MissionUpdateResultEnum.Accepted));
@@ -332,8 +315,11 @@ namespace Opc.Ua.Robotics.Intent.Tests
                 Assert.That(
                     info.Lookups.Outputs.ToArray()!.Select(entry => entry.Name),
                     Does.Contain("PayloadSlot01Filled"));
-                Assert.That(supportedFacets, Does.Contain("RI-Mission"));
-                Assert.That(supportedFacets, Does.Contain("RI-Mission-Horizon"));
+                Assert.That(info.MissionsSupported, Is.True);
+                Assert.That(info.MissionHorizonSupported, Is.True);
+                Assert.That(supportedFacets, Does.Not.Contain("RI-Safety"));
+                Assert.That(supportedFacets, Does.Not.Contain("RI-Pause"));
+                Assert.That(supportedFacets, Does.Not.Contain("RI-Retry"));
                 Assert.That(supportedIntentTypes, Does.Contain(Opc.Ua.RobotIntent.DataTypes.LinearMoveIntentDataType));
                 Assert.That(supportedIntentTypes, Does.Contain(Opc.Ua.RobotIntent.DataTypes.PickIntentDataType));
                 Assert.That(supportedIntentTypes, Does.Contain(Opc.Ua.RobotIntent.DataTypes.PlaceIntentDataType));

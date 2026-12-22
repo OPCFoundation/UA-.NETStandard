@@ -9,7 +9,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua;
 using Opc.Ua.RobotIntent;
+using Opc.Ua.RobotIntent.Server;
 using Robotics.IntentEnabledRobot.Kinematics;
+using RiDataTypeIds = Opc.Ua.RobotIntent.DataTypeIds;
 
 namespace Robotics.IntentEnabledRobot.Simulation
 {
@@ -122,7 +124,7 @@ namespace Robotics.IntentEnabledRobot.Simulation
     /// <summary>
     /// Executes Robot Intent structures against the simulated UR5e-style arm.
     /// </summary>
-    public sealed class SimulatedArmExecutor : IIntentExecutor
+    public sealed class SimulatedArmExecutor : IIntentExecutor, IRobotIntentCapabilityProvider
     {
         /// <summary>
         /// Initializes a simulated executor with a new kinematics instance.
@@ -238,6 +240,33 @@ namespace Robotics.IntentEnabledRobot.Simulation
         /// Gets the latest observable state without exposing synchronization primitives.
         /// </summary>
         public SimulatedArmSnapshot CurrentSnapshot { get; private set; }
+
+        /// <inheritdoc/>
+        public ValueTask<RobotIntentProviderCapabilities> GetCapabilitiesAsync(
+            string controllerName,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new ValueTask<RobotIntentProviderCapabilities>(
+                new RobotIntentProviderCapabilities
+                {
+                    Intents =
+                    [
+                        new() { IntentType = RiDataTypeIds.JointMoveIntentDataType },
+                        new() { IntentType = RiDataTypeIds.LinearMoveIntentDataType },
+                        new() { IntentType = RiDataTypeIds.CircularMoveIntentDataType },
+                        new() { IntentType = RiDataTypeIds.TrajectoryIntentDataType },
+                        new() { IntentType = RiDataTypeIds.CartesianPathIntentDataType },
+                        new() { IntentType = RiDataTypeIds.GraspIntentDataType, CancelSupported = false },
+                        new() { IntentType = RiDataTypeIds.ReleaseIntentDataType },
+                        new() { IntentType = RiDataTypeIds.PickIntentDataType, CancelSupported = false },
+                        new() { IntentType = RiDataTypeIds.PlaceIntentDataType },
+                        new() { IntentType = RiDataTypeIds.ToolChangeIntentDataType, CancelSupported = false },
+                        new() { IntentType = RiDataTypeIds.WaitIntentDataType }
+                    ],
+                    TrajectorySupported = true
+                });
+        }
 
         /// <inheritdoc/>
         public async ValueTask<IntentOutcome> ExecuteAsync(

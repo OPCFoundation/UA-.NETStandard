@@ -10,6 +10,7 @@ using Opc.Ua;
 using Opc.Ua.Robotics.Server;
 using Opc.Ua.Robotics.Server.Builders;
 using Opc.Ua.RobotIntent;
+using Opc.Ua.RobotIntent.Server;
 using Opc.Ua.Server;
 using Robotics.IntentEnabledRobot.Kinematics;
 using Robotics.IntentEnabledRobot.Simulation;
@@ -92,7 +93,7 @@ namespace Robotics.IntentEnabledRobot
                 .WithReady(true)
                 .WithMaxQueueDepth(16)
                 .Accepts<JointMoveIntentDataType>(cancelSupported: true)
-                .Accepts<LinearMoveIntentDataType>(cancelSupported: true, pauseSupported: true)
+                .Accepts<LinearMoveIntentDataType>()
                 .Accepts<CircularMoveIntentDataType>(cancelSupported: true)
                 .Accepts<TrajectoryIntentDataType>(cancelSupported: true)
                 .Accepts<CartesianPathIntentDataType>(cancelSupported: true)
@@ -101,7 +102,7 @@ namespace Robotics.IntentEnabledRobot
                 .Accepts<PickIntentDataType>(cancelSupported: false)
                 .Accepts<PlaceIntentDataType>(cancelSupported: true)
                 .Accepts<ToolChangeIntentDataType>(cancelSupported: false)
-                .Accepts<WaitIntentDataType>(cancelSupported: true, pauseSupported: true, retrySupported: true)
+                .Accepts<WaitIntentDataType>()
                 .WithSafetyState(m_safetySource);
 
             controller.State.Capabilities!.MissionsSupported!.Value = true;
@@ -187,8 +188,6 @@ namespace Robotics.IntentEnabledRobot
                 m_payloadSlotFilledValues.Add(slotFilled.State.Value);
             }
 
-            controller.AddRealTimeChannel(
-                "JointTelemetry", "joint-telemetry", RealTimeTransportEnum.OpcUaFx, "udp://239.0.0.40:4840");
             controller.WithDescription(description => description
                 .WithKinematicChain(CreateKinematicChain())
                 .WithLimits(
@@ -470,7 +469,7 @@ namespace Robotics.IntentEnabledRobot
             LastStopReason: LocalizedText.Null);
     }
 
-    internal sealed class SafetyAwareArmExecutor : IIntentExecutor
+    internal sealed class SafetyAwareArmExecutor : IIntentExecutor, IRobotIntentCapabilityProvider
     {
         public SafetyAwareArmExecutor(SimulatedArmExecutor inner, SampleSafetySource safety)
         {
@@ -509,6 +508,13 @@ namespace Robotics.IntentEnabledRobot
                 }
             }
             return await m_inner.ExecuteAsync(execution, cancellationToken).ConfigureAwait(false);
+        }
+
+        public ValueTask<RobotIntentProviderCapabilities> GetCapabilitiesAsync(
+            string controllerName,
+            CancellationToken cancellationToken)
+        {
+            return m_inner.GetCapabilitiesAsync(controllerName, cancellationToken);
         }
 
         public bool CanCancel(IntentExecution execution)

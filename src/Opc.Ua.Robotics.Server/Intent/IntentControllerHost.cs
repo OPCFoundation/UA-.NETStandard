@@ -38,7 +38,7 @@ namespace Opc.Ua.RobotIntent.Server
         /// <param name="addNode">Adds a per-invocation node to the address space.</param>
         /// <param name="options">Host options; defaults are used when null.</param>
         /// <param name="removeNode">Removes a node again, when the host can delete.</param>
-        public IntentControllerHost(
+        internal IntentControllerHost(
             IntentControllerState controller,
             IIntentExecutor executor,
             Func<NodeState, CancellationToken, ValueTask> addNode,

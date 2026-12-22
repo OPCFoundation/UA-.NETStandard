@@ -346,10 +346,15 @@ namespace Opc.Ua.Robotics.Tests
             {
                 await context.AddIntentControllerAsync(
                     "MissionController",
-                    controller => controller
-                        .WithOperationalMode(OperationalModeEnum.AutomaticExternal)
-                        .WithReady(true)
-                        .Accepts<WaitIntentDataType>(retrySupported: true),
+                    controller =>
+                    {
+                        controller
+                            .WithOperationalMode(OperationalModeEnum.AutomaticExternal)
+                            .WithReady(true)
+                            .Accepts<WaitIntentDataType>(retrySupported: true);
+                        controller.State.Capabilities!.MissionsSupported!.Value = true;
+                        controller.State.Capabilities.MissionHorizonSupported!.Value = true;
+                    },
                     cancellationToken).ConfigureAwait(false);
             }
 
@@ -443,8 +448,14 @@ namespace Opc.Ua.Robotics.Tests
             private bool m_clientConfigurationReady;
             private IHost? m_host;
 
-            private sealed class GatedExecutor : IIntentExecutor
+            private sealed class GatedExecutor : IIntentExecutor, IRobotIntentCapabilityProvider
             {
+                public ValueTask<RobotIntentProviderCapabilities> GetCapabilitiesAsync(
+                    string controllerName, CancellationToken cancellationToken)
+                {
+                    return TestIntentExecutor.AttestFixtureCapabilitiesAsync(cancellationToken);
+                }
+
                 public TaskCompletionSource<bool> Started { get; } = new(
                     TaskCreationOptions.RunContinuationsAsynchronously);
 

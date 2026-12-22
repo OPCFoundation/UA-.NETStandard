@@ -8,12 +8,12 @@ using Opc.Ua.RobotIntent;
 namespace Opc.Ua.Robotics.Server.Builders
 {
     /// <summary>
-    /// Computes Robot Intent conformance facets from a materialised controller.
+    /// Computes structural facet candidates from a materialised controller.
     /// </summary>
     public static class RobotIntentFacetCalculator
     {
         /// <summary>
-        /// Computes the facets satisfied by <paramref name="controller"/>.
+        /// Computes the facets for which <paramref name="controller"/> declares the required structure.
         /// </summary>
         /// <remarks>
         /// Clause 12.2 facet rows mix structural requirements with behavioural requirements. This calculator checks
@@ -25,13 +25,14 @@ namespace Opc.Ua.Robotics.Server.Builders
         /// tool-frame roles; description kinematic-chain coverage and limits; queue depth; accepted buffer modes;
         /// pause/resume and retry methods; palletise location patterns; and the RI-Force dependency for surface
         /// finish.
-        /// Behavioural parts cannot be settled by reading the address space. The calculator therefore trusts the
-        /// server's attestation for the RI-Base refusal rules; trajectory tolerance rules; force regulation;
+        /// Behavioural parts cannot be settled by reading the address space. A structural candidate is not
+        /// evidence of the RI-Base refusal rules; trajectory tolerance rules; force regulation;
         /// real-time lease rules; safety-state values being populated from that bound source and safety refusals;
         /// process execution semantics; queue
         /// position maintenance; blending being honoured and <c>Result.AchievedPose</c> reporting the blend point;
         /// pause/retry state reachability; mission execution, base immutability and transition/error-policy
-        /// behaviour; and OPC 40010 geometry semantics. The structural OPC 40010 interop link is checked from the
+        /// behaviour; and OPC 40010 geometry semantics. Published controller claims additionally require an explicit
+        /// application attestation. The structural OPC 40010 interop link is checked from the
         /// inverse <c>HasIntentController</c> reference on the controller, bound OPC 40010 operational-mode evidence,
         /// and loaded task-control program evidence where available.
         /// </remarks>

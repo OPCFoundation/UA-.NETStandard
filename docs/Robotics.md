@@ -979,6 +979,22 @@ host.Services
 await host.Build().RunAsync();
 ```
 
+Implement `IRobotIntentCapabilityProvider` on the selected executor. The server calls
+`GetCapabilitiesAsync` for each controller before the controller is published. Its
+`RobotIntentProviderCapabilities.Intents` must attest every requested intent, mode,
+and per-intent feature; the separate trajectory, force, and blending flags also
+require provider support. Extra capabilities in the provider result are not
+automatically enabled. Missing or incompatible attestation fails configuration
+without registering the controller. Direct configuration, DI, and the fluent
+builder use the same check. No OPC 40010 topology is required for a standalone
+controller.
+
+`SupportedFacets` contains only explicit application claims that also pass the
+controller's structural checks. A simulator's execution capabilities are not
+evidence of safety, physical execution, or transport fencing. Real-time channels
+cannot be registered without independent fencing support. The root reports the
+pinned model's `SpecificationVersion` (`0.4.0`); it is not a deployment option.
+
 The direct-construction fallback is the same address space and the same builder, just without the
 Generic Host pipeline. A server that constructs node managers itself can register
 `RobotIntentNodeManagerFactory` directly, or construct `RobotIntentNodeManager` with explicit

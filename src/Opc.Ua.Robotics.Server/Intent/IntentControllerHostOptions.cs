@@ -246,6 +246,78 @@ namespace Opc.Ua.RobotIntent.Server
             });
             return this;
         }
+
+        /// <summary>
+        /// Verifies that configuration requests are a subset of the selected controller's execution capabilities.
+        /// </summary>
+        internal void ValidateProviderCapabilities(string controllerName, RobotIntentProviderCapabilities capabilities)
+        {
+            var byType = new Dictionary<ExpandedNodeId, DeclaredCapability>();
+            foreach (DeclaredCapability capability in capabilities.Intents)
+            {
+                if (capability == null || capability.IntentType.IsNull || byType.ContainsKey(capability.IntentType))
+                {
+                    throw ConfigurationError(controllerName, "the provider returned missing or duplicate intent types");
+                }
+                byType.Add(capability.IntentType, capability);
+            }
+
+            foreach (DeclaredCapability requested in Capabilities)
+            {
+                if (!byType.TryGetValue(requested.IntentType, out DeclaredCapability? supported))
+                {
+                    throw ConfigurationError(controllerName, $"the provider did not attest {requested.IntentType}");
+                }
+                if ((requested.CancelSupported && !supported.CancelSupported) ||
+                    (requested.PauseSupported && !supported.PauseSupported) ||
+                    (requested.RetrySupported && !supported.RetrySupported) ||
+                    !ContainsAll(supported.SupportedBufferModes, requested.SupportedBufferModes) ||
+                    !ContainsAll(supported.SupportedBlockingModes, requested.SupportedBlockingModes))
+                {
+                    throw ConfigurationError(
+                        controllerName,
+                        $"the provider did not attest all requested modes or features for {requested.IntentType}");
+                }
+            }
+
+            if (MissionHorizonSupported && !MissionsSupported ||
+                MissionBranchingSupported && !MissionsSupported)
+            {
+                throw ConfigurationError(controllerName, "mission horizon and branching require mission support");
+            }
+            if ((BlendingSupported && !capabilities.BlendingSupported) ||
+                (TrajectorySupported && !capabilities.TrajectorySupported) ||
+                (ForceControlSupported && !capabilities.ForceControlSupported))
+            {
+                throw ConfigurationError(controllerName, "the provider did not attest a requested execution feature");
+            }
+            if (RealTimeChannelsSupported || Channels.Count != 0 || ArbitratesWithRealTimeChannel)
+            {
+                throw ConfigurationError(controllerName, "real-time channels require a bound fencing provider");
+            }
+        }
+
+        private static bool ContainsAll<T>(ArrayOf<T> supported, ArrayOf<T> requested)
+        {
+            var values = new HashSet<T>(supported.ToList());
+            foreach (T value in requested)
+            {
+                if (!values.Contains(value))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        internal static ServiceResultException ConfigurationError(string controllerName, string reason)
+        {
+            return ServiceResultException.Create(
+                StatusCodes.BadConfigurationError,
+                "IntentController '{0}' cannot be published: {1}.",
+                controllerName,
+                reason);
+        }
     }
 
     /// <summary>
