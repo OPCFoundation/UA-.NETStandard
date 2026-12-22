@@ -7,8 +7,9 @@ namespace Opc.Ua.OpenUsd.Client
 {
     /// <summary>
     /// USD-side sink the <see cref="OpenUsdConnector"/> writes into. Values cross the
-    /// boundary as <see cref="Variant"/> (never <see cref="object"/>): a scalar
-    /// attribute is a <c>double</c>, a structured Translation/Rotation attribute is a
+    /// boundary as <see cref="Variant"/> (never <see cref="object"/>): scalar
+    /// attributes normally use <c>double</c>; a sink that supports USD <c>int</c>
+    /// can accept <see cref="int"/>. A structured Translation/Rotation attribute is a
     /// three-element <c>double</c> array, a colour is a three-element <c>float</c>
     /// array (<see cref="ArrayOf{T}"/>), and a token/visibility value is a
     /// <c>string</c>.

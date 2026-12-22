@@ -162,7 +162,8 @@ Two sinks ship in the box:
 
 * `UsdFileSink` authors a text USD override layer (`live.usda`). It validates every prim-path segment and property
   name as a USD identifier, escapes token values, and rejects unsafe asset references, so a hostile or malformed name
-  from the server cannot corrupt or inject into the layer.
+  from the server cannot corrupt or inject into the layer. For default-value opinions, it writes an `Int32` variant as
+  USD `int` and a `Double` variant as USD `double`. The sink does not select or qualify a binding's target type.
 * `MockUsdSink` is an in-memory, thread-safe sink used by tests and diagnostics.
 
 `BeginBatch()` lets a file-backed sink defer flushes; history replay uses it to author many time samples with a single

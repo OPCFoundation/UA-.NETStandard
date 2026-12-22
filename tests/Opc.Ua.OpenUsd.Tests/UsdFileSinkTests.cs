@@ -5,6 +5,9 @@ using System;
 using System.IO;
 using System.Linq;
 using NUnit.Framework;
+#if NET10_0_OR_GREATER
+using OpenUsd;
+#endif
 
 namespace Opc.Ua.OpenUsd.Client.Tests
 {
@@ -48,6 +51,58 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             Assert.That(layer, Does.Contain("over \"Pump\""));
             Assert.That(layer, Does.Contain("double radius = 2.5000"));
         }
+
+        [TestCase(3e10, int.MaxValue)]
+        [TestCase(-3e10, int.MinValue)]
+        [TestCase(42.75, 42)]
+        [TestCase(-42.75, -42)]
+        public void ConvertedUsdIntAuthorsSignedInteger(double converted, int expected)
+        {
+            Assert.That(VariantConversions.TryCreateUsdInt(converted, out Variant value), Is.True);
+            Assert.That(value.TryGetValue(out int integer), Is.True);
+            Assert.That(integer, Is.EqualTo(expected));
+
+            var sink = new UsdFileSink(m_path);
+            sink.SetAttribute("/Pump", "setpoint", value);
+
+            Assert.That(ReadLayer(), Does.Contain(FormattableString.Invariant($"int setpoint = {expected}\n")));
+        }
+
+        [TestCase(double.NaN)]
+        [TestCase(double.PositiveInfinity)]
+        [TestCase(double.NegativeInfinity)]
+        public void NonFiniteConversionDoesNotProduceAUsdInt(double converted)
+        {
+            Assert.That(VariantConversions.TryCreateUsdInt(converted, out Variant value), Is.False);
+            Assert.That(value.IsNull, Is.True);
+        }
+
+#if NET10_0_OR_GREATER
+        [TestCase(3e10, int.MaxValue)]
+        [TestCase(-3e10, int.MinValue)]
+        [TestCase(42.75, 42)]
+        [Platform("Win,Linux")]
+        public void NativeStageReadsConvertedIntFromEmittedLayer(double converted, int expected)
+        {
+            Assert.That(VariantConversions.TryCreateUsdInt(converted, out Variant value), Is.True);
+            var sink = new UsdFileSink(m_path);
+            sink.SetAttribute("/Pump", "setpoint", value);
+
+            string manifest = Path.Combine(AppContext.BaseDirectory, "usd", "plugInfo.json");
+            Assert.That(File.Exists(manifest), Is.True, "The bundled OpenUSD core manifest is required.");
+            _ = UsdPluginRegistry.Register(manifest);
+            using UsdStage stage = UsdStage.Open(m_path);
+            UsdPrimPropertySnapshot snapshot =
+                stage.GetPrimPropertySnapshot("/Pump", null, UsdPropertyInspectionLimits.Default);
+            Assert.That(snapshot.Properties.Single(), Is.TypeOf<UsdAttributePropertySnapshot>());
+            var attribute = (UsdAttributePropertySnapshot)snapshot.Properties.Single();
+            Assert.That(attribute.Name, Is.EqualTo("setpoint"));
+            Assert.That(attribute.TypeName, Is.EqualTo("int"));
+            Assert.That(attribute.ValueState, Is.EqualTo(UsdPropertyValueState.Value));
+            Assert.That(attribute.Value.Status, Is.EqualTo(UsdPropertyPreviewStatus.Complete));
+            Assert.That(attribute.Value.Elements.Single(), Is.EqualTo(FormattableString.Invariant($"{expected}")));
+        }
+#endif
 
         [Test]
         public void SetAttributeDisplayColorAuthorsColor3fArray()
