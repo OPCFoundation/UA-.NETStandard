@@ -1,0 +1,42 @@
+{
+  "spdxFileCopyrightText": "Copyright (c) 2005-2026, OPC Federation AISBL",
+  "spdxLicenseIdentifier": "MIT",
+  "uaComparisonBaseline": "3a2fb1f381fdb4f90be1f51e337aefad2758a898",
+  "coordinatorBaseline": "5e0a28dc5b424692ec0a8c95a16f40196fab3574",
+  "approvedBindingPlanSha256": "e703ded543983d938012f4f28b4d18f248f039960621d64004f9085511d53d31",
+  "metaverseRevision": "ae2cf440101f16209033e82c35196edb05451e6a",
+  "normativeCloudRevision": "9597b7414d0ece0fd7cd7e4fe02e344b32a36e4e",
+  "reciprocalMetaverseRevision": "f0a7177848049d204c2b9826b04c9d9ee26aa75a",
+  "independentCloudTargetRevision": "880a93ac74639cb4ae04bdc24425a6c74c73b0d6",
+  "metaverseFiles": {
+    "model/Opc.Ua.OpenUsd.NodeSet2.xml": "4930209478bdcfecea1d14b43ca61643e91e7509ca72cd04f2ee00e6df092d61",
+    "model/Opc.Ua.OpenUsd.NodeIds.csv": "818642f55e8ae655dc06b56a79e77495774a214a1a97d1a31bd89d18fa85db9d",
+    "model/Opc.Ua.OpenUsd.Types.bsd": "a2481aaf92e3653cbee832375d9e5aaffb077ddb04a08d297526ebe3dcb93d74",
+    "model/Opc.Ua.OpenUsd.Types.xsd": "10c19d4cfd15e3d15e87e81c5a78a871f9f5c228beb6e29724720858543988d9",
+    "model/Opc.Ua.OpenUsdScene.NodeSet2.xml": "222ba5cfbd39e663970c01d36455dc8ab3c6d7ac6658e67a2da55802970fb4c6",
+    "model/Opc.Ua.OpenUsdScene.NodeIds.csv": "342460376192b1ad14ec1f12d21bad8942937285051c79d32976806ad61a98c4",
+    "model/Opc.Ua.OpenUsdScene.Types.bsd": "e0014b3e90a174d44984645e7d54d2564290011c3e35e65e7180e6020ebaeaca",
+    "model/Opc.Ua.OpenUsdScene.Types.xsd": "006091e0f6697d20536113ef9cc32c6bf87a7efabce055d7364e12bb8f6e21f2",
+    "source/openusd-binding/manifest.json": "2b43c4d4fe2a370587412d1942ecb37435a2ad75d51671ca3d97020344083772",
+    "source/openusd-binding/profiles.json": "ae0b9edb0a4193c0ec8438aa189520483893a09b91c4acaf83a8567baa45c0f4",
+    "source/openusd-scene/manifest.json": "1f9d2a907a319b9d2ab9c8bde90facf65b88e4b6c92186fe0c47c11c4623bc92",
+    "source/openusd-scene/profiles.json": "82b87fca7bfffd09a3806eb3e061dfb4b97bccf0f0b73f25e7dc55e757c62376",
+    "extras/openusd-binding/dependencies/Opc.Ua.XRegistry.NodeSet2.xml": "c0a229d66053f5cf80f54595fb9437bd6802a461fe33b475ad3dd6c40a432aa3",
+    "extras/openusd-binding/dependencies/Opc.Ua.XRegistry.NodeIds.csv": "f4acf2fa6ed1819eb896286a1efb7169839dded82fe154d36c771a3ea0d83c2c",
+    "extras/openusd-binding/dependencies/provenance.json": "f2ee24175ec0e8e6db4450b42818549ebd3add217ba37ef7e906b7a08c397dcd"
+  },
+  "reciprocalFiles": {
+    "model/Opc.Ua.OpenUsd.NodeSet2.xml": "0654e47f26f6ede1d1107804c06e7b1743f2f34770a5f18a8276871351f7757c",
+    "model/Opc.Ua.OpenUsd.NodeIds.csv": "a8bd30985016359a53abeb06072f99316c6a4877631b0cd4cbb5e4961c10e39b",
+    "model/Opc.Ua.OpenUsdScene.NodeSet2.xml": "fb4956c18149b602b06efa44ef3c850457e40a2703cd14265c937a0374552587",
+    "model/Opc.Ua.OpenUsdScene.NodeIds.csv": "342460376192b1ad14ec1f12d21bad8942937285051c79d32976806ad61a98c4",
+    "model/Opc.Ua.OpenUsdScene.Types.bsd": "436ce60772a672279032274b1ed0666ca04c2786c7d2c9d54df1fceabeb8ba28",
+    "model/Opc.Ua.OpenUsdScene.Types.xsd": "c2ba00d00b8a81097a3d42aa8b1e60db0eeac4c2cf2c904d4837f652ae765280"
+  },
+  "independentCloudTargetFiles": {
+    "cloud/model/Opc.Ua.XRegistry.NodeSet2.xml": "f6d740bf5ab7153eed6c211573c097eb08fc00fbe3bb1098356a42f7d40d53eb"
+  },
+  "cloudProbeFiles": {
+    "evidence/C01b.ModelOverride.targets": "fba03a72be3932da0c754e50d674eca294f3fd216a89fd00613dc56bf32c027d"
+  }
+}
