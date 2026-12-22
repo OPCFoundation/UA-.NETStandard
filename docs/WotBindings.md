@@ -624,6 +624,10 @@ generation has changed. This does not add a WoT multi-property operation.
 
 Both subscription kinds share one code path: a dedicated `Subscription` is created per channel subscription, its `MonitoredItem` is disposed and the subscription removed from the session (`ISession.RemoveSubscriptionAsync`) when the returned `IWotSubscription` is disposed, so no session or subscription is leaked — including when creation fails partway through.
 
+Property observation requires a form that provides `observeproperty`. The
+`observable` hint neither adds Observe when `op` is omitted nor blocks a form
+that explicitly provides it.
+
 Native Read and Observe preserve the server's status, source and server timestamps,
 and their picoseconds. An omitted timestamp stays absent. A Bad item retains its
 status and timestamps but withholds its usable value, and a Bad notification does

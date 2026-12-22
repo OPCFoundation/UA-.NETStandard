@@ -89,6 +89,11 @@ namespace Opc.Ua.WotCon.Bindings
         public ImmutableArray<string> Operations { get; }
 
         /// <summary>
+        /// Gets whether the document extractor supplied default operations instead of authored operations.
+        /// </summary>
+        internal bool UsesDefaultOperations { get; init; }
+
+        /// <summary>
         /// Gets the form target <c>href</c>, if any.
         /// </summary>
         public string? Href { get; }
@@ -369,6 +374,7 @@ namespace Opc.Ua.WotCon.Bindings
                     TargetMapping)
                 {
                     PayloadSchema = PayloadSchema,
+                    UsesDefaultOperations = UsesDefaultOperations,
                     AdvertisedEngineeringRange = AdvertisedEngineeringRange,
                     BrowsePathTarget = BrowsePathTarget,
                     BrowsePathError = BrowsePathError,

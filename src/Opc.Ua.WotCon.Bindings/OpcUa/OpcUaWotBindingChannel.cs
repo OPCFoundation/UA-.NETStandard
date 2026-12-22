@@ -157,6 +157,11 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             {
                 throw new ArgumentNullException(nameof(onNotification));
             }
+            if (Form.Operation != WoTBindingCapabilityEnum.ObserveProperty)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadNotSupported, "The selected form does not provide property observation.");
+            }
             WotOpcUaMonitoringRequest? monitoring = Form.OperationInfo.OpcUaMonitoring;
             if (monitoring?.PercentDeadband is not null && !m_enabledPercentForm)
             {

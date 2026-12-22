@@ -161,6 +161,7 @@ namespace Opc.Ua.WotCon.Bindings
                         default, affordanceElement)
                     {
                         PayloadSchema = payloadSchema,
+                        UsesDefaultOperations = true,
                         AdvertisedEngineeringRange = engineeringRange
                     });
                     continue;
@@ -178,7 +179,10 @@ namespace Opc.Ua.WotCon.Bindings
                         continue;
                     }
                     JsonElement formElement = form.Clone();
-                    ImmutableArray<string> ops = ReadOperations(formElement, kind, affordanceElement);
+                    ImmutableArray<string> authoredOps = ReadAuthoredOperations(formElement);
+                    ImmutableArray<string> ops = authoredOps.IsEmpty
+                        ? DefaultOperations(kind, affordanceElement)
+                        : authoredOps;
                     ImmutableArray<string> security = ReadSecurity(formElement);
                     if (security.IsEmpty)
                     {
@@ -197,23 +201,21 @@ namespace Opc.Ua.WotCon.Bindings
                         affordanceElement)
                     {
                         PayloadSchema = payloadSchema,
+                        UsesDefaultOperations = authoredOps.IsEmpty,
                         AdvertisedEngineeringRange = engineeringRange
                     }.WithBrowsePathCapture(document, allowNumericBrowsePathPrefixes));
                 }
             }
         }
 
-        private static ImmutableArray<string> ReadOperations(
-            JsonElement form, WotAffordanceKind kind, JsonElement affordance)
+        private static ImmutableArray<string> ReadAuthoredOperations(JsonElement form)
         {
             if (form.TryGetProperty("op", out JsonElement op))
             {
                 if (op.ValueKind == JsonValueKind.String)
                 {
                     string? single = op.GetString();
-                    return string.IsNullOrEmpty(single)
-                        ? DefaultOperations(kind, affordance)
-                        : [single!];
+                    return string.IsNullOrEmpty(single) ? [] : [single!];
                 }
                 if (op.ValueKind == JsonValueKind.Array)
                 {
@@ -229,10 +231,10 @@ namespace Opc.Ua.WotCon.Bindings
                             }
                         }
                     }
-                    return builder.Count == 0 ? DefaultOperations(kind, affordance) : builder.ToImmutable();
+                    return builder.ToImmutable();
                 }
             }
-            return DefaultOperations(kind, affordance);
+            return [];
         }
 
         private static ImmutableArray<string> DefaultOperations(
