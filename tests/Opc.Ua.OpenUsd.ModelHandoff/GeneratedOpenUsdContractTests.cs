@@ -348,6 +348,86 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
         }
 
         /// <summary>
+        /// Verifies the detached shape needed by delivery without locally admitting a resource.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [Category("CTT-OU-ArtifactRegistry-02")]
+        [Category("CTT-OU-ArtifactRegistry-03")]
+        [Category("CTT-OU-ArtifactRegistry-05")]
+        public void GeneratedAssetDeliverySeparatesSourceAndVersionIdentity(bool cloudFirst)
+        {
+            SystemContext context = NewContext(cloudFirst);
+            OpenUsdRootState root = context.CreateInstanceOfOpenUsdRootType(
+                new BaseObjectState(null), Name(context, k_bindingUri, "OpenUSD"));
+            OpenUsdArtifactRegistryState registry = root.CreateOrReplaceArtifacts(
+                context, context.CreateInstanceOfOpenUsdArtifactRegistryType(
+                    root, Name(context, k_bindingUri, "Artifacts")));
+
+            registry.Xid!.Value = "/";
+            registry.Epoch!.Value = 7u;
+            registry.SpecVersion!.Value = "probe-edition";
+            Assert.That(((PropertyState<string>)Child(context, registry, Name(context, k_cloudUri, "Xid"))).Value,
+                Is.EqualTo("/"));
+            Assert.That(((PropertyState<uint>)Child(context, registry, Name(context, k_cloudUri, "Epoch"))).Value,
+                Is.EqualTo(7u));
+            Assert.That(((PropertyState<string>)Child(context, registry, Name(context, k_cloudUri, "SpecVersion")))
+                .Value, Is.EqualTo("probe-edition"));
+            BaseInstanceState capabilities = Child(context, registry, Name(context, k_cloudUri, "Capabilities"));
+            BaseInstanceState model = Child(context, registry, Name(context, k_cloudUri, "Model"));
+            Assert.That(capabilities, Is.SameAs(registry.Capabilities));
+            Assert.That(capabilities, Is.Not.SameAs(model));
+            foreach (BaseInstanceState file in new[] { capabilities, model })
+            {
+                Assert.That(file.TypeDefinitionId, Is.EqualTo(UaObjectTypeIds.FileType));
+                Assert.That(file.ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.HasComponent));
+            }
+
+            BaseInstanceState groups = CheckCollection(context, registry, "usdassetgroups", 203);
+            CheckCollection(context, registry, "usdschemaplugingroups", 205);
+            OpenUsdAssetGroupState group =
+                context.CreateInstanceOfOpenUsdAssetGroupType(groups, Name(context, k_cloudUri, "pump-cell"));
+            group.ReferenceTypeId = ReferenceTypeIds.Organizes;
+            groups.AddChild(group);
+            group.Xid!.Value = "/usdassetgroups/pump-cell";
+            group.AssetContainerId!.Value = "Pump Cell";
+            Assert.That(Child(context, groups, Name(context, k_cloudUri, "pump-cell")), Is.SameAs(group));
+            Assert.That(Children(context, registry), Does.Not.Contain(group));
+            Assert.That(((PropertyState<string>)Child(context, group, Name(context, k_bindingUri, "AssetContainerId")))
+                .Value, Is.EqualTo("Pump Cell"));
+
+            BaseInstanceState resources = CheckCollection(context, group, "usdassets", 207);
+            OpenUsdAssetState resource =
+                context.CreateInstanceOfOpenUsdAssetType(resources, Name(context, k_cloudUri, "pump-layer"));
+            resource.ReferenceTypeId = ReferenceTypeIds.Organizes;
+            resources.AddChild(resource);
+            resource.Xid!.Value = "/usdassetgroups/pump-cell/usdassets/pump-layer";
+            resource.AssetIdentifier!.Value = "plant/Pump.usda";
+            resource.AddVersionId(context).VersionId!.Value = "v7";
+            Assert.That(Child(context, resources, Name(context, k_cloudUri, "pump-layer")), Is.SameAs(resource));
+            Assert.That(Children(context, group), Does.Not.Contain(resource));
+            Assert.That(((PropertyState<string>)Child(context, resource, Name(context, k_bindingUri, "AssetIdentifier")))
+                .Value, Is.EqualTo("plant/Pump.usda"));
+
+            OpenUsdAssetVersionsState versions = resource.CreateOrReplaceVersions(
+                context, context.CreateInstanceOfOpenUsdAssetVersionsType(
+                    resource, Name(context, k_cloudUri, "Versions")));
+            OpenUsdAssetState version = context.CreateInstanceOfOpenUsdAssetType(
+                versions, Name(context, k_cloudUri, "v7"));
+            version.ReferenceTypeId = ReferenceTypeIds.Organizes;
+            versions.AddChild(version);
+            version.Xid!.Value = "/usdassetgroups/pump-cell/usdassets/pump-layer/versions/v7";
+            Assert.That(Child(context, resource, Name(context, k_cloudUri, "Versions")), Is.SameAs(versions));
+            Assert.That(Child(context, versions, Name(context, k_cloudUri, "v7")), Is.SameAs(version));
+            Assert.That(version.Parent, Is.SameAs(versions));
+            Assert.That(versions.Parent, Is.SameAs(resource));
+            Assert.That(version.BrowseName.Name, Is.EqualTo(resource.VersionId!.Value));
+            Assert.That(version.Xid.Value, Is.Not.EqualTo(resource.Xid.Value));
+            Assert.That(version.VersionId, Is.Null);
+            Assert.That(version.Versions, Is.Null);
+        }
+
+        /// <summary>
         /// Checks the exact family-specific registration signatures, not registration or retry behavior.
         /// </summary>
         [TestCase(134u, "CreateSchemaPluginGroup", "PluginName", false)]
