@@ -126,6 +126,7 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         [Test]
         [TestCaseSource(nameof(s_certificateTypes))]
+        [Property("Compliance", "Session Base | Err-003")]
         public async Task CreateSessionWithMismatchedApplicationUriThrows(NodeId certificateType)
         {
             // Skip test if certificate type is not supported on this platform
