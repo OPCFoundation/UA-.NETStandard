@@ -176,7 +176,7 @@ namespace Quickstarts.ReferenceServer
                 euProperty.NodeId = new NodeId(Opc.Ua.BrowseNames.EngineeringUnits, diagnosticsNamespaceIndex);
                 euProperty.BrowseName = new QualifiedName(Opc.Ua.BrowseNames.EngineeringUnits, 0);
                 euProperty.DisplayName = LocalizedText.From(Opc.Ua.BrowseNames.EngineeringUnits);
-                euProperty.DataType = DataTypeIds.EUInformation;
+                euProperty.DataType = Opc.Ua.DataTypeIds.EUInformation;
                 euProperty.ValueRank = ValueRanks.Scalar;
                 euProperty.AccessLevel = AccessLevels.CurrentRead;
                 euProperty.UserAccessLevel = AccessLevels.CurrentRead;
