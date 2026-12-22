@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using Opc.Ua.OpenUsd.Scene;
 
 namespace Opc.Ua.OpenUsd.Server.Scene
@@ -9,9 +10,9 @@ namespace Opc.Ua.OpenUsd.Server.Scene
     public static partial class UsdSceneMaterializer
     {
         /// <summary>
-        /// Checks the hierarchy and sample budgets without building any UA nodes.
+        /// Checks the hierarchy, retained samples and represented values without building any UA nodes.
         /// </summary>
-        private static void ValidateHierarchyAndSampleLimits(UsdStage stage, UsdMaterializationOptions options)
+        private static void ValidateResourceLimits(UsdStage stage, UsdMaterializationOptions options)
         {
             int maxDepth = options.MaxHierarchyDepth;
             if (maxDepth is < 0 or > 256)
@@ -27,7 +28,22 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                     nameof(options), maxSamples, "MaxRetainedTimeSamples must be nonnegative.");
             }
 
+            int maxArrayElements = options.MaxArrayElements;
+            if (maxArrayElements < 0)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(options), maxArrayElements, "MaxArrayElements must be nonnegative.");
+            }
+
+            int maxValueDepth = options.MaxValueNestingDepth;
+            if (maxValueDepth is < 1 or > 256)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(options), maxValueDepth, "MaxValueNestingDepth must be between 1 and 256.");
+            }
+
             int remainingSamples = maxSamples;
+            int remainingArrayElements = maxArrayElements;
             foreach (UsdPrim root in stage.RootPrims)
             {
                 CheckPrim(root, 1);
@@ -52,6 +68,20 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                             "Scene exceeds MaxRetainedTimeSamples ({0}).", maxSamples);
                     }
                     remainingSamples -= count;
+
+                    CheckValue(attribute.Value, 1);
+                    if (count > 0)
+                    {
+                        foreach (KeyValuePair<double, UsdValue> sample in attribute.TimeSamples)
+                        {
+                            CheckValue(sample.Value, 1);
+                        }
+                    }
+                }
+
+                if (options.MaterializeMetadata && prim.Metadata.Count > 0)
+                {
+                    CheckMetadataEntries(prim.Metadata, 1);
                 }
 
                 if (options.MaterializeComposition)
@@ -68,6 +98,70 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                 foreach (UsdPrim child in prim.Children)
                 {
                     CheckPrim(child, depth + 1);
+                }
+            }
+
+            void CheckMetadataEntries(IEnumerable<KeyValuePair<string, UsdValue>> entries, int depth)
+            {
+                foreach (KeyValuePair<string, UsdValue> entry in entries)
+                {
+                    if (!string.IsNullOrEmpty(entry.Key))
+                    {
+                        CheckValue(entry.Value, depth, metadataEntry: true);
+                    }
+                }
+            }
+
+            void CheckValue(in UsdValue value, int depth, bool insideArray = false, bool metadataEntry = false)
+            {
+                if (value.TryGetItems(out ArrayOf<UsdValue> items))
+                {
+                    CheckValueDepth(depth);
+                    bool countItems = insideArray || value.Kind == UsdValueKind.Array;
+                    if (countItems)
+                    {
+                        // The parent already paid for one slot, even for an empty group.
+                        // Charge the additional components without summing or multiplying lengths.
+                        int slots = items.Count - (insideArray && items.Count > 0 ? 1 : 0);
+                        if (slots > remainingArrayElements)
+                        {
+                            throw ServiceResultException.Create(
+                                StatusCodes.BadEncodingLimitsExceeded,
+                                "Scene exceeds MaxArrayElements ({0}).", maxArrayElements);
+                        }
+                        remainingArrayElements -= slots;
+                    }
+
+                    foreach (ref readonly UsdValue item in items)
+                    {
+                        CheckValue(in item, depth + 1, countItems);
+                    }
+                }
+                else if (value.TryGetDictionary(out IReadOnlyDictionary<string, UsdValue> entries))
+                {
+                    CheckValueDepth(depth);
+                    if (metadataEntry)
+                    {
+                        CheckMetadataEntries(entries, depth + 1);
+                    }
+                    else
+                    {
+                        // Unlike a metadata folder, an inline dictionary retains empty keys.
+                        foreach (KeyValuePair<string, UsdValue> entry in entries)
+                        {
+                            CheckValue(entry.Value, depth + 1);
+                        }
+                    }
+                }
+            }
+
+            void CheckValueDepth(int depth)
+            {
+                if (depth > maxValueDepth)
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadEncodingLimitsExceeded,
+                        "Scene exceeds MaxValueNestingDepth ({0}).", maxValueDepth);
                 }
             }
         }

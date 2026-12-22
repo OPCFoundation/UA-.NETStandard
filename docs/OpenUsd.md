@@ -573,8 +573,17 @@ Pass `UsdMaterializationOptions` to `MaterializeUsdStage` to set the following i
 |---|---:|---|
 | `MaxHierarchyDepth` | 64 | Root prims are at depth 1; each child prim or represented variant branch adds one level. Generated UA folders and variant-set objects do not count. Valid range: 0 (no prims) to 256. |
 | `MaxRetainedTimeSamples` | 100,000 | Total authored time samples across all attributes retained for the stage. Zero disallows samples. Attribute defaults do not count. |
+| `MaxArrayElements` | 1,000,000 | Total authored array slots across one stage. Zero permits empty arrays. |
+| `MaxValueNestingDepth` | 64 | Nested containers within one value. The outermost array, tuple, matrix, or dictionary has depth 1. Scalar leaves do not add a level. Valid range: 1 to 256. |
 
-When `MaterializeComposition` is enabled, both limits include every represented variant branch,
+The array budget counts authored slots before conversion. A group inside an array contributes
+its component slots, not an extra slot for the group. An empty group inside an array still
+occupies one slot. Standalone fixed groups, generated UA arrays, and separate relationship and
+connection path lists do not count. An array used as both a default and a sample counts in both
+positions. Samples count even when `HistorizeLiveAttributes` is disabled because they are
+retained for export. Metadata values count only where the materializer represents them.
+
+When `MaterializeComposition` is enabled, the limits include every represented variant branch,
 not just the selected one. When it is disabled, unmaterialized branches do not count.
 An overage throws `ServiceResultException` with `BadEncodingLimitsExceeded` and a diagnostic
 naming the exceeded option and configured limit. No Stage or child nodes are attached; the
@@ -582,5 +591,5 @@ materializer does not return a truncated result.
 
 For DI hosting, configure `UsdMaterializationOptions` through the .NET options pattern and pass
 the injected `IOptions<UsdMaterializationOptions>.Value` to `MaterializeUsdStage`. These limits
-apply to the supplied scene document at materialization time, not to parsing, array sizes,
-metadata nesting, or composition expansion upstream.
+apply to the supplied scene document at materialization time. They do not measure bytes or
+bound parser memory or upstream composition expansion.
