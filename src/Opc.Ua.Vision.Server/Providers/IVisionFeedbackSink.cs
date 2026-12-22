@@ -29,15 +29,6 @@ namespace Opc.Ua.Vision.Server
             CancellationToken cancellationToken);
 
         /// <summary>
-        /// Publishes an inspection result, either creating a new result or
-        /// annotating an existing one referenced by
-        /// <see cref="VisionSubmitInspectionResultRequest.ResultId"/>.
-        /// </summary>
-        ValueTask<ServiceResult> SubmitInspectionResultAsync(
-            VisionSubmitInspectionResultRequest request,
-            CancellationToken cancellationToken);
-
-        /// <summary>
         /// Submits a correction to a previously published result.
         /// </summary>
         ValueTask<ServiceResult> SubmitCorrectionAsync(
@@ -64,16 +55,6 @@ namespace Opc.Ua.Vision.Server
         VisionImageReferenceDataType FrameReference,
         ByteString InlineImage,
         bool SceneIsEmpty = false);
-
-    /// <summary>
-    /// Input to
-    /// <see cref="IVisionFeedbackSink.SubmitInspectionResultAsync"/>.
-    /// </summary>
-    public sealed record VisionSubmitInspectionResultRequest(
-        NodeId Pipeline,
-        string ResultId,
-        VisionResultEvaluationEnum Evaluation,
-        ArrayOf<VisionCharacteristicDataType> Characteristics);
 
     /// <summary>
     /// Input to

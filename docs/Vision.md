@@ -523,6 +523,12 @@ released Machine Vision models.
 > `http://opcfoundation.org/UA/Vision/` and its NodeIds are provisional.
 > Do not confuse its result/pose types and VIS-* facets with OPC 40100.
 
+The generated contracts use OPC 12001-3 draft 0.5.0. See the
+[pinned artifacts and conformance evidence](../src/Opc.Ua.Vision/Model/Perception.md).
+The draft assigns new NodeIds and carries locale and text together in
+`VisionCharacteristicDataType.Name`; `CharacteristicId` remains a string.
+The model declarations alone do not establish runtime conformance.
+
 ## Packages
 
 | Package | What it gives you | Depends on |
@@ -622,10 +628,8 @@ force:
   `VisionFeedbackType` object bound to an `IVisionFeedbackSink`; an
   off-Server agent (a vision-language model over MCP, an edge inference
   service, another Server) is expected to look at the current frame and
-  call `SubmitDetections` / `SubmitInspectionResult` /
-  `SubmitCorrection` / `SubmitImageReference`. The Server publishes those
-  results into the address space unchanged, and advertises
-  `VIS-Inference-OffServer`.
+  call `SubmitDetections`, `SubmitCorrection` or `SubmitImageReference`.
+  The sink controls how accepted detections are published.
 
 Choose `OnServer` when the inference implementation runs within the server,
 including deterministic algorithms or local model execution. The bin-picking
@@ -654,7 +658,7 @@ flowchart LR
     Provider -->|result id + result node| Results
 
     Edge -->|reads frame| Server
-    Edge -->|SubmitDetections / SubmitInspectionResult| Server
+    Edge -->|SubmitDetections| Server
     Server -->|EdgeOffServer delegates| Sink
     Sink -->|published result| Results
 
@@ -958,10 +962,9 @@ The provider abstractions live in `Opc.Ua.Vision.Server`:
   a deterministic detector, a GPU inference engine, an in-process
   simulation or refuses everything with `Bad_NotSupported` (the
   `EdgeOffServer` case).
-- **`IVisionFeedbackSink`** — receives `SubmitDetections`,
-  `SubmitInspectionResult`, `SubmitCorrection` and
-  `SubmitImageReference`. Off-Server agents publish through this path
-  and the Server records what it did not compute.
+- **`IVisionFeedbackSink`** — receives `SubmitDetections`, `SubmitCorrection`
+  and `SubmitImageReference`. The SDK server does not expose
+  `SubmitInspectionResult` until it can return a retained reconciliation record.
 
 Every provider is registered as a DI singleton and constructed with the
 same lifetime as the server host — the framework never re-creates them
@@ -1115,7 +1118,7 @@ server does not currently claim that facet.
 | `VIS-Endpoint-Config` | Supported | At least one stream endpoint is materialised. |
 | `VIS-Calibration` | Supported | An intrinsic or extrinsic calibration is materialised. |
 | `VIS-Result-Detection` | Partial | Providers and sinks can publish detection results, but result ownership is provider-side and not structurally derived. |
-| `VIS-Result-Inspection` | Partial | `SubmitInspectionResult` exists, but the calculator does not infer inspection-result publication. |
+| `VIS-Result-Inspection` | Partial | The result model exists, but the calculator does not infer inspection-result publication. |
 | `VIS-Result-Segmentation` | Not supported | The stock conformance URI list and feedback surface do not claim a segmentation-result facet. |
 | `VIS-Feedback` | Supported | A pipeline has a `Feedback` object bound to a sink. |
 | `VIS-Inference-OnServer` | Supported | A pipeline was registered with `onServer: true`. |
@@ -1325,8 +1328,8 @@ The `Purpose` values `Overlay`, `Reconciliation`, `GroundTruthLabel`
 and `Trigger` are all defined; a Server refuses the ones it does not
 permit with `Bad_NotSupported`. `SubmitCorrection` accepts *at most
 one* of the two `corrected*` arrays non-empty — passing both is an
-argument error (§9.5). `SubmitInspectionResult` requires at least one
-characteristic.
+argument error (§9.5). The `SubmitInspectionResult` client requires at least one
+characteristic and returns the reconciliation NodeId from a supporting server.
 
 > **Reporting an empty scene, and retracting a false positive.**
 > `SubmitDetections` takes a `SceneIsEmpty` flag and `SubmitCorrection`
@@ -1475,6 +1478,10 @@ responsibility for learning counters.
   for backend detection.
 
 ## Visual inspection: a cross-companion cell
+
+The off-server inspection cycle requires a server that implements
+`SubmitInspectionResult` with a retained reconciliation record. The SDK
+sample server does not currently offer that method.
 
 Inspection is the part of the specification that composes with the most
 other models, so it is documented here in full rather than in isolation.

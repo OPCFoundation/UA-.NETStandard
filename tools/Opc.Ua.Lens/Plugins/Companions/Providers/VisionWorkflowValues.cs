@@ -255,8 +255,8 @@ namespace UaLens.Plugins.Companions.Providers
                 if (string.IsNullOrWhiteSpace(item.CharacteristicId) ||
                     item.CharacteristicId.Length > 256 ||
                     !ids.Add(item.CharacteristicId) ||
-                    string.IsNullOrWhiteSpace(item.Name) ||
-                    item.Name.Length > 256 ||
+                    string.IsNullOrWhiteSpace(item.Name.Text) ||
+                    item.Name.Text!.Length > 256 ||
                     !double.IsFinite(item.Nominal) ||
                     !double.IsFinite(item.Actual) ||
                     !double.IsFinite(item.Deviation) ||

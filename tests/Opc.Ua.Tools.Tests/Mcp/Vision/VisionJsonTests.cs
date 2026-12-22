@@ -217,6 +217,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 {
                     "characteristicId": "c1",
                     "name": "diameter",
+                    "nameLocale": "en-GB",
                     "nominal": 10.0,
                     "actual": 10.05,
                     "deviation": 0.05,
@@ -234,7 +235,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
             Assert.Multiple(() =>
             {
                 Assert.That(result[0].CharacteristicId, Is.EqualTo("c1"));
-                Assert.That(result[0].Name, Is.EqualTo("diameter"));
+                Assert.That(result[0].Name, Is.EqualTo(new LocalizedText("en-GB", "diameter")));
                 Assert.That(result[0].Nominal, Is.EqualTo(10.0));
                 Assert.That(result[0].Actual, Is.EqualTo(10.05).Within(0.001));
                 Assert.That(result[0].Deviation, Is.EqualTo(0.05).Within(0.001));

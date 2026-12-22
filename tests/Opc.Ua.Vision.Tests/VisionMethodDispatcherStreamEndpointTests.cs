@@ -70,7 +70,7 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
                 Assert.That(result.Session, Is.Not.Null);
                 Assert.That(result.Session.Uri, Is.EqualTo("rtsp://cam.local/main"));
-                Assert.That(result.EndpointOut, Is.EqualTo(new NodeId(9999u, 4)),
+                Assert.That(result.SelectedEndpoint, Is.EqualTo(new NodeId(9999u, 4)),
                     "the dispatcher must not rewrite the resolved endpoint the provider returned");
             });
             mediaProvider.Verify(p => p.GetStreamAsync(

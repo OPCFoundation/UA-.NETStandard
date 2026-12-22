@@ -573,11 +573,6 @@ namespace Opc.Ua.Vision.Tests
                 return new ValueTask<ServiceResult>(ServiceResult.Good);
             }
 
-            public ValueTask<ServiceResult> SubmitInspectionResultAsync(
-                VisionSubmitInspectionResultRequest request, CancellationToken cancellationToken)
-            {
-                return new ValueTask<ServiceResult>(ServiceResult.Good);
-            }
 
             public ValueTask<ServiceResult> SubmitCorrectionAsync(
                 VisionSubmitCorrectionRequest request, CancellationToken cancellationToken)

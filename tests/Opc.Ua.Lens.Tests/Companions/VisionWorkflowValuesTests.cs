@@ -503,10 +503,10 @@ namespace UaLens.Tests.Companions
                     value.CharacteristicId = new string('i', 257);
                     break;
                 case "name":
-                    value.Name = string.Empty;
+                    value.Name = LocalizedText.Null;
                     break;
                 case "name-long":
-                    value.Name = new string('n', 257);
+                    value.Name = new LocalizedText(new string('n', 257));
                     break;
                 case "duplicate":
                     break;
@@ -557,7 +557,7 @@ namespace UaLens.Tests.Companions
         public void CharacteristicsAcceptExactIdentityAndMeasurementBoundaries()
         {
             VisionCharacteristicDataType value = Characteristic(new string('i', 256));
-            value.Name = new string('n', 256);
+            value.Name = new LocalizedText(new string('n', 256));
             value.Nominal = 10;
             value.Actual = 10;
             value.Deviation = 0;

@@ -327,7 +327,9 @@ namespace Opc.Ua.Mcp.Tools
                 VisionCharacteristicItem item = summary.Items[i];
                 items.Add(new VisionInferenceCharacteristicSummary
                 {
-                    Name = item.Name,
+                    CharacteristicId = item.CharacteristicId,
+                    Name = item.Name.Text ?? string.Empty,
+                    NameLocale = item.Name.Locale,
                     Status = item.Status,
                     Deviation = item.Deviation
                 });
@@ -445,9 +447,19 @@ namespace Opc.Ua.Mcp.Tools
     public sealed record VisionInferenceCharacteristicSummary
     {
         /// <summary>
-        /// Characteristic name.
+        /// Stable characteristic identifier.
+        /// </summary>
+        public string CharacteristicId { get; init; } = string.Empty;
+
+        /// <summary>
+        /// Characteristic display name.
         /// </summary>
         public string Name { get; init; } = string.Empty;
+
+        /// <summary>
+        /// Locale of the characteristic display name, when supplied.
+        /// </summary>
+        public string? NameLocale { get; init; }
 
         /// <summary>
         /// Tolerance status.

@@ -40,7 +40,6 @@ namespace Opc.Ua.Vision.Server
         public void AttachFeedbackMethods(NodeId pipelineNodeId, VisionFeedbackState feedback)
         {
             feedback.SubmitDetections?.OnCall = CreateSubmitDetectionsHandler(pipelineNodeId);
-            feedback.SubmitInspectionResult?.OnCall = CreateSubmitInspectionHandler(pipelineNodeId);
             feedback.SubmitCorrection?.OnCall = CreateSubmitCorrectionHandler(pipelineNodeId);
             feedback.SubmitImageReference?.OnCall = CreateSubmitImageReferenceHandler(pipelineNodeId);
         }
@@ -76,7 +75,7 @@ namespace Opc.Ua.Vision.Server
                 {
                     ServiceResult = lease.ServiceResult,
                     Session = lease.Session,
-                    EndpointOut = lease.EndpointOut
+                    SelectedEndpoint = lease.EndpointOut
                 };
             }
             catch (System.OperationCanceledException)
@@ -450,52 +449,6 @@ namespace Opc.Ua.Vision.Server
             };
         }
 
-        private SubmitInspectionResultMethodStateMethodCallHandler CreateSubmitInspectionHandler(NodeId pipelineNodeId)
-        {
-            return async (context, method, objectId, resultId, evaluation, characteristics) =>
-            {
-                CancellationToken ct = context.CancellationToken;
-                IVisionFeedbackSink? sink = ResolveFeedbackSink(pipelineNodeId);
-                if (sink == null)
-                {
-                    m_logger.FeedbackSinkMissing(pipelineNodeId);
-                    return new SubmitInspectionResultMethodStateResult
-                    {
-                        ServiceResult = StatusCodes.BadNotSupported
-                    };
-                }
-                try
-                {
-                    ServiceResult result = await sink.SubmitInspectionResultAsync(
-                        new VisionSubmitInspectionResultRequest(
-                            pipelineNodeId,
-                            resultId ?? string.Empty,
-                            evaluation,
-                            characteristics),
-                        ct).ConfigureAwait(false);
-                    if (ServiceResult.IsGood(result))
-                    {
-                        m_logger.FeedbackAccepted("SubmitInspectionResult", pipelineNodeId);
-                    }
-                    return new SubmitInspectionResultMethodStateResult { ServiceResult = result };
-                }
-                catch (System.OperationCanceledException)
-                {
-                    throw;
-                }
-#pragma warning disable CA1031 // Do not catch general exception types.
-                catch (System.Exception ex)
-#pragma warning restore CA1031
-                {
-                    m_logger.MethodFailed("SubmitInspectionResult", ex);
-                    return new SubmitInspectionResultMethodStateResult
-                    {
-                        ServiceResult = StatusCodes.BadInternalError
-                    };
-                }
-            };
-        }
-
         private SubmitCorrectionMethodStateMethodCallHandler CreateSubmitCorrectionHandler(NodeId pipelineNodeId)
         {
             return async (context, method, objectId, resultId, purpose, detections, characteristics, reason, inlineImage, retractAll) =>
@@ -723,7 +676,7 @@ namespace Opc.Ua.Vision.Server
                 {
                     ServiceResult = StatusCodes.BadEncodingLimitsExceeded,
                     Image = providerResult.Image,
-                    EndpointOut = providerResult.EndpointOut,
+                    SelectedEndpoint = providerResult.EndpointOut,
                     InlineImage = default
                 };
             }
@@ -731,7 +684,7 @@ namespace Opc.Ua.Vision.Server
             {
                 ServiceResult = providerResult.ServiceResult,
                 Image = providerResult.Image,
-                EndpointOut = providerResult.EndpointOut,
+                SelectedEndpoint = providerResult.EndpointOut,
                 InlineImage = inline
             };
         }

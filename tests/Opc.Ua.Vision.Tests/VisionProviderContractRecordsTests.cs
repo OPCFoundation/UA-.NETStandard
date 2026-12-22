@@ -176,23 +176,6 @@ namespace Opc.Ua.Vision.Tests
             });
         }
 
-        [Test]
-        public void VisionSubmitInspectionResultRequestRoundTripsPositionalProperties()
-        {
-            var pipeline = new NodeId(10, 1);
-            var characteristics =
-                new List<VisionCharacteristicDataType>().ToArrayOf();
-
-            var request = new VisionSubmitInspectionResultRequest(
-                pipeline, "result-1", VisionResultEvaluationEnum.Ok, characteristics);
-
-            Assert.Multiple(() =>
-            {
-                Assert.That(request.Pipeline, Is.EqualTo(pipeline));
-                Assert.That(request.ResultId, Is.EqualTo("result-1"));
-                Assert.That(request.Evaluation, Is.EqualTo(VisionResultEvaluationEnum.Ok));
-            });
-        }
 
         [Test]
         public void VisionSubmitCorrectionRequestRoundTripsPositionalProperties()

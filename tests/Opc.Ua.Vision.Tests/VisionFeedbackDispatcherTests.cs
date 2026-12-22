@@ -438,7 +438,7 @@ namespace Opc.Ua.Vision.Tests
         {
             return new[]
             {
-                new VisionCharacteristicDataType { Name = "Diameter" }
+                new VisionCharacteristicDataType { Name = new LocalizedText("Diameter") }
             }.ToArrayOf();
         }
 
@@ -458,7 +458,7 @@ namespace Opc.Ua.Vision.Tests
                 if (!feedbackWithSubmitOnly)
                 {
                     feedback.SubmitCorrection = new SubmitCorrectionMethodState(null);
-                    feedback.SubmitInspectionResult = new SubmitInspectionResultMethodState(null);
+
                     feedback.SubmitImageReference = new SubmitImageReferenceMethodState(null);
                 }
 

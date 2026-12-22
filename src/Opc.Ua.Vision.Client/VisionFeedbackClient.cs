@@ -123,8 +123,14 @@ namespace Opc.Ua.Vision.Client
         /// <param name="cancellationToken">
         /// Cancels the operation.
         /// </param>
+        /// <returns>
+        /// The NodeId of the reconciliation record created by the Server.
+        /// </returns>
         /// <exception cref="ArgumentException"></exception>
-        public Task SubmitInspectionResultAsync(
+        /// <exception cref="ServiceResultException">
+        /// The Server refused the call or did not return a reconciliation NodeId.
+        /// </exception>
+        public async Task<NodeId> SubmitInspectionResultAsync(
             string resultId,
             VisionResultEvaluationEnum evaluation,
             ArrayOf<VisionCharacteristicDataType> characteristics,
@@ -141,8 +147,14 @@ namespace Opc.Ua.Vision.Client
                     "At least one characteristic must be supplied.",
                     nameof(characteristics));
             }
-            return m_proxy.SubmitInspectionResultAsync(
-                resultId, evaluation, characteristics, cancellationToken).AsTask();
+            NodeId reconciliation = await m_proxy.SubmitInspectionResultAsync(
+                resultId, evaluation, characteristics, cancellationToken).ConfigureAwait(false);
+            if (reconciliation.IsNull)
+            {
+                throw new ServiceResultException(StatusCodes.BadDecodingError,
+                    "SubmitInspectionResult returned a null reconciliation NodeId.");
+            }
+            return reconciliation;
         }
 
         /// <summary>

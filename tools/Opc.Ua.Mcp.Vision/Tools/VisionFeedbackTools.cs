@@ -56,16 +56,14 @@ namespace Opc.Ua.Mcp.Tools
         /// Submits an inspection result to a Vision Feedback object.
         /// </summary>
         [McpServerTool(Name = "vision_submit_inspection_result")]
-        [Description("Publishes an off-server inspection verdict to a Vision Feedback object. Use this " +
-            "when the language model evaluated the sensor's part against a recipe and wants the server to " +
-            "persist the verdict and its measured characteristics. Use vision_submit_detections instead " +
-            "for detection payloads and vision_submit_correction to correct an existing published result. " +
-            "Characteristics are JSON: an array of objects with characteristicId, name, nominal, actual, " +
+        [Description("Records a reconciliation against an existing inspection result and returns its NodeId. " +
+            "The target server must expose SubmitInspectionResult. Characteristics are JSON: an array of objects " +
+            "with characteristicId, name, optional nameLocale, nominal, actual, " +
             "deviation, lowerTolerance, upperTolerance, uncertainty, optional unit object " +
             "(namespaceUri, shortName, longName), and status (InTolerance, OutOfTolerance, Indeterminate). " +
             "Reports the server's refusal honestly; never retries " +
             "silently.")]
-        public static Task SubmitInspectionResultAsync(
+        public static Task<string> SubmitInspectionResultAsync(
             VisionClientAccessor accessor,
             [Description("Pipeline selector: an exact BrowseName, DisplayName, or NodeId string " +
                 "whose Feedback object should receive the inspection result.")] string pipeline,
@@ -91,7 +89,7 @@ namespace Opc.Ua.Mcp.Tools
         [Description("Publishes a correction to an existing Vision result identified by its ResultId. Use " +
             "this when the language model disagrees with a server-published detection or inspection and " +
             "wants to attach a corrected version. Use vision_submit_detections instead to publish fresh " +
-            "detections without a target result, and vision_submit_inspection_result for a fresh verdict. " +
+            "detections without a target result, and vision_submit_inspection_result for reconciliation. " +
             "At most one of correctedDetectionsJson or correctedCharacteristicsJson may be provided. To " +
             "retract a false positive — asserting the result should contain nothing at all, which is the " +
             "error class an operator can label most confidently — omit both and set retractAll. Reports " +
@@ -203,7 +201,7 @@ namespace Opc.Ua.Mcp.Tools
                 .ConfigureAwait(false);
         }
 
-        private static async Task SubmitInspectionCoreAsync(
+        private static async Task<string> SubmitInspectionCoreAsync(
             VisionClientAccessor accessor,
             string pipeline,
             string resultId,
@@ -214,8 +212,10 @@ namespace Opc.Ua.Mcp.Tools
         {
             VisionFeedbackClient feedback = await accessor.OpenPipelineFeedbackAsync(
                 pipeline, sessionName, ct).ConfigureAwait(false);
-            await feedback.SubmitInspectionResultAsync(resultId, evaluation, characteristics, ct)
+            NodeId reconciliation = await feedback.SubmitInspectionResultAsync(
+                resultId, evaluation, characteristics, ct)
                 .ConfigureAwait(false);
+            return reconciliation.ToString();
         }
 
         private static async Task SubmitCorrectionCoreAsync(
