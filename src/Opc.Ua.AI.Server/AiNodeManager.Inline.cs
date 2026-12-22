@@ -66,6 +66,11 @@ namespace Opc.Ua.AI.Server
             var request = new InlineInferenceRequest(deployment.NodeId, configuredModelId, binding.Model.Name,
                 (context as ISessionSystemContext)?.SessionId ?? NodeId.Null, payload, contentType, parameters,
                 timeout, limit);
+            ServiceResult dispatch = CheckPayloadDispatch(deployment, binding);
+            if (ServiceResult.IsBad(dispatch))
+            {
+                return new InvokeMethodStateResult { ServiceResult = dispatch };
+            }
             ServiceResult validation = provider.ValidateInlineRequest(request);
             if (validation is null || StatusCode.IsUncertain(validation.StatusCode))
             {
@@ -82,6 +87,11 @@ namespace Opc.Ua.AI.Server
             }
 
             ct.ThrowIfCancellationRequested();
+            dispatch = CheckPayloadDispatch(deployment, binding);
+            if (ServiceResult.IsBad(dispatch))
+            {
+                return new InvokeMethodStateResult { ServiceResult = dispatch };
+            }
             InlineInferenceExecution execution = await provider.InvokeInlineAsync(request, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             if (execution?.Result is not { } result ||

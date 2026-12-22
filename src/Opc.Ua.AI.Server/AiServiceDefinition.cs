@@ -134,6 +134,11 @@ namespace Opc.Ua.AI.Server
             {
                 throw new InvalidOperationException($"The backend for AI deployment '{deploymentId}' is disabled.");
             }
+            if (options.Site == InferenceSite.Cloud && !options.EgressPermitted)
+            {
+                throw new ServiceResultException(StatusCodes.BadConfigurationError,
+                    $"Cloud AI deployment '{deploymentId}' requires EgressPermitted to be explicitly enabled.");
+            }
             if (options.Models.Count == 0 ||
                 string.IsNullOrWhiteSpace(options.Models[0].Publisher) ||
                 string.IsNullOrWhiteSpace(options.Models[0].Name) ||
