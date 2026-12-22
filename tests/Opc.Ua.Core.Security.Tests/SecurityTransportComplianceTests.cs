@@ -584,18 +584,10 @@ namespace Opc.Ua.Core.Security.Tests
                 UserIdentityTokens = advertised.UserIdentityTokens,
                 TransportProfileUri = advertised.TransportProfileUri
             };
-            ServiceResultException error = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
-            {
-                ISession session = await ClientFixture.ConnectAsync(
-                    new ConfiguredEndpoint(null, signOnly, EndpointConfiguration.Create(ClientFixture.Config)),
-                    new UserIdentity()).ConfigureAwait(false);
-                session.Dispose();
-            }).ConfigureAwait(false))!;
-            // The server rejects the OpenSecureChannel with Bad_SecurityModeRejected; the .NET
-            // client currently reports that ServiceFault as Bad_TypeMismatch ("Server did not
-            // return a valid OpenSecureChannelResponse").
-            TestContext.Out.WriteLine("Sign channel to a SignAndEncrypt-only endpoint: " + error.StatusCode);
-            Assert.That(StatusCode.IsBad(error.StatusCode), Is.True);
+            await OpenAndCloseChannelAsync(advertised).ConfigureAwait(false);
+            ServiceResultException error = (await Assert.ThrowsAsync<ServiceResultException>(
+                () => OpenAndCloseChannelAsync(signOnly)).ConfigureAwait(false))!;
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadSecurityModeRejected), error.Message);
         }
 
         /// <summary>
@@ -634,19 +626,29 @@ namespace Opc.Ua.Core.Security.Tests
                     SecurityLevel = advertised.SecurityLevel
                 };
 
-                var configuration = EndpointConfiguration.Create(ClientFixture.Config);
-                ServiceResultException error = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                {
-                    ISession session = await ClientFixture.ConnectAsync(
-                        new ConfiguredEndpoint(null, mismatched, configuration),
-                        new UserIdentity()).ConfigureAwait(false);
-                    session.Dispose();
-                }).ConfigureAwait(false))!;
+                await OpenAndCloseChannelAsync(advertised).ConfigureAwait(false);
+                ServiceResultException error = (await Assert.ThrowsAsync<ServiceResultException>(
+                    () => OpenAndCloseChannelAsync(mismatched)).ConfigureAwait(false))!;
                 Assert.That(
                     error.StatusCode,
                     Is.AnyOf(StatusCodes.BadSecurityPolicyRejected, StatusCodes.BadSecurityChecksFailed),
                     $"{m_requested} on a {offered} endpoint: {error.Message}");
             }
+        }
+
+        /// <summary>
+        /// Opens only the SecureChannel. No Session is created, so the client's
+        /// own check of the CreateSession endpoints cannot hide that the server
+        /// accepted the channel.
+        /// </summary>
+        private async Task OpenAndCloseChannelAsync(EndpointDescription endpoint)
+        {
+            var configuration = EndpointConfiguration.Create(ClientFixture.Config);
+            configuration.OperationTimeout = ClientFixture.OperationTimeout;
+            using ITransportChannel channel = await ClientFixture.CreateChannelAsync(
+                new ConfiguredEndpoint(null, endpoint, configuration),
+                updateBeforeConnect: false).ConfigureAwait(false);
+            await channel.CloseAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
         private readonly string m_variant;

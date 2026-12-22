@@ -97,22 +97,47 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         /// <summary>
         /// A certificate issued by a certificate that is not a CA (no
         /// BasicConstraints cA=TRUE) is rejected even when that issuer is
-        /// trusted.
+        /// trusted. The issuer has the KeyUsage of a CA and a CRL, so that only
+        /// BasicConstraints differs from the accepted cA=TRUE issuer.
         /// </summary>
         [Test]
         [Property("Compliance", "Security Certificate Validation | 032")]
         public async Task CertificateIssuedByANonCaIsRejectedAsync()
         {
-            using Certificate notCa = CreateClient("CN=Compliance Not A CA, O=OPC Foundation", m_root);
-            using Certificate issuedByNotCa = CreateClient("CN=Compliance Issued By Not A CA, O=OPC Foundation", notCa);
-            using TemporaryCertificateManager manager = TemporaryCertificateManager.Create(m_telemetry);
-            await AddAsync(manager.TrustedStore, m_root, m_rootCrl).ConfigureAwait(false);
-            await AddAsync(manager.TrustedStore, notCa, null).ConfigureAwait(false);
-            CertificateManager validator = await manager.UpdateAsync().ConfigureAwait(false);
+            CertificateValidationResult result = await ValidateIssuedByAsync(isCa: true).ConfigureAwait(false);
+            Assert.That(result.IsValid, Is.True, result.StatusCode.ToString());
 
-            CertificateValidationResult result = await ValidateAsync(validator, issuedByNotCa).ConfigureAwait(false);
+            result = await ValidateIssuedByAsync(isCa: false).ConfigureAwait(false);
             Assert.That(result.IsValid, Is.False);
-            TestContext.Out.WriteLine("issued by a non-CA: " + result.StatusCode);
+            // a certificate without cA=TRUE is never used as an issuer, so the chain ends
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificateChainIncomplete));
+
+            async Task<CertificateValidationResult> ValidateIssuedByAsync(bool isCa)
+            {
+                using Certificate issuer = s_factory
+                    .CreateCertificate("CN=Compliance Basic Constraints Issuer, O=OPC Foundation")
+                    .SetNotBefore(DateTime.UtcNow.AddDays(-1))
+                    .SetLifeTime(24)
+                    .AddExtension(new X509BasicConstraintsExtension(isCa, false, 0, true))
+                    .AddExtension(new X509KeyUsageExtension(
+                        X509KeyUsageFlags.DigitalSignature |
+                        X509KeyUsageFlags.KeyCertSign |
+                        X509KeyUsageFlags.CrlSign,
+                        true))
+                    .SetIssuer(m_root)
+                    .SetRSAKeySize(2048)
+                    .CreateForRSA();
+                using Certificate client = CreateClient(
+                    "CN=Compliance Basic Constraints Client, O=OPC Foundation", issuer);
+                using TemporaryCertificateManager manager = TemporaryCertificateManager.Create(m_telemetry);
+                await AddAsync(manager.TrustedStore, m_root, m_rootCrl).ConfigureAwait(false);
+                await AddAsync(
+                    manager.TrustedStore,
+                    issuer,
+                    s_issuer.RevokeCertificates(issuer, null!, null!)).ConfigureAwait(false);
+                CertificateManager validator = await manager.UpdateAsync().ConfigureAwait(false);
+                return await ValidateAsync(validator, client).ConfigureAwait(false);
+            }
         }
 
         /// <summary>
