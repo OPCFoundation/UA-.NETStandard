@@ -818,6 +818,56 @@ namespace Opc.Ua.WotCon.Tests.Samples
         }
 
         /// <summary>
+        /// Verifies the two independently configured serialization intents in generated pump forms.
+        /// </summary>
+        [Test]
+        [Category("CTT-WOTB-PROTOCOL-014")]
+        public async Task PumpIdentityFormsDeclareContentTypeFromSourceReadIntentAsync()
+        {
+            ArrayOf<SampleDocument> source = await ReadUnboundPumpDocumentsAsync().ConfigureAwait(false);
+            ArrayOf<SampleDocument> documents = await WotAggregationDocumentGenerator
+                .BindPumpDocumentsAsync(source).ConfigureAwait(false);
+
+            AssertIdentityRead("SerialNumber", WotAggregationDocumentGenerator.SourceReadSerialization.ServerDefault,
+                "application/octet-stream");
+            AssertIdentityRead("Manufacturer", WotAggregationDocumentGenerator.SourceReadSerialization.ExplicitUaBinary,
+                "application/opcua+uabinary");
+            AssertIdentityRead("ProductInstanceUri",
+                WotAggregationDocumentGenerator.SourceReadSerialization.ServerDefault, "application/octet-stream");
+
+            void AssertIdentityRead(
+                string propertyName,
+                WotAggregationDocumentGenerator.SourceReadSerialization intent,
+                string mediaType)
+            {
+                string path = "Identification." + propertyName;
+                WotAggregationDocumentGenerator.PropertyBinding configured =
+                    WotAggregationDocumentGenerator.PropertyBindings.ToList()
+                        .Single(binding => binding.LocalPath == path);
+                Assert.That(configured.IdentityReadSerialization, Is.EqualTo(intent));
+                Assert.That(configured.Source, Is.EqualTo("SourceA"));
+
+                for (int pump = 1; pump <= 2; pump++)
+                {
+                    string pumpName = $"Pump{pump}";
+                    string nodeId = WotAggregationDocumentGenerator.LocalNodeId(pumpName, path);
+                    string reference =
+                        WotAggregationDocumentGenerator.AffordanceReference(documents, "properties", nodeId);
+                    JsonArray forms = ReadDeclaration(documents, reference)["forms"]!.AsArray();
+                    Assert.That(forms, Has.Count.EqualTo(1));
+                    JsonNode form = forms[0]!;
+                    JsonArray operations = form["op"]!.AsArray();
+                    Assert.That(operations, Has.Count.EqualTo(1));
+                    Assert.That(operations[0]!.GetValue<string>(), Is.EqualTo("readproperty"));
+                    Assert.That(form["href"]!.GetValue<string>(), Is.EqualTo("${SOURCE_A_ENDPOINT}"));
+                    Assert.That(form["uav:id"]!.GetValue<string>(), Is.EqualTo(
+                        $"nsu=urn:opcfoundation.org:UA:WotAggregation:SourceA;s={pumpName}.{path}"));
+                    Assert.That(form["contentType"]!.GetValue<string>(), Is.EqualTo(mediaType));
+                }
+            }
+        }
+
+        /// <summary>
         /// Verifies that binding enrichment rejects missing source declarations.
         /// </summary>
         /// <param name="pumpName">The pump name used by this test case.</param>

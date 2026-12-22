@@ -43,17 +43,25 @@ namespace Opc.Ua.WotCon.Tests.Samples
                     RequireBindingOwner(location, bindingNodes, WotAffordanceKind.Property);
                     JsonObject property = location.Affordance;
                     property["uav:mapToNodeId"] = LocalNodeId(pumpName, binding.LocalPath);
-                    property["forms"] = new JsonArray
+                    var form = new JsonObject
                     {
-                        new JsonObject
-                        {
-                            ["href"] = SourceEndpoint(binding.Source),
-                            ["op"] = binding.IsIdentity
-                                ? new JsonArray("readproperty")
-                                : new JsonArray("readproperty", "observeproperty"),
-                            ["uav:id"] = $"nsu={SourceNamespace(binding.Source)};s={pumpName}.{binding.SourcePath}"
-                        }
+                        ["href"] = SourceEndpoint(binding.Source),
+                        ["op"] = binding.IsIdentity
+                            ? new JsonArray("readproperty")
+                            : new JsonArray("readproperty", "observeproperty"),
+                        ["uav:id"] = $"nsu={SourceNamespace(binding.Source)};s={pumpName}.{binding.SourcePath}"
                     };
+                    if (binding.IdentityReadSerialization is { } serialization)
+                    {
+                        form["contentType"] = serialization switch
+                        {
+                            SourceReadSerialization.ServerDefault => "application/octet-stream",
+                            SourceReadSerialization.ExplicitUaBinary => Profiles.OpcUaBinaryContentType,
+                            _ => throw new InvalidOperationException(
+                                $"Unknown source Read serialization '{serialization}' for '{binding.Name}'.")
+                        };
+                    }
+                    property["forms"] = new JsonArray(form);
                     AddSourceSecurity(location.Root);
                 }
 
@@ -451,12 +459,33 @@ namespace Opc.Ua.WotCon.Tests.Samples
             };
         }
 
+        /// <summary>
+        /// Serialization intent configured by the sample author for a source identity Read.
+        /// </summary>
+        internal enum SourceReadSerialization
+        {
+            /// <summary>Use the source server's default serialization.</summary>
+            ServerDefault,
+
+            /// <summary>Explicitly describe the source server's native OPC UA Binary serialization.</summary>
+            ExplicitUaBinary
+        }
+
+        /// <summary>
+        /// A pump property and its source declaration.
+        /// </summary>
         internal sealed record PropertyBinding(
             string Name,
             string LocalPath,
             string Source,
             string SourcePath,
-            bool IsIdentity = false);
+            SourceReadSerialization? IdentityReadSerialization = null)
+        {
+            /// <summary>
+            /// Gets whether the source property is used only for identity Reads.
+            /// </summary>
+            public bool IsIdentity => IdentityReadSerialization.HasValue;
+        }
 
         private sealed record AffordanceLocation(
             string ResourceId,
@@ -502,10 +531,12 @@ namespace Opc.Ua.WotCon.Tests.Samples
                 "Events.SupervisionProcessFluid.Cavitation"),
             new("MotorOverheat", "Events.SupervisionPumpOperation.MotorOverheat", "SourceB",
                 "Events.SupervisionPumpOperation.MotorOverheat"),
-            new("Manufacturer", "Identification.Manufacturer", "SourceA", "Identification.Manufacturer", true),
-            new("SerialNumber", "Identification.SerialNumber", "SourceA", "Identification.SerialNumber", true),
+            new("Manufacturer", "Identification.Manufacturer", "SourceA", "Identification.Manufacturer",
+                SourceReadSerialization.ExplicitUaBinary),
+            new("SerialNumber", "Identification.SerialNumber", "SourceA", "Identification.SerialNumber",
+                SourceReadSerialization.ServerDefault),
             new("ProductInstanceUri", "Identification.ProductInstanceUri", "SourceA",
-                "Identification.ProductInstanceUri", true),
+                "Identification.ProductInstanceUri", SourceReadSerialization.ServerDefault),
             new("SourceARunning", "SourceARunning", "SourceA", "Running"),
             new("SourceBRunning", "SourceBRunning", "SourceB", "Running")
         };

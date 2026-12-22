@@ -41,6 +41,7 @@
       "@type": "uav:variable",
       "forms": [
         {
+          "contentType": "application/opcua+uabinary",
           "href": "${SOURCE_A_ENDPOINT}",
           "op": [
             "readproperty"
@@ -79,6 +80,7 @@
       "default": "urn:simdevice:SimPump:PumpX-2000:SN-002",
       "forms": [
         {
+          "contentType": "application/octet-stream",
           "href": "${SOURCE_A_ENDPOINT}",
           "op": [
             "readproperty"
@@ -117,6 +119,7 @@
       "default": "SN-002",
       "forms": [
         {
+          "contentType": "application/octet-stream",
           "href": "${SOURCE_A_ENDPOINT}",
           "op": [
             "readproperty"
