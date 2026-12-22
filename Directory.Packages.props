@@ -40,6 +40,8 @@ SPDX-License-Identifier: MIT
     <PackageVersion Include="Makaretu.Dns.Multicast" Version="0.27.0" />
     <!-- Aspire/StreamJsonRpc otherwise restore vulnerable MessagePack 2.5.302 (GHSA-qhrr-8q5h-9q3h). -->
     <PackageVersion Include="MessagePack" Version="3.1.12" />
+    <!-- Aspire otherwise restores vulnerable YamlDotNet 18.1.0 (GHSA-r5w3-c3gf-w53h). -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <!-- Keep the legacy ASP.NET Core transport stack on the 2.3 band for net48/netstandard.
          Connections.Abstractions must stay aligned with Kestrel, not the modern 10.x API. -->
     <PackageVersion Include="Microsoft.AspNetCore.Connections.Abstractions" Version="2.3.15" />
