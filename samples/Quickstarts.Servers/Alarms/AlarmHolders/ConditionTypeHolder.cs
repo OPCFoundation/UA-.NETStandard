@@ -143,8 +143,8 @@ namespace Alarms
 
                 // An event caused by a source change carries the time of that change, unless the
                 // condition reported another event (e.g. a method call) since: Time never goes back.
-                alarm.Time!.Value = s_changeTime is { } changeTime && changeTime > alarm.Time.Value
-                    ? changeTime
+                alarm.Time!.Value = !s_changeTime.IsNull && s_changeTime > alarm.Time.Value
+                    ? s_changeTime
                     : now;
                 alarm.ReceiveTime!.Value = now;
 
