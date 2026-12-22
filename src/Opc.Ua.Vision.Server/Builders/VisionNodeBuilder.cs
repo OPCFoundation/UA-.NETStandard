@@ -223,21 +223,11 @@ namespace Opc.Ua.Vision.Server.Builders
 
         public IVisionFrameBuilder WithTransform(VisionPose3DDataType transform)
         {
-            if (transform == null)
-            {
-                throw new ArgumentNullException(nameof(transform));
-            }
+            VisionPose3DDataType pose = VisionCoordinateFrameMath.CaptureForPublication(transform, m_parentFrameId);
             var variable = m_frame.CreateOrReplaceTransform(m_context.Context, null);
             variable.DataType = ExpandedNodeId.ToNodeId(
                 Perception.DataTypeIds.VisionPose3DDataType, m_context.Context.NamespaceUris);
             variable.ValueRank = ValueRanks.Scalar;
-            var pose = new VisionPose3DDataType
-            {
-                FrameId = string.IsNullOrEmpty(transform.FrameId) ? m_parentFrameId : transform.FrameId,
-                Position = transform.Position,
-                Orientation = transform.Orientation,
-                Covariance = transform.Covariance
-            };
             variable.Value = pose;
             m_transform = pose;
             return this;
@@ -949,18 +939,8 @@ namespace Opc.Ua.Vision.Server.Builders
 
         public IVisionExtrinsicCalibrationBuilder WithTransform(VisionPose3DDataType transform)
         {
-            if (transform == null)
-            {
-                throw new ArgumentNullException(nameof(transform));
-            }
-            m_calibration.CreateOrReplaceTransform(m_context.Context, null);
-            m_calibration.Transform!.Value = new VisionPose3DDataType
-            {
-                FrameId = string.IsNullOrEmpty(transform.FrameId) ? m_targetFrame : transform.FrameId,
-                Position = transform.Position,
-                Orientation = transform.Orientation,
-                Covariance = transform.Covariance
-            };
+            VisionPose3DDataType pose = VisionCoordinateFrameMath.CaptureForPublication(transform, m_targetFrame);
+            m_calibration.CreateOrReplaceTransform(m_context.Context, null).Value = pose;
             return this;
         }
 

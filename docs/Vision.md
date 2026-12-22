@@ -881,6 +881,12 @@ labelled with the wrong parent prevents conversion; a transform above the
 common ancestor is not required. The calculation does not establish that the
 snapshots were sampled together or apply to a particular acquisition.
 
+When configuring a static frame or extrinsic calibration transform, supply a
+finite quaternion with a norm within `1e-6` of one and either zero or 36
+covariance entries. The builders copy the supplied vectors before publishing
+them and reject violations of these checks without normalizing the pose. Empty covariance
+means uncertainty is not reported.
+
 Roles: `World`, `Base`, `MechanicalInterface`, `Tool`, `Object`, `Station`,
 `Camera`, `Custom`. `Camera` is the non-ISO addition Vision introduces
 for the sensor's own frame.
