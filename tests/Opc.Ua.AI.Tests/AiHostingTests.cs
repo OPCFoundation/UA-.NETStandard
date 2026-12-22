@@ -310,6 +310,7 @@ namespace Opc.Ua.AI.Tests
             if (invalid == "wrong-site")
             {
                 fallbackOptions.Site = InferenceSite.Cloud;
+                fallbackOptions.EgressPermitted = true;
             }
             IInferenceBackend? fallback = invalid switch
             {
