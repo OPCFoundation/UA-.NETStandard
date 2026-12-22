@@ -609,7 +609,7 @@ does not disable TLS certificate validation or revocation checking.
 
 | Operation | Mechanism |
 | --- | --- |
-| `readproperty` | `Read` service (`ISession.ReadValueAsync`). |
+| `readproperty` | Native `Read` of the Value attribute for whole, ranged, and data-encoding requests. `WotReadResult.OperationResult` gives the item status and resolved diagnostics; `RequestFailure` reports a failed request without an item result. |
 | `writeproperty` | `Write` service; the mapped `StatusCode` is preserved. |
 | `observeproperty` | A native data-change `MonitoredItem` (`AttributeId = Value`, queue size 1) on a dedicated `Subscription`; no client-side polling. |
 | `invokeaction` | `Call` service; the selected form identifies the Method by `uav:id`, encoded `?id=`, or `uav:browsePath`. Receiver selection follows the [processing-mode table](#published-opc-10101-v100-consumer-mode). |

@@ -67,7 +67,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
         /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
         public ValueTask<WotReadResult> ReadAsync(CancellationToken cancellationToken = default)
         {
-            return ReadCoreAsync(default, default, null, cancellationToken);
+            return ReadCoreAsync(default, default, null, DiagnosticsMasks.None, cancellationToken);
         }
 
         /// <summary>
@@ -82,7 +82,8 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             {
                 throw new ArgumentNullException(nameof(request));
             }
-            return ReadCoreAsync(request.IndexRange, request.DataEncoding, request.Context, cancellationToken);
+            return ReadCoreAsync(
+                request.IndexRange, request.DataEncoding, request.Context, request.DiagnosticsMask, cancellationToken);
         }
 
         /// <summary>
@@ -268,6 +269,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             NumericRange indexRange,
             QualifiedName dataEncoding,
             IServiceMessageContext? inputContext,
+            DiagnosticsMasks diagnosticsMask,
             CancellationToken cancellationToken)
         {
             try
@@ -285,38 +287,52 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                             StatusCodes.BadDataEncodingInvalid, "The data encoding must be a QualifiedName.");
                     }
                 }
+                ArrayOf<ReadValueId> requests =
+                [
+                    new ReadValueId
+                    {
+                        NodeId = target.NodeId,
+                        AttributeId = Attributes.Value,
+                        IndexRange = indexRange.ToString(),
+                        DataEncoding = dataEncoding
+                    }
+                ];
                 ValidatePathSessionState(target.State);
-                DataValue value;
-                if (indexRange.IsNull && dataEncoding.IsNull)
+                RequestHeader? header = diagnosticsMask == DiagnosticsMasks.None
+                    ? null : new RequestHeader { ReturnDiagnostics = (uint)diagnosticsMask };
+                ReadResponse response;
+                try
                 {
-                    value = await m_session.ReadValueAsync(target.NodeId, cancellationToken).ConfigureAwait(false);
+                    response = await m_session.ReadAsync(
+                        header, 0, TimestampsToReturn.Both, requests, cancellationToken).ConfigureAwait(false);
                 }
-                else
+                catch (ServiceResultException ex)
                 {
-                    ArrayOf<ReadValueId> requests =
-                    [
-                        new ReadValueId
-                        {
-                            NodeId = target.NodeId,
-                            AttributeId = Attributes.Value,
-                            IndexRange = indexRange.ToString(),
-                            DataEncoding = dataEncoding
-                        }
-                    ];
-                    ReadResponse response = await m_session.ReadAsync(
-                        null, 0, TimestampsToReturn.Both, requests, cancellationToken).ConfigureAwait(false);
-                    ClientBase.ValidateResponse(response.Results, requests);
-                    ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
-                    value = response.Results[0];
+                    return WotReadResult.FromRequestFailure(ex.Result);
                 }
+                ResponseHeader responseHeader = response.ResponseHeader;
+                if (StatusCode.IsBad(responseHeader.ServiceResult))
+                {
+                    ValidateDiagnosticIndexes(responseHeader.ServiceDiagnostics, responseHeader.StringTable.Count);
+                    return WotReadResult.FromRequestFailure(new ServiceResult(
+                        responseHeader.ServiceResult, responseHeader.ServiceDiagnostics, responseHeader.StringTable));
+                }
+                ClientBase.ValidateResponse(response.Results, requests);
+                ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
+                foreach (DiagnosticInfo? diagnostic in response.DiagnosticInfos)
+                {
+                    ValidateDiagnosticIndexes(diagnostic, responseHeader.StringTable.Count);
+                }
+                DataValue value = response.Results[0];
                 ValidatePathSessionState(target.State);
-                return new WotReadResult(value.StatusCode, value)
-                    .WithContext(target.State?.CreateContext() ?? CreateSourceContext());
+                return WotReadResult.FromOperation(
+                    value,
+                    ClientBase.GetResult(value.StatusCode, 0, response.DiagnosticInfos, responseHeader),
+                    target.State?.CreateContext() ?? CreateSourceContext());
             }
             catch (ServiceResultException ex)
             {
-                StatusCode status = ex.StatusCode;
-                return new WotReadResult(status, DataValue.FromStatusCode(status), ex.Message);
+                return new WotReadResult(ex.StatusCode, DataValue.Null, ex.Message);
             }
         }
 
@@ -485,7 +501,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                     !IsValidIndex(diagnostic.LocalizedText, stringCount))
                 {
                     throw new ServiceResultException(
-                        StatusCodes.BadDecodingError, "The server returned invalid Call diagnostic indexes or depth.");
+                        StatusCodes.BadDecodingError, "The server returned invalid diagnostic indexes or depth.");
                 }
             }
         }
