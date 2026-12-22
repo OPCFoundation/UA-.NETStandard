@@ -615,6 +615,11 @@ does not disable TLS certificate validation or revocation checking.
 | `invokeaction` | `Call` service; the selected form identifies the Method by `uav:id`, encoded `?id=`, or `uav:browsePath`. Receiver selection follows the [processing-mode table](#published-opc-10101-v100-consumer-mode). |
 | `subscribeevent` | The current runtime uses a native event `MonitoredItem` (`AttributeId = EventNotifier`) with the compiled `WotEventSelection` as its `EventFilter` selection. When no selection is stated, it selects the eight mandatory `BaseEventType` fields. Otherwise it uses the linked EventType and `uav:eventSelectClauses`. `WotNotification.EventFields` contains each selected value keyed by browse path; an empty path supplies `ConditionId`. The event's `Time` / `ReceiveTime` supply the source / server timestamps. |
 
+For ordinary property items already admitted on one selected Session, the internal native Read
+adapter can issue one batch within that Session's Read operation limit. Returned items keep
+their request positions and independent statuses; a failed service request has no item results.
+This does not add a WoT multi-property operation.
+
 Both subscription kinds share one code path: a dedicated `Subscription` is created per channel subscription, its `MonitoredItem` is disposed and the subscription removed from the session (`ISession.RemoveSubscriptionAsync`) when the returned `IWotSubscription` is disposed, so no session or subscription is leaked — including when creation fails partway through.
 
 A compiled form's NodeId (`uav:id`, and `uav:callObjectId` for action receivers) is resolved with `NodeId.Parse` for the plain `ns=` / `i=` / `s=` / `g=` / `b=` forms; a portable NodeId carrying an `nsu=` namespace URI is parsed as an `ExpandedNodeId` and resolved against the connected session's namespace table, since `NodeId.Parse` alone cannot resolve a namespace URI without one.
