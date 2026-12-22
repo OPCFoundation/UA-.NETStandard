@@ -1352,21 +1352,14 @@ can tell a complete View from a partial one without diffing its membership.
 
 Two omission causes are distinguished, because they have different remedies.
 
-**A source that is itself a projection.** `uav:resolvedFrom` names, per *WoT
-Projections* §12, "the reference the selection was made by" — the immediate
-selection, not the ultimate origin. A projection that selects from another
-projection therefore names an intermediate document. Its imported affordances
-refer to existing Nodes rather than clones; its local definitions materialize
-their own Nodes. The conversion records exactly that
-immediate reference: a `uav:resolvedFrom` the selected source already carries is
-validated (it must be a non-empty string, otherwise `ProjectionSourceUnresolved`
-is reported) but is not propagated as the new
-selection's provenance, so the ultimate origin stays reachable by walking the
-intermediate's own metadata. Resolution follows the chain depth-first
-to the Nodes the source materialized, stopping at a projection-local Node when
-applicable, as WoT Connectivity §7.13
-requires; only when no document in the chain materialized the affordance is the
-member omitted, and the omission names the deepest source the walk reached.
+**A source that is itself a projection.** `uav:resolvedFrom` identifies an
+imported affordance's original document and JSON Pointer. Relative provenance
+is resolved against the containing source's acquired location before the
+affordance moves; local affordances get no synthetic provenance. The native
+View builder instead follows the resolver's admitted immediate selections,
+not the published provenance URI. It stops at the source that materialized
+the Node, including an intermediate projection's local Node. When none did,
+the omission names the deepest admitted source reached.
 
 **A member whose Node does not exist.** An affordance resolves to a NodeId by
 its authored `uav:id` when it has one and by the converter's recorded identity

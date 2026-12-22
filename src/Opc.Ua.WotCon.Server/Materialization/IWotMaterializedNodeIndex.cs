@@ -12,7 +12,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
     /// A reference to one selected source affordance whose already-materialized
     /// OPC UA Node an <see cref="IWotMaterializedNodeIndex"/> resolves. It is
     /// read from the resolved view of a projection document: the source
-    /// <c>href</c> and affordance identity come from <c>uav:resolvedFrom</c>, and
+    /// <c>href</c> and affordance identity come from the resolver's admitted selections, and
     /// <see cref="AuthoredId"/> from the affordance's <c>uav:id</c> when present.
     /// </summary>
     public readonly struct WotMaterializedAffordanceRef : IEquatable<WotMaterializedAffordanceRef>

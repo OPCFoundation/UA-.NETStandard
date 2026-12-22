@@ -296,16 +296,16 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         /// <summary>
-        /// Verifies that selected and supporting dependencies name the immediate selection
-        /// rather than the origin a projection source already recorded for them.
+        /// Verifies that selected and supporting dependencies retain the original URI and pointer.
         /// </summary>
         /// <param name="selected">The selected flag for this test case.</param>
         [TestCase(false)]
         [TestCase(true)]
-        public async Task SelectedAndSupportingDependenciesNameTheImmediateSelection(bool selected)
+        public async Task SelectedAndSupportingDependenciesRetainTheOriginalProvenance(bool selected)
         {
             JsonObject source = Source("rpm");
-            source["properties"]!["Unit"]!["uav:resolvedFrom"] = "./original.td.json#/properties/unit";
+            source["properties"]!["Unit"]!["uav:resolvedFrom"] =
+                "./original.td.json?edition=2#/properties/line~1unit~0%25";
             JsonObject plan = Plan();
             plan["properties"] = new JsonObject { ["speed"] = Select("/properties/Value") };
             if (selected)
@@ -319,34 +319,64 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
             string name = selected ? "selectedUnit" : "Unit";
             Assert.That(view.Required().Properties[name].GetProperty("uav:resolvedFrom").GetString(),
-                Is.EqualTo("https://origin.test/source.td.json#/properties/Unit"));
+                Is.EqualTo("https://origin.test/original.td.json?edition=2#/properties/line~1unit~0%25"));
+            Assert.That(view.Properties["speed"].GetProperty("uav:unitProperty").GetString(),
+                Is.EqualTo("/properties/" + name));
         }
 
         /// <summary>
-        /// Verifies that a projection selecting from another projection names the intermediate
-        /// document while the intermediate's own provenance stays reachable for chain resolution.
+        /// Verifies that a nested projection preserves original provenance and keeps local definitions distinct.
         /// </summary>
-        [Test]
-        public async Task ProjectionOfProjectionNamesTheIntermediateSelection()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task OriginalProvenanceSurvivesNestedSupportingImports(bool bulk)
         {
-            JsonObject intermediate = Source("rpm");
-            intermediate["properties"]!["Value"]!["uav:resolvedFrom"] = "./original.td.json#/properties/Value";
-            intermediate["properties"]!["Unit"]!["uav:resolvedFrom"] = "./original.td.json#/properties/Unit";
+            const string innerHref = "https://plans.test/nested/inner.json";
+            const string unitOrigin = "https://archive.test/edition.td.json#/properties/line~1unit";
+            JsonObject source = Source("rpm");
+            source["properties"]!["Unit"]!["uav:resolvedFrom"] = unitOrigin;
+            source["properties"]!["Value"]!["tm:ref"] = "./models/measure.tm.json#/properties/baseValue";
+            JsonObject inner = Plan();
+            inner["properties"] = new JsonObject { ["innerSpeed"] = Select("/properties/Value") };
             JsonObject plan = Plan();
-            plan["properties"] = new JsonObject { ["speed"] = Select("/properties/Value") };
-            string original = intermediate.ToJsonString();
+            plan["base"] = "https://publish.test/views/";
+            JsonNode entry = plan["uav:projects"]![0]!;
+            entry["href"] = innerHref;
+            plan["properties"] = new JsonObject
+            {
+                ["Unit"] = Property("string", "local", "https://owner.test/unit")
+            };
+            if (bulk)
+            {
+                entry["uav:selectAll"] = true;
+                entry["uav:namePrefix"] = "outer";
+            }
+            else
+            {
+                plan["properties"]!["speed"] = new JsonObject
+                {
+                    ["tm:ref"] = innerHref + "#/properties/innerSpeed"
+                };
+            }
+            string original = source.ToJsonString();
 
-            WotConversionResult<WotDocument> result = await ResolveAsync(plan, intermediate).ConfigureAwait(false);
+            WotConversionResult<WotDocument> result = await ResolveAsync(
+                plan, new Dictionary<string, JsonObject> { [SourceHref] = source, [innerHref] = inner })
+                .ConfigureAwait(false);
             using WotDocument? view = result.Value;
 
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
-            Assert.That(view.Required().Properties["speed"].GetProperty("uav:resolvedFrom").GetString(),
-                Is.EqualTo("https://origin.test/source.td.json#/properties/Value"));
-            Assert.That(view.Properties["Unit"].GetProperty("uav:resolvedFrom").GetString(),
-                Is.EqualTo("https://origin.test/source.td.json#/properties/Unit"));
-            Assert.That(intermediate.ToJsonString(), Is.EqualTo(original));
-            Assert.That(intermediate["properties"]!["Value"]!["uav:resolvedFrom"]!.GetValue<string>(),
-                Is.EqualTo("./original.td.json#/properties/Value"));
+            JsonElement speed = view.Required().Properties[bulk ? "outerInnerSpeed" : "speed"];
+            string supportPointer = speed.GetProperty("uav:unitProperty").GetString()!;
+            Assert.That(supportPointer, Does.StartWith("/properties/").And.Not.EqualTo("/properties/Unit"));
+            string supportName = supportPointer["/properties/".Length..];
+            Assert.That(speed.GetProperty("uav:resolvedFrom").GetString(), Is.EqualTo(SourceHref + "#/properties/Value"));
+            Assert.That(speed.GetProperty("tm:ref").GetString(),
+                Is.EqualTo("https://origin.test/models/measure.tm.json#/properties/baseValue"));
+            Assert.That(view.Properties[supportName].GetProperty("uav:resolvedFrom").GetString(), Is.EqualTo(unitOrigin));
+            Assert.That(view.IsSupportOnly(WotAffordanceKind.Property, supportName), Is.EqualTo(!bulk));
+            Assert.That(view.Properties["Unit"].TryGetProperty("uav:resolvedFrom", out _), Is.False);
+            Assert.That(source.ToJsonString(), Is.EqualTo(original));
         }
 
         /// <summary>
@@ -356,6 +386,10 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("42")]
         [TestCase("\"\"")]
         [TestCase("[]")]
+        [TestCase("\"https://archive.test/edition.td.json\"")]
+        [TestCase("\"https://archive.test/edition.td.json#not-a-pointer\"")]
+        [TestCase("\"https://archive.test/edition.td.json#/properties/bad%0X\"")]
+        [TestCase("\"https://archive.test/edition.td.json#/properties/bad~2\"")]
         public async Task MalformedOriginalProvenanceCannotBeReplacedByAFalseOrigin(string provenance)
         {
             JsonObject source = Source("rpm");
