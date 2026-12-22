@@ -114,12 +114,25 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
                     // a local or parameter named AddressSpace would capture the bare name.
                     editor = BindsToManagerAddressSpace(model, invocation.SpanStart)
                         ? "AddressSpace"
-                        : "this.AddressSpace";
+                        : BindsToManagerAddressSpace(
+                            model,
+                            invocation.SpanStart,
+                            model.GetEnclosingSymbol(invocation.SpanStart, cancellationToken)?.ContainingType)
+                            ? "this.AddressSpace"
+                            : CastEditor("this");
                     methodName = identifier.Identifier.ValueText;
                     receiver = null;
                     break;
                 case MemberAccessExpressionSyntax memberAccess:
-                    editor = memberAccess.Expression + ".AddressSpace";
+                    editor = BindsToManagerAddressSpace(
+                        model,
+                        invocation.SpanStart,
+                        model.GetTypeInfo(memberAccess.Expression, cancellationToken).Type)
+                        ? memberAccess.Expression + ".AddressSpace"
+                        : CastEditor(
+                            memberAccess.Expression is BaseExpressionSyntax
+                                ? "this"
+                                : memberAccess.Expression.ToString());
                     methodName = memberAccess.Name.Identifier.ValueText;
                     receiver = memberAccess.Expression;
                     break;
@@ -256,11 +269,23 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
         }
 
         /// <summary>
-        /// Whether the bare name <c>AddressSpace</c> binds to the editor of the manager.
+        /// Reads the editor past a member of the receiver's type that hides it.
         /// </summary>
-        private static bool BindsToManagerAddressSpace(SemanticModel model, int position)
+        private static string CastEditor(string receiver)
         {
-            ImmutableArray<ISymbol> symbols = model.LookupSymbols(position, name: "AddressSpace");
+            return "((global::" + kNodeManager + ")" + receiver + ").AddressSpace";
+        }
+
+        /// <summary>
+        /// Whether <c>AddressSpace</c> binds to the editor of the manager: the bare name, or
+        /// the member of <paramref name="container"/>.
+        /// </summary>
+        private static bool BindsToManagerAddressSpace(
+            SemanticModel model,
+            int position,
+            ITypeSymbol container = null)
+        {
+            ImmutableArray<ISymbol> symbols = model.LookupSymbols(position, container, "AddressSpace");
             return symbols.Length > 0 &&
                 symbols[0] is IPropertySymbol property &&
                 property.OriginalDefinition.ContainingType?.ToDisplayString() == kNodeManager;

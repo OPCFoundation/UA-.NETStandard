@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -102,6 +104,19 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
                     Assert.That(manager.AddedNodes, Does.Contain(createdId));
                     Assert.That(manager.BehaviourNodes, Does.Contain(createdId));
                 });
+
+                // a failing Create leaves no child without a registration.
+                Assert.That(
+                    () => manager.CreateNode(
+                        manager.SystemContext,
+                        folderId,
+                        ReferenceTypeIds.Organizes,
+                        new QualifiedName("Failing", namespaceIndex),
+                        new FailingObjectState()),
+                    Throws.InvalidOperationException);
+                var children = new List<BaseInstanceState>();
+                manager.AddressSpace.Find(folderId)!.GetChildren(manager.SystemContext, children);
+                Assert.That(children.OfType<FailingObjectState>(), Is.Empty);
             }
             finally
             {
@@ -182,6 +197,19 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
             {
                 await server.CloseSessionAsync(secureChannelContext, requestHeader, CancellationToken.None)
                     .ConfigureAwait(false);
+            }
+        }
+
+        private sealed class FailingObjectState : BaseObjectState
+        {
+            public FailingObjectState()
+                : base(null)
+            {
+            }
+
+            protected override void OnBeforeCreate(ISystemContext context, NodeState node)
+            {
+                throw new InvalidOperationException("Create fails.");
             }
         }
 

@@ -848,14 +848,17 @@ namespace Opc.Ua.Server
                     options.ParentId);
             }
 
+            if (node is not BaseInstanceState)
+            {
+                // the parent references such a node explicitly, by its final NodeId.
+                AssignNodeIds(context, node, options);
+            }
             (NodeState? localParent, NodeId externalParentId, NodeId referenceTypeId) =
                 AttachToParent(context, node, options);
 
-            if (options.NodeIds == NodeIdAssignment.Assign)
+            if (node is BaseInstanceState)
             {
-                var mappingTable = new Dictionary<NodeId, NodeId>();
-                node.AssignNodeIds(context, mappingTable);
-                node.UpdateReferenceTargets(context, mappingTable);
+                AssignNodeIds(context, node, options);
             }
 
             bool wasIndexed = !node.NodeId.IsNull && ReferenceEquals(Find(node.NodeId), node);
@@ -944,6 +947,11 @@ namespace Opc.Ua.Server
 
             using EditScope scope = EnterEdit();
             ServerSystemContext context = SystemContext;
+            if (node is not BaseInstanceState)
+            {
+                // the parent references such a node explicitly, by its final NodeId.
+                AssignNodeIds(context, node, options);
+            }
             (NodeState? localParent, NodeId externalParentId, NodeId referenceTypeId) =
                 AttachToParent(context, node, options);
 
@@ -961,11 +969,9 @@ namespace Opc.Ua.Server
                     "A node under a parent of another node manager must be added with AddNodeAsync.");
             }
 
-            if (options.NodeIds == NodeIdAssignment.Assign)
+            if (node is BaseInstanceState)
             {
-                var mappingTable = new Dictionary<NodeId, NodeId>();
-                node.AssignNodeIds(context, mappingTable);
-                node.UpdateReferenceTargets(context, mappingTable);
+                AssignNodeIds(context, node, options);
             }
 
             NodeState active = RegisterSubtree(context, node);
@@ -984,6 +990,20 @@ namespace Opc.Ua.Server
             RefreshComponentCache(active.NodeId, active);
             RecordAddedForModelChange(context, active, localParent?.NodeId ?? externalParentId, options.EmitModelChange);
             return active;
+        }
+
+        /// <summary>
+        /// Assigns the NodeIds of a subtree when the options ask for it. An instance is
+        /// linked first: its identifier may derive from the parent.
+        /// </summary>
+        private static void AssignNodeIds(ISystemContext context, NodeState node, AddNodeOptions options)
+        {
+            if (options.NodeIds == NodeIdAssignment.Assign)
+            {
+                var mappingTable = new Dictionary<NodeId, NodeId>();
+                node.AssignNodeIds(context, mappingTable);
+                node.UpdateReferenceTargets(context, mappingTable);
+            }
         }
 
         /// <summary>
@@ -1334,40 +1354,25 @@ namespace Opc.Ua.Server
             NodeState? source = Find(sourceId);
             NodeState? target = Find(targetId);
             bool removed = false;
+
+            // other managers may serve either end, also when this one holds a copy of
+            // both. They come first, so a failure leaves the local ends for a retry.
+            if (target != null)
+            {
+                removed |= await RemoveServedReferenceAsync(
+                    new LocalReference(sourceId, referenceTypeId, isInverse, targetId),
+                    cancellationToken).ConfigureAwait(false);
+            }
             if (source != null)
             {
+                removed |= await RemoveServedReferenceAsync(
+                    new LocalReference(targetId, referenceTypeId, !isInverse, sourceId),
+                    cancellationToken).ConfigureAwait(false);
                 removed |= source.RemoveReference(referenceTypeId, isInverse, targetId);
             }
             if (target != null)
             {
                 removed |= target.RemoveReference(referenceTypeId, !isInverse, sourceId);
-            }
-
-            if (source == null || target == null)
-            {
-                // the other end belongs to another manager.
-                NodeId localId = source != null ? sourceId : targetId;
-                NodeId remoteId = source != null ? targetId : sourceId;
-                bool remoteIsInverse = source != null ? !isInverse : isInverse;
-                if (source == null && target == null)
-                {
-                    return false;
-                }
-                if (m_activationExternalReferences is { } staged)
-                {
-                    // the other end is only staged for the host: nothing is published yet.
-                    return removed |
-                        RemoveStagedReference(staged, remoteId, referenceTypeId, remoteIsInverse, localId);
-                }
-                await Server.NodeManager.DeleteReferencesAsync(
-                    localId,
-                    [new ReferenceNode
-                    {
-                        ReferenceTypeId = referenceTypeId,
-                        IsInverse = !remoteIsInverse,
-                        TargetId = remoteId
-                    }],
-                    cancellationToken).ConfigureAwait(false);
             }
 
             if (removed && !IsActivatingAddressSpace && ModelChangeEmissionEnabled)
@@ -1376,6 +1381,46 @@ namespace Opc.Ua.Server
                 EmitModelChange(SystemContext);
             }
             return removed;
+        }
+
+        /// <summary>
+        /// Removes a reference from the managers that serve its source, or drops it when
+        /// it is only staged for publication.
+        /// </summary>
+        /// <returns>Whether a staged or served reference is known to have been removed.</returns>
+        private async ValueTask<bool> RemoveServedReferenceAsync(
+            LocalReference reference,
+            CancellationToken cancellationToken)
+        {
+            bool unstaged = m_activationExternalReferences is { } staged &&
+                RemoveStagedReference(
+                    staged, reference.SourceId, reference.ReferenceTypeId, reference.IsInverse, reference.TargetId);
+            ChangePreparer.StagingServer? stagingServer = ChangePreparer.GetServer(this);
+            if (stagingServer?.TryDiscardStagedReference(this, reference, out bool discarded) == true)
+            {
+                return unstaged || discarded;
+            }
+            if (unstaged)
+            {
+                return true;
+            }
+            if (stagingServer?.IsDetached != true &&
+                Server.TryGetManagedNodeHost() is { } managedNodes &&
+                await managedNodes.TryRemoveManagedNodeReferenceAsync(this, reference, cancellationToken)
+                    .ConfigureAwait(false) is { } removed)
+            {
+                return removed;
+            }
+            await Server.NodeManager.DeleteReferencesAsync(
+                reference.TargetId,
+                [new ReferenceNode
+                {
+                    ReferenceTypeId = reference.ReferenceTypeId,
+                    IsInverse = !reference.IsInverse,
+                    TargetId = reference.SourceId
+                }],
+                cancellationToken).ConfigureAwait(false);
+            return false;
         }
 
         /// <summary>

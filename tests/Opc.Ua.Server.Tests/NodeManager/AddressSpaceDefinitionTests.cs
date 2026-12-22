@@ -289,6 +289,33 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(target.ReferenceExists(ReferenceTypeIds.Organizes, true, source.NodeId), Is.False);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task AddAssignsTheNodeIdOfATypeBeforeItsParentReferencesItAsync(bool synchronous)
+        {
+            using Harness h = CreateHarness(definition => definition
+                .AddNodes(context => [CreateObject(context, "Parent", 0, ObjectTypeIds.FolderType)]));
+            await h.ActivateAsync().ConfigureAwait(false);
+            NodeState parent = h.Manager.AddressSpace.Find(new NodeId("Parent", h.Namespace))!;
+            BaseObjectTypeState type = CreateType(h.Context, "NewType", null);
+            type.NodeId = NodeId.Null;
+            var options = new AddNodeOptions
+            {
+                ParentId = parent.NodeId,
+                ReferenceTypeId = ReferenceTypeIds.Organizes,
+                NodeIds = NodeIdAssignment.Assign
+            };
+
+            NodeState added = synchronous
+                ? h.Manager.AddressSpace.AddNode(type, options)
+                : await h.Manager.AddressSpace.AddNodeAsync(type, options).ConfigureAwait(false);
+
+            Assert.That(added.NodeId.IsNull, Is.False);
+            Assert.That(h.Manager.AddressSpace.Find(added.NodeId), Is.SameAs(type));
+            Assert.That(parent.ReferenceExists(ReferenceTypeIds.Organizes, false, added.NodeId), Is.True);
+            Assert.That(type.ReferenceExists(ReferenceTypeIds.Organizes, true, parent.NodeId), Is.True);
+        }
+
         [Test]
         public async Task EditorInsideInstanceHookIsRejectedAsync()
         {

@@ -233,6 +233,104 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Removes one reference between nodes that stay from every in-memory source owner.
+        /// </summary>
+        /// <remarks>
+        /// Unlike the cleanup of deleted nodes, nothing is queued for later: a late removal
+        /// could delete the same reference after it was added again. The contribution is
+        /// forgotten under mutation admission first, so no publication installs it again. The
+        /// source callbacks run without admission, because they may change references, too.
+        /// </remarks>
+        internal async ValueTask<bool?> TryRemoveManagedNodeReferenceAsync(
+            AsyncCustomNodeManager owner,
+            LocalReference reference,
+            CancellationToken cancellationToken)
+        {
+            if (GetPublishedRootNotifierOwner(owner) is null)
+            {
+                return null;
+            }
+            bool removed = false;
+            while (true)
+            {
+                using (await AcquireDynamicMutationAdmissionAsync(null, cancellationToken).ConfigureAwait(false))
+                {
+                    ApplyDeferredReferencePrunes();
+                    if (GetPublishedRootNotifierOwner(owner) is not { } facade)
+                    {
+                        return null;
+                    }
+                    var references = new List<LocalReference> { reference };
+                    PruneDynamicExternalReferences(facade, references);
+                    ChangePreparer.GetServer(owner)?.DiscardCapturedReferences(references);
+                }
+
+                using var context = new OperationContext(
+                    new RequestHeader(), null, RequestType.DeleteReferences, RequestLifetime.None);
+                context.PinRouting(m_nodeManagers);
+                NodeManagerRoutingTable.RoutingSnapshot view = context.RoutingSnapshot!;
+                try
+                {
+                    foreach (IAsyncNodeManager source in GetReferenceSourceOwners(view, reference.SourceId))
+                    {
+                        if (!NodeManagerServiceDispatcher.CanDispatchTo(view, source, null) ||
+                            !view.GetGeneration(source).Gate.TryEnter(out int slot))
+                        {
+                            // a retiring source is not served any more.
+                            continue;
+                        }
+                        try
+                        {
+                            NodeHandle? handle = await source.GetManagerHandleAsync(
+                                reference.SourceId, cancellationToken).ConfigureAwait(false);
+                            if (handle is null)
+                            {
+                                continue;
+                            }
+                            if (handle is not { Validated: true, Node: { } node })
+                            {
+                                return null;
+                            }
+                            if (!node.ReferenceExists(
+                                reference.ReferenceTypeId, reference.IsInverse, reference.TargetId))
+                            {
+                                continue;
+                            }
+                            ServiceResult result = await source.DeleteReferenceAsync(
+                                handle,
+                                reference.ReferenceTypeId,
+                                reference.IsInverse,
+                                reference.TargetId,
+                                false,
+                                cancellationToken).ConfigureAwait(false);
+                            if (ServiceResult.IsBad(result))
+                            {
+                                throw new ServiceResultException(result);
+                            }
+                            removed = true;
+                        }
+                        finally
+                        {
+                            view.GetGeneration(source).Gate.Exit(slot);
+                        }
+                    }
+                }
+                catch (NodeReferencesReservedException)
+                {
+                    // a publication in progress reserved the source: try again after it.
+                    await Task.Delay(
+                        TimeSpan.FromMilliseconds(kDeferredReferenceRetryDelayMs), cancellationToken)
+                        .ConfigureAwait(false);
+                    continue;
+                }
+                if (ReferenceEquals(view, m_nodeManagers.Revision))
+                {
+                    return removed;
+                }
+            }
+        }
+
+        /// <summary>
         /// Creates one source callback's reference addition.
         /// </summary>
         private static Dictionary<NodeId, IList<IReference>> CreateReferenceAddition(LocalReference reference)

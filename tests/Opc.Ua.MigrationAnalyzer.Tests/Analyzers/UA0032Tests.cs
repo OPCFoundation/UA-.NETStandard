@@ -275,6 +275,25 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Analyzers
         }
 
         [Test]
+        public async Task FixReadsTheEditorPastAMemberThatHidesItAsync()
+        {
+            string source = Manager("""
+                    new string AddressSpace = "";
+                    void M(MyManager manager, NodeState node) { AddNode(node); manager.AddNode(node); }
+                """);
+            const string options = "new AddNodeOptions { EmitModelChange = false }";
+            string expected = Manager($$"""
+                    new string AddressSpace = "";
+                    void M(MyManager manager, NodeState node) { ((AsyncCustomNodeManager)this).AddressSpace.AddNode(node, {{options}}); ((AsyncCustomNodeManager)manager).AddressSpace.AddNode(node, {{options}}); }
+                """);
+
+            string actual = await FixAsync(source);
+
+            Assert.That(actual, Is.EqualTo(expected));
+            AssertCompiles(actual);
+        }
+
+        [Test]
         public async Task FixNamesTheCancellationTokenOfDeleteNodeAsyncAsync()
         {
             string source = Manager("""

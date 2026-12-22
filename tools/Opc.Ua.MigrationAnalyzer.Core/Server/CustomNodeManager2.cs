@@ -197,7 +197,15 @@ namespace Opc.Ua.Server
             ServerSystemContext createContext = context != null ? SystemContext.Copy(context) : SystemContext;
             instance.ReferenceTypeId = referenceTypeId;
             parent?.AddChild(instance);
-            instance.Create(createContext, default, browseName, default, true);
+            try
+            {
+                instance.Create(createContext, default, browseName, default, true);
+            }
+            catch
+            {
+                parent?.RemoveChild(instance);
+                throw;
+            }
 
             AddNodeOptions? previous = t_registrationOptions;
             t_registrationOptions = AddNodeOptions.Default;

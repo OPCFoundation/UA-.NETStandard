@@ -129,6 +129,66 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// Removing a reference reaches every manager that serves its source, whichever end
+        /// the caller names first, and a manager that joins later does not get it back.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RemovedReferenceLeavesEveryServedCopyOfTheSourceAsync(bool fromTarget)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            CancellationToken ct = timeout.Token;
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
+            string sharedNamespace = kModelNamespaceUri + ":removed-shared-source" + fromTarget;
+            var firstFactory = new EqualSharedSourceFactory(
+                kModelNamespaceUri + ":removed-first" + fromTarget, sharedNamespace);
+            var peerFactory = new EqualSharedSourceFactory(
+                kModelNamespaceUri + ":removed-peer" + fromTarget, sharedNamespace);
+            var joiningFactory = new EqualSharedSourceFactory(
+                kModelNamespaceUri + ":removed-joining" + fromTarget, sharedNamespace);
+            var owned = new List<NodeManagerRegistration>();
+            try
+            {
+                owned.Add(await AddIdentityManagerAsync(lifecycle, firstFactory, ct).ConfigureAwait(false));
+                owned.Add(await AddIdentityManagerAsync(lifecycle, peerFactory, ct).ConfigureAwait(false));
+                EqualSharedSourceManager first = RequireLifecycleValue(firstFactory.Created);
+                EqualSharedSourceManager peer = RequireLifecycleValue(peerFactory.Created);
+                Assert.That(peer.StagedReferenceRemoved, Is.True);
+                AssertSharedSourceReference(
+                    first.Source, new NodeId("staged", peer.NamespaceIndexes[0]), expected: false);
+                NodeState node = await peer.AddProbeAsync("probe", ct).ConfigureAwait(false);
+                NodeId sourceId = peer.Source.NodeId;
+                AssertSharedSourceReference(first.Source, node.NodeId, expected: true);
+                AssertSharedSourceReference(peer.Source, node.NodeId, expected: true);
+
+                bool removed = await peer.AddressSpace.RemoveReferenceAsync(
+                    fromTarget ? node.NodeId : sourceId,
+                    ReferenceTypeIds.Organizes,
+                    fromTarget,
+                    fromTarget ? sourceId : node.NodeId,
+                    ct).ConfigureAwait(false);
+
+                Assert.That(removed, Is.True);
+                AssertSharedSourceReference(first.Source, node.NodeId, expected: false);
+                AssertSharedSourceReference(peer.Source, node.NodeId, expected: false);
+                Assert.That(node.ReferenceExists(ReferenceTypeIds.Organizes, true, sourceId), Is.False);
+
+                owned.Add(await AddIdentityManagerAsync(lifecycle, joiningFactory, ct).ConfigureAwait(false));
+                EqualSharedSourceManager joining = RequireLifecycleValue(joiningFactory.Created);
+                AssertSharedSourceReference(joining.Source, node.NodeId, expected: false);
+
+                await peer.AddressSpace.AddReferenceAsync(
+                    sourceId, ReferenceTypeIds.Organizes, false, node.NodeId, ct).ConfigureAwait(false);
+                AssertSharedSourceReference(first.Source, node.NodeId, expected: true);
+                AssertSharedSourceReference(joining.Source, node.NodeId, expected: true);
+            }
+            finally
+            {
+                await RemoveIdentityRegistrationsAsync(lifecycle, owned).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// Keeps live contributions separate when equal managers own copies of the same source node.
         /// </summary>
         [Test]
@@ -1379,6 +1439,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public FolderState Source { get; }
 
             /// <summary>
+            /// Gets whether activation removed the reference it had staged.
+            /// </summary>
+            public bool StagedReferenceRemoved { get; private set; }
+
+            /// <summary>
             /// Gets or sets whether source lookups return an opaque handle.
             /// </summary>
             public bool UseOpaqueSourceHandle { get; set; }
@@ -1405,7 +1470,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 base.DefineAddressSpace(definition);
                 definition.Configure(async (activation, cancellationToken) =>
-                    await activation.Editor.AddNodeAsync(Source, cancellationToken).ConfigureAwait(false));
+                {
+                    await activation.Editor.AddNodeAsync(Source, cancellationToken).ConfigureAwait(false);
+
+                    // added and removed again before publication: no manager may get it.
+                    NodeState staged = await AddProbeAsync("staged", cancellationToken).ConfigureAwait(false);
+                    StagedReferenceRemoved = await activation.Editor.RemoveReferenceAsync(
+                        Source.NodeId, ReferenceTypeIds.Organizes, false, staged.NodeId, cancellationToken)
+                        .ConfigureAwait(false);
+                });
             }
 
             /// <inheritdoc/>
