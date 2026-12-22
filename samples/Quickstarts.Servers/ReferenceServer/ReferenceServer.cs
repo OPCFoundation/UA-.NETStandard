@@ -745,10 +745,7 @@ namespace Quickstarts.ReferenceServer
                             },
                             ct)
                         .ConfigureAwait(false);
-                if (!userCertResult.IsValid)
-                {
-                    throw new ServiceResultException(userCertResult.StatusCode);
-                }
+                userCertResult.ThrowIfInvalid();
             }
             catch (Exception e)
             {
@@ -782,12 +779,16 @@ namespace Quickstarts.ReferenceServer
                         userCertificate?.Subject ?? string.Empty);
                 }
 
-                // create an exception with a vendor defined sub-code.
+                // create an exception with a vendor defined sub-code. The inner result
+                // lets the session manager raise the AuditCertificate event for the
+                // reason (Part 4 §6.5.6); it is not returned to the client.
                 throw new ServiceResultException(
                     new ServiceResult(
                         LoadServerProperties().ProductUri,
                         new StatusCode(result.Code, info.Key),
-                        new LocalizedText(info)));
+                        new LocalizedText(info),
+                        null,
+                        (e as ServiceResultException)?.Result));
             }
         }
 

@@ -77,6 +77,14 @@ namespace Opc.Ua.Interop.LegacyPeer
             ("SessionReconnect", SessionReconnectAsync)
         ];
 
+        /// <summary>
+        /// The checks of this file followed by the interoperability lab checks.
+        /// </summary>
+        private static IEnumerable<(string Name, Func<ClientContext, Task> Check)> AllChecks()
+        {
+            return s_checks.Concat(s_labChecks);
+        }
+
         private const string kDefaultChecks =
             "NamespaceArray,ReadServerStatusStructure,BrowseObjectsFolder,TranslateBrowsePath," +
             "ReadScalars,ReadAttributes,WriteAndReadBack,CallMethods,Subscription";
@@ -98,7 +106,7 @@ namespace Opc.Ua.Interop.LegacyPeer
                 StringComparer.Ordinal);
             // Connect and CloseSession always run; naming them is allowed.
             string[] unknown = [.. selected.Where(name =>
-                name != "Connect" && name != "CloseSession" && s_checks.All(c => c.Name != name))];
+                name != "Connect" && name != "CloseSession" && AllChecks().All(c => c.Name != name))];
             if (unknown.Length > 0)
             {
                 throw new ArgumentException("unknown checks: " + string.Join(", ", unknown));
@@ -205,7 +213,7 @@ namespace Opc.Ua.Interop.LegacyPeer
                     NewSessionAsync = identity => new DefaultSessionFactory(telemetry).CreateAsync(
                         config, configured, false, false, ApplicationName + " 2", 60000, identity, null, ct)
                 };
-                foreach ((string name, Func<ClientContext, Task> check) in s_checks)
+                foreach ((string name, Func<ClientContext, Task> check) in AllChecks())
                 {
                     if (selected.Contains(name))
                     {

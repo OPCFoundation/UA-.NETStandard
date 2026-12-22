@@ -23,6 +23,7 @@ using Opc.Ua.PubSub.Redundancy;
 using Opc.Ua.PubSub.Scheduling;
 using Opc.Ua.PubSub.Security;
 using Opc.Ua.PubSub.Security.Policies;
+using Opc.Ua.PubSub.Tests.Encoding.Uadp;
 using Opc.Ua.PubSub.Tests.Security;
 using Opc.Ua.PubSub.Transports;
 using Opc.Ua.Tests;
@@ -600,8 +601,11 @@ namespace Opc.Ua.PubSub.Tests.Connections
                     "SendChunkedAsync",
                     transport,
                     message,
+                    new UadpEncoder(),
                     context,
                     null,
+                    null,
+                    UadpChunker.ChunkHeaderSize,
                     null,
                     CancellationToken.None).ConfigureAwait(false));
 
@@ -817,9 +821,9 @@ namespace Opc.Ua.PubSub.Tests.Connections
                 new DataSetMetaDataRegistry(),
                 new PubSubDiagnostics(PubSubDiagnosticsLevel.Low),
                 TimeProvider.System);
-            IReadOnlyList<UadpChunkFrame> chunks = UadpEncoder.EncodeChunks(
+            IReadOnlyList<UadpChunkFrame> chunks = await UadpTestUtilities.EncodeChunksAsync(
                 message, context, maxNetworkMessageSize: 32, securityOverhead: 0,
-                securityEnabled: false, fallbackSequenceNumber: 5);
+                securityEnabled: false, fallbackSequenceNumber: 5).ConfigureAwait(false);
             Assert.That(chunks, Has.Count.GreaterThan(1));
 
             ReadOnlyMemory<byte>? result = null;
@@ -901,6 +905,7 @@ namespace Opc.Ua.PubSub.Tests.Connections
                     "EncodeAndWrapUadpAsync",
                     new UadpNetworkMessage(),
                     context,
+                    null,
                     null,
                     CancellationToken.None).ConfigureAwait(false));
 
