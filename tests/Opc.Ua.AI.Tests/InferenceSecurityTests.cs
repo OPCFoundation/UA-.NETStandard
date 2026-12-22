@@ -130,9 +130,10 @@ namespace Opc.Ua.AI.Tests
 
             ExecuteMethodStateResult refused = await transfer.Execute!.OnCall!(
                 new NodeCallbackContext(other.Context, CancellationToken.None), transfer.Execute, transfer.NodeId).ConfigureAwait(false);
-            ServiceResult abortRefused = await transfer.Abort!.OnCall!(
+            MethodState abort = transfer.Abort!;
+            ServiceResult abortRefused = await abort.OnCall!(
                 new NodeCallbackContext(other.Context, CancellationToken.None),
-                new MethodCall(transfer.Abort, transfer.NodeId, [], [])).ConfigureAwait(false);
+                new MethodCall(abort, transfer.NodeId, [], [])).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
                 Assert.That(refused.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
@@ -169,9 +170,9 @@ namespace Opc.Ua.AI.Tests
                 other.Context, transfer.Response.Open, transfer.Response.NodeId, 1, ref responseHandle).StatusCode,
                 Is.EqualTo(StatusCodes.BadUserAccessDenied));
 
-            ServiceResult aborted = await transfer.Abort.OnCall!(
+            ServiceResult aborted = await abort.OnCall!(
                 new NodeCallbackContext(owner.Context, CancellationToken.None),
-                new MethodCall(transfer.Abort, transfer.NodeId, [], [])).ConfigureAwait(false);
+                new MethodCall(abort, transfer.NodeId, [], [])).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
                 Assert.That(aborted.StatusCode, Is.EqualTo(StatusCodes.Good));
