@@ -1,4 +1,8 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
 <UANodeSet xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" LastModified="2025-01-01T00:00:00Z" xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
   <NamespaceUris>
     <Uri>http://opcfoundation.org/Quickstarts/ReferenceServer</Uri>
@@ -56318,6 +56322,8 @@ ucclQekzV2XU/r54d++wA0fvXZkJ9Kqh7A93bFFRYA==</ByteString></Value>
       <Reference ReferenceType="Organizes">ns=1;s=DataAccess_ArrayItemType</Reference>
       <Reference ReferenceType="Organizes">ns=1;s=DataAccess_SelectionList</Reference>
       <Reference ReferenceType="Organizes">ns=1;s=DataAccess_Currency</Reference>
+      <Reference ReferenceType="Organizes">ns=1;s=DataAccess_OptionSet</Reference>
+      <Reference ReferenceType="Organizes">ns=1;s=DataAccess_ComplexNumber</Reference>
       <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=Views_Maintenance</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=61</Reference>
       <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=CTT</Reference>
@@ -59035,6 +59041,121 @@ ucclQekzV2XU/r54d++wA0fvXZkJ9Kqh7A93bFFRYA==</ByteString></Value>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=1;s=DataAccess_Currency_Amount</Reference>
     </References>
       <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"><ExtensionObject xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd"><TypeId><Identifier>i=23520</Identifier></TypeId><Body><CurrencyUnitType><NumericCode>978</NumericCode><Exponent>2</Exponent><AlphabeticCode>EUR</AlphabeticCode><Currency><Text>Euro</Text></Currency></CurrencyUnitType></Body></ExtensionObject></Value>
+  </UAVariable>
+  <UADataType NodeId="ns=1;s=ReferenceFeaturesOptionSet" BrowseName="1:ReferenceFeaturesOptionSet">
+    <DisplayName Locale="en">ReferenceFeaturesOptionSet</DisplayName>
+    <Description Locale="en">A two byte OptionSet that defines ten bits. The remaining six bits are spare and have no meaning.</Description>
+    <References>
+      <Reference ReferenceType="HasSubtype" IsForward="false">i=12755</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;s=ReferenceFeaturesOptionSet_OptionSetValues</Reference>
+      <Reference ReferenceType="HasEncoding">ns=1;s=ReferenceFeaturesOptionSet_DefaultBinary</Reference>
+      <Reference ReferenceType="HasEncoding">ns=1;s=ReferenceFeaturesOptionSet_DefaultXml</Reference>
+      <Reference ReferenceType="HasEncoding">ns=1;s=ReferenceFeaturesOptionSet_DefaultJson</Reference>
+    </References>
+    <Definition Name="1:ReferenceFeaturesOptionSet" IsOptionSet="true">
+      <Field Name="Reading" Value="0" />
+      <Field Name="Writing" Value="1" />
+      <Field Name="Subscribing" Value="2" />
+      <Field Name="Browsing" Value="3" />
+      <Field Name="Calling" Value="4" />
+      <Field Name="History" Value="5" />
+      <Field Name="Events" Value="6" />
+      <Field Name="Alarms" Value="7" />
+      <Field Name="Diagnostics" Value="8" />
+      <Field Name="Redundancy" Value="9" />
+    </Definition>
+  </UADataType>
+  <UAVariable NodeId="ns=1;s=ReferenceFeaturesOptionSet_OptionSetValues" BrowseName="OptionSetValues" ParentNodeId="ns=1;s=ReferenceFeaturesOptionSet" DataType="LocalizedText" ValueRank="1" ArrayDimensions="10">
+    <DisplayName>OptionSetValues</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasModellingRule">i=78</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;s=ReferenceFeaturesOptionSet</Reference>
+    </References>
+      <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"><ListOfLocalizedText xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd"><LocalizedText><Locale>en</Locale><Text>Reading</Text></LocalizedText><LocalizedText><Locale>en</Locale><Text>Writing</Text></LocalizedText><LocalizedText><Locale>en</Locale><Text>Subscribing</Text></LocalizedText><LocalizedText><Locale>en</Locale><Text>Browsing</Text></LocalizedText><LocalizedText><Locale>en</Locale><Text>Calling</Text></LocalizedText><LocalizedText><Locale>en</Locale><Text>History</Text></LocalizedText><LocalizedText><Locale>en</Locale><Text>Events</Text></LocalizedText><LocalizedText><Locale>en</Locale><Text>Alarms</Text></LocalizedText><LocalizedText><Locale>en</Locale><Text>Diagnostics</Text></LocalizedText><LocalizedText><Locale>en</Locale><Text>Redundancy</Text></LocalizedText></ListOfLocalizedText></Value>
+  </UAVariable>
+  <UAObject NodeId="ns=1;s=ReferenceFeaturesOptionSet_DefaultBinary" BrowseName="Default Binary" SymbolicName="DefaultBinary">
+    <DisplayName>Default Binary</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=76</Reference>
+      <Reference ReferenceType="HasEncoding" IsForward="false">ns=1;s=ReferenceFeaturesOptionSet</Reference>
+    </References>
+  </UAObject>
+  <UAObject NodeId="ns=1;s=ReferenceFeaturesOptionSet_DefaultXml" BrowseName="Default XML" SymbolicName="DefaultXml">
+    <DisplayName>Default XML</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=76</Reference>
+      <Reference ReferenceType="HasEncoding" IsForward="false">ns=1;s=ReferenceFeaturesOptionSet</Reference>
+    </References>
+  </UAObject>
+  <UAObject NodeId="ns=1;s=ReferenceFeaturesOptionSet_DefaultJson" BrowseName="Default JSON" SymbolicName="DefaultJson">
+    <DisplayName>Default JSON</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=76</Reference>
+      <Reference ReferenceType="HasEncoding" IsForward="false">ns=1;s=ReferenceFeaturesOptionSet</Reference>
+    </References>
+  </UAObject>
+  <UAObject NodeId="ns=1;s=DataAccess_OptionSet" BrowseName="1:DataAccess_OptionSet" ParentNodeId="ns=1;s=DataAccess">
+    <DisplayName Locale="en">OptionSet</DisplayName>
+    <References>
+      <Reference ReferenceType="Organizes">ns=1;s=DataAccess_OptionSet_Features</Reference>
+      <Reference ReferenceType="Organizes">ns=1;s=DataAccess_OptionSet_FeatureMask</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=61</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=DataAccess</Reference>
+    </References>
+  </UAObject>
+  <UAVariable NodeId="ns=1;s=DataAccess_OptionSet_Features" BrowseName="1:DataAccess_OptionSet_Features" ParentNodeId="ns=1;s=DataAccess_OptionSet" DataType="ns=1;s=ReferenceFeaturesOptionSet" AccessLevel="3">
+    <DisplayName Locale="en">Features</DisplayName>
+    <Description Locale="en">A Variable with a concrete OptionSet DataType. The ValidBits select the ten bits that have a meaning.</Description>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=DataAccess_OptionSet</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=DataAccess_OptionSet_FeatureMask" BrowseName="1:DataAccess_OptionSet_FeatureMask" ParentNodeId="ns=1;s=DataAccess_OptionSet" DataType="UInt16" AccessLevel="3">
+    <DisplayName Locale="en">FeatureMask</DisplayName>
+    <Description Locale="en">A Variable of the OptionSetType VariableType that represents its bits as an unsigned integer.</Description>
+    <References>
+      <Reference ReferenceType="HasProperty">ns=1;s=DataAccess_OptionSet_FeatureMask_OptionSetValues</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=11487</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=DataAccess_OptionSet</Reference>
+    </References>
+      <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"><UInt16 xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">5</UInt16></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=DataAccess_OptionSet_FeatureMask_OptionSetValues" BrowseName="OptionSetValues" ParentNodeId="ns=1;s=DataAccess_OptionSet_FeatureMask" DataType="LocalizedText" ValueRank="1" ArrayDimensions="10">
+    <DisplayName>OptionSetValues</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;s=DataAccess_OptionSet_FeatureMask</Reference>
+    </References>
+      <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"><ListOfLocalizedText xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd"><LocalizedText><Locale>en</Locale><Text>Reading</Text></LocalizedText><LocalizedText><Locale>en</Locale><Text>Writing</Text></LocalizedText><LocalizedText><Locale>en</Locale><Text>Subscribing</Text></LocalizedText><LocalizedText><Locale>en</Locale><Text>Browsing</Text></LocalizedText><LocalizedText><Locale>en</Locale><Text>Calling</Text></LocalizedText><LocalizedText><Locale>en</Locale><Text>History</Text></LocalizedText><LocalizedText><Locale>en</Locale><Text>Events</Text></LocalizedText><LocalizedText><Locale>en</Locale><Text>Alarms</Text></LocalizedText><LocalizedText><Locale>en</Locale><Text>Diagnostics</Text></LocalizedText><LocalizedText><Locale>en</Locale><Text>Redundancy</Text></LocalizedText></ListOfLocalizedText></Value>
+  </UAVariable>
+  <UAObject NodeId="ns=1;s=DataAccess_ComplexNumber" BrowseName="1:DataAccess_ComplexNumber" ParentNodeId="ns=1;s=DataAccess">
+    <DisplayName Locale="en">ComplexNumber</DisplayName>
+    <References>
+      <Reference ReferenceType="Organizes">ns=1;s=DataAccess_ComplexNumber_Float</Reference>
+      <Reference ReferenceType="Organizes">ns=1;s=DataAccess_ComplexNumber_Double</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=61</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=DataAccess</Reference>
+    </References>
+  </UAObject>
+  <UAVariable NodeId="ns=1;s=DataAccess_ComplexNumber_Float" BrowseName="1:DataAccess_ComplexNumber_Float" ParentNodeId="ns=1;s=DataAccess_ComplexNumber" DataType="i=12171" AccessLevel="3">
+    <DisplayName Locale="en">Float</DisplayName>
+    <Description Locale="en">A Variable with the ComplexNumberType DataType.</Description>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=2365</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=DataAccess_ComplexNumber</Reference>
+    </References>
+      <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"><ExtensionObject xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd"><TypeId><Identifier>i=12173</Identifier></TypeId><Body><ComplexNumberType><Real>1.5</Real><Imaginary>-2.5</Imaginary></ComplexNumberType></Body></ExtensionObject></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;s=DataAccess_ComplexNumber_Double" BrowseName="1:DataAccess_ComplexNumber_Double" ParentNodeId="ns=1;s=DataAccess_ComplexNumber" DataType="i=12172" AccessLevel="3">
+    <DisplayName Locale="en">Double</DisplayName>
+    <Description Locale="en">A Variable with the DoubleComplexNumberType DataType.</Description>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=2365</Reference>
+      <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=DataAccess_ComplexNumber</Reference>
+    </References>
+      <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"><ExtensionObject xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd"><TypeId><Identifier>i=12174</Identifier></TypeId><Body><DoubleComplexNumberType><Real>1.5</Real><Imaginary>-2.5</Imaginary></DoubleComplexNumberType></Body></ExtensionObject></Value>
   </UAVariable>
   <UAObject NodeId="ns=1;s=References" BrowseName="1:References" ParentNodeId="ns=1;s=CTT">
     <DisplayName Locale="en">References</DisplayName>
