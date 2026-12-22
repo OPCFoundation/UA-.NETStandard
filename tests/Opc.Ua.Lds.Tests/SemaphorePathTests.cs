@@ -219,12 +219,17 @@ namespace Opc.Ua.Lds.Tests
             string path = Path.GetFullPath("local.sem");
             var fileSystem = new Mock<IFileSystem>(MockBehavior.Strict);
             fileSystem.Setup(f => f.Exists(path, false)).Returns(true);
+            string storePath = Path.GetFullPath("registrations.json");
+            fileSystem.Setup(f => f.Exists(storePath, false)).Returns(false);
+            fileSystem.Setup(f => f.OpenWrite(storePath + ".tmp")).Returns(() => new MemoryStream());
+            fileSystem.Setup(f => f.Replace(storePath + ".tmp", storePath));
             var services = new ServiceCollection();
             services.AddSingleton(fileSystem.Object);
             services.AddOpcUa().AddLdsServer(options =>
             {
                 options.ApplicationUri = "urn:test:lds";
                 options.ProductUri = "urn:test:product";
+                options.RegistrationStorePath = storePath;
             });
             using ServiceProvider provider = services.BuildServiceProvider();
             IRegisteredServerStore store = provider.GetRequiredService<IRegisteredServerStore>();
@@ -239,6 +244,9 @@ namespace Opc.Ua.Lds.Tests
             Assert.That(entry, Is.Not.Null);
             Assert.That(entry!.SemaphoreFilePath, Is.EqualTo(path));
             fileSystem.Verify(f => f.Exists(path, false), Times.Once);
+            fileSystem.Verify(f => f.Exists(storePath, false), Times.Once);
+            fileSystem.Verify(f => f.OpenWrite(storePath + ".tmp"), Times.Once);
+            fileSystem.Verify(f => f.Replace(storePath + ".tmp", storePath), Times.Once);
             fileSystem.VerifyNoOtherCalls();
         }
     }
