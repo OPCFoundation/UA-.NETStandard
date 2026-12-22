@@ -95,8 +95,32 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
             clock.Advance(TimeSpan.FromMilliseconds(1));
             Assert.That(await pending.Elapsed.ConfigureAwait(false), Is.True);
-            Assert.That(delay.PendingCloses, Is.Zero);
+            Assert.That(delay.PendingCloses, Is.EqualTo(1), "the socket is still open");
             transport.Verify(t => t.Close(), Times.Never, "the channel closes its transport");
+            pending.End();
+            Assert.That(delay.PendingCloses, Is.Zero);
+        }
+
+        /// <summary>
+        /// The delay elapsed, but the Error message is still being sent: the socket must stay
+        /// reclaimable.
+        /// </summary>
+        [Test]
+        public async Task ConnectionCanBeReclaimedAfterItsDelayElapsedAsync()
+        {
+            var clock = new FakeTimeProvider();
+            var delay = new TransportErrorDelay(s_longDelay, s_longDelay, clock);
+            var transport = new Mock<IUaSCByteTransport>();
+            TransportErrorDelay.Pending pending = delay.TryBegin(transport.Object, closes: true)!;
+            clock.Advance(s_longDelay);
+            Assert.That(await pending.Elapsed.ConfigureAwait(false), Is.True);
+
+            Assert.That(delay.TryCloseOldest(), Is.True);
+
+            transport.Verify(t => t.Close(), Times.Once);
+            Assert.That(delay.PendingCloses, Is.Zero);
+            pending.End();
+            Assert.That(delay.PendingCloses, Is.Zero, "a connection is released once only");
         }
 
         [Test]
@@ -248,6 +272,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             await using ITransportListener listener = createListener(NUnitTelemetryContext.Create());
             Uri url = await OpenAsync(listener, delay, ct).ConfigureAwait(false);
             using TcpClient peer = await ConnectAsync(url).ConfigureAwait(false);
+            // ends the socket waits below when the listener never answers or closes.
+            using CancellationTokenRegistration timeout = ct.Register(peer.Dispose);
             // an empty final OpenSecureChannel chunk before the Hello.
             byte[] open = new byte[32];
             BitConverter.GetBytes(TcpMessageType.Open | TcpMessageType.Final).CopyTo(open, 0);
@@ -260,7 +286,14 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             {
                 int read = await ReadAsync(peer, answer).ConfigureAwait(false);
                 stopwatch.Stop();
-                Assert.That(read, Is.EqualTo(4));
+                for (int more = read; more > 0 && read < answer.Length; read += more)
+                {
+                    // the header can arrive in pieces.
+                    more = await peer.Client
+                        .ReceiveAsync(new ArraySegment<byte>(answer, read, answer.Length - read), SocketFlags.None)
+                        .ConfigureAwait(false);
+                }
+                Assert.That(read, Is.EqualTo(answer.Length));
                 Assert.That(BitConverter.ToUInt32(answer, 0), Is.EqualTo(TcpMessageType.Error));
             }
             catch (SocketException) when (listener is not TcpTransportListener)
@@ -268,9 +301,11 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 // Kestrel aborts the connection, which can discard the Error message.
                 stopwatch.Stop();
             }
+            ct.ThrowIfCancellationRequested();
             // timers may fire up to a clock tick (16 ms) early; leave generous slack.
             Assert.That(stopwatch.Elapsed, Is.GreaterThan(TimeSpan.FromMilliseconds(400)));
             Assert.That(await IsClosedAsync(peer).ConfigureAwait(false), Is.True);
+            ct.ThrowIfCancellationRequested();
         }
 
         private static IEnumerable<TestCaseData> Listeners()

@@ -2391,24 +2391,32 @@ namespace Opc.Ua.Bindings
 
             Volatile.Write(
                 ref m_terminalWrite,
-                SendInlineAsync(transport, chunk, buffer.GetArray(), GetErrorDelay(transport)));
+                SendInlineAsync(transport, chunk, buffer.GetArray(), GetErrorDelay(transport)?.Elapsed));
         }
 
         /// <summary>
         /// Holds back the terminal error message and the close of a transport until the delay
-        /// elapsed, or stops holding them back when <paramref name="delay"/> is <c>null</c>.
-        /// Neither waits on the caller's stack.
+        /// elapsed. Neither waits on the caller's stack.
         /// </summary>
         private protected void SetErrorDelay(TransportErrorDelay.Pending? delay)
         {
             Volatile.Write(ref m_errorDelay, delay);
         }
 
-        private Task<bool>? GetErrorDelay(IUaSCByteTransport transport)
+        /// <summary>
+        /// Stops holding back the close when no error message is sent, and no longer counts
+        /// the connection as waiting for it.
+        /// </summary>
+        private protected void CancelErrorDelay()
+        {
+            Interlocked.Exchange(ref m_errorDelay, null)?.End();
+        }
+
+        private TransportErrorDelay.Pending? GetErrorDelay(IUaSCByteTransport transport)
         {
             // a delay of an earlier transport does not concern the one of a reconnect.
             return Volatile.Read(ref m_errorDelay) is { } delay && ReferenceEquals(delay.Transport, transport)
-                ? delay.Elapsed
+                ? delay
                 : null;
         }
 
@@ -2429,42 +2437,61 @@ namespace Opc.Ua.Bindings
         {
             if (transport == null)
             {
-                return;
+                // A concurrent dispose can detach and close the transport before the fault set
+                // the delay. The connection is counted until the delay ends, so end it here.
+                if (Volatile.Read(ref m_errorDelay) is not { Closes: true } detached)
+                {
+                    return;
+                }
+                transport = detached.Transport;
             }
 
-            if (Volatile.Read(ref m_errorDelay) is { Closes: false } kept &&
-                !kept.Elapsed.IsCompleted &&
-                ReferenceEquals(kept.Transport, transport))
+            TransportErrorDelay.Pending? delay = GetErrorDelay(transport);
+            if (delay is { Closes: false, Elapsed.IsCompleted: false })
             {
                 // The channel was kept for a reconnect and is now reclaimed or disposed.
                 // Its delayed close would not be counted, so the socket is released at once.
-                kept.Abort();
+                delay.End();
                 transport.Close();
                 return;
             }
 
-            Task<bool>? delay = GetErrorDelay(transport);
             Task? pending = Volatile.Read(ref m_terminalWrite);
-            if (delay is null or { IsCompleted: true } && pending is null or { IsCompleted: true })
+            if (delay is null or { Elapsed.IsCompleted: true } && pending is null or { IsCompleted: true })
             {
-                transport.Close();
+                CloseDelayedTransport(transport, delay);
                 return;
             }
 
             _ = CloseAfterTerminalWriteAsync(transport, pending, delay);
         }
 
+        private static void CloseDelayedTransport(
+            IUaSCByteTransport transport,
+            TransportErrorDelay.Pending? delay)
+        {
+            try
+            {
+                transport.Close();
+            }
+            finally
+            {
+                // only now the connection no longer holds a socket of the listener.
+                delay?.End();
+            }
+        }
+
         private async Task CloseAfterTerminalWriteAsync(
             IUaSCByteTransport transport,
             Task? pending,
-            Task<bool>? delay)
+            TransportErrorDelay.Pending? delay)
         {
             try
             {
                 if (delay != null)
                 {
                     // never faults, see TransportErrorDelay.Pending.Elapsed.
-                    await delay.ConfigureAwait(false);
+                    await delay.Elapsed.ConfigureAwait(false);
                 }
                 if (pending is { IsCompleted: false })
                 {
@@ -2474,7 +2501,7 @@ namespace Opc.Ua.Bindings
             }
             finally
             {
-                transport.Close();
+                CloseDelayedTransport(transport, delay);
             }
         }
 

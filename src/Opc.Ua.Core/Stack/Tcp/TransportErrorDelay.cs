@@ -18,7 +18,9 @@ namespace Opc.Ua.Bindings
     /// A connection waiting for its delayed close has already left the channel table. The
     /// listener counts it against its channel limit through <see cref="PendingCloses"/> and
     /// closes it early with <see cref="TryCloseOldest"/> when a new connection needs the
-    /// slot. At most <see cref="MaxPendingCloses"/> closes wait at a time, also without a
+    /// slot. It stays counted until the channel closed its transport and called
+    /// <see cref="Pending.End"/>, because sending the Error message can take longer than the
+    /// delay. At most <see cref="MaxPendingCloses"/> closes wait at a time, also without a
     /// channel limit; further connections are closed at once.
     /// </remarks>
     internal sealed class TransportErrorDelay
@@ -77,7 +79,8 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
-        /// The connections that left the channel table and wait for their delayed close.
+        /// The connections that left the channel table and whose socket is still open, either
+        /// waiting for the delay or sending the Error message.
         /// </summary>
         public int PendingCloses
         {
@@ -91,7 +94,8 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
-        /// Starts a delay for the connection.
+        /// Starts a delay for the connection. When the connection closes after the delay,
+        /// the caller must call <see cref="Pending.End"/> once the transport is closed.
         /// </summary>
         /// <param name="transport">The transport of the connection.</param>
         /// <param name="closes">
@@ -112,7 +116,7 @@ namespace Opc.Ua.Bindings
                 {
                     return null;
                 }
-                pending = new Pending(transport, closes);
+                pending = new Pending(this, transport, closes);
                 m_pending.AddLast(pending.Node);
                 if (closes)
                 {
@@ -152,7 +156,7 @@ namespace Opc.Ua.Bindings
                 }
                 RemoveCore(oldest);
             }
-            Abort(oldest);
+            Close(oldest);
             return true;
         }
 
@@ -174,7 +178,7 @@ namespace Opc.Ua.Bindings
             }
             foreach (Pending entry in pending)
             {
-                Abort(entry);
+                Close(entry);
             }
         }
 
@@ -204,25 +208,29 @@ namespace Opc.Ua.Bindings
             return m_minimum + TimeSpan.FromTicks(random % (range + 1));
         }
 
+        private void Remove(Pending pending)
+        {
+            lock (m_lock)
+            {
+                RemoveCore(pending);
+            }
+        }
+
         private async Task<bool> WaitAsync(Pending pending, TimeSpan delay)
         {
             using var cts = new CancellationTokenSource();
             Task elapsed = m_timeProvider.Delay(delay, cts.Token);
-            if (await Task.WhenAny(elapsed, pending.Aborted).ConfigureAwait(false) != elapsed)
+            if (await Task.WhenAny(elapsed, pending.Ended).ConfigureAwait(false) != elapsed)
             {
                 // releases the timer
                 cts.Cancel();
-                lock (m_lock)
-                {
-                    // still listed when the channel itself ended the delay.
-                    RemoveCore(pending);
-                }
                 return false;
             }
             lock (m_lock)
             {
-                // false when the connection was aborted while the delay elapsed.
-                return RemoveCore(pending);
+                // The socket of a closing connection is still open: it stays listed until
+                // the transport is closed. Not listed any more when the delay was ended early.
+                return pending.Closes ? pending.Node.List != null : RemoveCore(pending);
             }
         }
 
@@ -240,7 +248,7 @@ namespace Opc.Ua.Bindings
             return true;
         }
 
-        private static void Abort(Pending pending)
+        private static void Close(Pending pending)
         {
             try
             {
@@ -252,7 +260,7 @@ namespace Opc.Ua.Bindings
             }
             finally
             {
-                pending.Abort();
+                pending.End();
             }
         }
 
@@ -261,8 +269,9 @@ namespace Opc.Ua.Bindings
         /// </summary>
         internal sealed class Pending
         {
-            public Pending(IUaSCByteTransport transport, bool closes)
+            public Pending(TransportErrorDelay owner, IUaSCByteTransport transport, bool closes)
             {
+                m_owner = owner;
                 Transport = transport;
                 Closes = closes;
                 Node = new LinkedListNode<Pending>(this);
@@ -280,7 +289,7 @@ namespace Opc.Ua.Bindings
 
             /// <summary>
             /// Completes with <c>true</c> once the delay elapsed, or with <c>false</c> when
-            /// it was aborted and the Error message must not be sent. Never faults.
+            /// it was ended early and the Error message must not be sent. Never faults.
             /// </summary>
             public Task<bool> Elapsed { get; set; } = Task.FromResult(true);
 
@@ -290,19 +299,23 @@ namespace Opc.Ua.Bindings
             public LinkedListNode<Pending> Node { get; }
 
             /// <summary>
-            /// Completes when the delay is aborted.
+            /// Completes when the delay is ended.
             /// </summary>
-            public Task Aborted => m_aborted.Task;
+            public Task Ended => m_ended.Task;
 
             /// <summary>
-            /// Ends the delay early.
+            /// Stops counting the connection, because its transport is closed or because
+            /// another path took it over. Ends the delay if it did not elapse yet.
             /// </summary>
-            public void Abort()
+            public void End()
             {
-                m_aborted.TrySetResult(true);
+                m_owner.Remove(this);
+                m_ended.TrySetResult(true);
             }
 
-            private readonly TaskCompletionSource<bool> m_aborted =
+            private readonly TransportErrorDelay m_owner;
+
+            private readonly TaskCompletionSource<bool> m_ended =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 

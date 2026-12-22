@@ -1084,9 +1084,14 @@ namespace Opc.Ua.Bindings
                 catch (ServiceResultException e) when (e.StatusCode == StatusCodes.BadTcpNotEnoughResources)
                 {
                     HandleMessageProcessingError(e.Result);
-                    SetErrorDelay(null);
+                    CancelErrorDelay();
                     close = true;
                     resourceLimitReached = true;
+                }
+                catch
+                {
+                    CancelErrorDelay();
+                    throw;
                 }
             }
 

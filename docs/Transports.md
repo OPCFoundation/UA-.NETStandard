@@ -240,7 +240,7 @@ does not open.
 The delay does not let a peer hold more sockets than before:
 
 * A waiting connection still counts against `MaxChannelCount` and keeps its
-  connection reservation. When a new connection needs the slot, the connection
+  connection reservation until its socket is closed. When a new connection needs the slot, the connection
   that has waited longest is closed at once, without its Error message.
 * At most 100 connections of a listener wait at a time, also when
   `MaxChannelCount` is 0. Further connections get their Error message and are
