@@ -246,6 +246,52 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
         }
 
+        /// <summary>
+        /// Removing a reference at run time removes it from the snapshot and from the peer's node.
+        /// </summary>
+        [Test]
+        public async Task RemovedRuntimeReferenceLeavesTheSnapshotAsync()
+        {
+            var factory = new RootFactory(kFirstUri);
+            var fixture = new ServerFixture<StandardServer>(telemetry =>
+            {
+                var standardServer = new StandardServer(telemetry);
+                standardServer.AddNodeManager(factory);
+                return standardServer;
+            });
+            try
+            {
+                StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
+                var master = (MasterNodeManager)server.CurrentInstance.NodeManager;
+                RootNodeManager manager = factory.Manager;
+                NodeState serverObject = (await master.FindNodeInAddressSpaceAsync(ObjectIds.Server)
+                    .ConfigureAwait(false))!;
+                var registered = new ExternalReference(
+                    ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, manager.RootId);
+                var added = new ExternalReference(
+                    ObjectIds.Server, ReferenceTypeIds.Organizes, false, manager.RootId);
+
+                await manager.AddressSpace.AddReferenceAsync(
+                    ObjectIds.Server, ReferenceTypeIds.Organizes, false, manager.RootId).ConfigureAwait(false);
+                Assert.That(
+                    master.GetDeclaredReferences(manager).ToArray(), Is.EquivalentTo(new[] { registered, added }));
+                Assert.That(
+                    serverObject.ReferenceExists(ReferenceTypeIds.Organizes, false, manager.RootId), Is.True);
+
+                bool removed = await manager.AddressSpace.RemoveReferenceAsync(
+                    ObjectIds.Server, ReferenceTypeIds.Organizes, false, manager.RootId).ConfigureAwait(false);
+
+                Assert.That(removed, Is.True);
+                Assert.That(master.GetDeclaredReferences(manager).ToArray(), Is.EqualTo(new[] { registered }));
+                Assert.That(
+                    serverObject.ReferenceExists(ReferenceTypeIds.Organizes, false, manager.RootId), Is.False);
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
+            }
+        }
+
         private sealed class RootFactory(string namespaceUri) : IAsyncNodeManagerFactory
         {
             public ArrayOf<string> NamespacesUris => [namespaceUri];
