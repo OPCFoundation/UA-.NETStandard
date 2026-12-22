@@ -28,16 +28,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private IMonitoredItem m_item = null!;
         private Opc.Ua.Server.Session m_session = null!;
         private Action m_duringRead = null!;
+        private bool m_historizing;
         private int m_reads;
 
         [SetUp]
         public async Task SetUpAsync()
         {
             m_reads = 0;
+            m_historizing = true;
             m_duringRead = () => { };
             var provider = new Mock<IHistorianProvider>();
             provider.Setup(value => value.IsHistorizingAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<bool>(true));
+                .Returns(() => new ValueTask<bool>(m_historizing));
             provider.As<IHistorianAnnotationProvider>()
                 .Setup(value => value.ReadAnnotationsAsync(
                     It.IsAny<HistorianOperationContext>(),
@@ -174,6 +176,39 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             Assert.That(denied!.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             Assert.That(m_reads, Is.Zero);
+        }
+
+        /// <summary>
+        /// A node without annotation history has no annotations for a reader of its Value, who
+        /// needs no access to a history.
+        /// </summary>
+        [TestCase(AccessLevels.CurrentRead)]
+        [TestCase(AccessLevels.CurrentRead | AccessLevels.HistoryRead)]
+        public async Task NodeWithoutHistoryHasNoAnnotationsForValueReaderAsync(byte accessLevel)
+        {
+            m_historizing = false;
+            m_node.AccessLevel = accessLevel;
+            m_node.UserAccessLevel = AccessLevels.CurrentRead;
+
+            Assert.That((await ReadAsync().ConfigureAwait(false)).InRange, Is.Empty);
+            Assert.That(m_reads, Is.Zero);
+        }
+
+        /// <summary>
+        /// The Value of a node without annotation history is protected as well.
+        /// </summary>
+        [TestCase(AccessLevels.CurrentRead)]
+        [TestCase(AccessLevels.CurrentRead | AccessLevels.HistoryRead)]
+        public async Task SignedChannelOfRestrictedNodeWithoutHistoryIsDeniedAsync(byte accessLevel)
+        {
+            m_historizing = false;
+            m_node.AccessLevel = accessLevel;
+            m_node.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
+
+            ServiceResultException? denied = await Assert.ThrowsAsync<ServiceResultException>(ReadAsync)
+                .ConfigureAwait(false);
+
+            Assert.That(denied!.StatusCode, Is.EqualTo(StatusCodes.BadSecurityModeInsufficient));
         }
 
         private Task<AnnotationTimestamps> ReadAsync()

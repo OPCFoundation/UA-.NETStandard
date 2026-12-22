@@ -25,11 +25,14 @@ namespace Opc.Ua.Server
                 provider is not IHistorianAnnotationProvider annotationProvider ||
                 !await provider.IsHistorizingAsync(handle.NodeId, cancellationToken).ConfigureAwait(false))
             {
+                // the count is 0 without annotation history, but only for a reader of the Value.
+                using OperationContext reader = await AuthorizeAnnotationReadAsync(
+                    monitoredItem, handle, readsHistory: false, cancellationToken).ConfigureAwait(false);
                 return AnnotationTimestamps.None;
             }
 
             using OperationContext operationContext = await AuthorizeAnnotationReadAsync(
-                monitoredItem, handle, cancellationToken).ConfigureAwait(false);
+                monitoredItem, handle, readsHistory: true, cancellationToken).ConfigureAwait(false);
             ServerSystemContext context = SystemContext.Copy(operationContext);
             AnnotationTimestamps annotations = await HistorianDispatcher.ReadAnnotationTimestampsAsync(
                 annotationProvider,
@@ -48,13 +51,13 @@ namespace Opc.Ua.Server
 
             // the identity, the channel or the policy of the node can change during the read.
             using OperationContext current = await AuthorizeAnnotationReadAsync(
-                monitoredItem, handle, cancellationToken).ConfigureAwait(false);
+                monitoredItem, handle, readsHistory: true, cancellationToken).ConfigureAwait(false);
             return annotations;
         }
 
         /// <summary>
         /// Checks that the subscriber may read the Value of the node, as for a sample, and its
-        /// history. This includes the AccessRestrictions of the node and its namespace, which
+        /// history if <paramref name="readsHistory"/> is set. This includes the AccessRestrictions of the node and its namespace, which
         /// apply to the current channel of the subscriber.
         /// </summary>
         /// <returns>The current context of the subscriber.</returns>
@@ -62,6 +65,7 @@ namespace Opc.Ua.Server
         private async ValueTask<OperationContext> AuthorizeAnnotationReadAsync(
             IMonitoredItem monitoredItem,
             NodeHandle handle,
+            bool readsHistory,
             CancellationToken cancellationToken)
         {
             // a session whose roles cannot be evaluated again keeps grants that are no longer valid.
@@ -80,7 +84,7 @@ namespace Opc.Ua.Server
                     authorization = await MonitoredReadAuthorization.ValidateAsync(
                         this, handle.Node!, context, Attributes.Value, cancellationToken).ConfigureAwait(false);
                 }
-                if (!ServiceResult.IsBad(authorization))
+                if (readsHistory && !ServiceResult.IsBad(authorization))
                 {
                     authorization = await ValidateHistoryAccessAsync(context, handle, cancellationToken)
                         .ConfigureAwait(false);
