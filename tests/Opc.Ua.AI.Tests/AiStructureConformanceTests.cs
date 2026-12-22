@@ -90,7 +90,7 @@ namespace Opc.Ua.AI.Tests
             {
                 throw new AssertionException("ServerProfileArray did not return a String array.");
             }
-            TestContext.WriteLine($"Advertised profiles: {string.Join(", ", advertised)}");
+            TestContext.Out.WriteLine($"Advertised profiles: {string.Join(", ", advertised)}");
 
             NamespaceTable namespaces = session.NamespaceUris;
             int aiIndex = namespaces.GetIndex(kAiUri);
@@ -168,7 +168,7 @@ namespace Opc.Ua.AI.Tests
                         : null;
                     if (actual != frozen)
                     {
-                        TestContext.WriteLine($"{shape.Name}.{field.Name} ArrayDimensions: " +
+                        TestContext.Out.WriteLine($"{shape.Name}.{field.Name} ArrayDimensions: " +
                             $"NodeSet [{frozen ?? "omitted"}], wire [{actual ?? "omitted"}]");
                     }
                 }
