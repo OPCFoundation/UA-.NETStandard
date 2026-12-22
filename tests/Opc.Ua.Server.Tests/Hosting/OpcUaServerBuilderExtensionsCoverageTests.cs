@@ -486,6 +486,19 @@ namespace Opc.Ua.Server.Tests.Hosting
         }
 
         [Test]
+        public void AddFileSystemConfiguresTheNodeManagerFactory()
+        {
+            IOpcUaServerBuilder builder = CreateBuilder();
+            IFileSystemProvider provider = Mock.Of<IFileSystemProvider>();
+            builder.AddFileSystem(provider, factory => factory.MaxTotalBytes = 42);
+
+            using ServiceProvider services = builder.Services.BuildServiceProvider();
+            Assert.That(services.GetRequiredService<FileSystemNodeManagerFactory>().MaxTotalBytes, Is.EqualTo(42));
+            Assert.That(services.GetRequiredService<OpcUaServerNodeManagerRegistration>(), Is.Not.Null);
+            Assert.That(() => builder.AddFileSystem(provider, null!), Throws.ArgumentNullException);
+        }
+
+        [Test]
         public void AddFileSystemDirectoryRegistersPhysicalProvider()
         {
             IOpcUaServerBuilder builder = CreateBuilder();

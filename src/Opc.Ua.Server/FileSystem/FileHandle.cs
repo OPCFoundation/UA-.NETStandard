@@ -45,6 +45,12 @@ namespace Opc.Ua.Server.FileSystem
         public FileOpenQuota? OpenQuota { get; set; }
 
         /// <summary>
+        /// The storage limits shared by the files of a mount, or <c>null</c> when writes to
+        /// this file are not bounded by them. Applies to files opened with <see cref="OpenAsync"/>.
+        /// </summary>
+        public FileStorageQuota? StorageQuota { get; set; }
+
+        /// <summary>
         /// Gets the number of completed file opens, excluding reservations still waiting for provider streams.
         /// </summary>
         public ushort OpenCount
@@ -279,7 +285,20 @@ namespace Opc.Ua.Server.FileSystem
                 cancellationToken, pending!.Lifetime.Token);
             try
             {
+                if (StorageQuota != null && (mode & 2) != 0)
+                {
+                    (error, pending.Writer) = await StorageQuota.OpenWriterAsync(ProviderPath, linked.Token)
+                        .ConfigureAwait(false);
+                    if (ServiceResult.IsBad(error))
+                    {
+                        return (error, 0);
+                    }
+                }
                 stream = await OpenProviderAsync(mode, linked.Token).ConfigureAwait(false);
+                if (pending.Writer != null)
+                {
+                    StorageQuota!.CompleteOpen(pending.Writer, stream);
+                }
                 cancellationToken.ThrowIfCancellationRequested();
                 error = CompleteOpen(pending!, stream);
                 accepted = ServiceResult.IsGood(error);
@@ -612,7 +631,7 @@ namespace Opc.Ua.Server.FileSystem
                 {
                     file.Gate.Release();
                     CompleteOperation(file);
-                });
+                }, StorageQuota, file.Writer);
             }
             catch
             {
@@ -901,6 +920,11 @@ namespace Opc.Ua.Server.FileSystem
             }
             if (error == null)
             {
+                // Before the reservation is released, so a delete or a new writer sees the closed file.
+                if (file.Writer != null)
+                {
+                    StorageQuota?.CloseWriter(file.Writer);
+                }
                 lock (m_lock)
                 {
                     CancelOpen(file);
@@ -1076,6 +1100,11 @@ namespace Opc.Ua.Server.FileSystem
             public Stream? Stream { get; set; }
 
             /// <summary>
+            /// Gets or sets the storage accounting of a file opened for writing.
+            /// </summary>
+            public FileStorageQuota.FileWriter? Writer { get; set; }
+
+            /// <summary>
             /// Gets or sets the failure of rejected provider-stream cleanup.
             /// </summary>
             public Exception? OpenCleanupError { get; set; }
@@ -1136,11 +1165,18 @@ namespace Opc.Ua.Server.FileSystem
             /// <summary>
             /// Creates an admitted operation after acquiring its cursor semaphore.
             /// </summary>
-            internal Operation(Stream stream, CancellationTokenSource cancellation, Action complete)
+            internal Operation(
+                Stream stream,
+                CancellationTokenSource cancellation,
+                Action complete,
+                FileStorageQuota? storageQuota = null,
+                FileStorageQuota.FileWriter? writer = null)
             {
                 Stream = stream;
                 m_complete = complete;
                 m_cancellation = cancellation;
+                m_storageQuota = storageQuota;
+                m_writer = writer;
             }
 
             /// <summary>
@@ -1152,6 +1188,28 @@ namespace Opc.Ua.Server.FileSystem
             /// Gets the combined request and handle-lifetime cancellation token.
             /// </summary>
             public CancellationToken CancellationToken => m_cancellation.Token;
+
+            /// <summary>
+            /// Reserves the bytes a write at the current position adds to the mount, or reports
+            /// that they exceed a storage limit.
+            /// </summary>
+            public ValueTask<ServiceResult> BeginWriteAsync(int count)
+            {
+                return m_storageQuota == null || m_writer == null
+                    ? new ValueTask<ServiceResult>(ServiceResult.Good)
+                    : m_storageQuota.BeginWriteAsync(m_writer, Stream, count, CancellationToken);
+            }
+
+            /// <summary>
+            /// Settles an admitted write, whether it succeeded or failed.
+            /// </summary>
+            public void CompleteWrite()
+            {
+                if (m_writer != null)
+                {
+                    m_storageQuota?.CompleteWrite(m_writer, Stream);
+                }
+            }
 
             /// <inheritdoc/>
             public void Dispose()
@@ -1165,6 +1223,8 @@ namespace Opc.Ua.Server.FileSystem
 
             private readonly Action m_complete;
             private readonly CancellationTokenSource m_cancellation;
+            private readonly FileStorageQuota? m_storageQuota;
+            private readonly FileStorageQuota.FileWriter? m_writer;
             private int m_disposed;
         }
     }

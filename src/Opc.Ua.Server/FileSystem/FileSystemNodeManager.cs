@@ -51,6 +51,8 @@ namespace Opc.Ua.Server.FileSystem
             : base(server, configuration, BuildNamespaceUri(provider))
         {
             Provider = provider ?? throw new ArgumentNullException(nameof(provider));
+            m_storageQuota = new FileStorageQuota(
+                provider, m_logger, (server as ITimeProviderProvider)?.TimeProvider);
             SystemContext.SystemHandle = this;
 
             NamespaceUris = [BuildNamespaceUri(provider)];
@@ -98,6 +100,8 @@ namespace Opc.Ua.Server.FileSystem
         bool IFileSystemHost.AllowMoveOrCopy => true;
 
         bool IFileSystemHost.UsesVirtualDirectoryBrowsing => true;
+
+        FileStorageQuota IFileSystemHost.StorageQuota => m_storageQuota;
 
         void IFileSystemHost.RegisterDirectoryCursor(DirectoryCursorOwnership ownership)
         {
@@ -307,6 +311,41 @@ namespace Opc.Ua.Server.FileSystem
             set => m_openQuota.MaxOpenFiles = value;
         }
 
+        /// <summary>
+        /// The size in bytes up to which a file of this mount can grow through
+        /// <c>FileType.Write</c> or be created by a copy, 256 MiB by default; zero means no
+        /// limit. A call beyond it fails with <see cref="StatusCodes.BadResourceUnavailable"/>.
+        /// </summary>
+        public long MaxFileSize
+        {
+            get => m_storageQuota.MaxFileSize;
+            set => m_storageQuota.MaxFileSize = value;
+        }
+
+        /// <summary>
+        /// The bytes all files of this mount can hold together, 1 GiB by default; zero means no
+        /// limit. A write or copy beyond it fails with
+        /// <see cref="StatusCodes.BadResourceUnavailable"/>.
+        /// </summary>
+        public long MaxTotalBytes
+        {
+            get => m_storageQuota.MaxTotalBytes;
+            set => m_storageQuota.MaxTotalBytes = value;
+        }
+
+        /// <summary>
+        /// The files and directories that can exist in this mount at any depth, 10,000 by
+        /// default; zero means no limit. A create or copy beyond it fails with
+        /// <see cref="StatusCodes.BadResourceUnavailable"/>.
+        /// </summary>
+        public int MaxTotalEntries
+        {
+            get => m_storageQuota.MaxTotalEntries;
+            set => m_storageQuota.MaxTotalEntries = value;
+        }
+
+
+        private readonly FileStorageQuota m_storageQuota;
         private readonly FileOpenQuota m_openQuota = new();
 
         /// <inheritdoc/>
@@ -783,7 +822,8 @@ namespace Opc.Ua.Server.FileSystem
                 handle = new FileHandle(Provider, providerPath, IsSessionTerminated)
                 {
                     CloseTimeout = CloseTimeout,
-                    OpenQuota = m_openQuota
+                    OpenQuota = m_openQuota,
+                    StorageQuota = m_storageQuota
                 };
                 FileSystemDirectoryOperations.BlockForRunningMutations(Provider, m_mutations, handle);
                 m_handles.Add(identity, handle);

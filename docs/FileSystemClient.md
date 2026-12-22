@@ -539,6 +539,45 @@ beyond a limit fails with `BadTooManyOperations`, and a closed file, or the end
 of its session, releases its place. A Read allocates at most the bytes left
 after the position of a seekable stream.
 
+A mount also bounds what clients can store in it. `FileSystemNodeManager`,
+`FileSystemNodeManagerFactory` and `FileDirectoryBindingOptions` have the same
+three settings; zero means no limit:
+
+| Setting | Default | Limits |
+| --- | --- | --- |
+| `MaxFileSize` | 256 MiB | The size to which a Write can grow a file, and the size of each file a copy creates |
+| `MaxTotalBytes` | 1 GiB | The bytes of all files in the mount |
+| `MaxTotalEntries` | 10,000 | The files and directories in the mount, at any depth |
+
+```csharp
+builder.Services
+    .AddOpcUa()
+    .AddServer(o => o.ApplicationName = "MyServer")
+    .AddFileSystem(fileSystemProvider, mount =>
+    {
+        mount.MaxFileSize = 1024L * 1024 * 1024;
+        mount.MaxTotalBytes = 20L * 1024 * 1024 * 1024;
+    });
+```
+
+A Write, CreateFile, CreateDirectory or copy that would exceed a limit fails with
+`BadResourceUnavailable` and changes nothing; `FileSystemClient` reports it as an
+`IOException`. Part 20 defines no result code for this case. A move within the
+mount adds nothing and is not limited. Content that already exceeds a limit when
+the server starts stays readable, and can be overwritten in place, erased, moved
+and deleted, but not extended or copied.
+
+The limits work with every `IFileSystemProvider`. The host enumerates the mount
+once, when a client first extends a file, creates an entry or copies one, and
+then keeps the totals up to date, so later writes do not enumerate it.
+The first such call therefore takes longer on a mount with many entries. Creates,
+copies, moves and deletes of one mount run one at a time. If the application or
+another process changes the storage directly, the host notices when a limit is
+reached: it measures the mount again, at most every ten seconds, before refusing
+the call. Directories the provider cannot enumerate are not counted, and a
+warning is logged. Each mount or binding counts on its own, also when several of
+them share a provider.
+
 Each handle serializes Read, Write, GetPosition, and SetPosition. Explicit Close
 stops admission, drains operations already admitted, then closes the stream.
 Session closure and server shutdown also request cancellation of active provider

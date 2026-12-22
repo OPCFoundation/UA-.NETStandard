@@ -468,10 +468,30 @@ namespace Opc.Ua.Server.FileSystem
         }
 
         /// <summary>
-        /// Dispatches an admitted mutation to the provider and retires source handles after deletion or movement.
+        /// Applies an admitted mutation within the storage limits of the host.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The mutation would exceed a storage limit.</exception>
+        public static ValueTask ApplyProviderMutationAsync(
+            IFileSystemHost host,
+            FileSystemMutationKind kind,
+            string path,
+            string targetPath,
+            NodeId sourceNodeId,
+            CancellationToken cancellationToken)
+        {
+            return host.StorageQuota.ApplyAsync(
+                kind,
+                path,
+                targetPath,
+                () => MutateProviderAsync(host, kind, path, targetPath, sourceNodeId, cancellationToken),
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Dispatches a mutation to the provider and retires source handles after deletion or movement.
         /// </summary>
         /// <exception cref="ArgumentOutOfRangeException"></exception>
-        public static async ValueTask ApplyProviderMutationAsync(
+        private static async ValueTask MutateProviderAsync(
             IFileSystemHost host,
             FileSystemMutationKind kind,
             string path,

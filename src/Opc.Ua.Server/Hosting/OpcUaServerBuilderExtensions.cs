@@ -1221,6 +1221,41 @@ namespace Microsoft.Extensions.DependencyInjection
         }
 
         /// <summary>
+        /// Registers the Part 20 file system provider and node manager, and configures the write
+        /// access and storage limits of the mount.
+        /// </summary>
+        /// <param name="builder">The server builder.</param>
+        /// <param name="provider">The provider to mount.</param>
+        /// <param name="configure">Configures the factory before it creates the node manager.</param>
+        /// <returns>The same builder.</returns>
+        /// <exception cref="ArgumentNullException"></exception>
+        public static IOpcUaServerBuilder AddFileSystem(
+            this IOpcUaServerBuilder builder,
+            IFileSystemProvider provider,
+            Action<FileSystemNodeManagerFactory> configure)
+        {
+            if (builder is null)
+            {
+                throw new ArgumentNullException(nameof(builder));
+            }
+            if (provider is null)
+            {
+                throw new ArgumentNullException(nameof(provider));
+            }
+            if (configure is null)
+            {
+                throw new ArgumentNullException(nameof(configure));
+            }
+
+            var factory = new FileSystemNodeManagerFactory(provider);
+            configure(factory);
+            builder.Services.AddSingleton(provider);
+            builder.Services.AddSingleton(factory);
+            builder.Services.AddSingleton(new OpcUaServerNodeManagerRegistration((IAsyncNodeManagerFactory)factory));
+            return builder;
+        }
+
+        /// <summary>
         /// Registers a physical-directory Part 20 file system provider and node manager.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
