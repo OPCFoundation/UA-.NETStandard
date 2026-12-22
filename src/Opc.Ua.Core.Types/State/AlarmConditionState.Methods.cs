@@ -658,6 +658,8 @@ namespace Opc.Ua
                     }
 
                     SetLatchedState(c, false);
+                    // The latch retained the inactive alarm; nothing else may do so any more.
+                    UpdateRetainState();
                     ApplyComment(c, cmt);
                     return ServiceResult.Good;
                 },

@@ -930,6 +930,7 @@ namespace Opc.Ua.Features.Tests
         {
             TestableAlarm alarm = CreateResettableAlarm();
             Assert.That(alarm.LatchedState!.Id!.Value, Is.True, "precondition: alarm is latched");
+            Assert.That(alarm.Retain!.Value, Is.True, "precondition: the latched alarm is retained");
 
             int callCount = 0;
             alarm.OnResetRequested = (c, a) =>
@@ -945,6 +946,7 @@ namespace Opc.Ua.Features.Tests
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(callCount, Is.EqualTo(1));
             Assert.That(alarm.LatchedState.Id.Value, Is.False);
+            Assert.That(alarm.Retain.Value, Is.False, "The reset alarm needs no further attention.");
         }
 
         [Test]
