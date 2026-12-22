@@ -459,8 +459,15 @@ namespace Opc.Ua.Interop.LegacyPeer
                 .ConfigureAwait(false);
             // Only structure data types: a BaseDataType-derived type such as
             // VariantDataType can hold a random ExtensionObject nobody can decode.
-            var structureTypes = new HashSet<NodeId>(await BrowseStructureSubtypesAsync(c).ConfigureAwait(false));
+            var structureTypes = new HashSet<NodeId>(
+                await BrowseSubtypesAsync(c, DataTypeIds.Structure).ConfigureAwait(false));
+            // The 1.5 type system creates structures from a StructureDefinition only. A
+            // subtype of OptionSet has an EnumDefinition (Part 3 5.8.3), so its value
+            // keeps the encoded body; it still takes part in the round trip below.
+            var optionSetTypes = new HashSet<NodeId>(
+                await BrowseSubtypesAsync(c, DataTypeIds.OptionSet).ConfigureAwait(false));
             var custom = new List<NodeId>();
+            var optionSets = new HashSet<NodeId>();
             for (int ii = 0; ii < nodes.Count; ii++)
             {
                 if (dataTypes[ii].Value is NodeId dataType &&
@@ -468,6 +475,10 @@ namespace Opc.Ua.Interop.LegacyPeer
                     structureTypes.Contains(dataType))
                 {
                     custom.Add(nodes[ii]);
+                    if (optionSetTypes.Contains(dataType))
+                    {
+                        optionSets.Add(nodes[ii]);
+                    }
                 }
             }
             Require(custom.Count >= 10, $"only {custom.Count} variables with a custom structure data type found");
@@ -487,7 +498,7 @@ namespace Opc.Ua.Interop.LegacyPeer
                 foreach (ExtensionObject extension in ExtensionObjects(values[ii].Value))
                 {
                     structures++;
-                    if (extension.Body is not IEncodeable)
+                    if (extension.Body is not IEncodeable && !optionSets.Contains(custom[ii]))
                     {
                         undecoded.Add($"{custom[ii]} ({extension.TypeId}, {extension.Encoding})");
                     }
@@ -553,7 +564,7 @@ namespace Opc.Ua.Interop.LegacyPeer
         {
             try
             {
-                List<NodeId> structureTypes = await BrowseStructureSubtypesAsync(c).ConfigureAwait(false);
+                List<NodeId> structureTypes = await BrowseSubtypesAsync(c, DataTypeIds.Structure).ConfigureAwait(false);
                 var encodings = new List<NodeId>();
                 foreach (NodeId type in structureTypes)
                 {
@@ -582,13 +593,13 @@ namespace Opc.Ua.Interop.LegacyPeer
         }
 
         /// <summary>
-        /// All subtypes of Structure, not including Structure itself.
+        /// All subtypes of a data type, not including the data type itself.
         /// </summary>
-        private static async Task<List<NodeId>> BrowseStructureSubtypesAsync(ClientContext c)
+        private static async Task<List<NodeId>> BrowseSubtypesAsync(ClientContext c, NodeId rootType)
         {
-            var structureTypes = new List<NodeId>();
+            var subtypes = new List<NodeId>();
             var queue = new Queue<NodeId>();
-            queue.Enqueue(DataTypeIds.Structure);
+            queue.Enqueue(rootType);
             while (queue.Count > 0)
             {
                 NodeId type = queue.Dequeue();
@@ -596,11 +607,11 @@ namespace Opc.Ua.Interop.LegacyPeer
                     c, type, 0, ReferenceTypeIds.HasSubtype).ConfigureAwait(false))
                 {
                     var id = ExpandedNodeId.ToNodeId(subtype.NodeId, c.Session.NamespaceUris);
-                    structureTypes.Add(id);
+                    subtypes.Add(id);
                     queue.Enqueue(id);
                 }
             }
-            return structureTypes;
+            return subtypes;
         }
 
         private static async Task LargeArrayRoundTripAsync(ClientContext c)
