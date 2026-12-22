@@ -1310,6 +1310,7 @@ namespace Opc.Ua.Server.Tests
         /// application.
         /// </summary>
         [Test]
+        [Property("Compliance", "Security Certificate Validation | 054")]
         public async Task InvalidSignaturesStillLockOutTheOriginatingApplicationAsync()
         {
             EndpointDescription endpoint = CreateEndpoint(MessageSecurityMode.SignAndEncrypt);

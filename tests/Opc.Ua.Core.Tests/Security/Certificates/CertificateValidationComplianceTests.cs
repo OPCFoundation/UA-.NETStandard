@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -199,22 +203,22 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         [Test]
         [CancelAfter(60000)]
         [Property("Compliance", "Security Certificate Validation | 059")]
-        public async Task CaLoopIsRejectedWithoutHangingAsync()
+        public async Task CaLoopIsRejectedWithoutHangingAsync(CancellationToken ct)
         {
 #if NET5_0_OR_GREATER
             using Certificate a0 = CreateCa("CN=Compliance Loop A, O=OPC Foundation", null, -1);
             using Certificate b = CreateCa("CN=Compliance Loop B, O=OPC Foundation", a0, -1);
             byte[] aPublicKey;
-            using (var x509 = System.Security.Cryptography.X509Certificates.X509CertificateLoader
-                .LoadCertificate(a0.RawData))
+            using (X509Certificate2 x509 = X509CertificateLoader.LoadCertificate(a0.RawData))
             {
-                using System.Security.Cryptography.RSA rsa =
-                    System.Security.Cryptography.X509Certificates.RSACertificateExtensions.GetRSAPublicKey(x509)!;
+                using RSA rsa = RSACertificateExtensions.GetRSAPublicKey(x509)!;
                 aPublicKey = rsa.ExportSubjectPublicKeyInfo();
             }
-            // A again, with the same key, but issued by B: A -> B -> A
+            // A again, with the same key and serial number (both are in the
+            // AuthorityKeyIdentifier of what A issued), but issued by B: A -> B -> A
             using Certificate a1 = s_factory
                 .CreateCertificate(a0.Subject)
+                .SetSerialNumber(a0.GetSerialNumber())
                 .SetCAConstraint(-1)
                 .SetIssuer(b)
                 .SetRSAPublicKey(aPublicKey)
@@ -226,19 +230,73 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             await AddAsync(manager.IssuerStore, b, s_issuer.RevokeCertificates(b, null!, null!)).ConfigureAwait(false);
             CertificateManager validator = await manager.UpdateAsync().ConfigureAwait(false);
 
-            CertificateValidationResult result = await ValidateAsync(validator, client).ConfigureAwait(false);
+            // the issuer walk goes round the loop once and stops
+            var issuers = new List<CertificateIssuerReference>();
+            try
+            {
+                await validator.GetIssuersAsync(client, issuers, ct).ConfigureAwait(false);
+                Assert.That(
+                    issuers.Select(i => i.Certificate.Thumbprint),
+                    Is.EqualTo(new[] { a1.Thumbprint, b.Thumbprint }));
+            }
+            finally
+            {
+                issuers.ForEach(i => i.Certificate.Dispose());
+            }
+
+            CertificateValidationResult result = await ValidateAsync(validator, client, ct).ConfigureAwait(false);
             Assert.That(result.IsValid, Is.False);
             TestContext.Out.WriteLine("CA loop: " + result.StatusCode);
 #else
+            ct.ThrowIfCancellationRequested();
             await Task.CompletedTask.ConfigureAwait(false);
             Assert.Ignore("Building the loop needs SubjectPublicKeyInfo export (.NET 5+).");
 #endif
         }
 
-        private static async Task<CertificateValidationResult> ValidateAsync(CertificateManager validator, Certificate certificate)
+        /// <summary>
+        /// A trusted SHA-1 signed client certificate is rejected by default and
+        /// accepted only after the administrator allowed SHA-1 (and, for the
+        /// 1024 bit key, the short key).
+        /// </summary>
+        [TestCase(1024)]
+        [TestCase(2048)]
+        [Property("Compliance", "Security Certificate Validation | 049")]
+        [Property("Compliance", "Security Certificate Validation | 050")]
+        public async Task Sha1CertificateIsRejectedUnlessTheAdministratorAllowsItAsync(int keySize)
+        {
+            using Certificate certificate = CreateSha1Certificate(keySize);
+            using TemporaryCertificateManager manager = TemporaryCertificateManager.Create(m_telemetry);
+            await AddAsync(manager.TrustedStore, certificate, null).ConfigureAwait(false);
+            CertificateManager validator = await manager.UpdateAsync().ConfigureAwait(false);
+            using var chain = new CertificateCollection { certificate };
+
+            CertificateValidationResult result = await validator.ValidateAsync(
+                chain, options: CreateOptions(rejectSha1: true), ct: CancellationToken.None).ConfigureAwait(false);
+            Assert.That(result.IsValid, Is.False);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadCertificatePolicyCheckFailed));
+
+            result = await validator.ValidateAsync(
+                chain, options: CreateOptions(rejectSha1: false), ct: CancellationToken.None).ConfigureAwait(false);
+            Assert.That(result.IsValid, Is.True, result.StatusCode.ToString());
+
+            Opc.Ua.Security.Certificates.CertificateValidationOptions CreateOptions(bool rejectSha1)
+            {
+                return new()
+                {
+                    MinimumCertificateKeySize = (ushort)keySize,
+                    RejectSHA1SignedCertificates = rejectSha1
+                };
+            }
+        }
+
+        private static async Task<CertificateValidationResult> ValidateAsync(
+            CertificateManager validator,
+            Certificate certificate,
+            CancellationToken ct = default)
         {
             using Certificate publicOnly = Certificate.FromRawData(certificate.RawData);
-            return await validator.ValidateAsync(publicOnly, ct: CancellationToken.None).ConfigureAwait(false);
+            return await validator.ValidateAsync(publicOnly, ct: ct).ConfigureAwait(false);
         }
 
         private static async Task AddAsync(ICertificateStore store, Certificate certificate, X509CRL? crl)
@@ -275,6 +333,36 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 .CreateForRSA();
         }
 
+        /// <summary>
+        /// Creates a self-signed application certificate with a SHA-1 signature.
+        /// The .NET signature generators refuse SHA-1, so the test brings its own.
+        /// </summary>
+        private static Certificate CreateSha1Certificate(int keySize)
+        {
+            using var rsa = RSA.Create(keySize);
+            var request = new CertificateRequest(
+                "CN=Compliance SHA-1 Client, O=OPC Foundation",
+                rsa,
+                HashAlgorithmName.SHA256,
+                RSASignaturePadding.Pkcs1);
+            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+            request.CertificateExtensions.Add(new X509KeyUsageExtension(
+                X509KeyUsageFlags.DigitalSignature |
+                X509KeyUsageFlags.NonRepudiation |
+                X509KeyUsageFlags.KeyEncipherment |
+                X509KeyUsageFlags.DataEncipherment |
+                X509KeyUsageFlags.KeyCertSign,
+                true));
+            request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
+            using X509Certificate2 x509 = request.Create(
+                request.SubjectName,
+                new Sha1RsaSignatureGenerator(rsa),
+                DateTimeOffset.UtcNow.AddDays(-1),
+                DateTimeOffset.UtcNow.AddYears(1),
+                [1, 2, 3, 4, 5, 6, 7, 8]);
+            return Certificate.FromRawData(x509.RawData);
+        }
+
         private static Certificate CreateClient(string subject, Certificate issuer)
         {
             return s_factory
@@ -284,6 +372,32 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 .SetIssuer(issuer)
                 .SetRSAKeySize(2048)
                 .CreateForRSA();
+        }
+
+        private sealed class Sha1RsaSignatureGenerator : X509SignatureGenerator
+        {
+            public Sha1RsaSignatureGenerator(RSA rsa)
+            {
+                m_rsa = rsa;
+            }
+
+            public override byte[] GetSignatureAlgorithmIdentifier(HashAlgorithmName hashAlgorithm)
+            {
+                // AlgorithmIdentifier { sha1WithRSAEncryption (1.2.840.113549.1.1.5), NULL }
+                return [0x30, 0x0D, 0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x05, 0x05, 0x00];
+            }
+
+            public override byte[] SignData(byte[] data, HashAlgorithmName hashAlgorithm)
+            {
+                return m_rsa.SignData(data, HashAlgorithmName.SHA1, RSASignaturePadding.Pkcs1);
+            }
+
+            protected override PublicKey BuildPublicKey()
+            {
+                return CreateForRSA(m_rsa, RSASignaturePadding.Pkcs1).PublicKey;
+            }
+
+            private readonly RSA m_rsa;
         }
     }
 }

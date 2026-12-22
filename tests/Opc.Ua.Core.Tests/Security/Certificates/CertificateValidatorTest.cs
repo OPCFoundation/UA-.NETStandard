@@ -1402,8 +1402,6 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         /// Validate SHA1 signed certificates cause a policy check failed.
         /// </summary>
         [Theory]
-        [Property("Compliance", "Security Certificate Validation | 049")]
-        [Property("Compliance", "Security Certificate Validation | 050")]
         public async Task TestSHA1RejectedAsync(bool trusted, bool rejectSHA1)
         {
             Assert

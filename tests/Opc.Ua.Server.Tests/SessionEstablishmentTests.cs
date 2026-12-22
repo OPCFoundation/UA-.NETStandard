@@ -281,7 +281,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        [Property("Compliance", "Security Certificate Validation | 054")]
         public async Task ActivateSessionWithABadClientSignatureIsASecurityRejectionAsync()
         {
             using var fixture = new Fixture();
