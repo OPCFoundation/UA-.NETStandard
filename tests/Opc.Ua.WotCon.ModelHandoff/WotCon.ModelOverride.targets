@@ -1,0 +1,47 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project>
+  <Import Project="$(WotConCloudEvidence)\C01b.ModelOverride.targets" />
+
+  <Target Name="UseStagedCloudOriginType"
+          BeforeTargets="CoreCompile"
+          Condition="'$(MSBuildProjectName)' == 'Opc.Ua.XRegistry'">
+    <Error Condition="!Exists('$(C01bCandidates)\XRegistryFederationTarget.cs')"
+           Text="Stage the scoped Cloud Origin type adaptation before building the probe." />
+    <ItemGroup>
+      <Compile Remove="XRegistryFederationTarget.cs" />
+      <Compile Include="$(C01bCandidates)\XRegistryFederationTarget.cs" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="ActivateWotConModel"
+          BeforeTargets="GenerateMSBuildEditorConfigFileShouldRun;CoreCompile"
+          Condition="'$(MSBuildProjectName)' == 'Opc.Ua.WotCon'">
+    <PropertyGroup>
+      <_WotConXml>$(WotConModelSource)\Opc.Ua.WoTCon.NodeSet2.xml</_WotConXml>
+      <_WotConCsv>$(WotConModelSource)\Opc.Ua.WoTCon.NodeIds.csv</_WotConCsv>
+      <_WotConVendor>$(WotConModelSource)\dependencies\Opc.Ua.XRegistry.NodeSet2.xml</_WotConVendor>
+    </PropertyGroup>
+    <GetFileHash Files="$(_WotConXml)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_WotConXmlHash" />
+    </GetFileHash>
+    <GetFileHash Files="$(_WotConCsv)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_WotConCsvHash" />
+    </GetFileHash>
+    <GetFileHash Files="$(_WotConVendor)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_WotConVendorHash" />
+    </GetFileHash>
+    <Error Condition="'$(_WotConXmlHash)' != '3247E55743ED3BDF68CDC84CCDB898D38278FEB0246BA6F8FB0A9ACB8C184DDC' or
+                      '$(_WotConCsvHash)' != 'B469EDF2EF58A9A0393C0D4CB77EBE332FB583519B09BF341BA6674CE1F82128' or
+                      '$(_WotConVendorHash)' != 'D7047D9D5164DBBD91F082198367404DFFB989D6CA0AEA3DAD50E7372437FDE6'"
+           Text="Expected the locked WoT Connectivity 6d9d1af9 model, allocation CSV and cc508739 vendor XML." />
+    <ItemGroup>
+      <AdditionalFiles Remove="Design\Opc.Ua.WotCon.NodeSet2.xml;Design\Opc.Ua.WotCon.NodeSet2.csv" />
+      <AdditionalFiles Include="$(_WotConXml)"
+                       ModelSourceGeneratorPrefix="Opc.Ua.WotCon"
+                       ModelSourceGeneratorName="WotCon"
+                       ModelSourceGeneratorModelUri="http://opcfoundation.org/UA/WoT-Con/" />
+      <AdditionalFiles Include="$(_WotConCsv)" />
+    </ItemGroup>
+  </Target>
+</Project>
