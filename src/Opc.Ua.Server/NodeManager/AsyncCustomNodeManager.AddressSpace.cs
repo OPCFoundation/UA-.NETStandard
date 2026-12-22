@@ -149,6 +149,7 @@ namespace Opc.Ua.Server
             }
 
             var activation = new AddressSpaceActivationContext(this, definition);
+            var provisionalTypes = new List<ProvisionalType>();
             try
             {
                 ServerSystemContext context = SystemContext;
@@ -162,7 +163,7 @@ namespace Opc.Ua.Server
                         .ConfigureAwait(false);
                     roots.AddRange(nodes);
                 }
-                RegisterSourceTypes(roots);
+                RegisterSourceTypes(roots, provisionalTypes);
                 for (int ii = 0; ii < roots.Count; ii++)
                 {
                     await RegisterSubtreeAsync(
@@ -198,7 +199,14 @@ namespace Opc.Ua.Server
                 // failing rollback must not hide the activation's own error.
                 try
                 {
-                    await DeletePredefinedNodesAsync(CancellationToken.None).ConfigureAwait(false);
+                    try
+                    {
+                        await DeletePredefinedNodesAsync(CancellationToken.None).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        UndoProvisionalTypes(provisionalTypes);
+                    }
                 }
                 catch (Exception rollbackError)
                 {
@@ -325,7 +333,11 @@ namespace Opc.Ua.Server
         /// instance is registered, so that instance hooks match subtypes the manager
         /// itself defines.
         /// </summary>
-        private void RegisterSourceTypes(List<NodeState> roots)
+        /// <param name="roots">The source roots.</param>
+        /// <param name="provisionalTypes">
+        /// Receives every registration made here, for <see cref="UndoProvisionalTypes"/>.
+        /// </param>
+        private void RegisterSourceTypes(List<NodeState> roots, List<ProvisionalType> provisionalTypes)
         {
             if (!Definition.HasInstanceHooks)
             {
@@ -362,9 +374,63 @@ namespace Opc.Ua.Server
                 {
                     RegisterSourceType(superType, types, registered);
                 }
+
+                TypeTable typeTree = Server.TypeTree;
+                bool existed = typeTree.IsKnown(type.NodeId);
+                NodeId previousSuperTypeId = existed ? typeTree.FindSuperType(type.NodeId) : NodeId.Null;
+                if (existed && previousSuperTypeId == type.SuperTypeId)
+                {
+                    // hooks already match the type; indexing it registers it.
+                    return;
+                }
                 AddTypesToTypeTree(type);
+                provisionalTypes.Add(new ProvisionalType(
+                    type,
+                    typeTree.GetRegistrationVersion(type.NodeId),
+                    existed,
+                    previousSuperTypeId));
             }
         }
+
+        /// <summary>
+        /// Undoes the type registrations of a failed activation whose nodes were never
+        /// indexed: the rollback of the indexed nodes cannot find them. A type indexed
+        /// or registered by another manager since has a newer registration and is kept.
+        /// </summary>
+        private void UndoProvisionalTypes(List<ProvisionalType> provisionalTypes)
+        {
+            TypeTable typeTree = Server.TypeTree;
+            ChangePreparer.StagingServer? stagingServer = ChangePreparer.GetServer(this);
+            bool wasServing = stagingServer is null ||
+                (!stagingServer.IsStaging && !stagingServer.IsDetached);
+
+            // subtypes first: they were registered after their supertypes.
+            for (int ii = provisionalTypes.Count - 1; ii >= 0; ii--)
+            {
+                ProvisionalType provisional = provisionalTypes[ii];
+                NodeId typeId = provisional.Type.NodeId;
+                if (typeTree.GetRegistrationVersion(typeId) != provisional.RegistrationVersion)
+                {
+                    continue;
+                }
+                if (provisional.Existed)
+                {
+                    typeTree.AddSubtype(typeId, provisional.PreviousSuperTypeId);
+                    continue;
+                }
+                MasterNodeManager.RemoveTypeRegistration(
+                    Server, typeTree, typeId, provisional.RegistrationVersion, stagingServer, wasServing);
+            }
+        }
+
+        /// <summary>
+        /// A type registered before its node is indexed.
+        /// </summary>
+        private readonly record struct ProvisionalType(
+            BaseTypeState Type,
+            long RegistrationVersion,
+            bool Existed,
+            NodeId PreviousSuperTypeId);
 
         /// <summary>
         /// Runs the instance hooks that match <paramref name="node"/> and returns the
@@ -641,6 +707,37 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Drops the reference an activation staged for a node of another manager.
+        /// </summary>
+        /// <returns>Whether the reference was staged.</returns>
+        private static bool RemoveStagedReference(
+            IDictionary<NodeId, IList<IReference>> staged,
+            NodeId sourceId,
+            NodeId referenceTypeId,
+            bool isInverse,
+            NodeId targetId)
+        {
+            if (!staged.TryGetValue(sourceId, out IList<IReference>? references))
+            {
+                return false;
+            }
+            bool removed = false;
+            for (int ii = references.Count - 1; ii >= 0; ii--)
+            {
+                IReference reference = references[ii];
+                if (reference.ReferenceTypeId == referenceTypeId &&
+                    reference.IsInverse == isInverse &&
+                    !reference.TargetId.IsAbsolute &&
+                    (NodeId)reference.TargetId == targetId)
+                {
+                    references.RemoveAt(ii);
+                    removed = true;
+                }
+            }
+            return removed;
+        }
+
+        /// <summary>
         /// An <see cref="EditScope"/> that can be left before the end of its
         /// <c>using</c> block; leaving it twice releases the gate once.
         /// </summary>
@@ -679,6 +776,17 @@ namespace Opc.Ua.Server
             }
 
             using EditScope scope = await EnterEditAsync(cancellationToken).ConfigureAwait(false);
+            return await EditorAddNodeCoreAsync(node, options, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Adds a subtree while the caller holds the edit gate.
+        /// </summary>
+        private async ValueTask<NodeState> EditorAddNodeCoreAsync(
+            NodeState node,
+            AddNodeOptions options,
+            CancellationToken cancellationToken)
+        {
             ServerSystemContext context = SystemContext;
             (NodeState? localParent, NodeId externalParentId, NodeId referenceTypeId) =
                 AttachToParent(context, node, options);
@@ -963,6 +1071,9 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(instance));
             }
 
+            // the gate is taken before the parent changes: a rejected or cancelled call
+            // links nothing, and no other edit sees the unregistered child.
+            using EditScope scope = await EnterEditAsync(cancellationToken).ConfigureAwait(false);
             NodeState? parent = null;
             if (!parentId.IsNull)
             {
@@ -975,9 +1086,18 @@ namespace Opc.Ua.Server
 
             instance.ReferenceTypeId = referenceTypeId;
             parent?.AddChild(instance);
-            instance.Create(createContext ?? SystemContext, default, browseName, default, true);
+            try
+            {
+                using var callbackScope = new EditCallbackScope(this);
+                instance.Create(createContext ?? SystemContext, default, browseName, default, true);
+            }
+            catch
+            {
+                parent?.RemoveChild(instance);
+                throw;
+            }
 
-            NodeState active = await EditorAddNodeAsync(
+            NodeState active = await EditorAddNodeCoreAsync(
                 instance,
                 AddNodeOptions.Default,
                 cancellationToken).ConfigureAwait(false);
@@ -1135,6 +1255,12 @@ namespace Opc.Ua.Server
                 if (source == null && target == null)
                 {
                     return false;
+                }
+                if (m_activationExternalReferences is { } staged)
+                {
+                    // the other end is only staged for the host: nothing is published yet.
+                    return removed |
+                        RemoveStagedReference(staged, remoteId, referenceTypeId, remoteIsInverse, localId);
                 }
                 await Server.NodeManager.DeleteReferencesAsync(
                     localId,
