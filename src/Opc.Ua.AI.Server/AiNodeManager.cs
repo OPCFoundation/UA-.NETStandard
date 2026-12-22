@@ -66,6 +66,19 @@ namespace Opc.Ua.AI.Server
             ApplicationConfiguration configuration,
             AIServiceDefinition definition,
             ILogger<AINodeManager>? logger = null)
+            : this(server, configuration, definition, logger, null)
+        {
+        }
+
+        /// <summary>
+        /// Creates the node manager with an optional application-owned local Dataset publication.
+        /// </summary>
+        public AINodeManager(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            AIServiceDefinition definition,
+            ILogger<AINodeManager>? logger,
+            AILocalDatasetPublication? localDataset)
             : base(
                 server,
                 configuration,
@@ -76,6 +89,7 @@ namespace Opc.Ua.AI.Server
             m_options = m_definition.Settings;
             m_logger = logger ?? (ILogger)NullLogger<AINodeManager>.Instance;
             m_files = new StreamFileManager(m_options.MaxTransferSize);
+            m_localDataset = localDataset;
 
             // counter identifiers: inference jobs and transfers come and go
             // under repeating browse names, so a browse-path identifier
@@ -92,6 +106,8 @@ namespace Opc.Ua.AI.Server
                 {
                     master.CloseRetainedNodeDependencyAdmission(this);
                 }
+
+                EndLocalDatasetBinding();
                 lock (m_sync)
                 {
                     foreach (TransferEntry entry in m_transfers.Values)
