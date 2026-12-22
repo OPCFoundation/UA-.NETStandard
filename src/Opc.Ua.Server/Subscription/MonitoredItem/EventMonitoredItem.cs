@@ -475,6 +475,9 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 eventQueueHandler = m_eventQueueHandler;
+
+                // nothing is queued any more once the item is disposed.
+                eventQueueHandler?.ReleaseBudget();
             }
 
             eventQueueHandler?.Dispose();
@@ -1110,6 +1113,15 @@ namespace Opc.Ua.Server
                     return;
                 }
 
+                // check for memory before the fields are allocated.
+                UseEventQueueBudget(filter.SelectClauses.Count);
+                if (!m_eventQueueHandler.TryReserveMemory(filter.SelectClauses.Count, instance))
+                {
+                    // the overflow has to be reported, even when nothing is queued.
+                    SignalEventsAvailable();
+                    return;
+                }
+
                 // fetch the event fields. The trailing filtered retain event reads them
                 // through a wrapper that reports Retain = false to this client only. The
                 // wrapper stays the handle of the queued event, so a later change of the
@@ -1184,11 +1196,33 @@ namespace Opc.Ua.Server
                 {
                     return;
                 }
+                UseEventQueueBudget(fields.EventFields.Count);
                 m_eventQueueHandler!.QueueEvent(fields);
-                m_readyToPublish = true;
-                m_readyToTrigger = true;
-                SignalReady();
+                SignalEventsAvailable();
             }
+        }
+
+        /// <summary>
+        /// Charges the queue to the budget of the subscription. The subscription is assigned
+        /// after the item and its queue were created, so this happens with the first event.
+        /// </summary>
+        /// <param name="fieldCount">The number of fields of an event.</param>
+        private void UseEventQueueBudget(int fieldCount)
+        {
+            if (!m_eventQueueHandler!.HasBudget && m_subscription is Subscription subscription)
+            {
+                m_eventQueueHandler.UseBudget(subscription.EventQueueBudget, fieldCount);
+            }
+        }
+
+        /// <summary>
+        /// Tells the subscription that the item has events, or the loss of events, to report.
+        /// </summary>
+        private void SignalEventsAvailable()
+        {
+            m_readyToPublish = true;
+            m_readyToTrigger = true;
+            SignalReady();
         }
 
         /// <summary>

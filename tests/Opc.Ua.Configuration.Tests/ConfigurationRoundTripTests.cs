@@ -837,6 +837,8 @@ namespace Opc.Ua.Configuration.Tests
             Assert.That(
                 srv.MaxDurableSubscriptionLifetimeInHours,
                 Is.EqualTo(24));
+            Assert.That(srv.MaxEventQueueMemoryPerSubscription, Is.EqualTo(5_000_000));
+            Assert.That(srv.MaxEventQueueMemory, Is.EqualTo(5_000_000_000));
 
             // ReverseConnect
             ReverseConnectServerConfiguration rc = srv.ReverseConnect!;
@@ -1012,6 +1014,10 @@ namespace Opc.Ua.Configuration.Tests
             Assert.That(
                 rtSrv.MaxDurableSubscriptionLifetimeInHours,
                 Is.EqualTo(srv.MaxDurableSubscriptionLifetimeInHours));
+            Assert.That(
+                rtSrv.MaxEventQueueMemoryPerSubscription,
+                Is.EqualTo(srv.MaxEventQueueMemoryPerSubscription));
+            Assert.That(rtSrv.MaxEventQueueMemory, Is.EqualTo(srv.MaxEventQueueMemory));
 
             // ReverseConnect round-trip
             Assert.That(rtSrv.ReverseConnect, Is.Not.Null);
