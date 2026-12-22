@@ -2524,6 +2524,9 @@ namespace Opc.Ua.Client
             // get the identity token.
             string securityPolicyUri =
                 m_endpoint.Description.SecurityPolicyUri ?? SecurityPolicies.None;
+            MessageSecurityRules.ThrowIfMismatch(
+                m_endpoint.Description.SecurityMode,
+                securityPolicyUri);
             SecurityPolicyInfo? securityPolicy = m_securityPolicies.GetInfo(securityPolicyUri);
 
             // create the client signature.
@@ -4832,6 +4835,7 @@ namespace Opc.Ua.Client
                 string securityPolicyUri = m_endpoint.Description.SecurityPolicyUri ?? SecurityPolicies.None;
                 SecurityPolicyInfo? securityPolicy = m_securityPolicies.GetInfo(securityPolicyUri);
                 EndpointDescription endpoint = m_endpoint.Description;
+                MessageSecurityRules.ThrowIfMismatch(endpoint.SecurityMode, securityPolicyUri);
 
                 // check that the user identity is supported by the endpoint. The
                 // stored token policy is the normalized URI, so prefer the policy
@@ -6571,7 +6575,7 @@ namespace Opc.Ua.Client
             }
 
             if (tokenSecurityPolicy.Uri == SecurityPolicies.None &&
-                channelSecurityMode != MessageSecurityMode.SignAndEncrypt)
+                !MessageSecurityRules.ProvidesConfidentiality(channelSecurityMode, channelSecurityPolicyUri))
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadSecurityChecksFailed,
@@ -6650,6 +6654,11 @@ namespace Opc.Ua.Client
 
             securityPolicyUri = m_endpoint.Description.SecurityPolicyUri ?? SecurityPolicies.None;
 
+            // the mode must not promise security that the policy does not provide.
+            MessageSecurityRules.ThrowIfMismatch(
+                m_endpoint.Description.SecurityMode,
+                securityPolicyUri);
+
             // catch security policies which are not supported by core
             if (m_securityPolicies.GetDisplayName(securityPolicyUri) == null)
             {
@@ -6702,8 +6711,9 @@ namespace Opc.Ua.Client
         /// <see cref="SecurityConfiguration.AllowUnencryptedUserNameTokens"/>.
         /// The password is unprotected when the effective user token security
         /// policy is <see cref="SecurityPolicies.None"/> and the channel does
-        /// not encrypt either. Every path that submits an identity token calls
-        /// this before the token is encoded: the initial activation, a
+        /// not encrypt either. TLS below an HTTPS or WSS endpoint is not message
+        /// security, so it needs the opt-in as well. Every path that submits an
+        /// identity token calls this before the token is encoded: the initial activation, a
         /// re-activation with a changed identity and a reconnect.
         /// </summary>
         /// <param name="identity">The identity about to be activated.</param>
@@ -6718,7 +6728,9 @@ namespace Opc.Ua.Client
         {
             if (identity.TokenType != UserTokenType.UserName ||
                 effectiveTokenPolicyUri != SecurityPolicies.None ||
-                m_endpoint.Description.SecurityMode == MessageSecurityMode.SignAndEncrypt)
+                MessageSecurityRules.ProvidesConfidentiality(
+                    m_endpoint.Description.SecurityMode,
+                    m_endpoint.Description.SecurityPolicyUri))
             {
                 return;
             }
