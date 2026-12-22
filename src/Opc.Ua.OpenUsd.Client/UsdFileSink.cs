@@ -235,7 +235,7 @@ namespace Opc.Ua.OpenUsd.Client
         /// </summary>
         /// <param name="propertyName"></param>
         /// <returns></returns>
-        private static bool IsValidPropertyName(string propertyName)
+        internal static bool IsValidPropertyName(string propertyName)
         {
             if (string.IsNullOrEmpty(propertyName))
             {

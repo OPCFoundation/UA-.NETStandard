@@ -13,6 +13,7 @@ namespace Opc.Ua.OpenUsd.Client
     internal static class OpenUsdModel
     {
         public const string NamespaceUri = "http://opcfoundation.org/UA/OpenUSD/";
+        public const uint RootTypeId = 1001;
         public const uint RepresentationTypeId = 1003;
         public const uint LiveBindingTypeId = 1004;       // abstract base
         public const uint ValueChangeBindingTypeId = 1007;  // : OpenUsdLiveBindingType

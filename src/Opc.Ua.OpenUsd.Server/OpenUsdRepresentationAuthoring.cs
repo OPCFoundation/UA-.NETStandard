@@ -221,6 +221,33 @@ namespace Opc.Ua.OpenUsd.Server
             string? componentEndpointUrl = null,
             NodeId componentTypeDefinition = default)
         {
+            return AddComponentBinding(
+                representation, context, ns, name, ExpandedNodeId.Null, bindingDefinitionId, cardinality, arc,
+                targetPrimPath, componentRepresentation, assetReference, dynamic, changeEventSource,
+                componentServerUri, componentEndpointUrl, componentTypeDefinition);
+        }
+
+        /// <summary>
+        /// Authors a component binding with the remote Object's URI-qualified identity.
+        /// </summary>
+        public static OpenUsdComponentBindingState AddComponentBinding(
+            this OpenUsdRepresentationState representation,
+            ISystemContext context,
+            ushort ns,
+            string name,
+            ExpandedNodeId componentExpandedNodeId,
+            Guid bindingDefinitionId,
+            OpenUsdCardinalityEnum cardinality,
+            OpenUsdCompositionArcEnum arc,
+            string targetPrimPath,
+            NodeId componentRepresentation = default,
+            string? assetReference = null,
+            bool dynamic = false,
+            NodeId changeEventSource = default,
+            string? componentServerUri = null,
+            string? componentEndpointUrl = null,
+            NodeId componentTypeDefinition = default)
+        {
             if (representation is null)
             {
                 throw new ArgumentNullException(nameof(representation));
@@ -278,6 +305,23 @@ namespace Opc.Ua.OpenUsd.Server
                     context,
                     context.CreateOpenUsdComponentBindingType_ComponentEndpointUrl(b, forInstance: true))
                     .Value = componentEndpointUrl;
+            }
+            if (!componentExpandedNodeId.IsNull)
+            {
+                // Instance bridge until the pinned Binding model declares this Property.
+                var identity = new PropertyState<ExpandedNodeId>.Implementation<VariantBuilder>(b)
+                {
+                    BrowseName = new QualifiedName("ComponentExpandedNodeId", ns),
+                    DisplayName = new LocalizedText("ComponentExpandedNodeId"),
+                    ReferenceTypeId = ReferenceTypeIds.HasProperty,
+                    TypeDefinitionId = VariableTypeIds.PropertyType,
+                    DataType = Ua.DataTypeIds.ExpandedNodeId,
+                    ValueRank = ValueRanks.Scalar,
+                    AccessLevel = AccessLevels.CurrentRead,
+                    UserAccessLevel = AccessLevels.CurrentRead,
+                    Value = componentExpandedNodeId
+                };
+                b.AddChild(identity);
             }
             if (!componentTypeDefinition.IsNull)
             {
