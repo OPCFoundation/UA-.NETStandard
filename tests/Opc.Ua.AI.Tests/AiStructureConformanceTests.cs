@@ -37,8 +37,7 @@ namespace Opc.Ua.AI.Tests
             Shape signature = structures.Single(shape => shape.Name == "TensorSignatureDataType");
             Assert.That(signature.Fields[2], Is.EqualTo(new Field("Shape", Core(6), 1)));
             Shape identity = structures.Single(shape => shape.Name == "ModelIdentitySnapshotDataType");
-            Assert.That(identity.Fields.Select(field => field.Name),
-                Is.EqualTo(new[] { "ModelId", "Version", "Digest", "DigestAlgorithm", "DigestProvenance" }));
+            Assert.That(identity.Fields.Select(field => field.Name), Is.EqualTo(kIdentityFields));
             Assert.That(identity.Fields[4].DataType, Is.EqualTo(new ModelId(kAiUri, new NodeId(29u))));
         }
 
@@ -255,6 +254,8 @@ namespace Opc.Ua.AI.Tests
 
         private const string kAiUri = "http://opcfoundation.org/UA/AI/";
         private const string kFrozenSha256 = "BEF02D5ED158E10D03D92E9F27961169A2DC08E2C0314918D17ED0DC9393E6A4";
+        private static readonly string[] kIdentityFields =
+            ["ModelId", "Version", "Digest", "DigestAlgorithm", "DigestProvenance"];
         private static readonly string[] kStructureNames =
         [
             "TensorSignatureDataType", "ModelReferenceDataType", "UsageDataType", "CapabilityDataType",
