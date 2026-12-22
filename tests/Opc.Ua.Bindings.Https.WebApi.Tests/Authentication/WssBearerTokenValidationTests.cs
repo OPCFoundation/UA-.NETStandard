@@ -562,8 +562,10 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             });
         }
 
-        [Test]
-        public async Task ValidateWssBearerTokenAsyncRejectsWhenOnMessageReceivedSelectsDifferentTokenViaHttpContextAccessorAsync()
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ValidateWssBearerTokenAsyncRejectsWhenOnMessageReceivedSelectsDifferentTokenViaHttpContextAccessorAsync(
+            bool saveToken)
         {
             string headerToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
             string forgedSubProtocolToken = "forged.subprotocol.token";
@@ -585,7 +587,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
 
             using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
                 events,
-                configureServices: services => services.AddSingleton<IHttpContextAccessor>(accessor));
+                configureServices: services => services.AddSingleton<IHttpContextAccessor>(accessor),
+                configureOptions: o => o.SaveToken = saveToken);
             using IServiceScope requestScope = rootProvider.CreateScope();
             HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: forgedSubProtocolToken);
             string originalHeader = $"Bearer {headerToken}";
@@ -604,8 +607,52 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             });
         }
 
-        [Test]
-        public async Task ValidateWssBearerTokenAsyncRejectsWhenOnMessageReceivedShortCircuitsSuccessAsync()
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ValidateWssBearerTokenAsyncRejectsWhenOnMessageReceivedRewritesAuthorizationHeaderAsync(
+            bool saveToken)
+        {
+            string headerToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
+            string forgedSubProtocolToken = "forged.subprotocol.token";
+            var accessor = new HttpContextAccessor();
+
+            var events = new JwtBearerEvents
+            {
+                OnMessageReceived = ctx =>
+                {
+                    if (accessor.HttpContext != null)
+                    {
+                        ctx.Request.Headers.Authorization = accessor.HttpContext.Request.Headers.Authorization;
+                    }
+                    return Task.CompletedTask;
+                }
+            };
+
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                events,
+                configureServices: services => services.AddSingleton<IHttpContextAccessor>(accessor),
+                configureOptions: o => o.SaveToken = saveToken);
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: forgedSubProtocolToken);
+            string originalHeader = $"Bearer {headerToken}";
+            context.Request.Headers.Authorization = originalHeader;
+            accessor.HttpContext = context;
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, forgedSubProtocolToken)
+                .ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.False);
+                Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo(originalHeader));
+            });
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ValidateWssBearerTokenAsyncRejectsWhenOnMessageReceivedShortCircuitsSuccessAsync(
+            bool saveToken)
         {
             var events = new JwtBearerEvents
             {
@@ -618,7 +665,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 }
             };
 
-            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(events);
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                events,
+                configureOptions: o => o.SaveToken = saveToken);
             using IServiceScope requestScope = rootProvider.CreateScope();
             HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: "forged.token");
 
@@ -627,6 +676,159 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 .ConfigureAwait(false);
 
             Assert.That(ok, Is.False);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ValidateWssBearerTokenAsyncAcceptsWhenOnMessageReceivedSuppliesMatchingTokenAsync(
+            bool saveToken)
+        {
+            string headerToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
+            string subProtocolToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "bob");
+
+            var events = new JwtBearerEvents
+            {
+                OnMessageReceived = ctx =>
+                {
+                    ctx.Token = subProtocolToken;
+                    return Task.CompletedTask;
+                }
+            };
+
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                events,
+                configureOptions: o => o.SaveToken = saveToken);
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: subProtocolToken);
+            context.Request.Headers.Authorization = $"Bearer {headerToken}";
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, subProtocolToken)
+                .ConfigureAwait(false);
+
+            Claim? subClaim = context.User.FindFirst(JwtRegisteredClaimNames.Sub)
+                ?? context.User.FindFirst(ClaimTypes.NameIdentifier);
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.True);
+                Assert.That(subClaim?.Value, Is.EqualTo("bob"));
+                Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo($"Bearer {subProtocolToken}"));
+            });
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ValidateWssBearerTokenAsyncRejectsWhenOnMessageReceivedSwapsTokenAndOnTokenValidatedCallsSuccessAsync(
+            bool saveToken)
+        {
+            string headerToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
+            string forgedSubProtocolToken = "forged.subprotocol.token";
+            var accessor = new HttpContextAccessor();
+
+            var events = new JwtBearerEvents
+            {
+                OnMessageReceived = ctx =>
+                {
+                    string? auth = accessor.HttpContext?.Request.Headers.Authorization.ToString();
+                    if (!string.IsNullOrEmpty(auth) &&
+                        auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ctx.Token = auth["Bearer ".Length..].Trim();
+                    }
+                    return Task.CompletedTask;
+                },
+                OnTokenValidated = ctx =>
+                {
+                    ctx.Success();
+                    return Task.CompletedTask;
+                }
+            };
+
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                events,
+                configureServices: services => services.AddSingleton<IHttpContextAccessor>(accessor),
+                configureOptions: o => o.SaveToken = saveToken);
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: forgedSubProtocolToken);
+            string originalHeader = $"Bearer {headerToken}";
+            context.Request.Headers.Authorization = originalHeader;
+            accessor.HttpContext = context;
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, forgedSubProtocolToken)
+                .ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.False);
+                Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo(originalHeader));
+            });
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ValidateWssBearerTokenAsyncAcceptsWhenOnTokenValidatedCallsSuccessAsync(
+            bool saveToken)
+        {
+            string headerToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
+            string subProtocolToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "bob");
+
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = ctx =>
+                {
+                    ctx.Success();
+                    return Task.CompletedTask;
+                }
+            };
+
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                events,
+                configureOptions: o => o.SaveToken = saveToken);
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: subProtocolToken);
+            context.Request.Headers.Authorization = $"Bearer {headerToken}";
+
+            IAuthenticationService authService = requestScope.ServiceProvider.GetRequiredService<IAuthenticationService>();
+            AuthenticateResult preAuth = await authService
+                .AuthenticateAsync(context, WebApiAuthSchemes.Default)
+                .ConfigureAwait(false);
+            Assert.That(preAuth.Succeeded, Is.True);
+            context.User = preAuth.Principal!;
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, subProtocolToken)
+                .ConfigureAwait(false);
+
+            Claim? subClaim = context.User.FindFirst(JwtRegisteredClaimNames.Sub)
+                ?? context.User.FindFirst(ClaimTypes.NameIdentifier);
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.True);
+                Assert.That(subClaim?.Value, Is.EqualTo("bob"));
+                Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo($"Bearer {subProtocolToken}"));
+            });
+        }
+
+        [Test]
+        public async Task ValidateWssBearerTokenAsyncAppliesClaimsTransformationAsync()
+        {
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                configureServices: services =>
+                    services.AddSingleton<IClaimsTransformation, TestClaimsTransformation>());
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string validToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
+            HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: validToken);
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, validToken)
+                .ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.True);
+                Assert.That(context.User.FindFirst("transformed")?.Value, Is.EqualTo("true"));
+            });
         }
 
         [Test]
@@ -822,6 +1024,17 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             {
                 AcceptCalled = true;
                 throw new InvalidOperationException("Underlying WebSocket feature must never be accepted.");
+            }
+        }
+
+        private sealed class TestClaimsTransformation : IClaimsTransformation
+        {
+            public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
+            {
+                var identity = new ClaimsIdentity([new Claim("transformed", "true")], "Transform");
+                var clone = principal.Clone();
+                clone.AddIdentity(identity);
+                return Task.FromResult(clone);
             }
         }
     }
