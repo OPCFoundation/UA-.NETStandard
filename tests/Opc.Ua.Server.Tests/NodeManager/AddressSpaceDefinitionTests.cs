@@ -341,6 +341,102 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         [Test]
+        public async Task EditThroughTheHookOfAnotherManagerIsRejectedAsync()
+        {
+            Harness? first = null;
+            using Harness second = CreateHarness(definition => definition
+                .OnInstanceOf<BaseObjectState>(
+                    ObjectTypeIds.FolderType,
+                    async (_, _) => await first!.Manager.AddressSpace
+                        .AddNodeAsync(CreateObject(
+                            first.Context, "Nested", first.Namespace, ObjectTypeIds.BaseObjectType))
+                        .ConfigureAwait(false),
+                    includeSubtypes: false));
+            using Harness h = first = CreateHarness(definition => definition
+                .OnInstanceOf<BaseObjectState>(
+                    ObjectTypeIds.FolderType,
+                    async (_, _) => await second.Manager.AddressSpace
+                        .AddNodeAsync(CreateObject(
+                            second.Context, "Second", second.Namespace, ObjectTypeIds.FolderType))
+                        .ConfigureAwait(false),
+                    includeSubtypes: false));
+            await second.ActivateAsync().ConfigureAwait(false);
+            await h.ActivateAsync().ConfigureAwait(false);
+
+            Task add = h.Manager.AddressSpace
+                .AddNodeAsync(CreateObject(h.Context, "First", h.Namespace, ObjectTypeIds.FolderType)).AsTask();
+            Task finished = await Task.WhenAny(add, Task.Delay(TimeSpan.FromSeconds(30))).ConfigureAwait(false);
+
+            Assert.That(finished, Is.SameAs(add), "The nested edit waited on the edit gate.");
+            Assert.That(async () => await add.ConfigureAwait(false), Throws.InvalidOperationException);
+        }
+
+        [Test]
+        public async Task WorkAHookStartedMayEditOnceTheHookReturnedAsync()
+        {
+            var hookReturned = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<NodeState>? background = null;
+            using Harness h = CreateHarness(definition => definition
+                .OnInstanceOf<BaseObjectState>(
+                    ObjectTypeIds.FolderType,
+                    (context, _) => background = AddLaterAsync((AsyncCustomNodeManager)context.NodeManager),
+                    includeSubtypes: false));
+            await h.ActivateAsync().ConfigureAwait(false);
+
+            await h.Manager.AddressSpace
+                .AddNodeAsync(CreateObject(h.Context, "Folder", h.Namespace, ObjectTypeIds.FolderType))
+                .ConfigureAwait(false);
+            hookReturned.SetResult(true);
+
+            NodeState added = await background!.ConfigureAwait(false);
+            Assert.That(h.Manager.AddressSpace.Find(new NodeId("Later", h.Namespace)), Is.SameAs(added));
+
+            async Task<NodeState> AddLaterAsync(AsyncCustomNodeManager manager)
+            {
+                await hookReturned.Task.ConfigureAwait(false);
+                return await manager.AddressSpace
+                    .AddNodeAsync(CreateObject(manager.SystemContext, "Later", 0, ObjectTypeIds.BaseObjectType))
+                    .ConfigureAwait(false);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FailedAddUnderAForeignParentLeavesNoNodeAsync(bool parentIsServed)
+        {
+            using Harness h = CreateHarness();
+            await h.ActivateAsync().ConfigureAwait(false);
+            var parentId = new NodeId("Foreign", 0);
+            if (parentIsServed)
+            {
+                h.Master
+                    .Setup(m => m.GetManagerHandleAsync(parentId, It.IsAny<CancellationToken>()))
+                    .Returns(new ValueTask<(NodeHandle?, IAsyncNodeManager?)>(
+                        (new NodeHandle { NodeId = parentId }, new Mock<IAsyncNodeManager>().Object)));
+                h.Master
+                    .Setup(m => m.AddReferencesAsync(
+                        parentId, It.IsAny<IList<IReference>>(), It.IsAny<CancellationToken>()))
+                    .Throws(new ServiceResultException(StatusCodes.BadNodeIdUnknown));
+            }
+            BaseObjectState node = CreateObject(h.Context, "Orphan", h.Namespace, ObjectTypeIds.FolderType);
+            node.AddChild(CreateObject(h.Context, "Orphan.Child", h.Namespace, ObjectTypeIds.BaseObjectType, "Child"));
+
+            ServiceResultException? ex = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await h.Manager.AddressSpace
+                    .AddNodeAsync(node, new AddNodeOptions { ParentId = parentId })
+                    .ConfigureAwait(false));
+
+            Assert.That(ex!.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+            Assert.That(h.Manager.PredefinedNodes, Is.Empty);
+            Assert.That(
+                h.Manager.Removed,
+                Has.Count.EqualTo(parentIsServed ? 2 : 0),
+                "observers see the removal of the nodes they were told about");
+            Assert.That(node.ReferenceExists(ReferenceTypeIds.HasComponent, true, parentId), Is.False);
+            Assert.That(h.Events, Is.Empty);
+        }
+
+        [Test]
         public async Task SynchronousAddRejectsAsynchronousHooksAsync()
         {
             using Harness h = CreateHarness(definition => definition
@@ -702,7 +798,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 RequireNodeVersionForModelChange = false
             };
-            var harness = new Harness(manager, queueFactory, types, events);
+            var harness = new Harness(manager, queueFactory, types, events, mockMasterNodeManager);
             harness.Define = define;
             return harness;
         }
@@ -713,13 +809,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 DefinitionTestNodeManager manager,
                 MonitoredItemQueueFactory queueFactory,
                 TypeTable types,
-                List<IFilterTarget> events)
+                List<IFilterTarget> events,
+                Mock<IMasterNodeManager> master)
             {
                 Manager = manager;
                 m_queueFactory = queueFactory;
                 Types = types;
                 Events = events;
+                Master = master;
             }
+
+            public Mock<IMasterNodeManager> Master { get; }
 
             public DefinitionTestNodeManager Manager { get; }
 

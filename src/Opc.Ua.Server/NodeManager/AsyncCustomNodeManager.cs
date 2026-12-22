@@ -13195,6 +13195,15 @@ namespace Opc.Ua.Server
             this ILogger logger, Exception exception, string nodeManager, string error);
 
         /// <summary>
+        /// Reports a rollback of a failed add that failed itself; the add's own error
+        /// still propagates.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager + 4, Level = LogLevel.Warning,
+            Message = "Rolling back the failed add of node {NodeId} failed; the add failed with: {Error}")]
+        public static partial void AddRollbackFailed(
+            this ILogger logger, Exception exception, NodeId nodeId, string error);
+
+        /// <summary>
         /// Reports an item-level restoration failure without aborting the remaining stored items.
         /// </summary>
         [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager + 1, Level = LogLevel.Error,
