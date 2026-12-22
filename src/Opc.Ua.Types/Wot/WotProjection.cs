@@ -497,17 +497,18 @@ namespace Opc.Ua.Wot
         {
             var references = new List<WotProjectionReference>();
             var locals = new List<WotProjectionLocalAffordance>();
-            ReadReferences(document.Properties, WotAffordanceKind.Property,
+            ReadReferences(document, document.Properties, WotAffordanceKind.Property,
                 references, locals, diagnostics);
-            ReadReferences(document.Actions, WotAffordanceKind.Action,
+            ReadReferences(document, document.Actions, WotAffordanceKind.Action,
                 references, locals, diagnostics);
-            ReadReferences(document.Events, WotAffordanceKind.Event,
+            ReadReferences(document, document.Events, WotAffordanceKind.Event,
                 references, locals, diagnostics);
             localAffordances = new ArrayOf<WotProjectionLocalAffordance>([.. locals]);
             return new ArrayOf<WotProjectionReference>([.. references]);
         }
 
         private static void ReadReferences(
+            WotDocument document,
             IReadOnlyDictionary<string, JsonElement> affordances,
             WotAffordanceKind kind,
             List<WotProjectionReference> references,
@@ -562,7 +563,7 @@ namespace Opc.Ua.Wot
                     Reference = reference.GetString() ?? string.Empty,
                     Annotations = affordance.Value
                 });
-                ValidateAnnotations(affordance.Key, affordance.Value, diagnostics);
+                ValidateAnnotations(document, affordance.Key, affordance.Value, diagnostics);
             }
         }
 
@@ -591,27 +592,28 @@ namespace Opc.Ua.Wot
         }
 
         /// <summary>
-        /// Enforces the closed set of members a projection may annotate a
-        /// declared affordance with (OPC 10101-2).
+        /// Checks standard and context-bound vendor annotations on an enumerated selector.
         /// </summary>
         /// <remarks>
-        /// The set is closed for the same reason the <c>uav:select</c> filter
+        /// The standard set is closed for the same reason the <c>uav:select</c> filter
         /// set is: a projection declares affordances and does not define them,
         /// so anything it restates about the source's schema either repeats the
         /// source - in which case it says nothing - or contradicts it, in which
         /// case a consumer merging it would publish a view that disagrees with
         /// the Node it projects. Presentation, semantics and, where the source
-        /// is routed through the projection, the transport binding are the only
-        /// things an annotation may carry.
+        /// is routed through the projection, the transport binding may be annotated
+        /// alongside context-bound vendor keys.
         /// </remarks>
         private static void ValidateAnnotations(
+            WotDocument document,
             string name,
             JsonElement affordance,
             List<WotDiagnostic> diagnostics)
         {
             foreach (JsonProperty member in affordance.EnumerateObject())
             {
-                if (IsPermittedAnnotation(member.Name))
+                if (IsPermittedAnnotation(member.Name) ||
+                    WotProjectionResolver.TryReadVendorAnnotation(document, affordance, member.Name, out _, out _))
                 {
                     continue;
                 }
@@ -621,7 +623,7 @@ namespace Opc.Ua.Wot
                     $"The projected affordance '{name}' shall not annotate " +
                     $"'{member.Name}'; a projection may restate only title, " +
                     "titles, description, descriptions, @type, uav:semanticId, " +
-                    "uav:metadata and - under projection routing - forms and " +
+                    "uav:metadata, eligible context-bound vendor keys and - under projection routing - forms and " +
                     "security.",
                     new WotLocation(reference: name)));
             }
@@ -756,7 +758,10 @@ namespace Opc.Ua.Wot
             return null;
         }
 
-        private static bool IsAbsoluteIri(string value)
+        /// <summary>
+        /// Checks whether a value is a well-formed absolute IRI.
+        /// </summary>
+        internal static bool IsAbsoluteIri(string value)
         {
             return Uri.TryCreate(value, UriKind.Absolute, out Uri? iri) && iri.IsWellFormedOriginalString();
         }
