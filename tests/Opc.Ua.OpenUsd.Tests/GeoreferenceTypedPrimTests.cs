@@ -133,7 +133,7 @@ namespace Opc.Ua.OpenUsd.Tests
             {
                 DefaultPrim = "World",
                 UpAxis = UsdStageUpAxis.Authored("Z"),
-                MetersPerUnit = 1.0
+                MetersPerUnit = UsdStageLinearUnits.Authored(1.0)
             };
             var world = new UsdPrim("World", "CesiumGeoreferencePrim");
             world.Attributes.Add(new UsdAttribute("cesium:anchor:latitude", "double") { Value = UsdValue.From(Latitude) });

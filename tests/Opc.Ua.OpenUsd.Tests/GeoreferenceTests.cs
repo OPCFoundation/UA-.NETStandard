@@ -115,7 +115,7 @@ namespace Opc.Ua.OpenUsd.Tests
             {
                 DefaultPrim = "Site",
                 UpAxis = UsdStageUpAxis.Authored("Z"),
-                MetersPerUnit = 1.0
+                MetersPerUnit = UsdStageLinearUnits.Authored(1.0)
             };
 
             var site = new UsdPrim("Site", "Xform");

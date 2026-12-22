@@ -1338,11 +1338,10 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             }
         }
 
-        // ----- layer metadata -----
-
         private readonly struct LayerMeta
         {
-            public LayerMeta(string documentation, string defaultPrim, UsdStageUpAxis upAxis, double metersPerUnit,
+            public LayerMeta(string documentation, string defaultPrim, UsdStageUpAxis upAxis,
+                UsdStageLinearUnits metersPerUnit,
                 double? kilogramsPerUnit, double? timeCodesPerSecond, double? startTimeCode, double? endTimeCode)
             {
                 Documentation = documentation;
@@ -1358,7 +1357,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             public string Documentation { get; }
             public string DefaultPrim { get; }
             public UsdStageUpAxis UpAxis { get; }
-            public double MetersPerUnit { get; }
+            public UsdStageLinearUnits MetersPerUnit { get; }
             public double? KilogramsPerUnit { get; }
             public double? TimeCodesPerSecond { get; }
             public double? StartTimeCode { get; }
@@ -1367,7 +1366,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
 
         private static string ReadLayerMetadata(string text, UsdStageUpAxis unauthoredAxis, out LayerMeta meta)
         {
-            meta = new LayerMeta(string.Empty, string.Empty, default, 1.0, null, null, null, null);
+            meta = new LayerMeta(string.Empty, string.Empty, default, default, null, null, null, null);
 
             Match header = HeaderRegex().Match(text);
             if (!header.Success)
@@ -1378,7 +1377,8 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             SkipMetaSeparators(text, ref open, skipComments: true);
             if (open == text.Length || text[open] != '(')
             {
-                meta = new LayerMeta(string.Empty, string.Empty, unauthoredAxis, 1.0, null, null, null, null);
+                meta = new LayerMeta(string.Empty, string.Empty, unauthoredAxis, UsdStageLinearUnits.Unauthored,
+                    null, null, null, null);
                 return text[open..];
             }
             if (!TryFindMatchingParen(text, open, out int close))
@@ -1389,11 +1389,12 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
 
             string doc = ExtractDoc(block);
             string defaultPrim = ExtractQuoted(block, "defaultPrim");
+            (UsdStageUpAxis axis, UsdStageLinearUnits units) = ReadLayerAuthorship(block, unauthoredAxis);
             meta = new LayerMeta(
                 doc,
                 defaultPrim,
-                ReadLayerUpAxis(block, unauthoredAxis),
-                ExtractNumber(block, "metersPerUnit") ?? 1.0,
+                axis,
+                units,
                 ExtractNumber(block, "kilogramsPerUnit"),
                 ExtractNumber(block, "timeCodesPerSecond"),
                 ExtractNumber(block, "startTimeCode"),
@@ -1402,9 +1403,11 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             return text[(close + 1)..];
         }
 
-        private static UsdStageUpAxis ReadLayerUpAxis(string block, UsdStageUpAxis unauthoredAxis)
+        private static (UsdStageUpAxis Axis, UsdStageLinearUnits Units) ReadLayerAuthorship(
+            string block, UsdStageUpAxis unauthoredAxis)
         {
             UsdStageUpAxis axis = unauthoredAxis;
+            UsdStageLinearUnits units = UsdStageLinearUnits.Unauthored;
             int position = 0;
             SkipMetaSeparators(block, ref position, skipComments: true);
             while (position < block.Length)
@@ -1415,21 +1418,32 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 {
                     return default;
                 }
-                if (key == "upAxis")
+                if (key is "upAxis" or "metersPerUnit")
                 {
                     ReadOnlySpan<char> entry = block.AsSpan(start, position - start);
                     int equals = entry.IndexOf('=');
                     ReadOnlySpan<char> token = entry[(equals + 1)..].Trim();
-                    if (axis.AuthoredToken != null || !entry[..equals].Trim().SequenceEqual("upAxis".AsSpan()) ||
-                        (!token.SequenceEqual("\"Y\"".AsSpan()) && !token.SequenceEqual("\"Z\"".AsSpan())))
+                    bool exactKey = entry[..equals].Trim().SequenceEqual(key.AsSpan());
+                    if (key == "upAxis")
                     {
-                        return default;
+                        axis = exactKey && axis.IsAuthorshipKnown && axis.AuthoredToken == null &&
+                            (token.SequenceEqual("\"Y\"".AsSpan()) || token.SequenceEqual("\"Z\"".AsSpan()))
+                            ? UsdStageUpAxis.Authored(token[1] == 'Y' ? "Y" : "Z")
+                            : default;
                     }
-                    axis = UsdStageUpAxis.Authored(token[1] == 'Y' ? "Y" : "Z");
+                    else
+                    {
+                        units = exactKey && units.IsAuthorshipKnown && units.AuthoredValue == null &&
+                            token.IndexOf('\0') < 0 &&
+                            double.TryParse(token.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture,
+                                out double scale) && UsdStageLinearUnits.IsValid(scale)
+                            ? UsdStageLinearUnits.Authored(scale)
+                            : default;
+                    }
                 }
                 SkipMetaSeparators(block, ref position, skipComments: true);
             }
-            return axis;
+            return (axis, units);
         }
 
         private static bool TryFindMatchingParen(string text, int openIndex, out int closeIndex)
@@ -1971,8 +1985,6 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 _ => UsdListOpTypeEnum.Prepend,
             };
         }
-
-        // ----- scoped composition (example overlays) -----
 
         private static void ApplyExampleOverlays(UsdStage stage, string sourcePath)
         {

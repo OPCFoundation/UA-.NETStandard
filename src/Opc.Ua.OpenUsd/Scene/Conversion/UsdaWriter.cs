@@ -32,7 +32,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         /// </summary>
         /// <param name="stage">The composed stage to serialise.</param>
         /// <returns>The <c>.usda</c> text, newline-terminated with <c>\n</c> line endings.</returns>
-        /// <exception cref="InvalidOperationException">The source up-axis opinion is unknown.</exception>
+        /// <exception cref="InvalidOperationException">The source up-axis or linear-unit opinion is unknown.</exception>
         public static string Write(UsdStage stage)
         {
             if (stage == null)
@@ -43,14 +43,21 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             {
                 throw new InvalidOperationException("Cannot preserve upAxis: source authorship is unavailable.");
             }
+            if (!stage.MetersPerUnit.IsAuthorshipKnown)
+            {
+                throw new InvalidOperationException("Cannot preserve metersPerUnit: source authorship is unavailable.");
+            }
 
             var lines = new List<string>
             {
                 "#usda 1.0",
                 "(",
                 "    defaultPrim = \"" + stage.DefaultPrim + "\"",
-                "    metersPerUnit = " + FormatDouble(stage.MetersPerUnit),
             };
+            if (stage.MetersPerUnit.AuthoredValue is double authoredScale)
+            {
+                lines.Add("    metersPerUnit = " + FormatDouble(authoredScale));
+            }
             if (stage.UpAxis.AuthoredToken is string authoredAxis)
             {
                 lines.Add("    upAxis = \"" + authoredAxis + "\"");

@@ -16,8 +16,6 @@ namespace Opc.Ua.OpenUsd.Tests
     [TestFixture]
     public class AddressSpaceRoundTripTests
     {
-        // ---- Headline round trip (§7.2, §7.4) ------------------------------------------
-
         [Test]
         [TestCase("Plant.usda")]
         [TestCase("Cell.usda")]
@@ -47,7 +45,7 @@ namespace Opc.Ua.OpenUsd.Tests
             {
                 DefaultPrim = "Site",
                 UpAxis = UsdStageUpAxis.Authored("Z"),
-                MetersPerUnit = 1.0
+                MetersPerUnit = UsdStageLinearUnits.Authored(1.0)
             };
             var site = new UsdPrim("Site", "Xform");
             site.ApiSchemas.Add(new UsdApiSchema("CesiumGeoreferencePrim"));
@@ -81,8 +79,6 @@ namespace Opc.Ua.OpenUsd.Tests
             string? difference = UsdSceneSignature.FirstDifference(stage, exported);
             Assert.That(difference, Is.Null, difference);
         }
-
-        // ---- Exporter value/connection round trip (§7.2, §5.4) -------------------------
 
         [Test]
         public void Export_ArrayValue_RoundTrips()

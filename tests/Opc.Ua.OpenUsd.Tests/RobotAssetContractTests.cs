@@ -91,7 +91,7 @@ namespace Opc.Ua.OpenUsd.Tests
 
             Assert.That(stage.DefaultPrim, Is.EqualTo(defaultPrim));
             Assert.That(stage.UpAxis, Is.EqualTo(UsdStageUpAxis.Authored("Z")));
-            Assert.That(stage.MetersPerUnit, Is.EqualTo(1.0));
+            Assert.That(stage.MetersPerUnit, Is.EqualTo(UsdStageLinearUnits.Authored(1.0)));
         }
 
         [Test]
