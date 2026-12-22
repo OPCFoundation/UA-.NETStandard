@@ -5539,6 +5539,14 @@ namespace Opc.Ua.Server
                 throw new ServiceResultException(StatusCodes.BadNodeNotInView);
             }
 
+            ViewMembership? membership = await ViewMembership.CreateAsync(
+                Server, systemContext, continuationPoint.View, cancellationToken).ConfigureAwait(false);
+            if (membership != null &&
+                !await membership.ContainsNodeAsync(source.NodeId, source, cancellationToken).ConfigureAwait(false))
+            {
+                throw new ServiceResultException(StatusCodes.BadNodeNotInView);
+            }
+
             if (context.RoutingSnapshot is { } referenceSnapshot)
             {
                 continuationPoint.ValidateOverrideReferences(referenceSnapshot, source, systemContext);
@@ -5578,6 +5586,11 @@ namespace Opc.Ua.Server
                     if (context.RoutingSnapshot is { } snapshot && continuationPoint.OverrideOwners is not null)
                     {
                         continuationPoint.ValidateOverrideTarget(snapshot, reference.TargetId);
+                    }
+                    if (membership != null &&
+                        !await membership.ContainsReferenceAsync(reference, cancellationToken).ConfigureAwait(false))
+                    {
+                        continue;
                     }
                     ReferenceDescription description;
                     try
@@ -5689,9 +5702,9 @@ namespace Opc.Ua.Server
             NodeId viewId,
             NodeState node)
         {
-            // The base node manager does not filter by View membership; override to
-            // restrict a View. A View owned by another node manager (a View may organize
-            // nodes of several) must not fail here either.
+            // Browse limits a View to the nodes accessible from the View node (see
+            // ViewMembership); override to restrict a View further. A View owned by another
+            // node manager (a View may organize nodes of several) must not fail here.
             return true;
         }
 
