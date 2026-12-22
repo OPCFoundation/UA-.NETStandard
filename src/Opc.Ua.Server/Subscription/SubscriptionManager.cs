@@ -16,7 +16,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// A generic session manager object for a server.
     /// </summary>
-    public class SubscriptionManager : ISubscriptionManager
+    public class SubscriptionManager : ISubscriptionManager, IDisposable
     {
         /// <summary>
         /// Initializes the manager with its configuration.
@@ -140,7 +140,7 @@ namespace Opc.Ua.Server
         {
             if (disposing)
             {
-                List<ISubscription>? subscriptions = null;
+                List<ISubscriptionPublishPipeline>? subscriptions = null;
                 List<SessionPublishQueue>? publishQueues = null;
 
                 m_semaphoreSlim.Wait();
@@ -165,7 +165,7 @@ namespace Opc.Ua.Server
                     publishQueue?.Dispose();
                 }
 
-                foreach (ISubscription subscription in subscriptions)
+                foreach (ISubscriptionPublishPipeline subscription in subscriptions)
                 {
                     subscription?.Dispose();
                 }
@@ -421,7 +421,7 @@ namespace Opc.Ua.Server
                     .ConfigureAwait(false);
 
                 // dispose of subscriptions objects.
-                foreach (ISubscription subscription in m_subscriptions.Values)
+                foreach (ISubscriptionPublishPipeline subscription in m_subscriptions.Values)
                 {
                     subscription.Dispose();
                 }
@@ -572,13 +572,12 @@ namespace Opc.Ua.Server
             {
                 foreach (IStoredSubscription storedSubscription in storedSubscriptions)
                 {
-                    ISubscriptionPublishPipeline subscription;
+                    Subscription subscription;
 
                     try
                     {
-                        ISubscription restored = await RestoreSubscriptionAsync(storedSubscription, cancellationToken)
+                        subscription = await RestoreSubscriptionAsync(storedSubscription, cancellationToken)
                             .ConfigureAwait(false);
-                        subscription = ResolveRestoredSubscription(storedSubscription, restored);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException || ContinueOnRestoreFailure)
                     {
@@ -631,43 +630,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The subscription the publish pipeline runs for the result of
-        /// <see cref="RestoreSubscriptionAsync"/>.
-        /// </summary>
-        /// <remarks>
-        /// The base implementation registers and returns a <see cref="Subscription"/>. An
-        /// override that returns another <see cref="ISubscription"/> after calling the base
-        /// gets the subscription the base registered; one that never called the base
-        /// restored nothing the pipeline can publish, and its result is refused.
-        /// </remarks>
-        /// <exception cref="ServiceResultException">
-        /// <see cref="StatusCodes.BadInternalError"/> when no <see cref="Subscription"/> was
-        /// registered for the stored subscription.
-        /// </exception>
-        private ISubscriptionPublishPipeline ResolveRestoredSubscription(
-            IStoredSubscription storedSubscription,
-            ISubscription? restored)
-        {
-            if (Subscription.Resolve(restored) is { } subscription)
-            {
-                return subscription;
-            }
-
-            if (restored != null &&
-                m_subscriptions.TryGetValue(storedSubscription.Id, out ISubscriptionPublishPipeline? registered))
-            {
-                return registered;
-            }
-
-            restored?.Dispose();
-            throw new ServiceResultException(
-                StatusCodes.BadInternalError,
-                $"RestoreSubscriptionAsync returned '{restored?.GetType().ToString() ?? "null"}', which does not " +
-                "derive from Opc.Ua.Server.Subscription. Custom subscription implementations must derive from " +
-                "Subscription (see docs/MigrationGuide.md).");
-        }
-
-        /// <summary>
         /// Deletes the subscriptions that a failed restore recreated, with their
         /// monitored items and diagnostics, without storing them. The stored
         /// contents of their monitored item queues are kept for a retry.
@@ -709,8 +671,13 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Restore a subscription after a restart
         /// </summary>
+        /// <remarks>
+        /// An override can refuse a stored subscription by throwing, or observe the
+        /// restored subscription after calling the base implementation, which creates and
+        /// registers it.
+        /// </remarks>
         /// <exception cref="ServiceResultException"></exception>
-        protected virtual async ValueTask<ISubscription> RestoreSubscriptionAsync(
+        protected virtual async ValueTask<Subscription> RestoreSubscriptionAsync(
             IStoredSubscription storedSubscription,
             CancellationToken cancellationToken = default)
         {
@@ -838,7 +805,7 @@ namespace Opc.Ua.Server
             {
                 for (int ii = 0; ii < sessionSubscriptions.Count; ii++)
                 {
-                    ISubscription subscription = sessionSubscriptions[ii];
+                    ISubscriptionPublishPipeline subscription = sessionSubscriptions[ii];
 
                     // raise subscription event.
                     RaiseSubscriptionEvent(subscription, true);
@@ -950,7 +917,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Completes a refresh conditions request.
         /// </summary>
-        private async ValueTask DoConditionRefreshAsync(ISubscription subscription, CancellationToken cancellationToken = default)
+        private async ValueTask DoConditionRefreshAsync(ISubscriptionPublishPipeline subscription, CancellationToken cancellationToken = default)
         {
             try
             {
@@ -969,7 +936,10 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Completes a refresh conditions request.
         /// </summary>
-        private async ValueTask DoConditionRefresh2Async(ISubscription subscription, uint monitoredItemId, CancellationToken cancellationToken = default)
+        private async ValueTask DoConditionRefresh2Async(
+            ISubscriptionPublishPipeline subscription,
+            uint monitoredItemId,
+            CancellationToken cancellationToken = default)
         {
             try
             {
@@ -1180,7 +1150,8 @@ namespace Opc.Ua.Server
                 maxNotificationsPerPublish);
 
             // create the subscription.
-            ISubscription created = CreateSubscription(
+#pragma warning disable CA2000 // Owned by the manager once registered, else disposed by DiscardRejectedSubscriptionAsync.
+            ISubscriptionPublishPipeline subscription = CreateSubscription(
                 context,
                 subscriptionId,
                 revisedPublishingInterval,
@@ -1189,19 +1160,7 @@ namespace Opc.Ua.Server
                 maxNotificationsPerPublish,
                 priority,
                 publishingEnabled);
-
-            if (Subscription.Resolve(created) is not ISubscriptionPublishPipeline subscription)
-            {
-                // The publish pipeline drives subscriptions through an internal contract
-                // that only Subscription implements, so a custom ISubscription that does
-                // not derive from it could never be published. Fail at creation instead.
-                created.Dispose();
-                throw new ServiceResultException(
-                    StatusCodes.BadInternalError,
-                    $"CreateSubscription returned '{created.GetType()}', which does not derive from " +
-                    "Opc.Ua.Server.Subscription. Custom subscription implementations must derive from " +
-                    "Subscription (see docs/migrate/2.0.x/sessions-subscriptions.md).");
-            }
+#pragma warning restore CA2000
 
             StatusCode rejected;
             try
@@ -1323,7 +1282,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private async ValueTask DiscardRejectedSubscriptionAsync(
             OperationContext context,
-            ISubscription subscription)
+            ISubscriptionPublishPipeline subscription)
         {
             try
             {
@@ -1862,6 +1821,25 @@ namespace Opc.Ua.Server
 
             return subscription.SetSubscriptionDurable(
                 (uint)Math.Min(requestedLifetimeCount, uint.MaxValue));
+        }
+
+        /// <summary>
+        /// Initiates resending of all data monitored items in a subscription
+        /// (the ResendData method, OPC 10000-5 §9.4).
+        /// </summary>
+        /// <param name="context">The operation context of the calling session.</param>
+        /// <param name="subscriptionId">Identifier of the Subscription.</param>
+        /// <exception cref="ServiceResultException">
+        /// <see cref="StatusCodes.BadSubscriptionIdInvalid"/> when the subscription does not exist.
+        /// </exception>
+        internal void ResendData(OperationContext context, uint subscriptionId)
+        {
+            if (!m_subscriptions.TryGetValue(subscriptionId, out ISubscriptionPublishPipeline? subscription))
+            {
+                throw new ServiceResultException(StatusCodes.BadSubscriptionIdInvalid);
+            }
+
+            subscription.ResendData(context);
         }
 
         /// <summary>
@@ -3196,9 +3174,12 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Creates a new instance of a subscription.
+        /// Creates a new instance of a subscription. The parameters were revised by
+        /// <see cref="CalculatePublishingInterval"/>, <see cref="CalculateKeepAliveCount"/>,
+        /// <see cref="CalculateLifetimeCount"/> and
+        /// <see cref="CalculateMaxNotificationsPerPublish"/>.
         /// </summary>
-        protected virtual ISubscription CreateSubscription(
+        private Subscription CreateSubscription(
             OperationContext context,
             uint subscriptionId,
             double publishingInterval,
@@ -3780,13 +3761,13 @@ namespace Opc.Ua.Server
 
         private class ConditionRefreshTask
         {
-            public ConditionRefreshTask(ISubscription subscription, uint monitoredItemId)
+            public ConditionRefreshTask(ISubscriptionPublishPipeline subscription, uint monitoredItemId)
             {
                 Subscription = subscription;
                 MonitoredItemId = monitoredItemId;
             }
 
-            public ISubscription Subscription { get; }
+            public ISubscriptionPublishPipeline Subscription { get; }
 
             public uint MonitoredItemId { get; }
 

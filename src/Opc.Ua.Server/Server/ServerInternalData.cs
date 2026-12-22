@@ -340,7 +340,7 @@ namespace Opc.Ua.Server
                 }
                 else
                 {
-                    ownedSubscriptionManager?.Dispose();
+                    (ownedSubscriptionManager as IDisposable)?.Dispose();
                 }
             }
             catch (Exception exception)
@@ -1599,13 +1599,17 @@ namespace Opc.Ua.Server
                     deleteSubscriptions,
                     closeCancellationToken)
                     .ConfigureAwait(false);
-                await SubscriptionManager
-                    .SessionClosingAsync(
-                        context,
-                        sessionId,
-                        deleteSubscriptions,
-                        closeCancellationToken)
-                    .ConfigureAwait(false);
+                // A subscription manager view (a test double) owns no subscriptions.
+                if (Opc.Ua.Server.SubscriptionManager.Resolve(SubscriptionManager) is { } subscriptionManager)
+                {
+                    await subscriptionManager
+                        .SessionClosingAsync(
+                            context,
+                            sessionId,
+                            deleteSubscriptions,
+                            closeCancellationToken)
+                        .ConfigureAwait(false);
+                }
             }
             finally
             {
@@ -1663,7 +1667,9 @@ namespace Opc.Ua.Server
             // the server deletes it on its own (an expired or abandoned subscription), not
             // on behalf of the owning Session.
             using OperationContext context = OperationContext.CreateServerInitiated();
-            await SubscriptionManager.DeleteSubscriptionAsync(context, subscriptionId, cancellationToken).ConfigureAwait(false);
+            await Opc.Ua.Server.SubscriptionManager.Require(SubscriptionManager)
+                .DeleteSubscriptionAsync(context, subscriptionId, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1802,30 +1808,6 @@ namespace Opc.Ua.Server
                     sink.ReportAuditEvent(context, auditEvent);
                 }
             }
-        }
-
-        /// <summary>
-        /// Refreshes the conditions for the specified subscription.
-        /// </summary>
-        /// <param name="context">The context.</param>
-        /// <param name="subscriptionId">The subscription identifier.</param>
-        public void ConditionRefresh(OperationContext context, uint subscriptionId)
-        {
-            SubscriptionManager.ConditionRefresh(context, subscriptionId);
-        }
-
-        /// <summary>
-        /// Refreshes the conditions for the specified subscription.
-        /// </summary>
-        /// <param name="context">The context.</param>
-        /// <param name="subscriptionId">The subscription identifier.</param>
-        /// <param name="monitoredItemId">The monitored item identifier.</param>
-        public void ConditionRefresh2(
-            OperationContext context,
-            uint subscriptionId,
-            uint monitoredItemId)
-        {
-            SubscriptionManager.ConditionRefresh2(context, subscriptionId, monitoredItemId);
         }
 
         /// <summary>

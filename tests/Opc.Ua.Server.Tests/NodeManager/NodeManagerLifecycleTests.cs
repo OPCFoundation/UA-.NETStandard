@@ -4235,7 +4235,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             };
             ISession session = server.SessionManager
                 .GetSession(m_requestHeader.AuthenticationToken)!;
-            server.SubscriptionManager.ConditionRefresh(
+            Opc.Ua.Server.SubscriptionManager.Require(server.SubscriptionManager).ConditionRefresh(
                 new OperationContext(session!, DiagnosticsMasks.None),
                 eventSubscriptionId);
             await refreshEntered.Task
@@ -4348,7 +4348,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             ISession session = server.SessionManager
                 .GetSession(m_requestHeader.AuthenticationToken)!;
-            server.SubscriptionManager.ConditionRefresh(
+            Opc.Ua.Server.SubscriptionManager.Require(server.SubscriptionManager).ConditionRefresh(
                 new OperationContext(session, DiagnosticsMasks.None),
                 eventSubscriptionId);
             await dispatchEntered.Task
@@ -4439,7 +4439,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 };
                 ISession session = server.SessionManager
                     .GetSession(m_requestHeader.AuthenticationToken)!;
-                server.SubscriptionManager.ConditionRefresh(
+                Opc.Ua.Server.SubscriptionManager.Require(server.SubscriptionManager).ConditionRefresh(
                     new OperationContext(session!, DiagnosticsMasks.None),
                     eventSubscriptionId);
                 await refreshEntered.Task
@@ -4550,7 +4550,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 };
                 ISession session = server.SessionManager
                     .GetSession(m_requestHeader.AuthenticationToken)!;
-                server.SubscriptionManager.ConditionRefresh(
+                Opc.Ua.Server.SubscriptionManager.Require(server.SubscriptionManager).ConditionRefresh(
                     new OperationContext(session!, DiagnosticsMasks.None),
                     eventSubscriptionId);
                 await refreshEntered.Task
@@ -4786,7 +4786,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             ISession session = server.SessionManager
                 .GetSession(m_requestHeader.AuthenticationToken)!;
-            server.SubscriptionManager.ConditionRefresh(
+            Opc.Ua.Server.SubscriptionManager.Require(server.SubscriptionManager).ConditionRefresh(
                 new OperationContext(session, DiagnosticsMasks.None),
                 subscriptionId);
             await WaitForConditionRefreshCountAsync(replacementManager!, 1).ConfigureAwait(false);
@@ -5049,7 +5049,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             };
             ISession session = server.SessionManager
                 .GetSession(m_requestHeader.AuthenticationToken)!;
-            server.SubscriptionManager.ConditionRefresh(
+            Opc.Ua.Server.SubscriptionManager.Require(server.SubscriptionManager).ConditionRefresh(
                 new OperationContext(session!, DiagnosticsMasks.None),
                 subscriptionId);
             await refreshEntered.Task

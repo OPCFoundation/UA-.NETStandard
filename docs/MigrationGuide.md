@@ -27,6 +27,7 @@ migrations, is
   - [Custom certificate store types](#custom-certificate-store-types)
   - [Custom history continuation stores](#custom-history-continuation-stores)
   - [One session type, one session manager](#one-session-type-one-session-manager)
+  - [One subscription type, one subscription manager](#one-subscription-type-one-subscription-manager)
   - [Behaviour changes in 2.1](#behaviour-changes-in-21)
   - [Node manager service contract](#node-manager-service-contract)
   - [Variable value sources and method binding](#variable-value-sources-and-method-binding)
@@ -118,6 +119,7 @@ Every other row concerns servers.
 | Custom certificate store types are `ICertificateStoreProvider` instances | registers a store type with `CertificateStoreType.RegisterCertificateStoreType`, or opens a custom store with `CertificateStoreIdentifier.OpenStore(telemetry)` | [Custom certificate store types](#custom-certificate-store-types) |
 | History continuation point stores receive the `OperationContext` | implements `ISessionContinuationPoints` | [Custom history continuation stores](#custom-history-continuation-stores) |
 | The server runs only `Session` objects created by a `SessionManager`; `ISession` and `ISessionManager` are read-only views | implements `ISession` or `ISessionManager`, derives from `Session`, overrides `SessionManager.CreateSession` or `RestoreSessionAsync`, or calls a mutating `ISession` member or a session service through `ISessionManager` | [One session type, one session manager](#one-session-type-one-session-manager) |
+| The server runs only `Subscription` objects created by a `SubscriptionManager`; `ISubscription` and `ISubscriptionManager` are read-only views | implements `ISubscription` or `ISubscriptionManager`, overrides `SubscriptionManager.CreateSubscription` or `RestoreSubscriptionAsync`, calls a subscription service through `ISubscription` or `ISubscriptionManager`, or calls `IServerInternal.ConditionRefresh` | [One subscription type, one subscription manager](#one-subscription-type-one-subscription-manager) |
 | The migration analyzer drops the 1.x rules | still migrates 1.x code | [Migration analyzer](#migration-analyzer) |
 
 ### Removed obsolete API
@@ -334,6 +336,69 @@ public sealed class ReplicaSessionManager(
     }
 }
 ```
+
+### One subscription type, one subscription manager
+
+In 2.1 the server runs every subscription through the `Subscription` that a
+`SubscriptionManager` created, as it does for sessions. The publish pipeline
+drives subscriptions through an internal contract, so in 2.0 an
+`ISubscription` of another type was already refused at creation, and a
+custom `ISubscriptionManager` lost the server-wide EventId admission. 2.1
+makes that explicit and narrows the public interfaces to read-only views:
+
+- `Subscription` is `sealed`; its constructors and `RestoreAsync` are
+  internal. The protected virtual `SubscriptionManager.CreateSubscription`
+  is removed; revise the parameters of new subscriptions with
+  `CalculatePublishingInterval`, `CalculateKeepAliveCount`,
+  `CalculateLifetimeCount` and `CalculateMaxNotificationsPerPublish`.
+  `SubscriptionManager.RestoreSubscriptionAsync` returns
+  `ValueTask<Subscription>`: an override can refuse a stored subscription by
+  throwing, or observe the result of the base implementation.
+- A subscription manager must derive from `SubscriptionManager`.
+  `AddSubscriptionManager<TManager>` requires `TManager : SubscriptionManager`,
+  the factory overload returns `SubscriptionManager`, and a registered
+  `ISubscriptionManager` of another type (also through
+  `AddComponent<ISubscriptionManager>`) fails server startup with
+  `BadConfigurationError`. `EventManager.SupportsEventIdentityAdmission` is
+  `true` for classes that derive from `SubscriptionManager`.
+- `ISubscription` is a read-only view for node managers, monitored items,
+  event handlers and diagnostics. It keeps `Session`, `EffectiveIdentity`,
+  `Id`, `SessionId`, `MonitoredItemCount`, `Priority`, `PublishingInterval`,
+  `IsDurable`, `IsDeleted`, `ReadDiagnostics`, `Diagnostics` and
+  `GetMonitoredItems`. These members are internal to `Subscription`:
+  `UpdateDiagnostics`, `Modify`, `SetPublishingMode`,
+  `SetMonitoringModeAsync`, `CreateMonitoredItemsAsync`,
+  `ModifyMonitoredItemsAsync`, `DeleteMonitoredItemsAsync`, `SetTriggering`,
+  `SetSubscriptionDurable`, `ResendData`, `Republish`, `DeleteAsync`,
+  `ConditionRefreshAsync`, `ConditionRefresh2Async`,
+  `ValidateConditionRefresh`, `ValidateConditionRefresh2`,
+  `IsTransferIdentityCompatible` and `ToStorableSubscription`.
+  `ISubscription` no longer extends `IDisposable`; the subscription manager
+  disposes the subscriptions it created.
+- `ISubscriptionManager` keeps `SubscriptionCreated`, `SubscriptionDeleted`,
+  `GetSubscriptions` and `TryGetSubscription`. The subscription and
+  monitored item services (`CreateSubscriptionAsync`,
+  `ModifySubscription`, `SetPublishingMode`, `SetSubscriptionDurable`,
+  `TransferSubscriptionsAsync`, `DeleteSubscriptionsAsync`,
+  `DeleteSubscriptionAsync`, `PublishAsync`, `Republish`, `SetTriggering`,
+  `CreateMonitoredItemsAsync`, `ModifyMonitoredItemsAsync`,
+  `DeleteMonitoredItemsAsync`, `SetMonitoringModeAsync`, `ConditionRefresh`,
+  `ConditionRefresh2`), `SessionClosingAsync`, `StartupAsync`,
+  `ShutdownAsync`, `StoreSubscriptionsAsync` and `RestoreSubscriptionsAsync`
+  are members of `SubscriptionManager` only, and `ISubscriptionManager` no
+  longer extends `IDisposable`.
+- `IServerInternal.ConditionRefresh` and `ConditionRefresh2` (and the
+  `ServerInternalData` methods) are removed.
+
+| 2.0 | 2.1 |
+| --- | --- |
+| `server.SubscriptionManager.CreateSubscriptionAsync(…)` and the other services through `ISubscriptionManager` | the same member on `SubscriptionManager`; a host that holds the view casts it, a server resolves it once at startup |
+| `server.ConditionRefresh(context, subscriptionId)` / `ConditionRefresh2(…)` on `IServerInternal` | `SubscriptionManager.ConditionRefresh(context, subscriptionId)` / `ConditionRefresh2(…)` |
+| `subscription.ResendData(context)`, `Republish(…)`, `Modify(…)` or another service on `ISubscription` | the matching subscription service of `SubscriptionManager` (`ModifySubscription`, `Republish`, …); ResendData is the `ResendData` method of the Server object |
+| `override ISubscription CreateSubscription(…)` | the `Calculate*` overrides of `SubscriptionManager`; a subscription is always a `Subscription` |
+| `override ValueTask<ISubscription> RestoreSubscriptionAsync(…)` | `override ValueTask<Subscription> RestoreSubscriptionAsync(…)` |
+| A custom `ISubscriptionManager` | a class that derives from `SubscriptionManager` |
+| `using` / `Dispose()` on an `ISubscription` or `ISubscriptionManager` | nothing: the manager disposes its subscriptions, and the server disposes the manager it created |
 
 ### Behaviour changes in 2.1
 

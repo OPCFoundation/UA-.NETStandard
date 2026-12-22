@@ -119,59 +119,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task RestoreOverrideThatReturnsAForeignSubscriptionIsRefusedAsync()
-        {
-            using var fixture = new Fixture(
-                store => store
-                    .Setup(value => value.RestoreSubscriptionsAsync(It.IsAny<CancellationToken>()))
-                    .ReturnsAsync(new RestoreSubscriptionResult(true, [CreateStored(41)])));
-            var foreign = new Mock<ISubscription>();
-            foreign.SetupGet(value => value.Id).Returns(41u);
-            fixture.Manager.Foreign = foreign.Object;
-
-            AggregateException exception = await Assert.ThrowsAsync<AggregateException>(
-                async () => await fixture.Manager.RestoreSubscriptionsAsync().ConfigureAwait(false));
-
-            Assert.That(exception.InnerExceptions, Has.Count.EqualTo(1));
-            Assert.That(
-                ((ServiceResultException)exception.InnerExceptions[0]).StatusCode,
-                Is.EqualTo(StatusCodes.BadInternalError));
-            Assert.That(fixture.Manager.GetSubscriptions(), Is.Empty);
-            foreign.Verify(value => value.Dispose(), Times.Once);
-            foreign.Verify(value => value.GetMonitoredItems(out It.Ref<ArrayOf<uint>>.IsAny, out It.Ref<ArrayOf<uint>>.IsAny), Times.Never);
-            fixture.Store.Verify(
-                value => value.OnSubscriptionRestoreCompleteAsync(
-                    It.IsAny<Dictionary<uint, ArrayOf<uint>>>(),
-                    It.IsAny<CancellationToken>()),
-                Times.Never);
-        }
-
-        [Test]
-        public async Task RestoreOverrideThatWrapsTheBaseResultKeepsTheRegisteredSubscriptionAsync()
-        {
-            using var fixture = new Fixture(
-                store => store
-                    .Setup(value => value.RestoreSubscriptionsAsync(It.IsAny<CancellationToken>()))
-                    .ReturnsAsync(new RestoreSubscriptionResult(true, [CreateStored(41)])));
-            var wrapper = new Mock<ISubscription>();
-            wrapper.SetupGet(value => value.Id).Returns(41u);
-            fixture.Manager.Wrapper = wrapper.Object;
-
-            await fixture.Manager.RestoreSubscriptionsAsync().ConfigureAwait(false);
-
-            Assert.That(fixture.Manager.GetSubscriptions(), Has.Count.EqualTo(1));
-            Assert.That(fixture.Manager.GetSubscriptions()[0], Is.InstanceOf<Subscription>());
-            Assert.That(fixture.Manager.GetSubscriptions()[0].Id, Is.EqualTo(41u));
-            wrapper.Verify(value => value.Dispose(), Times.Never);
-            fixture.Store.Verify(
-                value => value.OnSubscriptionRestoreCompleteAsync(
-                    It.Is<Dictionary<uint, ArrayOf<uint>>>(created =>
-                        created.Count == 1 && created.ContainsKey(41u)),
-                    It.IsAny<CancellationToken>()),
-                Times.Once);
-        }
-
-        [Test]
         public async Task ContinueOnRestoreFailureKeepsTheRestoredSubscriptionsAsync()
         {
             using var fixture = new Fixture(
@@ -934,17 +881,7 @@ namespace Opc.Ua.Server.Tests
 
             public uint FailingSubscriptionId { get; set; }
 
-            /// <summary>
-            /// Returned instead of calling the base restore, when set.
-            /// </summary>
-            public ISubscription? Foreign { get; set; }
-
-            /// <summary>
-            /// Returned after calling the base restore, when set.
-            /// </summary>
-            public ISubscription? Wrapper { get; set; }
-
-            protected override async ValueTask<ISubscription> RestoreSubscriptionAsync(
+            protected override ValueTask<Subscription> RestoreSubscriptionAsync(
                 IStoredSubscription storedSubscription,
                 CancellationToken cancellationToken = default)
             {
@@ -953,14 +890,7 @@ namespace Opc.Ua.Server.Tests
                     throw new ServiceResultException(StatusCodes.BadSubscriptionIdInvalid);
                 }
 
-                if (Foreign != null)
-                {
-                    return Foreign;
-                }
-
-                ISubscription restored = await base.RestoreSubscriptionAsync(storedSubscription, cancellationToken)
-                    .ConfigureAwait(false);
-                return Wrapper ?? restored;
+                return base.RestoreSubscriptionAsync(storedSubscription, cancellationToken);
             }
         }
 

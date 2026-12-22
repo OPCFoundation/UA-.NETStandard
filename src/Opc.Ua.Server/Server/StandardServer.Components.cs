@@ -628,17 +628,37 @@ namespace Opc.Ua.Server
         /// <param name="configuration">The configuration.</param>
         /// <param name="owned"><c>false</c> for a registered instance, which the
         /// caller keeps and the server never disposes.</param>
-        private ISubscriptionManager CreateSubscriptionManager(
+        /// <exception cref="ServiceResultException">
+        /// <see cref="StatusCodes.BadConfigurationError"/> when the registered subscription
+        /// manager does not derive from <see cref="SubscriptionManager"/>.
+        /// </exception>
+        internal SubscriptionManager CreateSubscriptionManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
             out bool owned)
         {
-            if (ResolveComponent<ISubscriptionManager>(server, configuration, out owned) is { } manager)
+            ISubscriptionManager? manager = ResolveComponent<ISubscriptionManager>(server, configuration, out owned);
+            if (manager is null)
             {
-                return manager;
+                owned = true;
+                return new SubscriptionManager(server, configuration);
             }
-            owned = true;
-            return new SubscriptionManager(server, configuration);
+
+            // The runtime runs every subscription through the SubscriptionManager that created
+            // it; a manager of another type is a configuration error, refused at startup.
+            if (SubscriptionManager.Resolve(manager) is not { } subscriptionManager)
+            {
+                if (owned && manager is IDisposable disposable)
+                {
+                    disposable.Dispose();
+                }
+                throw ServiceResultException.Create(
+                    StatusCodes.BadConfigurationError,
+                    "The subscription manager {0} does not derive from SubscriptionManager; " +
+                    "custom ISubscriptionManager implementations are not supported.",
+                    manager.GetType().FullName ?? manager.GetType().Name);
+            }
+            return subscriptionManager;
         }
 
         /// <summary>

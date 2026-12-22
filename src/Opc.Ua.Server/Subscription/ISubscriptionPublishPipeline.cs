@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -16,7 +17,7 @@ namespace Opc.Ua.Server
     /// they are deliberately kept off the public <see cref="ISubscription"/> surface - a
     /// caller outside the pipeline invoking them would corrupt the publishing state.
     /// </remarks>
-    internal interface ISubscriptionPublishPipeline : ISubscription
+    internal interface ISubscriptionPublishPipeline : ISubscription, IDisposable
     {
         /// <summary>
         /// Called when a value of monitored item is discarded in the monitoring queue.
@@ -179,6 +180,125 @@ namespace Opc.Ua.Server
             ArrayOf<uint> monitoredItemIds,
             MonitoredItemCountChange countChange,
             CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Applies an update to the subscription diagnostics while holding the subscription's diagnostics lock.
+        /// </summary>
+        void UpdateDiagnostics(Action<SubscriptionDiagnosticsDataType> update);
+
+        /// <summary>
+        /// Deletes the subscription.
+        /// </summary>
+        ValueTask DeleteAsync(OperationContext context, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Whether the target session represents the ClientUserId that owns the subscription.
+        /// </summary>
+        bool IsTransferIdentityCompatible(ISession targetSession);
+
+        /// <summary>
+        /// Initiates resending of all data monitored items in the subscription.
+        /// </summary>
+        void ResendData(OperationContext context);
+
+        /// <summary>
+        /// Returns a cached notification message.
+        /// </summary>
+        NotificationMessage Republish(OperationContext context, uint retransmitSequenceNumber);
+
+        /// <summary>
+        /// Updates the publishing parameters for the subscription.
+        /// </summary>
+        void Modify(
+            OperationContext context,
+            double publishingInterval,
+            uint maxLifetimeCount,
+            uint maxKeepAliveCount,
+            uint maxNotificationsPerPublish,
+            byte priority);
+
+        /// <summary>
+        /// Enables or disables publishing for the subscription.
+        /// </summary>
+        void SetPublishingMode(OperationContext context, bool publishingEnabled);
+
+        /// <summary>
+        /// Updates the triggers for a monitored item.
+        /// </summary>
+        void SetTriggering(
+            OperationContext context,
+            uint triggeringItemId,
+            ArrayOf<uint> linksToAdd,
+            ArrayOf<uint> linksToRemove,
+            out ArrayOf<StatusCode> addResults,
+            out ArrayOf<DiagnosticInfo> addDiagnosticInfos,
+            out ArrayOf<StatusCode> removeResults,
+            out ArrayOf<DiagnosticInfo> removeDiagnosticInfos);
+
+        /// <summary>
+        /// Adds monitored items to the subscription.
+        /// </summary>
+        ValueTask<CreateMonitoredItemsResponse> CreateMonitoredItemsAsync(
+            OperationContext context,
+            TimestampsToReturn timestampsToReturn,
+            ArrayOf<MonitoredItemCreateRequest> itemsToCreate,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Modifies monitored items in the subscription.
+        /// </summary>
+        ValueTask<ModifyMonitoredItemsResponse> ModifyMonitoredItemsAsync(
+            OperationContext context,
+            TimestampsToReturn timestampsToReturn,
+            ArrayOf<MonitoredItemModifyRequest> itemsToModify,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Deletes monitored items from the subscription.
+        /// </summary>
+        ValueTask<DeleteMonitoredItemsResponse> DeleteMonitoredItemsAsync(
+            OperationContext context,
+            ArrayOf<uint> monitoredItemIds,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Changes the monitoring mode for a set of items.
+        /// </summary>
+        ValueTask<(ArrayOf<StatusCode> results, ArrayOf<DiagnosticInfo> diagnosticInfos)> SetMonitoringModeAsync(
+            OperationContext context,
+            MonitoringMode monitoringMode,
+            ArrayOf<uint> monitoredItemIds,
+            CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Verifies that a ConditionRefresh is permitted.
+        /// </summary>
+        void ValidateConditionRefresh(OperationContext context);
+
+        /// <summary>
+        /// Verifies that a ConditionRefresh2 is permitted.
+        /// </summary>
+        void ValidateConditionRefresh2(OperationContext context, uint monitoredItemId);
+
+        /// <summary>
+        /// Refreshes the conditions.
+        /// </summary>
+        ValueTask ConditionRefreshAsync(CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Refreshes the conditions for one monitored item.
+        /// </summary>
+        ValueTask ConditionRefresh2Async(uint monitoredItemId, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Sets the subscription to durable mode.
+        /// </summary>
+        ServiceResult SetSubscriptionDurable(uint maxLifetimeCount);
+
+        /// <summary>
+        /// Returns the stored form of the subscription, for restore after a restart.
+        /// </summary>
+        IStoredSubscription ToStorableSubscription();
 
         /// <summary>
         /// The ApplicationUri of the client that owns the subscription, also known

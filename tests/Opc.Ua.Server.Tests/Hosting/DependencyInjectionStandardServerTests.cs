@@ -288,6 +288,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             var sessions = new Mock<ISessionManager>();
             sessions.As<IDisposable>().Setup(manager => manager.Dispose()).Throws(new InvalidOperationException("session"));
             var subscriptions = new Mock<ISubscriptionManager>();
+            subscriptions.As<IDisposable>();
             var owned = new Mock<IDisposable>();
             var data = new ServerInternalData(
                 new ServerProperties(), configuration, ServiceMessageContext.Create(telemetry));
@@ -298,7 +299,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 async () => await data.DisposeAsync().ConfigureAwait(false)).ConfigureAwait(false);
 
             Assert.That(failure!.InnerExceptions, Has.Some.Message.EqualTo("session"));
-            subscriptions.Verify(manager => manager.Dispose(), Times.Once);
+            subscriptions.As<IDisposable>().Verify(manager => manager.Dispose(), Times.Once);
             owned.Verify(component => component.Dispose(), Times.Once);
         }
 
@@ -351,6 +352,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             var sessions = new Mock<ISessionManager>();
             sessions.As<IDisposable>();
             var subscriptions = new Mock<ISubscriptionManager>();
+            subscriptions.As<IDisposable>();
             var roles = new Mock<IRoleManager>();
             Mock<IDisposable> disposableRoles = roles.As<IDisposable>();
             var data = new ServerInternalData(
@@ -362,7 +364,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             await data.DisposeAsync().ConfigureAwait(false);
 
             sessions.As<IDisposable>().Verify(manager => manager.Dispose(), Times.Never);
-            subscriptions.Verify(manager => manager.Dispose(), Times.Never);
+            subscriptions.As<IDisposable>().Verify(manager => manager.Dispose(), Times.Never);
             disposableRoles.Verify(manager => manager.Dispose(), Times.Never);
         }
 
@@ -386,6 +388,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             var sessions = new Mock<ISessionManager>();
             sessions.As<IDisposable>();
             var subscriptions = new Mock<ISubscriptionManager>();
+            subscriptions.As<IDisposable>();
             var owned = new Mock<IDisposable>();
             var data = new ServerInternalData(
                 new ServerProperties(), configuration, ServiceMessageContext.Create(telemetry));
@@ -398,7 +401,7 @@ namespace Opc.Ua.Server.Tests.Hosting
 
             Assert.That(failure!.InnerExceptions, Has.Some.Message.EqualTo("resources"));
             sessions.As<IDisposable>().Verify(manager => manager.Dispose(), Times.Once);
-            subscriptions.Verify(manager => manager.Dispose(), Times.Once);
+            subscriptions.As<IDisposable>().Verify(manager => manager.Dispose(), Times.Once);
             owned.Verify(component => component.Dispose(), Times.Once);
         }
 
@@ -476,6 +479,46 @@ namespace Opc.Ua.Server.Tests.Hosting
                 Mock.Of<IServerInternal>(), new ApplicationConfiguration()))!;
 
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
+        }
+
+        /// <summary>
+        /// A subscription manager that does not derive from SubscriptionManager is refused at
+        /// startup; a registered instance stays with its owner.
+        /// </summary>
+        [Test]
+        public void SubscriptionManagerOfAnotherTypeIsRefused()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
+            using var server = new StandardServer(telemetry, TimeProvider.System);
+            var registered = new Mock<ISubscriptionManager>();
+            registered.As<IDisposable>();
+            server.Services.AddSingleton(registered.Object);
+
+            ServiceResultException error = Assert.Throws<ServiceResultException>(() => server.CreateSubscriptionManager(
+                Mock.Of<IServerInternal>(), new ApplicationConfiguration(), out _))!;
+
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
+            registered.As<IDisposable>().Verify(manager => manager.Dispose(), Times.Never);
+        }
+
+        /// <summary>
+        /// A subscription manager of another type that a registered factory created is
+        /// disposed when startup refuses it.
+        /// </summary>
+        [Test]
+        public void SubscriptionManagerOfAnotherTypeFromAFactoryIsDisposed()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
+            using var server = new StandardServer(telemetry, TimeProvider.System);
+            var created = new Mock<ISubscriptionManager>();
+            created.As<IDisposable>();
+            server.Services.AddComponent<ISubscriptionManager>((_, _) => created.Object);
+
+            ServiceResultException error = Assert.Throws<ServiceResultException>(() => server.CreateSubscriptionManager(
+                Mock.Of<IServerInternal>(), new ApplicationConfiguration(), out _))!;
+
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
+            created.As<IDisposable>().Verify(manager => manager.Dispose(), Times.Once);
         }
 
         private static SessionManager CreateTestSessionManager()
