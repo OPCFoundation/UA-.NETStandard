@@ -55,7 +55,8 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             [
                 "application/json",
                 "application/opcua+json",
-                "application/octet-stream"
+                "application/octet-stream",
+                Profiles.OpcUaBinaryContentType
             ],
             isExecutable: true);
 
@@ -220,11 +221,28 @@ namespace Opc.Ua.WotCon.Bindings.Planners
                 return WotBindingCompilation.Unsupported([.. diagnostics]);
             }
 
-            if (!ResolveCodec(form, context, diagnostics, "application/octet-stream", out WotPayloadDescriptor payload))
+            // The selected UA TCP session encodes the Read; a WoT payload codec is not involved.
+            string? nativeReadMediaType = endpoint.Scheme == Utils.UriSchemeOpcTcp &&
+                form.Kind == WotAffordanceKind.Property &&
+                form.HasOperation("readproperty") &&
+                string.Equals(form.ContentType, Profiles.OpcUaBinaryContentType, StringComparison.OrdinalIgnoreCase) &&
+                !context.Codecs.TrySelect(form.ContentType, out _)
+                    ? form.ContentType
+                    : null;
+            WotPayloadDescriptor payload;
+            if (nativeReadMediaType is not null)
+            {
+                payload = new WotPayloadDescriptor(nativeReadMediaType, string.Empty);
+                if (!ResolvePayloadSchema(form, context, diagnostics, ref payload))
+                {
+                    return WotBindingCompilation.Unsupported([.. diagnostics]);
+                }
+            }
+            else if (!ResolveCodec(form, context, diagnostics, "application/octet-stream", out payload))
             {
                 return WotBindingCompilation.Unsupported([.. diagnostics]);
             }
-            if (!context.Codecs.TrySelect(payload.ContentType, out _))
+            if (nativeReadMediaType is null && !context.Codecs.TrySelect(payload.ContentType, out _))
             {
                 diagnostics.Add(WotBindingDiagnostic.Error(
                     WotBindingDiagnosticCode.UnsupportedContentType,
@@ -255,6 +273,13 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             ImmutableArray<WotCompiledForm>.Builder entries = ImmutableArray.CreateBuilder<WotCompiledForm>();
             foreach ((string op, WoTBindingCapabilityEnum capability) in ResolveOperations(form, diagnostics))
             {
+                if (nativeReadMediaType is not null && capability != WoTBindingCapabilityEnum.ReadProperty)
+                {
+                    diagnostics.Add(WotBindingDiagnostic.Warning(WotBindingDiagnosticCode.UnsupportedContentType,
+                        $"'{nativeReadMediaType}' without a payload codec is only supported for native opc.tcp Reads.",
+                        form.Pointer("contentType"), op));
+                    continue;
+                }
                 var operation = new WotOperationDescriptor(capability, op, OpcUaService(capability));
                 entries.Add(new WotCompiledForm(
                     Identity, form.Kind, form.AffordanceName, form.JsonPointer, capability, op,

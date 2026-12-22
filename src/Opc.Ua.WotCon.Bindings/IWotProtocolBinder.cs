@@ -529,6 +529,18 @@ namespace Opc.Ua.WotCon.Bindings
                     : contentType;
             context.Codecs.TrySelect(codecContentType, out IWotPayloadCodec codec);
             payload = new WotPayloadDescriptor(contentType, codec.Id);
+            return ResolvePayloadSchema(form, context, diagnostics, ref payload);
+        }
+
+        /// <summary>
+        /// Validates and attaches the interaction schema independently of payload codec selection.
+        /// </summary>
+        private protected bool ResolvePayloadSchema(
+            WotAffordanceForm form,
+            WotBindingPlanContext context,
+            ICollection<WotBindingDiagnostic> diagnostics,
+            ref WotPayloadDescriptor payload)
+        {
             WotProjectedAffordance? local = context.ProjectedAffordances.Find(
                 item => item.Kind == form.Kind && item.JsonPointer == form.AffordancePointer());
             WotPayloadSchema? resolvedSchema = local?.PayloadSchema ?? form.PayloadSchema;
