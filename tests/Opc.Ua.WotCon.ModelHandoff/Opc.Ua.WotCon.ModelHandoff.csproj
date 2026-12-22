@@ -1,0 +1,26 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>$(TestsTargetFrameworks)</TargetFrameworks>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="NUnit" />
+    <PackageReference Include="NUnit3TestAdapter" />
+    <ProjectReference Include="..\..\src\Opc.Ua.WotCon\Opc.Ua.WotCon.csproj" />
+    <Content Include="$(WotConModelSource)\Opc.Ua.WoTCon.NodeSet2.xml;$(WotConModelSource)\Opc.Ua.WoTCon.NodeIds.csv"
+             Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+             Condition="'$(WotConModelSource)' != ''" />
+    <Content Include="..\..\src\Opc.Ua.WotCon\Design\Opc.Ua.WotCon.NodeSet2.csv"
+             Link="published-identifiers.csv" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="RequireStagedWotConModel" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(WotConModelSource)' == '' or '$(WotConCloudEvidence)' == '' or
+                      '$(XRegistryC01bRoot)' == '' or '$(C01bCandidates)' == '' or '$(ArtifactsPath)' == '' or
+                      '$(CustomAfterMicrosoftCommonTargets)' != '$(MSBuildProjectDirectory)\WotCon.ModelOverride.targets'"
+           Text="Use the isolated model handoff command in README.md." />
+  </Target>
+</Project>
