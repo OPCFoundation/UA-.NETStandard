@@ -100,6 +100,17 @@ A metadata-only Resource is not the `/meta` view of a payload Resource, and an e
 Version need not have a separate OPC UA Object. The contracts do not establish runtime
 ownership, ancestry, or browse visibility.
 
+The standalone `Opc.Ua.XRegistry.CollectionHandoff.Tests` project builds the staged
+Group projection against an independently generated Cloud436 model. For that run, set
+`CloudC02bModelAssemblies` to the matching framework's model output directory and
+`CloudC02bR04Sources` to the directory containing the reviewed R04
+`RegistryTextFolding.cs` and `RegistryTextFolding.g.cs`. The probe verifies the generated
+folder and Group layout from supplied placement facts. It rejects a Group prepared
+for a different collection and folded sibling folder names without folding exact
+`CollectionName`, `GroupId`, or browse paths. These are structural checks, not
+wire Browse, registration, or recovery tests. The stock server does not compile
+this staged source.
+
 ### State-store publication contract
 
 `IXRegistryStateStore` defines one durable authority. Its checkpoint pairs a complete
