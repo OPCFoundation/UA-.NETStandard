@@ -74,7 +74,7 @@ namespace Opc.Ua.Robotics.Intent.Tests
                 Assert.That(info.Lookups.Programs, Has.Count.EqualTo(1));
                 Assert.That(info.Facets.Base, Is.True);
                 Assert.That(info.Facets.QueuedIntents, Is.True);
-                Assert.That(info.Facets.RealTimeChannels, Is.True);
+                Assert.That(info.Facets.RealTimeChannels, Is.False);
             });
 
             foreach (IntentCapabilityDataType? capability in info.SupportedIntents.ToArray()!)
@@ -131,7 +131,7 @@ namespace Opc.Ua.Robotics.Intent.Tests
                 Assert.That(supportedFacets, Does.Contain("RI-Output"));
                 Assert.That(supportedFacets, Does.Contain("RI-Program"));
                 Assert.That(supportedFacets, Does.Contain("RI-Wait"));
-                Assert.That(supportedFacets, Does.Contain("RI-RealTimeChannel"));
+                Assert.That(supportedFacets, Does.Not.Contain("RI-RealTimeChannel"));
                 Assert.That(supportedFacets, Does.Contain("RI-Queue"));
                 Assert.That(supportedFacets, Does.Contain("RI-Mission"));
                 Assert.That(supportedFacets, Does.Contain("RI-Mission-Horizon"));
@@ -376,37 +376,16 @@ namespace Opc.Ua.Robotics.Intent.Tests
         }
 
         [Test]
-        public async Task RealTimeChannelLeaseExcludesOtherSessionUntilClosed()
+        public async Task NoChannelIsAdvertisedWithoutAFencingProvider()
         {
-            await using ClientContext first = await m_fixture.ConnectAsync("lease-a").ConfigureAwait(false);
-            await using ClientContext second = await m_fixture.ConnectAsync("lease-b").ConfigureAwait(false);
-            RobotIntentControllerClient controller = await first.GetControllerAsync(MainControllerName)
+            await using ClientContext context = await m_fixture.ConnectAsync("unfenced-channel").ConfigureAwait(false);
+            RobotIntentControllerClient controller = await context.GetControllerAsync(MainControllerName)
                 .ConfigureAwait(false);
-            RobotIntentControllerClient secondController = await second.GetControllerAsync(MainControllerName)
-                .ConfigureAwait(false);
-            await using CommandAuthorityLease authority = await WaitForAuthorityAsync(controller)
-                .ConfigureAwait(false);
-
-            RealTimeChannelOpenResult lease = await controller.Transport
-                .OpenRealTimeChannelAsync(ChannelId, 30000.0)
-                .ConfigureAwait(false);
-            RealTimeChannelOpenResult secondLease = await secondController.Transport
-                .OpenRealTimeChannelAsync(ChannelId, 30000.0)
-                .ConfigureAwait(false);
-            bool closed = await controller.Transport.CloseRealTimeChannelAsync(ChannelId).ConfigureAwait(false);
-            await authority.DisposeAsync().ConfigureAwait(false);
-            await using CommandAuthorityLease secondAuthority = await WaitForAuthorityAsync(secondController)
-                .ConfigureAwait(false);
-            RealTimeChannelOpenResult afterClose = await secondController.Transport
-                .OpenRealTimeChannelAsync(ChannelId, 30000.0)
-                .ConfigureAwait(false);
-
+            RobotIntentControllerInfo info = await controller.ReadAsync().ConfigureAwait(false);
             Assert.Multiple(() =>
             {
-                Assert.That(lease.Granted, Is.True);
-                Assert.That(secondLease.Granted, Is.False);
-                Assert.That(closed, Is.True);
-                Assert.That(afterClose.Granted, Is.True);
+                Assert.That(info.RealTimeChannelsSupported, Is.False);
+                Assert.That(info.SupportedFacets.ToArray(), Does.Not.Contain("RI-RealTimeChannel"));
             });
         }
 
@@ -2076,18 +2055,9 @@ namespace Opc.Ua.Robotics.Intent.Tests
                 }
                 controller.AddOutput("Output", global::Opc.Ua.DataTypeIds.Boolean, new Variant(false));
                 controller.AddProgram("Program", "program");
-                IIntentRealTimeChannelBuilder channel = controller.AddRealTimeChannel(
-                    "DeterministicChannel",
-                    ChannelId,
-                    RealTimeTransportEnum.OpcUaFx,
-                    "udp://239.0.0.1:4840");
-                channel.State.NominalRate!.Value = 1000.0;
-                channel.State.PayloadDescriptor!.Value = "joint-positions";
-                channel.State.RequiredMode!.Value = OperationalModeEnum.AutomaticExternal;
-                if (mode != OperationalModeEnum.AutomaticExternal)
-                {
-                    channel.State.Available!.Value = false;
-                }
+                controller.State.Capabilities!.MissionsSupported!.Value = true;
+                controller.State.Capabilities.MissionHorizonSupported!.Value = true;
+                controller.State.Capabilities.MissionBranchingSupported!.Value = true;
             }
 
             private async ValueTask<ApplicationConfiguration> CreateClientConfigurationAsync()
@@ -2243,8 +2213,38 @@ namespace Opc.Ua.Robotics.Intent.Tests
             private readonly IStreamingSubscription m_streaming;
         }
 
-        private sealed class DeterministicExecutor : IIntentExecutor
+        private sealed class DeterministicExecutor : IIntentExecutor, RiServer.IRobotIntentCapabilityProvider
         {
+            public ValueTask<RiServer.RobotIntentProviderCapabilities> GetCapabilitiesAsync(
+                string controllerName, CancellationToken cancellationToken)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return new ValueTask<RiServer.RobotIntentProviderCapabilities>(new RiServer.RobotIntentProviderCapabilities
+                {
+                    Intents =
+                    [
+                        FixtureCapability(RiRobotIntent.DataTypeIds.LinearMoveIntentDataType),
+                        FixtureCapability(RiRobotIntent.DataTypeIds.WaitIntentDataType) with { RetrySupported = true },
+                        FixtureCapability(RiRobotIntent.DataTypeIds.SetOutputIntentDataType),
+                        FixtureCapability(RiRobotIntent.DataTypeIds.CallProgramIntentDataType) with
+                        {
+                            CancelSupported = false
+                        },
+                        FixtureCapability(RiRobotIntent.DataTypeIds.GraspIntentDataType)
+                    ],
+                    Facets =
+                    [
+                        "RI-Base", "RI-Motion-Linear", "RI-Output", "RI-Program", "RI-Wait", "RI-Queue",
+                        "RI-Mission", "RI-Mission-Horizon", "RI-Mission-Branching", "RI-Pause", "RI-Retry"
+                    ]
+                });
+            }
+
+            private static RiServer.DeclaredCapability FixtureCapability(ExpandedNodeId type)
+            {
+                return new RiServer.DeclaredCapability { IntentType = type, PauseSupported = true };
+            }
+
             public ArrayOf<string> CompletedIntentIds
             {
                 get

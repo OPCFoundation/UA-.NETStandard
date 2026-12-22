@@ -126,12 +126,12 @@ namespace Vision.BinPickingCell
                 .WithReady(true)
                 .WithMaxQueueDepth(16)
                 .Accepts<JointMoveIntentDataType>(cancelSupported: true)
-                .Accepts<LinearMoveIntentDataType>(cancelSupported: true, pauseSupported: true)
+                .Accepts<LinearMoveIntentDataType>()
                 .Accepts<PickIntentDataType>(cancelSupported: false)
                 .Accepts<PlaceIntentDataType>(cancelSupported: true)
                 .Accepts<GraspIntentDataType>(cancelSupported: false)
                 .Accepts<ReleaseIntentDataType>(cancelSupported: true)
-                .Accepts<WaitIntentDataType>(cancelSupported: true, pauseSupported: true);
+                .Accepts<WaitIntentDataType>();
 
             controller.State.Capabilities!.MissionsSupported!.Value = true;
             controller.State.Capabilities.BlendingSupported!.Value = false;

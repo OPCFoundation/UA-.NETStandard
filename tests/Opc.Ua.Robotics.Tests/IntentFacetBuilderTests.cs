@@ -583,7 +583,7 @@ namespace Opc.Ua.Robotics.Tests
         }
 
         [Test]
-        public async Task RegisteredControllersAlwaysPublishBaseFacet()
+        public async Task RegisteredControllersPublishAttestedBaseFacet()
         {
             await using var fixture = new IntentFacetServerFixture();
             var runner = new DelegateSetupRunner(async (context, cancellationToken) =>

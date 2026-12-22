@@ -394,7 +394,7 @@ namespace Opc.Ua.Robotics.Server
         {
             root.CreateOrReplaceControllers(SystemContext, null);
             root.CreateOrReplaceSpecificationVersion(SystemContext, null);
-            root.SpecificationVersion!.Value = m_options.SpecificationVersion;
+            root.SpecificationVersion!.Value = kSpecificationVersion;
             if (FindPredefinedNode<NodeState>(root.Controllers!.NodeId) == null)
             {
                 await AddressSpace.AddNodeAsync(root.Controllers, cancellationToken).ConfigureAwait(false);
@@ -416,7 +416,7 @@ namespace Opc.Ua.Robotics.Server
             root.ReferenceTypeId = global::Opc.Ua.ReferenceTypeIds.HasComponent;
             root.CreateOrReplaceControllers(SystemContext, null);
             root.CreateOrReplaceSpecificationVersion(SystemContext, null);
-            root.SpecificationVersion!.Value = m_options.SpecificationVersion;
+            root.SpecificationVersion!.Value = kSpecificationVersion;
             root.AddReference(global::Opc.Ua.ReferenceTypeIds.HasComponent, true, global::Opc.Ua.ObjectIds.Server);
             return root;
         }
@@ -667,6 +667,7 @@ namespace Opc.Ua.Robotics.Server
         private int m_disposalStarted;
 
         private int m_baseDisposeStarted;
+        private const string kSpecificationVersion = "0.4.0";
         private RobotIntentRootState? m_root;
     }
 

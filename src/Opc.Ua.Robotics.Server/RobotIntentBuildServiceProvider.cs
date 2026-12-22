@@ -53,6 +53,11 @@ namespace Opc.Ua.Robotics.Server
 
         internal bool TryGetExecutor(IntentControllerState controller, out IIntentExecutor? executor)
         {
+            if (m_executor != null)
+            {
+                executor = m_executor;
+                return true;
+            }
             if (m_services != null)
             {
                 foreach (RobotIntentControllerExecutorRegistration registration in
