@@ -163,7 +163,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Address Space Events | 004")]
-        [Ignore("Server defect: event item on a Variable returns Bad_NotSupported instead of Bad_AttributeIdInvalid")]
         public async Task MonitorNotifiersWithOneInvalidItemAsync()
         {
             ISession session = await OpenAuxSessionAsync().ConfigureAwait(false);

@@ -1442,6 +1442,30 @@ namespace Opc.Ua
                     }
 
                     return result;
+                case Attributes.AccessLevelEx:
+                    if (!value.TryGetValue(out uint accessLevelEx))
+                    {
+                        return StatusCodes.BadTypeMismatch;
+                    }
+
+                    if ((WriteMask & AttributeWriteMask.AccessLevelEx) == 0)
+                    {
+                        return StatusCodes.BadNotWritable;
+                    }
+
+                    NodeAttributeEventHandler<uint>? onWriteAccessLevelEx = OnWriteAccessLevelEx;
+
+                    if (onWriteAccessLevelEx != null)
+                    {
+                        result = onWriteAccessLevelEx(context, this, ref accessLevelEx);
+                    }
+
+                    if (ServiceResult.IsGood(result))
+                    {
+                        AccessLevelEx = accessLevelEx;
+                    }
+
+                    return result;
                 case Attributes.UserAccessLevel:
                     if (!value.TryGetValue(out byte userAccessLevel))
                     {
