@@ -508,16 +508,29 @@ namespace Opc.Ua.Types.Tests.Wot
             });
         }
 
-        [Test]
-        public void AuthoredRangesMaterializeAsPropertiesOfTheAnnotatedVariable()
+        /// <summary>
+        /// Maps legacy or separate engineering endpoints only onto a declared native Property.
+        /// </summary>
+        [TestCase(false, "0", "100")]
+        [TestCase(true, "0.5", "NaN")]
+        [TestCase(true, "NaN", "NaN")]
+        public void AuthoredEngineeringRangeRequiresDeclaredNativeProperty(bool separate, string low, string high)
         {
+            string range = !separate
+                ? "\"minimum\":0,\"maximum\":100"
+                : "\"@type\":\"uav:separateEngineeringRange\",\"minimum\":10,\"maximum\":90,\"uav:euRange\":" +
+                    (low == "NaN" ? "{}" : "{\"minimum\":0.5}");
             using WotDocument original = ParseThingModel(
-                "\"properties\":{\"speed\":{\"type\":\"number\",\"unit\":\"rpm\"," +
-                "\"minimum\":0,\"maximum\":3600," +
-                "\"uav:instrumentRange\":{\"minimum\":-50,\"maximum\":4200}}}");
+                "\"properties\":{\"speed\":{\"type\":\"integer\",\"uav:id\":\"nsu=urn:test:pump;i=1002\"," +
+                range + ",\"uav:instrumentRange\":{\"minimum\":-50,\"maximum\":4200}}," +
+                "\"other\":{\"type\":\"number\"," + range + "}," +
+                "\"EURange\":{\"type\":\"object\",\"uav:browseName\":\"ua:EURange\"," +
+                "\"uav:mapToType\":\"i=884\",\"uav:componentOf\":[\"nsu=urn:test:pump;i=1002\"]," +
+                "\"links\":[{\"rel\":\"ua:HasTypeDefinition\",\"href\":\"i=68\"}]}}");
 
-            UANodeSet nodeSet = WotNodeSetConverter.ToNodeSet(original);
-
+            WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(original);
+            Assert.That(result.Success, Is.True, WotAnalogTestData.Describe(result.Diagnostics));
+            UANodeSet nodeSet = result.Value!;
             UAVariable speed = Variables(nodeSet).Single(v => v.BrowseName == "1:speed");
             UAVariable euRange = Children(nodeSet, speed.NodeId!)
                 .Single(v => v.BrowseName == "EURange");
@@ -526,12 +539,9 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.Multiple(() =>
             {
                 Assert.That(euRange.DataType, Is.EqualTo("i=884"));
-                Assert.That(euRange.Value!.InnerXml, Does.Contain("<uax:Low>0</uax:Low>"));
-                Assert.That(euRange.Value!.InnerXml, Does.Contain("<uax:High>3600</uax:High>"));
-                Assert.That(
-                    ModellingRuleOf(euRange),
-                    Is.EqualTo("i=78"),
-                    "OPC 10000-8 declares EURange Mandatory on AnalogItemType.");
+                Assert.That(euRange.Value!.InnerXml, Does.Contain($"<uax:Low>{low}</uax:Low>"));
+                Assert.That(euRange.Value!.InnerXml, Does.Contain($"<uax:High>{high}</uax:High>"));
+                Assert.That(Variables(nodeSet).Count(variable => variable.BrowseName == "EURange"), Is.EqualTo(1));
                 Assert.That(instrument.DataType, Is.EqualTo("i=884"));
                 Assert.That(ModellingRuleOf(instrument), Is.EqualTo("i=80"));
                 Assert.That(
@@ -541,6 +551,117 @@ namespace Opc.Ua.Types.Tests.Wot
                 Assert.That(
                     ReferenceTypeTo(nodeSet, speed.NodeId!, euRange.NodeId!),
                     Is.EqualTo("HasProperty"));
+            });
+
+            if (separate)
+            {
+                using WotDocument restored = WotNodeSetConverter.FromNodeSet(nodeSet);
+                JsonElement restoredSpeed = restored.Properties["speed"];
+                Assert.Multiple(() =>
+                {
+                    Assert.That(restoredSpeed.GetProperty("minimum").GetInt32(), Is.EqualTo(10));
+                    Assert.That(restoredSpeed.GetProperty("maximum").GetInt32(), Is.EqualTo(90));
+                    Assert.That(JsonElement.DeepEquals(restoredSpeed.GetProperty("uav:euRange"),
+                        original.Properties["speed"].GetProperty("uav:euRange")), Is.True);
+                });
+            }
+        }
+
+        /// <summary>
+        /// Resolves expanded marker spellings in property scope without changing the sibling's legacy meaning.
+        /// </summary>
+        [TestCase(null, "\"uav:separateEngineeringRange\"")]
+        [TestCase("1.0", "[\"uav:variable\",\"alt:separateEngineeringRange\"]")]
+        [TestCase("1.1", "\"http://opcfoundation.org/UA/WoT-Binding/separateEngineeringRange\"")]
+        public void RangeDeclarationDoesNotReinterpretUnmarkedSibling(string? revision, string type)
+        {
+            using WotDocument original = ParseThingModel(
+                (revision is null ? string.Empty : $"\"uav:bindingVersion\":\"{revision}\",") +
+                "\"properties\":{\"marked\":{\"type\":\"number\",\"@type\":" + type +
+                ",\"@context\":{\"alt\":\"http://opcfoundation.org/UA/WoT-Binding/\"}," +
+                "\"minimum\":0,\"maximum\":100,\"uav:instrumentRange\":{\"minimum\":10,\"maximum\":90}}," +
+                "\"legacy\":{\"type\":\"number\",\"@type\":\"urn:example:Unknown\",\"minimum\":0,\"maximum\":100}}");
+
+            WotConversionResult<UANodeSet> converted = WotNodeSetConverter.ToNodeSetResult(original);
+            Assert.That(converted.Success, Is.True, WotAnalogTestData.Describe(converted.Diagnostics));
+            using WotDocument restored = WotNodeSetConverter.FromNodeSet(converted.Value!);
+            Assert.Multiple(() =>
+            {
+                Assert.That(WotNodeSetConverter.TryReadPropertyEngineeringRange(restored, "marked", out var marked),
+                    Is.True);
+                Assert.That(marked, Is.Null);
+                Assert.That(restored.Properties["marked"].GetProperty("minimum").GetInt32(), Is.Zero);
+                Assert.That(restored.Properties["marked"].GetProperty("maximum").GetInt32(), Is.EqualTo(100));
+                Assert.That(restored.Properties["marked"].TryGetProperty("uav:euRange", out _), Is.False);
+                Assert.That(WotNodeSetConverter.TryReadPropertyEngineeringRange(restored, "legacy", out var legacy),
+                    Is.True);
+                Assert.That(legacy, Is.EqualTo(((double?)0, (double?)100)));
+                Assert.That(Variables(converted.Value!).Any(variable => variable.BrowseName == "EURange"), Is.False);
+            });
+        }
+
+        /// <summary>
+        /// Rejects the declaration outside a property affordance.
+        /// </summary>
+        [TestCase("\"@type\":[\"tm:ThingModel\",\"uav:objectType\",\"uav:separateEngineeringRange\"]",
+            "/@type")]
+        [TestCase("\"actions\":{\"run\":{\"@type\":\"uav:separateEngineeringRange\"}}",
+            "/actions/run/@type")]
+        [TestCase("\"properties\":{\"p\":{\"items\":{\"@type\":\"uav:separateEngineeringRange\"}}}",
+            "/properties/p/items/@type")]
+        public void RangeDeclarationIsRejectedOutsidePropertyAffordance(string members, string pointer)
+        {
+            WotConversionResult<UANodeSet> result = Convert(members);
+            Assert.That(result.Diagnostics.Any(diagnostic =>
+                diagnostic.Code == WotDiagnosticCode.InvalidModelVocabularyValue &&
+                diagnostic.Location?.JsonPointer == pointer), Is.True, WotAnalogTestData.Describe(result.Diagnostics));
+        }
+
+        /// <summary>
+        /// Keeps a rebound compact type and a literal type value from establishing a processing scope.
+        /// </summary>
+        [Test]
+        public void ForeignAndLiteralRangeMarkersDoNotChangeLegacyBounds()
+        {
+            using WotDocument original = ParseThingModel(
+                """
+                "properties":{
+                  "p":{"@context":{"uav":"urn:other:"},"@type":"uav:separateEngineeringRange",
+                       "type":"number","minimum":0,"maximum":100},
+                  "literal":{"type":"object","default":{"@type":"uav:separateEngineeringRange"}}
+                }
+                """);
+
+            WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(original);
+            Assert.That(result.Success, Is.True, WotAnalogTestData.Describe(result.Diagnostics));
+            Assert.That(WotNodeSetConverter.TryReadPropertyEngineeringRange(original, "p", out var range), Is.True);
+            Assert.That(range, Is.EqualTo(((double?)0, (double?)100)));
+        }
+
+        /// <summary>
+        /// Validates payload bounds independently of an ordered separate range and keeps named bounds payload-only.
+        /// </summary>
+        [Test]
+        public void NamedPayloadBoundsAndSeparateEngineeringEndpointsAreIndependent()
+        {
+            using WotDocument document = ParseThingModel(
+                """
+                "properties":{
+                  "named":{"type":"integer","uav:typeName":"ua:Int32","minimum":0,"maximum":100},
+                  "reversed":{"type":"number","@type":"uav:separateEngineeringRange",
+                              "minimum":2,"maximum":1,"uav:euRange":{"minimum":0,"maximum":100}}
+                }
+                """);
+            WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(WotNodeSetConverter.TryReadPropertyEngineeringRange(document, "named", out var named),
+                    Is.True);
+                Assert.That(named, Is.Null);
+                Assert.That(result.Diagnostics
+                    .Single(diagnostic => diagnostic.Code == WotDiagnosticCode.InvalidRangeValue)
+                    .Location?.JsonPointer, Is.EqualTo("/properties/reversed/minimum"));
             });
         }
 
@@ -743,17 +864,49 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Accepts engineering metadata whose endpoints are ordered or omitted.
         /// </summary>
-        [TestCase("\"minimum\":0")]
-        [TestCase("\"maximum\":10")]
-        [TestCase("\"minimum\":0,\"maximum\":10")]
-        public void OrderedOrPartialSeparateEngineeringRangeIsAccepted(string endpoints)
+        [TestCase("", null, null)]
+        [TestCase("\"minimum\":0.5", 0.5, null)]
+        [TestCase("\"maximum\":10", null, 10d)]
+        [TestCase("\"minimum\":0.5,\"maximum\":10", 0.5, 10d)]
+        public void OrderedOrPartialSeparateEngineeringRangeIsAccepted(string endpoints, double? low, double? high)
+        {
+            using WotDocument document = ParseThingModel(
+                "\"properties\":{\"speed\":{\"type\":\"number\",\"uav:euRange\":{" + endpoints + "}}}");
+            WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
+
+            Assert.That(result.Success, Is.True, WotAnalogTestData.Describe(result.Diagnostics));
+            using WotDocument restored = WotNodeSetConverter.FromNodeSet(result.Value!);
+            Assert.Multiple(() =>
+            {
+                Assert.That(WotNodeSetConverter.TryReadPropertyEngineeringRange(restored, "speed", out var range),
+                    Is.True);
+                Assert.That(range, Is.EqualTo((low, high)));
+                Assert.That(JsonElement.DeepEquals(restored.Properties["speed"].GetProperty("uav:euRange"),
+                    document.Properties["speed"].GetProperty("uav:euRange")), Is.True);
+            });
+        }
+
+        /// <summary>
+        /// Rejects invalid engineering input without substituting a nearby payload bound.
+        /// </summary>
+        [TestCase("null", "uav:euRange")]
+        [TestCase("{\"minimum\":null}", "uav:euRange/minimum")]
+        [TestCase("{\"maximum\":\"100\"}", "uav:euRange/maximum")]
+        [TestCase("{\"minimum\":1e400}", "uav:euRange/minimum")]
+        [TestCase("{\"minimum\":9007199254740993}", "uav:euRange/minimum")]
+        [TestCase("{\"minimum\":1e-400}", "uav:euRange/minimum")]
+        [TestCase("{\"minimum\":120}", "uav:instrumentRange")]
+        [TestCase("{\"maximum\":-1}", "uav:instrumentRange")]
+        public void InvalidSeparateEngineeringRangeIdentifiesTheOffendingMember(string annotation, string pointer)
         {
             WotConversionResult<UANodeSet> result = Convert(
-                "\"properties\":{\"speed\":{\"type\":\"number\",\"uav:euRange\":{" + endpoints + "}}}");
+                "\"properties\":{\"speed\":{\"type\":\"number\",\"@type\":\"uav:separateEngineeringRange\"," +
+                "\"minimum\":0,\"maximum\":100,\"uav:instrumentRange\":{\"minimum\":0,\"maximum\":100}," +
+                "\"uav:euRange\":" + annotation + "}}");
 
-            Assert.That(result.Diagnostics.Any(diagnostic =>
-                diagnostic.Code == WotDiagnosticCode.InvalidRangeValue), Is.False,
-                WotAnalogTestData.Describe(result.Diagnostics));
+            Assert.That(result.Success, Is.False);
+            Assert.That(result.Diagnostics.Any(diagnostic => diagnostic.Code == WotDiagnosticCode.InvalidRangeValue &&
+                diagnostic.Location?.JsonPointer == "/properties/speed/" + pointer), Is.True);
         }
 
         [Test]
@@ -865,8 +1018,6 @@ namespace Opc.Ua.Types.Tests.Wot
                 .Single(v => v.BrowseName!.EndsWith(":PumpSpeed", StringComparison.Ordinal));
             UAVariable unit = Children(result.Value!, pumpSpeed.NodeId!)
                 .Single(v => v.BrowseName == "EngineeringUnits");
-            UAVariable euRange = Children(result.Value!, pumpSpeed.NodeId!)
-                .Single(v => v.BrowseName == "EURange");
             UAVariable instrument = Children(result.Value!, pumpSpeed.NodeId!)
                 .Single(v => v.BrowseName == "InstrumentRange");
             Assert.Multiple(() =>
@@ -875,7 +1026,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 Assert.That(
                     unit.Value!.InnerXml,
                     Does.Contain("<uax:UnitId>5340017</uax:UnitId>"));
-                Assert.That(euRange.Value!.InnerXml, Does.Contain("<uax:High>3600</uax:High>"));
+                Assert.That(Children(result.Value!, pumpSpeed.NodeId!).Any(v => v.BrowseName == "EURange"), Is.False);
                 Assert.That(
                     instrument.Value!.InnerXml,
                     Does.Contain("<uax:High>4200</uax:High>"));

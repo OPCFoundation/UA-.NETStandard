@@ -76,7 +76,6 @@ namespace Opc.Ua.Wot
                 ValidateDecimalPlaces(node, parentPointer, diagnostics);
                 ValidateUnitProperty(document, node, affordance.Key, parentPointer, diagnostics);
                 ValidateEngineeringUnits(node, parentPointer, diagnostics);
-                ValidateRanges(node, parentPointer, diagnostics);
                 ValidateValueRank(node, parentPointer, diagnostics);
                 ValidateLocalizedText(document, node, parentPointer, diagnostics);
                 ValidateAbsoluteIriTerm(node, "uav:semanticId", parentPointer, diagnostics);
@@ -279,8 +278,39 @@ namespace Opc.Ua.Wot
         }
 
         /// <summary>
-        /// Validates the engineering and instrument ranges of WoT Binding
-        /// Sections 6.4.1 and 7.
+        /// Validates engineering-range scope and value before any readable or archived mapping.
+        /// </summary>
+        private static void ValidateEngineeringRangeDeclarations(WotDocument document, List<WotDiagnostic> diagnostics)
+        {
+            WalkDocument(document.RootElement, string.Empty, (element, pointer) =>
+            {
+                if (IsPropertyAffordancePointer(pointer))
+                {
+                    ValidateRanges(document, element, pointer, diagnostics);
+                    return;
+                }
+                if (HasSeparateEngineeringRangeDeclaration(document, element))
+                {
+                    ReportPlacement("@type", SeparateEngineeringRangeTerm);
+                }
+                if (element.TryGetProperty(EuRangeTerm, out _))
+                {
+                    ReportPlacement(EuRangeTerm, EuRangeTerm);
+                }
+
+                void ReportPlacement(string member, string term)
+                {
+                    diagnostics.Add(new WotDiagnostic(
+                        WotDiagnosticSeverity.Error,
+                        WotDiagnosticCode.InvalidModelVocabularyValue,
+                        $"The {term} declaration belongs directly on a property affordance.",
+                        WotLocation.FromPointer(pointer + "/" + member)));
+                }
+            }, skipLiteralData: true);
+        }
+
+        /// <summary>
+        /// Validates independent payload bounds, engineering endpoints and their containment by InstrumentRange.
         /// </summary>
         /// <remarks>
         /// An engineering range outside what the instrument can measure is not
@@ -288,55 +318,28 @@ namespace Opc.Ua.Wot
         /// rather than assumed.
         /// </remarks>
         private static void ValidateRanges(
+            WotDocument document,
             JsonElement element,
             string parentPointer,
             List<WotDiagnostic> diagnostics)
         {
-            bool hasMinimum = element.TryGetProperty(MinimumMember, out JsonElement minimum);
-            bool hasMaximum = element.TryGetProperty(MaximumMember, out JsonElement maximum);
-            WotRange? euRange = null;
-            if (hasMinimum &&
-                hasMaximum &&
-                minimum.ValueKind == JsonValueKind.Number &&
-                maximum.ValueKind == JsonValueKind.Number)
+            bool reversedPayload = IsReversed(element);
+            if (reversedPayload)
             {
-                if (!TryReadRangeMembers(element, out WotRange range))
-                {
-                    diagnostics.Add(new WotDiagnostic(
-                        WotDiagnosticSeverity.Error,
-                        WotDiagnosticCode.InvalidRangeValue,
-                        "The minimum of a DataSchema shall not exceed its maximum; " +
-                        "the two carry the OPC UA EURange of the Variable the " +
-                        "affordance projects (WoT Binding Section 7).",
-                        WotLocation.FromPointer(parentPointer + "/" + MinimumMember)));
-                }
-                else if (!UsesSeparateEngineeringRange(element))
-                {
-                    euRange = range;
-                }
+                diagnostics.Add(new WotDiagnostic(
+                    WotDiagnosticSeverity.Error,
+                    WotDiagnosticCode.InvalidRangeValue,
+                    "The minimum of a property payload schema shall not exceed its maximum.",
+                    WotLocation.FromPointer(parentPointer + "/" + MinimumMember)));
             }
-            if (element.TryGetProperty(EuRangeTerm, out JsonElement engineeringRange) &&
-                engineeringRange.ValueKind == JsonValueKind.Object)
+            if (!TryReadPropertyEngineeringRange(document, element, out var euRange, out string? invalidMember) &&
+                !(invalidMember == MinimumMember && reversedPayload))
             {
-                double low = engineeringRange.TryGetProperty(MinimumMember, out JsonElement lowEndpoint) &&
-                    lowEndpoint.ValueKind == JsonValueKind.Number && lowEndpoint.TryGetDouble(out double lowValue)
-                    ? lowValue : double.NaN;
-                double high = engineeringRange.TryGetProperty(MaximumMember, out JsonElement highEndpoint) &&
-                    highEndpoint.ValueKind == JsonValueKind.Number && highEndpoint.TryGetDouble(out double highValue)
-                    ? highValue : double.NaN;
-                if (low > high)
-                {
-                    diagnostics.Add(new WotDiagnostic(
-                        WotDiagnosticSeverity.Error,
-                        WotDiagnosticCode.InvalidRangeValue,
-                        $"The minimum of {EuRangeTerm} shall not exceed its maximum " +
-                        "(WoT Binding Section 6.4.1).",
-                        WotLocation.FromPointer(parentPointer + "/" + EuRangeTerm + "/" + MinimumMember)));
-                }
-                else
-                {
-                    euRange = new WotRange(low, high);
-                }
+                diagnostics.Add(new WotDiagnostic(
+                    WotDiagnosticSeverity.Error,
+                    WotDiagnosticCode.InvalidRangeValue,
+                    "Engineering range endpoints must be finite, ordered, and agree with any established legacy range.",
+                    WotLocation.FromPointer(parentPointer + "/" + invalidMember)));
             }
             if (!element.TryGetProperty(InstrumentRangeTerm, out JsonElement declared))
             {
@@ -355,16 +358,21 @@ namespace Opc.Ua.Wot
                 return;
             }
             if (euRange is { } engineering &&
-                (engineering.Low < instrument.Low || engineering.High > instrument.High))
+                (Outside(engineering.Minimum) || Outside(engineering.Maximum)))
             {
                 diagnostics.Add(new WotDiagnostic(
                     WotDiagnosticSeverity.Error,
                     WotDiagnosticCode.InvalidRangeValue,
-                    "The engineering range the DataSchema states is not contained " +
+                    "A supplied engineering endpoint is not contained " +
                     $"in its {InstrumentRangeTerm}. An engineering range outside " +
                     "what the instrument can measure is not a fact about any " +
                     "instrument (WoT Binding Section 6.4.1).",
                     WotLocation.FromPointer(pointer)));
+            }
+
+            bool Outside(double? endpoint)
+            {
+                return endpoint < instrument.Low || endpoint > instrument.High;
             }
         }
 

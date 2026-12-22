@@ -256,7 +256,7 @@ them.
 | `uav:containedIn` (Section 6.3) | **Default** / **Fails** | Absent: no parent is recorded. Malformed (not a non-empty string, or naming the type itself, which is a cycle): `InvalidContainment` error. The reciprocal "the named composite exists" check is cross-document and out of scope for the single-document converter, which validates range and self-cycle only. Present and valid: preserved via residue. |
 | `uav:unitProperty` (Section 6.4) | **Default** / **Fails** | Absent: the affordance names no unit Property. Malformed (not a canonical RFC 6901 pointer of the form `/properties/<name>`, naming the affordance that carries it, or resolving to something other than a sibling property affordance whose DataSchema `type` is `string`): `InvalidUnitPointer` error. Present and valid: the named affordance becomes the annotated Variable's own `EngineeringUnits` Property (`HasProperty`), unless it states its own `uav:componentOf`. |
 | `uav:engineeringUnits` (Section 6.4.1) | **Default** / **Fails** | Absent: no `EUInformation` value is materialized. Malformed (not an object carrying `namespaceUri`, an integer `unitId` and `displayName`): `InvalidEngineeringUnits` error. Present and valid: the affordance's Variable gets `DataType` `EUInformation` (`i=887`) — unless `uav:mapToType` pins another — and a `Value` holding the `EUInformation` in its default XML encoding (`i=888`). |
-| `minimum` / `maximum` (Section 6.4.1) | **Default** / **Fails** | Absent, or only one of the two: no `EURange` Property is materialized. `minimum` above `maximum`: `InvalidRangeValue` error. Present and valid: an `EURange` Property (`Range` `i=884`, `HasTypeDefinition` `PropertyType`, `HasModellingRule` `Mandatory`, NodeId `ns=1;s=/nsu=<escaped model NamespaceUri>;<rootLocal>/nsu=<escaped model NamespaceUri>;<propertyLocal>/EURange` (Annex G.1)) holding the interval, or the value of the `EURange` affordance the document authored itself. |
+| `minimum` / `maximum` and `uav:euRange` | **Default** / **Fails** | A property with `@type: uav:separateEngineeringRange` has payload-only bounds; `uav:euRange` carries any engineering endpoints. The revision string alone does not change established legacy bounds. Reversed bounds, non-finite engineering endpoints, and disagreement with an established native `EURange` are reported. No native `EURange` Property is created from range metadata alone. |
 | `uav:instrumentRange` (Section 6.4.1) | **Default** / **Fails** | Absent: no `InstrumentRange` Property. Malformed, or an engineering range not contained in it: `InvalidRangeValue` error. Present and valid: an `InstrumentRange` Property (`Range` `i=884`, `HasModellingRule` `Optional`) holding the interval. |
 | `uav:scaleFactor` (Section 6.4) | **Default** / **Fails** | Absent: identity scaling (factor `1`). Malformed (not a non-zero number): `InvalidModelVocabularyValue` error. Present and valid: preserved via residue. It is a static presentation and transport transform, never derived from — nor used to derive — `EngineeringUnits`, `EURange` or `InstrumentRange`. |
 | `uav:decimalPlaces` (Section 6.4) | **Default** / **Fails** | Absent: no rounding is recorded. Malformed (not an integer greater than or equal to zero; `2.0` is rejected as a non-integer literal): `InvalidModelVocabularyValue` error. Present and valid: preserved via residue. |
@@ -854,10 +854,12 @@ provider in DI; direct converter calls have the same fallback. A quantity kind
 returned by `UnitMappingProvider` takes precedence over contextual enrichment;
 an authored QUDT annotation takes precedence over either provider.
 
-`unit`, `uav:unitProperty`, `uav:engineeringUnits`, `minimum`/`maximum` and
-`uav:instrumentRange` are **mapped**, not carried: each names a Property Node
-of an `AnalogUnitType` or `AnalogItemType` Variable, and both directions
-materialize it.
+The converter maps units, engineering endpoints and instrument limits to
+distinct OPC UA facts. On a property affordance, the expanded type
+`http://opcfoundation.org/UA/WoT-Binding/separateEngineeringRange` makes
+`minimum` and `maximum` payload-only constraints. Aliases resolve in that
+property's JSON-LD context. Siblings and unmarked legacy bounds retain their
+meaning regardless of the Binding revision string.
 
 The [export tool](WotExportTool.md#payload-schemas-and-engineering-metadata)
 uses named value schemas with separate `uav:euRange` engineering metadata and
@@ -903,10 +905,13 @@ a fact about the machine representation rather than an engineering range.
 **WoT to NodeSet.** `uav:engineeringUnits` materializes the `EUInformation`
 value; `uav:unitProperty` makes the affordance it names a `HasProperty` child of
 the annotated Variable, unless that affordance states its own `uav:componentOf`;
-`minimum`/`maximum` and `uav:instrumentRange` materialize `EURange` and
-`InstrumentRange` Properties (`Range` `i=884`, `PropertyType`), or fill in the
-value of the Node an authored `EURange`/`InstrumentRange` affordance already
-produced.
+`uav:instrumentRange` materializes the `InstrumentRange` Property. Valid legacy
+engineering bounds or explicit `uav:euRange` fill an established, declared
+`EURange` only. In `uav:euRange`, an omitted endpoint is unknown, an empty
+object has two unknown endpoints, and a missing annotation advertises no
+separate range. Without native ownership evidence the converter retains this
+JSON as residue instead of creating a Property. A preserved native value
+remains authoritative and contradictory supplied endpoints are reported.
 
 `uav:scaleFactor` and `uav:decimalPlaces` stay readable annotations carried
 through residue. Section 6.4 describes them as a static presentation and

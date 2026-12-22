@@ -263,21 +263,32 @@ namespace Opc.Ua.Wot
         }
 
         /// <summary>
-        /// Separates regenerated engineering metadata before restoring named payload constraints.
+        /// Removes regenerated legacy bounds before restoring independent authored range facts.
         /// </summary>
-        private static void PrepareNamedValueProjections(JsonNode root, List<Entry> entries)
+        private static void PrepareRangeProjections(
+            JsonNode root, List<Entry> entries, WotNodeSetConverterOptions options, List<WotDiagnostic> diagnostics)
         {
             if (root["properties"] is not JsonObject properties)
             {
                 return;
             }
             var pointers = new HashSet<string>(entries.Select(entry => entry.Pointer), StringComparer.Ordinal);
+            using WotDocument? declarations = properties.Any(property =>
+                property.Value is JsonObject value &&
+                (value.ContainsKey("minimum") || value.ContainsKey("maximum")) &&
+                pointers.Contains("/properties/" + Escape(property.Key) + "/@type"))
+                ? ReadResidueCandidate(root, "/properties", options, diagnostics)
+                : null;
             foreach ((string name, JsonNode? value) in properties)
             {
                 string pointer = "/properties/" + Escape(name);
+                bool hasAuthoredRange = pointers.Contains(pointer + "/" + WotNodeSetConverter.EuRangeTerm);
+                bool named = pointers.Contains(pointer + "/uav:typeName");
+                bool marked = declarations is not null &&
+                    declarations.Properties.TryGetValue(name, out JsonElement carryingProperty) &&
+                    WotNodeSetConverter.HasSeparateEngineeringRangeDeclaration(declarations, carryingProperty);
                 if (value is not JsonObject property ||
-                    (!pointers.Contains(pointer + "/uav:typeName") &&
-                        !pointers.Contains(pointer + "/" + WotNodeSetConverter.EuRangeTerm)))
+                    (!named && !hasAuthoredRange && !marked))
                 {
                     continue;
                 }
@@ -290,14 +301,17 @@ namespace Opc.Ua.Wot
                         range[endpoint] = bound;
                     }
                 }
-                if (range.Count > 0)
+                if (range.Count > 0 && named && !hasAuthoredRange && !marked)
                 {
                     property[WotNodeSetConverter.EuRangeTerm] = range;
                 }
-                property.Remove(WotNodeSetConverter.UnitPropertyTerm);
-                if (property.ContainsKey(WotNodeSetConverter.EngineeringUnitsTerm))
+                if (named)
                 {
-                    property.Remove("default");
+                    property.Remove(WotNodeSetConverter.UnitPropertyTerm);
+                    if (property.ContainsKey(WotNodeSetConverter.EngineeringUnitsTerm))
+                    {
+                        property.Remove("default");
+                    }
                 }
             }
         }
@@ -376,10 +390,27 @@ namespace Opc.Ua.Wot
                 return generatedJson;
             }
 
-            PrepareNamedValueProjections(root, entries);
             var rawValues = new Dictionary<JsonNode, RawValue>();
             using var generatedDocument = WotDocument.FromOwnedBytes(generatedJson, options);
-            foreach (Entry entry in entries)
+            foreach (Entry entry in entries.Where(IsRangeContext))
+            {
+                ApplyResidue(entry);
+            }
+            PrepareRangeProjections(root, entries, options, diagnostics);
+            foreach (Entry entry in entries.Where(entry => !IsRangeContext(entry)))
+            {
+                ApplyResidue(entry);
+            }
+
+            static bool IsRangeContext(Entry entry)
+            {
+                return entry.Pointer is "/@context" or "/@context/-" ||
+                    (entry.Pointer.StartsWith("/properties/", StringComparison.Ordinal) &&
+                        entry.Pointer.EndsWith("/@type", StringComparison.Ordinal) &&
+                        ParsePointer(entry.Pointer).Length == 3);
+            }
+
+            void ApplyResidue(Entry entry)
             {
                 JsonNode? value;
                 try
@@ -400,7 +431,7 @@ namespace Opc.Ua.Wot
                         WotDiagnosticCode.ResidueInvalid,
                         $"Residue at '{entry.Pointer}' is not valid JSON: {ex.Message}",
                         WotLocation.FromPointer(entry.Pointer)));
-                    continue;
+                    return;
                 }
                 if (value is null && !string.Equals(entry.Json, "null", StringComparison.Ordinal))
                 {
@@ -409,7 +440,7 @@ namespace Opc.Ua.Wot
                         WotDiagnosticCode.ResidueInvalid,
                         $"Residue at '{entry.Pointer}' could not be parsed.",
                         WotLocation.FromPointer(entry.Pointer)));
-                    continue;
+                    return;
                 }
                 JsonNode? applied = entry.LinkRel is not null
                     ? ApplyLinkEntry(root, entry, value, diagnostics)
@@ -575,6 +606,8 @@ namespace Opc.Ua.Wot
             var scalarContext = new WotNodeSetConverter.ReadableScalarContext(
                 schemaContext ?? nodeSet, maxDepth: options.MaxJsonDepth,
                 maxJsonDocumentSize: options.MaxJsonDocumentSize);
+            HashSet<string> representedBounds = WotNodeSetConverter.GetRepresentedLegacyEngineeringBounds(
+                document, nodeSet);
             var schemas = new HashSet<JsonElement>(document.ElementComparer);
             foreach (JsonElement schema in WotNodeSetConverter.ReadDataSchemaOccurrences(document))
             {
@@ -617,7 +650,8 @@ namespace Opc.Ua.Wot
                         CaptureAffordanceMap(
                             document, root, property.Value, pointer, property.Name, entries,
                             resolvedDefinitionBinding ?? ResolveDefinitionBinding, ResolveLocalizedContext,
-                            options.UnitMappingProvider, options.QuantityKindMappingProvider, scalarContext);
+                            options.UnitMappingProvider, options.QuantityKindMappingProvider, scalarContext,
+                            representedBounds);
                         break;
                     case "links":
                         CaptureLinks(property.Value, pointer, entries);
@@ -987,7 +1021,8 @@ namespace Opc.Ua.Wot
             Func<JsonElement, string?> resolveLocalizedContext,
             IWotUnitMappingProvider? unitMappingProvider,
             IWotQuantityKindMappingProvider? quantityKindMappingProvider,
-            WotNodeSetConverter.ReadableScalarContext scalarContext)
+            WotNodeSetConverter.ReadableScalarContext scalarContext,
+            HashSet<string> representedBounds)
         {
             if (map.ValueKind != JsonValueKind.Object)
             {
@@ -1164,6 +1199,13 @@ namespace Opc.Ua.Wot
                                     property.Value);
                             }
                             break;
+                        case WotNodeSetConverter.MinimumMember:
+                        case WotNodeSetConverter.MaximumMember:
+                            if (!isProperty || !representedBounds.Contains(affordance.Name))
+                            {
+                                Add(entries, affordancePointer + "/" + Escape(property.Name), property.Value);
+                            }
+                            break;
                         case WotNodeSetConverter.UnitMember:
                             // Section 6.4 takes the engineering unit from the
                             // EUInformation of the Property the unit pointer
@@ -1200,23 +1242,6 @@ namespace Opc.Ua.Wot
                             // kept, so an invalid document keeps what it said.
                             if (!WotNodeSetConverter.MapsLocalizedText(
                                 affordance.Value, property.Name))
-                            {
-                                Add(
-                                    entries,
-                                    affordancePointer + "/" + Escape(property.Name),
-                                    property.Value);
-                            }
-                            break;
-                        case WotNodeSetConverter.MinimumMember:
-                        case WotNodeSetConverter.MaximumMember:
-                            // Section 6.4.1 maps the pair onto the Variable's
-                            // own EURange Property, so carrying them here as
-                            // well would state one interval twice. A lone or
-                            // reversed bound is not mapped and is kept, and
-                            // neither is a bound on an affordance kind that
-                            // projects no Variable.
-                            if (!isProperty ||
-                                !WotNodeSetConverter.MapsEuRange(affordance.Value))
                             {
                                 Add(
                                     entries,
