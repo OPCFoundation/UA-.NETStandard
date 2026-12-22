@@ -1717,7 +1717,7 @@ htpbV70/jg==</ByteString></Value>
     </References>
       <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"><XmlElement xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd"><n0:Elefant Erdbeere="蓝色" Zitrone="猫大象" Pfirsich="草莓" Kuh="白色" xmlns:n0="http://Schwarz"><n0:Hund>猫 红色 桃子% 石灰- 龙 菠萝 菠萝. 柠檬 马 香蕉 紫色 猪! 鼠 猪&gt; 大象[</n0:Hund><n0:Limette>芒果 黄色 菠萝 猴子# 狗[ 草莓&lt; 石灰. 鼠[ 龙 蓝色; 黄色 石灰 黑色 鼠 石灰; 蛇 芒果; 鼠 香蕉] 白色; 黄色` 蓝色 芒果 香蕉) 母牛" 猴子 黄色; 绵羊 红色[ 黄色</n0:Limette></n0:Elefant></XmlElement></Value>
   </UAVariable>
-  <UAVariable NodeId="ns=1;s=Scalar_Static_Decimal" BrowseName="1:Scalar_Static_Decimal" WriteMask="96" UserWriteMask="96" ParentNodeId="ns=1;s=Scalar_Static" DataType="i=17861" AccessLevel="15" Historizing="true">
+  <UAVariable NodeId="ns=1;s=Scalar_Static_Decimal" BrowseName="1:Scalar_Static_Decimal" WriteMask="96" UserWriteMask="96" ParentNodeId="ns=1;s=Scalar_Static" DataType="i=50" AccessLevel="15" Historizing="true">
     <DisplayName Locale="en">Decimal</DisplayName>
     <Description>Default Description</Description>
     <References>
@@ -1725,7 +1725,6 @@ htpbV70/jg==</ByteString></Value>
       <Reference ReferenceType="HasTypeDefinition">i=63</Reference>
       <Reference ReferenceType="Organizes" IsForward="false">ns=1;s=Scalar_Static</Reference>
     </References>
-      <Value xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"><ExtensionObject xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd"><TypeId><Identifier>i=17862</Identifier></TypeId><Body><DecimalDataType><Scale>100</Scale><Value>ed/i8XQlo6Dl4EbvyiT9g4kdEaG14ww=</Value></DecimalDataType></Body></ExtensionObject></Value>
   </UAVariable>
   <UAObject NodeId="ns=1;s=Scalar_Static_Decimal_HA Configuration" BrowseName="HA Configuration" ParentNodeId="ns=1;s=Scalar_Static_Decimal">
     <DisplayName>HA Configuration</DisplayName>
@@ -58727,6 +58726,7 @@ ucclQekzV2XU/r54d++wA0fvXZkJ9Kqh7A93bFFRYA==</ByteString></Value>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=1;s=DataAccess_ArrayItemType_YArray</Reference>
     </References>
+    <Value><LocalizedText xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd"><Locale>en</Locale><Text>YArray</Text></LocalizedText></Value>
   </UAVariable>
   <UAVariable NodeId="ns=1;s=DataAccess_ArrayItemType_DataAccess_ArrayItemType_YArray_AxisScaleType" BrowseName="AxisScaleType" ParentNodeId="ns=1;s=DataAccess_ArrayItemType_YArray" DataType="i=12077">
     <DisplayName>AxisScaleType</DisplayName>
@@ -58779,6 +58779,7 @@ ucclQekzV2XU/r54d++wA0fvXZkJ9Kqh7A93bFFRYA==</ByteString></Value>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=1;s=DataAccess_ArrayItemType_XYArray</Reference>
     </References>
+    <Value><LocalizedText xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd"><Locale>en</Locale><Text>XYArray</Text></LocalizedText></Value>
   </UAVariable>
   <UAVariable NodeId="ns=1;s=DataAccess_ArrayItemType_DataAccess_ArrayItemType_XYArray_AxisScaleType" BrowseName="AxisScaleType" ParentNodeId="ns=1;s=DataAccess_ArrayItemType_XYArray" DataType="i=12077">
     <DisplayName>AxisScaleType</DisplayName>
@@ -58840,6 +58841,7 @@ ucclQekzV2XU/r54d++wA0fvXZkJ9Kqh7A93bFFRYA==</ByteString></Value>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=1;s=DataAccess_ArrayItemType_Image</Reference>
     </References>
+    <Value><LocalizedText xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd"><Locale>en</Locale><Text>Image</Text></LocalizedText></Value>
   </UAVariable>
   <UAVariable NodeId="ns=1;s=DataAccess_ArrayItemType_DataAccess_ArrayItemType_Image_AxisScaleType" BrowseName="AxisScaleType" ParentNodeId="ns=1;s=DataAccess_ArrayItemType_Image" DataType="i=12077">
     <DisplayName>AxisScaleType</DisplayName>
@@ -58910,6 +58912,7 @@ ucclQekzV2XU/r54d++wA0fvXZkJ9Kqh7A93bFFRYA==</ByteString></Value>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=1;s=DataAccess_ArrayItemType_Cube</Reference>
     </References>
+    <Value><LocalizedText xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd"><Locale>en</Locale><Text>Cube</Text></LocalizedText></Value>
   </UAVariable>
   <UAVariable NodeId="ns=1;s=DataAccess_ArrayItemType_DataAccess_ArrayItemType_Cube_AxisScaleType" BrowseName="AxisScaleType" ParentNodeId="ns=1;s=DataAccess_ArrayItemType_Cube" DataType="i=12077">
     <DisplayName>AxisScaleType</DisplayName>
@@ -58962,6 +58965,7 @@ ucclQekzV2XU/r54d++wA0fvXZkJ9Kqh7A93bFFRYA==</ByteString></Value>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
       <Reference ReferenceType="HasProperty" IsForward="false">ns=1;s=DataAccess_ArrayItemType_NDimension</Reference>
     </References>
+    <Value><LocalizedText xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd"><Locale>en</Locale><Text>NDimension</Text></LocalizedText></Value>
   </UAVariable>
   <UAVariable NodeId="ns=1;s=DataAccess_ArrayItemType_DataAccess_ArrayItemType_NDimension_AxisScaleType" BrowseName="AxisScaleType" ParentNodeId="ns=1;s=DataAccess_ArrayItemType_NDimension" DataType="i=12077">
     <DisplayName>AxisScaleType</DisplayName>
