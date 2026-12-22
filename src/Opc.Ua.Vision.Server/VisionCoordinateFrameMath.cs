@@ -204,6 +204,50 @@ namespace Opc.Ua.Vision.Server
             return sourceToTarget;
         }
 
+        /// <summary>
+        /// Captures and validates the owned transform that a builder will publish.
+        /// </summary>
+        internal static VisionPose3DDataType CaptureForPublication(
+            VisionPose3DDataType transform, string fallbackFrameId)
+        {
+            if (transform == null)
+            {
+                throw new ArgumentNullException(nameof(transform));
+            }
+            var snapshot = new VisionPose3DDataType
+            {
+                FrameId = string.IsNullOrEmpty(transform.FrameId) ? fallbackFrameId : transform.FrameId,
+                Position = transform.Position.ToArray().ToArrayOf(),
+                Orientation = transform.Orientation.ToArray().ToArrayOf(),
+                Covariance = transform.Covariance.ToArray().ToArrayOf()
+            };
+            if (!IsUnitOrientation(snapshot.Orientation.Span))
+            {
+                throw new ServiceResultException(StatusCodes.BadConfigurationError,
+                    "A Vision transform must have a finite unit quaternion in Orientation.");
+            }
+            if (snapshot.Covariance.Count is not (0 or 36))
+            {
+                throw new ServiceResultException(StatusCodes.BadConfigurationError,
+                    "A Vision transform must have zero or 36 Covariance entries.");
+            }
+            return snapshot;
+        }
+
+        private static bool IsUnitOrientation(ReadOnlySpan<double> orientation)
+        {
+            if (orientation.Length != OrientationLength)
+            {
+                return false;
+            }
+            double normSquared = 0;
+            foreach (double component in orientation)
+            {
+                normSquared += component * component;
+            }
+            return Math.Abs(Math.Sqrt(normSquared) - 1) <= 1e-6;
+        }
+
         private static VisionPose3DDataType ComposeBranch(List<CoordinateFrameSnapshot> chain, int lastEdge)
         {
             VisionPose3DDataType pose = Identity(chain[0].FrameId);
