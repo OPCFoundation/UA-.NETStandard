@@ -602,7 +602,7 @@ namespace Alarms
                 variable.Value = value;
             }
 
-            lock (m_alarms)
+            lock (m_alarmsLock)
             {
                 var active = new List<(ConditionTypeHolder Holder, AlarmConditionState Alarm, bool Suppressed)>();
                 foreach (AlarmHolder holder in m_alarms.Values)
@@ -670,7 +670,7 @@ namespace Alarms
                 return StatusCodes.BadTypeMismatch;
             }
 
-            lock (m_alarms)
+            lock (m_alarmsLock)
             {
                 node.Value = setpoint;
                 foreach (AlarmHolder holder in m_alarms.Values)
@@ -691,7 +691,7 @@ namespace Alarms
             {
                 m_allowEntry = false;
 
-                lock (m_alarms)
+                lock (m_alarmsLock)
                 {
                     m_success++;
                     try
@@ -757,7 +757,7 @@ namespace Alarms
                 m_logger.StartingAlarmGroup(GetUnitFromNodeId(node.NodeId));
             }
 
-            lock (m_alarms)
+            lock (m_alarmsLock)
             {
                 foreach (SourceController sourceController in sourceControllers.Values)
                 {
@@ -811,7 +811,7 @@ namespace Alarms
                 m_logger.StartingBranchForAlarmGroup(GetUnitFromNodeId(node.NodeId));
             }
 
-            lock (m_alarms)
+            lock (m_alarmsLock)
             {
                 foreach (SourceController sourceController in sourceControllers.Values)
                 {
@@ -848,7 +848,7 @@ namespace Alarms
                 m_logger.StoppingAlarmGroup(GetUnitFromNodeId(node.NodeId));
             }
 
-            lock (m_alarms)
+            lock (m_alarmsLock)
             {
                 foreach (SourceController sourceController in sourceControllers.Values)
                 {
@@ -891,7 +891,7 @@ namespace Alarms
 
             m_logger.ManualWrite(value, node.NodeId);
 
-            lock (m_alarms)
+            lock (m_alarmsLock)
             {
                 if (value.TryGetValue(out int intValue))
                 {
@@ -939,7 +939,7 @@ namespace Alarms
 
             m_logger.ManualWrite(request.Value, node.NodeId);
 
-            lock (m_alarms)
+            lock (m_alarmsLock)
             {
                 controller.AddManualSample(SystemContext, value, request.StatusCode);
                 UpdateAlarms(sourceController);
@@ -1336,6 +1336,7 @@ namespace Alarms
 
         private readonly Dictionary<string, AlarmHolder> m_alarms = [];
         private readonly Dictionary<string, SourceController> m_triggerMap = [];
+        private readonly Lock m_alarmsLock = new();
         private bool m_allowEntry;
         private uint m_success;
         private uint m_missed;
