@@ -13,6 +13,9 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsAotCompatible Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net10.0'))">true</IsAotCompatible>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(OpenUsdModelInputs)' != '' And '$(CustomAfterMicrosoftCommonTargets)' != ''">
+    <DefineConstants>$(DefineConstants);OPENUSD_SCENE_RC2</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="PumpDeviceIntegrationServer" />
     <InternalsVisibleTo Include="MinimalRobotServer" />

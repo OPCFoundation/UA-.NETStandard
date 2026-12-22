@@ -496,6 +496,13 @@ anchor from one well-known type while a vendor-aware client still reads the nati
 
 A partial anchor is never published: a wrong position is worse than no position.
 
+The opt-in RC2 consumer uses the generated `HasUsdConnection`,
+`HasUsdRelationshipTarget`, and `UsdCollectionApiType` declarations. Its
+portable Geo AddIns are not applied schemas. Until the source establishes
+the governing CRS, height convention, and tangent-plane mapping, the RC2
+consumer retains vendor attributes and applied schemas without projecting a
+portable origin or globe anchor. The stock model and consumer are unchanged.
+
 ### Conversion and the round-trip contract
 
 `UsdaReader` and `UsdaWriter` convert between `.usda` and the scene document model, and
