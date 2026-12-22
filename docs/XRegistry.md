@@ -20,6 +20,7 @@ Thing Model documents.
 - [Packages](#packages)
 - [Core concepts](#core-concepts)
   - [Structural identity and content lookup](#structural-identity-and-content-lookup)
+  - [State-store publication contract](#state-store-publication-contract)
   - [Opaque-NodeId fast path](#opaque-nodeid-fast-path)
   - [Registration lifecycle and auto-bootstrap](#registration-lifecycle-and-auto-bootstrap)
   - [Resource Meta and default-Version views](#resource-meta-and-default-version-views)
@@ -97,6 +98,24 @@ retention, and default eligibility in the same committed revision before passing
 A metadata-only Resource is not the `/meta` view of a payload Resource, and an exact metadata
 Version need not have a separate OPC UA Object. The contracts do not establish runtime
 ownership, ancestry, or browse visibility.
+
+### State-store publication contract
+
+`IXRegistryStateStore` defines one durable authority. Its checkpoint pairs a complete
+state image with immutable payload references by exact Version. The state revision and
+backend decision ID are separate from entity epochs and wire transaction IDs. A retained
+lease keeps the original bytes accessible through the existing resource-store owner.
+`XRegistryStateView` refuses payload resolution if the retained revision or reauthorized
+view differs, rather than substituting current state or another Version.
+
+The store rechecks the expected revision and operation authorization under the same
+transaction or fence used to publish. It must make the bytes and complete checkpoint
+durable before publishing and acknowledge only after the required barriers. A missing
+or contradictory decision is indeterminate, not a refusal; an observed publication
+without proven durability is also not a successful response. Resolve either through an
+exact decision lookup before any retry or cleanup. The browse projection, handle
+transfer, and events follow the durable decision and are not a second commit authority.
+This contract does not install a durable backend or change the existing runtime path.
 
 ### Opaque-NodeId fast path
 
