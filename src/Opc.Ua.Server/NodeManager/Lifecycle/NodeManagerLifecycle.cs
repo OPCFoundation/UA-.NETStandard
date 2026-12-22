@@ -1919,7 +1919,7 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(context));
             }
-            if (context.PublicationDecision is { } decision)
+            if (context.Execution.PublicationDecision is { } decision)
             {
                 ThrowIfDecisionCallbackActive(decision);
             }

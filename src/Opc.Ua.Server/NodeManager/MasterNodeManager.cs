@@ -629,7 +629,7 @@ namespace Opc.Ua.Server
             }
             if (activatedSession is null &&
                 !sessionId.IsNull &&
-                context.ActivationTargetSessionId == sessionId)
+                context.Execution.ActivationTargetSessionId == sessionId)
             {
                 // The protocol target was removed after StandardServer's activation check.
                 return;
@@ -973,8 +973,8 @@ namespace Opc.Ua.Server
         {
             using var context = new OperationContext(
                 new RequestHeader(), null, RequestType.DeleteReferences, RequestLifetime.None);
-            context.PinRouting(m_nodeManagers);
-            NodeManagerRoutingTable.RoutingSnapshot view = context.RoutingSnapshot!;
+            context.Execution.PinRouting(m_nodeManagers);
+            NodeManagerRoutingTable.RoutingSnapshot view = context.Execution.RoutingSnapshot!;
             var pending = new List<DeferredServingReference>();
             foreach (LocalReference reference in references)
             {
@@ -1431,8 +1431,8 @@ namespace Opc.Ua.Server
         {
             using var context = new OperationContext(
                 new RequestHeader(), null, RequestType.DeleteReferences, RequestLifetime.None);
-            context.PinRouting(m_nodeManagers);
-            NodeManagerRoutingTable.RoutingSnapshot view = context.RoutingSnapshot!;
+            context.Execution.PinRouting(m_nodeManagers);
+            NodeManagerRoutingTable.RoutingSnapshot view = context.Execution.RoutingSnapshot!;
             Dictionary<LocalReference, List<DeferredServingReference>> groups =
                 GroupServingReferences(removal.References);
             foreach (List<DeferredServingReference> group in groups.Values)
@@ -1511,7 +1511,7 @@ namespace Opc.Ua.Server
             List<DeferredServingReference> references,
             CancellationToken cancellationToken)
         {
-            NodeManagerRoutingTable.RoutingSnapshot view = context.RoutingSnapshot!;
+            NodeManagerRoutingTable.RoutingSnapshot view = context.Execution.RoutingSnapshot!;
             Dictionary<LocalReference, List<DeferredServingReference>> groups = GroupServingReferences(references);
             foreach (List<DeferredServingReference> group in groups.Values)
             {
@@ -1598,7 +1598,7 @@ namespace Opc.Ua.Server
             DeferredServingReference pending,
             CancellationToken cancellationToken)
         {
-            NodeManagerRoutingTable.RoutingSnapshot view = context.RoutingSnapshot!;
+            NodeManagerRoutingTable.RoutingSnapshot view = context.Execution.RoutingSnapshot!;
             if (pending.UseLegacyRouting)
             {
                 if (!await IsDeferredServingTargetCurrentAsync(
@@ -2760,7 +2760,7 @@ namespace Opc.Ua.Server
         /// </summary>
         internal NodeManagerCallbackPermit? GetExplicitCallbackPermit(OperationContext? context)
         {
-            NodeManagerCallbackPermit? permit = context?.NodeManagerCallbackPermit;
+            NodeManagerCallbackPermit? permit = context?.Execution.NodeManagerCallbackPermit;
             return permit?.HostId == m_nodeManagementHostId ? permit : null;
         }
 

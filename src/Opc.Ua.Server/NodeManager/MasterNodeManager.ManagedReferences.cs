@@ -42,8 +42,8 @@ namespace Opc.Ua.Server
                 {
                     using var context = new OperationContext(
                         new RequestHeader(), null, RequestType.AddReferences, RequestLifetime.None);
-                    context.PinRouting(m_nodeManagers);
-                    NodeManagerRoutingTable.RoutingSnapshot view = context.RoutingSnapshot!;
+                    context.Execution.PinRouting(m_nodeManagers);
+                    NodeManagerRoutingTable.RoutingSnapshot view = context.Execution.RoutingSnapshot!;
                     if (!Array.Exists(view.VisibleNodeManagers, manager => ReferenceEquals(manager, facade)))
                     {
                         throw new InvalidOperationException("The reference target owner is no longer published.");

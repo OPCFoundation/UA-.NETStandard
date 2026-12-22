@@ -551,10 +551,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NodeManagerGeneration generation = routing.Revision.GetGeneration(owner.Object);
                 using var context = new OperationContext(
                     new RequestHeader(), null, RequestType.CreateMonitoredItems, RequestLifetime.None);
-                using OperationContext.RoutingScope pinned = context.CaptureRouting(routing);
+                using RequestExecutionState.RoutingScope pinned = context.Execution.CaptureRouting(context, routing);
                 routing.Remove(owner.Object);
 
-                Assert.That(context.RoutingSnapshot!.TryGetSourceGeneration(
+                Assert.That(context.Execution.RoutingSnapshot!.TryGetSourceGeneration(
                     owner.Object, out NodeManagerGeneration? pinnedGeneration), Is.True);
                 Assert.That(pinnedGeneration, Is.SameAs(generation));
                 using var manager = new MonitoredNodeMonitoredItemManager(owner.Object, server.Object);

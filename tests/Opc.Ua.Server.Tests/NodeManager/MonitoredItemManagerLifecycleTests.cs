@@ -5023,7 +5023,7 @@ namespace Opc.Ua.Server.Tests
                 IStoredMonitoredItem stored = source.ToStorableMonitoredItem();
                 using var operation = new OperationContext(
                     new RequestHeader(), null, RequestType.CreateMonitoredItems, RequestLifetime.None);
-                using OperationContext.RoutingScope pinned = operation.CaptureRouting(routing);
+                using RequestExecutionState.RoutingScope pinned = operation.Execution.CaptureRouting(operation, routing);
                 using var sampling = new TrackingSamplingGroupManager(server.Object, resource.Object);
                 using var manager = new SamplingGroupMonitoredItemManager(resource.Object, server.Object, sampling);
                 sampling.RestoredCallback = _ =>

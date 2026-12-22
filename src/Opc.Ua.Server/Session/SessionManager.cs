@@ -457,7 +457,7 @@ namespace Opc.Ua.Server
                 // no trusted application identity. Recorded before the session is
                 // published, so a concurrent request, role evaluation or a derived
                 // manager mirroring the session never reads it as validated.
-                if (context.ClientCertificateErrorAccepted)
+                if (context.Execution.ClientCertificateErrorAccepted)
                 {
                     ClientCertificateProvenance.SetValidated(session, false);
                 }
@@ -2004,7 +2004,7 @@ namespace Opc.Ua.Server
 
                 if (lease != null)
                 {
-                    context.AttachSessionlessLease(lease);
+                    context.Execution.AttachSessionlessLease(lease);
                     lease = null;
                 }
                 return context;
