@@ -62,9 +62,7 @@ namespace Opc.Ua.History.Tests.Compliance
             return AssertAggregateListedAsync("AnnotationCount");
         }
 
-        // Aggregate Subscription – AnnotationCount | 001 is open: the live calculator counts the raw
-        // data values instead of the annotations (Part 13 §5.4.3.20), so a match with the offline
-        // calculator proves nothing.
+        // Aggregate Subscription – AnnotationCount | 001: AggregateSubscriptionComplianceTests.AnnotationCount.cs
 
         [Test]
         [Property("Compliance", "Aggregate Subscription – Average | 000")]

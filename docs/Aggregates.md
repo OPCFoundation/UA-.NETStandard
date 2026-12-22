@@ -83,8 +83,16 @@ flowchart TD
 
 `AnnotationCount` (Part 13 §5.4.3.20) counts **Annotations** in each interval, not raw data values.
 It uses the node's annotation history through `IHistorianAnnotationProvider`, not the raw-value calculator.
-If the resolved provider does not expose annotation history, an `AnnotationCount` request returns
+If the resolved provider does not expose annotation history, an `AnnotationCount` history read returns
 `Bad_AggregateNotSupported`.
+
+A monitored item with an `AnnotationCount` aggregate filter counts the same annotations. The server reads
+the annotation history when an interval is complete, so annotations written later are not counted:
+
+- A node without annotation history reports 0 for each interval with data.
+- If the user may not read the history of the node, each interval is reported with `Bad_UserAccessDenied`.
+- If the historian fails, the interval has its StatusCode; a read that takes more than 30 seconds is
+  reported with `Bad_Timeout`.
 
 ## Server configuration
 
@@ -163,7 +171,7 @@ Call `session.Historian().GetServerCapabilitiesAsync(...)` to discover supported
 
 ## Notes and limitations
 
-- `AnnotationCount` requires a provider with annotation history; otherwise it returns
+- `AnnotationCount` history reads require a provider with annotation history; otherwise they return
   `Bad_AggregateNotSupported`.
 - The bundled in-memory historian (`InMemoryHistorianProvider`) supports all aggregates through the
   framework fallback and supports annotation history, so `AnnotationCount` works out of the box.

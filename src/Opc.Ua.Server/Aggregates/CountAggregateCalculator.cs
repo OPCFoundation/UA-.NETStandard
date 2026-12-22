@@ -317,33 +317,22 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// Part 13 v1.05.07 §5.4.3.20 defines AnnotationCount as the number of <c>Annotation</c>s in
-        /// the interval, which live on a separate annotation stream that this calculator is not fed.
-        /// The authoritative AnnotationCount computation for history reads is performed by
-        /// <c>HistorianDispatcher</c> using <c>IHistorianAnnotationProvider</c>; this method counts
-        /// whatever values it is given and is retained only for direct/standalone calculator use.
+        /// the interval. They live on a separate annotation stream that this calculator is not fed,
+        /// so the data values are not counted: an interval with data has the count 0.
+        /// <c>HistorianDispatcher</c> (history reads) and <c>DataChangeMonitoredItem</c> (aggregate
+        /// filters) take the count from <c>IHistorianAnnotationProvider</c>.
         /// </remarks>
         protected DataValue ComputeAnnotationCount(TimeSlice slice)
         {
-            // get the values in the slice.
-            List<DataValue>? values = GetValues(slice);
-
-            // check for empty slice.
-            if (values == null)
+            // an interval outside the data has no value.
+            if (GetValues(slice) == null)
             {
                 return GetNoDataValue(slice);
             }
 
-            // count the values.
-            int count = 0;
-
-            for (int ii = 0; ii < values.Count; ii++)
-            {
-                count++;
-            }
-
             // set the timestamp and status.
             var value = new DataValue(
-                Variant.From(count),
+                Variant.From(0),
                 StatusCodes.Good,
                 GetTimestamp(slice),
                 GetTimestamp(slice));

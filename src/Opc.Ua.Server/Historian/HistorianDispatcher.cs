@@ -1243,7 +1243,6 @@ namespace Opc.Ua.Server.Historian
             DateTimeUtc windowEnd = isForward ? endTime : startTime;
 
             // Read every annotation timestamp in the window.
-            var annotationTimes = new List<DateTimeUtc>();
             var request = new HistorianAnnotationReadRequest
             {
                 NodeId = node.NodeId,
@@ -1253,39 +1252,8 @@ namespace Opc.Ua.Server.Historian
                 IsForward = isForward
             };
 
-            HistorianResumeToken token = default;
-            while (true)
-            {
-                HistorianPage<HistorianAnnotation> timestampedPage;
-                if (annotationProvider is IHistorianTimestampedAnnotationProvider timestamped)
-                {
-                    timestampedPage = await timestamped.ReadAnnotationsWithTimestampsAsync(
-                        opContext, request, token, cancellationToken).ConfigureAwait(false);
-                    foreach (HistorianAnnotation annotation in timestampedPage.Values)
-                    {
-                        annotationTimes.Add(annotation.SourceTimestamp);
-                    }
-                    if (timestampedPage.IsFinal)
-                    {
-                        break;
-                    }
-                    token = timestampedPage.NextToken;
-                    continue;
-                }
-                HistorianPage<Annotation> page = await annotationProvider.ReadAnnotationsAsync(
-                    opContext, request, token, cancellationToken).ConfigureAwait(false);
-
-                foreach (Annotation annotation in page.Values)
-                {
-                    annotationTimes.Add(annotation.AnnotationTime);
-                }
-
-                if (page.IsFinal)
-                {
-                    break;
-                }
-                token = page.NextToken;
-            }
+            List<DateTimeUtc> annotationTimes = await ReadAnnotationTimestampsAsync(
+                annotationProvider, opContext, request, cancellationToken).ConfigureAwait(false);
 
             // Part 13 §5.4.3.20: intervals before the start or after the end of data are
             // Bad_NoData and intervals overlapping either edge are Partial. The data is the
@@ -4377,6 +4345,53 @@ namespace Opc.Ua.Server.Historian
                 }
                 token = page.NextToken;
             }
+        }
+
+        /// <summary>
+        /// Reads the timestamps of all annotations the request selects.
+        /// </summary>
+        internal static async ValueTask<List<DateTimeUtc>> ReadAnnotationTimestampsAsync(
+            IHistorianAnnotationProvider annotationProvider,
+            HistorianOperationContext opContext,
+            HistorianAnnotationReadRequest request,
+            CancellationToken cancellationToken)
+        {
+            var annotationTimes = new List<DateTimeUtc>();
+            HistorianResumeToken token = default;
+            while (true)
+            {
+                HistorianPage<HistorianAnnotation> timestampedPage;
+                if (annotationProvider is IHistorianTimestampedAnnotationProvider timestamped)
+                {
+                    timestampedPage = await timestamped.ReadAnnotationsWithTimestampsAsync(
+                        opContext, request, token, cancellationToken).ConfigureAwait(false);
+                    foreach (HistorianAnnotation annotation in timestampedPage.Values)
+                    {
+                        annotationTimes.Add(annotation.SourceTimestamp);
+                    }
+                    if (timestampedPage.IsFinal)
+                    {
+                        break;
+                    }
+                    token = timestampedPage.NextToken;
+                    continue;
+                }
+                HistorianPage<Annotation> page = await annotationProvider.ReadAnnotationsAsync(
+                    opContext, request, token, cancellationToken).ConfigureAwait(false);
+
+                foreach (Annotation annotation in page.Values)
+                {
+                    annotationTimes.Add(annotation.AnnotationTime);
+                }
+
+                if (page.IsFinal)
+                {
+                    break;
+                }
+                token = page.NextToken;
+            }
+
+            return annotationTimes;
         }
 
         /// <summary>

@@ -339,6 +339,10 @@ namespace Opc.Ua.Server
                 QueueSize = queueSize;
 
                 aggregateFilter?.CommitChange(filterToUse, aggregateChange);
+                if (aggregateChange != null)
+                {
+                    m_pendingAnnotationCounts = null;
+                }
                 m_filterToUse = (IMonitoringFilter?)aggregateFilter ?? filterToUse;
                 if (aggregateFilter != null)
                 {
@@ -435,6 +439,7 @@ namespace Opc.Ua.Server
                     }
                     break;
                 case MonitoringMode.Disabled:
+                    m_pendingAnnotationCounts = null;
                     m_dataChangeQueueHandler?.Dispose();
                     m_dataChangeQueueHandler = null;
                     break;
@@ -528,6 +533,7 @@ namespace Opc.Ua.Server
         private protected override void ClearQueues()
         {
             m_dataChangeQueueHandler?.Clear();
+            m_pendingAnnotationCounts = null;
             m_valuePublication?.Complete(published: false);
             m_valuePublication = null;
             m_finalValuePending = false;
@@ -884,6 +890,11 @@ namespace Opc.Ua.Server
 
         private void QueueProcessedValue(in DataValue value)
         {
+            if (TryQueueAnnotationCount(value))
+            {
+                return;
+            }
+
             AddValueToQueue(value, null!);
         }
 
@@ -1090,6 +1101,12 @@ namespace Opc.Ua.Server
                     AggregateFilter?.Publish(DateTime.UtcNow);
 
                     IncrementSampleTime();
+
+                    // the interval that ended waits for its annotations; there is nothing to report yet.
+                    if (m_pendingAnnotationCounts != null && !m_readyToPublish && !m_resendData)
+                    {
+                        return false;
+                    }
                 }
 
                 // check if queueing enabled.
