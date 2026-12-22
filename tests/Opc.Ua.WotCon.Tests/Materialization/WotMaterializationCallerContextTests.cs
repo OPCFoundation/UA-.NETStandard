@@ -22,10 +22,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
     [TestFixture]
     [Category("WoT")]
     [Category("Integration")]
-    public sealed class WotMaterializationCallerContextTests
+    public sealed class WotMaterializationCallerContextTests : IAsyncDisposable
     {
         private readonly List<(string Phase, IOperationContext? Context)> m_observed = [];
+        // CA2213: not owned here - the prepared test runtime creates this registry and disposes it.
+#pragma warning disable CA2213
         private WotRegistryService m_registry = null!;
+#pragma warning restore CA2213
         private FakeWotProjectionHost m_host = null!;
         private WotMaterializationCoordinator m_coordinator = null!;
         private PreparedWotTestRuntime? m_runtime;
@@ -59,8 +62,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// <summary>
         /// Disposes the materialization coordinator and the prepared test runtime.
         /// </summary>
-        [TearDown]
-        public async Task TearDownAsync()
+        public async ValueTask DisposeAsync()
         {
             m_lifecycleRegistration?.Dispose();
             m_lifecycleRegistration = null;

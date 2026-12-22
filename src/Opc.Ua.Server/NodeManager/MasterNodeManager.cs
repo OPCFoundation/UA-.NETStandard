@@ -618,9 +618,9 @@ namespace Opc.Ua.Server
             }
             else if (context.Session is { } contextSession &&
                 contextSession.Id == sessionId &&
-                SessionManager.TryGetStockRegistration(sessions, contextSession, out bool registered))
+                SessionManager.TryGetRegistration(sessions, contextSession, out bool registered))
             {
-                // The caller's own stock session resolves by token lookup instead of a session listing.
+                // The caller's own session resolves by token lookup instead of a session listing.
                 activatedSession = registered ? contextSession : null;
             }
             else

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,7 +14,7 @@ namespace Opc.Ua.WotCon.Tests
 {
     [TestFixture]
     [Category("WotCon")]
-    public class SimulatedWotAssetProviderTests
+    public class SimulatedWotAssetProviderTests : IAsyncDisposable
     {
         private SimulatedWotAssetProvider m_provider = null!;
         private WotPropertyTag m_voltageTag = null!;
@@ -41,10 +42,15 @@ namespace Opc.Ua.WotCon.Tests
                 form: null);
         }
 
-        [TearDown]
-        public async Task TearDownAsync()
+        /// <inheritdoc/>
+        public async ValueTask DisposeAsync()
         {
-            await m_provider.DisposeAsync().ConfigureAwait(false);
+            // NUnit also disposes the fixture when SetUp failed.
+            if (m_provider is not null)
+            {
+                await m_provider.DisposeAsync().ConfigureAwait(false);
+                m_provider = null!;
+            }
         }
 
         [Test]

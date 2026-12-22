@@ -38,7 +38,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
     [Category("Integration")]
     [SetCulture("en-us")]
     [SetUICulture("en-us")]
-    public sealed class WotViewProjectionLiveTests
+    public sealed class WotViewProjectionLiveTests : IAsyncDisposable
     {
         [SetUp]
         public async Task SetUpAsync()
@@ -92,8 +92,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             m_viewHost = new LifecycleWotViewProjectionHost(m_server.NodeManagerLifecycle);
         }
 
-        [TearDown]
-        public async Task TearDownAsync()
+        /// <inheritdoc/>
+        public async ValueTask DisposeAsync()
         {
             m_viewHost?.Dispose();
             await CloseActiveSessionAsync().ConfigureAwait(false);

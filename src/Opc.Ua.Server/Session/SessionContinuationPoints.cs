@@ -306,7 +306,15 @@ namespace Opc.Ua.Server
             RemoveForGeneration(ContinuationOwner.ForManager(nodeManager));
         }
 
-        internal void RemoveForGeneration(ContinuationOwner generation)
+        /// <summary>
+        /// Removes the browse and history continuation points owned by a retired generation.
+        /// </summary>
+        /// <param name="generation">The retired generation.</param>
+        /// <param name="keepUndeliveredHistory">
+        /// Whether to keep the history points that a request still in flight saved for its response;
+        /// see <see cref="RemoveHistoryForGeneration"/>.
+        /// </param>
+        internal void RemoveForGeneration(ContinuationOwner generation, bool keepUndeliveredHistory = false)
         {
             var failures = new List<Exception>();
             try
@@ -319,7 +327,7 @@ namespace Opc.Ua.Server
             }
             try
             {
-                RemoveHistoryForGeneration(generation);
+                RemoveHistoryForGeneration(generation, keepUndeliveredHistory);
             }
             catch (Exception failure) when (failure is not OutOfMemoryException)
             {
@@ -463,7 +471,20 @@ namespace Opc.Ua.Server
             RemoveHistoryForGeneration(ContinuationOwner.ForManager(nodeManager));
         }
 
-        internal void RemoveHistoryForGeneration(ContinuationOwner generation)
+        /// <summary>
+        /// Invalidates the saved and checked-out history points owned by a retired generation.
+        /// </summary>
+        /// <remarks>
+        /// A point that a request still in flight saved for its response is pinned by that request
+        /// until it returns. Retirement invalidates the points of a generation once before its
+        /// requests drained and once after: the first pass keeps the pinned points, so whether the
+        /// page a request already read is returned does not depend on whether that pass ran between
+        /// the save of its continuation point and the binding of the result. The second pass, or the
+        /// read that resumes the point, rejects it.
+        /// </remarks>
+        /// <param name="generation">The retired generation.</param>
+        /// <param name="keepUndelivered">Whether to keep the points pinned by a request in flight.</param>
+        internal void RemoveHistoryForGeneration(ContinuationOwner generation, bool keepUndelivered = false)
         {
             List<HistoryContinuationPoint>? removed = null;
             List<Exception>? failures = null;
@@ -489,7 +510,8 @@ namespace Opc.Ua.Server
                 for (int ii = (m_history?.Count ?? 0) - 1; ii >= 0; ii--)
                 {
                     HistoryContinuationPoint continuationPoint = m_history![ii];
-                    if (!IsOwnedBy(continuationPoint, generation))
+                    if (!IsOwnedBy(continuationPoint, generation) ||
+                        (keepUndelivered && continuationPoint.Pins > 0))
                     {
                         continue;
                     }

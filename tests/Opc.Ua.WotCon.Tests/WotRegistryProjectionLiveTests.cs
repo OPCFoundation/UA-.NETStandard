@@ -45,7 +45,7 @@ namespace Opc.Ua.WotCon.Tests
     [Category("Integration")]
     [SetCulture("en-us")]
     [SetUICulture("en-us")]
-    public sealed partial class WotRegistryProjectionLiveTests
+    public sealed partial class WotRegistryProjectionLiveTests : IAsyncDisposable
     {
         /// <summary>
         /// Starts the test server and initializes the session and registry fixtures used by the tests.
@@ -119,8 +119,7 @@ namespace Opc.Ua.WotCon.Tests
         /// <summary>
         /// Closes client sessions, stops the test server, and releases the registry fixtures and files.
         /// </summary>
-        [TearDown]
-        public async Task TearDownAsync()
+        public async ValueTask DisposeAsync()
         {
             // Exercises DeleteAddressSpaceAsync (unregisters events, calls
             // coordinator.RemoveAllAsync → LifecycleWotProjectionHost.RemoveAsync per
@@ -2728,7 +2727,10 @@ namespace Opc.Ua.WotCon.Tests
         private FileWotRegistryStore m_store = null!;
         private PreparedWotTestStorage m_preparedStorage = null!;
         private WotRegistryService m_registry = null!;
+        // CA2213: not owned here - the server owns its registered node managers and disposes them.
+#pragma warning disable CA2213
         private WotRegistryNodeManager m_nodeManager = null!;
+#pragma warning restore CA2213
         private WotMaterializationCoordinator m_coordinator = null!;
         private FakeWotDocumentConverter m_converter = null!;
         private PausableWotProjectionHost m_projectionHost = null!;

@@ -735,15 +735,18 @@ namespace Opc.Ua.Tools.Tests
 
             public static async Task<SpecFixture> CreateAsync()
             {
+                // Keep the temporary repository under a short temp path: a
+                // deep worktree plus the nested ledger paths can exceed the
+                // Windows MAX_PATH limit and make git add fail.
                 string rootPath = Path.Combine(
-                    TestContext.CurrentContext.WorkDirectory,
-                    "wot-statement-fixtures",
-                    Guid.NewGuid().ToString("N"));
+                    Path.GetTempPath(),
+                    "wot-" + Guid.NewGuid().ToString("N")[..12]);
                 Directory.CreateDirectory(rootPath);
                 var fixture = new SpecFixture(rootPath, FindRepositoryRoot());
 
                 Directory.CreateDirectory(fixture.SpecRoot);
                 await fixture.RunGitAsync("init", "-b", "main").ConfigureAwait(false);
+                await fixture.RunGitAsync("config", "core.longpaths", "true").ConfigureAwait(false);
                 await fixture.RunGitAsync(
                     "config", "user.email", "wot-spec@example.invalid").ConfigureAwait(false);
                 await fixture.RunGitAsync("config", "user.name", "WoT Spec").ConfigureAwait(false);

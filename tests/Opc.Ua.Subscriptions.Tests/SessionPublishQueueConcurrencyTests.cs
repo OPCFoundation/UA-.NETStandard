@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Subscriptions.Tests
 {
@@ -23,8 +24,8 @@ namespace Opc.Ua.Subscriptions.Tests
         [Test]
         public async Task ConcurrentPublishRequeueAndExpirationDoesNotDuplicateSubscriptionAsync()
         {
-            SessionPublishQueue queue = CreateQueue(out Mock<ISession> session);
-            Mock<ISubscriptionPublishPipeline> subscription = CreateSubscription(1, session.Object);
+            SessionPublishQueue queue = CreateQueue(out Opc.Ua.Server.Session session);
+            Mock<ISubscriptionPublishPipeline> subscription = CreateSubscription(1, session);
             queue.Add(subscription.Object);
             IReadOnlyList<SessionPublishQueue.QueuedSubscription> snapshot = queue.CapturePublishTimerSnapshot();
 
@@ -108,14 +109,14 @@ namespace Opc.Ua.Subscriptions.Tests
         [Test]
         public async Task TransferClaimProtectsClaimedEntryFromExpirationAndPreservesRequeueAsync()
         {
-            SessionPublishQueue queue = CreateQueue(out Mock<ISession> session);
-            Subscription subscription = CreateConcreteSubscription(2, session.Object);
+            SessionPublishQueue queue = CreateQueue(out Opc.Ua.Server.Session session);
+            Subscription subscription = CreateConcreteSubscription(2, session);
             queue.Add(subscription);
             IReadOnlyList<SessionPublishQueue.QueuedSubscription> snapshot = queue.CapturePublishTimerSnapshot();
 
             bool claimed = queue.TryClaimForTransfer(
                 subscription,
-                session.Object,
+                session,
                 out SessionPublishQueue.SubscriptionTransferClaim? claim);
 
             Assert.That(claimed, Is.True);
@@ -132,7 +133,7 @@ namespace Opc.Ua.Subscriptions.Tests
                 () =>
                 {
                     start.SignalAndWait();
-                    return queue.TryClaimForTransfer(subscription, session.Object, out _);
+                    return queue.TryClaimForTransfer(subscription, session, out _);
                 });
             Task requeueTask = Task.Run(
                 () =>
@@ -158,38 +159,31 @@ namespace Opc.Ua.Subscriptions.Tests
             Assert.That(await publishTask.ConfigureAwait(false), Is.SameAs(subscription));
         }
 
-        private static SessionPublishQueue CreateQueue(out Mock<ISession> session)
+        private static SessionPublishQueue CreateQueue(out Opc.Ua.Server.Session session)
         {
             return CreateQueue(out session, out _);
         }
 
         private static SessionPublishQueue CreateQueue(
-            out Mock<ISession> session,
+            out Opc.Ua.Server.Session session,
             out Mock<IServerInternal> server)
         {
             var telemetry = new TestTelemetryContext();
             server = new Mock<IServerInternal>(MockBehavior.Loose);
             server.SetupGet(value => value.Telemetry).Returns(telemetry);
 
-            session = new Mock<ISession>(MockBehavior.Loose);
-            session.SetupGet(value => value.Id).Returns(new NodeId(Guid.NewGuid()));
-            session.SetupGet(value => value.Identity).Returns(new UserIdentity());
-            session.SetupGet(value => value.IdentityToken).Returns(CreateIdentityToken().Object);
-            session.SetupGet(value => value.ClientApplicationUri).Returns("urn:test");
-            session.Setup(value => value.IsSecureChannelValid(It.IsAny<string>())).Returns(true);
+            server.SetupGet(value => value.NamespaceUris).Returns(new NamespaceTable());
+            session = TestSessions.Create(
+                server.Object,
+                new UserIdentity(),
+                sessionId: new NodeId(Guid.NewGuid()),
+                secureChannelId: "secure-channel",
+                clientApplicationUri: "urn:test");
 
-            return new SessionPublishQueue(server.Object, session.Object, 10, TimeProvider.System);
+            return new SessionPublishQueue(server.Object, session, 10, TimeProvider.System);
         }
 
-        private static Mock<IUserIdentityTokenHandler> CreateIdentityToken()
-        {
-            var identityToken = new Mock<IUserIdentityTokenHandler>(MockBehavior.Loose);
-            identityToken.SetupGet(value => value.TokenType).Returns(UserTokenType.Anonymous);
-            identityToken.SetupGet(value => value.Token).Returns(new AnonymousIdentityToken());
-            return identityToken;
-        }
-
-        private static Mock<ISubscriptionPublishPipeline> CreateSubscription(uint id, ISession session)
+        private static Mock<ISubscriptionPublishPipeline> CreateSubscription(uint id, Opc.Ua.Server.Session session)
         {
             var subscription = new Mock<ISubscriptionPublishPipeline>(MockBehavior.Loose);
             subscription.SetupGet(value => value.Id).Returns(id);

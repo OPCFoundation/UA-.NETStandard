@@ -211,7 +211,7 @@ namespace Opc.Ua.Server
             RequestLifetime requestLifetime)
             : this(requestHeader, null, RequestType.Read, requestLifetime)
         {
-            m_beforeRoutingBootstrap =
+            Cold.BeforeRoutingBootstrap =
                 beforeRoutingBootstrap ?? throw new ArgumentNullException(nameof(beforeRoutingBootstrap));
         }
 
@@ -250,7 +250,7 @@ namespace Opc.Ua.Server
             : this(request, request.NodeManagerCallbackPermit!)
         {
             HistoryFlow = historyFlow;
-            m_responseBudgetOwner = request.m_responseBudgetOwner ?? request;
+            Cold.ResponseBudgetOwner = request.m_cold?.ResponseBudgetOwner ?? request;
         }
 
         /// <summary>
@@ -283,23 +283,57 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets or sets the local initializer that admitted this request, independently of its routing view.
         /// </summary>
-        internal NodeManagerReadinessScope? Readiness { get; set; }
+        internal NodeManagerReadinessScope? Readiness
+        {
+            get => Volatile.Read(ref m_cold)?.Readiness;
+            set
+            {
+                if (value is not null || Volatile.Read(ref m_cold) is not null)
+                {
+                    Cold.Readiness = value;
+                }
+            }
+        }
 
         /// <summary>
         /// Identifies a local durable decision when its callback invokes node management.
         /// </summary>
-        internal NodeManagerDecisionContext? PublicationDecision { get; init; }
+        internal NodeManagerDecisionContext? PublicationDecision
+        {
+            get => Volatile.Read(ref m_cold)?.PublicationDecision;
+            init
+            {
+                if (value is not null || m_cold is not null)
+                {
+                    Cold.PublicationDecision = value;
+                }
+            }
+        }
 
         /// <summary>
         /// Gets or sets the revocable permit for a node-management callback.
         /// </summary>
-        internal NodeManagerCallbackPermit? NodeManagerCallbackPermit { get; set; }
+        internal NodeManagerCallbackPermit? NodeManagerCallbackPermit
+        {
+            get => Volatile.Read(ref m_cold)?.NodeManagerCallbackPermit;
+            set
+            {
+                if (value is not null || Volatile.Read(ref m_cold) is not null)
+                {
+                    Cold.NodeManagerCallbackPermit = value;
+                }
+            }
+        }
 
         /// <summary>
         /// Gets or sets the HistoryRead request, manager callback and resumed read that history continuation
         /// calls made through this context belong to. The dispatcher sets it around each manager callback.
         /// </summary>
-        internal SessionContinuationPoints.HistoryFlow HistoryFlow { get; set; }
+        internal SessionContinuationPoints.HistoryFlow HistoryFlow
+        {
+            get => Volatile.Read(ref m_cold) is { } cold ? cold.HistoryFlow : default;
+            set => Cold.HistoryFlow = value;
+        }
 
         /// <summary>
         /// Passes a node-management callback's admission to a nested local operation.
@@ -386,7 +420,11 @@ namespace Opc.Ua.Server
         /// request of that Session (OPC 10000-4 5.7.2.1). It is assigned before the request is
         /// registered with the request manager and never changes afterwards.
         /// </remarks>
-        internal NodeId ActivationTargetSessionId { get; set; }
+        internal NodeId ActivationTargetSessionId
+        {
+            get => Volatile.Read(ref m_cold)?.ActivationTargetSessionId ?? default;
+            set => Cold.ActivationTargetSessionId = value;
+        }
 
         /// <summary>
         /// Whether a CreateSession request's client certificate is kept although an
@@ -398,7 +436,11 @@ namespace Opc.Ua.Server
         /// marked as not validated (<see cref="ClientCertificateProvenance"/>) before it is
         /// published to other requests, to role evaluation or to a session mirror.
         /// </remarks>
-        internal bool ClientCertificateErrorAccepted { get; set; }
+        internal bool ClientCertificateErrorAccepted
+        {
+            get => Volatile.Read(ref m_cold)?.ClientCertificateErrorAccepted == true;
+            set => Cold.ClientCertificateErrorAccepted = value;
+        }
 
         /// <summary>
         /// Starts the response byte budget of the service call: the results the call
@@ -594,7 +636,8 @@ namespace Opc.Ua.Server
                 {
                     return request.StringTable;
                 }
-                StringTable? table = Volatile.Read(ref m_stringTable);
+                ColdState cold = Cold;
+                StringTable? table = Volatile.Read(ref cold.StringTable);
                 if (table != null)
                 {
                     return table;
@@ -602,7 +645,7 @@ namespace Opc.Ua.Server
 
                 // created on first use: most requests write no diagnostic strings.
                 table = new StringTable();
-                return Interlocked.CompareExchange(ref m_stringTable, table, null) ?? table;
+                return Interlocked.CompareExchange(ref cold.StringTable, table, null) ?? table;
             }
         }
 
@@ -610,7 +653,8 @@ namespace Opc.Ua.Server
         /// The string table if anything asked for it, else <c>null</c>.
         /// </summary>
         internal StringTable? CreatedStringTable =>
-            Volatile.Read(ref m_callbackRequest)?.CreatedStringTable ?? Volatile.Read(ref m_stringTable);
+            Volatile.Read(ref m_callbackRequest)?.CreatedStringTable ??
+            (Volatile.Read(ref m_cold) is { } cold ? Volatile.Read(ref cold.StringTable) : null);
 
         /// <summary>
         /// When the request times out.
@@ -661,7 +705,10 @@ namespace Opc.Ua.Server
                 }
                 try
                 {
-                    System.Threading.Interlocked.Exchange(ref m_requestScope, null)?.Dispose();
+                    if (Volatile.Read(ref m_cold) is { } scopeCold)
+                    {
+                        Interlocked.Exchange(ref scopeCold.RequestScope, null)?.Dispose();
+                    }
                     System.Threading.Interlocked.Exchange(ref m_requestCompletion, null)?
                         .CompleteAttachedRequest(this);
                 }
@@ -679,13 +726,19 @@ namespace Opc.Ua.Server
                         }
                         try
                         {
-                            System.Threading.Interlocked.Exchange(ref m_sessionlessLease, null)?.Dispose();
+                            if (Volatile.Read(ref m_cold) is { } leaseCold)
+                            {
+                                Interlocked.Exchange(ref leaseCold.SessionlessLease, null)?.Dispose();
+                            }
                         }
                         finally
                         {
                             System.Threading.Interlocked.Exchange(ref m_firstSystemContext, null);
-                            System.Threading.Interlocked.Exchange(ref m_systemContextCache, null);
-                            System.Threading.Interlocked.Exchange(ref m_systemContextList, null);
+                            if (Volatile.Read(ref m_cold) is { } cacheCold)
+                            {
+                                Interlocked.Exchange(ref cacheCold.SystemContextCache, null);
+                                Interlocked.Exchange(ref cacheCold.SystemContextList, null);
+                            }
                         }
                     }
                 }
@@ -717,7 +770,7 @@ namespace Opc.Ua.Server
                     cohort.PinRouting(routingTable);
                     return;
                 }
-                m_beforeRoutingBootstrap?.Invoke();
+                m_cold?.BeforeRoutingBootstrap?.Invoke();
                 int state = Volatile.Read(ref m_routingPinState);
                 if (state == kRoutingPinReleased)
                 {
@@ -769,7 +822,7 @@ namespace Opc.Ua.Server
                 {
                     return cohort.Enter(routingTable);
                 }
-                m_beforeRoutingBootstrap?.Invoke();
+                m_cold?.BeforeRoutingBootstrap?.Invoke();
                 int state = Volatile.Read(ref m_routingPinState);
                 if (state == kRoutingPinReleased)
                 {
@@ -849,7 +902,7 @@ namespace Opc.Ua.Server
                     cohort.DisposeContext();
                     return;
                 }
-                m_beforeRoutingBootstrap?.Invoke();
+                m_cold?.BeforeRoutingBootstrap?.Invoke();
                 int state = Volatile.Read(ref m_routingPinState);
                 if (state == kRoutingPinReleased)
                 {
@@ -891,7 +944,7 @@ namespace Opc.Ua.Server
         /// <param name="requestScope">The scope that tracks the request.</param>
         internal void AttachRequestScope(IDisposable requestScope)
         {
-            m_requestScope = requestScope;
+            Cold.RequestScope = requestScope;
         }
 
         /// <summary>
@@ -913,7 +966,7 @@ namespace Opc.Ua.Server
         /// <param name="lease">The lease to dispose with the context.</param>
         internal void AttachSessionlessLease(IDisposable lease)
         {
-            m_sessionlessLease = lease;
+            Cold.SessionlessLease = lease;
         }
 
         /// <summary>
@@ -924,7 +977,10 @@ namespace Opc.Ua.Server
         {
             Interlocked.Exchange(ref m_weakSystemContextCache, 1);
             Interlocked.Exchange(ref m_firstSystemContext, null);
-            Interlocked.Exchange(ref m_systemContextList, null);
+            if (Volatile.Read(ref m_cold) is { } cold)
+            {
+                Interlocked.Exchange(ref cold.SystemContextList, null);
+            }
         }
 
         /// <summary>
@@ -974,13 +1030,15 @@ namespace Opc.Ua.Server
                 }
 
                 if (Volatile.Read(ref m_routingPinState) == kRoutingPinActive &&
-                    Volatile.Read(ref m_systemContextCache) is null)
+                    (Volatile.Read(ref m_cold) is not { } listedCold ||
+                     Volatile.Read(ref listedCold.SystemContextCache) is null))
                 {
                     return GetListedSystemContext(template);
                 }
             }
 
-            SystemContextCache? cache = Volatile.Read(ref m_systemContextCache);
+            ColdState cacheCold = Cold;
+            SystemContextCache? cache = Volatile.Read(ref cacheCold.SystemContextCache);
             if (cache != null && cache.Contexts.TryGetValue(template, out ServerSystemContext? cachedCopy))
             {
                 return cachedCopy;
@@ -989,7 +1047,7 @@ namespace Opc.Ua.Server
             if (cache is null)
             {
                 SystemContextCache candidate = new();
-                cache = Interlocked.CompareExchange(ref m_systemContextCache, candidate, null) ?? candidate;
+                cache = Interlocked.CompareExchange(ref cacheCold.SystemContextCache, candidate, null) ?? candidate;
             }
 
             lock (cache.Lock)
@@ -1018,7 +1076,8 @@ namespace Opc.Ua.Server
         /// </remarks>
         private ServerSystemContext GetListedSystemContext(ServerSystemContext template)
         {
-            SystemContextEntry? head = Volatile.Read(ref m_systemContextList);
+            ColdState cold = Cold;
+            SystemContextEntry? head = Volatile.Read(ref cold.SystemContextList);
             ServerSystemContext? copy = null;
             while (true)
             {
@@ -1037,12 +1096,12 @@ namespace Opc.Ua.Server
                 }
 
                 var added = new SystemContextEntry(template, copy, head);
-                SystemContextEntry? current = Interlocked.CompareExchange(ref m_systemContextList, added, head);
+                SystemContextEntry? current = Interlocked.CompareExchange(ref cold.SystemContextList, added, head);
                 if (ReferenceEquals(current, head))
                 {
                     if (Volatile.Read(ref m_weakSystemContextCache) != 0)
                     {
-                        Interlocked.CompareExchange(ref m_systemContextList, null, added);
+                        Interlocked.CompareExchange(ref cold.SystemContextList, null, added);
                     }
                     return copy;
                 }
@@ -1059,16 +1118,16 @@ namespace Opc.Ua.Server
         ref int IRequestTableEntry.TableSlot => ref m_tableSlot;
 
         /// <summary>
-        /// Captures built-in Session identity and epoch atomically, retaining support for custom sessions.
+        /// Captures the identity, the authorization epoch and the ClientUserId of a session atomically. An
+        /// <see cref="ISession"/> that no <see cref="SessionManager"/> created gets no authorization epoch, so its
+        /// notification checks fail closed; its ClientUserId is read from its token for audit records.
         /// </summary>
         private static (IUserIdentity Identity, NotificationAuthorization? Authorization, string? ClientUserId)
             CaptureNotificationContext(ISession session)
         {
-            return session is Session concreteSession
-                ? concreteSession.CaptureNotificationContext()
-                : (session.EffectiveIdentity,
-                    Opc.Ua.Server.NotificationAuthorization.Capture(session),
-                    ClientUserIdResolver.ResolveSession(session));
+            return Opc.Ua.Server.Session.Resolve(session) is { } runtime
+                ? runtime.CaptureNotificationContext()
+                : (session.EffectiveIdentity, null, ClientUserIdResolver.ResolveSession(session));
         }
 
         private readonly string? m_sessionClientUserId;
@@ -1080,10 +1139,6 @@ namespace Opc.Ua.Server
         /// </summary>
         private ServerSystemContext? m_firstSystemContext;
 
-        /// <summary>
-        /// The copies after the first of a request owning its routing pin, newest first.
-        /// </summary>
-        private SystemContextEntry? m_systemContextList;
 
         /// <summary>
         /// An immutable system context copy and its template in the list of an ordinary request context.
@@ -1155,7 +1210,9 @@ namespace Opc.Ua.Server
             else if (namespaceIndex < kDefaultPermissionSlots)
             {
                 entry = null;
-                StrongBox<NamespaceDefaultPermissions>?[]? slots = Volatile.Read(ref m_defaultPermissionSlots);
+                StrongBox<NamespaceDefaultPermissions>?[]? slots = Volatile.Read(ref m_cold) is { } slotCold
+                    ? Volatile.Read(ref slotCold.DefaultPermissionSlots)
+                    : null;
                 if (slots != null && namespaceIndex < slots.Length)
                 {
                     entry = Volatile.Read(ref slots[namespaceIndex]);
@@ -1165,7 +1222,9 @@ namespace Opc.Ua.Server
             {
                 entry = null;
                 ConcurrentDictionary<ushort, StrongBox<NamespaceDefaultPermissions>>? overflow =
-                    Volatile.Read(ref m_defaultPermissionOverflow);
+                    Volatile.Read(ref m_cold) is { } overflowCold
+                        ? Volatile.Read(ref overflowCold.DefaultPermissionOverflow)
+                        : null;
                 overflow?.TryGetValue(namespaceIndex, out entry);
             }
 
@@ -1211,7 +1270,7 @@ namespace Opc.Ua.Server
         internal bool IsRemembered(in NamespaceDefaultPermissions permissions)
         {
             return RequestType != RequestType.Unknown &&
-                !m_defaultPermissionCacheDisabled &&
+                !(Volatile.Read(ref m_cold)?.DefaultPermissionCacheDisabled ?? false) &&
                 StatusCode.IsGood(permissions.Status) &&
                 permissions.Generation == NamespaceDefaultPermissionReader.Generation;
         }
@@ -1246,12 +1305,13 @@ namespace Opc.Ua.Server
                 return;
             }
 
+            ColdState cold = Cold;
             ConcurrentDictionary<ushort, StrongBox<NamespaceDefaultPermissions>>? overflow =
-                Volatile.Read(ref m_defaultPermissionOverflow);
+                Volatile.Read(ref cold.DefaultPermissionOverflow);
             if (overflow == null)
             {
                 overflow = new ConcurrentDictionary<ushort, StrongBox<NamespaceDefaultPermissions>>();
-                overflow = Interlocked.CompareExchange(ref m_defaultPermissionOverflow, overflow, null) ?? overflow;
+                overflow = Interlocked.CompareExchange(ref cold.DefaultPermissionOverflow, overflow, null) ?? overflow;
             }
 
             overflow[namespaceIndex] = entry;
@@ -1265,9 +1325,10 @@ namespace Opc.Ua.Server
         /// </summary>
         private StrongBox<NamespaceDefaultPermissions>?[] GetDefaultPermissionSlots(ushort namespaceIndex)
         {
+            ColdState cold = Cold;
             while (true)
             {
-                StrongBox<NamespaceDefaultPermissions>?[]? slots = Volatile.Read(ref m_defaultPermissionSlots);
+                StrongBox<NamespaceDefaultPermissions>?[]? slots = Volatile.Read(ref cold.DefaultPermissionSlots);
                 if (slots != null && namespaceIndex < slots.Length)
                 {
                     return slots;
@@ -1288,7 +1349,7 @@ namespace Opc.Ua.Server
                     }
                 }
 
-                if (ReferenceEquals(Interlocked.CompareExchange(ref m_defaultPermissionSlots, grown, slots), slots))
+                if (ReferenceEquals(Interlocked.CompareExchange(ref cold.DefaultPermissionSlots, grown, slots), slots))
                 {
                     return grown;
                 }
@@ -1302,10 +1363,11 @@ namespace Opc.Ua.Server
         /// </summary>
         internal void DisableDefaultPermissionCache()
         {
-            m_defaultPermissionCacheDisabled = true;
+            ColdState cold = Cold;
+            cold.DefaultPermissionCacheDisabled = true;
             Volatile.Write(ref m_firstDefaultPermissions, null);
-            Volatile.Write(ref m_defaultPermissionSlots, null);
-            Volatile.Write(ref m_defaultPermissionOverflow, null);
+            Volatile.Write(ref cold.DefaultPermissionSlots, null);
+            Volatile.Write(ref cold.DefaultPermissionOverflow, null);
         }
 
         /// <summary>
@@ -1495,14 +1557,9 @@ namespace Opc.Ua.Server
         private int m_responseBudget;
 
         /// <summary>
-        /// The request context whose budget a per-callback context charges, or <c>null</c> for its own.
+        /// The budget this context charges: its own, or the request's for a per-callback context.
         /// </summary>
-        private readonly OperationContext? m_responseBudgetOwner;
-
-        /// <summary>
-        /// The budget this context charges.
-        /// </summary>
-        private ref int ResponseBudget => ref (m_responseBudgetOwner ?? this).m_responseBudget;
+        private ref int ResponseBudget => ref (m_cold?.ResponseBudgetOwner ?? this).m_responseBudget;
         private const int kNoResponseBudget = 0;
         private const int kResponseBudgetExceeded = int.MinValue;
 
@@ -1512,26 +1569,77 @@ namespace Opc.Ua.Server
         /// has at least one byte left.
         /// </summary>
         private const int kResponseBudgetExhausted = -1;
-        private StringTable? m_stringTable;
-        private IDisposable? m_requestScope;
+
         private RequestManager? m_requestCompletion;
-        private IDisposable? m_sessionlessLease;
         private OperationContext? m_callbackRequest;
         private NodeManagerRoutingTable.RoutingSnapshot? m_routingSnapshot;
         private AddressSpaceEpoch? m_routingEpoch;
         private int m_routingPinSlot = -1;
         private int m_routingPinState;
         private RoutingCohort? m_routingCohort;
-
-        /// <summary>The construction-bound null-cohort routing checkpoint.</summary>
-        private readonly Action? m_beforeRoutingBootstrap;
-
-        private SystemContextCache? m_systemContextCache;
         private StrongBox<NamespaceDefaultPermissions>? m_firstDefaultPermissions;
-        private StrongBox<NamespaceDefaultPermissions>?[]? m_defaultPermissionSlots;
-        private ConcurrentDictionary<ushort, StrongBox<NamespaceDefaultPermissions>>? m_defaultPermissionOverflow;
         private const int kDefaultPermissionSlots = 64;
-        private bool m_defaultPermissionCacheDisabled;
+
+        /// <summary>
+        /// The state that only some operations set, created on first use; see <see cref="ColdState"/>.
+        /// </summary>
+        private ColdState? m_cold;
+
+        /// <summary>
+        /// Gets the cold state, creating it on first use. Concurrent callers share one instance.
+        /// </summary>
+        private ColdState Cold
+        {
+            get
+            {
+                ColdState? cold = Volatile.Read(ref m_cold);
+                if (cold != null)
+                {
+                    return cold;
+                }
+                cold = new ColdState();
+                return Interlocked.CompareExchange(ref m_cold, cold, null) ?? cold;
+            }
+        }
+
+        /// <summary>
+        /// The fields of an operation context that a plain service request (Read, Write, Call,
+        /// Browse on one node manager) never sets: callback, history and node-management state,
+        /// session establishment details, the caches beyond the first node manager and namespace,
+        /// and test hooks.
+        /// </summary>
+        /// <remarks>
+        /// One context is created per service request; keeping these fields out of it makes it
+        /// 208 instead of 336 bytes on the hot path (64-bit). The fields are read and written with the
+        /// same atomic operations as when they were fields of the context.
+        /// </remarks>
+        private sealed class ColdState
+        {
+            public SessionContinuationPoints.HistoryFlow HistoryFlow;
+            public NodeId ActivationTargetSessionId;
+            public NodeManagerDecisionContext? PublicationDecision;
+            public NodeManagerCallbackPermit? NodeManagerCallbackPermit;
+            public NodeManagerReadinessScope? Readiness;
+
+            /// <summary>The diagnostic strings, created on first use: most requests write none.</summary>
+            public StringTable? StringTable;
+
+            /// <summary>The request context whose budget a per-callback context charges.</summary>
+            public OperationContext? ResponseBudgetOwner;
+            public IDisposable? RequestScope;
+            public IDisposable? SessionlessLease;
+
+            /// <summary>The construction-bound null-cohort routing checkpoint.</summary>
+            public Action? BeforeRoutingBootstrap;
+            public SystemContextCache? SystemContextCache;
+
+            /// <summary>The copies after the first of a request owning its routing pin, newest first.</summary>
+            public SystemContextEntry? SystemContextList;
+            public StrongBox<NamespaceDefaultPermissions>?[]? DefaultPermissionSlots;
+            public ConcurrentDictionary<ushort, StrongBox<NamespaceDefaultPermissions>>? DefaultPermissionOverflow;
+            public bool DefaultPermissionCacheDisabled;
+            public bool ClientCertificateErrorAccepted;
+        }
         private static uint s_lastRequestId;
         private const int kRoutingPinUnclaimed = 0;
         private const int kRoutingPinAcquiring = 1;

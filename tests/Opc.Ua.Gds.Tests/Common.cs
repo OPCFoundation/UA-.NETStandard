@@ -397,7 +397,8 @@ namespace Opc.Ua.Gds.Tests
             bool clean,
             string storeType = CertificateStoreType.Directory,
             int maxTrustListSize = 0,
-            IEnumerable<CertificateGroupConfiguration>? additionalCertGroups = null)
+            IEnumerable<CertificateGroupConfiguration>? additionalCertGroups = null,
+            bool autoApprove = true)
         {
             GlobalDiscoveryTestServer? server = null;
             int testPort = ServerFixtureUtils.GetNextFreeIPPort();
@@ -408,7 +409,10 @@ namespace Opc.Ua.Gds.Tests
                 retryStartServer = false;
                 try
                 {
-                    server = new GlobalDiscoveryTestServer(true, NUnitTelemetryContext.Create(true), maxTrustListSize);
+                    server = new GlobalDiscoveryTestServer(true, NUnitTelemetryContext.Create(true), maxTrustListSize)
+                    {
+                        AutoApprove = autoApprove
+                    };
                     await server.StartServerAsync(clean, testPort, storeType, additionalCertGroups).ConfigureAwait(false);
                 }
                 catch (ServiceResultException sre)

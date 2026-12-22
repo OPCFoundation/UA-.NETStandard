@@ -733,7 +733,10 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 expected, StringComparison.Ordinal);
         }
 
+        // CA2213: not owned here - the server owns its registered node managers and disposes them.
+#pragma warning disable CA2213
         private WotRegistryNodeManager m_eventManager = null!;
+#pragma warning restore CA2213
         private SelectiveConverter m_failureConverter = null!;
         private static readonly string[] s_expectedQueuedFailureOrder = ["create", "failure", "delete"];
     }
