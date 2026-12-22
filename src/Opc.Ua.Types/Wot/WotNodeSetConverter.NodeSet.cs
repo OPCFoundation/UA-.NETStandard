@@ -7,6 +7,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Xml;
 using Opc.Ua.Export;
 using Opc.Ua.Types;
 
@@ -101,6 +102,93 @@ namespace Opc.Ua.Wot
             string? title = null,
             WotNodeSetConverterOptions? options = null)
         {
+            return FromNodeSetResult(nodeSet, title, options, generateTypeId: false, legacyOwner: null);
+        }
+
+        /// <summary>
+        /// Converts the selected type root into a standalone Thing Model with logical identity and revision metadata.
+        /// </summary>
+        /// <remarks>
+        /// Generation uses the unique direct Model entry that owns the resolved type namespace.
+        /// A legacy owner is accepted only when the NodeSet has no Models table.
+        /// For a typed input, a PublicationDate fallback uses its NodeSet2 serialization. To retain an
+        /// original PublicationDate spelling, supply the original NodeSet2 bytes instead.
+        /// The logical ID neither qualifies a revision nor authorizes publishing.
+        /// </remarks>
+        /// <param name="nodeSet">The source NodeSet.</param>
+        /// <param name="title">An optional display title.</param>
+        /// <param name="options">The conversion limits and preservation settings.</param>
+        /// <param name="legacyOwner">The explicitly supplied owner for a NodeSet without a Models table.</param>
+        /// <returns>The standalone Thing Model or diagnostics if its type identity cannot be established.</returns>
+        public static WotConversionResult<WotDocument> FromNodeSetTypeModel(
+            UANodeSet nodeSet,
+            string? title = null,
+            WotNodeSetConverterOptions? options = null,
+            ModelTableEntry? legacyOwner = null)
+        {
+            return FromNodeSetResult(nodeSet, title, options, generateTypeId: true, legacyOwner);
+        }
+
+        /// <summary>
+        /// Converts the original NodeSet2 bytes with their owning model's exact revision attribute values.
+        /// </summary>
+        /// <param name="nodeSetXml">The original NodeSet2 bytes.</param>
+        /// <param name="title">An optional display title.</param>
+        /// <param name="options">The conversion limits and preservation settings.</param>
+        /// <param name="legacyOwner">The explicitly supplied owner for a NodeSet without a Models table.</param>
+        /// <returns>The standalone Thing Model or diagnostics if its source cannot be established.</returns>
+        public static WotConversionResult<WotDocument> FromNodeSetTypeModel(
+            ByteString nodeSetXml,
+            string? title = null,
+            WotNodeSetConverterOptions? options = null,
+            ModelTableEntry? legacyOwner = null)
+        {
+            options ??= new WotNodeSetConverterOptions();
+            options.Validate();
+            var diagnostics = new List<WotDiagnostic>();
+            if (nodeSetXml.Length > options.MaxNodeSetSize)
+            {
+                diagnostics.Add(new WotDiagnostic(WotDiagnosticSeverity.Error, WotDiagnosticCode.NodeSetTooLarge,
+                    $"NodeSet exceeds the configured {options.MaxNodeSetSize} byte limit."));
+                return new WotConversionResult<WotDocument>(null, diagnostics);
+            }
+            byte[] bytes = nodeSetXml.ToArray();
+            if (!ValidateNodeSetXmlDepth(bytes, options, diagnostics))
+            {
+                return new WotConversionResult<WotDocument>(null, diagnostics);
+            }
+            UANodeSet? nodeSet;
+            try
+            {
+                using var input = new MemoryStream(bytes, writable: false);
+                nodeSet = UANodeSet.Read(input);
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or XmlException)
+            {
+                diagnostics.Add(new WotDiagnostic(WotDiagnosticSeverity.Error, WotDiagnosticCode.MalformedNodeSet,
+                    "The source could not be read as NodeSet2."));
+                return new WotConversionResult<WotDocument>(null, diagnostics);
+            }
+            if (nodeSet is null)
+            {
+                diagnostics.Add(new WotDiagnostic(WotDiagnosticSeverity.Error, WotDiagnosticCode.MalformedNodeSet,
+                    "The source does not contain a NodeSet2 document."));
+                return new WotConversionResult<WotDocument>(null, diagnostics);
+            }
+            return FromNodeSetResult(nodeSet, title, options, generateTypeId: true, legacyOwner, bytes);
+        }
+
+        /// <summary>
+        /// Converts one document using the selected standalone generation policy.
+        /// </summary>
+        private static WotConversionResult<WotDocument> FromNodeSetResult(
+            UANodeSet nodeSet,
+            string? title,
+            WotNodeSetConverterOptions? options,
+            bool generateTypeId,
+            ModelTableEntry? legacyOwner,
+            byte[]? checkedSourceXml = null)
+        {
             if (nodeSet is null)
             {
                 throw new ArgumentNullException(nameof(nodeSet));
@@ -111,8 +199,13 @@ namespace Opc.Ua.Wot
             var diagnostics = new List<WotDiagnostic>();
 
             byte[] nodeSetBytes;
-            using (var nodeSetStream = new MemoryStream())
+            if (checkedSourceXml is not null)
             {
+                nodeSetBytes = checkedSourceXml;
+            }
+            else
+            {
+                using var nodeSetStream = new MemoryStream();
                 nodeSet.Write(nodeSetStream);
                 if (nodeSetStream.Length > options.MaxNodeSetSize)
                 {
@@ -123,13 +216,19 @@ namespace Opc.Ua.Wot
                     return new WotConversionResult<WotDocument>(null, diagnostics);
                 }
                 nodeSetBytes = nodeSetStream.ToArray();
-            }
-            if (!ValidateNodeSetXmlDepth(nodeSetBytes, options, diagnostics))
-            {
-                return new WotConversionResult<WotDocument>(null, diagnostics);
+                if (!ValidateNodeSetXmlDepth(nodeSetBytes, options, diagnostics))
+                {
+                    return new WotConversionResult<WotDocument>(null, diagnostics);
+                }
             }
 
             UANode? root = SelectRootNode(nodeSet);
+            if (generateTypeId && root is not UAType)
+            {
+                diagnostics.Add(new WotDiagnostic(WotDiagnosticSeverity.Error, WotDiagnosticCode.InvalidTypeBinding,
+                    "A standalone type Thing Model requires a native type root."));
+                return new WotConversionResult<WotDocument>(null, diagnostics);
+            }
             string resolvedTitle = title
                 ?? FirstText(root?.DisplayName)
                 ?? (nodeSet.Models is { Length: > 0 } &&
@@ -269,10 +368,169 @@ namespace Opc.Ua.Wot
             {
                 return new WotConversionResult<WotDocument>(null, diagnostics);
             }
+            if (generateTypeId)
+            {
+                json = WriteStandaloneTypeMetadata(json, root!, nodeSet, nodeSetBytes,
+                    legacyOwner is null ? default : [legacyOwner], options, diagnostics);
+                if (json.Length == 0 || IsTooLarge(json, options, diagnostics))
+                {
+                    return new WotConversionResult<WotDocument>(null, diagnostics);
+                }
+            }
 #pragma warning disable CA2000 // Ownership of the returned WotDocument transfers to the caller through the result.
             var document = WotDocument.FromOwnedBytes(json, options);
 #pragma warning restore CA2000
             return new WotConversionResult<WotDocument>(document, diagnostics);
+        }
+
+        /// <summary>
+        /// Adds missing logical identity and revision only after authored residue has been restored.
+        /// </summary>
+        private static byte[] WriteStandaloneTypeMetadata(
+            byte[] json,
+            UANode root,
+            UANodeSet nodeSet,
+            byte[]? nodeSetBytes,
+            ArrayOf<ModelTableEntry> legacyOwners,
+            WotNodeSetConverterOptions options,
+            List<WotDiagnostic> diagnostics)
+        {
+            using var document = WotDocument.FromOwnedBytes(json, options);
+            string? portableId = ToPortableNodeId(root.NodeId, nodeSet.NamespaceUris);
+            if (portableId is null ||
+                !ExpandedNodeId.TryParse(portableId, out ExpandedNodeId identity) ||
+                identity.ServerIndex != 0 || identity.InnerNodeId.NamespaceIndex != 0 || identity.InnerNodeId.IsNull)
+            {
+                return Fail("The native type does not have a resolved portable NodeId.");
+            }
+
+            string modelUri = identity.NamespaceUri ?? WotVocabulary.OpcUaNamespace;
+            ModelTableEntry? owner = null;
+            ArrayOf<ModelTableEntry> candidates = nodeSet.Models is { } models ? new(models) : legacyOwners;
+            foreach (ModelTableEntry candidate in candidates)
+            {
+                if (candidate?.ModelUri != modelUri)
+                {
+                    continue;
+                }
+                if (owner is not null)
+                {
+                    return Fail($"More than one direct owning Model matches the type namespace '{modelUri}'.");
+                }
+                owner = candidate;
+            }
+            if (owner is null)
+            {
+                return Fail($"No direct owning Model matches the type namespace '{modelUri}'.");
+            }
+
+            JsonElement authored = document.RootElement;
+            bool generateId = !authored.TryGetProperty("id", out _);
+            bool hasVersion = authored.TryGetProperty("version", out JsonElement version);
+            string? modelVersion = null;
+            if (!hasVersion || (version.ValueKind == JsonValueKind.Object && !version.TryGetProperty("model", out _)))
+            {
+                modelVersion = ReadStandaloneModelVersion(owner, nodeSet.Models is null ? null : nodeSetBytes);
+                if (modelVersion is null)
+                {
+                    diagnostics.Add(new WotDiagnostic(WotDiagnosticSeverity.Warning, WotDiagnosticCode.ValidationError,
+                        $"The owning Model '{modelUri}' has no revision metadata; version.model was omitted.",
+                        new WotLocation(jsonPointer: "/version/model", nodeId: root.NodeId)));
+                }
+            }
+            if (!generateId && modelVersion is null)
+            {
+                return json;
+            }
+
+            using var output = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(output,
+                new JsonWriterOptions { Indented = true, MaxDepth = options.MaxJsonDepth }))
+            {
+                writer.WriteStartObject();
+                if (generateId)
+                {
+                    writer.WriteString("id", WotPortableIdentity.CreateTypeModelId(modelUri, identity.InnerNodeId));
+                }
+                if (modelVersion is not null)
+                {
+                    writer.WriteStartObject("version");
+                    writer.WriteString("model", modelVersion);
+                    if (hasVersion)
+                    {
+                        foreach (JsonProperty property in version.EnumerateObject())
+                        {
+                            WriteAuthoredProperty(writer, property);
+                        }
+                    }
+                    writer.WriteEndObject();
+                }
+                foreach (JsonProperty property in authored.EnumerateObject())
+                {
+                    if (modelVersion is null || !property.NameEquals("version"))
+                    {
+                        WriteAuthoredProperty(writer, property);
+                    }
+                }
+                writer.WriteEndObject();
+            }
+            return output.ToArray();
+
+            byte[] Fail(string message)
+            {
+                diagnostics.Add(new WotDiagnostic(WotDiagnosticSeverity.Error, WotDiagnosticCode.InvalidTypeBinding,
+                    message, new WotLocation(jsonPointer: "/id", nodeId: root.NodeId)));
+                return [];
+            }
+
+            static void WriteAuthoredProperty(Utf8JsonWriter writer, JsonProperty property)
+            {
+                writer.WritePropertyName(property.Name);
+                writer.WriteRawValue(property.Value.GetRawText(), skipInputValidation: true);
+            }
+        }
+
+        /// <summary>
+        /// Selects the first non-empty revision value from the established owner only.
+        /// </summary>
+        private static string? ReadStandaloneModelVersion(ModelTableEntry owner, byte[]? nodeSetBytes)
+        {
+            if (owner.Version is { Length: > 0 } version)
+            {
+                return version;
+            }
+            if (owner.ModelVersion is { Length: > 0 } modelVersion)
+            {
+                return modelVersion;
+            }
+            if (!owner.PublicationDateSpecified)
+            {
+                return null;
+            }
+            if (nodeSetBytes is null)
+            {
+                return XmlConvert.ToString(owner.PublicationDate, XmlDateTimeSerializationMode.RoundtripKind);
+            }
+
+            const string ns = WotVocabulary.NodeSetXmlNamespace;
+            using var stream = new MemoryStream(nodeSetBytes, writable: false);
+            using var reader = XmlReader.Create(stream, CoreUtils.DefaultXmlReaderSettings());
+            bool inModels = false;
+            while (reader.Read())
+            {
+                if (reader.Depth == 1)
+                {
+                    inModels = reader.NodeType == XmlNodeType.Element &&
+                        reader.LocalName == "Models" && reader.NamespaceURI == ns;
+                }
+                else if (inModels && reader.Depth == 2 && reader.NodeType == XmlNodeType.Element &&
+                    reader.LocalName == "Model" && reader.NamespaceURI == ns &&
+                    reader.GetAttribute("ModelUri") == owner.ModelUri)
+                {
+                    return reader.GetAttribute("PublicationDate");
+                }
+            }
+            return null;
         }
 
         private static bool IsTooLarge(

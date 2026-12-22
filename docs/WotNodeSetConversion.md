@@ -321,6 +321,27 @@ them.
 
 ## Portable identity and preservation semantics
 
+Use `WotNodeSetConverter.FromNodeSetTypeModel` to emit a standalone type
+Thing Model with its logical `id`. When no authored ID exists, the converter
+derives the ID from the resolved native type's namespace and typed identifier.
+The namespace must match exactly one direct `Model` entry; `RequiredModel`
+entries do not establish ownership. For legacy inputs with no `Models` table,
+pass the explicit owning entry. This ID identifies the type, not a revision,
+and does not authorize publication.
+
+For a standalone type model with no authored `version.model`, the converter
+uses the owner's first non-empty `Version`, `ModelVersion`, or
+`PublicationDate`, in that order. No revision metadata means the converter
+omits `version.model` and reports a warning. A supplied NodeSet2 byte sequence
+preserves the original date attribute spelling; an in-memory NodeSet uses the
+date's NodeSet2 serialization. Authored IDs and version members are retained.
+
+Use `FromNodeSetTypeModelDocumentsAsync` to apply the same rules to a verified
+set. It keeps document order, hrefs and typed links, and rejects the whole set
+if a logical ID identifies two distinct native types, even when the version
+labels differ. Supply the explicit owners for legacy sources with no Models
+table. This conversion does not publish the resulting documents.
+
 `WotDeclarationCorrespondence.VerifyDirectAffordance` checks an
 `uav:instanceOfDeclaration` assertion on a direct TD property, action, or
 event. Supply the admitted TD's location and occurrence pointer, plus the
