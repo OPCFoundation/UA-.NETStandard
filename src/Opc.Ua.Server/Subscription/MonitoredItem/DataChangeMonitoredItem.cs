@@ -1011,12 +1011,14 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Adds a value to the queue.
         /// </summary>
-        private void AddValueToQueue(in DataValue value, ServiceResult error)
+        private void AddValueToQueue(in DataValue value, ServiceResult error, bool isSample = true)
         {
             bool overflow = false;
             if (QueueSize > 1)
             {
-                overflow = m_dataChangeQueueHandler!.QueueValue(value, error);
+                overflow = isSample
+                    ? m_dataChangeQueueHandler!.QueueValue(value, error)
+                    : m_dataChangeQueueHandler!.QueueUnsampledValue(value, error);
             }
 
             // every notification triggers the linked items, including the first one after

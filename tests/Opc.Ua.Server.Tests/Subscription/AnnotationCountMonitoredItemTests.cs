@@ -159,6 +159,89 @@ namespace Opc.Ua.Server.Tests
             Assert.That(values.Exists(v => v.StatusCode.Overflow), Is.True);
         }
 
+        /// <summary>
+        /// The counts of several intervals become available at once when a read was slow. The
+        /// sampling interval of the item does not merge them.
+        /// </summary>
+        [Test]
+        public async Task DelayedAnnotationReadKeepsEveryIntervalWithSamplingIntervalAsync()
+        {
+            var release = new TaskCompletionSource<List<DateTimeUtc>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using DataChangeMonitoredItem item = CreateItem(Source(_ => new(release.Task)), samplingInterval: 60_000);
+            QueueRawValues(item);
+            release.SetResult([s_start.AddMilliseconds(1200)]);
+
+            List<DataValue> values = await PublishAsync(item, 3).ConfigureAwait(false);
+
+            Assert.That(values.Select(Count), Is.EqualTo(new int?[] { 0, 1, 0 }));
+            Assert.That(values.Exists(v => v.StatusCode.Overflow), Is.False);
+        }
+
+        /// <summary>
+        /// A historian that ignores the cancellation token does not hold back the results. It is not
+        /// called again before it returns, and its late result is not reported.
+        /// </summary>
+        [Test]
+        public async Task HistorianIgnoringCancellationReportsTimeoutAsync()
+        {
+            var release = new TaskCompletionSource<List<DateTimeUtc>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int reads = 0;
+            using DataChangeMonitoredItem item = CreateItem(Source(
+                _ => Interlocked.Increment(ref reads) == 1 ? new(release.Task) : new([s_start.AddMilliseconds(2200)])));
+            item.AnnotationReadTimeout = TimeSpan.FromMilliseconds(200);
+            item.QueueValue(Raw(0), ServiceResult.Good);
+            item.QueueValue(Raw(1500), ServiceResult.Good);
+            List<DataValue> first = await PublishAsync(item, 1).ConfigureAwait(false);
+            item.QueueValue(Raw(2500), ServiceResult.Good);
+            List<DataValue> second = await PublishAsync(item, 1).ConfigureAwait(false);
+
+            Assert.That(first.Concat(second).Select(v => v.StatusCode.Code), Is.All.EqualTo(StatusCodes.BadTimeout.Code));
+            Assert.That(first.Concat(second).Select(v => v.SourceTimestamp), Is.EqualTo(new[]
+            {
+                s_start, s_start.AddMilliseconds(1000)
+            }));
+            Assert.That(Volatile.Read(ref reads), Is.EqualTo(1));
+
+            item.AnnotationReadTimeout = TimeSpan.FromSeconds(30);
+            release.SetResult([s_start]);
+            item.QueueValue(Raw(3500), ServiceResult.Good);
+            List<DataValue> third = await PublishAsync(item, 1).ConfigureAwait(false);
+
+            Assert.That(third.Select(v => v.SourceTimestamp), Is.EqualTo(new[] { s_start.AddMilliseconds(2000) }));
+            Assert.That(third.Select(Count), Is.EqualTo(new int?[] { 1 }));
+        }
+
+        /// <summary>
+        /// Raw values and annotations together are the data: an interval between two annotations has
+        /// data, and only an interval that overlaps an edge of all data is Partial.
+        /// </summary>
+        [TestCase(100, 2500, new[] { 1, 0, 1, 0 }, new[] { true, false, false, false })]
+        [TestCase(1500, 2500, new[] { -1, 1, 1, 0 }, new[] { false, true, false, false })]
+        [TestCase(-500, 2500, new[] { 0, 0, 1, 0 }, new[] { false, false, false, false })]
+        public async Task StatusFollowsFromRawValuesAndAnnotationsAsync(
+            int firstAnnotation,
+            int secondAnnotation,
+            int[] counts,
+            bool[] partial)
+        {
+            using DataChangeMonitoredItem item = CreateItem(Source(_ => new([
+                s_start.AddMilliseconds(firstAnnotation),
+                s_start.AddMilliseconds(secondAnnotation)
+            ])));
+            item.QueueValue(Raw(3500), ServiceResult.Good);
+            item.QueueValue(Raw(4500), ServiceResult.Good);
+
+            List<DataValue> values = await PublishAsync(item, 4).ConfigureAwait(false);
+
+            Assert.That(values.Select(v => Count(v) ?? -1), Is.EqualTo(counts));
+            Assert.That(
+                values.Select(v => v.StatusCode.CodeBits),
+                Is.EqualTo(counts.Select(c => c < 0 ? StatusCodes.BadNoData.CodeBits : StatusCodes.Good.CodeBits)));
+            Assert.That(
+                values.Select(v => (v.StatusCode.AggregateBits & AggregateBits.Partial) != 0),
+                Is.EqualTo(partial));
+        }
+
         private static IAsyncNodeManager Source(Func<DateTimeUtc, ValueTask<List<DateTimeUtc>>> read)
         {
             var nodeManager = new Mock<IAsyncNodeManager>();
@@ -168,13 +251,31 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<NodeHandle>(),
                     It.IsAny<DateTimeUtc>(),
                     It.IsAny<DateTimeUtc>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<bool>(),
                     It.IsAny<CancellationToken>()))
-                .Returns((IMonitoredItem _, NodeHandle _, DateTimeUtc start, DateTimeUtc _, CancellationToken _) =>
-                    read(start));
+                .Returns(async (
+                    IMonitoredItem _,
+                    NodeHandle _,
+                    DateTimeUtc start,
+                    DateTimeUtc end,
+                    bool readBefore,
+                    bool readAfter,
+                    CancellationToken _) =>
+                {
+                    // like a historian: the range, plus the nearest annotation on either side.
+                    List<DateTimeUtc> all = await read(start).ConfigureAwait(false);
+                    List<DateTimeUtc> inRange = all.FindAll(time => time >= start && time < end);
+                    List<DateTimeUtc> extent = all.FindAll(
+                        time => (readBefore || time >= start) && (readAfter || time < end));
+                    return extent.Count == 0
+                        ? AnnotationTimestamps.None
+                        : new AnnotationTimestamps(inRange, extent.Min(), extent.Max());
+                });
             return nodeManager.Object;
         }
 
-        private DataChangeMonitoredItem CreateItem(IAsyncNodeManager nodeManager)
+        private DataChangeMonitoredItem CreateItem(IAsyncNodeManager nodeManager, double samplingInterval = 0)
         {
             var filter = new ServerAggregateFilter
             {
@@ -198,7 +299,7 @@ namespace Opc.Ua.Server.Tests
                 filter,
                 filter,
                 null,
-                0,
+                samplingInterval,
                 4,
                 true,
                 0);

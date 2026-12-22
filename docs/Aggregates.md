@@ -93,6 +93,8 @@ the annotation history when an interval is complete, so annotations written late
 - If the user may not read the history of the node, each interval is reported with `Bad_UserAccessDenied`.
 - If the historian fails, the interval has its StatusCode; a read that takes more than 30 seconds is
   reported with `Bad_Timeout`.
+- Raw values and annotations together determine whether an interval is `Bad_NoData` or Partial, as for a
+  history read.
 
 ## Server configuration
 

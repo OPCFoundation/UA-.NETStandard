@@ -1252,35 +1252,14 @@ namespace Opc.Ua.Server.Historian
                 IsForward = isForward
             };
 
-            List<DateTimeUtc> annotationTimes = await ReadAnnotationTimestampsAsync(
-                annotationProvider, opContext, request, cancellationToken).ConfigureAwait(false);
-
             // Part 13 §5.4.3.20: intervals before the start or after the end of data are
             // Bad_NoData and intervals overlapping either edge are Partial. The data is the
             // raw history (read with bounds, as for the other aggregates) and the annotations.
-            DateTimeUtc startOfData = DateTimeUtc.MaxValue;
-            DateTimeUtc endOfData = DateTimeUtc.MinValue;
-            foreach (DateTimeUtc annotationTime in annotationTimes)
-            {
-                startOfData = annotationTime < startOfData ? annotationTime : startOfData;
-                endOfData = annotationTime > endOfData ? annotationTime : endOfData;
-            }
-
-            // Annotations outside the window are data too: the nearest one before and after it.
-            DateTimeUtc? annotationBefore = await ReadEdgeAnnotationTimestampAsync(
-                annotationProvider, opContext, node.NodeId, DateTimeUtc.MinValue, windowStart, false,
-                cancellationToken).ConfigureAwait(false);
-            DateTimeUtc? annotationAfter = await ReadEdgeAnnotationTimestampAsync(
-                annotationProvider, opContext, node.NodeId, windowEnd, DateTimeUtc.MaxValue, true,
-                cancellationToken).ConfigureAwait(false);
-            if (annotationBefore is DateTimeUtc before && before < startOfData)
-            {
-                startOfData = before;
-            }
-            if (annotationAfter is DateTimeUtc after && after > endOfData)
-            {
-                endOfData = after;
-            }
+            AnnotationTimestamps annotations = await ReadAnnotationTimestampsAsync(
+                annotationProvider, opContext, request, readBefore: true, readAfter: true, cancellationToken)
+                .ConfigureAwait(false);
+            DateTimeUtc startOfData = annotations.StartOfData;
+            DateTimeUtc endOfData = annotations.EndOfData;
             if (provider is IHistorianDataProvider raw)
             {
                 // Only the edges matter: the first raw value of a forward read with bounds is
@@ -1305,7 +1284,7 @@ namespace Opc.Ua.Server.Historian
             try
             {
                 outputs = CountAggregateCalculator.CalculateAnnotationCounts(
-                    annotationTimes.ToArrayOf(),
+                    annotations.InRange.ToArrayOf(),
                     startTime,
                     endTime,
                     details.ProcessingInterval,
@@ -4348,12 +4327,16 @@ namespace Opc.Ua.Server.Historian
         }
 
         /// <summary>
-        /// Reads the timestamps of all annotations the request selects.
+        /// Reads the timestamps of all annotations the request selects and the extent of the
+        /// annotations. Annotations outside the requested range are data too: the nearest one
+        /// before and after it extends the data, if the caller asks for it.
         /// </summary>
-        internal static async ValueTask<List<DateTimeUtc>> ReadAnnotationTimestampsAsync(
+        internal static async ValueTask<AnnotationTimestamps> ReadAnnotationTimestampsAsync(
             IHistorianAnnotationProvider annotationProvider,
             HistorianOperationContext opContext,
             HistorianAnnotationReadRequest request,
+            bool readBefore,
+            bool readAfter,
             CancellationToken cancellationToken)
         {
             var annotationTimes = new List<DateTimeUtc>();
@@ -4391,7 +4374,33 @@ namespace Opc.Ua.Server.Historian
                 token = page.NextToken;
             }
 
-            return annotationTimes;
+            DateTimeUtc startOfData = DateTimeUtc.MaxValue;
+            DateTimeUtc endOfData = DateTimeUtc.MinValue;
+            foreach (DateTimeUtc annotationTime in annotationTimes)
+            {
+                startOfData = annotationTime < startOfData ? annotationTime : startOfData;
+                endOfData = annotationTime > endOfData ? annotationTime : endOfData;
+            }
+
+            if (readBefore &&
+                await ReadEdgeAnnotationTimestampAsync(
+                    annotationProvider, opContext, request.NodeId, DateTimeUtc.MinValue, request.StartTime, false,
+                    cancellationToken).ConfigureAwait(false) is DateTimeUtc before)
+            {
+                startOfData = before < startOfData ? before : startOfData;
+                endOfData = before > endOfData ? before : endOfData;
+            }
+
+            if (readAfter &&
+                await ReadEdgeAnnotationTimestampAsync(
+                    annotationProvider, opContext, request.NodeId, request.EndTime, DateTimeUtc.MaxValue, true,
+                    cancellationToken).ConfigureAwait(false) is DateTimeUtc after)
+            {
+                startOfData = after < startOfData ? after : startOfData;
+                endOfData = after > endOfData ? after : endOfData;
+            }
+
+            return new AnnotationTimestamps(annotationTimes, startOfData, endOfData);
         }
 
         /// <summary>

@@ -16,9 +16,9 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// Part 13 §5.4.3.20: AnnotationCount counts Annotations, which are not in the data stream
-        /// the calculator is fed. The calculator supplies the interval and its status with a count
-        /// of 0, and the count comes from the annotation history, which is read outside the item
-        /// lock. The lock is held by the caller.
+        /// the calculator is fed. The calculator supplies the interval and the extent of the raw
+        /// data; the count comes from the annotation history, which is read outside the item lock.
+        /// The lock is held by the caller.
         /// </remarks>
         /// <param name="value">
         /// The processed value; its timestamps are the start and the end of the interval.
@@ -28,13 +28,18 @@ namespace Opc.Ua.Server
         {
             if (FilterToUse is not ServerAggregateFilter filter ||
                 filter.AggregateType != ObjectIds.AggregateFunction_AnnotationCount ||
-                NodeManager is not IAnnotationTimestampSource)
+                NodeManager is not IAnnotationTimestampSource ||
+                AggregateFilter?.Calculator is not CountAggregateCalculator calculator)
             {
                 return false;
             }
 
             PendingAnnotationCounts pending = m_pendingAnnotationCounts ??= new PendingAnnotationCounts();
-            pending.Intervals.Add(value);
+            pending.Intervals.Add(new AnnotationInterval(
+                value.SourceTimestamp,
+                value.ServerTimestamp,
+                calculator.StartOfData,
+                calculator.EndOfData));
 
             // Keep what the queue of the item can hold plus one value that makes it overflow, so
             // a slow historian cannot grow the list and the client still sees the Overflow bit.
@@ -65,10 +70,7 @@ namespace Opc.Ua.Server
         {
             while (true)
             {
-                List<DataValue> intervals;
-                IAsyncNodeManager? nodeManager;
-                NodeManagerGenerationReference? generation;
-                NodeHandle? handle;
+                List<AnnotationInterval> intervals;
                 lock (m_lock)
                 {
                     if (!CanQueueAnnotationCounts(pending) || pending.Intervals.Count == 0)
@@ -79,13 +81,9 @@ namespace Opc.Ua.Server
 
                     intervals = pending.Intervals;
                     pending.Intervals = [];
-                    nodeManager = NodeManager;
-                    generation = Generation;
-                    handle = ManagerHandle;
                 }
 
-                List<DataValue> counts = await CountAnnotationsAsync(nodeManager, generation, handle, intervals)
-                    .ConfigureAwait(false);
+                List<DataValue> counts = await ReadWithDeadlineAsync(pending, intervals).ConfigureAwait(false);
 
                 lock (m_lock)
                 {
@@ -94,7 +92,8 @@ namespace Opc.Ua.Server
                     {
                         foreach (DataValue count in counts)
                         {
-                            AddValueToQueue(count, null!);
+                            // the read delays the intervals, so several can be queued at once.
+                            AddValueToQueue(count, null!, isSample: false);
                         }
                     }
                 }
@@ -113,11 +112,64 @@ namespace Opc.Ua.Server
                 m_valuePublication == null;
         }
 
+        /// <summary>
+        /// Counts the annotations of the intervals and reports Bad_Timeout for them at the deadline,
+        /// also if the historian does not react to the cancellation of its read.
+        /// </summary>
+        /// <remarks>
+        /// A read that outlives its deadline stays the outstanding read of the item, and the next
+        /// one starts after it has ended. A historian that hangs is therefore called once per item.
+        /// </remarks>
+        private async Task<List<DataValue>> ReadWithDeadlineAsync(
+            PendingAnnotationCounts pending,
+            List<AnnotationInterval> intervals)
+        {
+            Task<List<DataValue>>? read;
+            lock (m_lock)
+            {
+                read = m_annotationRead;
+            }
+
+            try
+            {
+                if (read != null)
+                {
+                    await ((Task)read).WaitAsync(AnnotationReadTimeout).ConfigureAwait(false);
+                }
+
+                lock (m_lock)
+                {
+                    // only the current instance starts a read, so there is one at a time.
+                    if (!CanQueueAnnotationCounts(pending))
+                    {
+                        return [];
+                    }
+
+                    IAsyncNodeManager? nodeManager = NodeManager;
+                    NodeManagerGenerationReference? generation = Generation;
+                    NodeHandle? handle = ManagerHandle;
+                    read = Task.Run(() => CountAnnotationsAsync(nodeManager, generation, handle, intervals));
+                    m_annotationRead = read;
+                }
+
+                await ((Task)read).WaitAsync(AnnotationReadTimeout).ConfigureAwait(false);
+                return await read.ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                return CreateBadIntervals(intervals, StatusCodes.BadTimeout);
+            }
+        }
+
+        /// <summary>
+        /// Reads and counts the annotations of the intervals. Does not throw: a failed read is
+        /// reported with the intervals. The node manager is held until the historian returns.
+        /// </summary>
         private async Task<List<DataValue>> CountAnnotationsAsync(
             IAsyncNodeManager? nodeManager,
             NodeManagerGenerationReference? generation,
             NodeHandle? handle,
-            List<DataValue> intervals)
+            List<AnnotationInterval> intervals)
         {
             bool admitted = NodeManagerEventSources.TryCaptureItemEmission(
                 m_server,
@@ -130,76 +182,87 @@ namespace Opc.Ua.Server
                 return [];
             }
 
-            StatusCode error;
             try
             {
-                using var timeout = new CancellationTokenSource(s_annotationReadTimeout);
-                List<DateTimeUtc> timestamps = await source.ReadAnnotationTimestampsAsync(
+                using var timeout = new CancellationTokenSource(AnnotationReadTimeout);
+                AnnotationTimestamps annotations = await source.ReadAnnotationTimestampsAsync(
                     this,
                     handle,
-                    intervals[0].SourceTimestamp,
-                    intervals[^1].ServerTimestamp,
+                    intervals[0].Start,
+                    intervals[^1].End,
+                    // surrounding annotations matter only where the raw data does not cover an interval.
+                    readBefore: intervals.Exists(interval => interval.StartOfData > interval.Start),
+                    readAfter: intervals.Exists(interval => interval.EndOfData < interval.End),
                     timeout.Token).ConfigureAwait(false);
-                return CountAnnotations(intervals, timestamps);
+                return CountAnnotations(intervals, annotations);
             }
             catch (ServiceResultException exception)
             {
-                error = exception.StatusCode;
+                return CreateBadIntervals(intervals, exception.StatusCode);
             }
             catch (Exception exception) when (exception is OperationCanceledException or TimeoutException)
             {
-                error = StatusCodes.BadTimeout;
+                return CreateBadIntervals(intervals, StatusCodes.BadTimeout);
             }
             catch (Exception exception)
             {
                 m_logger.AnnotationCountReadFailed(exception, Id, SubscriptionId);
-                error = StatusCodes.BadUnexpectedError;
+                return CreateBadIntervals(intervals, StatusCodes.BadUnexpectedError);
             }
+        }
 
+        private static List<DataValue> CreateBadIntervals(List<AnnotationInterval> intervals, StatusCode error)
+        {
             return intervals.ConvertAll(
-                interval => new DataValue(Variant.Null, error, interval.SourceTimestamp, interval.ServerTimestamp));
+                interval => new DataValue(Variant.Null, error, interval.Start, interval.End));
         }
 
         /// <summary>
-        /// Sets the number of annotations in each interval. The intervals are ascending and
-        /// include their start and exclude their end.
+        /// Counts the annotations in each interval. The intervals are ascending and include their
+        /// start and exclude their end. The status follows from the raw values and the annotations
+        /// together, as for a history read.
         /// </summary>
-        private static List<DataValue> CountAnnotations(List<DataValue> intervals, List<DateTimeUtc> timestamps)
+        private static List<DataValue> CountAnnotations(
+            List<AnnotationInterval> intervals,
+            AnnotationTimestamps annotations)
         {
+            List<DateTimeUtc> timestamps = annotations.InRange;
             timestamps.Sort();
             var counts = new List<DataValue>(intervals.Count);
             int index = 0;
-            foreach (DataValue interval in intervals)
+            foreach (AnnotationInterval interval in intervals)
             {
-                while (index < timestamps.Count && timestamps[index] < interval.SourceTimestamp)
+                while (index < timestamps.Count && timestamps[index] < interval.Start)
                 {
                     index++;
                 }
 
                 int first = index;
-                while (index < timestamps.Count && timestamps[index] < interval.ServerTimestamp)
+                while (index < timestamps.Count && timestamps[index] < interval.End)
                 {
                     index++;
                 }
 
-                int count = index - first;
-                if (count == 0)
-                {
-                    counts.Add(interval);
-                    continue;
-                }
-
-                // annotations are data: an interval that has them but no raw data overlaps the
-                // edge of the data instead of lying outside it.
-                DataValue value = interval.WithWrappedValue(Variant.From(count));
-                counts.Add(StatusCode.IsBad(interval.StatusCode)
-                    ? value.WithStatus(((StatusCode)StatusCodes.Good)
-                        .WithAggregateBits(AggregateBits.Calculated | AggregateBits.Partial))
-                    : value);
+                counts.Add(CountAggregateCalculator.CreateAnnotationCountValue(
+                    index - first,
+                    interval.Start,
+                    interval.End,
+                    annotations.StartOfData < interval.StartOfData ? annotations.StartOfData : interval.StartOfData,
+                    annotations.EndOfData > interval.EndOfData ? annotations.EndOfData : interval.EndOfData,
+                    forward: true).WithServerTimestamp(interval.End));
             }
 
             return counts;
         }
+
+        /// <summary>
+        /// A completed interval and the extent of the raw data when it was completed.
+        /// </summary>
+        private readonly record struct AnnotationInterval(
+            DateTimeUtc Start,
+            DateTimeUtc End,
+            DateTimeUtc StartOfData,
+            DateTimeUtc EndOfData);
 
         /// <summary>
         /// The AnnotationCount intervals of one calculator that wait for their annotations. A
@@ -208,9 +271,9 @@ namespace Opc.Ua.Server
         private sealed class PendingAnnotationCounts
         {
             /// <summary>
-            /// The intervals, ascending, with their start and end as source and server timestamp.
+            /// The intervals, ascending.
             /// </summary>
-            public List<DataValue> Intervals { get; set; } = [];
+            public List<AnnotationInterval> Intervals { get; set; } = [];
 
             /// <summary>
             /// Whether a read runs, which also takes the intervals added meanwhile.
@@ -218,7 +281,12 @@ namespace Opc.Ua.Server
             public bool IsReading { get; set; }
         }
 
-        private static readonly TimeSpan s_annotationReadTimeout = TimeSpan.FromSeconds(30);
+        /// <summary>
+        /// The deadline of a read of the annotation history.
+        /// </summary>
+        internal TimeSpan AnnotationReadTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+        private Task<List<DataValue>>? m_annotationRead;
         private PendingAnnotationCounts? m_pendingAnnotationCounts;
     }
 

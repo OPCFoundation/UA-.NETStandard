@@ -2080,6 +2080,16 @@ namespace Opc.Ua.Server
         private bool m_nonNumericData;
         private DateTimeUtc m_startOfData;
         private DateTimeUtc m_endOfData;
+
+        /// <summary>
+        /// The timestamp of the earliest raw value that was accepted.
+        /// </summary>
+        internal DateTimeUtc StartOfData => m_startOfData;
+
+        /// <summary>
+        /// The timestamp of the latest raw value that was accepted.
+        /// </summary>
+        internal DateTimeUtc EndOfData => m_endOfData;
     }
 
     /// <summary>
