@@ -65,13 +65,8 @@ namespace Opc.Ua.Lds.Server.Hosting
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            string appName = string.IsNullOrEmpty(m_options.ApplicationName)
-                ? "LdsServer"
-                : m_options.ApplicationName;
-
-            string pkiRoot = string.IsNullOrEmpty(m_options.PkiRoot)
-                ? DefaultPkiRoot.Get(appName, m_logger)
-                : m_options.PkiRoot;
+            string appName = GetApplicationName(m_options);
+            string pkiRoot = GetPkiRoot(m_options, m_logger);
 
             string subject = string.IsNullOrEmpty(m_options.SubjectName)
                 ? $"CN={appName}, O=OPC Foundation, DC=localhost"
@@ -165,6 +160,29 @@ namespace Opc.Ua.Lds.Server.Hosting
             {
                 // Expected on host shutdown.
             }
+        }
+
+        /// <summary>
+        /// The file that keeps the registrations with a semaphore file.
+        /// </summary>
+        internal static string GetRegistrationStorePath(LdsServerOptions options)
+        {
+            string path = string.IsNullOrEmpty(options.RegistrationStorePath)
+                ? Path.Combine(GetPkiRoot(options, logger: null), "registrations.json")
+                : options.RegistrationStorePath;
+            return Utils.ReplaceSpecialFolderNames(path) ?? path;
+        }
+
+        private static string GetApplicationName(LdsServerOptions options)
+        {
+            return string.IsNullOrEmpty(options.ApplicationName) ? "LdsServer" : options.ApplicationName;
+        }
+
+        private static string GetPkiRoot(LdsServerOptions options, ILogger? logger)
+        {
+            return string.IsNullOrEmpty(options.PkiRoot)
+                ? DefaultPkiRoot.Get(GetApplicationName(options), logger)
+                : options.PkiRoot;
         }
 
         public override async Task StopAsync(CancellationToken cancellationToken)
