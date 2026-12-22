@@ -251,7 +251,7 @@ namespace Alarms
                     rateTriggerName,
                     DataTypes.Double);
                 rateTrigger.Value = 0.0;
-                rateTrigger.OnWrite(OnWriteAlarmTrigger);
+                rateTrigger.OnWrite(OnWriteRateSourceAsync);
                 var rateSourceController = new SourceController(
                     rateTrigger,
                     new RateOfChangeAlarmController(rateTrigger, interval, false, Server.Telemetry));
@@ -903,33 +903,71 @@ namespace Alarms
                     sourceController.Source.Value = boolValue;
                     sourceController.Controller.ManualWrite(boolValue);
                 }
-                else if (value.TryGetValue(out double doubleValue) &&
-                    sourceController.Controller is RateOfChangeAlarmController rateController)
-                {
-                    sourceController.Source.Value = doubleValue;
-                    rateController.AddManualSample(doubleValue);
-                }
                 else
                 {
                     return StatusCodes.BadTypeMismatch;
                 }
-                IList<IReference> references = [];
-                sourceController.Source.GetReferences(
-                    SystemContext,
-                    references,
-                    ReferenceTypeIds.HasCondition,
-                    false);
-                foreach (IReference reference in references)
-                {
-                    string identifier = reference.TargetId.ToString();
-                    if (m_alarms.TryGetValue(identifier, out AlarmHolder? holder))
-                    {
-                        holder.Update(true);
-                    }
-                }
+                UpdateAlarms(sourceController);
             }
 
             return StatusCodes.Good;
+        }
+
+        /// <summary>
+        /// Passes a written value to the controller of the RateOfChange alarms. The controller publishes
+        /// it, so that the source timestamp is the time the rate is calculated with.
+        /// </summary>
+        private ValueTask<AttributeWriteResult> OnWriteRateSourceAsync(
+            NodeCallbackContext callContext,
+            BaseVariableState node,
+            ValueWriteRequest request)
+        {
+            SourceController? sourceController = GetSourceControllerFromNodeState(node, GetUnitAlarms(node));
+            if (sourceController?.Controller is not RateOfChangeAlarmController controller)
+            {
+                return new ValueTask<AttributeWriteResult>(StatusCodes.BadNodeIdUnknown);
+            }
+            if (!request.Value.TryGetValue(out double value))
+            {
+                return new ValueTask<AttributeWriteResult>(StatusCodes.BadTypeMismatch);
+            }
+            if (double.IsNaN(value) || double.IsInfinity(value))
+            {
+                // The rate of this and of all following samples would be undefined.
+                return new ValueTask<AttributeWriteResult>(StatusCodes.BadOutOfRange);
+            }
+
+            m_logger.ManualWrite(request.Value, node.NodeId);
+
+            lock (m_alarms)
+            {
+                controller.AddManualSample(SystemContext, value, request.StatusCode);
+                UpdateAlarms(sourceController);
+            }
+
+            return new ValueTask<AttributeWriteResult>(
+                new AttributeWriteResult(ServiceResult.Good) { SuppressCacheUpdate = true });
+        }
+
+        /// <summary>
+        /// Evaluates the alarms of a source after a client wrote its value.
+        /// </summary>
+        private void UpdateAlarms(SourceController sourceController)
+        {
+            IList<IReference> references = [];
+            sourceController.Source.GetReferences(
+                SystemContext,
+                references,
+                ReferenceTypeIds.HasCondition,
+                false);
+            foreach (IReference reference in references)
+            {
+                string identifier = reference.TargetId.ToString();
+                if (m_alarms.TryGetValue(identifier, out AlarmHolder? holder))
+                {
+                    holder.Update(true);
+                }
+            }
         }
 
         private AlarmHolder? GetAlarmHolder(NodeId node)

@@ -152,6 +152,33 @@ namespace Opc.Ua.History.Tests
             Assert.That(visited, Is.EquivalentTo(Limits.All));
         }
 
+        /// <summary>
+        /// A value without a rate is rejected and does not affect the following samples.
+        /// </summary>
+        [TestCase(double.NaN)]
+        [TestCase(double.PositiveInfinity)]
+        [TestCase(double.NegativeInfinity)]
+        public async Task RateSourceRejectsNonFiniteValuesAsync(double value)
+        {
+            NodeId alarm = RequireCttAlarm("ExclusiveRateOfChangeAlarmType");
+            WriteResponse response = await Session.WriteAsync(
+                null,
+                new[]
+                {
+                    new WriteValue
+                    {
+                        NodeId = Node(RateSource),
+                        AttributeId = Attributes.Value,
+                        Value = new DataValue(new Variant(value))
+                    }
+                }.ToArrayOf(),
+                CancellationToken.None).ConfigureAwait(false);
+            Assert.That(response.Results[0], Is.EqualTo((StatusCode)StatusCodes.BadOutOfRange));
+
+            await ActivateAsync(alarm).ConfigureAwait(false);
+            Assert.That(await ReadStateBoolAsync(alarm, BrowseNames.ActiveState).ConfigureAwait(false), Is.True);
+        }
+
         // ---------------------------------------------------------------
         // Instances (002, 004, 005, 006)
         // ---------------------------------------------------------------
@@ -350,10 +377,7 @@ namespace Opc.Ua.History.Tests
                 await ExpectAsync(probe, alarm, mark, "unsuppressed", active: true, retain: true, suppressed: false)
                     .ConfigureAwait(false);
 
-                mark = probe.Events(0).Count;
-                await WriteSourceAsync(AnalogSource, new Variant(Normal)).ConfigureAwait(false);
-                await ExpectAsync(probe, alarm, mark, "normal", active: false, retain: false, suppressed: false)
-                    .ConfigureAwait(false);
+                await ExpectReleasedByResetAsync(probe, alarm).ConfigureAwait(false);
             }
             finally
             {
@@ -384,7 +408,7 @@ namespace Opc.Ua.History.Tests
 
         /// <summary>
         /// Acknowledging every event of a repeated alarm succeeds for the current event only; the others
-        /// return Bad_EventIdUnknown. The active alarm stays retained until it returns to normal.
+        /// return Bad_EventIdUnknown. The alarm stays retained until it returns to normal and is reset.
         /// </summary>
         [Test]
         [Property("Compliance", "A & C Alarm | 007")]
@@ -415,10 +439,7 @@ namespace Opc.Ua.History.Tests
 
             await CallWithEventIdAsync(alarm, MethodIds.AcknowledgeableConditionType_Confirm, "confirm")
                 .ConfigureAwait(false);
-            mark = probe.Events(0).Count;
-            await WriteSourceAsync(AnalogSource, new Variant(Normal)).ConfigureAwait(false);
-            await ExpectAsync(probe, alarm, mark, "normal", active: false, retain: false, suppressed: false)
-                .ConfigureAwait(false);
+            await ExpectReleasedByResetAsync(probe, alarm).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -557,6 +578,22 @@ namespace Opc.Ua.History.Tests
                 Is.True,
                 "RefreshEndEvent");
             return EventsOf(probe, alarm, mark);
+        }
+
+        /// <summary>
+        /// An acknowledged and confirmed alarm that returns to normal stays retained until it is reset.
+        /// </summary>
+        private async Task ExpectReleasedByResetAsync(AlarmsAndConditionsEventProbe probe, NodeId alarm)
+        {
+            int mark = probe.Events(0).Count;
+            await WriteSourceAsync(AnalogSource, new Variant(Normal)).ConfigureAwait(false);
+            await ExpectAsync(probe, alarm, mark, "normal", active: false, retain: true, suppressed: false)
+                .ConfigureAwait(false);
+
+            mark = probe.Events(0).Count;
+            await ResetAsync(alarm).ConfigureAwait(false);
+            await ExpectAsync(probe, alarm, mark, "reset", active: false, retain: false, suppressed: false)
+                .ConfigureAwait(false);
         }
 
         /// <summary>

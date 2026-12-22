@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Diagnostics;
 using Opc.Ua;
 
 namespace Alarms
@@ -13,7 +14,8 @@ namespace Alarms
     /// The rate in units per second is the level of the common sawtooth relative to its midpoint, so a
     /// RateOfChange alarm changes its state on the same step as the level alarms of the other sources.
     /// The value is the integral of the rate over the time that passed between two samples: a client
-    /// that computes the rate from two values and their source timestamps gets the same result.
+    /// that computes the rate from two values and their source timestamps gets the same result. The
+    /// controller publishes the values that clients write too, with the time it calculates the rate with.
     /// </remarks>
     public class RateOfChangeAlarmController : AlarmController
     {
@@ -55,39 +57,57 @@ namespace Alarms
             bool active = false;
             GetValue(ref level, ref active);
 
-            DateTime now = DateTime.UtcNow;
+            DateTime now = GetSampleTime();
             double value = m_lastValue;
             if (m_hasSample)
             {
                 value += (level - m_midpoint) * (now - m_lastSample).TotalSeconds;
             }
-            AddSample(value, now);
-
-            m_variable.Value = value;
-            m_variable.Timestamp = now;
-            m_variable.ClearChangeMasks(systemContext, false);
+            AddSample(systemContext, value, StatusCodes.Good, now);
             return true;
         }
 
         /// <summary>
-        /// Takes a value written by a client as the next sample.
+        /// Publishes a value written by a client as the next sample.
         /// </summary>
-        public void AddManualSample(double value)
+        public void AddManualSample(ISystemContext systemContext, double value, StatusCode statusCode)
         {
-            AddSample(value, DateTime.UtcNow);
+            AddSample(systemContext, value, statusCode, GetSampleTime());
         }
 
-        private void AddSample(double value, DateTime now)
+        /// <summary>
+        /// The time of a new sample, always later than the last one. The system clock of the .NET
+        /// Framework advances in steps of up to 16 ms, so two quick writes could get the same time.
+        /// </summary>
+        private DateTime GetSampleTime()
+        {
+            if (!m_hasSample)
+            {
+                m_clockStart = DateTime.UtcNow;
+                m_clock.Restart();
+            }
+            DateTime now = m_clockStart + m_clock.Elapsed;
+            return m_hasSample && now <= m_lastSample ? m_lastSample.AddTicks(1) : now;
+        }
+
+        private void AddSample(ISystemContext systemContext, double value, StatusCode statusCode, DateTime now)
         {
             double seconds = (now - m_lastSample).TotalSeconds;
             RateOfChange = m_hasSample && seconds > 0 ? (value - m_lastValue) / seconds : 0;
             m_lastValue = value;
             m_lastSample = now;
             m_hasSample = true;
+
+            m_variable.Value = value;
+            m_variable.StatusCode = statusCode;
+            m_variable.Timestamp = now;
+            m_variable.ClearChangeMasks(systemContext, false);
         }
 
         private double m_lastValue;
         private DateTime m_lastSample;
         private bool m_hasSample;
+        private DateTime m_clockStart;
+        private readonly Stopwatch m_clock = new();
     }
 }
