@@ -90,6 +90,7 @@ namespace Opc.Ua.Server
                 m_logger,
                 registrationWorkerFactory);
             m_admission = new SessionAdmission(this, TimeProvider);
+            m_components = new ServerComponentResolver(this, m_services, TimeProvider, GetInstanceCertificateForPolicy);
             m_discoveryServices = new DiscoveryServices(this);
             m_configurationReload = new ConfigurationReload(this);
             m_sessionEstablishment = new SessionEstablishment(
@@ -2269,7 +2270,7 @@ namespace Opc.Ua.Server
         /// <see cref="ServerState.NoConfiguration"/>.
         /// The server accepts requests in both states.
         /// </summary>
-        protected virtual ServerState StartupServerState => ConfiguredStartupServerState;
+        protected virtual ServerState StartupServerState => m_components.ConfiguredStartupServerState;
 
         /// <summary>
         /// Updates the server state.

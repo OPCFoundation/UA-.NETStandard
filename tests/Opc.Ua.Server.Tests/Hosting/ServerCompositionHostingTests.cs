@@ -1826,7 +1826,7 @@ namespace Opc.Ua.Server.Tests.Hosting
 
             public ResourceManager CreateResources(ApplicationConfiguration configuration)
             {
-                return CreateResourceManager(Mock.Of<IServerInternal>(), configuration);
+                return ComponentResolver.CreateResourceManager(Mock.Of<IServerInternal>(), configuration);
             }
         }
 

@@ -140,20 +140,20 @@ namespace Opc.Ua.Server
                             cancellationToken).ConfigureAwait(false);
                     }
 
-                    if (m_server.CreateRoleManager(m_server.m_serverInternal, configuration, out bool ownsRoleManager) is { } roleManager)
+                    if (m_server.m_components.CreateRoleManager(m_server.m_serverInternal, configuration, out bool ownsRoleManager) is { } roleManager)
                     {
                         m_server.m_serverInternal.SetRoleManager(roleManager, ownsRoleManager);
                     }
 
-                    if (m_server.CreateUserManagement(m_server.m_serverInternal, configuration) is { } userManagement)
+                    if (m_server.m_components.CreateUserManagement(m_server.m_serverInternal, configuration) is { } userManagement)
                     {
                         m_server.m_serverInternal.SetUserManagement(userManagement);
                     }
 
                     m_server.m_serverInternal.SetAuthorizationPolicy(
-                        m_server.CreateAuthorizationPolicy(m_server.m_serverInternal, configuration));
+                        m_server.m_components.CreateAuthorizationPolicy(m_server.m_serverInternal, configuration));
                     m_server.m_serverInternal.SetAuditEventSink(
-                        m_server.CreateAuditEventSink(
+                        m_server.m_components.CreateAuditEventSink(
                             m_server.m_serverInternal,
                             m_server.m_serverInternal.AuditEventSink));
 
@@ -166,7 +166,7 @@ namespace Opc.Ua.Server
                     // created, so node manager constructors and startup callbacks see a
                     // bound SessionManager. It does not depend on the address space.
                     m_server.m_logger.ServerCreateSessionManager();
-                    SessionManager sessionManager = m_server.CreateSessionManager(
+                    SessionManager sessionManager = m_server.m_components.CreateSessionManager(
                         m_server.m_serverInternal,
                         configuration,
                         out ownsSessionManager);
@@ -182,20 +182,22 @@ namespace Opc.Ua.Server
 
                     // create the manager responsible for providing localized string resources.
                     m_server.m_logger.ServerCreateResourceManager();
-                    ResourceManager resourceManager = m_server.CreateResourceManager(
+                    ResourceManager resourceManager = m_server.m_components.CreateResourceManager(
                         m_server.m_serverInternal,
                         configuration,
                         out bool ownsResourceManager);
 
                     // create the manager responsible for incoming requests.
                     m_server.m_logger.ServerCreateRequestManager();
-                    RequestManager requestManager = CreateRequestManager(m_server.m_serverInternal);
+                    RequestManager requestManager = ServerComponentResolver.CreateRequestManager(m_server.m_serverInternal);
 
                     // bound before the node managers are created, like the session manager.
                     m_server.m_serverInternal.BindRequestManagers(resourceManager, requestManager, ownsResourceManager);
 
                     //create the main node manager factory
-                    IMainNodeManagerFactory mainNodeManagerFactory = m_server.CreateMainNodeManagerFactory(m_server.m_serverInternal, configuration);
+                    IMainNodeManagerFactory mainNodeManagerFactory = m_server.m_components.CreateMainNodeManagerFactory(
+                        m_server.m_serverInternal,
+                        configuration);
 
                     m_server.m_serverInternal.SetMainNodeManagerFactory(mainNodeManagerFactory);
 
@@ -237,7 +239,7 @@ namespace Opc.Ua.Server
 
                     // create the manager responsible for handling events.
                     m_server.m_logger.ServerCreateEventManager();
-                    EventManager eventManager = m_server.CreateEventManager(m_server.m_serverInternal, configuration);
+                    EventManager eventManager = m_server.m_components.CreateEventManager(m_server.m_serverInternal, configuration);
 
                     // creates the server object.
                     await m_server.m_serverInternal.CreateServerObjectAsync(
@@ -256,7 +258,7 @@ namespace Opc.Ua.Server
 
                     // create the manager responsible for aggregates.
                     m_server.m_logger.ServerCreateAggregateManager();
-                    AggregateManager aggregateManager = await CreateAggregateManagerAsync(
+                    AggregateManager aggregateManager = await ServerComponentResolver.CreateAggregateManagerAsync(
                         m_server.m_serverInternal,
                         cancellationToken).ConfigureAwait(false);
                     if (configuration.ServerConfiguration is { } serverConfiguration)
@@ -271,12 +273,12 @@ namespace Opc.Ua.Server
                     // create the manager responsible for modelling rules.
                     m_server.m_logger.ServerCreateModellingRulesManager();
                     m_server.m_serverInternal.SetModellingRulesManager(
-                        await CreateModellingRulesManagerAsync(m_server.m_serverInternal, cancellationToken).ConfigureAwait(false));
+                        await ServerComponentResolver.CreateModellingRulesManagerAsync(m_server.m_serverInternal, cancellationToken).ConfigureAwait(false));
 
                     // create the manager responsible for conformance units / server profiles.
                     m_server.m_logger.ServerCreateConformanceUnitsManager();
                     m_server.m_serverInternal.SetConformanceUnitsManager(
-                        await CreateConformanceUnitsManagerAsync(m_server.m_serverInternal, cancellationToken).ConfigureAwait(false));
+                        await ServerComponentResolver.CreateConformanceUnitsManagerAsync(m_server.m_serverInternal, cancellationToken).ConfigureAwait(false));
 
                     // describe every namespace the server exposes with a
                     // NamespaceMetadata Object (OPC 10000-5) so clients can
@@ -286,7 +288,7 @@ namespace Opc.Ua.Server
 
                     //create the MonitoredItemQueueFactory
                     IMonitoredItemQueueFactory monitoredItemQueueFactory
-                        = m_server.CreateMonitoredItemQueueFactory(
+                        = m_server.m_components.CreateMonitoredItemQueueFactory(
                         m_server.m_serverInternal,
                         configuration,
                         out bool ownsMonitoredItemQueueFactory);
@@ -298,7 +300,7 @@ namespace Opc.Ua.Server
                         ownsFactory: ownsMonitoredItemQueueFactory);
 
                     //create the SubscriptionStore
-                    ISubscriptionStore? subscriptionStore = m_server.CreateSubscriptionStore(
+                    ISubscriptionStore? subscriptionStore = m_server.m_components.CreateSubscriptionStore(
                         m_server.m_serverInternal,
                         configuration);
 
@@ -306,7 +308,7 @@ namespace Opc.Ua.Server
                     m_server.m_serverInternal.SetSubscriptionStore(subscriptionStore!);
 
                     IHistoryContinuationPointStore? historyContinuationPointStore =
-                        m_server.CreateHistoryContinuationPointStore(
+                        m_server.m_components.CreateHistoryContinuationPointStore(
                             m_server.m_serverInternal,
                             configuration,
                             subscriptionStore);
@@ -318,7 +320,7 @@ namespace Opc.Ua.Server
 
                     // start the subscription manager.
                     m_server.m_logger.ServerCreateSubscriptionManager();
-                    ISubscriptionManager subscriptionManager = m_server.CreateSubscriptionManager(
+                    ISubscriptionManager subscriptionManager = m_server.m_components.CreateSubscriptionManager(
                         m_server.m_serverInternal,
                         configuration,
                         out ownsSubscriptionManager);

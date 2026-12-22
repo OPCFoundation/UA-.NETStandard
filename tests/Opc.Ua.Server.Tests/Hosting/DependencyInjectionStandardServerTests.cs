@@ -33,7 +33,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             using var server = new StandardServer(telemetry, TimeProvider.System);
             server.UseServices(provider);
 
-            IMonitoredItemQueueFactory resolved = server.CreateMonitoredItemQueueFactory(
+            IMonitoredItemQueueFactory resolved = server.ComponentResolver.CreateMonitoredItemQueueFactory(
                 Mock.Of<IServerInternal>(), new ApplicationConfiguration(), out bool owned);
 
             Assert.That(resolved, Is.SameAs(containerFactory));
@@ -51,7 +51,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             using var server = new StandardServer(telemetry, TimeProvider.System);
             server.Services.AddComponent<IMonitoredItemQueueFactory>((_, _) => createdFactory);
 
-            IMonitoredItemQueueFactory resolved = server.CreateMonitoredItemQueueFactory(
+            IMonitoredItemQueueFactory resolved = server.ComponentResolver.CreateMonitoredItemQueueFactory(
                 Mock.Of<IServerInternal>(), new ApplicationConfiguration(), out bool owned);
 
             Assert.That(resolved, Is.SameAs(createdFactory));
@@ -71,7 +71,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 MonitoredItemQueueFactory = suppliedFactory
             };
 
-            IMonitoredItemQueueFactory resolved = server.CreateMonitoredItemQueueFactory(
+            IMonitoredItemQueueFactory resolved = server.ComponentResolver.CreateMonitoredItemQueueFactory(
                 Mock.Of<IServerInternal>(), new ApplicationConfiguration(), out bool owned);
 
             Assert.That(resolved, Is.SameAs(suppliedFactory));
@@ -94,7 +94,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             server.UseServices(provider);
             server.Services.AddSingleton<IMonitoredItemQueueFactory>(localFactory);
 
-            IMonitoredItemQueueFactory resolved = server.CreateMonitoredItemQueueFactory(
+            IMonitoredItemQueueFactory resolved = server.ComponentResolver.CreateMonitoredItemQueueFactory(
                 Mock.Of<IServerInternal>(), new ApplicationConfiguration(), out bool owned);
 
             Assert.That(resolved, Is.SameAs(localFactory));
@@ -138,7 +138,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             server.UseServices(provider);
             server.Services.AddSingleton(local);
 
-            ISessionManager resolved = server.CreateSessionManager(
+            ISessionManager resolved = server.ComponentResolver.CreateSessionManager(
                 Mock.Of<IServerInternal>(), new ApplicationConfiguration());
 
             Assert.That(resolved, Is.SameAs(local));
@@ -168,7 +168,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             server.UseServices(provider);
             server.Services.AddSingleton(factory.Object);
 
-            ISessionManager resolved = server.CreateSessionManager(
+            ISessionManager resolved = server.ComponentResolver.CreateSessionManager(
                 Mock.Of<IServerInternal>(), new ApplicationConfiguration());
 
             Assert.That(resolved, Is.SameAs(created));
@@ -190,9 +190,9 @@ namespace Opc.Ua.Server.Tests.Hosting
             using var factoryServer = new StandardServer(telemetry, TimeProvider.System);
             factoryServer.Services.AddComponent<ResourceManager>((_, _) => created);
 
-            ResourceManager fromInstance = registeringServer.CreateResourceManager(
+            ResourceManager fromInstance = registeringServer.ComponentResolver.CreateResourceManager(
                 Mock.Of<IServerInternal>(), configuration, out bool instanceOwned);
-            ResourceManager fromFactory = factoryServer.CreateResourceManager(
+            ResourceManager fromFactory = factoryServer.ComponentResolver.CreateResourceManager(
                 Mock.Of<IServerInternal>(), configuration, out bool factoryOwned);
 
             Assert.That(fromInstance, Is.SameAs(registered));
@@ -451,9 +451,9 @@ namespace Opc.Ua.Server.Tests.Hosting
             using var factoryServer = new StandardServer(telemetry, TimeProvider.System);
             factoryServer.Services.AddComponent<ISessionManager>((_, _) => created);
 
-            ISessionManager fromInstance = registeringServer.CreateSessionManager(
+            ISessionManager fromInstance = registeringServer.ComponentResolver.CreateSessionManager(
                 Mock.Of<IServerInternal>(), new ApplicationConfiguration(), out bool instanceOwned);
-            ISessionManager fromFactory = factoryServer.CreateSessionManager(
+            ISessionManager fromFactory = factoryServer.ComponentResolver.CreateSessionManager(
                 Mock.Of<IServerInternal>(), new ApplicationConfiguration(), out bool factoryOwned);
 
             Assert.That(fromInstance, Is.SameAs(registered));
@@ -472,7 +472,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             using var server = new StandardServer(telemetry, TimeProvider.System);
             server.Services.AddSingleton(Mock.Of<ISessionManager>());
 
-            ServiceResultException error = Assert.Throws<ServiceResultException>(() => server.CreateSessionManager(
+            ServiceResultException error = Assert.Throws<ServiceResultException>(() => server.ComponentResolver.CreateSessionManager(
                 Mock.Of<IServerInternal>(), new ApplicationConfiguration()))!;
 
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
