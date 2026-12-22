@@ -43,7 +43,9 @@ the OPC UA address space and exports it back to a scene document:
 
 `UsdMaterializationOptions` selects the optional composition, applied-schema, metadata,
 georeference, and historical-access conformance units. It also sets the inclusive
-`MaxHierarchyDepth` (default 64) and `MaxRetainedTimeSamples` (default 100,000).
+`MaxHierarchyDepth` (default 64), `MaxRetainedTimeSamples` (default 100,000),
+`MaxArrayElements` (default 1,000,000 authored slots per stage), and
+`MaxValueNestingDepth` (default 64 container levels per value).
 Materialization rejects an overage with `BadEncodingLimitsExceeded` before attaching
 the Stage. These limits apply to the supplied scene, not its parser or composer.
 

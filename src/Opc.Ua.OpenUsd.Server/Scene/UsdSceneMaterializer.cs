@@ -60,6 +60,22 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         public int MaxRetainedTimeSamples { get; set; } = 100_000;
 
         /// <summary>
+        /// Maximum total authored array slots for one stage, inclusive. Counts attribute
+        /// defaults, retained time samples and represented prim metadata. A fixed group
+        /// inside an array contributes its components, not an extra slot for the group.
+        /// Standalone fixed groups and generated UA arrays do not count.
+        /// Defaults to 1,000,000; zero permits only empty arrays.
+        /// </summary>
+        public int MaxArrayElements { get; set; } = 1_000_000;
+
+        /// <summary>
+        /// Maximum nesting of containers within any represented value, inclusive. The
+        /// outermost array, tuple, matrix or dictionary has depth 1. Scalar leaves do not
+        /// add a level. Defaults to 64 and accepts 1 through 256.
+        /// </summary>
+        public int MaxValueNestingDepth { get; set; } = 64;
+
+        /// <summary>
         /// The wall-clock UTC instant that USD time code <c>0</c> maps to, used to relate stage
         /// timeline ordinates to OPC UA timestamps when a Server serves time samples through
         /// HistoricalAccess (§9). USD time codes are stage-timeline ordinates, not wall clock;
@@ -352,7 +368,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                 throw new ArgumentNullException(nameof(stage));
             }
             options ??= new UsdMaterializationOptions();
-            ValidateHierarchyAndSampleLimits(stage, options);
+            ValidateResourceLimits(stage, options);
 
             UsdStageState stageNode = context.CreateInstanceOfUsdStageType(
                 parent, new QualifiedName(stage.StageName, ns));
