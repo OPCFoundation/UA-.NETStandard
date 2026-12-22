@@ -1467,7 +1467,6 @@ namespace Opc.Ua.Core.Security.Tests
             Assert.That(events[0].ClientAuditEntryId, Is.EqualTo(entryId));
         }
         [Test]
-        [Ignore("Server defect: the TransferSubscriptions AuditSessionEvent (SourceNode = SessionDiagnostics object, Part 5 §6.4.7) never reaches a SecurityAdmin subscription.")]
         [Property("Compliance", Cu + "ASET-001")]
         public async Task TransferSubscriptionIsAuditedAsync()
         {
@@ -1506,7 +1505,6 @@ namespace Opc.Ua.Core.Security.Tests
         }
 
         [Test]
-        [Ignore("Server defect: the TransferSubscriptions AuditSessionEvent (SourceNode = SessionDiagnostics object, Part 5 §6.4.7) never reaches a SecurityAdmin subscription.")]
         [Property("Compliance", Cu + "ASET-002")]
         public async Task FailedTransferSubscriptionIsAuditedWithStatusFalseAsync()
         {
