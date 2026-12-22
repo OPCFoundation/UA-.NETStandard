@@ -21,6 +21,7 @@ SPDX-License-Identifier: MIT
     <InternalsVisibleTo Include="Opc.Ua.PackML.Server" />
     <InternalsVisibleTo Include="Opc.Ua.Redundancy.Server" />
     <InternalsVisibleTo Include="Opc.Ua.Server.Tests" />
+    <InternalsVisibleTo Include="Opc.Ua.Client.TestFramework" />
     <InternalsVisibleTo Include="Opc.Ua.Server.TestFramework" />
     <InternalsVisibleTo Include="Opc.Ua.WotCon.Server" />
     <InternalsVisibleTo Include="Opc.Ua.WotCon.Tests" />

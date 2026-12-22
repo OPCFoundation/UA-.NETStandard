@@ -402,6 +402,11 @@ Read handlers are `Func<CancellationToken, ValueTask<DataValue>>`, so quality an
 timestamps stay under application control. `SpeedOverride` writes are validated
 to be finite and within 0–100 for every non-Bad status code.
 
+`BindXxx` installs the variable's one value source (a `CallbackValueSource`).
+A read binding keeps a write bound before it, and the other way round. Binding
+a read (or write) twice throws `BadInvalidState` instead of silently replacing
+the first callback. An `ExternalValueSource` set on the variable is replaced.
+
 ### Semantic references
 
 The builders add the Robotics reference types with the correct forward/inverse

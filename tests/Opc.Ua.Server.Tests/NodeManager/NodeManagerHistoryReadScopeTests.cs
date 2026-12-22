@@ -183,6 +183,47 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// The pass of a retirement that runs before the requests of the generation drained keeps a
+        /// point that a request in flight saved for its response, so the result still binds; the
+        /// pass after the request ended removes it. Without keeping it the result cannot bind.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void RetirementBeforeDrainKeepsUndeliveredHistoryResult(bool keepUndelivered)
+        {
+            var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
+            var point = new TrackingPoint(Guid.NewGuid());
+            var token = new ByteString(point.Id.ToByteArray());
+            NodeManagerGeneration generation = s_generations.GetOrCreate(Mock.Of<IAsyncNodeManager>());
+            IDisposable request = points.BeginHistoryRequest(ArrayOf<HistoryReadValueId>.Empty);
+            try
+            {
+                using (IDisposable dispatch = points.BeginHistoryDispatch(request, generation))
+                {
+                    points.SaveHistory(point, RequestFlow(request, dispatch));
+                    points.BindHistoryGeneration(token, generation);
+                    points.RemoveHistoryForGeneration(generation, keepUndelivered);
+
+                    Assert.That(
+                        points.TryBindHistoryResult(request, dispatch, token, generation),
+                        Is.EqualTo(keepUndelivered));
+                    Assert.That(point.DisposeCount, Is.EqualTo(keepUndelivered ? 0 : 1));
+                }
+                request.Dispose();
+
+                points.RemoveHistoryForGeneration(generation, keepUndelivered);
+                Assert.That(points.HasHistoryForGeneration(generation), Is.False);
+                Assert.That(points.RestoreHistory(token), Is.Null);
+                Assert.That(point.DisposeCount, Is.EqualTo(1));
+            }
+            finally
+            {
+                request.Dispose();
+                points.Clear();
+            }
+        }
+
+        /// <summary>
         /// A closed callback cannot bind a point while its request is still active.
         /// </summary>
         [Test]
@@ -719,123 +760,36 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Restoration owns the point before a synchronous mirror removal can block or fail.
+        /// Physical point disposal waits until both its read and an in-flight durable removal have ended.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task RestoredHistoryReadOwnsPointBeforeMirrorRemovalCompletesAsync(bool failMirror)
+        [Test]
+        public async Task ReleasedHistoryReadWaitsForDurableCleanupBeforeDisposalAsync()
         {
-            var store = new Mock<IContinuationPointStore>();
-            var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, store.Object);
             var point = new TrackingPoint(Guid.NewGuid());
             var token = new ByteString(point.Id.ToByteArray());
-            NodeManagerGeneration generation = s_generations.GetOrCreate(
-                Mock.Of<IAsyncNodeManager>());
-            var failure = new IOException("History mirror removal failed.");
             using var release = new ManualResetEventSlim();
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            store.Setup(value => value.RemoveContinuationPoint(
-                It.IsAny<NodeId>(), ContinuationPointKind.History, point.Id)).Callback(() =>
+            int blockRemoval = 0;
+            SessionContinuationPoints points = CreatePortablePoints(point.Id, () =>
+            {
+                if (Volatile.Read(ref blockRemoval) != 0)
                 {
                     entered.TrySetResult(true);
                     if (!release.Wait(TimeSpan.FromSeconds(60)))
                     {
-                        throw new TimeoutException("History mirror removal was not released.");
+                        throw new TimeoutException("History durable cleanup was not released.");
                     }
-                    if (failMirror)
-                    {
-                        throw failure;
-                    }
-                });
-            points.SaveHistory(point);
-            points.BindHistoryGeneration(token, generation);
-            Task<Task<SessionContinuationPoints.HistoryReadScope>> restorationWorker = Task.Factory.StartNew(
-                async () => await points.RestoreHistoryReadAsync(token, default, CancellationToken.None)
-                    .ConfigureAwait(false),
-                CancellationToken.None,
-                TaskCreationOptions.LongRunning,
-                TaskScheduler.Default);
-            Task<SessionContinuationPoints.HistoryReadScope> restoring = restorationWorker.Unwrap();
-            SessionContinuationPoints.HistoryReadScope? scope = null;
-            try
-            {
-                await entered.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-                generation.Gate.Retire();
-                Task drain = generation.WaitForQuiescenceAsync(CancellationToken.None).AsTask();
-                points.Clear();
-                Assert.That(points.HasHistoryForGeneration(generation), Is.True);
-                Assert.That(point.DisposeCount, Is.Zero);
-                Assert.That(drain.IsCompleted, Is.False);
-
-                release.Set();
-                if (failMirror)
-                {
-                    IOException? observed = await Assert.ThrowsAsync<IOException>(
-                        async () => await restoring.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false))
-                        .ConfigureAwait(false);
-                    Assert.That(observed, Is.SameAs(failure));
                 }
-                else
-                {
-                    scope = await restoring.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-                    Assert.That(scope.Point, Is.SameAs(point));
-                    Assert.That(point.DisposeCount, Is.Zero);
-                    Assert.That(drain.IsCompleted, Is.False);
-                    scope.Dispose();
-                }
-                await drain.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-                Assert.That(point.DisposeCount, Is.EqualTo(1));
-                Assert.That(points.HasHistoryForGeneration(generation), Is.False);
-            }
-            finally
-            {
-                release.Set();
-                try
-                {
-                    scope ??= await restoring.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-                }
-                catch (IOException) when (failMirror)
-                {
-                }
-                scope?.Dispose();
-                points.Clear();
-            }
-        }
-
-        /// <summary>
-        /// Physical point disposal waits until both its read and an in-flight mirror removal have ended.
-        /// </summary>
-        [Test]
-        public async Task ReleasedHistoryReadWaitsForMirrorCleanupBeforeDisposalAsync()
-        {
-            var store = new Mock<IContinuationPointStore>();
-            var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, store.Object);
-            var point = new TrackingPoint(Guid.NewGuid());
-            var token = new ByteString(point.Id.ToByteArray());
+            });
             NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
-            using var release = new ManualResetEventSlim();
-            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            int blockRemoval = 0;
-            store.Setup(value => value.RemoveContinuationPoint(
-                It.IsAny<NodeId>(), ContinuationPointKind.History, point.Id)).Callback(() =>
-                {
-                    if (Volatile.Read(ref blockRemoval) != 0)
-                    {
-                        entered.TrySetResult(true);
-                        if (!release.Wait(TimeSpan.FromSeconds(60)))
-                        {
-                            throw new TimeoutException("History mirror cleanup was not released.");
-                        }
-                    }
-                });
-            points.SaveHistory(point);
+            await points.SaveHistoryAsync(point).ConfigureAwait(false);
             points.BindHistoryGeneration(token, generation);
             SessionContinuationPoints.HistoryReadScope scope =
                 await points.RestoreHistoryReadAsync(token, default, CancellationToken.None).ConfigureAwait(false);
             Assert.That(scope.Point, Is.SameAs(point));
             Assert.That(points.RestoreHistory(token, ReadFlow(scope)), Is.SameAs(point));
-            points.SaveHistory(point);
+            await points.SaveHistoryAsync(point).ConfigureAwait(false);
             Volatile.Write(ref blockRemoval, 1);
             Task<bool> releasing = Task.Run(() => points.ReleaseHistory(token));
             try
@@ -869,37 +823,34 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Test]
         public async Task DeferredHistoryReadFailureIsRetainedBeforeGenerationDrainsAsync()
         {
-            var store = new Mock<IContinuationPointStore>();
-            var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, store.Object);
             var point = new Mock<IHistoryContinuationPoint>();
             var id = Guid.NewGuid();
             var token = new ByteString(id.ToByteArray());
             var failure = new InvalidOperationException("History disposal failed.");
             point.SetupGet(value => value.Id).Returns(id);
             point.Setup(value => value.Dispose()).Throws(failure);
-            NodeManagerGeneration generation = s_generations.GetOrCreate(
-                Mock.Of<IAsyncNodeManager>());
             using var release = new ManualResetEventSlim();
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             int blockRemoval = 0;
-            store.Setup(value => value.RemoveContinuationPoint(
-                It.IsAny<NodeId>(), ContinuationPointKind.History, id)).Callback(() =>
+            SessionContinuationPoints points = CreatePortablePoints(id, () =>
+            {
+                if (Volatile.Read(ref blockRemoval) != 0)
                 {
-                    if (Volatile.Read(ref blockRemoval) != 0)
+                    entered.TrySetResult(true);
+                    if (!release.Wait(TimeSpan.FromSeconds(60)))
                     {
-                        entered.TrySetResult(true);
-                        if (!release.Wait(TimeSpan.FromSeconds(60)))
-                        {
-                            throw new TimeoutException("History mirror cleanup was not released.");
-                        }
+                        throw new TimeoutException("History durable cleanup was not released.");
                     }
-                });
-            points.SaveHistory(point.Object);
+                }
+            });
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
+                Mock.Of<IAsyncNodeManager>());
+            await points.SaveHistoryAsync(point.Object).ConfigureAwait(false);
             points.BindHistoryGeneration(token, generation);
             SessionContinuationPoints.HistoryReadScope scope =
                 await points.RestoreHistoryReadAsync(token, default, CancellationToken.None).ConfigureAwait(false);
             Assert.That(points.RestoreHistory(token, ReadFlow(scope)), Is.SameAs(point.Object));
-            points.SaveHistory(point.Object);
+            await points.SaveHistoryAsync(point.Object).ConfigureAwait(false);
             Volatile.Write(ref blockRemoval, 1);
             Task<bool> releasing = Task.Run(() => points.ReleaseHistory(token));
             try
@@ -936,6 +887,35 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 scope.Dispose();
                 points.Clear();
             }
+        }
+
+        /// <summary>
+        /// Creates a session whose saved history points are portable, with a durable store that claims every
+        /// point and runs <paramref name="onScheduleRemove"/> when a point's durable record is removed.
+        /// </summary>
+        private static SessionContinuationPoints CreatePortablePoints(Guid id, Action onScheduleRemove)
+        {
+            var store = new Mock<IHistoryContinuationPointStore>();
+            var codec = new Mock<IHistoryContinuationPointCodec>();
+            codec.Setup(value => value.EncodeAsync(
+                It.IsAny<NodeId>(), It.IsAny<IHistoryContinuationPoint>(), It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<HistoryContinuationPointEnvelope?>(new HistoryContinuationPointEnvelope
+                {
+                    Id = id,
+                    OwnerSessionId = new NodeId(1, 1),
+                    CodecId = "test",
+                    CodecVersion = 1,
+                    Payload = ByteString.Empty
+                }));
+            store.Setup(value => value.StoreAsync(
+                It.IsAny<HistoryContinuationPointEnvelope>(), It.IsAny<CancellationToken>()))
+                .Returns(default(ValueTask));
+            store.Setup(value => value.TryTakeAsync(
+                It.IsAny<NodeId>(), id, It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<bool>(true));
+            store.Setup(value => value.ScheduleRemove(It.IsAny<NodeId>(), id)).Callback(onScheduleRemove);
+            return new SessionContinuationPoints(
+                () => new NodeId(1, 1), 1, 2, null, store.Object, codec.Object, new NamespaceTable());
         }
 
         /// <summary>

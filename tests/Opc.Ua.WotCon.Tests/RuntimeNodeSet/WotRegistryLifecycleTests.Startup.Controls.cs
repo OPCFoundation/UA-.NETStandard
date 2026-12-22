@@ -837,7 +837,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
             IServerInternal server,
             ApplicationConfiguration configuration,
             string namespaceUri) : AsyncCustomNodeManager(
-                server, configuration, useSamplingGroups: true, namespaceUri);
+                server, configuration, samplingPolicy: ValueSamplingPolicy.Always, namespaceUri);
 
         private sealed class StartupRuntimeProbe(
             bool fail = false,

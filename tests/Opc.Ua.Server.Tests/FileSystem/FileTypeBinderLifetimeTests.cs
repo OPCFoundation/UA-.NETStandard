@@ -309,7 +309,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             }
             else if (state == "closing")
             {
-                Assert.That(SessionTermination.TryClaimClose(harness.Session.Object), Is.True);
+                harness.Session.SetupGet(value => value.IsClosing).Returns(true);
             }
             else
             {

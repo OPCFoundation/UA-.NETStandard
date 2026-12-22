@@ -189,6 +189,14 @@ procedure for running the CTT is in [ctt-testing.md](ctt-testing.md).
   values were not recorded. Related: [11274](https://mantis.opcfoundation.org/view.php?id=11274). The server
   interpolates non-numeric values stepped whatever the Stepped property says (a String bound between "23" and
   "24" is "23").
+- **C67. PercentDataBad is not applied to intervals that still hold Good data.** `009.js` of the Aggregate CUs
+  (test suite 3335, PercentDataGood 90 / PercentDataBad 10, TreatUncertainAsBad = True) fails for Average, Count,
+  DurationInStateZero/NonZero, Minimum2, Maximum2, MinimumActualTime2, MaximumActualTime2, NumberOfTransitions,
+  Range2, TimeAverage2 and Total2 on every node. The native calculation expects `UncertainDataSubNormal` where 14 %
+  or more of the interval is Bad; Part 13 §5.4.3.2.1 makes it Bad because the ratio is at least PercentDataBad
+  (example: 2 of 7 values non-Good = 28.6 %). The script passes the same configuration to the server and to the
+  native calculation. `010.js` (90/90) passes because no interval reaches 90 %. For Range2 the status is
+  `BadNoData` (§5.4.3.19 Table 67). Not filed yet.
 
 ## Spec questions
 

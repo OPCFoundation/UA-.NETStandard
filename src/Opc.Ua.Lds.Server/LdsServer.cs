@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -32,7 +33,9 @@ namespace Opc.Ua.Lds.Server
         private IMulticastDiscovery? m_multicast;
 
         /// <summary>
-        /// Creates a new LDS server.
+        /// Creates a new LDS server with an in-memory registration store. To keep
+        /// registrations with a semaphore file across a restart (Part 4 §7.31), pass a
+        /// <see cref="RegisteredServerStore"/> with a persistence path to the other constructor.
         /// </summary>
         /// <param name="telemetry">Telemetry context for logging.</param>
         /// <param name="timeProvider">Optional <see cref="TimeProvider"/> used by the
@@ -173,6 +176,12 @@ namespace Opc.Ua.Lds.Server
         /// </summary>
         private const string s_ldsCapability = "LDS";
         private const string s_ldsMeCapability = "LDS-ME";
+        private const string s_naCapability = "NA";
+
+        /// <summary>
+        /// Longest mDNS instance name in UTF-8 bytes (Part 4 §7.13.2, RFC 6763 §4.1.1).
+        /// </summary>
+        private const int kMaxMdnsServerNameBytes = 63;
 
         /// <inheritdoc />
         protected override async ValueTask StartApplicationAsync(
@@ -348,7 +357,9 @@ namespace Opc.Ua.Lds.Server
 
             var configResults = new List<StatusCode>();
 
-            // gather mdns configurations; non-mdns configs are returned as Good but ignored.
+            // gather mdns configurations. Part 4 §5.5.6.2: a configuration the
+            // Discovery Server does not understand is answered with Bad_NotSupported
+            // (the registration itself still succeeds).
             var mdnsConfigs = new List<MdnsDiscoveryConfiguration>();
             if (!discoveryConfiguration.IsNull)
             {
@@ -356,15 +367,25 @@ namespace Opc.Ua.Lds.Server
                 {
                     if (!ext.IsNull && ext.TryGetValue(out MdnsDiscoveryConfiguration? mdns))
                     {
-                        mdnsConfigs.Add(mdns);
+                        // an invalid configuration is not applied, the
+                        // registration itself still succeeds.
+                        StatusCode result = ValidateMdnsConfiguration(mdns);
+                        if (StatusCode.IsGood(result))
+                        {
+                            mdnsConfigs.Add(mdns);
+                        }
+                        configResults.Add(result);
                     }
-                    configResults.Add(StatusCodes.Good);
+                    else
+                    {
+                        configResults.Add(StatusCodes.BadNotSupported);
+                    }
                 }
             }
 
             if (mdnsConfigs.Count == 0)
             {
-                // no MdnsDiscoveryConfiguration provided — fall back to a plain registration.
+                // no valid MdnsDiscoveryConfiguration provided — fall back to a plain registration.
                 _ = await RegistrationStore
                     .RegisterAsync(server!, mdnsConfig: null, requestLifetime.CancellationToken)
                     .ConfigureAwait(false);
@@ -436,6 +457,14 @@ namespace Opc.Ua.Lds.Server
             {
                 return new ServiceResult(StatusCodes.BadSecurityChecksFailed,
                     new LocalizedText("RegisterServer requires a signed secure channel."));
+            }
+
+            // Part 4 §5.5.5.1: RegisterServer needs a SecureChannel with client
+            // authentication, so it cannot be called over HTTPS.
+            if (IsHttpsEndpoint(secureChannelContext?.EndpointDescription))
+            {
+                return new ServiceResult(StatusCodes.BadSecurityChecksFailed,
+                    new LocalizedText("RegisterServer cannot be called over HTTPS."));
             }
 
             if (string.IsNullOrEmpty(server.ServerUri))
@@ -517,6 +546,47 @@ namespace Opc.Ua.Lds.Server
             }
 
             return ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// Checks the content of a <see cref="MdnsDiscoveryConfiguration"/>.
+        /// </summary>
+        private static StatusCode ValidateMdnsConfiguration(MdnsDiscoveryConfiguration configuration)
+        {
+            // Part 4 §7.13.2: the name shall be less than 64 bytes (an mDNS instance
+            // name is a single DNS label of UTF-8 text).
+            if (configuration.MdnsServerName != null &&
+                Encoding.UTF8.GetByteCount(configuration.MdnsServerName) > kMaxMdnsServerNameBytes)
+            {
+                return StatusCodes.BadInvalidArgument;
+            }
+
+            // Part 12 Annex D: NA cannot be used in combination with any other capability.
+            if (configuration.ServerCapabilities.Count > 1 &&
+                configuration.ServerCapabilities.Contains(s_naCapability, StringComparer.OrdinalIgnoreCase))
+            {
+                return StatusCodes.BadInvalidArgument;
+            }
+
+            return StatusCodes.Good;
+        }
+
+        private static bool IsHttpsEndpoint(EndpointDescription? endpoint)
+        {
+            if (endpoint == null)
+            {
+                return false;
+            }
+
+            if (endpoint.TransportProfileUri is Profiles.HttpsBinaryTransport or Profiles.HttpsJsonTransport)
+            {
+                return true;
+            }
+
+            Uri? url = Utils.ParseUri(endpoint.EndpointUrl);
+            return url != null &&
+                (string.Equals(url.Scheme, Utils.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(url.Scheme, Utils.UriSchemeOpcHttps, StringComparison.OrdinalIgnoreCase));
         }
 
         private ArrayOf<EndpointDescription> BuildEndpointDescriptions(

@@ -261,7 +261,7 @@ namespace Opc.Ua.Server.Tests
             var data = new DisposalCounter();
             using ContinuationPoint point = CreatePoint(manager.Object, data);
             store.Setup(value => value.RemoveContinuationPoint(
-                It.IsAny<NodeId>(), ContinuationPointKind.Browse, point.Id)).Throws<IOException>();
+                It.IsAny<NodeId>(), point.Id)).Throws<IOException>();
             int released = 0;
             holder.BrowseContinuationPointsReleased += () => released++;
             holder.SaveBrowse(point);
@@ -304,7 +304,7 @@ namespace Opc.Ua.Server.Tests
             using ContinuationPoint first = CreatePoint(manager.Object, firstData);
             using ContinuationPoint second = CreatePoint(manager.Object, secondData);
             store.Setup(value => value.RemoveContinuationPoint(
-                It.IsAny<NodeId>(), ContinuationPointKind.Browse, first.Id)).Throws<IOException>();
+                It.IsAny<NodeId>(), first.Id)).Throws<IOException>();
             holder.SaveBrowse(first);
             holder.SaveBrowse(second);
             int released = 0;
@@ -356,7 +356,7 @@ namespace Opc.Ua.Server.Tests
             holder.SaveBrowse(successful);
             Assert.That(holder.HasBrowseForManager(manager.Object), Is.True);
             store.Setup(value => value.RemoveContinuationPoint(
-                It.IsAny<NodeId>(), ContinuationPointKind.Browse, first.Id)).Callback(() =>
+                It.IsAny<NodeId>(), first.Id)).Callback(() =>
                 {
                     if (injectFailures)
                     {
@@ -364,7 +364,7 @@ namespace Opc.Ua.Server.Tests
                     }
                 });
             store.Setup(value => value.RemoveContinuationPoint(
-                It.IsAny<NodeId>(), ContinuationPointKind.Browse, second.Id)).Callback(() =>
+                It.IsAny<NodeId>(), second.Id)).Callback(() =>
                 {
                     if (injectFailures)
                     {
@@ -391,11 +391,11 @@ namespace Opc.Ua.Server.Tests
                 firstData.Verify(value => value.Dispose(), Times.Once);
                 secondData.Verify(value => value.Dispose(), Times.Once);
                 store.Verify(value => value.RemoveContinuationPoint(
-                    It.IsAny<NodeId>(), ContinuationPointKind.Browse, first.Id), Times.Once);
+                    It.IsAny<NodeId>(), first.Id), Times.Once);
                 store.Verify(value => value.RemoveContinuationPoint(
-                    It.IsAny<NodeId>(), ContinuationPointKind.Browse, second.Id), Times.Once);
+                    It.IsAny<NodeId>(), second.Id), Times.Once);
                 store.Verify(value => value.RemoveContinuationPoint(
-                    It.IsAny<NodeId>(), ContinuationPointKind.Browse, successful.Id), Times.Once);
+                    It.IsAny<NodeId>(), successful.Id), Times.Once);
                 System.Collections.ObjectModel.ReadOnlyCollection<Exception> failures =
                     failure.Flatten().InnerExceptions;
                 using (Assert.EnterMultipleScope())
@@ -419,7 +419,7 @@ namespace Opc.Ua.Server.Tests
             firstData.Verify(value => value.Dispose(), Times.Once);
             secondData.Verify(value => value.Dispose(), Times.Once);
             store.Verify(value => value.RemoveContinuationPoint(
-                It.IsAny<NodeId>(), ContinuationPointKind.Browse, successful.Id), Times.Once);
+                It.IsAny<NodeId>(), successful.Id), Times.Once);
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(successfulData.Count, Is.EqualTo(1));

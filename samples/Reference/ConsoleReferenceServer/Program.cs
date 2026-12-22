@@ -52,7 +52,7 @@ namespace Quickstarts.ReferenceServer
             var shadowConfigOption = new Option<bool>("--shadowconfig", "-s") { Description = "create configuration in pki root" };
             var samplingGroupsOption = new Option<bool>("--samplinggroups", "--sg")
             {
-                Description = "use the sampling group mechanism in the Reference Node Manager"
+                Description = "sample every monitored item of the Reference Node Manager (ValueSamplingPolicy.Always)"
             };
             var cttOption = new Option<bool>("--ctt") { Description = "CTT mode, use to preset alarms for CTT testing." };
             var provisionOption = new Option<bool>("--provision")
@@ -209,10 +209,11 @@ namespace Quickstarts.ReferenceServer
                         }
                     }
 
-                    // enable the sampling groups if requested
+                    // sample every monitored item of the reference node manager if requested
                     if (samplingGroups)
                     {
-                        Servers.Utils.UseSamplingGroupsInReferenceNodeManager(server.Server!);
+                        Servers.Utils.SetReferenceNodeManagerSamplingPolicy(
+                            server.Server!, ValueSamplingPolicy.Always);
                     }
 
                     // start the server

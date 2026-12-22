@@ -40,24 +40,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// The synchronous save and restore round-trip a point through the built-in session store.
-        /// </summary>
-        [Test]
-        public void SaveAndRestoreRoundTripThroughSessionStore()
-        {
-            var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
-            using OperationContext context = CreateContext(points);
-            var point = new TrackingPoint();
-
-            context.SaveHistoryContinuationPoint(point);
-
-            Assert.That(context.RestoreHistoryContinuationPoint(ToByteString(point.Id)), Is.SameAs(point));
-            Assert.That(context.RestoreHistoryContinuationPoint(ToByteString(point.Id)), Is.Null);
-            point.Dispose();
-            points.Clear();
-        }
-
-        /// <summary>
         /// A custom session store receives the context of the HistoryRead request with every call.
         /// </summary>
         [Test]
@@ -67,22 +49,17 @@ namespace Opc.Ua.Server.Tests
             var point = new TrackingPoint();
             ByteString token = ToByteString(point.Id);
             using OperationContext context = CreateContext(store.Object);
-            store.Setup(value => value.RestoreHistory(context, token)).Returns(point);
             store.Setup(value => value.RestoreHistoryAsync(context, token, It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<IHistoryContinuationPoint?>(point));
             store.Setup(value => value.SaveHistoryAsync(context, point, It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
 
-            context.SaveHistoryContinuationPoint(point);
             await context.SaveHistoryContinuationPointAsync(point).ConfigureAwait(false);
-            Assert.That(context.RestoreHistoryContinuationPoint(token), Is.SameAs(point));
             Assert.That(
                 await context.RestoreHistoryContinuationPointAsync(token).ConfigureAwait(false),
                 Is.SameAs(point));
 
-            store.Verify(value => value.SaveHistory(context, point), Times.Once);
             store.Verify(value => value.SaveHistoryAsync(context, point, It.IsAny<CancellationToken>()), Times.Once);
-            store.Verify(value => value.RestoreHistory(context, token), Times.Once);
             store.Verify(
                 value => value.RestoreHistoryAsync(context, token, It.IsAny<CancellationToken>()),
                 Times.Once);
@@ -97,9 +74,13 @@ namespace Opc.Ua.Server.Tests
             var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
             var point = new TrackingPoint();
 
-            Assert.That(() => points.SaveHistory(null!, point), Throws.ArgumentNullException);
+            Assert.That(
+                () => _ = ((ISessionContinuationPoints)points).SaveHistoryAsync(null!, point).AsTask(),
+                Throws.ArgumentNullException);
             Assert.That(point.DisposeCount, Is.EqualTo(1));
-            Assert.That(() => points.RestoreHistory(null!, ToByteString(point.Id)), Throws.ArgumentNullException);
+            Assert.That(
+                () => _ = ((ISessionContinuationPoints)points).RestoreHistoryAsync(null!, ToByteString(point.Id)).AsTask(),
+                Throws.ArgumentNullException);
             points.Clear();
         }
 
@@ -112,20 +93,14 @@ namespace Opc.Ua.Server.Tests
             using var context = new OperationContext(
                 new RequestHeader(), null, RequestType.HistoryRead, RequestLifetime.None);
             var point = new TrackingPoint();
-            var asyncPoint = new TrackingPoint();
             ByteString token = ToByteString(point.Id);
 
-            ServiceResultException? failure = Assert.Throws<ServiceResultException>(
-                () => context.SaveHistoryContinuationPoint(point));
-            ServiceResultException? asyncFailure = await Assert.ThrowsAsync<ServiceResultException>(
-                async () => await context.SaveHistoryContinuationPointAsync(asyncPoint).ConfigureAwait(false))
+            ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await context.SaveHistoryContinuationPointAsync(point).ConfigureAwait(false))
                 .ConfigureAwait(false);
 
             Assert.That(failure!.StatusCode, Is.EqualTo(StatusCodes.BadSessionIdInvalid));
-            Assert.That(asyncFailure!.StatusCode, Is.EqualTo(StatusCodes.BadSessionIdInvalid));
             Assert.That(point.DisposeCount, Is.EqualTo(1));
-            Assert.That(asyncPoint.DisposeCount, Is.EqualTo(1));
-            Assert.That(context.RestoreHistoryContinuationPoint(token), Is.Null);
             Assert.That(await context.RestoreHistoryContinuationPointAsync(token).ConfigureAwait(false), Is.Null);
         }
 
@@ -139,12 +114,10 @@ namespace Opc.Ua.Server.Tests
             using OperationContext context = CreateContext(points);
             var point = new TrackingPoint();
 
-            Assert.Throws<ArgumentNullException>(() => context.SaveHistoryContinuationPoint(null!));
             Assert.Throws<ArgumentNullException>(() => _ = context.SaveHistoryContinuationPointAsync(null!).AsTask());
-            Assert.Throws<ArgumentNullException>(() => ((OperationContext)null!).SaveHistoryContinuationPoint(point));
-            Assert.That(point.DisposeCount, Is.EqualTo(1));
             Assert.Throws<ArgumentNullException>(
-                () => ((OperationContext)null!).RestoreHistoryContinuationPoint(ByteString.Empty));
+                () => _ = ((OperationContext)null!).SaveHistoryContinuationPointAsync(point).AsTask());
+            Assert.That(point.DisposeCount, Is.EqualTo(1));
             Assert.Throws<ArgumentNullException>(
                 () => _ = ((OperationContext)null!).RestoreHistoryContinuationPointAsync(ByteString.Empty).AsTask());
             points.Clear();

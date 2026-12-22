@@ -6,15 +6,14 @@ using System;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Serializable envelope for a mirrored continuation point.
+    /// Serializable envelope for a mirrored Browse continuation point.
     /// </summary>
     /// <remarks>
-    /// The built-in Session creates history envelopes with only the continuation identifier, session identifier and
-    /// kind; Browse envelopes also include the original request parameters and index. The envelope does not carry
-    /// <see cref="ContinuationPoint.Data"/> or reconstruct a cursor on a backup. If lookup completes with only this
-    /// envelope, a resume through the built-in Session store returns
-    /// <see cref="StatusCodes.BadContinuationPointInvalid"/>. The client must issue a new Browse or HistoryRead to
-    /// continue. Portable historian continuations use a separate <see cref="IHistoryContinuationPointStore"/>.
+    /// The envelope carries the continuation identifier, the session identifier, the original request parameters
+    /// and the index. It does not carry <see cref="ContinuationPoint.Data"/> or reconstruct a cursor on a backup. If
+    /// lookup completes with only this envelope, a resume through the built-in Session store returns
+    /// <see cref="StatusCodes.BadContinuationPointInvalid"/>. The client must issue a new Browse to continue.
+    /// HistoryRead continuation points are persisted only by an <see cref="IHistoryContinuationPointStore"/>.
     /// </remarks>
     public sealed class ContinuationPointEnvelope
     {
@@ -27,11 +26,6 @@ namespace Opc.Ua.Server
         /// The session id that owned the continuation point on the active replica.
         /// </summary>
         public NodeId OwnerSessionId { get; init; }
-
-        /// <summary>
-        /// The continuation point family.
-        /// </summary>
-        public ContinuationPointKind Kind { get; init; }
 
         /// <summary>
         /// The original browse target, when available.
