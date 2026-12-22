@@ -132,8 +132,7 @@ namespace Opc.Ua.Server.Tests.Compliance
 
             Task<TimeSpan> stop = StopServerAsync();
             await observer.WaitForShutdownAsync().ConfigureAwait(false);
-            Assert.That(observer.SecondsTillShutdown, Has.Some.InRange(1u, (uint)kShutdownDelay),
-                "the server announces how long it waits before it closes the session");
+            observer.AssertCountdown(complete: false);
             await CloseAsync(observer).ConfigureAwait(false);
             TimeSpan elapsed = await stop.ConfigureAwait(false);
 
@@ -312,7 +311,11 @@ namespace Opc.Ua.Server.Tests.Compliance
             }
             if (monitorServerStatus)
             {
-                Assert.That(observers.Where(o => o.MonitorsServerStatus).All(o => o.ShutdownSeen), Is.True);
+                foreach (ClientObserver observer in observers.Where(o => o.MonitorsServerStatus))
+                {
+                    // A client that stays connected sees the seconds count down.
+                    observer.AssertCountdown(complete: !cooperative);
+                }
             }
         }
 
@@ -356,7 +359,7 @@ namespace Opc.Ua.Server.Tests.Compliance
                         SamplingInterval = 100
                     });
                 }
-                if (ii == 0 && monitorServerStatus)
+                if (monitorServerStatus)
                 {
                     observer.Monitor(subscription);
                 }
@@ -398,15 +401,11 @@ namespace Opc.Ua.Server.Tests.Compliance
 
         /// <summary>
         /// A client session that watches ServerStatus.State and
-        /// ServerStatus.SecondsTillShutdown.
+        /// ServerStatus.SecondsTillShutdown through each of its subscriptions.
         /// </summary>
         private sealed class ClientObserver
         {
-            private readonly TaskCompletionSource<bool> m_shutdown =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
-            private readonly TaskCompletionSource<bool> m_countdown =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
-            private readonly List<uint> m_secondsTillShutdown = [];
+            private readonly List<StatusWatch> m_watches = [];
 
             public ClientObserver(Client.ISession session, bool monitorsServerStatus)
             {
@@ -418,21 +417,65 @@ namespace Opc.Ua.Server.Tests.Compliance
 
             public bool MonitorsServerStatus { get; }
 
-            public bool ShutdownSeen => m_shutdown.Task.IsCompleted;
-
-            public IReadOnlyList<uint> SecondsTillShutdown
+            public void Monitor(Client.Subscription subscription)
             {
-                get
+                m_watches.Add(new StatusWatch(subscription));
+            }
+
+            /// <summary>
+            /// Waits until every subscription has delivered State = Shutdown
+            /// and a positive SecondsTillShutdown. The two values arrive in
+            /// separate notifications, so waiting for the state alone can run
+            /// ahead of the countdown.
+            /// </summary>
+            public async Task WaitForShutdownAsync()
+            {
+                Assert.That(m_watches, Is.Not.Empty);
+                Task timeout = Task.Delay(s_observeTimeout);
+                foreach (StatusWatch watch in m_watches)
                 {
-                    lock (m_secondsTillShutdown)
-                    {
-                        return [.. m_secondsTillShutdown];
-                    }
+                    Task completed = await Task.WhenAny(watch.Shutdown, timeout).ConfigureAwait(false);
+                    Assert.That(completed, Is.SameAs(watch.Shutdown),
+                        $"subscription '{watch.Name}' did not deliver State = Shutdown");
+                    completed = await Task.WhenAny(watch.Countdown, timeout).ConfigureAwait(false);
+                    Assert.That(completed, Is.SameAs(watch.Countdown),
+                        $"subscription '{watch.Name}' did not deliver a positive SecondsTillShutdown");
                 }
             }
 
-            public void Monitor(Client.Subscription subscription)
+            /// <summary>
+            /// Every subscription delivered SecondsTillShutdown values within
+            /// the configured delay that only go down. A client that stays
+            /// for the complete countdown sees more than one value; single
+            /// steps may be missing on a slow machine.
+            /// </summary>
+            public void AssertCountdown(bool complete)
             {
+                foreach (StatusWatch watch in m_watches)
+                {
+                    uint[] seconds = [.. watch.SecondsTillShutdown.Where(s => s > 0)];
+                    string seen = $"subscription '{watch.Name}' delivered SecondsTillShutdown {string.Join(", ", seconds)}";
+                    Assert.That(seconds, Has.Length.GreaterThanOrEqualTo(complete ? 2 : 1), seen);
+                    Assert.That(seconds, Has.All.InRange(1u, (uint)kShutdownDelay), seen);
+                    Assert.That(seconds, Is.Unique.And.Ordered.Descending, seen);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The ServerStatus notifications of one subscription.
+        /// </summary>
+        private sealed class StatusWatch
+        {
+            private readonly TaskCompletionSource<bool> m_shutdown =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly TaskCompletionSource<bool> m_countdown =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly List<uint> m_secondsTillShutdown = [];
+
+            public StatusWatch(Client.Subscription subscription)
+            {
+                Name = subscription.DisplayName;
                 var state = new Client.MonitoredItem(subscription.DefaultItem)
                 {
                     StartNodeId = VariableIds.Server_ServerStatus_State,
@@ -471,20 +514,21 @@ namespace Opc.Ua.Server.Tests.Compliance
                 subscription.AddItem(seconds);
             }
 
-            /// <summary>
-            /// Waits for State = Shutdown and a positive SecondsTillShutdown.
-            /// The two values arrive in separate notifications, so waiting
-            /// for the state alone can run ahead of the countdown.
-            /// </summary>
-            public async Task WaitForShutdownAsync()
+            public string Name { get; }
+
+            public Task Shutdown => m_shutdown.Task;
+
+            public Task Countdown => m_countdown.Task;
+
+            public IReadOnlyList<uint> SecondsTillShutdown
             {
-                Task timeout = Task.Delay(s_observeTimeout);
-                Task completed = await Task.WhenAny(m_shutdown.Task, timeout).ConfigureAwait(false);
-                Assert.That(completed, Is.SameAs(m_shutdown.Task),
-                    "the client monitoring the ServerStatus did not see State = Shutdown");
-                completed = await Task.WhenAny(m_countdown.Task, timeout).ConfigureAwait(false);
-                Assert.That(completed, Is.SameAs(m_countdown.Task),
-                    "the client monitoring the ServerStatus did not see a positive SecondsTillShutdown");
+                get
+                {
+                    lock (m_secondsTillShutdown)
+                    {
+                        return [.. m_secondsTillShutdown];
+                    }
+                }
             }
         }
     }

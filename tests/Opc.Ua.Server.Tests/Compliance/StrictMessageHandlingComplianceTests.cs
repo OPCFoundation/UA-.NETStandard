@@ -122,9 +122,7 @@ namespace Opc.Ua.Server.Tests.Compliance
                 new Random(4711).NextBytes(garbage);
                 garbage[0] = (byte)'X';
                 await peer.SendAsync(garbage, cts.Token).ConfigureAwait(false);
-                await peer.ReadUntilErrorOrCloseAsync(cts.Token).ConfigureAwait(false);
-                Assert.That(await peer.IsClosedByServerAsync(cts.Token).ConfigureAwait(false), Is.True,
-                    "the server closes a connection that sent an invalid message");
+                await AssertRejectedAndClosedAsync(peer, "garbage", cts.Token).ConfigureAwait(false);
             }
             using (var peer = new RawUaTcpPeer(m_url))
             {
@@ -135,11 +133,7 @@ namespace Opc.Ua.Server.Tests.Compliance
                 BitConverter.GetBytes(TcpMessageType.Message | TcpMessageType.Final).CopyTo(oversized, 0);
                 BitConverter.GetBytes(int.MaxValue).CopyTo(oversized, 4);
                 await peer.SendAsync(oversized, cts.Token).ConfigureAwait(false);
-                uint? error = await peer.ReadUntilErrorOrCloseAsync(cts.Token).ConfigureAwait(false);
-                if (error.HasValue)
-                {
-                    Assert.That(StatusCode.IsBad(error.Value), Is.True);
-                }
+                await AssertRejectedAndClosedAsync(peer, "an oversized chunk", cts.Token).ConfigureAwait(false);
             }
             await AssertServerServesClientsAsync().ConfigureAwait(false);
         }
@@ -245,7 +239,6 @@ namespace Opc.Ua.Server.Tests.Compliance
             using (var peer = new RawUaTcpPeer(m_url))
             {
                 await peer.ConnectAsync().ConfigureAwait(false);
-                uint? error = null;
                 try
                 {
                     uint answer = await peer.OpenAsync(3_600_000, cts.Token).ConfigureAwait(false);
@@ -259,17 +252,16 @@ namespace Opc.Ua.Server.Tests.Compliance
                 {
                     // reset without an answer
                 }
-                error = await peer.ReadUntilErrorOrCloseAsync(cts.Token).ConfigureAwait(false);
-                Assert.That(error is null || StatusCode.IsBad(error.Value), Is.True);
+                Assert.That(await peer.IsClosedByServerAsync(cts.Token).ConfigureAwait(false), Is.True,
+                    "the server closes the connection after OpenSecureChannel before Hello");
             }
             using (var peer = new RawUaTcpPeer(m_url))
             {
                 await peer.ConnectAsync().ConfigureAwait(false);
                 Assert.That(await peer.HelloAsync(cts.Token).ConfigureAwait(false), Is.EqualTo(TcpMessageType.Acknowledge));
                 await peer.SendMessageAsync(1, 1, cts.Token).ConfigureAwait(false);
-                uint? error = await peer.ReadUntilErrorOrCloseAsync(cts.Token).ConfigureAwait(false);
-                Assert.That(error is null || StatusCode.IsBad(error.Value), Is.True,
-                    "a service message before OpenSecureChannel is not processed");
+                await AssertRejectedAndClosedAsync(peer, "a service message before OpenSecureChannel", cts.Token)
+                    .ConfigureAwait(false);
             }
             using (var peer = new RawUaTcpPeer(m_url))
             {
@@ -304,6 +296,19 @@ namespace Opc.Ua.Server.Tests.Compliance
                 "the server waits before it answers " + message);
         }
 
+        /// <summary>
+        /// The server's only answer is an Error message with a Bad code or
+        /// none at all, and it closes the connection.
+        /// </summary>
+        private static async Task AssertRejectedAndClosedAsync(RawUaTcpPeer peer, string message, CancellationToken ct)
+        {
+            uint? error = await peer.ReadUntilErrorOrCloseAsync(ct).ConfigureAwait(false);
+            Assert.That(error is null || StatusCode.IsBad(error.Value), Is.True,
+                $"{message} is answered with error 0x{error:X8}");
+            Assert.That(await peer.IsClosedByServerAsync(ct).ConfigureAwait(false), Is.True,
+                $"the server closes the connection after {message}");
+        }
+
         private async Task AssertOversizedWriteIsNotProcessedAsync(string name, Variant value)
         {
             Client.ISession session = await ConnectAsync().ConfigureAwait(false);
@@ -325,7 +330,7 @@ namespace Opc.Ua.Server.Tests.Compliance
                 {
                     result = sre.StatusCode;
                 }
-                Assert.That(StatusCode.IsBad(result), Is.True, "the oversized value is rejected: " + result);
+                Assert.That(result, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded), "the oversized value is rejected");
             }
             finally
             {
