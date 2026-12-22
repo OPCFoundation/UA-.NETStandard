@@ -88,8 +88,9 @@ copilot plugin install opcua-v20-migration@opcua-dotnet
      return types.
    - **`AddNode` registers like `AddPredefinedNodeAsync`.** It assigns NodeIds
      and calls the new `OnPredefinedNodeAdded` hook; move work that must
-     follow every registration into that hook. In 2.1 both methods are
-     removed in favour of the address space editor
+     follow every registration into that hook. In 2.1 `IAsyncNodeManager.AddNode`
+     is removed; `AsyncCustomNodeManager.AddNode` and `AddPredefinedNodeAsync`
+     remain as `[Obsolete]` forwarders (`UA0032`) to the address space editor
      (`AddressSpace.AddNode` / `AddNodeAsync`); see
      [Declarative address space build](migrate/2.1/node-managers.md#declarative-address-space-build-and-the-address-space-editor).
    - **Sample factories.** `MemoryBufferNodeManagerFactory` is asynchronous
@@ -152,7 +153,7 @@ below.
 | Client | `PublishSequenceNumbersToAcknowledge` | `ManagedSessionOptions.AcknowledgementProvider` | [PublishSequenceNumbersToAcknowledge](#migrating-from-the-publishsequencenumberstoacknowledge-event) |
 | Client | `ManagedSessionOptions.Identity` setter | `IdentityProvider`, `WithUserIdentity` | [identity](migrate/2.0.x/identity.md#managedsessionoptionsidentity--identityprovider) |
 | Node managers | `CustomNodeManager2`, `INodeManager`, `INodeManager2`, `INodeManager3`, `IAsyncNodeManager.SyncNodeManager`, `SyncNodeManagerAdapter`, `ToSyncNodeManager`, `INodeManagerFactory`, `AsyncNodeManagerAdapter`, `ToAsyncNodeManager`, `AsAsync`, `AddSyncNodeManager`, `AddNodeManager(INodeManagerFactory)`, the sync factory members of `IStandardServer`, `FileSystemNodeManagerFactory.Create`, `ProgramNodeManagerFactory.Create` | `AsyncCustomNodeManager`, `IAsyncNodeManagerFactory`, `AddNodeManager(IAsyncNodeManagerFactory)`, `CreateAsync` | [node managers](migrate/2.0.3/node-managers.md#removed-in-21) |
-| Node managers | The obsolete `IMasterNodeManager` / `MasterNodeManager` members and constructors, the obsolete `AsyncCustomNodeManager` overloads, `EventManager.ReportEvent`, `MonitoredNode.OnReportEvent` / `OnMonitoredNodeChanged`, the server `MonitoredItem` constructor | The asynchronous members, `AddressSpace.AddNodeAsync` (`AddPredefinedNodeAsync` is removed in 2.1 too), `SubscribeToEventsAsync(…, AllEventsRootChange)` | [Master node manager overloads](#master-node-manager-callback-and-lookup-overloads), [AddPredefinedNodeAsync](#addpredefinednodeasync-registration-overload), [address space editor](migrate/2.1/node-managers.md#declarative-address-space-build-and-the-address-space-editor), [event subscription](#event-subscription-overloads) |
+| Node managers | The obsolete `IMasterNodeManager` / `MasterNodeManager` members and constructors, the obsolete `AsyncCustomNodeManager` overloads, `EventManager.ReportEvent`, `MonitoredNode.OnReportEvent` / `OnMonitoredNodeChanged`, the server `MonitoredItem` constructor | The asynchronous members, `AddressSpace.AddNodeAsync` (`AddPredefinedNodeAsync(node)` is an `[Obsolete]` forwarder in 2.1, `UA0032`), `SubscribeToEventsAsync(…, AllEventsRootChange)` | [Master node manager overloads](#master-node-manager-callback-and-lookup-overloads), [AddPredefinedNodeAsync](#addpredefinednodeasync-registration-overload), [address space editor](migrate/2.1/node-managers.md#declarative-address-space-build-and-the-address-space-editor), [event subscription](#event-subscription-overloads) |
 | Server | `ServerBase` sync hooks and `GetServiceContract`, `StandardServer.RegisterWithDiscoveryServer`, `Lock`, `ShutDownDelay`, `GetStatus`, sync `OnConfigurationChanged`, `ServerInternalData.Status`, `TransferListenerChannel` | The `*Async` hooks, `OnConfigurationChangedAsync`, `CurrentState`, `TransferListenerChannelAsync` | [startup and reload hooks](#migrating-synchronous-standardserver-startup-and-reload-hooks) |
 | Server | `ISessionManager.ImpersonateUser` and `ValidateSessionLessRequest` events and their argument types | `IUserTokenAuthenticator`, `AddSessionlessInvocation` | [identity](migrate/2.0.x/identity.md#sessionmanagerimpersonateuser--registry-authenticators), [session-less invocation](SessionlessInvocation.md) |
 | Server | `OperationContext.SetStatusCode`, `RequestManager.RequestCompleted`, `ServerUtils.CreateDiagnosticInfo` (3 arguments), `AggregateCalculator` / `Aggregators.CreateStandardCalculator` without telemetry, two `AuditEvents` history overloads | `RequestLifetime.TryCancel`, disposing the `OperationContext`, the telemetry and `ILogger` overloads | [sessions](migrate/2.0.x/sessions-subscriptions.md#request-completion-is-owned-by-operationcontext) |
@@ -885,11 +886,20 @@ handle is `IMonitoredItem.ManagerHandle`.
 The 2.1 `OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer` package no
 longer contains the 1.5.378 → 2.0 rules (`UA0001`–`UA0030`), their code
 fixes, the `<Type>Collection` generator or the 1.5.378 shim. Migrate 1.x code
-with a 2.0.x version of the package first. The package has no 2.0 → 2.1
-rules yet; they will start at `UA0032`, and `UA0031` stays retired. Until
-then, the compiler errors of the removed API are the checklist: the
+with a 2.0.x version of the package first. The 2.0 → 2.1 rules start at
+`UA0032`; `UA0031` stays retired. For the rest of the removed API the
+compiler errors are the checklist: the
 [`migrate/2.1/`](migrate/2.1/README.md) index maps them to the section that
 fixes them.
+
+| Rule | Reports | Code fix |
+| --- | --- | --- |
+| <a id="ua0032"></a>`UA0032` | a use of an obsolete address space helper of `AsyncCustomNodeManager` (also the DiagnosticId of their `[Obsolete]` attributes) | rewrites the call to `AddressSpace` |
+| <a id="ua0033"></a>`UA0033` | an override of a removed address space activation virtual | `LoadPredefinedNodesAsync` that only returns its nodes |
+| <a id="ua0034"></a>`UA0034` | a call of a removed address space helper without a forwarder | none |
+
+[Obsolete forwarders and analyzer rules](migrate/2.1/node-managers.md#obsolete-forwarders-and-analyzer-rules)
+describes each rule and what the forwarders keep.
 
 The package contains a 2.0.3 to 2.1 compatibility shim
 (`Opc.Ua.MigrationAnalyzer.Core.dll`). It restores public API that 2.0.3

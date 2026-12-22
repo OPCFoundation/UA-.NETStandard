@@ -11521,7 +11521,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <inheritdoc/>
-        public async ValueTask<NodeId> AddNodeAsync(
+        public new async ValueTask<NodeId> AddNodeAsync(
             ServerSystemContext context,
             NodeId parentId,
             BaseInstanceState node,
@@ -11535,7 +11535,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <inheritdoc/>
-        public ValueTask<NodeId> CreateNodeAsync(
+        public new ValueTask<NodeId> CreateNodeAsync(
             ServerSystemContext context,
             NodeId parentId,
             NodeId referenceTypeId,
@@ -11547,7 +11547,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <inheritdoc/>
-        public ValueTask<bool> DeleteNodeAsync(
+        public new ValueTask<bool> DeleteNodeAsync(
             ServerSystemContext context,
             NodeId nodeId,
             CancellationToken ct = default)

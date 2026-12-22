@@ -997,7 +997,7 @@ namespace Opc.Ua.Server
             // managers, which may add a replacement node to this manager. The indexed
             // instance is captured synchronously and only that instance is removed.
             ThrowIfReentrantEdit();
-            return DeleteNodeAsync(
+            return DeleteSubtreeAsync(
                 SystemContext,
                 nodeId,
                 emitModelChange: !IsActivatingAddressSpace && (options.EmitModelChange ?? true),
