@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -777,20 +778,9 @@ namespace Opc.Ua.PubSub.Groups
                 return [(1, dataSetMessages)];
             }
 
-            // Stable sort: the event writer can contribute several messages.
-            var ordered = new List<PubSubDataSetMessage>(dataSetMessages.Count);
-            ordered.AddRange(dataSetMessages);
-            for (int i = 1; i < ordered.Count; i++)
-            {
-                PubSubDataSetMessage current = ordered[i];
-                int j = i - 1;
-                while (j >= 0 && ordered[j].DataSetWriterId > current.DataSetWriterId)
-                {
-                    ordered[j + 1] = ordered[j];
-                    j--;
-                }
-                ordered[j + 1] = current;
-            }
+            // An event writer can contribute many messages, which have to stay
+            // in their order: OrderBy is stable, List.Sort is not.
+            List<PubSubDataSetMessage> ordered = [.. dataSetMessages.OrderBy(static m => m.DataSetWriterId)];
 
             var result = new List<(ushort, List<PubSubDataSetMessage>)>();
             if (ordering == DataSetOrderingType.AscendingWriterIdSingle)

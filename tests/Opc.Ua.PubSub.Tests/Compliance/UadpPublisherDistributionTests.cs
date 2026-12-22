@@ -98,6 +98,28 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                 Is.EqualTo(harness.DataSets.Count));
         }
 
+        [Test]
+        public async Task ChunkedDataSetMessagesWithoutSequenceNumberGetDistinctNumbersAsync()
+        {
+            await using CttUadpPublisherHarness harness = await CttUadpPublisherHarness.StartAsync(
+                new CttUadpPublisherOptions
+                {
+                    OmitDataSetMessageSequenceNumber = true,
+                    MaxNetworkMessageSize = 64
+                }).ConfigureAwait(false);
+
+            IReadOnlyList<byte[]> frames = await harness.CollectAsync(2).ConfigureAwait(false);
+
+            // The chunk payload starts with the MessageSequenceNumber (Table 159).
+            // Every DataSetMessage has one number in all its chunks, and no
+            // number is used again in the batch or in the next cycle.
+            List<ushort> numbers = frames
+                .Select(f => BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(ReadPrefix(f).PrefixLength)))
+                .Distinct()
+                .ToList();
+            Assert.That(numbers, Has.Count.EqualTo(2 * harness.DataSets.Count));
+        }
+
         [TestCase(MessageSecurityMode.None)]
         [TestCase(MessageSecurityMode.SignAndEncrypt)]
         public async Task BatchWithADataSetMessageBeyondTheSizesFieldRangeIsSentAsync(MessageSecurityMode mode)

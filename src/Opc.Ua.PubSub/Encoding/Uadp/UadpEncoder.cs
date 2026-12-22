@@ -734,8 +734,11 @@ uadpFlags));
         /// SecurityHeader and signature.</param>
         /// <param name="securityEnabled">Set the SecurityHeader bit in the
         /// chunk headers.</param>
-        /// <param name="fallbackSequenceNumber">MessageSequenceNumber for
-        /// DataSetMessages without a sequence number.</param>
+        /// <param name="fallbackSequenceNumber">MessageSequenceNumber for the
+        /// first DataSetMessage when it carries no sequence number; the
+        /// DataSetMessage at index i uses this number plus i, so several
+        /// DataSetMessages of one writer (events) are never reassembled into
+        /// each other. The caller reserves one number per DataSetMessage.</param>
         /// <param name="reserveNetworkSequenceNumbers">Reserves consecutive
         /// GroupHeader SequenceNumbers from the WriterGroup counter for the
         /// chunk NetworkMessages after the first one and returns the first
@@ -809,7 +812,7 @@ uadpFlags));
                         maxNetworkMessageSize,
                         securityOverhead,
                         securityEnabled,
-                        fallbackSequenceNumber,
+                        unchecked((ushort)(fallbackSequenceNumber + i)),
                         ReserveSequenceNumbers,
                         ReserveNetworkMessageNumbers) ??
                     throw new InvalidOperationException(

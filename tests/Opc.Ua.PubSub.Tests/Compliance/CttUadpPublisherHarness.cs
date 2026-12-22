@@ -63,6 +63,9 @@ namespace Opc.Ua.PubSub.Tests.Compliance
         /// <summary>MaxStringLength of the String fields (0 = the CTT default of 20); RawData pads to it.</summary>
         public uint MaxStringLength { get; init; }
 
+        /// <summary>Sends the DataSetMessages without a DataSetMessageSequenceNumber.</summary>
+        public bool OmitDataSetMessageSequenceNumber { get; init; }
+
         /// <summary>Gives every DataSet its own DataSetClassId and sends it in the NetworkMessage header.</summary>
         public bool DistinctDataSetClassIds { get; init; }
 
@@ -211,7 +214,9 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                         ConfiguredSize = 0,
                         DataSetMessageContentMask = (uint)(
                             UadpDataSetMessageContentMask.Status |
-                            UadpDataSetMessageContentMask.SequenceNumber),
+                            (options.OmitDataSetMessageSequenceNumber
+                                ? UadpDataSetMessageContentMask.None
+                                : UadpDataSetMessageContentMask.SequenceNumber)),
                         DataSetOffset = (ushort)dataSetOffset,
                         NetworkMessageNumber = networkMessageNumber
                     })

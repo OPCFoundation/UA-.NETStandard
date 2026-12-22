@@ -3330,8 +3330,11 @@ namespace Opc.Ua.PubSub.Connections
             NoncePermit permit,
             CancellationToken cancellationToken)
         {
+            // One MessageSequenceNumber per DataSetMessage, for those that
+            // carry no sequence number of their own.
+            int reserved = Math.Max(1, message.DataSetMessages.Count);
             ushort sequenceNumber = unchecked(
-                (ushort)Interlocked.Increment(ref m_chunkSequenceNumber));
+                (ushort)(Interlocked.Add(ref m_chunkSequenceNumber, reserved) - reserved + 1));
             UadpSecurityWrapper? wrapper = m_securityWrapper;
             IReadOnlyList<UadpChunkFrame> chunkFrames;
             try

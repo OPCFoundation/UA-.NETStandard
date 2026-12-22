@@ -705,6 +705,61 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
         }
 
         [Test]
+        public void InterleavedChunksOfEventsWithoutSequenceNumbersReassembleSeparately()
+        {
+            // An event writer contributes several DataSetMessages of the same
+            // size; the MessageSequenceNumber is all that tells their chunks apart.
+            var first = new ByteString(CreateFieldBytes(100));
+            var second = new ByteString(new byte[100]);
+            UadpNetworkMessage message = CreateMessage(fieldBytes: 10) with
+            {
+                DataSetMessages =
+                [
+                    CreateDataSetMessage(21, 100) with
+                    {
+                        ContentMask = UadpDataSetMessageContentMask.None,
+                        Fields = [new DataSetField { Value = new Variant(first) }]
+                    },
+                    CreateDataSetMessage(21, 100) with
+                    {
+                        ContentMask = UadpDataSetMessageContentMask.None,
+                        Fields = [new DataSetField { Value = new Variant(second) }]
+                    }
+                ]
+            };
+            PubSubNetworkMessageContext context = UadpTestUtilities.NewContext();
+            IReadOnlyList<UadpChunkFrame> chunks = UadpEncoder.EncodeChunks(
+                message, context, maxNetworkMessageSize: 64, securityOverhead: 0,
+                securityEnabled: false, fallbackSequenceNumber: ushort.MaxValue);
+            int half = chunks.Count / 2;
+            Assert.That(chunks, Has.Count.EqualTo(2 * half).And.Count.GreaterThan(2));
+
+            var reassembler = new UadpReassembler();
+            var values = new List<byte[]>();
+            for (int i = 0; i < chunks.Count; i++)
+            {
+                UadpChunkFrame chunk = chunks[(i / 2) + (i % 2 * half)];
+                Assert.That(UadpDecoder.TryReadPrefix(chunk.Frame, out UadpPrefixInfo prefix), Is.True);
+                if (reassembler.TryAddChunk(
+                    prefix.PublisherId, prefix.WriterGroupId, prefix.ChunkDataSetWriterId,
+                    chunk.Frame[prefix.PrefixLength..], out ReadOnlyMemory<byte>? payload))
+                {
+                    var decoded = (UadpNetworkMessage)UadpDecoder.Decode(
+                        UadpChunker.ComposeReassembledNetworkMessage(
+                            chunk.Frame.Span, prefix, payload!.Value.Span),
+                        context)!;
+                    Assert.That(
+                        decoded.DataSetMessages[0].Fields[0].Value.TryGetValue(out ByteString value), Is.True);
+                    values.Add(value.Span.ToArray());
+                }
+            }
+
+            Assert.That(values, Has.Count.EqualTo(2));
+            Assert.That(values[0], Is.EqualTo(first.Span.ToArray()));
+            Assert.That(values[1], Is.EqualTo(second.Span.ToArray()));
+        }
+
+        [Test]
         public void EncodeChunksReservesNetworkMessageNumbersForEveryFurtherNetworkMessage()
         {
             UadpNetworkMessage message = CreateMessage(fieldBytes: 100) with
