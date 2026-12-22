@@ -97,20 +97,22 @@ evidence until the discrepancy is reconciled.
 
 | Authored observation | Executable scope |
 |---|---|
+| WoT Connectivity [`CTT-WOTC-VERSION-102`][wot-captured-floor-ctt] expected 3-5, 7, 10 and 13 (admission only); [`CTT-WOTC-VERSION-103`][wot-captured-source-ctt] expected 4-5 (exact source and diagnostics only) | `CapturedSourceUsesExactPin` checks the supplied identity, profile, line, floor and original bytes against the frozen capture. `RawReplayDoesNotWaiveCapturedCompatibility` and `RawReplayRejectsAReplacementAndChangedBytes` check exact replay, rejection of a same-digest replacement and the separate compatibility gate. These checks do not acquire a snapshot, query providers, or run `Refresh`. |
+| WoT ModelMapping [`CTT-WOTB-CORRESPONDENCE-001`][wot-c8-declaration] expected 1 (direct affordance only) | `AdmittedSourceVerifiesOnlyItsAuthorizedDeclaration` verifies the original occurrence and parent pins and resolves the encoded pointer to the authorized declaration. A same-typed sibling assignment does not verify. |
 | WoT Projection [`CTT-WOTB-VALIDATION-035`][wot-c8-source-pin] expected 1-3 | `ImportedProjectionRequiresExactBytesAndRetainsOrigin` resolves the selected property from the exact authored source bytes and rejects a whitespace-only change with a diagnostic identifying that source. It does not test the parsed-only case. |
 | WoT Projection [`CTT-WOTP-MERGE-002`][wot-c8-source-origin] expected 1-3 (resolver observations) | `ImportedProjectionRequiresExactBytesAndRetainsOrigin` checks that the imported reference keeps the original URI and pointer, using the containing source rather than the Projection location, and that the local property has no invented upstream origin. This does not publish the resolved view. |
 | Managed source schema, no CTT credit | `SourceSchemaUsesItsOwnTypedAnnotations` observes the scalar `UInt16` and source-context BrowseName; a detached schema is rejected. It does not verify declaration correspondence or author native annotations. |
 
-The remaining vectors do not by themselves prove captured Incremental or
-SemVer admission, raw/live selection, declaration correspondence, or
-plan-local composition. Those need the corresponding
-C2, Mapping and Projection implementations. Generated publication records,
+The remaining vectors do not by themselves prove live selection, native
+capture acquisition, captured Projection, or plan-local composition.
+Generated publication records,
 native and AOT execution, and the OpenUSD Binding B-W7 adapter, publisher,
 application receipt, consumer and MQTT5/Stage paths are also unassessed. No
 complete CTT case or conformance unit is claimed.
 
 [wot-c8-source-pin]: https://github.com/OPCF-Members/OPC10100-WoT/blob/6d9d1af97816c60a9ddd0030afd70af4b8b42d20/source/WoT-Projections/ctt-tests.md#ctt-wotb-validation-035
 [wot-c8-source-origin]: https://github.com/OPCF-Members/OPC10100-WoT/blob/6d9d1af97816c60a9ddd0030afd70af4b8b42d20/source/WoT-Projections/ctt-tests.md#ctt-wotp-merge-002
+[wot-c8-declaration]: https://github.com/OPCF-Members/OPC10100-WoT/blob/6d9d1af97816c60a9ddd0030afd70af4b8b42d20/source/WoT-ModelMapping/ctt-tests.md#ctt-wotb-correspondence-001
 
 ### Captured source admission
 
@@ -137,8 +139,8 @@ Description. The scoped tests do not run the live Refresh procedure:
 | [`CTT-WOTC-VERSION-102`][wot-captured-floor-ctt] | `WOTC-VersionLifecycle`, `WOTC-DependencySnapshots`, `WOTC-Refresh` | Expected 3: `CapturedSemVerUsesEffectiveFloorAndOnlyCapsTd` checks the floor and TD cap, including next-major prereleases. Expected 11: `RejectsMalformedOrGeneratedSemVerFloor` checks malformed floor values, not occurrence grammar. |
 | [`CTT-WOTC-VERSION-103`][wot-captured-source-ctt] | `WOTC-Refresh`, `WOTC-DependencySnapshots` | Expected 4–5: `RejectsUnverifiedSemVerCaptureWithoutSubstitution` and `CapturedPrereleaseFollowsPrecedenceAndExplicitCallerAcceptance` check exact identity, digest and caller acceptance. |
 
-[wot-captured-floor-ctt]: https://github.com/OPCF-Members/OPC10100-WoT/blob/6d9d1af97816c60a9ddd0030afd70af4b8b42d20/source/WoT-Connectivity/ctt-tests.md#L3227
-[wot-captured-source-ctt]: https://github.com/OPCF-Members/OPC10100-WoT/blob/6d9d1af97816c60a9ddd0030afd70af4b8b42d20/source/WoT-Connectivity/ctt-tests.md#L3271
+[wot-captured-floor-ctt]: https://github.com/OPCF-Members/OPC10100-WoT/blob/6d9d1af97816c60a9ddd0030afd70af4b8b42d20/source/WoT-Connectivity/ctt-tests.md#ctt-wotc-version-102
+[wot-captured-source-ctt]: https://github.com/OPCF-Members/OPC10100-WoT/blob/6d9d1af97816c60a9ddd0030afd70af4b8b42d20/source/WoT-Connectivity/ctt-tests.md#ctt-wotc-version-103
 
 ### Raw exact replay
 
