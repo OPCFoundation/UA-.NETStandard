@@ -679,6 +679,72 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
         [TestCase(false)]
         [TestCase(true)]
+        public async Task FailedAddCanBeRetriedWithTheSameSubtreeAsync(bool replacedByHook)
+        {
+            bool fail = true;
+            using Harness h = CreateHarness(definition =>
+            {
+                definition.OnInstanceOf<BaseObjectState>(
+                    ObjectTypeIds.FolderType,
+                    (_, _) =>
+                    {
+                        if (fail)
+                        {
+                            throw new InvalidOperationException("The hook of the second child failed.");
+                        }
+                    },
+                    includeSubtypes: false);
+                if (replacedByHook)
+                {
+                    definition.OnInstanceOf<FolderState>(
+                        ObjectTypeIds.BaseObjectType,
+                        (_, _) => { },
+                        create: parent => new FolderState(parent),
+                        includeSubtypes: false);
+                }
+            });
+            await h.ActivateAsync().ConfigureAwait(false);
+            IAddressSpaceEditor editor = h.Manager.AddressSpace;
+            BaseObjectState root = CreateSubtreeWithFailingChild(h, "Root");
+            // a child in a typed slot of its parent.
+            var typed = new BaseDataVariableState(root)
+            {
+                NodeId = new NodeId("Root.V", h.Namespace),
+                BrowseName = new QualifiedName("V", h.Namespace),
+                TypeDefinitionId = VariableTypeIds.BaseDataVariableType,
+                ReferenceTypeId = ReferenceTypeIds.HasComponent
+            };
+            typed.EnumStrings = new PropertyState<ArrayOf<LocalizedText>>.Implementation<VariantBuilder>(typed)
+            {
+                NodeId = new NodeId("Root.V.EnumStrings", h.Namespace),
+                BrowseName = new QualifiedName(BrowseNames.EnumStrings),
+                ReferenceTypeId = ReferenceTypeIds.HasProperty
+            };
+            var before = new List<BaseInstanceState>();
+            root.GetChildren(h.Context, before);
+            root.RemoveChild(before[1]);
+            root.AddChild(typed);
+            root.AddChild(before[1]);
+            before.Insert(1, typed);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                async () => await editor.AddNodeAsync(root).ConfigureAwait(false));
+
+            var after = new List<BaseInstanceState>();
+            root.GetChildren(h.Context, after);
+            Assert.That(after, Is.EquivalentTo(before));
+            Assert.That(after.Select(child => child.Parent), Is.All.SameAs(root));
+            Assert.That(typed.EnumStrings, Is.Not.Null, "the typed child is back in its slot");
+            Assert.That(h.Manager.PredefinedNodes, Is.Empty);
+
+            fail = false;
+            await editor.AddNodeAsync(root).ConfigureAwait(false);
+
+            Assert.That(h.Manager.PredefinedNodes, Has.Count.EqualTo(5));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
         public async Task FailedAddKeepsTheNodesThatWereIndexedBeforeAsync(bool synchronous)
         {
             using Harness h = CreateHarnessWithFailingHook();

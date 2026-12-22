@@ -1390,10 +1390,9 @@ The contract, for every operation:
   `Bad_NodeIdUnknown` and changes nothing. An add that fails later or is
   cancelled (a throwing hook on any node of the subtree, a parent reference its
   owner refuses) removes the nodes it indexed and the links it made, and keeps
-  nodes that were indexed before. A subtree that was partly indexed is taken
-  apart like a removed one: create it again to retry. `AddNode` does not wait
-  for a removal callback that awaits; the rollback then finishes in the
-  background.
+  nodes that were indexed before. The subtree keeps the children it was built
+  with, so the add can be retried. `AddNode` does not wait for a removal
+  callback that awaits; the rollback then finishes in the background.
 
 `AsyncCustomNodeManager` implements `IAddressSpaceEditorProvider`, so code
 outside a manager finds the editor by capability:

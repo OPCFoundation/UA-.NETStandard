@@ -923,14 +923,30 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Undoes a failed add: removes the nodes it indexed and the links it made, and
-        /// keeps what was there before. A failing rollback must not hide the error of the
-        /// add, so it is logged only.
+        /// keeps what was there before, also the subtree as the caller built it. A failing
+        /// rollback must not hide the error of the add, so it is logged only.
         /// </summary>
         private async ValueTask RollBackAdditionAsync(
             ServerSystemContext context,
             SubtreeAddition addition,
             Exception addError)
         {
+            // removing a node takes it out of its parent and drops its children.
+            var links = new List<(NodeState Parent, BaseInstanceState Child)>();
+            foreach ((NodeState node, NodeState? _) in addition.Indexed)
+            {
+                if (links.Count == 0 && node is BaseInstanceState { Parent: { } rootParent } root)
+                {
+                    links.Add((rootParent, root));
+                }
+                var children = new List<BaseInstanceState>();
+                node.GetChildren(context, children);
+                foreach (BaseInstanceState child in children)
+                {
+                    links.Add((node, child));
+                }
+            }
+
             // children first, one node at a time: what is still linked below a node is not
             // indexed, or was indexed before the add and stays.
             for (int ii = addition.Indexed.Count - 1; ii >= 0; ii--)
@@ -963,6 +979,10 @@ namespace Opc.Ua.Server
 
             try
             {
+                foreach ((NodeState parent, BaseInstanceState child) in links)
+                {
+                    RestoreChild(context, parent, child);
+                }
                 foreach ((NodeState _, NodeState? displaced) in addition.Indexed)
                 {
                     if (displaced != null && Find(displaced.NodeId) == null)
@@ -970,12 +990,39 @@ namespace Opc.Ua.Server
                         IndexPredefinedNode(displaced, NodeId.Null);
                     }
                 }
-                addition.Unlink(node => ReferenceEquals(Find(node.NodeId), node));
+                addition.Unlink(context);
             }
             catch (Exception rollbackError)
             {
                 m_logger.AddRollbackFailed(rollbackError, addition.Root.NodeId, addError.Message);
             }
+        }
+
+        /// <summary>
+        /// Puts a child back under its parent, into the typed slot it came from if any.
+        /// </summary>
+        private static void RestoreChild(ISystemContext context, NodeState parent, BaseInstanceState child)
+        {
+            if (HasChild(context, parent, child))
+            {
+                return;
+            }
+            if (parent.FindChild(context, child.BrowseName) == null)
+            {
+                parent.ReplaceChild(context, child);
+            }
+            if (!HasChild(context, parent, child))
+            {
+                parent.AddChild(child);
+            }
+            child.Parent = parent;
+        }
+
+        private static bool HasChild(ISystemContext context, NodeState parent, BaseInstanceState child)
+        {
+            var children = new List<BaseInstanceState>();
+            parent.GetChildren(context, children);
+            return children.Exists(candidate => ReferenceEquals(candidate, child));
         }
 
         /// <summary>
@@ -1036,26 +1083,20 @@ namespace Opc.Ua.Server
 
             /// <summary>
             /// Removes the links the add made and puts a node a hook replaced back in its
-            /// place, unless the add indexed and removed it.
+            /// place.
             /// </summary>
-            public void Unlink(Func<NodeState, bool> isIndexed)
+            public void Unlink(ISystemContext context)
             {
                 for (int ii = (m_replacements?.Count ?? 0) - 1; ii >= 0; ii--)
                 {
                     (NodeState node, NodeState? parent, NodeState replacement) = m_replacements![ii];
-                    if (parent == null || node is not BaseInstanceState original)
+                    if (parent != null &&
+                        node is BaseInstanceState original &&
+                        replacement is BaseInstanceState current &&
+                        HasChild(context, parent, current))
                     {
-                        continue;
-                    }
-                    bool replaced = replacement is BaseInstanceState instance &&
-                        ReferenceEquals(instance.Parent, parent);
-                    if (replaced)
-                    {
-                        parent.RemoveChild((BaseInstanceState)replacement);
-                    }
-                    if (replaced || isIndexed(node))
-                    {
-                        parent.AddChild(original);
+                        parent.RemoveChild(current);
+                        RestoreChild(context, parent, original);
                     }
                 }
                 if (m_linkedParent != null)
