@@ -35,16 +35,17 @@ namespace Opc.Ua.AI.Server
             CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
+            bool exactPair = ReferenceEquals(deployment, m_primary) && m_definition.SupportsExactInlineFallback;
             IHoldLastInlineInferenceBackend? holdLast = deployment.FallbackPolicy?.Value == FallbackPolicyEnum.HoldLast
                 ? InlineHoldLastProvider(binding)
                 : null;
             if (provider.Site != InferenceSite.OnServer ||
                 binding.Options.Site != InferenceSite.OnServer ||
-                (deployment.FallbackPolicy?.Value != FallbackPolicyEnum.Fail && holdLast is null))
+                (!exactPair && deployment.FallbackPolicy?.Value != FallbackPolicyEnum.Fail && holdLast is null))
             {
                 return new InvokeMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
             }
-            long started = holdLast is null ? 0 : InlineHoldLastClock.GetTimestamp();
+            long started = exactPair || holdLast is not null ? InlineHoldLastClock.GetTimestamp() : 0;
 
             ServiceResult authorization = await AuthorizeDeploymentAsync(context, deployment, method.NodeId, ct)
                 .ConfigureAwait(false);
@@ -70,6 +71,11 @@ namespace Opc.Ua.AI.Server
             if (ServiceResult.IsBad(dispatch))
             {
                 return new InvokeMethodStateResult { ServiceResult = dispatch };
+            }
+            if (exactPair)
+            {
+                return await InvokeInlineWithFallbackAsync(context, method, deployment, binding, request, started, ct)
+                    .ConfigureAwait(false);
             }
             ServiceResult validation = provider.ValidateInlineRequest(request);
             if (validation is null || StatusCode.IsUncertain(validation.StatusCode))

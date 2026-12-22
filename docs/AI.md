@@ -261,6 +261,28 @@ across restart. The exact generated `Invoke` returns `ModelUsedIdentity` from th
 preserves the provider's finalization `ResultTimestamp`. This path does not activate a target,
 change `UsesModel`, or apply to legacy, fallback, transfer, or job inference.
 
+### Opt into local FallBackTo for synchronous Invoke
+
+Register two distinct trusted in-process providers through `InferenceBackends` (or
+`AIServiceDefinition`): an `IInlineFallbackPrimary` and an `IInlineFallbackTarget`. Enable
+the fallback binding and set `AIOptions.ExactInlineFallbackJurisdiction` to one documented,
+known jurisdiction matching both `DataJurisdiction` declarations exactly. The stock
+`on-premises`, `unknown`, and empty labels are not enough. Both providers must be
+`OnServer` with egress disabled. The alternate cannot retain input if the primary does not,
+and must support the primary's inline size limit. Incompatible opt-in is a configuration error.
+The host is responsible for verifying these declarations against its providers' behavior.
+
+Only explicit primary unavailability before model execution permits a handoff. The server
+checks the exact `FallsBackTo` reference, current residency, the request deadline, and the
+same registered and authenticated `SignAndEncrypt` session's current permissions on both
+deployments and methods. It passes the same body, media type and ordered typed parameters
+under the original contract, with only the remaining timeout. Zero requests a 30-second
+default. There is no retry or fallback chain.
+
+`ModelUsed` and `ModelUsedIdentity` come from the alternate's actual immutable answering
+target, not either configured `UsesModel` reference. This does not change `UsesModel`,
+enable fallback for URI inputs, or change stock providers, jobs, or transfers.
+
 ### Opt into local HoldLast for synchronous Invoke
 
 Supply an `IHoldLastInlineInferenceBackend` through the hosted `InferenceBackends` registration

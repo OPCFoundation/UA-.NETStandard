@@ -42,6 +42,15 @@ namespace Opc.Ua.AI.Server
         public bool EnableFallback { get; set; } = true;
 
         /// <summary>
+        /// Gets or sets the operator-attested, known jurisdiction for both trusted exact inline providers.
+        /// </summary>
+        /// <remarks>
+        /// This must name a documented jurisdiction and match both backend declarations exactly.
+        /// Null leaves exact inline fallback disabled. The stock on-premises and unknown labels are not accepted.
+        /// </remarks>
+        public string? ExactInlineFallbackJurisdiction { get; set; }
+
+        /// <summary>
         /// Whether to publish a catalogue and an import job (scenario 4.4).
         /// </summary>
         public bool EnableCatalogue { get; set; } = true;
