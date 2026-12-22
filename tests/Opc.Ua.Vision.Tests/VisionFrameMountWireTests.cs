@@ -1,25 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-using System;
-using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Net;
-using System.Net.Sockets;
-using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.Server;
-using Opc.Ua.Server.Hosting;
-using Opc.Ua.Vision.Client;
 using Opc.Ua.Vision.Perception;
 using Opc.Ua.Vision.Server;
-using Opc.Ua.Vision.Server.Hosting;
+using static Opc.Ua.Vision.Tests.VisionSignedWireFixture;
 
 namespace Opc.Ua.Vision.Tests
 {
@@ -34,7 +23,7 @@ namespace Opc.Ua.Vision.Tests
     {
         [Test]
         public Task StaticTransformIsAScalarVisionPoseOnTheWire() =>
-            WithSignedSessionAsync(async (session, nodes, ct) =>
+            WithSessionAsync(ConfigureNodes, async (session, nodes, ct) =>
             {
                 ushort vision = VisionNamespaceIndex(session);
                 var browser = new Browser(session)
@@ -69,7 +58,7 @@ namespace Opc.Ua.Vision.Tests
         [TestCase(false)]
         [TestCase(true)]
         public Task MountedSensorHasOneReciprocalFrameReference(bool explicitMount) =>
-            WithSignedSessionAsync(async (session, nodes, ct) =>
+            WithSessionAsync(ConfigureNodes, async (session, nodes, ct) =>
             {
                 NodeId sensor = explicitMount ? nodes.ExplicitSensor : nodes.InferredSensor;
                 NodeId frame = explicitMount ? nodes.MountB : nodes.MountA;
@@ -109,68 +98,6 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(afterDeletion.Count, Is.Zero);
             });
 
-        private static async Task WithSignedSessionAsync(
-            Func<ManagedSession, ConfiguredNodes, CancellationToken, Task> observe)
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            CancellationToken ct = timeout.Token;
-            var listener = new TcpListener(IPAddress.Loopback, 0);
-            listener.Start();
-            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            listener.Stop();
-            string url = FormattableString.Invariant($"opc.tcp://localhost:{port}/VisionFrameMount");
-            string pki = Path.Combine(Path.GetTempPath(), "VisionMount", Guid.NewGuid().ToString("N"));
-            HostApplicationBuilder hostBuilder = Host.CreateApplicationBuilder();
-            hostBuilder.Logging.ClearProviders();
-            ConfiguredNodes? nodes = null;
-            hostBuilder.Services.AddOpcUa().AddServer(options =>
-            {
-                options.ApplicationName = "VisionFrameMountServer";
-                options.ApplicationUri = "urn:localhost:OPCFoundation:VisionFrameMountServer";
-                options.PkiRoot = Path.Combine(pki, "server");
-                options.AutoAcceptUntrustedCertificates = true;
-                options.AnonymousAccess = AnonymousAccess.ReadOnly;
-                options.IncludeUnsecurePolicyNone = false;
-                options.EndpointUrls.Add(url);
-            }).AddVision().ConfigureVision(context => nodes = ConfigureNodes(context));
-
-            using IHost host = hostBuilder.Build();
-            try
-            {
-                await host.StartAsync(ct).ConfigureAwait(false);
-                var services = new ServiceCollection();
-                services.AddOpcUa().AddClient(options =>
-                {
-                    options.ApplicationName = "VisionFrameMountClient";
-                    options.ApplicationUri = "urn:localhost:OPCFoundation:VisionFrameMountClient";
-                    options.PkiRoot = Path.Combine(pki, "client");
-                    options.AutoAcceptUntrustedCertificates = true;
-                    options.Session = new ManagedSessionOptions { SessionName = "VisionFrameMount" };
-                }).AddDiscoveryAndConnect(options =>
-                {
-                    options.DiscoveryUrl = url;
-                    options.SecurityMode = MessageSecurityMode.SignAndEncrypt;
-                    options.SecurityPolicyUri = SecurityPolicies.Basic256Sha256;
-                }).AddVisionClient();
-                await using ServiceProvider clientServices = services.BuildServiceProvider();
-                var createClient = clientServices.GetRequiredService<Func<CancellationToken, Task<VisionClient>>>();
-                VisionClient client = await createClient(ct).ConfigureAwait(false);
-                await using var session = (ManagedSession)client.Session;
-                Assert.That(session.ConfiguredEndpoint.Description.SecurityMode,
-                    Is.EqualTo(MessageSecurityMode.SignAndEncrypt));
-                Assert.That(nodes, Is.Not.Null);
-                await observe(session, nodes!, ct).ConfigureAwait(false);
-            }
-            finally
-            {
-                await host.StopAsync(CancellationToken.None).ConfigureAwait(false);
-                if (Directory.Exists(pki))
-                {
-                    Directory.Delete(pki, recursive: true);
-                }
-            }
-        }
-
         private static ConfiguredNodes ConfigureNodes(IVisionBuildContext context)
         {
             context.Nodes
@@ -188,20 +115,6 @@ namespace Opc.Ua.Vision.Tests
             return new ConfiguredNodes(context.Manager, mountA, mountB,
                 ChildId(context.Root.Sensors!, "Inferred", context.Context),
                 ChildId(context.Root.Sensors!, "Explicit", context.Context));
-        }
-
-        private static NodeId ChildId(NodeState parent, string name, ISystemContext context)
-        {
-            var children = new List<BaseInstanceState>();
-            parent.GetChildren(context, children);
-            return children.Single(child => child.BrowseName.Name == name).NodeId;
-        }
-
-        private static ushort VisionNamespaceIndex(ManagedSession session)
-        {
-            int index = session.NamespaceUris.GetIndex("http://opcfoundation.org/UA/Vision/");
-            Assert.That(index, Is.GreaterThan(0));
-            return checked((ushort)index);
         }
 
         private sealed record ConfiguredNodes(
