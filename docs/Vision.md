@@ -874,6 +874,13 @@ precedence rule. When the parent is added later in the configurator,
 overload (`WithParent(NodeId)`) skips the deferred resolution when the
 caller already has one.
 
+For supplied frame snapshots, `VisionCoordinateFrameMath.TransformFromTo`
+composes the two branches to a common ancestor and inverts the target branch.
+A root has no parent-relative transform. A missing required transform or one
+labelled with the wrong parent prevents conversion; a transform above the
+common ancestor is not required. The calculation does not establish that the
+snapshots were sampled together or apply to a particular acquisition.
+
 Roles: `World`, `Base`, `MechanicalInterface`, `Tool`, `Object`, `Station`,
 `Camera`, `Custom`. `Camera` is the non-ISO addition Vision introduces
 for the sensor's own frame.
