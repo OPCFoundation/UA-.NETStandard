@@ -254,6 +254,31 @@ across restart. The exact generated `Invoke` returns `ModelUsedIdentity` from th
 preserves the provider's finalization `ResultTimestamp`. This path does not activate a target,
 change `UsesModel`, or apply to legacy, fallback, transfer, or job inference.
 
+### Opt into local HoldLast for synchronous Invoke
+
+Supply an `IHoldLastInlineInferenceBackend` through the hosted `InferenceBackends` registration
+or directly through `AIServiceDefinition`. Only a standalone primary `OnServer` deployment with
+inline payloads enabled, egress disabled, and no fallback deployment advertises `HoldLast`.
+Stock providers are unchanged. This option does not replay job, transfer, URI, or remote results.
+
+The server issues an opaque receipt only for a complete fresh `Good`/`Stop` answer from a
+provider-reported immutable target with a computed or verified SHA-256 digest. The provider owns
+bounded, in-memory receipt storage and can decline retention. Offer a receipt only for the most
+recent eligible result and only on explicit unavailability before dispatch. Evict receipts within
+30 seconds; the server also rejects them after 30 seconds. Do not retain input bytes or serialize,
+persist, or log receipts.
+
+Reuse requires the original authenticated session and user, a `SignAndEncrypt` channel, current
+permission on the deployment and method, and the same immutable target instance read from the
+current provider binding.
+The server hashes the effective inline body, exact media type, and ordered typed parameters.
+Receipt keys support non-null Boolean and numeric scalar or one-dimensional Variants and nonempty
+Int32 matrices; unsupported or ambiguous inputs can execute normally but cannot be held. The
+key excludes the accepted timeout. The server checks the deadline again before disclosure; zero
+selects a 30-second default. Error, cancellation, deadline expiry, and an unverifiable match
+never replay an answer. A held answer keeps its original fields and production timestamp and
+does not advance `LastSuccessAt`; `ModelUsed` is null if its original node no longer resolves.
+
 ## Invocation inputs and parameters
 
 `Invoke` and `InvokeAsync` accept an inline `Payload` or a `PayloadUri`, but the

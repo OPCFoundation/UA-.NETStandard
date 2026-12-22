@@ -35,12 +35,16 @@ namespace Opc.Ua.AI.Server
             CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
+            IHoldLastInlineInferenceBackend? holdLast = deployment.FallbackPolicy?.Value == FallbackPolicyEnum.HoldLast
+                ? InlineHoldLastProvider(binding)
+                : null;
             if (provider.Site != InferenceSite.OnServer ||
                 binding.Options.Site != InferenceSite.OnServer ||
-                deployment.FallbackPolicy?.Value != FallbackPolicyEnum.Fail)
+                (deployment.FallbackPolicy?.Value != FallbackPolicyEnum.Fail && holdLast is null))
             {
                 return new InvokeMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
             }
+            long started = holdLast is null ? 0 : InlineHoldLastClock.GetTimestamp();
 
             ServiceResult authorization = await AuthorizeDeploymentAsync(context, deployment, method.NodeId, ct)
                 .ConfigureAwait(false);
@@ -70,6 +74,11 @@ namespace Opc.Ua.AI.Server
             if (ServiceResult.IsBad(validation))
             {
                 return new InvokeMethodStateResult { ServiceResult = validation };
+            }
+            if (holdLast is not null)
+            {
+                return await InvokeHoldLastAsync(context, method, deployment, binding, holdLast, request, started, ct)
+                    .ConfigureAwait(false);
             }
 
             ct.ThrowIfCancellationRequested();
@@ -102,7 +111,7 @@ namespace Opc.Ua.AI.Server
         }
 
         private static InvokeMethodStateResult ProjectInlineResult(
-            InvokeMethodStateResult result, RetainedInferenceModel? model)
+            InvokeMethodStateResult result, RetainedInferenceModel? model, bool held = false, bool modelResolves = true)
         {
             InferenceModelIdentity? identity = model?.CopyIdentity();
             return new InvokeMethodStateResult
@@ -110,7 +119,7 @@ namespace Opc.Ua.AI.Server
                 ServiceResult = result.ServiceResult,
                 ResponsePayload = result.ResponsePayload,
                 ResponseContentType = result.ResponseContentType,
-                ModelUsed = model is null ? NodeId.Null : model.ModelNodeId,
+                ModelUsed = model is not null && modelResolves ? model.ModelNodeId : NodeId.Null,
                 ModelUsedIdentity = new ModelIdentitySnapshotDataType
                 {
                     ModelId = identity?.ModelId ?? string.Empty,
@@ -119,7 +128,7 @@ namespace Opc.Ua.AI.Server
                     DigestAlgorithm = identity?.DigestAlgorithm ?? string.Empty,
                     DigestProvenance = identity?.DigestProvenance ?? DigestProvenanceEnum.NotAvailable
                 },
-                ResultIsHeld = false,
+                ResultIsHeld = held,
                 ResultTimestamp = result.ResultTimestamp,
                 Usage = result.Usage,
                 FinishReason = result.FinishReason,
