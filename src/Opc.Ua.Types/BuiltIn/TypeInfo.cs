@@ -1448,11 +1448,8 @@ namespace Opc.Ua
             {
                 NodeId actualDataTypeId = typeInfo.GetDataTypeId(value, namespaceUris, typeTree);
 
-                // check extension objects vs. expected type. A Decimal is a subtype of Number
-                // that is encoded in an ExtensionObject (Part 6 5.1.10), so only the type tree
-                // tells whether it matches.
-                if (typeInfo.BuiltInType == BuiltInType.ExtensionObject &&
-                    actualDataTypeId != new NodeId(DataTypes.Decimal))
+                // check extension objects vs. expected type.
+                if (typeInfo.BuiltInType == BuiltInType.ExtensionObject)
                 {
                     expectedType = GetBuiltInType(expectedDataTypeId, typeTree);
 
@@ -1461,7 +1458,10 @@ namespace Opc.Ua
                         return typeInfo;
                     }
 
-                    if (expectedType != BuiltInType.ExtensionObject)
+                    // a Decimal is a subtype of Number that is encoded in an ExtensionObject
+                    // (Part 6 5.1.10), so only the type tree tells whether it matches.
+                    if (expectedType != BuiltInType.ExtensionObject &&
+                        actualDataTypeId != new NodeId(DataTypes.Decimal))
                     {
                         return default;
                     }

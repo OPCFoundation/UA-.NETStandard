@@ -790,6 +790,20 @@ namespace Opc.Ua.Types.Tests.Nodes
         }
 
         [Test]
+        public void IsInstanceOfDataTypeAcceptsDecimalForCustomSubtypeOfBaseDataType()
+        {
+            AddNumberTypes();
+            m_typeTable.AddSubtype(s_dataTypeId, new NodeId(DataTypes.BaseDataType));
+            var scalar = Variant.FromStructure(Decimal.Parse("1.5"));
+            var array = new Variant(new ExtensionObject[] { new(Decimal.Parse("1.5")) }.ToArrayOf());
+
+            Assert.That(TypeInfo.IsInstanceOfDataType(
+                scalar, s_dataTypeId, ValueRanks.Scalar, m_namespaceTable, m_typeTable).IsUnknown, Is.False);
+            Assert.That(TypeInfo.IsInstanceOfDataType(
+                array, s_dataTypeId, ValueRanks.OneDimension, m_namespaceTable, m_typeTable).IsUnknown, Is.False);
+        }
+
+        [Test]
         public void IsInstanceOfDataTypeRejectsOtherStructuresForNumber()
         {
             AddNumberTypes();
