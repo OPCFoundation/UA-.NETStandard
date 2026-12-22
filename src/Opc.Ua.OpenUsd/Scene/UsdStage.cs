@@ -43,9 +43,9 @@ namespace Opc.Ua.OpenUsd.Scene
         public UsdStageUpAxis UpAxis { get; set; } = UsdStageUpAxis.Unauthored("Y");
 
         /// <summary>
-        /// Metres per stage unit.
+        /// Metres per stage unit and source authorship. New stages use the standard 0.01 fallback.
         /// </summary>
-        public double MetersPerUnit { get; set; } = 1.0;
+        public UsdStageLinearUnits MetersPerUnit { get; set; } = UsdStageLinearUnits.Unauthored;
 
         /// <summary>
         /// Kilograms per stage mass unit, when authored.

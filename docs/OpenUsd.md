@@ -496,6 +496,8 @@ from that result preserves an explicit opinion or omits a verified absent
 opinion so the destination can apply its own fallback. Exporting from the
 UA node alone only observes the resolved value; the writer refuses to save
 it as an authored round trip without source evidence.
+`UsdStage.MetersPerUnit` similarly retains explicit scale separately from
+the standard 0.01 metres-per-unit fallback and from uninspected authorship.
 
 Textual, token and asset array elements, including nested composite values, are
 encoded as data in their USDA context. Quotes, delimiters and newlines in a

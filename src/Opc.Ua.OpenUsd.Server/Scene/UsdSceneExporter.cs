@@ -16,7 +16,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
     public static class UsdSceneExporter
     {
         /// <summary>
-        /// Exports a materialized scene, recovering time samples and up-axis authorship from the materialization
+        /// Exports a materialized scene, recovering time samples and Stage metadata authorship from the materialization
         /// result instead of inferring them from the address space.
         /// </summary>
         /// <param name="context">The server system context.</param>
@@ -30,7 +30,8 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                 throw new ArgumentNullException(nameof(result));
             }
             return ExportUsdStageCore(
-                context, result.Stage, result.SamplesByNode, result.ConnectionsByNode, result.UpAxis);
+                context, result.Stage, result.SamplesByNode, result.ConnectionsByNode, result.UpAxis,
+                result.MetersPerUnit);
         }
 
         /// <summary>
@@ -51,7 +52,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         /// subtree all survive. The browsable <c>UsdConnection</c> edges are used only as a
         /// fallback for a stage that was not materialized by this library, where they cannot
         /// recover authored order or an out-of-subtree target.
-        /// The observed UpAxis alone does not establish source authorship.
+        /// The observed UpAxis and MetersPerUnit do not establish source authorship.
         /// </remarks>
         /// <returns>The reconstructed composed scene.</returns>
         public static UsdStage ExportUsdStage(
@@ -59,7 +60,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             UsdStageState stageNode,
             IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<UsdTimeSample>>? timeSamples = null)
         {
-            return ExportUsdStageCore(context, stageNode, timeSamples, null, null);
+            return ExportUsdStageCore(context, stageNode, timeSamples, null, null, null);
         }
 
         private static UsdStage ExportUsdStageCore(
@@ -67,7 +68,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             UsdStageState stageNode,
             IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<UsdTimeSample>>? timeSamples,
             IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<string>>? connectionPaths,
-            UsdStageUpAxis? retainedUpAxis)
+            UsdStageUpAxis? retainedUpAxis, UsdStageLinearUnits? retainedMetersPerUnit)
         {
             if (context is null)
             {
@@ -82,7 +83,8 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             {
                 DefaultPrim = ReadString(stageNode.DefaultPrim) ?? string.Empty,
                 UpAxis = retainedUpAxis ?? UsdStageUpAxis.Uninspected(ReadString(stageNode.UpAxis)),
-                MetersPerUnit = ReadDouble(stageNode.MetersPerUnit) ?? 1.0,
+                MetersPerUnit = retainedMetersPerUnit ??
+                    UsdStageLinearUnits.Uninspected(ReadDouble(stageNode.MetersPerUnit)),
                 KilogramsPerUnit = ReadDouble(stageNode.KilogramsPerUnit),
                 TimeCodesPerSecond = ReadDouble(stageNode.TimeCodesPerSecond),
                 StartTimeCode = ReadDouble(stageNode.StartTimeCode),
