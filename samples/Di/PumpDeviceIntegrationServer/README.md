@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # PumpDeviceIntegrationServer
 
 The pump measurements use the fluent historian with automatic capture enabled.
@@ -293,12 +296,14 @@ The server also publishes an OpenUSD representation of the pump line
 embedded assets, so a connector can render the twin with no external
 asset resolver.
 
-**Every configured pump is a twin in its own right.** The DeviceSet
-carries a plant-level representation anchored on `/Plant` whose single
-`Many` component binding is scoped to `PumpType`, so a connector composes
-one `@pump.usda@</Pump>` reference prim per pump — `/Plant/Pumps/Pump_1`,
-`/Plant/Pumps/Pump_2`, … — and each pump's own bindings drive only its own
-prim. Start the server with `--pumps 6` and six fully modelled machines
+**Every configured pump is a twin in its own right.** The `OpenUsdPlant`
+object carries a representation anchored on `/Plant`. Its `Many` binding
+selects `PumpType` objects through `HasComponent`, independently of the
+DI `DeviceSet`'s `Organizes` links. The connector composes one
+`@pump.usda@</Pump>` reference prim per pump. Prim-name encoding turns
+the `Pump_1` UA BrowseName into `Pump_5F1`, so that pump's bindings target
+`/Plant/Pumps/Pump_5F1` and its descendants. Start the server with `--pumps 6`
+and six fully modelled machines
 appear, each turning at its own speed, each with its own gauges, fluid
 level and alarm halos. Each pump publishes its bay as a
 `ThreeDCartesianCoordinates` value bound to `xformOp:translate`, which is
@@ -383,7 +388,12 @@ own copy of every target.
 | any supervision alarm | `…/AlarmRing.visibility` | red circle on the floor around the machine |
 | `Cavitation` | `…/Suction/CavitationHalo.visibility` | cavitation, at the suction eye where the fault is |
 | `MotorOverheat` | `…/OverheatHalo.visibility` | overheat, on the bearing bracket |
-| `SpeedSetpoint` | `…/Impeller.inputs:speedSetpoint` | opt-in `UsdToUaCommand`, fail-closed |
+| `SpeedSetpoint` | `…/Impeller.inputs:speedSetpoint` | command declaration only; the stock sample does not actuate it |
+
+The sample exposes the `Controllable` command descriptor for discovery,
+but does not grant write access to `SpeedSetpoint` or configure exclusive
+command authority. Connector opt-in does not grant either permission.
+Both anonymous and authenticated sessions leave the setpoints unchanged.
 
 `MassFlow` is a *rate*, so binding it straight to a rotation op pins the
 shaft at a fraction of a degree and the pump looks dead. The simulation
