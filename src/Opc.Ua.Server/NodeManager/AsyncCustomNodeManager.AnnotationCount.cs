@@ -76,13 +76,14 @@ namespace Opc.Ua.Server
                     authorization = await MonitoredReadAuthorization.ValidateAsync(
                         this, handle.Node!, context, Attributes.Value, cancellationToken).ConfigureAwait(false);
                 }
+                if (!ServiceResult.IsBad(authorization))
+                {
+                    authorization = await ValidateHistoryAccessAsync(context, handle, cancellationToken)
+                        .ConfigureAwait(false);
+                }
                 if (ServiceResult.IsBad(authorization))
                 {
                     throw new ServiceResultException(authorization);
-                }
-                if (!await CanReadInitialHistoryAsync(context, handle, cancellationToken).ConfigureAwait(false))
-                {
-                    throw new ServiceResultException(StatusCodes.BadUserAccessDenied);
                 }
                 return operationContext;
             }

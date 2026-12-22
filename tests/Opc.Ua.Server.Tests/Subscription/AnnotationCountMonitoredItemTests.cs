@@ -318,6 +318,67 @@ namespace Opc.Ua.Server.Tests
                 Is.All.EqualTo(AggregateBits.Calculated | AggregateBits.Partial));
         }
 
+        /// <summary>
+        /// The initial history is queued before the item has a subscription, which supplies the user
+        /// and the channel of the read. Its intervals wait for the subscription.
+        /// </summary>
+        [Test]
+        public async Task IntervalsCompletedBeforeSubscriptionWaitForSubscriberAsync()
+        {
+            DataChangeMonitoredItem? item = null;
+            var subscribed = new List<bool>();
+            using DataChangeMonitoredItem created = item = CreateItem(
+                Source(_ =>
+                {
+                    subscribed.Add(item!.SubscriptionCallback != null);
+                    return new([s_start.AddMilliseconds(1200)]);
+                }),
+                withSubscription: false);
+            QueueRawValues(item);
+            await Task.Delay(100).ConfigureAwait(false);
+            Assert.That(subscribed, Is.Empty);
+
+            item.SubscriptionCallback = new Mock<ISubscription>().Object;
+            List<DataValue> values = await PublishAsync(item, 3).ConfigureAwait(false);
+
+            Assert.That(values.Select(Count), Is.EqualTo(new int?[] { 0, 1, 0 }));
+            Assert.That(subscribed, Is.Not.Empty.And.All.True);
+        }
+
+        /// <summary>
+        /// Counts read from a source that was replaced meanwhile are not reported. The intervals are
+        /// counted, and the read is authorized, by the new source.
+        /// </summary>
+        [Test]
+        public async Task SourceHandoffDuringReadCountsWithNewSourceAsync()
+        {
+            var reading = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<List<DateTimeUtc>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using DataChangeMonitoredItem item = CreateItem(Source(_ =>
+            {
+                reading.TrySetResult(true);
+                return new(release.Task);
+            }));
+            QueueRawValues(item);
+            await reading.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+            var binding = (IMonitoredItemGenerationBinding)item;
+            Assert.That(binding.TryClearSource(binding.SourceRevision), Is.True);
+            Assert.That(binding.TryBindSource(
+                binding.SourceRevision,
+                Source(_ => new([s_start.AddMilliseconds(2200)])),
+                new NodeHandle(new NodeId(1, 1), new BaseDataVariableState(null)),
+                out _), Is.True);
+            release.SetResult([s_start, s_start.AddMilliseconds(1200)]);
+            List<DataValue> values = await PublishAsync(item, 3).ConfigureAwait(false);
+
+            Assert.That(values.Select(Count), Is.EqualTo(new int?[] { 0, 0, 1 }));
+            Assert.That(values.Select(v => v.SourceTimestamp), Is.EqualTo(new[]
+            {
+                s_start, s_start.AddMilliseconds(1000), s_start.AddMilliseconds(2000)
+            }));
+        }
+
         private static IAsyncNodeManager Source(Func<DateTimeUtc, ValueTask<List<DateTimeUtc>>> read)
         {
             var nodeManager = new Mock<IAsyncNodeManager>();
@@ -368,10 +429,11 @@ namespace Opc.Ua.Server.Tests
             double samplingInterval = 0,
             uint queueSize = 4,
             bool discardOldest = true,
-            DateTimeUtc? start = null)
+            DateTimeUtc? start = null,
+            bool withSubscription = true)
         {
             ServerAggregateFilter filter = CreateFilter(start ?? s_start);
-            return new DataChangeMonitoredItem(
+            var item = new DataChangeMonitoredItem(
                 m_server.Object,
                 nodeManager,
                 new NodeHandle(new NodeId(1, 1), new BaseDataVariableState(null)),
@@ -389,6 +451,11 @@ namespace Opc.Ua.Server.Tests
                 queueSize,
                 discardOldest,
                 0);
+            if (withSubscription)
+            {
+                item.SubscriptionCallback = new Mock<ISubscription>().Object;
+            }
+            return item;
         }
 
         /// <summary>

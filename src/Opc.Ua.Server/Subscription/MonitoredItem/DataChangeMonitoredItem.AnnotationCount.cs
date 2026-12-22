@@ -28,7 +28,7 @@ namespace Opc.Ua.Server
         {
             if (FilterToUse is not ServerAggregateFilter filter ||
                 filter.AggregateType != ObjectIds.AggregateFunction_AnnotationCount ||
-                NodeManager is not IAnnotationTimestampSource ||
+                (NodeManager != null && NodeManager is not IAnnotationTimestampSource) ||
                 AggregateFilter?.Calculator is not CountAggregateCalculator calculator)
             {
                 return false;
@@ -41,24 +41,42 @@ namespace Opc.Ua.Server
                 calculator.StartOfData,
                 calculator.EndOfData));
 
-            // Keep what the queue of the item can hold, so a slow historian cannot grow the list.
-            if (pending.Intervals.Count > Math.Max(QueueSize, 1))
-            {
-                DiscardPendingInterval(pending.Intervals);
-            }
-
-            if (!pending.IsReading)
-            {
-                pending.IsReading = true;
-
-                // the read belongs to the item and not to the request that completed the interval.
-                using AsyncFlowControl? flow = ExecutionContext.IsFlowSuppressed()
-                    ? null
-                    : ExecutionContext.SuppressFlow();
-                _ = Task.Run(() => ReadAnnotationCountsAsync(pending));
-            }
-
+            LimitPendingIntervals(pending.Intervals);
+            StartAnnotationRead();
             return true;
+        }
+
+        /// <summary>
+        /// Starts to read the annotations of the pending intervals if no read runs. The intervals
+        /// wait while the item has no source or no subscription: the subscription supplies the
+        /// user and the channel the read is authorized for, and it is assigned after the initial
+        /// history was queued. The lock is held by the caller.
+        /// </summary>
+        private void StartAnnotationRead()
+        {
+            if (m_pendingAnnotationCounts is not { IsReading: false } pending || !CanReadAnnotations(pending))
+            {
+                return;
+            }
+
+            pending.IsReading = true;
+
+            // the read belongs to the item and not to the request that completed the interval.
+            using AsyncFlowControl? flow = ExecutionContext.IsFlowSuppressed()
+                ? null
+                : ExecutionContext.SuppressFlow();
+            _ = Task.Run(() => ReadAnnotationCountsAsync(pending));
+        }
+
+        /// <summary>
+        /// Keeps what the queue of the item can hold, so a slow historian cannot grow the list.
+        /// </summary>
+        private void LimitPendingIntervals(List<AnnotationInterval> intervals)
+        {
+            while (intervals.Count > Math.Max(QueueSize, 1))
+            {
+                DiscardPendingInterval(intervals);
+            }
         }
 
         /// <summary>
@@ -87,9 +105,10 @@ namespace Opc.Ua.Server
             while (true)
             {
                 List<AnnotationInterval> intervals;
+                AnnotationSource source;
                 lock (m_lock)
                 {
-                    if (!CanQueueAnnotationCounts(pending) || pending.Intervals.Count == 0)
+                    if (!CanReadAnnotations(pending))
                     {
                         pending.IsReading = false;
                         return;
@@ -97,20 +116,43 @@ namespace Opc.Ua.Server
 
                     intervals = pending.Intervals;
                     pending.Intervals = [];
+                    source = new AnnotationSource(NodeManager, Generation, ManagerHandle, m_sourceRevision);
                 }
 
-                List<DataValue> counts = await ReadWithDeadlineAsync(pending, intervals).ConfigureAwait(false);
+                List<DataValue>? counts = await ReadWithDeadlineAsync(pending, source, intervals)
+                    .ConfigureAwait(false);
 
                 lock (m_lock)
                 {
                     EnsureNotificationAuthorizationLocked();
-                    if (CanQueueAnnotationCounts(pending))
+                    if (!IsCurrentPending(pending))
+                    {
+                        pending.IsReading = false;
+                        return;
+                    }
+
+                    bool sameSource = !m_isDeleted &&
+                        m_sourceRevision == source.Revision &&
+                        ReferenceEquals(Generation, source.Generation);
+                    if (counts != null && sameSource)
                     {
                         foreach (DataValue count in counts)
                         {
                             // the read delays the intervals, so several can be queued at once.
                             AddValueToQueue(count, null!, isSample: false);
                         }
+                        continue;
+                    }
+
+                    // The counts were read from, and authorized by, a source the item no longer
+                    // has. The intervals are read again from the source that replaces it.
+                    pending.Intervals.InsertRange(0, intervals);
+                    LimitPendingIntervals(pending.Intervals);
+                    if (sameSource)
+                    {
+                        // the source is being released; the next one starts the read.
+                        pending.IsReading = false;
+                        return;
                     }
                 }
             }
@@ -120,12 +162,24 @@ namespace Opc.Ua.Server
         /// Checks that the item still reports the intervals: the filter, the identity and the
         /// monitoring mode they were calculated for are current.
         /// </summary>
-        private bool CanQueueAnnotationCounts(PendingAnnotationCounts pending)
+        private bool IsCurrentPending(PendingAnnotationCounts pending)
         {
             return ReferenceEquals(m_pendingAnnotationCounts, pending) &&
                 !m_isDisposed &&
-                !m_isDeleted &&
                 m_valuePublication == null;
+        }
+
+        /// <summary>
+        /// Checks that intervals wait and that the item has the source and the subscriber to read
+        /// their annotations.
+        /// </summary>
+        private bool CanReadAnnotations(PendingAnnotationCounts pending)
+        {
+            return IsCurrentPending(pending) &&
+                pending.Intervals.Count > 0 &&
+                !m_isDeleted &&
+                NodeManager != null &&
+                m_subscription != null;
         }
 
         /// <summary>
@@ -136,11 +190,13 @@ namespace Opc.Ua.Server
         /// A read that outlives its deadline stays the outstanding read of the item, and the next
         /// one starts after it has ended. A historian that hangs is therefore called once per item.
         /// </remarks>
-        private async Task<List<DataValue>> ReadWithDeadlineAsync(
+        /// <returns>The counts; null if the source or the pending instance is no longer current.</returns>
+        private async Task<List<DataValue>?> ReadWithDeadlineAsync(
             PendingAnnotationCounts pending,
+            AnnotationSource source,
             List<AnnotationInterval> intervals)
         {
-            Task<List<DataValue>>? read;
+            Task<List<DataValue>?>? read;
             lock (m_lock)
             {
                 read = m_annotationRead;
@@ -156,15 +212,12 @@ namespace Opc.Ua.Server
                 lock (m_lock)
                 {
                     // only the current instance starts a read, so there is one at a time.
-                    if (!CanQueueAnnotationCounts(pending))
+                    if (!IsCurrentPending(pending))
                     {
-                        return [];
+                        return null;
                     }
 
-                    IAsyncNodeManager? nodeManager = NodeManager;
-                    NodeManagerGenerationReference? generation = Generation;
-                    NodeHandle? handle = ManagerHandle;
-                    read = Task.Run(() => CountAnnotationsAsync(nodeManager, generation, handle, intervals));
+                    read = Task.Run(() => CountAnnotationsAsync(source, intervals));
                     m_annotationRead = read;
                 }
 
@@ -181,29 +234,32 @@ namespace Opc.Ua.Server
         /// Reads and counts the annotations of the intervals. Does not throw: a failed read is
         /// reported with the intervals. The node manager is held until the historian returns.
         /// </summary>
-        private async Task<List<DataValue>> CountAnnotationsAsync(
-            IAsyncNodeManager? nodeManager,
-            NodeManagerGenerationReference? generation,
-            NodeHandle? handle,
+        /// <returns>The counts; null if the source is no longer available.</returns>
+        private async Task<List<DataValue>?> CountAnnotationsAsync(
+            AnnotationSource source,
             List<AnnotationInterval> intervals)
         {
             bool admitted = NodeManagerEventSources.TryCaptureItemEmission(
                 m_server,
-                nodeManager,
-                generation,
+                source.NodeManager,
+                source.Generation,
                 out NodeManagerEventSources.SourceEmissionAdmission? emission);
             using NodeManagerEventSources.SourceEmissionAdmission? emissionLease = emission;
-            if (!admitted || handle == null || nodeManager is not IAnnotationTimestampSource source)
+            if (!admitted || source.Handle == null)
             {
-                return [];
+                return null;
+            }
+            if (source.NodeManager is not IAnnotationTimestampSource annotationSource)
+            {
+                return CountAnnotations(intervals, AnnotationTimestamps.None);
             }
 
             try
             {
                 using var timeout = new CancellationTokenSource(AnnotationReadTimeout);
-                AnnotationTimestamps annotations = await source.ReadAnnotationTimestampsAsync(
+                AnnotationTimestamps annotations = await annotationSource.ReadAnnotationTimestampsAsync(
                     this,
-                    handle,
+                    source.Handle,
                     intervals[0].Start,
                     intervals[^1].End,
                     // surrounding annotations matter only where the raw data does not cover an interval.
@@ -279,6 +335,15 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The source of the item when a read starts.
+        /// </summary>
+        private readonly record struct AnnotationSource(
+            IAsyncNodeManager? NodeManager,
+            NodeManagerGenerationReference? Generation,
+            NodeHandle? Handle,
+            long Revision);
+
+        /// <summary>
         /// A completed interval, the extent of the raw data when it was completed, and whether a
         /// neighbouring interval was discarded.
         /// </summary>
@@ -311,7 +376,7 @@ namespace Opc.Ua.Server
         /// </summary>
         internal TimeSpan AnnotationReadTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
-        private Task<List<DataValue>>? m_annotationRead;
+        private Task<List<DataValue>?>? m_annotationRead;
         private PendingAnnotationCounts? m_pendingAnnotationCounts;
     }
 

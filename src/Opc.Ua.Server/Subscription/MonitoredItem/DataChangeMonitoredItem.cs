@@ -566,6 +566,12 @@ namespace Opc.Ua.Server
         private protected override void OnSourceBound()
         {
             m_finalValuePublished = false;
+            StartAnnotationRead();
+        }
+
+        private protected override void OnSubscriptionAssigned()
+        {
+            StartAnnotationRead();
         }
 
         private protected override void OnReportingStopped()

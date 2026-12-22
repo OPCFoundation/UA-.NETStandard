@@ -143,6 +143,22 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(m_reads, Is.Zero);
         }
 
+        /// <summary>
+        /// A callback that fails denies access, also when it leaves the access level unchanged.
+        /// </summary>
+        [Test]
+        public async Task FailedUserAccessLevelCallbackIsDeniedAsync()
+        {
+            m_node.OnReadUserAccessLevel =
+                (ISystemContext _, NodeState _, ref byte _) => StatusCodes.BadUserAccessDenied;
+
+            ServiceResultException? denied = await Assert.ThrowsAsync<ServiceResultException>(ReadAsync)
+                .ConfigureAwait(false);
+
+            Assert.That(denied!.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(m_reads, Is.Zero);
+        }
+
         private Task<AnnotationTimestamps> ReadAsync()
         {
             return ((IAnnotationTimestampSource)m_manager).ReadAnnotationTimestampsAsync(
