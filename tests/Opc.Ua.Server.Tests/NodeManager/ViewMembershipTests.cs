@@ -171,6 +171,104 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(reads, Is.EqualTo(1));
         }
 
+        /// <summary>
+        /// A target that is only reachable through a forward hierarchical Reference of the browsed
+        /// Node is in the View for the other References of the browsed Node too, in any order.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task TargetOfTheBrowsedNodeIsInTheViewForAllReferencesAsync(bool hierarchicalFirst)
+        {
+            await using var harness = new Harness();
+            BaseObjectState node = await harness.AddAsync(harness.First, "Node").ConfigureAwait(false);
+            BaseObjectState member = await harness.AddAsync(harness.Second, "Member").ConfigureAwait(false);
+            BaseObjectState outside = await harness.AddAsync(harness.Second, "Outside").ConfigureAwait(false);
+            node.AddReference(ReferenceTypeIds.Organizes, true, harness.View.NodeId);
+            node.AddReference(ReferenceTypeIds.HasCondition, false, outside.NodeId);
+            NodeId[] types = [ReferenceTypeIds.HasCondition, ReferenceTypeIds.Organizes];
+            foreach (NodeId type in hierarchicalFirst ? [types[1], types[0]] : types)
+            {
+                node.AddReference(type, false, member.NodeId);
+            }
+
+            using ContinuationPoint point = harness.CreatePoint(node, 0);
+            point.ReferenceTypeId = ReferenceTypeIds.References;
+            point.BrowseDirection = BrowseDirection.Forward;
+            var references = new List<ReferenceDescription>();
+            await harness.BrowsePageAsync(harness.First, point, references).ConfigureAwait(false);
+
+            Assert.That(references.ConvertAll(r => r.NodeId),
+                Is.EqualTo(new[] { (ExpandedNodeId)member.NodeId, (ExpandedNodeId)member.NodeId }));
+            Assert.That(references.ConvertAll(r => r.ReferenceTypeId), Is.EquivalentTo(types));
+        }
+
+        /// <summary>
+        /// A Node of another node manager provides its References with the context of that node
+        /// manager.
+        /// </summary>
+        [Test]
+        public async Task NodeIsBrowsedWithTheContextOfItsNodeManagerAsync()
+        {
+            await using var harness = new Harness();
+            object handle = new();
+            harness.Second.SystemContext.SystemHandle = handle;
+            var member = new HostedNode(handle, harness.View.NodeId)
+            {
+                NodeId = Harness.Id("Hosted", 2),
+                BrowseName = new QualifiedName("Hosted", 2)
+            };
+            harness.Second.Lazy[member.NodeId] = member;
+            BaseObjectState node = await harness.AddAsync(harness.First, "Node").ConfigureAwait(false);
+            node.AddReference(ReferenceTypeIds.Organizes, true, harness.View.NodeId);
+            node.AddReference(ReferenceTypeIds.HasCondition, false, member.NodeId);
+
+            using ContinuationPoint point = harness.CreatePoint(node, 0);
+            point.ReferenceTypeId = ReferenceTypeIds.HasCondition;
+            var references = new List<ReferenceDescription>();
+            await harness.BrowsePageAsync(harness.First, point, references).ConfigureAwait(false);
+
+            Assert.That(references, Has.Count.EqualTo(1));
+        }
+
+        /// <summary>
+        /// The children of a child Node are in the View only when a hierarchical Reference leads
+        /// to that child Node.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ChildWithANonHierarchicalReferenceIsNotFollowedAsync(bool hierarchical)
+        {
+            await using var harness = new Harness();
+            BaseObjectState member = await harness.AddAsync(harness.Second, "Member").ConfigureAwait(false);
+            var alarm = new BaseObjectState(harness.View)
+            {
+                NodeId = Harness.Id("Alarm", 1),
+                BrowseName = new QualifiedName("Alarm", 1),
+                ReferenceTypeId = hierarchical ? ReferenceTypeIds.Organizes : ReferenceTypeIds.HasCondition
+            };
+            alarm.AddReference(ReferenceTypeIds.Organizes, false, member.NodeId);
+            harness.View.AddChild(alarm);
+
+            Assert.That(await harness.BrowseAsync(harness.Second, member).ConfigureAwait(false),
+                Is.EqualTo(hierarchical ? StatusCodes.Good : StatusCodes.BadNodeNotInView));
+        }
+
+        /// <summary>
+        /// Knows its parent only with the system handle of its node manager.
+        /// </summary>
+        private sealed class HostedNode(object handle, NodeId parentId) : BaseObjectState(null)
+        {
+            protected override void PopulateBrowser(ISystemContext context, NodeBrowser browser)
+            {
+                base.PopulateBrowser(context, browser);
+                if (ReferenceEquals((context as ServerSystemContext)?.SystemHandle, handle) &&
+                    browser.IsRequired(ReferenceTypeIds.Organizes, true))
+                {
+                    browser.Add(ReferenceTypeIds.Organizes, true, parentId);
+                }
+            }
+        }
+
         private sealed class CountingNode(NodeState parent, Action onBrowse) : BaseObjectState(parent)
         {
             protected override void PopulateBrowser(ISystemContext context, NodeBrowser browser)
@@ -194,6 +292,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 types.AddSubtype(ReferenceTypeIds.References, NodeId.Null);
                 types.AddSubtype(ReferenceTypeIds.HierarchicalReferences, ReferenceTypeIds.References);
                 types.AddSubtype(ReferenceTypeIds.Organizes, ReferenceTypeIds.HierarchicalReferences);
+                types.AddSubtype(ReferenceTypeIds.HasCondition, ReferenceTypeIds.References);
                 var configuration = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
                 First = new ViewNodeManager(server.Object, configuration, FirstUri, default);
                 Second = new ViewNodeManager(server.Object, configuration, kSecondUri, overridden);
@@ -244,6 +343,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     NodeToBrowse = new NodeHandle { NodeId = node.NodeId, Node = node, Validated = true },
                     View = new ViewDescription { ViewId = View.NodeId },
                     MaxResultsToReturn = maxResults,
+                    ResultMask = BrowseResultMask.All,
                     BrowseDirection = BrowseDirection.Both,
                     ReferenceTypeId = ReferenceTypeIds.HierarchicalReferences,
                     IncludeSubtypes = true

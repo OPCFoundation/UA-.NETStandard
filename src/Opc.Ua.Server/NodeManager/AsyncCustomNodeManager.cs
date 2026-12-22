@@ -5546,8 +5546,8 @@ namespace Opc.Ua.Server
                 membership = await ViewMembership.CreateAsync(
                     Server, systemContext, continuationPoint.View, cancellationToken).ConfigureAwait(false);
                 if (membership != null &&
-                    !await membership.ContainsNodeAsync(
-                        systemContext, source.NodeId, source, cancellationToken).ConfigureAwait(false))
+                    !await membership.ContainsSourceAsync(systemContext, source, cancellationToken)
+                        .ConfigureAwait(false))
                 {
                     throw new ServiceResultException(StatusCodes.BadNodeNotInView);
                 }
@@ -5599,7 +5599,7 @@ namespace Opc.Ua.Server
                     {
                         if (membership != null &&
                             !await membership.ContainsReferenceAsync(
-                                systemContext, reference, cancellationToken).ConfigureAwait(false))
+                                systemContext, source, reference, cancellationToken).ConfigureAwait(false))
                         {
                             continue;
                         }
@@ -6593,15 +6593,17 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Returns the node of a handle, which <see cref="ValidateNodeAsync"/> provides when the
-        /// node is not in memory.
+        /// node is not in memory, and the context of this node manager for the operation.
         /// </summary>
-        internal async ValueTask<NodeState?> ResolveHandleAsync(
+        internal async ValueTask<(NodeState? Node, ServerSystemContext Context)> ResolveHandleAsync(
             OperationContext? context,
             NodeHandle handle,
             CancellationToken cancellationToken)
         {
-            return handle.Node ?? await ValidateNodeAsync(
-                GetOperationSystemContext(context!), handle, null!, cancellationToken).ConfigureAwait(false);
+            ServerSystemContext systemContext = GetOperationSystemContext(context!);
+            NodeState? node = handle.Node ?? await ValidateNodeAsync(
+                systemContext, handle, null!, cancellationToken).ConfigureAwait(false);
+            return (node, systemContext);
         }
 
         /// <summary>
