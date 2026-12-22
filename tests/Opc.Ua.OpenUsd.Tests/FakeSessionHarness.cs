@@ -34,6 +34,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
 
         private readonly List<FakeReference> m_references = [];
         private readonly Dictionary<NodeId, DataValue> m_values = [];
+        private readonly Dictionary<NodeId, (NodeId DataType, int Rank)> m_variableShapes = [];
         private readonly Dictionary<NodeId, DataValue> m_accessLevels = [];
         private readonly Dictionary<NodeId, DataValue> m_rolePermissions = [];
         private readonly Dictionary<NodeId, DataValue> m_executables = [];
@@ -120,6 +121,16 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         {
             return Add(parent, browseName, NodeClass.Method, NodeId.Null,
                 ReferenceTypeIds.HasComponent, 0, default);
+        }
+
+        /// <summary>
+        /// Supplies a Variable's independently read metadata and type-definition reference.
+        /// </summary>
+        public void SetVariableShape(NodeId id, NodeId typeDefinition, NodeId dataType, int rank)
+        {
+            Add(id, "VariableType", NodeClass.VariableType, NodeId.Null, ReferenceTypeIds.HasTypeDefinition,
+                0, typeDefinition);
+            m_variableShapes[id] = (dataType, rank);
         }
 
         /// <summary>
@@ -308,12 +319,17 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                     {
                         continue;
                     }
+                    NodeClass nodeClass = forward ? r.NodeClass : NodeClassOf(r.Source);
+                    if (d.NodeClassMask != 0 && (d.NodeClassMask & (uint)nodeClass) == 0)
+                    {
+                        continue;
+                    }
                     refs.Add(new ReferenceDescription
                     {
                         NodeId = new ExpandedNodeId(forward ? r.Target : r.Source),
                         BrowseName = r.BrowseName,
                         DisplayName = new LocalizedText(r.BrowseName.Name ?? string.Empty),
-                        NodeClass = r.NodeClass,
+                        NodeClass = nodeClass,
                         ReferenceTypeId = r.ReferenceTypeId,
                         IsForward = forward,
                         TypeDefinition = new ExpandedNodeId(r.TypeDefinition)
@@ -378,6 +394,14 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 case Attributes.UserAccessLevel:
                     return m_accessLevels.TryGetValue(nodeId, out DataValue a)
                         ? a
+                        : DataValue.FromStatusCode(StatusCodes.BadAttributeIdInvalid);
+                case Attributes.DataType:
+                    return m_variableShapes.TryGetValue(nodeId, out var type)
+                        ? new DataValue(Variant.From(type.DataType))
+                        : DataValue.FromStatusCode(StatusCodes.BadAttributeIdInvalid);
+                case Attributes.ValueRank:
+                    return m_variableShapes.TryGetValue(nodeId, out var shape)
+                        ? new DataValue(Variant.From(shape.Rank))
                         : DataValue.FromStatusCode(StatusCodes.BadAttributeIdInvalid);
                 case Attributes.UserRolePermissions:
                     return m_rolePermissions.TryGetValue(nodeId, out DataValue p)

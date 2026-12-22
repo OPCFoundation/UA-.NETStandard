@@ -163,8 +163,14 @@ and must omit the `ComponentRepresentation` Property entirely. A present null `N
 Invalid selector declarations are diagnosed before the connector writes to the target scope.
 Static local `Many` resolves the declared container path, or uses the represented Object when the path is
 unpopulated. It selects distinct Objects by reference and type, checks representation ambiguity, and preflights
-all BrowseName-derived prim paths before writing. Names encode each non-portable UTF-8 byte as `_HH`, including
-underscore (`Pump_1` becomes `Pump_5F1`). Other name sources and `One` paths require separate executor support.
+all prim paths before writing. `TargetPrimNameSource` accepts `BrowseName` (the default), `template:<text>`, or
+`path:<RelativePath>`. Templates expand `{BrowseName}` and the namespace-portable `{NodeId}`; double braces
+produce literal braces. A path such as `path:<HasProperty>2:Label` starts at each selected Object, not at
+the selection container. It must identify one distinct local Property with a Good, type-compatible scalar
+String or integer value. The connector uses the String unchanged and formats integers as invariant ASCII
+decimal. Names encode each non-portable UTF-8 byte as `_HH`, including underscore (`Pump_1` becomes `Pump_5F1`).
+Invalid, unverifiable, oversized, or colliding names leave the descriptor's prim opinions unchanged.
+Property naming does not enable Dynamic, federated, or `One` path execution.
 
 ### History replay and commands
 
