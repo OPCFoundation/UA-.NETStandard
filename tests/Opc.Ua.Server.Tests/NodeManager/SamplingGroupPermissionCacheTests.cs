@@ -184,6 +184,59 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// An item with a provider-specific handle whose Session no SessionManager created is
+        /// denied, even when the permission checks grant the read.
+        /// </summary>
+        [Test]
+        public async Task ProviderHandleItemOfAnUnknownSessionIsDeniedAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(
+                out MonitoredItemQueueFactory queueFactory);
+            using (queueFactory)
+            {
+                ISession unknown = CreateSession(1);
+                var nodeManager = new Mock<IAsyncNodeManager>();
+                nodeManager.SetupRead(
+                        (_, _, nodesToRead, values, _, _) =>
+                        {
+                            for (int ii = 0; ii < nodesToRead.Count; ii++)
+                            {
+                                values[ii] = new DataValue(new Variant(ii));
+                            }
+                            return default;
+                        });
+                nodeManager.Setup(m => m.ValidateRolePermissionsAsync(
+                        It.IsAny<OperationContext>(),
+                        It.IsAny<NodeId>(),
+                        It.IsAny<PermissionType>(),
+                        It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(ServiceResult.Good);
+
+                using var context = new OperationContext(
+                    new RequestHeader(), null!, RequestType.CreateMonitoredItems, RequestLifetime.None, unknown);
+                using var group = new SamplingGroup(
+                    server.Object,
+                    nodeManager.Object,
+                    [new SamplingRateGroup((int)kInterval, (int)kInterval, 4)],
+                    context,
+                    kInterval);
+                var queued = new TaskCompletionSource<StatusCode>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Mock<ISampledDataChangeMonitoredItem> item = CreateSessionItem(1, () => unknown);
+                item.Setup(m => m.QueueValue(in It.Ref<DataValue>.IsAny, It.IsAny<ServiceResult?>()))
+                    .Callback(new QueueValueCallback((in DataValue value, ServiceResult _) =>
+                        queued.TrySetResult(value.StatusCode)));
+
+                Assert.That(group.StartMonitoring(context, item.Object, null, initialValueQueued: true), Is.True);
+                Assert.That(group.ApplyChanges(), Is.False);
+                StatusCode status = await queued.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+                Assert.That(status, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            }
+        }
+
+        private delegate void QueueValueCallback(in DataValue value, ServiceResult error);
+
+        /// <summary>
         /// Items of one group that TransferSubscriptions moved to different Sessions are read and
         /// permission-checked with the context of their own Session in every cycle.
         /// </summary>
@@ -387,11 +440,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_server = DeterministicServerMock.Create(out m_queueFactory);
                 m_server.SetupGet(s => s.NamespaceMetadata).Returns(NamespaceMetadata.Object);
 
-                var session = new Mock<ISession>();
-                session.SetupGet(s => s.Id).Returns(new NodeId(1));
-                session.SetupGet(s => s.EffectiveIdentity).Returns(() => Identity);
-                session.SetupGet(s => s.PreferredLocales).Returns([]);
-                m_session = session.Object;
+                m_session = TestSessions.Create(m_server.Object, effectiveIdentity: m_identity);
 
                 m_nodeManager.SetupRead(
                         (_, _, nodesToRead, values, _, _) =>
@@ -454,7 +503,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 set => Volatile.Write(ref m_denied, value);
             }
 
-            public IUserIdentity Identity { get; set; } = new UserIdentity();
+            public IUserIdentity Identity
+            {
+                get => m_identity;
+                set
+                {
+                    m_identity = value;
+                    TestSessions.Reactivate(m_session, effectiveIdentity: value);
+                }
+            }
 
             public MonitoringMode Mode { get; set; } = MonitoringMode.Reporting;
 
@@ -518,6 +575,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_group?.Dispose();
                 m_context?.Dispose();
                 m_queueFactory.Dispose();
+                m_session.Dispose();
             }
 
             private delegate void QueueValueCallback(in DataValue value, ServiceResult error);
@@ -531,7 +589,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             private readonly Mock<IServerInternal> m_server;
             private readonly MonitoredItemQueueFactory m_queueFactory;
-            private readonly ISession m_session;
+            private readonly Opc.Ua.Server.Session m_session;
+            private IUserIdentity m_identity = new UserIdentity();
             private readonly Mock<IAsyncNodeManager> m_nodeManager = new();
             private readonly Mock<ISampledDataChangeMonitoredItem> m_item = new();
             private readonly NodeHandle m_handle = new();

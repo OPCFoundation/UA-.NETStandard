@@ -39,7 +39,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
     [SetCulture("en-us")]
     [SetUICulture("en-us")]
     [Category("Integration")]
-    public sealed partial class WotRegistryEventIntegrationTests
+    public sealed partial class WotRegistryEventIntegrationTests : IAsyncDisposable
     {
         private string m_pkiRoot = null!;
         private ServerFixture<ReferenceServer> m_fixture = null!;
@@ -113,8 +113,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         /// <summary>
         /// Closes client sessions, stops the test server, and releases the registry fixtures and files.
         /// </summary>
-        [TearDown]
-        public async Task TearDownAsync()
+        public async ValueTask DisposeAsync()
         {
             if (m_requestHeader is not null)
             {

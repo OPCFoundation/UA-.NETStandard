@@ -249,7 +249,7 @@ namespace Opc.Ua.WotCon.Tests
         /// Deletes the certificate templates.
         /// </summary>
         [OneTimeTearDown]
-        public void DeleteCertificateTemplate()
+        public static void DeleteCertificateTemplate()
         {
             WotTestPki.DeleteTemplate();
         }

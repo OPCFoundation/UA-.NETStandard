@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests
@@ -271,12 +272,7 @@ namespace Opc.Ua.Server.Tests
 
                 m_identity = new UserIdentity(new AnonymousIdentityToken());
                 SetOperator(operatorRole);
-                var session = new Mock<ISession>();
-                session.SetupGet(value => value.Id).Returns(new NodeId(1));
-                session.SetupGet(value => value.Identity).Returns(m_identity);
-                session.SetupGet(value => value.EffectiveIdentity).Returns(() => Volatile.Read(ref m_effectiveIdentity));
-                session.SetupGet(value => value.IdentityToken).Returns(m_identity.TokenHandler);
-                Session = session.Object;
+                m_session = TestSessions.Create(server.Object, m_identity, m_effectiveIdentity, new NodeId(1));
 
                 var clock = new FakeTimeProvider();
                 m_subscription = new Subscription(
@@ -308,7 +304,7 @@ namespace Opc.Ua.Server.Tests
 
             public DataChangeMonitoredItem Item { get; }
 
-            public ISession Session { get; }
+            public ISession Session => m_session!;
 
             /// <summary>
             /// Replaces the session's effective identity with one that holds or lacks the Operator role.
@@ -318,7 +314,11 @@ namespace Opc.Ua.Server.Tests
                 Role[] roles = granted
                     ? [Role.Anonymous, Role.Operator]
                     : [Role.Anonymous];
-                Volatile.Write(ref m_effectiveIdentity, new RoleBasedIdentity(m_identity, roles, m_namespaces));
+                var effectiveIdentity = new RoleBasedIdentity(m_identity, roles, m_namespaces);
+                Volatile.Write(ref m_effectiveIdentity, effectiveIdentity);
+
+                // a grant change reaches the session as a role re-evaluation does.
+                m_session?.RefreshEffectiveIdentity(effectiveIdentity);
             }
 
             public List<Variant> Publish()
@@ -333,6 +333,7 @@ namespace Opc.Ua.Server.Tests
             {
                 Item.Dispose();
                 m_subscription.Dispose();
+                m_session?.Dispose();
                 m_queueFactory.Dispose();
                 m_aggregateManager.Dispose();
             }
@@ -344,6 +345,7 @@ namespace Opc.Ua.Server.Tests
             private readonly Subscription m_subscription;
             private readonly AggregateManager m_aggregateManager;
             private IUserIdentity m_effectiveIdentity = null!;
+            private readonly Opc.Ua.Server.Session? m_session;
         }
     }
 }

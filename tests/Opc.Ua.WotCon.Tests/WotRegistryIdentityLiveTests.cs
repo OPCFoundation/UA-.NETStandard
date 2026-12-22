@@ -33,7 +33,7 @@ namespace Opc.Ua.WotCon.Tests
     [TestFixture(true)]
     [Category("WotCon")]
     [Category("Integration")]
-    public sealed partial class WotRegistryIdentityLiveTests
+    public sealed partial class WotRegistryIdentityLiveTests : IAsyncDisposable
     {
         /// <summary>
         /// Initializes a new <c>WotRegistryIdentityLiveTests</c> instance.
@@ -127,8 +127,7 @@ namespace Opc.Ua.WotCon.Tests
         /// <summary>
         /// Closes client sessions, stops the test server, and releases the registry fixtures and files.
         /// </summary>
-        [TearDown]
-        public async Task TearDownAsync()
+        public async ValueTask DisposeAsync()
         {
             m_store?.ReleaseCommit();
             if (m_managed is not null)
@@ -755,14 +754,20 @@ namespace Opc.Ua.WotCon.Tests
         private string m_root = null!;
         private ITelemetryContext m_telemetry = null!;
         private ServerFixture<ReferenceServer> m_serverFixture = null!;
+        // CA2213: not owned here - the server fixture owns the server and disposes it in StopAsync.
+#pragma warning disable CA2213
         private ReferenceServer m_server = null!;
+#pragma warning restore CA2213
         private ClientFixture m_clientFixture = null!;
         private ISession m_bootstrapSession = null!;
         private ManagedSession? m_managed;
         private ServiceProvider? m_services;
         private WotRegistryService m_registry = null!;
         private WotMaterializationCoordinator m_coordinator = null!;
+        // CA2213: not owned here - the server owns its registered node managers and disposes them.
+#pragma warning disable CA2213
         private WotRegistryNodeManager m_manager = null!;
+#pragma warning restore CA2213
         private WotRegistryClient m_client = null!;
         private NativeStore m_store = null!;
         private WotRegistryServerOptions m_options = null!;

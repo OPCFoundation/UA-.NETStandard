@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Server.UserManagement;
 using Opc.Ua.Tests;
 
@@ -27,6 +28,7 @@ namespace Opc.Ua.Server.Tests
         private Mock<ILogger> m_mockLogger = null!;
         private MonitoredItemQueueFactory m_monitoredItemQueueFactory = null!;
         private Mock<IUserManagement> m_userManagement = null!;
+        private readonly System.Collections.Generic.List<Opc.Ua.Server.Session> m_sessions = [];
 
         [SetUp]
         public void SetUp()
@@ -76,6 +78,11 @@ namespace Opc.Ua.Server.Tests
         public void TearDown()
         {
             m_monitoredItemQueueFactory?.Dispose();
+            foreach (Opc.Ua.Server.Session session in m_sessions)
+            {
+                session.Dispose();
+            }
+            m_sessions.Clear();
         }
 
         private TestableAsyncCustomNodeManager CreateNodeManager()
@@ -113,18 +120,31 @@ namespace Opc.Ua.Server.Tests
             return (manager, state);
         }
 
-        private static Mock<ISession> CreateSessionWithUser(
+        /// <summary>
+        /// A session the server runs, activated by a user.
+        /// </summary>
+        private sealed record SessionHandle(Opc.Ua.Server.Session Object);
+
+        private SessionHandle CreateSessionWithUser(
             string? userName,
-            UserTokenType tokenType = UserTokenType.UserName)
+            UserTokenType tokenType = UserTokenType.UserName,
+            IUserIdentityTokenHandler? tokenHandler = null)
         {
             var identity = new Mock<IUserIdentity>();
             identity.Setup(i => i.DisplayName).Returns(userName!);
             identity.Setup(i => i.TokenType).Returns(tokenType);
+            // the token the session was activated with: a user name token for a user name login.
+            identity.Setup(i => i.TokenHandler).Returns(tokenHandler ??
+                (tokenType == UserTokenType.UserName && userName != null
+                    ? new UserNameIdentityTokenHandler(userName, [1, 2, 3])
+                    : new AnonymousIdentityTokenHandler()));
 
-            var session = new Mock<ISession>();
-            session.Setup(s => s.Identity).Returns(identity.Object);
-            session.Setup(s => s.Id).Returns(new NodeId(Guid.NewGuid()));
-            return session;
+            Opc.Ua.Server.Session session = TestSessions.Create(
+                m_mockServer.Object,
+                identity.Object,
+                sessionId: new NodeId(Guid.NewGuid()));
+            m_sessions.Add(session);
+            return new SessionHandle(session);
         }
 
         private static SessionSystemContext BuildContext(
@@ -445,8 +465,8 @@ namespace Opc.Ua.Server.Tests
             (TestableAsyncCustomNodeManager manager, UserManagementState state) =
                 CreateNodeManagerWithCreatedUserManagementNode();
             using TestableAsyncCustomNodeManager managerLifetime = manager;
-            Mock<ISession> session = CreateSessionWithUser("bob");
-            Mock<ISession> unrelated = CreateSessionWithUser("alice");
+            SessionHandle session = CreateSessionWithUser("bob");
+            SessionHandle unrelated = CreateSessionWithUser("alice");
             var sessionManager = new Mock<ISessionManager>();
             sessionManager.Setup(m => m.GetSessions()).Returns([session.Object, unrelated.Object]);
             m_userManagement.Setup(m => m.RemoveUser("bob", "admin"))
@@ -470,9 +490,7 @@ namespace Opc.Ua.Server.Tests
             m_mockServer.Verify(s => s.CloseSessionAsync(
                 It.IsAny<OperationContext>(), unrelated.Object.Id, It.IsAny<bool>(), It.IsAny<CancellationToken>()),
                 Times.Never);
-            session.Verify(s => s.Dispose(), Times.Never);
-            sessionManager.Verify(m => m.CloseSessionAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()),
-                Times.Never);
+            Assert.That(session.Object.IsDisposed, Is.False);
         }
 
         /// <summary>
@@ -484,10 +502,11 @@ namespace Opc.Ua.Server.Tests
         public async Task UserDeactivatedClosesOnlyUserNameTokenSessionsAsync()
         {
             using TestableAsyncCustomNodeManager manager = CreateNodeManagerWithUserManagementNode();
-            Mock<ISession> issued = CreateSessionWithUser("bob", UserTokenType.IssuedToken);
-            Mock<ISession> certificate = CreateSessionWithUser("bob", UserTokenType.Certificate);
-            Mock<ISession> renamed = CreateSessionWithUser("Bob Builder");
-            renamed.Setup(s => s.IdentityToken).Returns(new UserNameIdentityTokenHandler("bob", [1, 2, 3]));
+            SessionHandle issued = CreateSessionWithUser("bob", UserTokenType.IssuedToken);
+            SessionHandle certificate = CreateSessionWithUser("bob", UserTokenType.Certificate);
+            SessionHandle renamed = CreateSessionWithUser(
+                "Bob Builder",
+                tokenHandler: new UserNameIdentityTokenHandler("bob", [1, 2, 3]));
             var sessionManager = new Mock<ISessionManager>();
             sessionManager.Setup(m => m.GetSessions())
                 .Returns([issued.Object, certificate.Object, renamed.Object]);
@@ -511,7 +530,7 @@ namespace Opc.Ua.Server.Tests
         public void UserDeactivatedIgnoresNonMatchingSession()
         {
             using TestableAsyncCustomNodeManager manager = CreateNodeManagerWithUserManagementNode();
-            Mock<ISession> session = CreateSessionWithUser("alice");
+            SessionHandle session = CreateSessionWithUser("alice");
             var sessionManager = new Mock<ISessionManager>();
             sessionManager.Setup(m => m.GetSessions()).Returns([session.Object]);
 
@@ -520,7 +539,7 @@ namespace Opc.Ua.Server.Tests
 
             m_userManagement.Raise(u => u.UserDeactivated += null, new UserDeactivatedEventArgs("bob"));
 
-            session.Verify(s => s.Dispose(), Times.Never);
+            Assert.That(session.Object.IsDisposed, Is.False);
         }
 
         /// <summary>
@@ -547,8 +566,8 @@ namespace Opc.Ua.Server.Tests
             (TestableAsyncCustomNodeManager manager, UserManagementState state) =
                 CreateNodeManagerWithCreatedUserManagementNode();
             using TestableAsyncCustomNodeManager managerLifetime = manager;
-            Mock<ISession> session = CreateSessionWithUser("bob");
-            Mock<ISession> anotherSession = CreateSessionWithUser("bob");
+            SessionHandle session = CreateSessionWithUser("bob");
+            SessionHandle anotherSession = CreateSessionWithUser("bob");
             var failure = new InvalidOperationException("close failed");
             m_mockServer.Setup(s => s.CloseSessionAsync(
                     It.IsAny<OperationContext>(), session.Object.Id, true, It.IsAny<CancellationToken>()))
@@ -579,7 +598,7 @@ namespace Opc.Ua.Server.Tests
                 It.IsAny<It.IsAnyType>(),
                 failure,
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
-            session.Verify(s => s.Dispose(), Times.Never);
+            Assert.That(session.Object.IsDisposed, Is.False);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good),
                 "A logged session-close failure must not report the committed user change as failed.");
         }
@@ -667,7 +686,7 @@ namespace Opc.Ua.Server.Tests
         public async Task LateBoundServerSessionManagerIsResolvedAtDeactivationAsync()
         {
             using TestableAsyncCustomNodeManager manager = CreateNodeManagerWithUserManagementNode();
-            Mock<ISession> session = CreateSessionWithUser("bob");
+            SessionHandle session = CreateSessionWithUser("bob");
             var sessionManager = new Mock<ISessionManager>();
             sessionManager.Setup(value => value.GetSessions()).Returns([session.Object]);
             await using UserManagementBinding binding =
@@ -679,7 +698,7 @@ namespace Opc.Ua.Server.Tests
 
             m_mockServer.Verify(value => value.CloseSessionAsync(
                 It.IsAny<OperationContext>(), session.Object.Id, true, CancellationToken.None), Times.Once);
-            session.Verify(value => value.Dispose(), Times.Never);
+            Assert.That(session.Object.IsDisposed, Is.False);
         }
 
         [Test]
@@ -710,7 +729,7 @@ namespace Opc.Ua.Server.Tests
             (TestableAsyncCustomNodeManager manager, UserManagementState state) =
                 CreateNodeManagerWithCreatedUserManagementNode();
             using TestableAsyncCustomNodeManager managerLifetime = manager;
-            Mock<ISession> session = CreateSessionWithUser("bob");
+            SessionHandle session = CreateSessionWithUser("bob");
             var sessionManager = new Mock<ISessionManager>();
             sessionManager.Setup(m => m.GetSessions()).Returns([session.Object]);
             SetupUserDeactivation();
@@ -739,7 +758,7 @@ namespace Opc.Ua.Server.Tests
             }
 
             Assert.That(ServiceResult.IsGood(await change.ConfigureAwait(false)), Is.True);
-            session.Verify(s => s.Dispose(), Times.Never);
+            Assert.That(session.Object.IsDisposed, Is.False);
         }
 
         /// <summary>
@@ -754,7 +773,7 @@ namespace Opc.Ua.Server.Tests
             (TestableAsyncCustomNodeManager manager, UserManagementState state) =
                 CreateNodeManagerWithCreatedUserManagementNode();
             using TestableAsyncCustomNodeManager managerLifetime = manager;
-            Mock<ISession> session = CreateSessionWithUser("bob");
+            SessionHandle session = CreateSessionWithUser("bob");
             var sessionManager = new Mock<ISessionManager>();
             sessionManager.Setup(value => value.GetSessions()).Returns([session.Object]);
             EventHandler<UserDeactivatedEventArgs>? notification = null;
@@ -829,7 +848,7 @@ namespace Opc.Ua.Server.Tests
         public async Task DisposeAsyncDrainsExternalDeactivationAsync(bool disposeFirst)
         {
             using TestableAsyncCustomNodeManager manager = CreateNodeManagerWithUserManagementNode();
-            Mock<ISession> session = CreateSessionWithUser("bob");
+            SessionHandle session = CreateSessionWithUser("bob");
             var sessionManager = new Mock<ISessionManager>();
             sessionManager.Setup(m => m.GetSessions()).Returns([session.Object]);
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

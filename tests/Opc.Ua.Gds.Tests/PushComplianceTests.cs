@@ -32,7 +32,7 @@ namespace Opc.Ua.Gds.Tests
     [SetCulture("en-us")]
     [SetUICulture("en-us")]
     [NonParallelizable]
-    public class PushComplianceTests
+    public partial class PushComplianceTests
     {
         private GlobalDiscoveryTestServer m_server;
         private ServerConfigurationPushTestClient m_pushClient;
@@ -348,6 +348,8 @@ namespace Opc.Ua.Gds.Tests
         [TestCase(0)]
         [TestCase(16)]
         [TestCase(31)]
+        [Property("Compliance", "GDS Certificate Manager Push Model | 012")]
+        [Property("Compliance", "GDS Certificate Manager Push Model | 013")]
         public async Task SigningRequestWithRegeneratedKeyRequiresLongNonceAsync(int nonceLength)
         {
             ISession session = await OpenAdminSessionAsync().ConfigureAwait(false);

@@ -237,7 +237,7 @@ namespace Opc.Ua.Server
                 cancellationToken.ThrowIfCancellationRequested();
                 ISession? session = item.Session;
                 IUserIdentity? identity = session?.EffectiveIdentity ?? item.EffectiveIdentity;
-                long identityGeneration = session?.CaptureIdentityRefreshSnapshot().Generation ?? 0;
+                long identityGeneration = session?.GetIdentityGeneration() ?? 0;
                 EndpointDescription? endpoint = MonitoredReadAuthorization.GetEndpoint(session);
 
                 using OperationContext context = MonitoredReadAuthorization.CreateContext(
@@ -251,6 +251,11 @@ namespace Opc.Ua.Server
                     item.NodeId,
                     PermissionType.Read,
                     cancellationToken).ConfigureAwait(false);
+                // A session that no SessionManager created is an unknown session: no grants.
+                if (session is not null && Session.Resolve(session) is null)
+                {
+                    permission = new ServiceResult(StatusCodes.BadUserAccessDenied);
+                }
                 if (!ServiceResult.IsBad(permission))
                 {
                     permission = await MonitoredReadAuthorization.ValidateAsync(
@@ -292,12 +297,12 @@ namespace Opc.Ua.Server
                 EndpointDescription? currentEndpoint = MonitoredReadAuthorization.GetEndpoint(session);
                 if (!ReferenceEquals(session, item.Session) ||
                     !ReferenceEquals(identity, session?.EffectiveIdentity ?? item.EffectiveIdentity) ||
-                    identityGeneration != (session?.CaptureIdentityRefreshSnapshot().Generation ?? 0) ||
-                    session?.IsIdentityStale == true ||
+                    identityGeneration != (session?.GetIdentityGeneration() ?? 0) ||
+                    session?.HasStaleIdentity() == true ||
                     !ReferenceEquals(endpoint, currentEndpoint))
                 {
-                    if (session?.IsIdentityStale == true &&
-                        m_server.TryGetSessionManager() is SessionManager sessionManager)
+                    if (session?.HasStaleIdentity() == true &&
+                        SessionManager.Resolve(m_server.TryGetSessionManager()) is { } sessionManager)
                     {
                         _ = sessionManager.TryRefreshEffectiveIdentity(session, context.ChannelContext);
                     }

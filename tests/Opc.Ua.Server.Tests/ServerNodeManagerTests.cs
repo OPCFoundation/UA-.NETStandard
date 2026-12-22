@@ -1344,11 +1344,16 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
             var mockIdentity = new UserIdentity("admin", []);
             var mockRoleIdentity = new RoleBasedIdentity(mockIdentity, [Role.SecurityAdmin], m_serverMock.Object.NamespaceUris);
 
-            var sessionMock = new Mock<ISession>();
-            sessionMock.Setup(s => s.Id).Returns(new NodeId(1, 1));
-            sessionMock.Setup(s => s.EffectiveIdentity).Returns(mockRoleIdentity);
+            // the monitored item samples for a session the server runs.
+            using Opc.Ua.Server.Session session = TestSessions.Create(
+                m_serverMock.Object,
+                mockIdentity,
+                mockRoleIdentity,
+                new NodeId(1, 1),
+                endpoint,
+                secureChannelId: "1");
 
-            var opContext = new OperationContext(new RequestHeader(), secureChannelContext, RequestType.Read, RequestLifetime.None, sessionMock.Object);
+            var opContext = new OperationContext(new RequestHeader(), secureChannelContext, RequestType.Read, RequestLifetime.None, session);
             var sysContext = new ServerSystemContext(m_serverMock.Object, opContext);
 
             static ServiceResult UpdateCallback(ISystemContext ctx, NodeState node, ref Variant value)
