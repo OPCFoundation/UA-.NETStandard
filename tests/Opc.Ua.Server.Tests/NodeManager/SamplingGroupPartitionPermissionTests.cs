@@ -116,17 +116,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 var identity = new Mock<IUserIdentity>();
                 identity.SetupGet(value => value.GrantedRoleIds).Returns([ObjectIds.WellKnownRole_Anonymous]);
+                identity.SetupGet(value => value.TokenHandler).Returns(new AnonymousIdentityTokenHandler());
                 m_identity = identity.Object;
-                var endpoint = new EndpointDescription { SecurityMode = MessageSecurityMode.SignAndEncrypt };
-                var session = new Mock<ISession>();
-                session.SetupGet(value => value.Id).Returns(new NodeId(1));
-                session.SetupGet(value => value.EffectiveIdentity).Returns(m_identity);
-                session.SetupGet(value => value.SecureChannelId).Returns("sample-channel");
-                session.SetupGet(value => value.EndpointDescription).Returns(endpoint);
-                session.SetupGet(value => value.PreferredLocales).Returns([]);
-                session.Setup(value => value.CaptureIdentityRefreshSnapshot())
-                    .Returns(() => new IdentityRefreshSnapshot(m_identity, 0));
-                m_session = session.Object;
+                var endpoint = new EndpointDescription
+                {
+                    EndpointUrl = "opc.tcp://localhost:4840/sampling",
+                    SecurityMode = MessageSecurityMode.SignAndEncrypt
+                };
+                m_session = TestSessions.Create(
+                    m_server.Object,
+                    m_identity,
+                    sessionId: new NodeId(1),
+                    endpoint: endpoint,
+                    secureChannelId: "sample-channel");
 
                 for (int ii = 0; ii < kItems; ii++)
                 {
@@ -312,6 +314,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 m_group?.Dispose();
                 m_context?.Dispose();
+                m_session.Dispose();
                 m_owner.Dispose();
                 await m_owner.DisposeAsync().ConfigureAwait(false);
                 m_queues.Dispose();
@@ -323,7 +326,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private readonly MonitoredItemQueueFactory m_queues;
             private readonly PhasedNodeManager m_owner;
             private readonly IUserIdentity m_identity;
-            private readonly ISession m_session;
+            private readonly Opc.Ua.Server.Session m_session;
             private readonly BaseDataVariableState[] m_nodes = new BaseDataVariableState[kItems];
             private readonly Mock<ISampledDataChangeMonitoredItem>[] m_items = new Mock<ISampledDataChangeMonitoredItem>[kItems];
             private readonly Dictionary<NodeId, int> m_indexes = [];

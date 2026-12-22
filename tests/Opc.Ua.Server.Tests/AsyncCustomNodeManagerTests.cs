@@ -42,6 +42,13 @@ namespace Opc.Ua.Server.Tests
         private Mock<ILogger> m_mockLogger;
         private Mock<IMasterNodeManager> m_mockMasterNodeManager;
         private Mock<ISession> m_mockSession;
+        private Opc.Ua.Server.Session? m_runtimeSession;
+
+        /// <summary>
+        /// The session the monitored items of a test run in; monitored items deliver only for a session the server runs.
+        /// </summary>
+        private Opc.Ua.Server.Session RuntimeSession =>
+            m_runtimeSession ??= TestSessions.Create(m_mockServer.Object, new UserIdentity());
         private ServerSystemContext m_serverSystemContext;
         private NamespaceTable m_namespaceTable;
         private HistorianProviderRegistry m_historianRegistry;
@@ -160,6 +167,8 @@ namespace Opc.Ua.Server.Tests
         {
             m_monitoredItemQueueFactory?.Dispose();
             m_historianRegistry?.Dispose();
+            m_runtimeSession?.Dispose();
+            m_runtimeSession = null;
         }
 
         /// <summary>
@@ -4208,7 +4217,7 @@ namespace Opc.Ua.Server.Tests
 
             // Act
             await manager.ModifyMonitoredItemsAsync(
-                 new OperationContext(new RequestHeader(), null!, RequestType.ModifyMonitoredItems, RequestLifetime.None, m_mockSession.Object),
+                 new OperationContext(new RequestHeader(), null!, RequestType.ModifyMonitoredItems, RequestLifetime.None, RuntimeSession),
                  TimestampsToReturn.Both,
                  monitoredItems,
                  itemsToModify,
@@ -4280,7 +4289,7 @@ namespace Opc.Ua.Server.Tests
             var modifyFilterErrors = new List<MonitoringFilterResult> { null! };
 
             await manager.ModifyMonitoredItemsAsync(
-                new OperationContext(new RequestHeader(), null!, RequestType.ModifyMonitoredItems, RequestLifetime.None, m_mockSession.Object),
+                new OperationContext(new RequestHeader(), null!, RequestType.ModifyMonitoredItems, RequestLifetime.None, RuntimeSession),
                 TimestampsToReturn.Both,
                 monitoredItems,
                 new List<MonitoredItemModifyRequest> { modifyRequest },
@@ -4391,7 +4400,7 @@ namespace Opc.Ua.Server.Tests
                     null!,
                     RequestType.ModifyMonitoredItems,
                     RequestLifetime.None,
-                    m_mockSession.Object),
+                    RuntimeSession),
                 TimestampsToReturn.Both,
                 monitoredItems,
                 [itemToModify],
@@ -4511,7 +4520,7 @@ namespace Opc.Ua.Server.Tests
                     null!,
                     RequestType.ModifyMonitoredItems,
                     RequestLifetime.None,
-                    m_mockSession.Object),
+                    RuntimeSession),
                 TimestampsToReturn.Both,
                 monitoredItems,
                 [itemToModify],
@@ -5621,7 +5630,7 @@ namespace Opc.Ua.Server.Tests
             var modeErrors = new List<ServiceResult> { null! };
             await manager.SetMonitoringModeAsync(
                  new OperationContext(
-                     new RequestHeader(), null!, RequestType.SetMonitoringMode, RequestLifetime.None, m_mockSession.Object),
+                     new RequestHeader(), null!, RequestType.SetMonitoringMode, RequestLifetime.None, RuntimeSession),
                  MonitoringMode.Reporting,
                  monitoredItems,
                  processedItems,
@@ -10507,7 +10516,7 @@ namespace Opc.Ua.Server.Tests
                                             null!,
                                             RequestType.ModifyMonitoredItems,
                                             RequestLifetime.None,
-                                            m_mockSession.Object),
+                                            RuntimeSession),
                                         TimestampsToReturn.Both,
                                         [item],
                                         modifyRequests, modifyErrors, modifyFilterErrors).ConfigureAwait(false);
@@ -10549,7 +10558,7 @@ namespace Opc.Ua.Server.Tests
                                         null!,
                                         RequestType.SetMonitoringMode,
                                         RequestLifetime.None,
-                                        m_mockSession.Object);
+                                        RuntimeSession);
                                     await manager.SetMonitoringModeAsync(
                                         modeContext,
                                         mode, modeItems, processed, modeErrors).ConfigureAwait(false);
@@ -10631,7 +10640,8 @@ namespace Opc.Ua.Server.Tests
 
         private OperationContext CreateMonitoredItemsContext()
         {
-            return new OperationContext(new RequestHeader(), null!, RequestType.CreateMonitoredItems, RequestLifetime.None, m_mockSession.Object);
+            // monitored items deliver only for a session the server runs.
+            return new OperationContext(new RequestHeader(), null!, RequestType.CreateMonitoredItems, RequestLifetime.None, RuntimeSession);
         }
 
         private async Task<(BaseDataVariableState Variable, MonitoredItem MonitoredItem)>
@@ -10737,7 +10747,7 @@ namespace Opc.Ua.Server.Tests
                     null!,
                     RequestType.ModifyMonitoredItems,
                     RequestLifetime.None,
-                    m_mockSession.Object),
+                    RuntimeSession),
                 TimestampsToReturn.Both,
                 [monitoredItem],
                 [request],

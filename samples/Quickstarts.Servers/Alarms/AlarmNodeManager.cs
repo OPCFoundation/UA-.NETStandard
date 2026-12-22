@@ -443,7 +443,7 @@ namespace Alarms
                     NamespaceIndex,
                     alarmsNodeName + ".MaintenanceMode",
                     "MaintenanceMode",
-                    boolValue: false);
+                    boolValue: true);
                 m_maintenanceMode.OnWrite(OnMaintenanceModeWritten);
 
                 m_suppressionEngine = new AlarmSuppressionEngine();

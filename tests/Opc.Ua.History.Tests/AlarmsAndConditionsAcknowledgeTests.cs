@@ -100,38 +100,56 @@ namespace Opc.Ua.History.Tests
         [Test]
         public async Task AcknowledgeConditionSetsAckedStateTrueAsync()
         {
-            NodeId alarmId = RequireAlarm();
+            NodeId alarmId = RequireAlarm("AcknowledgeableConditionType");
 
-            ByteString eventId = await WaitForEventIdAsync(alarmId).ConfigureAwait(false);
-            if (eventId.IsNull)
+            // The background alarm simulator reports a new, unacknowledged state every few
+            // seconds. A state it reported between reading the EventId and reading AckedState
+            // left AckedState false for good: Acknowledge of the superseded EventId reports
+            // BadConditionBranchAlreadyAcked (or acknowledges the old state) and nothing
+            // acknowledges the new one. Stop the simulator and drive the alarm by hand.
+            // Start in finally restores the fixture even when End fails client-side after executing.
+            try
             {
-                Assert.Ignore(
-                    "Alarm exposes no active event within " +
-                    $"{DefaultEventWaitTimeout.TotalSeconds:0}s; not in an alarming state.");
+                await CallAlarmsFolderMethodAsync("Alarms.End").ConfigureAwait(false);
+                await NormalizeAlarmAsync(alarmId).ConfigureAwait(false);
+                await WriteAlarmSourceValueAsync(alarmId, new Variant(90)).ConfigureAwait(false);
+
+                DataValue unackedState = await WaitForStateIdAsync(
+                    alarmId, "AckedState", expected: false, DefaultEventWaitTimeout)
+                    .ConfigureAwait(false);
+                Assert.That(
+                    unackedState.WrappedValue.TryGetValue(out bool unackedValue) && !unackedValue,
+                    Is.True,
+                    $"AckedState/Id should be false once the alarm is active: {unackedState.WrappedValue}");
+
+                ByteString eventId = await ReadEventIdAsync(alarmId).ConfigureAwait(false);
+                Assert.That(eventId.IsNull, Is.False, "The active alarm should expose an EventId.");
+
+                CallMethodResult callResult = await CallMethodOnAlarmAsync(
+                    alarmId,
+                    MethodIds.AcknowledgeableConditionType_Acknowledge,
+                    new Variant(eventId),
+                    new Variant(new LocalizedText("en", "Acknowledged by test")))
+                    .ConfigureAwait(false);
+
+                Assert.That(StatusCode.IsGood(callResult.StatusCode), Is.True,
+                    $"Acknowledge should succeed: {callResult.StatusCode}");
+
+                DataValue ackedState = await WaitForStateIdAsync(
+                    alarmId, "AckedState", expected: true, DefaultEventWaitTimeout)
+                    .ConfigureAwait(false);
+                Assert.That(StatusCode.IsGood(ackedState.StatusCode), Is.True,
+                    "Should be able to read AckedState/Id.");
+                Assert.That(
+                    ackedState.WrappedValue.TryGetValue(out bool ackedValue), Is.True);
+                Assert.That(ackedValue, Is.True,
+                    "AckedState/Id should be true after Acknowledge.");
             }
-
-            CallMethodResult callResult = await CallMethodOnAlarmAsync(
-                alarmId,
-                MethodIds.AcknowledgeableConditionType_Acknowledge,
-                new Variant(eventId),
-                new Variant(new LocalizedText("en", "Acknowledged by test")))
-                .ConfigureAwait(false);
-
-            Assert.That(
-                StatusCode.IsGood(callResult.StatusCode) ||
-                callResult.StatusCode == StatusCodes.BadConditionBranchAlreadyAcked,
-                Is.True,
-                $"Acknowledge should succeed or report already-acked: {callResult.StatusCode}");
-
-            DataValue ackedState = await WaitForStateIdAsync(
-                alarmId, "AckedState", expected: true, DefaultEventWaitTimeout)
-                .ConfigureAwait(false);
-            Assert.That(StatusCode.IsGood(ackedState.StatusCode), Is.True,
-                "Should be able to read AckedState/Id.");
-            Assert.That(
-                ackedState.WrappedValue.TryGetValue(out bool ackedValue), Is.True);
-            Assert.That(ackedValue, Is.True,
-                "AckedState/Id should be true after Acknowledge.");
+            finally
+            {
+                await CallAlarmsFolderMethodAsync("Alarms.Start", new Variant(uint.MaxValue))
+                    .ConfigureAwait(false);
+            }
         }
 
         [Test]

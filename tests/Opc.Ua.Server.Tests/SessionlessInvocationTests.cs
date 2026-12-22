@@ -520,7 +520,7 @@ namespace Opc.Ua.Server.Tests
             using ServiceProvider provider = services.BuildServiceProvider();
             using var server = new SessionManagerProbeServer(provider, m_telemetry);
 
-            ISessionManager manager = server.CreateManager(m_serverMock.Object, m_config);
+            SessionManager manager = server.CreateManager(m_serverMock.Object, m_config);
             try
             {
                 Assert.That(manager, Is.InstanceOf<SessionManager>());
@@ -688,7 +688,7 @@ namespace Opc.Ua.Server.Tests
                 UseServices(services);
             }
 
-            public ISessionManager CreateManager(IServerInternal server, ApplicationConfiguration configuration)
+            public SessionManager CreateManager(IServerInternal server, ApplicationConfiguration configuration)
             {
                 return CreateSessionManager(server, configuration);
             }

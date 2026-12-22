@@ -9,6 +9,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
 
+using Opc.Ua.Server.TestFramework;
+
 namespace Opc.Ua.Server.Tests.NodeManager
 {
     /// <summary>
@@ -30,14 +32,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using (var cancellation = new CancellationTokenSource())
             {
                 var nodeId = new NodeId("RecoveredChild", manager.NamespaceIndexes[0]);
-                var identity = new Mock<IUserIdentity>();
-                var session = new Mock<ISession>();
-                session.SetupGet(value => value.Identity).Returns(identity.Object);
-                session.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
-                session.SetupGet(value => value.PreferredLocales).Returns([]);
+                var identity = new UserIdentity();
+                ISession session = TestSessions.Create(server.Object, identity);
                 var subscription = new Mock<ISubscription>();
-                subscription.SetupGet(value => value.Session).Returns(session.Object);
-                subscription.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
+                subscription.SetupGet(value => value.Session).Returns(session);
+                subscription.SetupGet(value => value.EffectiveIdentity).Returns(identity);
                 using var monitoredItem = new DataChangeMonitoredItem(
                     server.Object, manager, new NodeHandle(), 1, 2,
                     new ReadValueId { NodeId = nodeId, AttributeId = Attributes.DisplayName },

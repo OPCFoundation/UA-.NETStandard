@@ -68,6 +68,7 @@ namespace Opc.Ua.Sessions.Tests
 
         [Test]
         [CancelAfter(180_000)]
+        [Property("Compliance", "Redundancy Server | HotAndMirrored-002")]
         public async Task TokenReuseFailoverRestoresSessionOnStandbyAsync(CancellationToken ct)
         {
             using var payloads = new InMemorySharedKeyValueStore();

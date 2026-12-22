@@ -216,11 +216,10 @@ namespace Opc.Ua.Server.Tests.Diagnostics
 
         private static Mock<IEventMonitoredItem> CreateEventMonitoredItemMock()
         {
-            var session = new Mock<ISession>();
-            session.Setup(s => s.EffectiveIdentity).Returns(new Mock<IUserIdentity>().Object);
+            Opc.Ua.Server.Session session = RuntimeSessions.Create(new Mock<IUserIdentity>().Object);
             var item = new Mock<IEventMonitoredItem>();
             item.Setup(m => m.Id).Returns(1u);
-            item.Setup(m => m.Session).Returns(session.Object);
+            item.Setup(m => m.Session).Returns(session);
             return item;
         }
 

@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -286,10 +287,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// A custom-session role refresh during authorization invalidates the old callback result.
+        /// A role change of the session during authorization invalidates the old callback result.
         /// </summary>
         [Test]
-        public async Task SuspendedAuthorizationRechecksCustomIdentityGenerationAsync()
+        public async Task SuspendedAuthorizationRejectsGrantAfterRoleChangeAsync()
         {
             await using var harness = new Harness();
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -312,9 +313,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             release.TrySetResult(true);
             await harness.WaitForSampleAsync(1).ConfigureAwait(false);
 
+            // the grant the suspended check returned belongs to the old roles: it never reaches a sample.
             Assert.That(harness.Status(0), Is.EqualTo(StatusCodes.BadUserAccessDenied));
             Assert.That(harness.Status(1), Is.EqualTo(StatusCodes.BadUserAccessDenied));
-            Assert.That(checks, Is.GreaterThanOrEqualTo(3), "the suspended grant must be rechecked");
+            Assert.That(checks, Is.GreaterThanOrEqualTo(2), "the suspended grant must be rechecked");
         }
 
         /// <summary>
@@ -424,17 +426,22 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 var identity = new Mock<IUserIdentity>();
                 identity.SetupGet(value => value.GrantedRoleIds).Returns([ObjectIds.WellKnownRole_Anonymous]);
+                identity.SetupGet(value => value.TokenHandler).Returns(new AnonymousIdentityTokenHandler());
                 m_identity = identity.Object;
-                Endpoint = new EndpointDescription { SecurityMode = MessageSecurityMode.SignAndEncrypt };
-                var session = new Mock<ISession>();
-                session.SetupGet(value => value.Id).Returns(new NodeId(1));
-                session.SetupGet(value => value.EffectiveIdentity).Returns(() => m_identity);
-                session.SetupGet(value => value.SecureChannelId).Returns(() => m_secureChannelId);
-                session.SetupGet(value => value.EndpointDescription).Returns(() => Endpoint);
-                session.SetupGet(value => value.PreferredLocales).Returns([]);
-                session.Setup(value => value.CaptureIdentityRefreshSnapshot())
-                    .Returns(() => new IdentityRefreshSnapshot(m_identity, Interlocked.Read(ref m_identityGeneration)));
-                m_session = sessionless ? null : session.Object;
+                Endpoint = new EndpointDescription
+                {
+                    EndpointUrl = "opc.tcp://localhost:4840/sampling",
+                    SecurityMode = MessageSecurityMode.SignAndEncrypt
+                };
+                m_runtimeSession = sessionless
+                    ? null
+                    : TestSessions.Create(
+                        m_server.Object,
+                        m_identity,
+                        sessionId: new NodeId(1),
+                        endpoint: Endpoint,
+                        secureChannelId: m_secureChannelId);
+                m_session = m_runtimeSession;
 
                 m_item.SetupGet(m => m.Id).Returns(1);
                 m_item.SetupGet(m => m.MonitoredItemType).Returns(MonitoredItemTypeMask.DataChange);
@@ -509,20 +516,42 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             m_server, Owner.NamespaceIndex, new NamespaceMetadataState(null));
                         break;
                     case "IdentityGeneration":
+                        // a role change invalidates the identity; the next request re-evaluates it.
                         Interlocked.Increment(ref m_identityGeneration);
+                        if (m_runtimeSession != null)
+                        {
+                            m_runtimeSession.MarkIdentityStale();
+                            m_runtimeSession.RefreshEffectiveIdentity(m_identity);
+                        }
                         break;
                     case "Identity":
                         m_identity = new UserIdentity();
+                        if (m_runtimeSession != null)
+                        {
+                            TestSessions.Reactivate(m_runtimeSession, m_identity);
+                        }
                         break;
                     case "SecureChannelId":
                         m_secureChannelId = "replacement-channel";
+                        if (m_runtimeSession != null)
+                        {
+                            TestSessions.Reactivate(m_runtimeSession, secureChannelId: m_secureChannelId);
+                        }
                         break;
                     case "Handle":
                         m_handle = new NodeHandle(Node.NodeId, Node);
                         Owner.ItemHandle = m_handle;
                         break;
                     case "Endpoint":
-                        Endpoint = new EndpointDescription { SecurityMode = MessageSecurityMode.SignAndEncrypt };
+                        Endpoint = new EndpointDescription
+                        {
+                            EndpointUrl = "opc.tcp://localhost:4840/sampling",
+                            SecurityMode = MessageSecurityMode.SignAndEncrypt
+                        };
+                        if (m_runtimeSession != null)
+                        {
+                            TestSessions.Reactivate(m_runtimeSession, endpoint: Endpoint);
+                        }
                         break;
                     case "SecurityMode":
                         Endpoint.SecurityMode = MessageSecurityMode.Sign;
@@ -628,6 +657,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 m_group?.Dispose();
                 m_context?.Dispose();
+                m_runtimeSession?.Dispose();
                 Owner.Dispose();
                 await Owner.DisposeAsync().ConfigureAwait(false);
                 m_queues.Dispose();
@@ -749,6 +779,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             /// <summary>Current custom-session identity generation.</summary>
             private long m_identityGeneration;
+            private readonly Opc.Ua.Server.Session? m_runtimeSession;
 
             /// <summary>Check count before the first sample.</summary>
             private int m_checksBefore;

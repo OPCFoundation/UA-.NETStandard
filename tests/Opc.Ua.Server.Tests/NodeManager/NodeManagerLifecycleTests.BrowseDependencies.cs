@@ -468,7 +468,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerRegistration? evictingRegistration = null;
             try
             {
-                ISession serverSession = m_server.CurrentInstance.SessionManager.GetSessions()
+                var serverSession = (Session)m_server.CurrentInstance.SessionManager.GetSessions()
                     .Single(candidate => candidate.Id == session.SessionId);
                 var holder = (SessionContinuationPoints)serverSession.ContinuationPoints;
                 holder.MaxBrowse = 1;

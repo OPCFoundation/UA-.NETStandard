@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Server.Tests.NodeManager;
 using Opc.Ua.Tests;
 
@@ -113,7 +114,7 @@ namespace Opc.Ua.Server.Tests
             queue.PublishTimerExpired(queue.CapturePublishTimerSnapshot());
 
             await manager.SessionClosingAsync(
-                    new OperationContext(session.Mock.Object, DiagnosticsMasks.None),
+                    new OperationContext(session.Session, DiagnosticsMasks.None),
                     session.Id,
                     deleteSubscriptions: true,
                     CancellationToken.None)
@@ -189,7 +190,7 @@ namespace Opc.Ua.Server.Tests
 
                 session.Closing = true;
                 await manager.SessionClosingAsync(
-                        new OperationContext(session.Mock.Object, DiagnosticsMasks.None),
+                        new OperationContext(session.Session, DiagnosticsMasks.None),
                         session.Id,
                         deleteSubscriptions: false,
                         CancellationToken.None)
@@ -345,7 +346,7 @@ namespace Opc.Ua.Server.Tests
             try
             {
                 transferring = manager.TransferSubscriptionsAsync(
-                    new OperationContext(destination.Mock.Object, DiagnosticsMasks.None),
+                    new OperationContext(destination.Session, DiagnosticsMasks.None),
                     [subscription.Id],
                     sendInitialValues: false).AsTask();
                 Assert.That(transferring.IsCompleted, Is.False);
@@ -359,7 +360,7 @@ namespace Opc.Ua.Server.Tests
             TransferSubscriptionsResponse response = await transferring.ConfigureAwait(false);
             Assert.That(response.Results, Has.Count.EqualTo(1));
             Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadSessionClosed));
-            Assert.That(subscription.Session, Is.SameAs(source.Mock.Object));
+            Assert.That(subscription.Session, Is.SameAs(source.Session));
             Assert.That(HasPublishQueue(manager, destination.Id), Is.False);
             Assert.That(HasStatusQueue(manager, destination.Id), Is.False);
         }
@@ -452,7 +453,7 @@ namespace Opc.Ua.Server.Tests
             TestSession owner = CreateSession("urn:client:a");
             TestSession other = CreateSession("urn:client:b");
             Subscription subscription = await CreateSubscriptionAsync(manager, owner).ConfigureAwait(false);
-            using var context = new OperationContext(other.Mock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(other.Session, DiagnosticsMasks.None);
 
             ServiceResultException? exception = await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await manager.DeleteSubscriptionAsync(context, subscription.Id).ConfigureAwait(false));
@@ -478,7 +479,7 @@ namespace Opc.Ua.Server.Tests
             source.Diagnostics.CurrentMonitoredItemsCount = 2;
 
             TransferSubscriptionsResponse response = await manager.TransferSubscriptionsAsync(
-                new OperationContext(destination.Mock.Object, DiagnosticsMasks.None),
+                new OperationContext(destination.Session, DiagnosticsMasks.None),
                 [subscription.Id],
                 sendInitialValues: false).ConfigureAwait(false);
 
@@ -504,7 +505,7 @@ namespace Opc.Ua.Server.Tests
             using SubscriptionManager manager = CreateManager(configuration);
             TestSession source = CreateSession("urn:client:a");
             TestSession destination = CreateSession("urn:client:a");
-            using var destinationContext = new OperationContext(destination.Mock.Object, DiagnosticsMasks.None);
+            using var destinationContext = new OperationContext(destination.Session, DiagnosticsMasks.None);
 
             const int cycles = 100;
             uint lastSubscriptionId = 0;
@@ -557,7 +558,7 @@ namespace Opc.Ua.Server.Tests
             TestSession session = CreateSession();
             Subscription subscription = await CreateSubscriptionAsync(manager, session).ConfigureAwait(false);
             SetMonitoredItemCount(subscription, 2);
-            using var context = new OperationContext(session.Mock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(session.Session, DiagnosticsMasks.None);
 
             Refresh(firstItemId);
             ServiceResultException error = Assert.Throws<ServiceResultException>(() => Refresh(secondItemId));
@@ -586,7 +587,7 @@ namespace Opc.Ua.Server.Tests
             TestSession session = CreateSession();
             Subscription first = await CreateSubscriptionAsync(manager, session).ConfigureAwait(false);
             Subscription second = await CreateSubscriptionAsync(manager, session).ConfigureAwait(false);
-            using var context = new OperationContext(session.Mock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(session.Session, DiagnosticsMasks.None);
 
             manager.ConditionRefresh(context, first.Id);
             Assert.DoesNotThrow(() => manager.ConditionRefresh(context, second.Id));
@@ -620,7 +621,7 @@ namespace Opc.Ua.Server.Tests
                     errors[0] = StatusCodes.BadMonitoredItemIdInvalid;
                     return default;
                 });
-            using var context = new OperationContext(session.Mock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(session.Session, DiagnosticsMasks.None);
 
             DeleteMonitoredItemsResponse response = await manager.DeleteMonitoredItemsAsync(
                 context,
@@ -644,7 +645,7 @@ namespace Opc.Ua.Server.Tests
             TestSession session = CreateSession();
             Subscription subscription = await CreateSubscriptionAsync(manager, session).ConfigureAwait(false);
             SetupNodeManagerCreate(StatusCodes.BadMonitoredItemFilterUnsupported);
-            using var context = new OperationContext(session.Mock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(session.Session, DiagnosticsMasks.None);
 
             CreateMonitoredItemsResponse response = await manager.CreateMonitoredItemsAsync(
                 context,
@@ -688,7 +689,7 @@ namespace Opc.Ua.Server.Tests
                 addedByA.Increment();
             }
 
-            using var context = new OperationContext(session.Mock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(session.Session, DiagnosticsMasks.None);
             CreateMonitoredItemsResponse response = await manager.CreateMonitoredItemsAsync(
                 context,
                 subscription.Id,
@@ -736,7 +737,7 @@ namespace Opc.Ua.Server.Tests
                 MaxSubscriptionLifetime = 3_600_000
             });
             TestSession session = CreateSession();
-            using var context = new OperationContext(session.Mock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(session.Session, DiagnosticsMasks.None);
 
             CreateSubscriptionResponse created = await manager.CreateSubscriptionAsync(
                 context,
@@ -837,37 +838,16 @@ namespace Opc.Ua.Server.Tests
             return manager;
         }
 
-        private static TestSession CreateSession(
+        private TestSession CreateSession(
             string applicationUri = "urn:localhost:opcfoundation.org:SubscriptionManagerRegressionTests",
             UserIdentity? identity = null)
         {
             identity ??= new UserIdentity("manager-user", [1, 2, 3]);
-            var result = new TestSession
-            {
-                Id = new NodeId(Guid.NewGuid()),
-                Diagnostics = new SessionDiagnosticsDataType
-                {
-                    ClientDescription = new ApplicationDescription { ApplicationUri = applicationUri }
-                },
-                Mock = new Mock<ISession>()
-            };
-            result.Mock.SetupGet(s => s.Id).Returns(result.Id);
-            result.Mock.SetupGet(s => s.Identity).Returns(identity);
-            result.Mock.SetupGet(s => s.EffectiveIdentity).Returns(identity);
-            result.Mock.SetupGet(s => s.IdentityToken).Returns(identity.TokenHandler);
-            result.Mock.SetupGet(s => s.IsClosing).Returns(() => result.Closing);
-            result.Mock.SetupGet(s => s.ClientApplicationUri)
-                .Returns(() => result.Diagnostics.ClientDescription?.ApplicationUri);
-            result.Mock
-                .Setup(s => s.UpdateDiagnostics(It.IsAny<Action<SessionDiagnosticsDataType>>()))
-                .Callback<Action<SessionDiagnosticsDataType>>(update =>
-                {
-                    lock (result.Diagnostics)
-                    {
-                        update(result.Diagnostics);
-                    }
-                });
-            return result;
+            return new TestSession(TestSessions.Create(
+                m_serverMock.Object,
+                identity,
+                sessionId: new NodeId(Guid.NewGuid()),
+                clientApplicationUri: applicationUri));
         }
 
         private static async Task<Subscription> CreateSubscriptionAsync(
@@ -885,7 +865,7 @@ namespace Opc.Ua.Server.Tests
             TestSession session)
         {
             return manager.CreateSubscriptionAsync(
-                new OperationContext(session.Mock.Object, DiagnosticsMasks.None),
+                new OperationContext(session.Session, DiagnosticsMasks.None),
                 requestedPublishingInterval: 1000,
                 requestedLifetimeCount: 30,
                 requestedMaxKeepAliveCount: 10,
@@ -981,12 +961,31 @@ namespace Opc.Ua.Server.Tests
             field.SetValue(instance, value);
         }
 
-        private sealed class TestSession
+        private sealed class TestSession(Opc.Ua.Server.Session session)
         {
-            public NodeId Id { get; set; }
-            public Mock<ISession> Mock { get; set; } = null!;
-            public SessionDiagnosticsDataType Diagnostics { get; set; } = null!;
-            public bool Closing { get; set; }
+            public Opc.Ua.Server.Session Session { get; } = session;
+
+            public NodeId Id => Session.Id;
+
+            /// <summary>
+            /// The live diagnostics of the session, for tests that seed or read its counters.
+            /// </summary>
+            public SessionDiagnosticsDataType Diagnostics => Session.ReadDiagnostics(static diagnostics => diagnostics);
+
+            /// <summary>
+            /// Whether the session is closing; closing is entered once and never left.
+            /// </summary>
+            public bool Closing
+            {
+                get => Session.IsClosing;
+                set
+                {
+                    if (value)
+                    {
+                        _ = Session.MarkClosing();
+                    }
+                }
+            }
         }
     }
 }

@@ -213,12 +213,11 @@ namespace Opc.Ua.Server.Programs
         }
 
         private async ValueTask RecordRejectedCallAsync(
-            ISystemContext context,
+            NodeCallbackContext context,
             MethodState method,
             NodeId objectId,
             ArrayOf<Variant> inputs,
-            ServiceResult error,
-            CancellationToken cancellationToken)
+            ServiceResult error)
         {
             if (!BeginOperation())
             {
@@ -226,10 +225,10 @@ namespace Opc.Ua.Server.Programs
             }
             try
             {
-                await m_gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                await m_gate.WaitAsync(context.CancellationToken).ConfigureAwait(false);
                 try
                 {
-                    RecordCall(context, method, inputs, default, error);
+                    RecordCall(context.SystemContext, method, inputs, default, error);
                 }
                 finally
                 {

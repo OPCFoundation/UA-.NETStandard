@@ -122,7 +122,13 @@ namespace Opc.Ua.PlasticsRubber.Server
                 {
                     if (Volatile.Read(ref m_disposed) != 0)
                     {
-                        return StatusCodes.BadInvalidState;
+                        // the request was admitted before disposal started, so disposal
+                        // cancelled it. SemaphoreSlim observes a cancelled wait on a thread
+                        // pool hop and still grants the gate when the active request
+                        // releases it first; report that request as cancelled too.
+                        throw new OperationCanceledException(
+                            "The binding was disposed while the request was queued.",
+                            stopping);
                     }
                     await action(linked.Token).ConfigureAwait(false);
                     return ServiceResult.Good;

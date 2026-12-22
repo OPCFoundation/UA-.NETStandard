@@ -19,6 +19,7 @@ using Opc.Ua.PlasticsRubber.Client;
 using Opc.Ua.PlasticsRubber.Server;
 using Opc.Ua.Server;
 using Opc.Ua.Server.FileSystem;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
 using ISubscription = Opc.Ua.Server.ISubscription;
 using ISubscriptionManager = Opc.Ua.Client.Subscriptions.ISubscriptionManager;
@@ -625,13 +626,15 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
         {
             var endpoint = new EndpointDescription { SecurityMode = MessageSecurityMode.SignAndEncrypt };
             var channel = new SecureChannelContext(actor, endpoint, RequestEncoding.Binary, null, null, null);
-            var session = new Mock<ISession>();
-            session.SetupGet(value => value.Id).Returns(new NodeId(actor, 1));
-            session.SetupGet(value => value.EffectiveIdentity).Returns(new UserIdentity());
-            session.SetupGet(value => value.EndpointDescription).Returns(endpoint);
-            session.SetupGet(value => value.PreferredLocales).Returns([]);
+            // a session the server runs, so the notifications of its monitored items are authorized.
+            Opc.Ua.Server.Session session = TestSessions.Create(
+                server.Object,
+                new UserIdentity(),
+                sessionId: new NodeId(actor, 1),
+                endpoint: endpoint,
+                secureChannelId: actor);
             return new ServerSystemContext(server.Object, new OperationContext(
-                new RequestHeader(), channel, requestType, RequestLifetime.None, session.Object));
+                new RequestHeader(), channel, requestType, RequestLifetime.None, session));
         }
 
         /// <summary>

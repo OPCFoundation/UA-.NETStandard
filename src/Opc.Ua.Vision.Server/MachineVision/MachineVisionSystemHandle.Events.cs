@@ -169,8 +169,8 @@ namespace Opc.Ua.Vision.Server
             MethodState method = MachineVisionNodes.Require<MethodState>(m_context.Manager, parent, name);
             method.Executable = true;
             method.UserExecutable = true;
-            method.OnCallValidationFailedAsync = (_, called, _, arguments, _, ct) =>
-                ReportInvalidCallAsync(called, arguments, ct);
+            method.OnCallValidationFailedAsync = (context, called, _, arguments, _) =>
+                ReportInvalidCallAsync(called, arguments, context.CancellationToken);
             method.OnCall = async (context, call) =>
             {
                 CancellationToken ct = context.CancellationToken;
@@ -359,6 +359,12 @@ namespace Opc.Ua.Vision.Server
         {
             var handler = method.OnCall ??
                 throw new InvalidOperationException("The standard condition handler was not initialized.");
+            if (ReferenceEquals(method, entry.Condition.Confirm))
+            {
+                // BindCall replaces the method's binding, so the typed OnCall no longer
+                // reports the standard handler; ConfirmAll keeps calling it directly.
+                entry.StandardConfirm = handler;
+            }
             BindCall(entry.Condition, method.BrowseName.Name!, async (context, arguments, output, _) =>
             {
                 if (!arguments[0].TryGetValue(out ByteString eventId) ||
@@ -400,7 +406,9 @@ namespace Opc.Ua.Vision.Server
                 if (NeedsConfirmation(entry))
                 {
                     AddCommentMethodState method = entry.Condition.Confirm!;
-                    ServiceResult confirmed = (await method.OnCall!(
+                    AddCommentMethodStateMethodCallHandler standardConfirm = entry.StandardConfirm ??
+                        throw new InvalidOperationException("The standard Confirm handler was not bound.");
+                    ServiceResult confirmed = (await standardConfirm(
                         context, method, entry.Condition.NodeId, entry.Condition.EventId!.Value, comment)
                         .ConfigureAwait(false)).ServiceResult;
                     if (ServiceResult.IsBad(confirmed))
@@ -477,8 +485,8 @@ namespace Opc.Ua.Vision.Server
 
         private void ObserveMethodFailures(MethodState method, MethodCallHandler action)
         {
-            method.OnCallValidationFailedAsync = (_, called, _, arguments, _, ct) =>
-                ReportInvalidCallAsync(called, arguments, ct);
+            method.OnCallValidationFailedAsync = (context, called, _, arguments, _) =>
+                ReportInvalidCallAsync(called, arguments, context.CancellationToken);
             method.OnCall = async (context, call) =>
             {
                 CancellationToken ct = context.CancellationToken;
@@ -613,6 +621,12 @@ namespace Opc.Ua.Vision.Server
             public bool Warning { get; }
 
             public bool Active { get; set; }
+
+            /// <summary>
+            /// The standard Confirm handler of the condition, captured before the
+            /// method is bound to the vision wrapper.
+            /// </summary>
+            public AddCommentMethodStateMethodCallHandler? StandardConfirm { get; set; }
         }
     }
 }

@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests
@@ -26,7 +27,7 @@ namespace Opc.Ua.Server.Tests
     public class SubscriptionStateMachineRegressionTests
     {
         private Mock<IServerInternal> m_serverMock;
-        private Mock<ISession> m_sessionMock;
+        private Opc.Ua.Server.Session m_session;
         private Mock<IServerNodeManager> m_serverNodeManagerMock;
         private Mock<IServerDiagnostics> m_diagnosticsMock;
         private Mock<IServerCapabilitiesRegistry> m_capabilitiesMock;
@@ -39,7 +40,6 @@ namespace Opc.Ua.Server.Tests
         {
             m_telemetry = NUnitTelemetryContext.Create();
             m_serverMock = new Mock<IServerInternal>();
-            m_sessionMock = new Mock<ISession>();
             m_serverNodeManagerMock = new Mock<IServerNodeManager>();
             m_diagnosticsMock = new Mock<IServerDiagnostics>();
             m_capabilitiesMock = new Mock<IServerCapabilitiesRegistry>();
@@ -63,11 +63,11 @@ namespace Opc.Ua.Server.Tests
             m_serverMock.Setup(s => s.DefaultSystemContext).Returns(new ServerSystemContext(m_serverMock.Object));
 
             var identity = new UserIdentity(new AnonymousIdentityToken());
-            m_sessionMock.Setup(s => s.Id).Returns(new NodeId(Guid.NewGuid()));
-            m_sessionMock.Setup(s => s.Identity).Returns(identity);
-            m_sessionMock.Setup(s => s.IdentityToken).Returns(identity.TokenHandler);
-            m_sessionMock.Setup(s => s.ClientApplicationUri)
-                .Returns("urn:localhost:opcfoundation.org:SubscriptionStateMachineRegressionTests");
+            m_session = TestSessions.Create(
+                m_serverMock.Object,
+                identity,
+                sessionId: new NodeId(Guid.NewGuid()),
+                clientApplicationUri: "urn:localhost:opcfoundation.org:SubscriptionStateMachineRegressionTests");
 
             m_diagnosticsMock
                 .Setup(d => d.CreateSubscriptionDiagnosticsAsync(
@@ -75,6 +75,12 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<SubscriptionDiagnosticsDataType>(),
                     It.IsAny<DiagnosticsUpdateHandler>()))
                 .ReturnsAsync(new NodeId(1));
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            m_session?.Dispose();
         }
 
         /// <summary>
@@ -90,7 +96,7 @@ namespace Opc.Ua.Server.Tests
                 clock,
                 maxLifetimeCount: 15,
                 maxKeepAliveCount: 5);
-            using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
 
             // the first cycle sends the initial keep-alive.
             clock.Advance(TimeSpan.FromMilliseconds(101));
@@ -206,7 +212,7 @@ namespace Opc.Ua.Server.Tests
                 clock,
                 maxLifetimeCount: 15,
                 maxKeepAliveCount: 5);
-            using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
 
             for (int cycle = 0; cycle < 100; cycle++)
             {
@@ -232,7 +238,7 @@ namespace Opc.Ua.Server.Tests
                 clock,
                 maxLifetimeCount: 1000,
                 maxKeepAliveCount: 2);
-            using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
 
             // initial keep-alive due but not served -> LATE for 20 cycles.
             for (int cycle = 0; cycle < 20; cycle++)
@@ -262,7 +268,7 @@ namespace Opc.Ua.Server.Tests
             var clock = new FakeTimeProvider();
             using var subscription = new Subscription(
                 m_serverMock.Object,
-                m_sessionMock.Object,
+                m_session,
                 subscriptionId: 1,
                 publishingInterval: 100,
                 maxLifetimeCount: 1000,
@@ -281,7 +287,7 @@ namespace Opc.Ua.Server.Tests
             AddMonitoredItem(subscription, triggering.Object);
             AddMonitoredItem(subscription, linked.Object);
             AddTriggerLink(subscription, 1, linkedTrigger.Object);
-            using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
 
             clock.Advance(TimeSpan.FromMilliseconds(101));
             Assert.That(subscription.PublishTimerExpired(), Is.EqualTo(PublishingState.NotificationsAvailable));
@@ -318,7 +324,7 @@ namespace Opc.Ua.Server.Tests
                 CreateTriggeredItem(2);
             AddMonitoredItem(subscription, triggering.Object);
             AddMonitoredItem(subscription, linked.Object);
-            using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
 
             subscription.SetTriggering(
                 context,
@@ -355,7 +361,7 @@ namespace Opc.Ua.Server.Tests
             var clock = new FakeTimeProvider();
             using var subscription = new Subscription(
                 m_serverMock.Object,
-                m_sessionMock.Object,
+                m_session,
                 subscriptionId: 1,
                 publishingInterval: 100,
                 maxLifetimeCount: 1000,
@@ -366,7 +372,7 @@ namespace Opc.Ua.Server.Tests
                 maxMessageCount: 10,
                 timeProvider: clock);
             AddMonitoredItem(subscription, CreateDataChangeItem(1, 3).Object);
-            using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
 
             clock.Advance(TimeSpan.FromMilliseconds(101));
             Assert.That(subscription.PublishTimerExpired(), Is.EqualTo(PublishingState.NotificationsAvailable));
@@ -411,7 +417,7 @@ namespace Opc.Ua.Server.Tests
             var clock = new FakeTimeProvider();
             using Subscription subscription = CreateSubscription(clock, maxLifetimeCount: 3, maxKeepAliveCount: 1);
             ISubscriptionPublishPipeline pipeline = subscription.AsPipeline();
-            using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
 
             for (int tick = 0; tick < 10; tick++)
             {
@@ -447,7 +453,7 @@ namespace Opc.Ua.Server.Tests
             var clock = new FakeTimeProvider();
             using var subscription = new Subscription(
                 m_serverMock.Object,
-                m_sessionMock.Object,
+                m_session,
                 subscriptionId: 1,
                 publishingInterval: 100,
                 maxLifetimeCount: 1000,
@@ -458,7 +464,7 @@ namespace Opc.Ua.Server.Tests
                 maxMessageCount: 10,
                 timeProvider: clock);
             AddMonitoredItem(subscription, CreateDataChangeItem(1, 3).Object);
-            using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
 
             clock.Advance(TimeSpan.FromMilliseconds(101));
             Assert.That(subscription.PublishTimerExpired(), Is.EqualTo(PublishingState.NotificationsAvailable));
@@ -503,7 +509,7 @@ namespace Opc.Ua.Server.Tests
         public async Task ConditionRefreshIsInProgressUntilRefreshEndIsQueuedAsync()
         {
             using Subscription subscription = CreateSubscription(new FakeTimeProvider(), 1000, 10);
-            using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
             var observations = new List<(string Event, bool Rejected)>();
 
             var eventItem = new Mock<IEventMonitoredItem>().WithEventFacet();
@@ -570,7 +576,7 @@ namespace Opc.Ua.Server.Tests
         public async Task FailedConditionRefreshClearsTheInProgressState()
         {
             using Subscription subscription = CreateSubscription(new FakeTimeProvider(), 1000, 10);
-            using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
             var eventItem = new Mock<IEventMonitoredItem>().WithEventFacet();
             eventItem.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
             eventItem.SetupGet(i => i.Id).Returns(1);
@@ -607,7 +613,7 @@ namespace Opc.Ua.Server.Tests
             using Subscription subscription = CreateSubscription(clock, 1000, 10);
             Mock<IDataChangeMonitoredItem> item = CreateResendItem(1, () => mode, readyToPublish);
             AddMonitoredItem(subscription, item.Object);
-            using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
 
             clock.Advance(TimeSpan.FromMilliseconds(101));
             subscription.PublishTimerExpired();
@@ -630,7 +636,7 @@ namespace Opc.Ua.Server.Tests
             MonitoringMode mode = MonitoringMode.Reporting;
             Mock<IDataChangeMonitoredItem> item = CreateResendItem(1, () => mode, readyToPublish: false);
             AddMonitoredItem(subscription, item.Object);
-            using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
 
             clock.Advance(TimeSpan.FromMilliseconds(101));
             Assert.That(subscription.PublishTimerExpired(), Is.EqualTo(PublishingState.NotificationsAvailable));
@@ -710,7 +716,7 @@ namespace Opc.Ua.Server.Tests
                 .Callback<OperationContext, uint, IList<IMonitoredItem>, IList<ServiceResult>, CancellationToken>(
                     (_, _, _, errors, _) => errors[0] = StatusCodes.BadMonitoredItemIdInvalid)
                 .Returns(default(ValueTask));
-            using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
 
             DeleteMonitoredItemsResponse response = await subscription.DeleteMonitoredItemsAsync(
                 context,
@@ -745,7 +751,7 @@ namespace Opc.Ua.Server.Tests
                     .Returns(new StoredMonitoredItem { Id = 2, SubscriptionId = 1 });
                 AddMonitoredItem(subscription, triggering.Object);
                 AddMonitoredItem(subscription, linked.Object);
-                using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+                using var context = new OperationContext(m_session, DiagnosticsMasks.None);
                 subscription.SetTriggering(context, 1, [2u], [], out _, out _, out _, out _);
 
                 stored = (StoredSubscription)subscription.ToStorableSubscription();
@@ -835,7 +841,7 @@ namespace Opc.Ua.Server.Tests
         {
             return new Subscription(
                 m_serverMock.Object,
-                m_sessionMock.Object,
+                m_session,
                 subscriptionId: 1,
                 publishingInterval: 100,
                 maxLifetimeCount: maxLifetimeCount,

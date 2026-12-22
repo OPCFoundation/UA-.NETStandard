@@ -105,7 +105,6 @@ namespace Opc.Ua
 
             if (m_deadline != long.MaxValue || m_first.CanBeCanceled || m_second.CanBeCanceled)
             {
-                m_monitor = monitor;
                 monitor.Add(this);
             }
         }
@@ -212,7 +211,7 @@ namespace Opc.Ua
             try
             {
                 // the terminal state is owned now; nothing is left for the sweep to do.
-                m_monitor?.Remove(this);
+                RequestDeadlineMonitor.Remove(this);
                 m_cts.Cancel();
                 return true;
             }
@@ -287,7 +286,7 @@ namespace Opc.Ua
             {
                 registration.Dispose();
             }
-            m_monitor?.Remove(this);
+            RequestDeadlineMonitor.Remove(this);
             m_cts.Dispose();
         }
 
@@ -304,7 +303,6 @@ namespace Opc.Ua
             });
         private readonly CancellationTokenSource m_cts;
         private readonly CancellationTokenRegistration[] m_externalRegistrations;
-        private readonly RequestDeadlineMonitor? m_monitor;
         private readonly CancellationToken m_first;
         private readonly CancellationToken m_second;
         private readonly long m_deadline = long.MaxValue;

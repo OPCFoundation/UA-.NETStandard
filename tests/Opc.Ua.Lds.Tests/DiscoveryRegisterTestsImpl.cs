@@ -29,6 +29,9 @@ namespace Opc.Ua.Lds.Tests
             "urn:localhost:opcfoundation.org:TestClient";
 
         [Description("RegisterServer() default values; IsOnline=TRUE.")]
+        [Property("Compliance", "Discovery Register | 001")]
+        [Property("Compliance", "Discovery Accept Registrations | 001")]
+        [Property("Compliance", "Discovery Accept Registrations Security | 001")]
         [Test]
         public async Task RegisterServerWithIsOnlineTrueAsync()
         {
@@ -46,6 +49,7 @@ namespace Opc.Ua.Lds.Tests
         }
 
         [Description("RegisterServer() default values; IsOnline=FALSE.")]
+        [Property("Compliance", "Discovery Register | 002")]
         [Test]
         public async Task RegisterServerWithIsOnlineFalseAsync()
         {
@@ -69,6 +73,7 @@ namespace Opc.Ua.Lds.Tests
         }
 
         [Description("RegisterServer() default values; gatewayServerUri is specified.")]
+        [Property("Compliance", "Discovery Register | 003")]
         [Test]
         public async Task RegisterServerWithGatewayServerUriAsync()
         {
@@ -87,6 +92,7 @@ namespace Opc.Ua.Lds.Tests
         }
 
         [Description("RegisterServer() default values; multiple discoveryUrls.")]
+        [Property("Compliance", "Discovery Register | 004")]
         [Test]
         public async Task RegisterServerWithMultipleDiscoveryUrlsAsync()
         {
@@ -109,9 +115,11 @@ namespace Opc.Ua.Lds.Tests
             ApplicationDescription found = FindByUri(servers, ClientApplicationUri);
             Assert.That(found, Is.Not.Null);
             Assert.That(found.DiscoveryUrls.Count, Is.EqualTo(3));
+            Assert.That(found.DiscoveryUrls.ToArray(), Is.EquivalentTo(server.DiscoveryUrls.ToArray()!));
         }
 
         [Description("RegisterServer() default values; semaphoreFilePath exists; IsOnline=true.")]
+        [Property("Compliance", "Discovery Register | 005")]
         [Test]
         public async Task RegisterServerWithSemaphoreFilePathAndIsOnlineTrueAsync()
         {
@@ -138,6 +146,7 @@ namespace Opc.Ua.Lds.Tests
         }
 
         [Description("RegisterServer() default values; semaphoreFilePath exists; IsOnline=false.")]
+        [Property("Compliance", "Discovery Register | 006")]
         [Test]
         public async Task RegisterServerWithSemaphoreFilePathAndIsOnlineFalseAsync()
         {
@@ -158,8 +167,14 @@ namespace Opc.Ua.Lds.Tests
                     .RegisterServerAsync(null, server, CancellationToken.None)
                     .ConfigureAwait(false);
 
+                // Part 4 §7.31: with a semaphore file the isOnline flag is ignored,
+                // the server stays registered while the file exists.
                 ArrayOf<ApplicationDescription> servers = await FindServersAsync().ConfigureAwait(false);
-                AssertServerNotKnown(servers, ClientApplicationUri);
+                AssertServerKnown(servers, ClientApplicationUri);
+
+                // Deleting the file removes the server from FindServers.
+                File.Delete(sem);
+                AssertServerNotKnown(await FindServersAsync().ConfigureAwait(false), ClientApplicationUri);
             }
             finally
             {
@@ -168,6 +183,7 @@ namespace Opc.Ua.Lds.Tests
         }
 
         [Description("RegisterServer() IsOnline=true; SemaphoreFilePath does not exist.")]
+        [Property("Compliance", "Discovery Register | 007")]
         [Test]
         public async Task RegisterServerWithMissingSemaphoreFilePathAndIsOnlineTrueAsync()
         {
@@ -366,6 +382,7 @@ namespace Opc.Ua.Lds.Tests
         }
 
         [Description("RegisterServer() default values; multiple server names while varying locale.")]
+        [Property("Compliance", "Discovery Register | 017")]
         [Test]
         public async Task RegisterServerWithMultipleServerNamesVaryingLocaleAsync()
         {
@@ -389,6 +406,7 @@ namespace Opc.Ua.Lds.Tests
         }
 
         [Description("Register multiple Servers, each with a unique URI. Check filter on ServerUri.")]
+        [Property("Compliance", "Discovery Register | 018")]
         [Test]
         public async Task RegisterMultipleServersWithUniqueUrisAndFilterByServerUriAsync()
         {
@@ -433,6 +451,8 @@ namespace Opc.Ua.Lds.Tests
         }
 
         [Description("RegisterServer() default values; insecure channel.")]
+        [Property("Compliance", "Discovery Register | Err-001")]
+        [Property("Compliance", "Discovery Accept Registrations Security | Err-001")]
         [Test]
         public async Task RegisterServerOverInsecureChannelReturnsErrorAsync()
         {
@@ -450,6 +470,7 @@ namespace Opc.Ua.Lds.Tests
         }
 
         [Description("RegisterServer() default values; ServerUri=empty; expect Bad_ServerUriInvalid.")]
+        [Property("Compliance", "Discovery Register | Err-002")]
         [Test]
         public async Task RegisterServerWithEmptyServerUriReturnsBadServerUriInvalidAsync()
         {
@@ -468,6 +489,7 @@ namespace Opc.Ua.Lds.Tests
         }
 
         [Description("RegisterServer() default values; ServerNames=empty; expect Bad_ServerNameMissing.")]
+        [Property("Compliance", "Discovery Register | Err-003")]
         [Test]
         public async Task RegisterServerWithEmptyServerNamesReturnsBadServerNameMissingAsync()
         {
@@ -486,6 +508,7 @@ namespace Opc.Ua.Lds.Tests
         }
 
         [Description("RegisterServer() default values; DiscoveryUrls=empty; expect Bad_DiscoveryUrlMissing.")]
+        [Property("Compliance", "Discovery Register | Err-004")]
         [Test]
         public async Task RegisterServerWithEmptyDiscoveryUrlsReturnsBadDiscoveryUrlMissingAsync()
         {
@@ -504,6 +527,7 @@ namespace Opc.Ua.Lds.Tests
         }
 
         [Description("RegisterServer() default values; ServerUri != ServerCertificate.ApplicationUri; expect Bad_ServerUriInvalid.")]
+        [Property("Compliance", "Discovery Register | Err-005")]
         [Test]
         public async Task RegisterServerWithMismatchedApplicationUriReturnsBadServerUriInvalidAsync()
         {
@@ -522,6 +546,7 @@ namespace Opc.Ua.Lds.Tests
         }
 
         [Description("RegisterServer() default values; ServerType=CLIENT_1; expect Bad_InvalidArgument.")]
+        [Property("Compliance", "Discovery Register | Err-006")]
         [Test]
         public async Task RegisterServerWithClientServerTypeReturnsBadInvalidArgumentAsync()
         {
@@ -540,6 +565,7 @@ namespace Opc.Ua.Lds.Tests
         }
 
         [Description("RegisterServer() default values; ServerType=invalid; expect Bad_InvalidArgument.")]
+        [Property("Compliance", "Discovery Register | Err-007")]
         [Test]
         public async Task RegisterServerWithInvalidServerTypeReturnsBadInvalidArgumentAsync()
         {

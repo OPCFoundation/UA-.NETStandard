@@ -1019,7 +1019,7 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <exception cref="ArgumentNullException"></exception>
         public static IOpcUaServerBuilder AddSessionManager(
             this IOpcUaServerBuilder builder,
-            Func<IServiceProvider, IServerInternal, ApplicationConfiguration, ISessionManager> factory)
+            Func<IServiceProvider, IServerInternal, ApplicationConfiguration, SessionManager> factory)
         {
             if (builder is null)
             {
@@ -1030,7 +1030,9 @@ namespace Microsoft.Extensions.DependencyInjection
                 throw new ArgumentNullException(nameof(factory));
             }
 
-            AddComponentFactory(builder.Services, factory);
+            AddComponentFactory<ISessionManager>(
+                builder.Services,
+                (sp, server, configuration) => factory(sp, server, configuration));
             return builder;
         }
 
@@ -1042,7 +1044,7 @@ namespace Microsoft.Extensions.DependencyInjection
         public static IOpcUaServerBuilder AddSessionManager<
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TManager>(
                 this IOpcUaServerBuilder builder)
-            where TManager : class, ISessionManager
+            where TManager : SessionManager
         {
             if (builder is null)
             {
