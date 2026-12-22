@@ -560,16 +560,18 @@ namespace Opc.Ua.Client.Subscriptions
         /// put in front of the snapshot count: what SaveAsync writes reads
         /// back, and a versioned stream carries the partition options.
         /// </summary>
-        [Test]
-        public async Task SubscriptionStateStreamOfTheCurrentFormatCarriesTheVersionAsync()
+        [TestCase(1)]
+        [TestCase(2)]
+        public async Task SubscriptionStateStreamOfTheCurrentFormatCarriesTheVersionAsync(int version)
         {
             ServiceMessageContext messageContext = ServiceMessageContext.Create(m_telemetry);
+            var items = new Mock<IMonitoredItemCollection>();
 
             var session = new FakeSubscriptionManagerContext
             {
                 CreateSubscriptionFactory = (_, _, _) => new FakeManagedSubscription
                 {
-                    MonitoredItems = new Mock<IMonitoredItemCollection>().Object
+                    MonitoredItems = items.Object
                 }
             };
             var manager = new SubscriptionManager(
@@ -601,13 +603,17 @@ namespace Opc.Ua.Client.Subscriptions
                 {
                     encoder.WriteStringArray(null, messageContext.NamespaceUris.ToArrayOf());
                     encoder.WriteStringArray(null, messageContext.ServerUris.ToArrayOf());
-                    encoder.WriteInt32(null, -SubscriptionManagerSerializer.kFormatVersion);
+                    encoder.WriteInt32(null, -version);
                     encoder.WriteInt32(null, 1);
                     encoder.WriteEncodeable(null, SubscriptionStateSnapshot.AsOptions(
                         new SubscriptionOptions { MaxPartitionCount = 9 },
                         0,
                         default,
-                        default));
+                        [new MonitoredItemStateSnapshot { Name = "sensor", SamplingIntervalMs = 23 }]));
+                    if (version == 2)
+                    {
+                        encoder.WriteInt64(null, 5_000);
+                    }
                 }
                 stream.Position = 0;
 
@@ -622,6 +628,12 @@ namespace Opc.Ua.Client.Subscriptions
                     .ConfigureAwait(false);
 
                 Assert.That(restored, Has.Count.EqualTo(1));
+                TimeSpan expected = TimeSpan.FromTicks(version == 1 ? 230_000 : 5_000);
+                items.Verify(collection => collection.TryAdd(
+                    "sensor",
+                    It.Is<IOptionsMonitor<MonitoredItems.MonitoredItemOptions>>(
+                        monitor => monitor.CurrentValue.SamplingInterval == expected),
+                    out It.Ref<IMonitoredItem?>.IsAny), Times.Once);
                 Assert.That(
                     session.CreateSubscriptionCalls[^1].Options.CurrentValue.MaxPartitionCount,
                     Is.EqualTo(9u),

@@ -258,6 +258,22 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
         }
 
         [Test]
+        public void FractionalSnapshotRecreatesTheSameNativeSamplingRequest()
+        {
+            MonitoredItemOptions options = m_options.CurrentValue with
+            {
+                StartNodeId = new NodeId("sensor", 0),
+                SamplingInterval = TimeSpan.FromTicks(5_000)
+            };
+            MonitoredItemOptions restored = MonitoredItemStateSnapshot
+                .AsOptions("sensor", options, 12, 0, null).ToOptions();
+            var item = new TestMonitoredItem(m_context, m_options, m_telemetry.CreateLogger("MonitoredItem"));
+            var change = new MonitoredItem.Change(item, restored, null);
+            Assert.That(change.Create, Is.Not.Null);
+            Assert.That(change.Create!.RequestedParameters.SamplingInterval, Is.EqualTo(0.5));
+        }
+
+        [Test]
         public void FailedChangeCanBeRequeued()
         {
             m_options.Configure(o => o with
