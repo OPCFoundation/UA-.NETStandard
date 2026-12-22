@@ -19,11 +19,11 @@ namespace Opc.Ua.AI.Server
             return base.DeleteAddressSpaceAsync(cancellationToken);
         }
 
-        private void BuildLocalDataset()
+        private DatasetState? BuildLocalDataset()
         {
             if (m_localDataset is not { } publication)
             {
-                return;
+                return null;
             }
 
             ByteString digest = publication.Bind(m_localDatasetOwner);
@@ -38,18 +38,19 @@ namespace Opc.Ua.AI.Server
             Child<PropertyState<ulong>>(dataset, BrowseNames.SampleCount).Value = publication.SampleCount;
             Child<PropertyState<ByteString>>(dataset, BrowseNames.Digest).Value = digest;
 
-            ProtectLocalDatasetNode(dataset, dataset, publication);
+            ProtectLocalPublicationNode(dataset, dataset, publication);
             var properties = new List<BaseInstanceState>();
             dataset.GetChildren(SystemContext, properties);
             foreach (BaseInstanceState property in properties)
             {
                 property.NodeId = NewLocalDatasetNodeId();
-                ProtectLocalDatasetNode(dataset, property, publication);
+                ProtectLocalPublicationNode(dataset, property, publication);
             }
             Child<FolderState>(m_root!, BrowseNames.Datasets).AddChild(dataset);
+            return dataset;
         }
 
-        private void ProtectLocalDatasetNode(
+        private void ProtectLocalPublicationNode(
             DatasetState dataset,
             NodeState node,
             AILocalDatasetPublication publication)

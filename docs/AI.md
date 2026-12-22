@@ -79,6 +79,32 @@ generation; previous instance NodeIds are not reused.
 Publication neither creates learning jobs nor adds `TrainedOn` references.
 It does not enable collection, training, promotion or catalog retrieval.
 
+### Static local evaluation publication (frozen model)
+
+Register one `AILocalEvaluationPublication` alongside `AddAI`, or pass it to
+`AINodeManager`, with the same local Dataset publication and its exact owner
+username. No runs are published without registration. Startup refuses the
+registration if the active NodeSet lacks the evaluation placeholder or the
+report does not match the owned Dataset and configured on-server primary Model.
+
+Supply a UTF-8 JSON report and its expected SHA-256. The report contains
+`model` and `dataset` objects (each with `id`, `version`, and hex `sha256`)
+and a `runs` array. The model ID is `publisher/name:version`; the application
+attests that the reported measurements are for those exact artifacts. Each run
+supplies a unique `id`, a UTC `completedAt` timestamp ending in `Z`, and a
+`measurements` array. Each measurement supplies `name`, `value`, and `unit`
+(empty if dimensionless); thresholded measurements also supply `threshold` and
+`comparison` (`>=`, `<=`, `>`, `<`, or `==`). Limits are 128 KiB per report,
+16 runs, and 64 measurements per run.
+
+The server verifies the immutable report copy and publishes `EvaluationRunType`
+instances under the primary Model, grouped under `Evaluations`. Only
+thresholded measurements appear in `Metrics`; `Passed` is true only when at
+least one thresholded measurement is present and all pass. The current
+SignAndEncrypt Dataset owner alone can browse and read the runs. Dataset
+revocation withdraws access. The server does not serve the report or set
+`ReportUri`, execute an evaluation, or grant invocation or promotion rights.
+
 ### Deployments
 
 Each deployment describes where inference runs and identifies its model

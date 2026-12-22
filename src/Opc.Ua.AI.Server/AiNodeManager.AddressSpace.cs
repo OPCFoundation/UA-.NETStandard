@@ -80,7 +80,9 @@ namespace Opc.Ua.AI.Server
                 BuildCatalogue();
             }
 
-            BuildLocalDataset();
+            ArrayOf<AILocalEvaluationPublication.Run> evaluationRuns = PrepareLocalEvaluations();
+            DatasetState? dataset = BuildLocalDataset();
+            BuildLocalEvaluations(evaluationRuns, dataset);
 
             // One call: AddPredefinedNode walks the children, so the tree has to be
             // finished before it is registered, not registered as it is built.

@@ -39,10 +39,23 @@ namespace Opc.Ua.AI.Server
             AIServiceDefinition definition,
             ILogger<AINodeManager>? logger,
             AILocalDatasetPublication? localDataset = null)
+            : this(definition, logger, localDataset, null)
+        {
+        }
+
+        /// <summary>
+        /// Creates the factory with the application's optional local evaluation report.
+        /// </summary>
+        public AINodeManagerFactory(
+            AIServiceDefinition definition,
+            ILogger<AINodeManager>? logger,
+            AILocalDatasetPublication? localDataset,
+            AILocalEvaluationPublication? evaluationPublication)
         {
             m_definition = definition ?? throw new ArgumentNullException(nameof(definition));
             m_logger = logger;
             m_localDataset = localDataset;
+            m_evaluationPublication = evaluationPublication;
         }
 
         /// <inheritdoc/>
@@ -64,7 +77,8 @@ namespace Opc.Ua.AI.Server
                 configuration,
                 m_definition,
                 m_logger,
-                m_localDataset);
+                m_localDataset,
+                m_evaluationPublication);
 #pragma warning restore CA2000
 
             return new ValueTask<IAsyncNodeManager>(manager);
@@ -73,5 +87,6 @@ namespace Opc.Ua.AI.Server
         private readonly AIServiceDefinition m_definition;
         private readonly ILogger<AINodeManager>? m_logger;
         private readonly AILocalDatasetPublication? m_localDataset;
+        private readonly AILocalEvaluationPublication? m_evaluationPublication;
     }
 }

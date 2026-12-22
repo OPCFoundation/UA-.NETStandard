@@ -57,24 +57,26 @@ namespace Opc.Ua.AI.Tests
         private static Task WithOwnedAiSessionsAsync(
             Func<ISession, ISession, IServerContext, ITelemetryContext, CancellationToken, Task> inspect,
             Action<IServiceCollection>? configureServices = null,
-            string ownerName = k_readOnlyFixtureOwner)
+            string ownerName = k_readOnlyFixtureOwner,
+            string? configurationFailure = null)
         {
             return RunSignedAiFixtureAsync(static (_, _, _, _) => Task.CompletedTask,
-                inspect, configureServices, ownerName);
+                inspect, configureServices, ownerName, configurationFailure);
         }
 
         private static async Task RunSignedAiFixtureAsync(
             Func<ISession, IServerContext, ITelemetryContext, CancellationToken, Task> inspect,
             Func<ISession, ISession, IServerContext, ITelemetryContext, CancellationToken, Task>? inspectPair = null,
             Action<IServiceCollection>? configureServices = null,
-            string ownerName = k_readOnlyFixtureOwner)
+            string ownerName = k_readOnlyFixtureOwner,
+            string? configurationFailure = null)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
             DirectoryInfo root = Directory.CreateTempSubdirectory("opcua-ai-signed-");
             try
             {
                 await WithHostedAiServerAsync(root.FullName, ownerName, configureServices, inspect, inspectPair,
-                    timeout.Token).ConfigureAwait(false);
+                    configurationFailure, timeout.Token).ConfigureAwait(false);
             }
             finally
             {
@@ -88,6 +90,7 @@ namespace Opc.Ua.AI.Tests
             Action<IServiceCollection>? configureServices,
             Func<ISession, IServerContext, ITelemetryContext, CancellationToken, Task> inspect,
             Func<ISession, ISession, IServerContext, ITelemetryContext, CancellationToken, Task>? inspectPair,
+            string? configurationFailure,
             CancellationToken ct)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
@@ -154,11 +157,19 @@ namespace Opc.Ua.AI.Tests
             var hosted = (BackgroundService)provider.GetRequiredService<IHostedService>();
             try
             {
-                await hosted.StartAsync(ct).ConfigureAwait(false);
-                Task started = await Task.WhenAny(ready.Ready, hosted.ExecuteTask!).WaitAsync(ct)
-                    .ConfigureAwait(false);
-                await started.ConfigureAwait(false);
-                Assert.That(started, Is.SameAs(ready.Ready), "Server stopped before the fixture reached readiness.");
+                if (configurationFailure is not null)
+                {
+                    await Assert.ThatAsync(StartAsync,
+                        Throws.TypeOf<ServiceResultException>()
+                            .With.Property(nameof(ServiceResultException.StatusCode))
+                                .EqualTo(StatusCodes.BadConfigurationError)
+                            .And.Property(nameof(Exception.InnerException)).Property(nameof(Exception.Message))
+                                .Contains(configurationFailure)).ConfigureAwait(false);
+                    Assert.That(ready.Ready.IsCompleted, Is.False);
+                    Assert.That(backend.Invocations.All(invocation => invocation.Method.Name == "get_Site"), Is.True);
+                    return;
+                }
+                await StartAsync().ConfigureAwait(false);
                 IServerContext server = await ready.Ready.ConfigureAwait(false);
                 await TrustFixturePeersAsync(serverRoot, clientRoot, telemetry, ct).ConfigureAwait(false);
 
@@ -179,6 +190,16 @@ namespace Opc.Ua.AI.Tests
 
                 Assert.That(backend.Invocations.All(invocation => invocation.Method.Name == "get_Site"), Is.True);
                 TestContext.Out.WriteLine("Read-only AI fixture: providerOperations=0");
+
+                async Task StartAsync()
+                {
+                    await hosted.StartAsync(ct).ConfigureAwait(false);
+                    Task started = await Task.WhenAny(ready.Ready, hosted.ExecuteTask!).WaitAsync(ct)
+                        .ConfigureAwait(false);
+                    await started.ConfigureAwait(false);
+                    Assert.That(started, Is.SameAs(ready.Ready),
+                        "Server stopped before the fixture reached readiness.");
+                }
 
                 async Task<ISession> OpenAsync(string userName, byte[] password)
                 {
