@@ -32,7 +32,10 @@ namespace Opc.Ua.AI.Server
     /// not be able to tell where it ran.
     /// </para>
     /// </remarks>
-    public sealed partial class AINodeManager : AsyncCustomNodeManager, IRetainedInferenceModelSource
+    public sealed partial class AINodeManager :
+        AsyncCustomNodeManager,
+        IRetainedInferenceModelSource,
+        INodeManagerShutdown
     {
         private readonly AIOptions m_options;
         private readonly AIServiceDefinition m_definition;
@@ -85,6 +88,10 @@ namespace Opc.Ua.AI.Server
         {
             if (disposing)
             {
+                if (Server.TryGetNodeManager() is MasterNodeManager master)
+                {
+                    master.CloseRetainedNodeDependencyAdmission(this);
+                }
                 lock (m_sync)
                 {
                     foreach (TransferEntry entry in m_transfers.Values)
@@ -120,6 +127,18 @@ namespace Opc.Ua.AI.Server
         /// NodeId of the learning job that accounts for submitted ground-truth samples.
         /// </summary>
         public NodeId LearningJobId => m_learningJob?.NodeId ?? NodeId.Null;
+
+        /// <inheritdoc/>
+        public ValueTask PrepareForShutdownAsync()
+        {
+            if (Server.TryGetNodeManager() is not MasterNodeManager master ||
+                !master.TryGetCurrentGeneration(this, out NodeManagerGeneration? generation) ||
+                generation is null)
+            {
+                return default;
+            }
+            return m_definition.RetainedModelConsumer?.RetireRetainedInferenceModelsAsync() ?? default;
+        }
 
         /// <inheritdoc/>
         protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(

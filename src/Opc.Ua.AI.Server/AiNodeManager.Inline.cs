@@ -7,6 +7,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.AI.Inference;
+using Opc.Ua.Server;
 
 namespace Opc.Ua.AI.Server
 {
@@ -121,9 +122,72 @@ namespace Opc.Ua.AI.Server
                     ? RetainAnsweringModel(deployment.NodeId, target)
                     : null;
             }
+            using RetainedInferenceModelInvocation? retainedInvocation = model is null
+                ? null
+                : await OfferRetainedInferenceModelAsync(context, method, deployment, model, ct)
+                    .ConfigureAwait(false);
             RecordAttempt(
                 deployment, result.FinishReason is not (FinishReasonEnum.Error or FinishReasonEnum.Cancelled));
-            return ProjectInlineResult(result, model);
+            InvokeMethodStateResult response = ProjectInlineResult(result, model);
+            retainedInvocation?.Commit();
+            return response;
+        }
+
+        /// <summary>
+        /// Grants the registered consumer a single acquisition capability for this accepted invocation.
+        /// </summary>
+        private async ValueTask<RetainedInferenceModelInvocation?> OfferRetainedInferenceModelAsync(
+            ISystemContext context,
+            MethodState method,
+            DeploymentState deployment,
+            RetainedInferenceModel model,
+            CancellationToken ct)
+        {
+            if (m_definition.RetainedModelConsumer is not { } consumer)
+            {
+                return null;
+            }
+            OperationContext? operation = (context as ServerSystemContext)?.OperationContext;
+            InferenceOwner? owner = CaptureOwner(context, sessionBound: true);
+            if (!HasCurrentInlineIdentity(operation) ||
+                owner is null ||
+                FindPredefinedNode<ModelState>(model.ModelNodeId) is not { } node ||
+                Server.TryGetNodeManager() is not MasterNodeManager master)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadUserAccessDenied,
+                    "Retained-model dependent admission requires the exact authorized invocation.");
+            }
+
+            var invocation = new RetainedInferenceModelInvocation(
+                model,
+                () =>
+                {
+                    IDisposable? hold = master.TryAcquireRetainedNodeDependency(this, node);
+                    return hold is null ? null : hold.Dispose;
+                });
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                ServiceResult authorization = await AuthorizeDeploymentAsync(
+                    context, deployment, method.NodeId, ct).ConfigureAwait(false);
+                if (ServiceResult.IsBad(authorization))
+                {
+                    throw new ServiceResultException(authorization);
+                }
+                await consumer.OnRetainedInferenceModelAsync(invocation, ct).ConfigureAwait(false);
+                CheckInlineOperation(operation, ct);
+                if (!HasCurrentInlineIdentity(operation) || !IsOwner(context, owner))
+                {
+                    throw new ServiceResultException(StatusCodes.BadUserAccessDenied);
+                }
+                return invocation;
+            }
+            catch
+            {
+                invocation.Rollback();
+                throw;
+            }
         }
 
         private static InvokeMethodStateResult ProjectInlineResult(

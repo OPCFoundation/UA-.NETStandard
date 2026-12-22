@@ -27,7 +27,21 @@ namespace Opc.Ua.AI.Server
             AIOptions options,
             InferenceBackendOptions primaryOptions,
             InferenceBackendOptions? fallbackOptions = null)
-            : this(options, primaryOptions, fallbackOptions, GetProviderResolver(backends))
+            : this(backends, options, primaryOptions, fallbackOptions, null)
+        {
+        }
+
+        /// <summary>
+        /// Creates a definition with a dependent consumer admitted from the same service container.
+        /// </summary>
+        public AIServiceDefinition(
+            InferenceBackends backends,
+            AIOptions options,
+            InferenceBackendOptions primaryOptions,
+            InferenceBackendOptions? fallbackOptions,
+            IRetainedInferenceModelConsumer? retainedModelConsumer)
+            : this(options, primaryOptions, fallbackOptions, GetProviderResolver(backends),
+                retainedModelConsumer: retainedModelConsumer)
         {
             if (Settings.EnableFallback && backends.Fallback is not null && fallbackOptions is null)
             {
@@ -43,7 +57,8 @@ namespace Opc.Ua.AI.Server
             InferenceBackendOptions primaryOptions,
             InferenceBackendOptions? fallbackOptions,
             Func<bool, InferenceBackendOptions, IInferenceBackend?> resolveProvider,
-            bool ownsProviders = false)
+            bool ownsProviders = false,
+            IRetainedInferenceModelConsumer? retainedModelConsumer = null)
         {
             ArgumentNullException.ThrowIfNull(options);
             ArgumentNullException.ThrowIfNull(primaryOptions);
@@ -57,6 +72,7 @@ namespace Opc.Ua.AI.Server
             }
 
             m_ownsProviders = ownsProviders;
+            RetainedModelConsumer = retainedModelConsumer;
             IInferenceBackend? primaryProvider = null;
             IInferenceBackend? fallbackProvider = null;
             bool admitted = false;
@@ -124,6 +140,11 @@ namespace Opc.Ua.AI.Server
         /// Whether the definition admitted an exact local inline fallback pair.
         /// </summary>
         internal bool SupportsExactInlineFallback { get; }
+
+        /// <summary>
+        /// Gets the optional same-server dependent admitted after an exact invocation.
+        /// </summary>
+        internal IRetainedInferenceModelConsumer? RetainedModelConsumer { get; }
 
         /// <inheritdoc/>
         public void Dispose()

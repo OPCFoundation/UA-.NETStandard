@@ -173,9 +173,15 @@ namespace Opc.Ua.AI.Server
                         ? RetainAnsweringModel(answering.NodeId, exactTarget)
                         : null;
                 }
+                using RetainedInferenceModelInvocation? retainedInvocation = model is null
+                    ? null
+                    : await OfferRetainedInferenceModelAsync(context, call, answering, model, ct)
+                        .ConfigureAwait(false);
                 RecordAttempt(answering,
                     exact.FinishReason is not (FinishReasonEnum.Error or FinishReasonEnum.Cancelled));
-                return ProjectInlineResult(exact, model);
+                InvokeMethodStateResult response = ProjectInlineResult(exact, model);
+                retainedInvocation?.Commit();
+                return response;
             }
 
             InvokeMethodStateResult RefuseHandoff()
