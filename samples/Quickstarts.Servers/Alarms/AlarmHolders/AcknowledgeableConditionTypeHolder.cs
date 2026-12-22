@@ -77,8 +77,7 @@ namespace Alarms
 
             if (Optional)
             {
-                alarm.ConfirmedState ??= new TwoStateVariableState(alarm);
-                alarm.Confirm = new AddCommentMethodState(alarm);
+                alarm.AddConfirmedState(SystemContext).AddConfirm(SystemContext);
             }
         }
 
