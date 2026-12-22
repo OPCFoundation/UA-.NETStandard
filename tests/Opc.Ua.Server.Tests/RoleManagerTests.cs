@@ -257,6 +257,78 @@ namespace Opc.Ua.Server.Tests
                 Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
+        [TestCase("https://host/%zz")]
+        [TestCase("urn:host:app%2")]
+        public void MalformedPercentEscapeReturnsBadInvalidArgument(string uri)
+        {
+            using var manager = new RoleManager();
+            Assert.That(manager.AddApplication(ObjectIds.WellKnownRole_Observer, uri).StatusCode,
+                Is.EqualTo(StatusCodes.BadInvalidArgument));
+            Assert.That(manager.AddEndpoint(
+                ObjectIds.WellKnownRole_Observer, new EndpointType { EndpointUrl = uri }).StatusCode,
+                Is.EqualTo(StatusCodes.BadInvalidArgument));
+        }
+
+        [Test]
+        public void ConfiguredRoleWithInvalidApplicationIsRejectedWithoutChangingRoles()
+        {
+            var role = new RoleDefinitionOptions { Name = BrowseNames.WellKnownRole_Observer };
+            role.Identities.Add(new RoleIdentityMappingOptions
+            {
+                CriteriaType = IdentityCriteriaType.AuthenticatedUser
+            });
+            role.Applications.Add("not a uri");
+            AssertConfigurationRejected(role);
+        }
+
+        [Test]
+        public void ConfiguredRoleWithInvalidEndpointIsRejectedWithoutChangingRoles()
+        {
+            var role = new RoleDefinitionOptions { Name = BrowseNames.WellKnownRole_Observer };
+            role.Identities.Add(new RoleIdentityMappingOptions
+            {
+                CriteriaType = IdentityCriteriaType.AuthenticatedUser
+            });
+            role.Endpoints.Add(new EndpointType { EndpointUrl = "localhost" });
+            AssertConfigurationRejected(role);
+        }
+
+        [Test]
+        public void ConfiguredRoleWithValidRestrictionsIsApplied()
+        {
+            var role = new RoleDefinitionOptions { Name = BrowseNames.WellKnownRole_Observer };
+            role.Applications.Add("urn:opcfoundation.org:app");
+            role.Endpoints.Add(new EndpointType { EndpointUrl = "opc.tcp://localhost:4840" });
+            var options = new RoleConfigurationOptions();
+            options.Roles.Add(role);
+            using var manager = new RoleManager { PendingConfiguration = options };
+
+            manager.ApplyPendingConfiguration(namespaces: null);
+
+            RoleEntry entry = manager.GetRole(ObjectIds.WellKnownRole_Observer)!;
+            Assert.That(entry.Applications, Has.Count.EqualTo(1));
+            Assert.That(entry.Endpoints, Has.Count.EqualTo(1));
+        }
+
+        private static void AssertConfigurationRejected(RoleDefinitionOptions invalidRole)
+        {
+            // A valid role in front of the invalid one must not be applied either.
+            var validRole = new RoleDefinitionOptions { Name = BrowseNames.WellKnownRole_Operator };
+            validRole.Identities.Add(new RoleIdentityMappingOptions
+            {
+                CriteriaType = IdentityCriteriaType.AuthenticatedUser
+            });
+            var options = new RoleConfigurationOptions();
+            options.Roles.Add(validRole);
+            options.Roles.Add(invalidRole);
+            using var manager = new RoleManager { PendingConfiguration = options };
+
+            Assert.That(() => manager.ApplyPendingConfiguration(namespaces: null),
+                Throws.InvalidOperationException.With.Message.Contains(invalidRole.Name));
+            Assert.That(manager.GetRole(ObjectIds.WellKnownRole_Observer)!.Identities, Is.Empty);
+            Assert.That(manager.GetRole(ObjectIds.WellKnownRole_Operator)!.Identities, Is.Empty);
+        }
+
         [TestCase("urn:opcfoundation.org:app")]
         [TestCase("http://example.com/app")]
         public void AddApplicationWellFormedUriSucceeds(string applicationUri)

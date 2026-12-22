@@ -73,7 +73,9 @@ namespace Opc.Ua.Server
                 }
             }
 
-            if (!Uri.TryCreate(value, UriKind.Absolute, out uri))
+            // TryCreate repairs or tolerates malformed input such as the escape "%zz".
+            if (!Uri.TryCreate(value, UriKind.Absolute, out uri) ||
+                !uri.IsWellFormedOriginalString())
             {
                 return false;
             }
