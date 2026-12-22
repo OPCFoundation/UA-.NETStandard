@@ -1984,9 +1984,10 @@ namespace Opc.Ua.Gds.Server
 
         /// <summary>
         /// Whether a subject name has a field without a value, such as the
-        /// last one in "CN=A,CN" and "CN=A,O=", an unclosed quote, text around
-        /// a quoted value, such as "CN="A"B", or fields that no known delimiter
-        /// separates, such as "CN=A O=B". The delimiter is found the way
+        /// last one in "CN=A,CN", "CN=A,O=" and "CN=A,", an unclosed quote, text
+        /// around a quoted value, such as "CN="A"B", or an unquoted "=" in a
+        /// value, which shows that no delimiter separates two fields, such as
+        /// "CN=A OU=B,O=C". The delimiter is found the way
         /// <see cref="X509Utils.ParseDistinguishedName"/> finds it, so
         /// slash-delimited and quoted names are handled alike.
         /// </summary>
@@ -2031,7 +2032,6 @@ namespace Opc.Ua.Gds.Server
             }
 
             quoted = false;
-            bool hasContent = false;
             bool hasEquals = false;
             bool hasValue = false;
             bool closed = false;
@@ -2053,11 +2053,10 @@ namespace Opc.Ua.Gds.Server
 
                 if (ch == delimiter)
                 {
-                    if (hasContent && !hasValue)
+                    if (!hasValue)
                     {
                         return true;
                     }
-                    hasContent = false;
                     hasEquals = false;
                     hasValue = false;
                     closed = false;
@@ -2075,7 +2074,6 @@ namespace Opc.Ua.Gds.Server
                     return true;
                 }
 
-                hasContent = true;
                 if (ch == '"')
                 {
                     // a quote may only open the value
@@ -2085,8 +2083,13 @@ namespace Opc.Ua.Gds.Server
                     }
                     quoted = true;
                 }
-                else if (ch == '=' && !hasEquals)
+                else if (ch == '=')
                 {
+                    // a second one belongs to a field without a delimiter
+                    if (hasEquals)
+                    {
+                        return true;
+                    }
                     hasEquals = true;
                 }
                 else if (hasEquals)
@@ -2094,7 +2097,7 @@ namespace Opc.Ua.Gds.Server
                     hasValue = true;
                 }
             }
-            return quoted || (hasContent && !hasValue);
+            return quoted || !hasValue;
         }
 
         /// <summary>

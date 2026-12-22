@@ -34,6 +34,7 @@ namespace Opc.Ua.Gds.Tests
     {
         private const string Cu = "GDS Certificate Manager Pull Model | ";
         private const string HttpsGroupId = "DefaultHttpsGroup";
+        private static readonly string[] s_exampleSubjectFields = ["CN=CTT", "O=Example"];
 
         private GlobalDiscoveryTestServer m_server;
         private GlobalDiscoveryTestClient m_admin;
@@ -401,6 +402,13 @@ namespace Opc.Ua.Gds.Tests
         [TestCase("CN=\"\",O=Example")]
         [TestCase("CN=CT O=Example")]
         [TestCase("CN=CTT!O=Example")]
+        [TestCase("CN=CT OU=Unit,O=Example")]
+        [TestCase("CN=CTT;OU=Unit,O=Example")]
+        [TestCase("CN=CTT,O=Example,")]
+        [TestCase("CN=CTT,,O=Example")]
+        [TestCase(",CN=CTT,O=Example")]
+        [TestCase("CN=\"CTT,O=Example")]
+        [TestCase(" ")]
         [Property("Compliance", Cu + "SNKPR-005")]
         public async Task StartNewKeyPairRequestWithInvalidSubjectIsRejectedAsync(string subject)
         {
@@ -413,13 +421,18 @@ namespace Opc.Ua.Gds.Tests
         [TestCase("CN=CTT,O=Example")]
         [TestCase("CN=CTT;O=Example")]
         [TestCase("CN=CTT/O=Example")]
+        [TestCase("CN=CTT+O=Example")]
         [TestCase("CN = \"CTT\" , O = Example")]
         public async Task StartNewKeyPairRequestAcceptsEveryDelimiterAsync(string subject)
         {
-            CallMethodResult result = await CallNewKeyPairAsync(
-                Admin, m_serverAppId, NodeId.Null, NodeId.Null, subject, ["localhost"], "PEM", null)
+            (ByteString certificate, _, _) = await NewKeyPairAsync(
+                m_serverAppId, NodeId.Null, NodeId.Null, subject, ["localhost"], "PEM", null)
                 .ConfigureAwait(false);
-            Assert.That(StatusCode.IsGood(result.StatusCode), Is.True, subject + ": " + result.StatusCode);
+            using Certificate issued = Certificate.FromRawData(certificate.ToArray());
+            Assert.That(
+                X509Utils.ParseDistinguishedName(issued.Subject),
+                Is.EquivalentTo(s_exampleSubjectFields),
+                subject);
         }
 
         [Test]
