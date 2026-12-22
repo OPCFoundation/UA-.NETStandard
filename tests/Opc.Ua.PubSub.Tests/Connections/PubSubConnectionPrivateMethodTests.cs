@@ -821,9 +821,9 @@ namespace Opc.Ua.PubSub.Tests.Connections
                 new DataSetMetaDataRegistry(),
                 new PubSubDiagnostics(PubSubDiagnosticsLevel.Low),
                 TimeProvider.System);
-            IReadOnlyList<UadpChunkFrame> chunks = UadpTestUtilities.EncodeChunks(
+            IReadOnlyList<UadpChunkFrame> chunks = await UadpTestUtilities.EncodeChunksAsync(
                 message, context, maxNetworkMessageSize: 32, securityOverhead: 0,
-                securityEnabled: false, fallbackSequenceNumber: 5);
+                securityEnabled: false, fallbackSequenceNumber: 5).ConfigureAwait(false);
             Assert.That(chunks, Has.Count.GreaterThan(1));
 
             ReadOnlyMemory<byte>? result = null;

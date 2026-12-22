@@ -18,9 +18,9 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
     internal static class UadpTestUtilities
     {
         /// <summary>
-        /// Splits a message with the standard encoder, which completes synchronously.
+        /// Splits a message with the standard encoder.
         /// </summary>
-        public static IReadOnlyList<UadpChunkFrame> EncodeChunks(
+        public static ValueTask<IReadOnlyList<UadpChunkFrame>> EncodeChunksAsync(
             UadpNetworkMessage message,
             PubSubNetworkMessageContext context,
             int maxNetworkMessageSize,
@@ -38,7 +38,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
                 securityEnabled,
                 fallbackSequenceNumber,
                 reserveNetworkSequenceNumbers,
-                reserveNetworkMessageNumbers).AsTask().GetAwaiter().GetResult();
+                reserveNetworkMessageNumbers);
         }
 
         public static PubSubNetworkMessageContext NewContext(

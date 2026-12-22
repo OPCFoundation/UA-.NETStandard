@@ -5,6 +5,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Security.Cryptography;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 using Opc.Ua.PubSub.Encoding;
@@ -454,14 +455,14 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
         }
 
         [Test]
-        public void EncodeChunksWritesThePart14ChunkNetworkMessageLayout()
+        public async Task EncodeChunksWritesThePart14ChunkNetworkMessageLayoutAsync()
         {
             UadpNetworkMessage message = CreateMessage(fieldBytes: 40);
             PubSubNetworkMessageContext context = UadpTestUtilities.NewContext();
 
-            IReadOnlyList<UadpChunkFrame> chunks = UadpTestUtilities.EncodeChunks(
+            IReadOnlyList<UadpChunkFrame> chunks = await UadpTestUtilities.EncodeChunksAsync(
                 message, context, maxNetworkMessageSize: 40, securityOverhead: 0,
-                securityEnabled: false, fallbackSequenceNumber: 99);
+                securityEnabled: false, fallbackSequenceNumber: 99).ConfigureAwait(false);
 
             Assert.That(chunks, Has.Count.GreaterThan(1));
             byte[] first = chunks[0].Frame.ToArray();
@@ -496,13 +497,13 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
 
         [TestCase(false)]
         [TestCase(true)]
-        public void EncodedChunksReassembleIntoTheOriginalNetworkMessage(bool reverse)
+        public async Task EncodedChunksReassembleIntoTheOriginalNetworkMessageAsync(bool reverse)
         {
             UadpNetworkMessage message = CreateMessage(fieldBytes: 300);
             PubSubNetworkMessageContext context = UadpTestUtilities.NewContext();
-            List<UadpChunkFrame> chunks = [.. UadpTestUtilities.EncodeChunks(
+            List<UadpChunkFrame> chunks = [.. await UadpTestUtilities.EncodeChunksAsync(
                 message, context, maxNetworkMessageSize: 64, securityOverhead: 0,
-                securityEnabled: false, fallbackSequenceNumber: 1)];
+                securityEnabled: false, fallbackSequenceNumber: 1).ConfigureAwait(false)];
             if (reverse)
             {
                 chunks.Reverse();
@@ -540,7 +541,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
         }
 
         [Test]
-        public void EncodeChunksSplitsEveryDataSetMessageSeparately()
+        public async Task EncodeChunksSplitsEveryDataSetMessageSeparatelyAsync()
         {
             UadpNetworkMessage message = CreateMessage(fieldBytes: 100) with
             {
@@ -550,9 +551,9 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
                     CreateDataSetMessage(22, 100)
                 ]
             };
-            IReadOnlyList<UadpChunkFrame> chunks = UadpTestUtilities.EncodeChunks(
+            IReadOnlyList<UadpChunkFrame> chunks = await UadpTestUtilities.EncodeChunksAsync(
                 message, UadpTestUtilities.NewContext(), maxNetworkMessageSize: 64, securityOverhead: 0,
-                securityEnabled: false, fallbackSequenceNumber: 1);
+                securityEnabled: false, fallbackSequenceNumber: 1).ConfigureAwait(false);
 
             var writers = new HashSet<ushort>();
             foreach (UadpChunkFrame chunk in chunks)
@@ -564,7 +565,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
         }
 
         [Test]
-        public void EncodeChunksGivesEveryChunkNetworkMessageItsOwnSequenceNumber()
+        public async Task EncodeChunksGivesEveryChunkNetworkMessageItsOwnSequenceNumberAsync()
         {
             // Part 14 Table 154 / §7.2.3: each NetworkMessage carries a new
             // SequenceNumber; §6.3.1.3.4: the NetworkMessages a group is
@@ -588,7 +589,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
             };
             int reserved = 0;
             int nextSequenceNumber = 41;
-            IReadOnlyList<UadpChunkFrame> chunks = UadpTestUtilities.EncodeChunks(
+            IReadOnlyList<UadpChunkFrame> chunks = await UadpTestUtilities.EncodeChunksAsync(
                 message, UadpTestUtilities.NewContext(), maxNetworkMessageSize: 64, securityOverhead: 0,
                 securityEnabled: false, fallbackSequenceNumber: 1,
                 reserveNetworkSequenceNumbers: count =>
@@ -597,7 +598,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
                     int first = nextSequenceNumber;
                     nextSequenceNumber += count;
                     return (ushort)first;
-                });
+                }).ConfigureAwait(false);
 
             Assert.That(chunks, Has.Count.GreaterThan(2));
             Assert.That(reserved, Is.EqualTo(chunks.Count - 1));
@@ -615,16 +616,16 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
         }
 
         [Test]
-        public void EncodeChunksSplitsADataSetMessageLargerThanTheSizesFieldRange()
+        public async Task EncodeChunksSplitsADataSetMessageLargerThanTheSizesFieldRangeAsync()
         {
             // Part 14 §7.2.4.5.3 Table 161: a DataSetMessage that exceeds the
             // payload size is split into chunks, also above 65535 bytes (the
             // UInt16 Sizes field is only written for more than one message).
             UadpNetworkMessage message = CreateMessage(fieldBytes: 70000);
             PubSubNetworkMessageContext context = UadpTestUtilities.NewContext();
-            IReadOnlyList<UadpChunkFrame> chunks = UadpTestUtilities.EncodeChunks(
+            IReadOnlyList<UadpChunkFrame> chunks = await UadpTestUtilities.EncodeChunksAsync(
                 message, context, maxNetworkMessageSize: 1400, securityOverhead: 0,
-                securityEnabled: false, fallbackSequenceNumber: 1);
+                securityEnabled: false, fallbackSequenceNumber: 1).ConfigureAwait(false);
 
             var reassembler = new UadpReassembler();
             byte[]? rebuilt = null;
@@ -650,7 +651,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
         }
 
         [Test]
-        public void EncodeChunksSplitsABatchWithADataSetMessageBeyondTheSizesFieldRange()
+        public async Task EncodeChunksSplitsABatchWithADataSetMessageBeyondTheSizesFieldRangeAsync()
         {
             // The batch itself cannot be encoded (UInt16 Sizes), but every
             // DataSetMessage is chunked on its own.
@@ -662,9 +663,9 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
                     CreateDataSetMessage(22, 10)
                 ]
             };
-            IReadOnlyList<UadpChunkFrame> chunks = UadpTestUtilities.EncodeChunks(
+            IReadOnlyList<UadpChunkFrame> chunks = await UadpTestUtilities.EncodeChunksAsync(
                 message, UadpTestUtilities.NewContext(), maxNetworkMessageSize: 1400, securityOverhead: 0,
-                securityEnabled: false, fallbackSequenceNumber: 1);
+                securityEnabled: false, fallbackSequenceNumber: 1).ConfigureAwait(false);
 
             var writers = new HashSet<ushort>();
             foreach (UadpChunkFrame chunk in chunks)
@@ -678,7 +679,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
         }
 
         [Test]
-        public void EncodeChunksSplitsMoreDataSetMessagesThanThePayloadHeaderCountHolds()
+        public async Task EncodeChunksSplitsMoreDataSetMessagesThanThePayloadHeaderCountHoldsAsync()
         {
             // The PayloadHeader Count is a Byte: 256 DataSetMessages do not fit
             // one batch, but each one is chunked on its own.
@@ -691,9 +692,9 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
             {
                 DataSetMessages = dataSetMessages
             };
-            IReadOnlyList<UadpChunkFrame> chunks = UadpTestUtilities.EncodeChunks(
+            IReadOnlyList<UadpChunkFrame> chunks = await UadpTestUtilities.EncodeChunksAsync(
                 message, UadpTestUtilities.NewContext(), maxNetworkMessageSize: 48, securityOverhead: 0,
-                securityEnabled: false, fallbackSequenceNumber: 1);
+                securityEnabled: false, fallbackSequenceNumber: 1).ConfigureAwait(false);
 
             var writers = new HashSet<ushort>();
             foreach (UadpChunkFrame chunk in chunks)
@@ -705,7 +706,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
         }
 
         [Test]
-        public void InterleavedChunksOfEventsWithoutSequenceNumbersReassembleSeparately()
+        public async Task InterleavedChunksOfEventsWithoutSequenceNumbersReassembleSeparatelyAsync()
         {
             // An event writer contributes several DataSetMessages of the same
             // size; the MessageSequenceNumber is all that tells their chunks apart.
@@ -728,9 +729,9 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
                 ]
             };
             PubSubNetworkMessageContext context = UadpTestUtilities.NewContext();
-            IReadOnlyList<UadpChunkFrame> chunks = UadpTestUtilities.EncodeChunks(
+            IReadOnlyList<UadpChunkFrame> chunks = await UadpTestUtilities.EncodeChunksAsync(
                 message, context, maxNetworkMessageSize: 64, securityOverhead: 0,
-                securityEnabled: false, fallbackSequenceNumber: ushort.MaxValue);
+                securityEnabled: false, fallbackSequenceNumber: ushort.MaxValue).ConfigureAwait(false);
             int half = chunks.Count / 2;
             Assert.That(chunks, Has.Count.EqualTo(2 * half).And.Count.GreaterThan(2));
 
@@ -760,7 +761,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
         }
 
         [Test]
-        public void EncodeChunksReservesNetworkMessageNumbersForEveryFurtherNetworkMessage()
+        public async Task EncodeChunksReservesNetworkMessageNumbersForEveryFurtherNetworkMessageAsync()
         {
             UadpNetworkMessage message = CreateMessage(fieldBytes: 100) with
             {
@@ -778,7 +779,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
                 ]
             };
             int next = 4;
-            IReadOnlyList<UadpChunkFrame> chunks = UadpTestUtilities.EncodeChunks(
+            IReadOnlyList<UadpChunkFrame> chunks = await UadpTestUtilities.EncodeChunksAsync(
                 message, UadpTestUtilities.NewContext(), maxNetworkMessageSize: 64, securityOverhead: 0,
                 securityEnabled: false, fallbackSequenceNumber: 1,
                 reserveNetworkMessageNumbers: count =>
@@ -786,7 +787,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
                     int first = next;
                     next += count;
                     return (ushort)first;
-                });
+                }).ConfigureAwait(false);
 
             for (int i = 0; i < chunks.Count; i++)
             {
