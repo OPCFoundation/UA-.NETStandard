@@ -1686,6 +1686,10 @@ namespace Opc.Ua.Server
                             {
                                 attached = true;
                             }
+                            else if (IsDeletedDuringHandoff(monitoredItem, binding, result.StatusCode))
+                            {
+                                // The client deleted the item before the replacement bound it; deletion owns cleanup.
+                            }
                             else
                             {
                                 MarkAttachFailure(monitoredItem);
@@ -1696,7 +1700,7 @@ namespace Opc.Ua.Server
                             }
                         }
                         catch (ServiceResultException ex) when (
-                            binding?.IsRemoved == true && ex.StatusCode == StatusCodes.BadMonitoredItemIdInvalid)
+                            IsDeletedDuringHandoff(monitoredItem, binding, ex.StatusCode))
                         {
                             // Native rollback owns cleanup; preserve any registration it retains for retry.
                         }
@@ -1732,7 +1736,10 @@ namespace Opc.Ua.Server
                                     monitoredItem,
                                     sourceRevision,
                                     ct).ConfigureAwait(false);
-                                if (ServiceResult.IsBad(result))
+                                // BadMonitoredItemIdInvalid: the client deletion reached the replacement
+                                // first and already removed its registration.
+                                if (ServiceResult.IsBad(result) &&
+                                    result.StatusCode != StatusCodes.BadMonitoredItemIdInvalid)
                                 {
                                     failures.Add(new ServiceResultException(result));
                                 }
@@ -1746,6 +1753,19 @@ namespace Opc.Ua.Server
                 }
 
                 return failures;
+            }
+
+            /// <summary>
+            /// Whether an adoption status reports a client deletion that raced the handoff,
+            /// rather than a failure of an item the client still owns.
+            /// </summary>
+            private bool IsDeletedDuringHandoff(
+                IMonitoredItem monitoredItem,
+                IMonitoredItemGenerationBinding? binding,
+                StatusCode statusCode)
+            {
+                return statusCode == StatusCodes.BadMonitoredItemIdInvalid &&
+                    (binding?.IsRemoved == true || !IsOwnedBySubscription(monitoredItem));
             }
 
             /// <summary>

@@ -61,37 +61,34 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Captures a built-in epoch or a principal-and-grants snapshot for a custom Session implementation.
+        /// Captures the current authorization epoch of a session.
         /// </summary>
+        /// <returns>
+        /// The epoch, or <c>null</c> for no session, a session without an identity token, or an
+        /// <see cref="ISession"/> that no <see cref="SessionManager"/> created.
+        /// </returns>
         internal static NotificationAuthorization? Capture(ISession? session)
         {
-            if (session is Session concreteSession)
-            {
-                return concreteSession.NotificationAuthorization;
-            }
-            return session?.IdentityToken != null && session.Identity != null
-                ? new NotificationAuthorization(
-                    session.IdentityToken, session.Identity, session.EffectiveIdentity ?? session.Identity,
-                    session.ClientApplicationUri)
-                : null;
+            return Session.Resolve(session)?.NotificationAuthorization;
         }
 
         /// <summary>
-        /// Checks provenance at the final admission boundary, failing closed while built-in grants are stale.
+        /// Checks provenance at the final admission boundary, failing closed while the grants are stale and for an
+        /// <see cref="ISession"/> that no <see cref="SessionManager"/> created.
         /// </summary>
+        /// <remarks>
+        /// Without a session (a subscription whose session is gone) there are no grants a later activation could
+        /// revoke: an authorization captured without a session stays current.
+        /// </remarks>
         internal static bool IsCurrent(ISession? session, NotificationAuthorization? authorization)
         {
-            if (session?.IsIdentityStale == true)
+            if (session is null)
             {
-                return false;
+                return authorization is null;
             }
-            NotificationAuthorization? current = Capture(session);
-            if (session is Session)
-            {
-                return authorization != null && ReferenceEquals(authorization, current);
-            }
-            return ReferenceEquals(authorization, current) ||
-                (authorization != null && current != null && authorization.IsEquivalentTo(current, sameSession: true));
+            return authorization != null &&
+                Session.Resolve(session) is { IsIdentityStale: false } runtime &&
+                ReferenceEquals(authorization, runtime.NotificationAuthorization);
         }
 
         /// <summary>The authenticated token type.</summary>

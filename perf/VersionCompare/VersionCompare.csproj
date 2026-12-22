@@ -6,7 +6,7 @@
     same machine, runtime and configuration. The stack and the 1.5 and 2.0 namespaces share
     assembly names, so every version is its own build and its own process.
 
-      -p:UaVersion=<version>   the NuGet packages of that version (default 2.0.3)
+      -p:UaVersion=<version>   the NuGet packages of that version (default 2.0.4)
       -p:UaSource=<checkout>   project references into another checkout instead (an unreleased
                                version, for example a release branch)
 
@@ -26,7 +26,7 @@
     <IsPackable>false</IsPackable>
     <IsTestProject>false</IsTestProject>
     <TieredPGO>true</TieredPGO>
-    <UaVersion Condition="'$(UaVersion)' == ''">2.0.3</UaVersion>
+    <UaVersion Condition="'$(UaVersion)' == ''">2.0.4</UaVersion>
     <DefineConstants Condition="$(UaVersion.StartsWith('1.')) And '$(UaSource)' == ''">$(DefineConstants);UA15</DefineConstants>
     <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
     <RunAnalyzers>false</RunAnalyzers>

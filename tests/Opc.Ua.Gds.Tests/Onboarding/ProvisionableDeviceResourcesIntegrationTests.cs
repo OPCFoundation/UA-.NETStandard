@@ -323,7 +323,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 var identity = new Mock<IUserIdentity>();
                 identity.SetupGet(value => value.GrantedRoleIds)
                     .Returns((ArrayOf<NodeId>)[Ua.ObjectIds.WellKnownRole_AuthenticatedUser]);
-                server.CurrentInstance.SessionManager.GetSession(requestHeader.AuthenticationToken)!
+                ((Opc.Ua.Server.Session)server.CurrentInstance.SessionManager.GetSession(requestHeader.AuthenticationToken)!)
                     .RefreshEffectiveIdentity(identity.Object);
                 DataValue fallbackRead = await ReadSingletonAsync(
                     server, requestHeader, secureChannelContext, cancellationToken).ConfigureAwait(false);
@@ -687,7 +687,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 var identity = new Mock<IUserIdentity>();
                 identity.SetupGet(value => value.GrantedRoleIds)
                     .Returns((ArrayOf<NodeId>)[Ua.ObjectIds.WellKnownRole_AuthenticatedUser]);
-                server.CurrentInstance.SessionManager.GetSession(requestHeader.AuthenticationToken)!
+                ((Opc.Ua.Server.Session)server.CurrentInstance.SessionManager.GetSession(requestHeader.AuthenticationToken)!)
                     .RefreshEffectiveIdentity(identity.Object);
 
                 var singletonId = new NodeId(29879u);

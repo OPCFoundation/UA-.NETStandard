@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
 using Moq;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests
@@ -17,7 +18,7 @@ namespace Opc.Ua.Server.Tests
     public class SessionPublishQueueBenchmarks
     {
         private Mock<IServerInternal> m_serverMock = null!;
-        private Mock<ISession> m_sessionMock = null!;
+        private Session m_session = null!;
         private Mock<ISubscriptionManager> m_subscriptionManagerMock = null!;
         private ITelemetryContext m_telemetry = null!;
 
@@ -29,21 +30,21 @@ namespace Opc.Ua.Server.Tests
         {
             m_telemetry = NUnitTelemetryContext.Create();
             m_serverMock = new Mock<IServerInternal>();
-            m_sessionMock = new Mock<ISession>();
             m_subscriptionManagerMock = new Mock<ISubscriptionManager>();
 
             m_serverMock.Setup(s => s.Telemetry).Returns(m_telemetry);
             m_serverMock.Setup(s => s.SubscriptionManager).Returns(m_subscriptionManagerMock.Object);
+            m_serverMock.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
 
-            m_sessionMock.Setup(s => s.Id).Returns(new NodeId(Guid.NewGuid()));
-            m_sessionMock.Setup(s => s.IsSecureChannelValid(It.IsAny<string>())).Returns(true);
+            m_session = TestSessions.Create(
+                m_serverMock.Object, sessionId: new NodeId(Guid.NewGuid()), secureChannelId: "channel1");
         }
 
         [Benchmark]
         public async Task Concurrency_MultipleRequestsAndSubscriptions()
         {
             int maxPublishRequests = NumItems * 2;
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, maxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, maxPublishRequests);
 
             var subs = new List<Mock<ISubscriptionPublishPipeline>>();
             for (int i = 0; i < NumItems; i++)

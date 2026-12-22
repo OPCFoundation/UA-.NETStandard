@@ -28,6 +28,7 @@ namespace Opc.Ua.Server.Tests.Compliance
     {
         internal const string Ns = Quickstarts.ReferenceServer.Namespaces.ReferenceServer;
         internal const int MinBrowseContinuationPoints = 50;
+        internal const int MaxSubscriptions = 50;
         internal const string AdminUser = "sysadmin";
         internal const string AdminPassword = "demo";
         internal const string User1 = "user1";
@@ -53,6 +54,9 @@ namespace Opc.Ua.Server.Tests.Compliance
 
             // View Minimum Continuation Point 50 needs fifty browse continuation points.
             m_fixture.Config.ServerConfiguration!.MaxBrowseContinuationPoints = MinBrowseContinuationPoints;
+
+            // small enough for a test to reach the limit the server announces per session.
+            m_fixture.Config.ServerConfiguration.MaxSubscriptionCount = MaxSubscriptions;
             m_fixture.Config.ServerConfiguration!.UserTokenPolicies =
             [
                 new UserTokenPolicy(UserTokenType.Anonymous),

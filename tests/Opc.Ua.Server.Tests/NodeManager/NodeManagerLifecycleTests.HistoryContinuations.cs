@@ -352,7 +352,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             bool shutdown = false;
             try
             {
-                ISession serverSession = m_server.CurrentInstance.SessionManager.GetSessions()
+                var serverSession = (Session)m_server.CurrentInstance.SessionManager.GetSessions()
                     .Single(candidate => candidate.Id == session.SessionId);
                 var holder = (SessionContinuationPoints)serverSession.ContinuationPoints;
                 HistoryReadResult page = await ReadLifecycleHistoryAsync(

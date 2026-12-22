@@ -245,8 +245,17 @@ silently returning the stored value. Every service uses the asynchronous path.
 | `GenericMethodCalledEventHandler*`, `MethodCalledWithResultEventHandlerAsync` | `MethodCallHandler` |
 | sync `MethodState.Call(...)` | `await MethodState.CallAsync(...)` |
 
-`OnCallValidationFailedAsync`, `OnReadExecutable` and `OnReadUserExecutable`
-are unchanged.
+`OnCallValidationFailedAsync` takes the typed context too:
+`ValueTask (NodeCallbackContext, MethodState, NodeId objectId, ArrayOf<Variant> inputs, ServiceResult error)`.
+The `ISystemContext` is `context.SystemContext` and the separate
+`CancellationToken` parameter is `context.CancellationToken`.
+`OnReadExecutable` and `OnReadUserExecutable` are unchanged.
+
+A generated method type's typed `OnCall` reads through to the untyped
+`MethodState.OnCall` slot. Once code assigns `((MethodState)x).OnCall` directly,
+the typed getter returns null instead of the handler it no longer calls. Code
+that wraps a typed handler keeps its own reference to it, and an "is the method
+bound" check reads the untyped slot: `((MethodState)x).OnCall != null`.
 
 ### Typed callback context
 
@@ -277,6 +286,23 @@ middleware (manager before, node before, the access, node after, manager
 after). The AnalogItem InstrumentRange check that `AsyncCustomNodeManager`
 used to hard-code is now `InstrumentRangeMiddleware`, the first middleware of
 every manager.
+
+Middleware is synchronous by design, so that external reads can be batched.
+On a Read, a value read of a variable with an `ExternalValueSource` and no node
+middleware is deferred: the manager runs its `OnReading` hook, calls each
+provider once with all deferred reads, then runs `OnRead` for each of them in
+request order. A variable with node middleware is read individually. A
+`next()` chain or an awaited hook could not batch. Writes are not batched:
+each write runs its pre hooks, the write (a one-element batch for an external
+source) and its post hooks before the next write starts. Put asynchronous work
+in a value source (`CallbackValueSource` or `ExternalValueSource`), not in
+middleware.
+
+Manager middleware runs on the Read and Write services only. It does not run
+when a monitored item samples a node, so sampling stays off the per-operation
+hook path. A check that must hold for every caller, sampling included, belongs
+on the node (`NodeState.UseMiddleware`), which runs inside
+`ReadAttribute[Async]` / `WriteAttribute[Async]`.
 
 ### Fluent API
 
@@ -378,7 +404,15 @@ is exposed to sources as `ValueReadRequest.CachedAt`. See
   A placeholder binding meant to be replaced the same way calls
   `MethodState.MarkOnCallAsDefault()`.
 - A method that declares no `OutputArguments` returns no outputs unless its
-  handler calls `MethodCall.SetUndeclaredOutputArguments`.
+  handler calls `MethodCall.SetUndeclaredOutputArguments`. Outputs past the
+  declared count are dropped (this affects LADS and Vision handlers that used
+  to append to a `List<Variant>`).
+- A variable whose source has no writer (`CallbackValueSource` without a write
+  callback, `ExternalValueSource { Writable = false }`) stores written values,
+  as a variable with only a read handler did in 2.0. To make it read-only,
+  restrict the access level, override `ValidateValueWrite` or add write
+  middleware. Each such stored write is logged at Debug level, to catch a
+  forgotten write binding.
 - A value read whose source reports a Bad result keeps the source timestamp
   the source returned.
 - `IMasterNodeManager` declares `RegisterNamespaceManagerAsync` and
