@@ -347,14 +347,16 @@ namespace Opc.Ua.Server
         /// counts as data (Part 13 §3.1.7), rather than a sampling error, which is reported as it is.
         /// </summary>
         /// <remarks>
-        /// A sampled value has a SourceTimestamp, and its StatusCode is the error. A Read operation
-        /// level result (Part 4 §5.11.2.4 Table 49: unknown node, access denied, index range or
-        /// data encoding failures) is a sampling error even when the read path stamped a
-        /// SourceTimestamp on it.
+        /// A sampled value has a SourceTimestamp, and its StatusCode is the error. The error of a
+        /// read that failed says so (<see cref="ServiceResult.IsFailedRead"/>), also when the source
+        /// reported a SourceTimestamp with it. For a node manager that queues its own errors, a Read
+        /// operation level result (Part 4 §5.11.2.4 Table 49: unknown node, access denied, index
+        /// range or data encoding failures) is a sampling error as well.
         /// </remarks>
         internal static bool IsBadSample(in DataValue value, ServiceResult? error)
         {
             if (error == null ||
+                error.IsFailedRead ||
                 value.IsNull ||
                 value.SourceTimestamp == DateTimeUtc.MinValue ||
                 !StatusCode.IsBad(value.StatusCode) ||

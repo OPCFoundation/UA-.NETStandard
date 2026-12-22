@@ -77,6 +77,45 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The same code and SourceTimestamp are raw data when they are the StatusCode of a value the
+        /// source delivered, and a sampling error when the source reported a failed read.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task TimestampedReadIsASampleUnlessTheReadFailedAsync(bool failed)
+        {
+            var calculator = new Mock<IAggregateCalculator>();
+            calculator.Setup(value => value.QueueRawValue(It.IsAny<DataValue>())).Returns(true);
+            calculator.Setup(value => value.HasEndTimePassed(It.IsAny<DateTimeUtc>())).Returns(false);
+            DataValue none = default;
+            calculator.Setup(value => value.TryGetProcessedValue(It.IsAny<bool>(), out none)).Returns(false);
+
+            DateTimeUtc sourceTimestamp = s_startTime.AddMilliseconds(500);
+            var shared = new ServiceResult(StatusCodes.BadUnexpectedError);
+            ValueReadResult source = failed
+                ? new ValueReadResult(Variant.Null) { Result = shared, SourceTimestamp = sourceTimestamp }
+                : new ValueReadResult(new Variant(1.0), StatusCodes.BadUnexpectedError, sourceTimestamp);
+            var variable = new BaseDataVariableState(null);
+            (ServiceResult error, DataValue read) = variable.CompleteValueRead(
+                new SystemContext(telemetry: null!), default, source, new DataValue());
+            Assert.That(read.SourceTimestamp, Is.EqualTo(sourceTimestamp));
+            Assert.That(shared.IsFailedRead, Is.False, "The result of the source was changed.");
+
+            using var fixture = await Fixture.CreateAsync(calculator.Object, s_startTime, 1000).ConfigureAwait(false);
+            fixture.Item.QueueValue(read, error);
+
+            calculator.Verify(
+                value => value.QueueRawValue(It.IsAny<DataValue>()),
+                failed ? Times.Never() : Times.Once());
+            List<DataValue> published = fixture.Publish();
+            Assert.That(published, Has.Count.EqualTo(failed ? 1 : 0));
+            if (failed)
+            {
+                Assert.That(published[0].StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+            }
+        }
+
+        /// <summary>
         /// End to end with the standard PercentBad calculator: Good at 0 ms, Bad at 500 ms and the
         /// late bound at 1000 ms make the first interval 50 % Bad. Before the fix the Bad sample was
         /// published raw and the interval was 0 % Bad.

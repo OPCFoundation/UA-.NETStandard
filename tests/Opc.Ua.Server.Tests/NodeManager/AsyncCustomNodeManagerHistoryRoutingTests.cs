@@ -989,10 +989,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             try
             {
-                await lookupStarted.Task.ConfigureAwait(false);
+                // an update that never asks the provider fails the test instead of hanging it.
+                await Task.WhenAny(lookupStarted.Task, update, Task.Delay(TimeSpan.FromSeconds(30))).ConfigureAwait(false);
+                Assert.That(lookupStarted.Task.IsCompleted, Is.True, "The provider was not asked for the history.");
 
                 // the write is canceled when it has to wait for the update.
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                 var writeErrors = new List<ServiceResult> { null! };
                 await h.Manager.WriteAsync(
                     h.OperationContext,
