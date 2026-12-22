@@ -78,6 +78,22 @@ namespace Opc.Ua.AI.Server
                             "A fallback must not reuse the primary inference provider.");
                     }
                 }
+                if (Settings.ExactInlineFallbackJurisdiction is { } jurisdiction)
+                {
+                    if (Primary.Provider is not IInlineFallbackPrimary ||
+                        Fallback is not { Provider: IInlineFallbackTarget } alternate ||
+                        string.IsNullOrWhiteSpace(jurisdiction) || jurisdiction != jurisdiction.Trim() ||
+                        string.Equals(jurisdiction, "unknown", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(jurisdiction, "on-premises", StringComparison.OrdinalIgnoreCase) ||
+                        !IsLocalExactBinding(Primary, jurisdiction) || !IsLocalExactBinding(alternate, jurisdiction) ||
+                        (!Primary.Options.RetainsInput && alternate.Options.RetainsInput) ||
+                        alternate.Options.MaxInlinePayloadSize < Primary.Options.MaxInlinePayloadSize)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadConfigurationError,
+                            "Exact inline fallback requires two compatible local providers and a known jurisdiction.");
+                    }
+                    SupportsExactInlineFallback = true;
+                }
                 admitted = true;
             }
             finally
@@ -103,6 +119,11 @@ namespace Opc.Ua.AI.Server
         /// Binding used for the fallback deployment, if configured and enabled.
         /// </summary>
         internal AIInferenceBinding? Fallback { get; }
+
+        /// <summary>
+        /// Whether the definition admitted an exact local inline fallback pair.
+        /// </summary>
+        internal bool SupportsExactInlineFallback { get; }
 
         /// <inheritdoc/>
         public void Dispose()
@@ -157,6 +178,13 @@ namespace Opc.Ua.AI.Server
                     $"The inference provider site does not match AI deployment '{deploymentId}'.");
             }
             return new AIInferenceBinding(deploymentId, provider, options, options.Models[0]);
+        }
+
+        private static bool IsLocalExactBinding(AIInferenceBinding binding, string jurisdiction)
+        {
+            return binding.Options.Site == InferenceSite.OnServer && binding.Provider.Site == InferenceSite.OnServer &&
+                !binding.Options.EgressPermitted && binding.Options.MaxInlinePayloadSize != 0 &&
+                string.Equals(binding.Options.DataJurisdiction, jurisdiction, StringComparison.Ordinal);
         }
 
         private static void DisposeProviders(IInferenceBackend? primary, IInferenceBackend? fallback)
