@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Security.Certificates;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests
@@ -375,7 +376,7 @@ namespace Opc.Ua.Server.Tests
         {
             using var fixture = new Fixture();
             fixture.SetupActivateSession(identityChanged: false, ByteString.From(new byte[32]), ServiceResult.Good);
-            fixture.Session.SetupGet(s => s.IsClosing).Returns(true);
+            Assert.That(fixture.Session.MarkClosing(), Is.True);
 
             ServiceResultException sre = await Assert.ThrowsAsync<ServiceResultException>(
                 () => fixture.ActivateSessionAsync().AsTask());
@@ -431,7 +432,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(SessionEstablishment.IsSecurityError(StatusCodes.BadTooManySessions), Is.False);
         }
 
-        private static System.Linq.Expressions.Expression<Func<ISessionManager, ValueTask<CreateSessionResult>>> NoCreateSession()
+        private static System.Linq.Expressions.Expression<Func<SessionManager, ValueTask<CreateSessionResult>>> NoCreateSession()
         {
             return m => m.CreateSessionAsync(
                 It.IsAny<OperationContext>(),
@@ -474,10 +475,16 @@ namespace Opc.Ua.Server.Tests
                 m_certificateManager = new CertificateManager(s_telemetry);
                 m_auditContext = new SystemContext(s_telemetry) { NamespaceUris = new NamespaceTable() };
 
-                Session.SetupGet(s => s.Id).Returns(SessionId);
-                Session.SetupGet(s => s.IsClosing).Returns(false);
-
                 ServerInternal.SetupGet(s => s.Telemetry).Returns(s_telemetry);
+                ServerInternal.SetupGet(s => s.NamespaceUris).Returns(new NamespaceTable());
+                Session = TestSessions.Create(ServerInternal.Object, sessionId: SessionId);
+                SessionManager = new Mock<SessionManager>(
+                    ServerInternal.Object,
+                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() });
+                // the session lookup is not virtual; the proxy answers it through the interface.
+                SessionManager.As<ISessionManager>()
+                    .Setup(m => m.GetSession(AuthenticationToken))
+                    .Returns(Session);
                 ServerInternal.SetupGet(s => s.SessionManager).Returns(SessionManager.Object);
                 ServerInternal.SetupGet(s => s.NodeManager).Returns(NodeManager.Object);
                 ServerInternal.SetupGet(s => s.Auditing).Returns(true);
@@ -489,7 +496,6 @@ namespace Opc.Ua.Server.Tests
                     .Setup(s => s.UpdateServerDiagnostics(It.IsAny<Action<ServerDiagnosticsSummaryDataType>>()))
                     .Callback<Action<ServerDiagnosticsSummaryDataType>>(update => update(Diagnostics));
 
-                SessionManager.Setup(m => m.GetSession(AuthenticationToken)).Returns(Session.Object);
                 NodeManager
                     .Setup(m => m.SessionActivatedAsync(
                         It.IsAny<OperationContext>(), It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
@@ -509,9 +515,9 @@ namespace Opc.Ua.Server.Tests
             public FakeHost Host { get; } = new();
             public FakeAdmission Admission { get; } = new();
             public Mock<IServerInternal> ServerInternal { get; } = new();
-            public Mock<ISessionManager> SessionManager { get; } = new();
+            public Mock<SessionManager> SessionManager { get; }
             public Mock<IMasterNodeManager> NodeManager { get; } = new();
-            public Mock<ISession> Session { get; } = new();
+            public Session Session { get; }
             public ServerDiagnosticsSummaryDataType Diagnostics { get; } = new();
             public List<AuditEventState> Audits { get; } = [];
             public bool Started
@@ -543,7 +549,7 @@ namespace Opc.Ua.Server.Tests
                     .Setup(NoCreateSession())
                     .ReturnsAsync(new CreateSessionResult
                     {
-                        Session = Session.Object,
+                        Session = Session,
                         SessionId = SessionId,
                         AuthenticationToken = AuthenticationToken,
                         ServerNonce = serverNonce,
@@ -618,6 +624,7 @@ namespace Opc.Ua.Server.Tests
             public void Dispose()
             {
                 m_certificateManager.Dispose();
+                Session.Dispose();
             }
 
             private readonly EndpointDescription m_endpoint;

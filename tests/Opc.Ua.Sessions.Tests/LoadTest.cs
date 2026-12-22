@@ -59,7 +59,7 @@ namespace Opc.Ua.Sessions.Tests
         public override Task OneTimeSetUpAsync()
         {
             SupportsExternalServerUrl = true;
-            UseSamplingGroupsInReferenceNodeManager = false;
+            ReferenceNodeManagerSamplingPolicy = ValueSamplingPolicy.Auto;
 
             // The many-sessions load test runs a selectable session count (500 by
             // default, up to 10000 for the largest stress case). Size the shared

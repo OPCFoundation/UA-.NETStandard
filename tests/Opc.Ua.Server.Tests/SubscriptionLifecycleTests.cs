@@ -7,6 +7,7 @@ using System.Linq;
 using System.Reflection;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests
@@ -21,7 +22,7 @@ namespace Opc.Ua.Server.Tests
     public class SubscriptionLifecycleTests
     {
         private Mock<IServerInternal> m_serverMock;
-        private Mock<ISession> m_sessionMock;
+        private Opc.Ua.Server.Session m_session;
         private Mock<IServerDiagnostics> m_diagnosticsMock;
         private Mock<IMonitoredItemQueueFactory> m_queueFactoryMock;
         private ITelemetryContext m_telemetry;
@@ -31,7 +32,6 @@ namespace Opc.Ua.Server.Tests
         {
             m_telemetry = NUnitTelemetryContext.Create();
             m_serverMock = new Mock<IServerInternal>();
-            m_sessionMock = new Mock<ISession>();
             m_diagnosticsMock = new Mock<IServerDiagnostics>();
             m_queueFactoryMock = new Mock<IMonitoredItemQueueFactory>();
 
@@ -50,11 +50,11 @@ namespace Opc.Ua.Server.Tests
             m_serverMock.Setup(s => s.DefaultSystemContext).Returns(new ServerSystemContext(m_serverMock.Object));
 
             var identity = new UserIdentity(new AnonymousIdentityToken());
-            m_sessionMock.Setup(s => s.Id).Returns(new NodeId(Guid.NewGuid()));
-            m_sessionMock.Setup(s => s.Identity).Returns(identity);
-            m_sessionMock.Setup(s => s.IdentityToken).Returns(identity.TokenHandler);
-            m_sessionMock.Setup(s => s.ClientApplicationUri).Returns(
-                "urn:localhost:opcfoundation.org:SubscriptionLifecycleTests");
+            m_session = TestSessions.Create(
+                m_serverMock.Object,
+                identity,
+                sessionId: new NodeId(Guid.NewGuid()),
+                clientApplicationUri: "urn:localhost:opcfoundation.org:SubscriptionLifecycleTests");
 
             m_diagnosticsMock
                 .Setup(d => d.CreateSubscriptionDiagnosticsAsync(
@@ -80,7 +80,7 @@ namespace Opc.Ua.Server.Tests
         {
             return new Subscription(
                 m_serverMock.Object,
-                m_sessionMock.Object,
+                m_session,
                 subscriptionId: 1,
                 publishingInterval: publishingInterval,
                 maxLifetimeCount: maxLifetimeCount,
@@ -93,7 +93,13 @@ namespace Opc.Ua.Server.Tests
 
         private OperationContext CreateOperationContext()
         {
-            return new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            return new OperationContext(m_session, DiagnosticsMasks.None);
+        }
+
+        [TearDown]
+        public void DisposeSession()
+        {
+            m_session?.Dispose();
         }
 
         /// <summary>
@@ -178,7 +184,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(
                 () => new Subscription(
                     server: null!,
-                    m_sessionMock.Object,
+                    m_session,
                     subscriptionId: 1,
                     publishingInterval: 1000,
                     maxLifetimeCount: 10,
@@ -295,7 +301,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(subscription.Session, Is.Not.Null);
 
-            subscription.SessionClosed(m_sessionMock.Object);
+            subscription.SessionClosed(m_session);
 
             Assert.That(subscription.Session, Is.Null);
         }
@@ -305,7 +311,7 @@ namespace Opc.Ua.Server.Tests
         {
             using Subscription subscription = CreateSubscription();
 
-            subscription.SessionClosed(m_sessionMock.Object);
+            subscription.SessionClosed(m_session);
 
             Assert.That(subscription.SessionId, Is.Default);
         }
@@ -315,7 +321,7 @@ namespace Opc.Ua.Server.Tests
         {
             using Subscription subscription = CreateSubscription();
 
-            subscription.SessionClosed(m_sessionMock.Object);
+            subscription.SessionClosed(m_session);
 
             Assert.That(subscription.Diagnostics.SessionId, Is.Default);
         }

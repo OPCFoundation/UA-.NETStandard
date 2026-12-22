@@ -188,7 +188,7 @@ namespace Opc.Ua.Subscriptions.Tests
             /// Enables sampling-group management for the test namespace.
             /// </summary>
             public SamplingManager(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, true, kNamespaceUri)
+                : base(server, configuration, ValueSamplingPolicy.Always, kNamespaceUri)
             {
             }
 

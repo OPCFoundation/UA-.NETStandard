@@ -28,6 +28,21 @@ namespace Opc.Ua.Server
     internal static class OptionSetWriteMerge
     {
         /// <summary>
+        /// Whether a written value may be an OptionSet that <see cref="Apply"/> merges with
+        /// the stored bits: a scalar OptionSet, or any array or matrix of Structures.
+        /// </summary>
+        /// <param name="written">The written value.</param>
+        public static bool MayMerge(Variant written)
+        {
+            if (written.IsNull || written.TypeInfo.BuiltInType != BuiltInType.ExtensionObject)
+            {
+                return false;
+            }
+            return !written.TypeInfo.IsScalar ||
+                (written.TryGetStructure<OptionSet>(out OptionSet? optionSet) && optionSet != null);
+        }
+
+        /// <summary>
         /// Validates an OptionSet written to <paramref name="variable"/> and replaces
         /// <paramref name="value"/> with the merged OptionSet(s).
         /// </summary>

@@ -4911,6 +4911,12 @@ namespace Opc.Ua.Client
 
                 m_logger.SessionREPLACINGChannelSessionId(SessionId);
 
+                // A failed recreate closes and releases the channel it owned, so the
+                // session can have no channel here. The replacement channel must not
+                // read MessageContext, which throws BadSecureChannelClosed without one.
+                IServiceMessageContext channelMessageContext = NullableTransportChannel?.MessageContext ??
+                    CreateMaintenanceRecoveryMessageContext();
+
                 if (connection != null)
                 {
                     ITransportChannel? transportChannel = NullableTransportChannel;
@@ -4935,7 +4941,7 @@ namespace Opc.Ua.Client
                                 ? CloneInstanceCertificateChain()
                                 : null,
 #pragma warning restore CA2000
-                            MessageContext,
+                            channelMessageContext,
                             securityPolicies: m_securityPolicies,
                             ct).ConfigureAwait(false);
 
@@ -4974,7 +4980,7 @@ namespace Opc.Ua.Client
                                 ? CloneInstanceCertificateChain()
                                 : null,
 #pragma warning restore CA2000
-                            MessageContext,
+                            channelMessageContext,
                             securityPolicies: m_securityPolicies,
                             ct).ConfigureAwait(false);
 

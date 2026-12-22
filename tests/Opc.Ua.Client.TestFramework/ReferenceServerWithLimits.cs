@@ -21,7 +21,7 @@ namespace Opc.Ua.Client.TestFramework
     /// with results where the server may allocate only a limited number of
     /// continuation points.
     /// To make this work some other classes must be derived and modified, as
-    /// well (see the ServerSessionWithLimits, SessionManagerWithLimits and
+    /// well (see the SessionManagerWithLimits and
     /// MasterNodeManagerWithLimits classes).
     /// </para>
     /// <para>
@@ -69,13 +69,9 @@ namespace Opc.Ua.Client.TestFramework
                 maxNumberOfContinuationPoints;
             foreach (Server.ISession session in SessionManagerForTest.GetSessions().ToList())
             {
-                try
+                if (Server.Session.Resolve(session) is { } serverSession)
                 {
-                    ((ServerSessionWithLimits)session).SetMaxNumberOfContinuationPoints(
-                        maxNumberOfContinuationPoints);
-                }
-                catch
-                {
+                    serverSession.MaxBrowseContinuationPoints = (int)maxNumberOfContinuationPoints;
                 }
             }
         }
@@ -96,112 +92,15 @@ namespace Opc.Ua.Client.TestFramework
     }
 
     /// <summary>
-    /// provide a means to set the maximum number of browse continuation points to
-    /// the (Server) session.
-    /// </summary>
-    public class ServerSessionWithLimits : Server.Session
-    {
-        public ServerSessionWithLimits(
-            OperationContext context,
-            IServerInternal server,
-            Certificate serverCertificate,
-            NodeId authenticationToken,
-            ByteString clientNonce,
-            Nonce serverNonce,
-            string sessionName,
-            ApplicationDescription clientDescription,
-            string endpointUrl,
-            Certificate clientCertificate,
-            CertificateCollection clientCertificateChain,
-            double sessionTimeout,
-            uint maxResponseMessageSize,
-            double maxRequestAge,
-            int maxBrowseContinuationPoints,
-            int maxHistoryContinuationPoints)
-            : base(
-                context,
-                server,
-                serverCertificate,
-                authenticationToken,
-                clientNonce,
-                serverNonce,
-                sessionName,
-                clientDescription,
-                endpointUrl,
-                clientCertificate,
-                clientCertificateChain,
-                sessionTimeout,
-                maxBrowseContinuationPoints,
-                maxHistoryContinuationPoints)
-        {
-        }
-
-        public void SetMaxNumberOfContinuationPoints(uint maxNumberOfContinuationPoints)
-        {
-            MaxBrowseContinuationPoints = (int)maxNumberOfContinuationPoints;
-        }
-    }
-
-    /// <summary>
-    /// ensures that the (Server) session is the derived one for the test.
+    /// The session manager of the reference server with limits.
     /// </summary>
     public class SessionManagerWithLimits : SessionManager
     {
-        private readonly IServerInternal m_4TestServer;
-        private readonly int m_4TestMaxRequestAge;
-        private readonly int m_4TestMaxBrowseContinuationPoints;
-        private readonly int m_4TestMaxHistoryContinuationPoints;
-
         public SessionManagerWithLimits(
             IServerInternal server,
             ApplicationConfiguration configuration)
             : base(server, configuration)
         {
-            m_4TestServer = server;
-            m_4TestMaxRequestAge = configuration.ServerConfiguration!.MaxRequestAge;
-            m_4TestMaxBrowseContinuationPoints = configuration.ServerConfiguration
-                .MaxBrowseContinuationPoints;
-            m_4TestMaxHistoryContinuationPoints = configuration.ServerConfiguration
-                .MaxHistoryContinuationPoints;
-        }
-
-        /// <summary>
-        /// TBD - Remove unused parameter.
-        /// </summary>
-        protected override Server.ISession CreateSession(
-            OperationContext context,
-            IServerInternal server,
-            Certificate serverCertificate,
-            NodeId sessionCookie,
-            ByteString clientNonce,
-            Nonce serverNonce,
-            string sessionName,
-            ApplicationDescription clientDescription,
-            string endpointUrl,
-            Certificate clientCertificate,
-            CertificateCollection clientCertificateChain,
-            double sessionTimeout,
-            uint maxResponseMessageSize,
-            int maxRequestAge, // TBD - Remove unused parameter.
-            int maxContinuationPoints)
-        {
-            return new ServerSessionWithLimits(
-                context,
-                m_4TestServer,
-                serverCertificate,
-                sessionCookie,
-                clientNonce,
-                serverNonce,
-                sessionName,
-                clientDescription,
-                endpointUrl,
-                clientCertificate,
-                clientCertificateChain,
-                sessionTimeout,
-                maxResponseMessageSize,
-                m_4TestMaxRequestAge,
-                m_4TestMaxBrowseContinuationPoints,
-                m_4TestMaxHistoryContinuationPoints);
         }
     }
 
