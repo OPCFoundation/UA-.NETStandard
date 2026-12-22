@@ -3,6 +3,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
 using Alarms;
 using NUnit.Framework;
 using Opc.Ua.Tests;
@@ -56,6 +59,58 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(bands, Is.EquivalentTo(s_limitStates),
                 "One simulation period must visit every limit state.");
+        }
+
+        [Test]
+        public async Task RateSourceNeverPairsASampleWithTheTimestampOfAnotherAsync()
+        {
+            // A client computes the rate from two values and their source timestamps.
+            const int requiredChanges = 10_000;
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var context = new SystemContext(telemetry);
+            var variable = new BaseDataVariableState(null) { Value = -1.0 };
+            var controller = new RateOfChangeAlarmController(variable, 1000, false, telemetry);
+
+            using var done = new CancellationTokenSource();
+            int changes = 0;
+            Task<int> reader = Task.Run(() =>
+            {
+                int torn = 0;
+                ValueReadRequest last = variable.CreateValueReadRequest(default, default);
+                while (!done.IsCancellationRequested)
+                {
+                    ValueReadRequest read = variable.CreateValueReadRequest(default, default);
+                    if (read.CachedValue != last.CachedValue == (read.CachedTimestamp == last.CachedTimestamp))
+                    {
+                        torn++;
+                    }
+                    if (read.CachedValue != last.CachedValue)
+                    {
+                        Interlocked.Increment(ref changes);
+                    }
+                    last = read;
+                }
+                return torn;
+            });
+            try
+            {
+                // Write until the reader saw enough samples change, however late it starts.
+                var elapsed = Stopwatch.StartNew();
+                for (int i = 0;
+                    Volatile.Read(ref changes) < requiredChanges && elapsed.Elapsed < TimeSpan.FromSeconds(30);
+                    i++)
+                {
+                    controller.AddManualSample(context, i, StatusCodes.Good);
+                }
+            }
+            finally
+            {
+                done.Cancel();
+            }
+
+            int tornReads = await reader.ConfigureAwait(false);
+            Assert.That(changes, Is.GreaterThanOrEqualTo(requiredChanges), "Samples the reader saw change");
+            Assert.That(tornReads, Is.Zero);
         }
 
         [Test]
