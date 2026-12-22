@@ -904,6 +904,7 @@ namespace Opc.Ua.PubSub.Tests.Connections
                     new UadpNetworkMessage(),
                     context,
                     null,
+                    null,
                     CancellationToken.None).ConfigureAwait(false));
 
             Assert.That(

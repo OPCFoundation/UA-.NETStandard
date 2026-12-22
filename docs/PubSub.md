@@ -1099,8 +1099,11 @@ in full:
   DataSetMessages as fit. Only a DataSetMessage that does not fit a
   NetworkMessage on its own is cut into ChunkData fragments at the
   byte level, and each such DataSetMessage is encoded and chunked
-  separately. The receive side reassembles the fragments via
-  `UadpReassembler`. Every chunk NetworkMessage carries the
+  separately. A batch without a PayloadHeader (such as
+  UADP-Periodic-Fixed) is always sent as chunks when it is too large,
+  because its DataSetMessages are identified by position and only a
+  chunk carries the DataSetWriterId. The receive side reassembles the
+  fragments via `UadpReassembler`. Every chunk NetworkMessage carries the
   PayloadHeader with the DataSetWriterId of its DataSetMessage
   (Table 158). This holds also for WriterGroups configured without a
   PayloadHeader, such as UADP-Periodic-Fixed. Chunks keep the broker

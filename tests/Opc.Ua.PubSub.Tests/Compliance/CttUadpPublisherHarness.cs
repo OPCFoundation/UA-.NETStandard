@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using Opc.Ua.PubSub.Application;
 using Opc.Ua.PubSub.DataSets;
+using Opc.Ua.PubSub.Diagnostics;
 using Opc.Ua.PubSub.Encoding;
 using Opc.Ua.PubSub.Groups;
 using Opc.Ua.PubSub.Security;
@@ -28,7 +29,10 @@ namespace Opc.Ua.PubSub.Tests.Compliance
         /// <summary>WriterGroup SecurityMode (CTT setting MaximumSupportedSecurityMode).</summary>
         public MessageSecurityMode SecurityMode { get; init; } = MessageSecurityMode.None;
 
-        /// <summary>PublisherId type: UInt16 or UInt64 (CTT setting Preferred PublisherId Type).</summary>
+        /// <summary>
+        /// PublisherId type: UInt16 or UInt64 (CTT setting Preferred PublisherId
+        /// Type), or Byte, which needs no ExtendedFlags1 (PublisherId 7).
+        /// </summary>
         public BuiltInType PublisherIdType { get; init; } = BuiltInType.UInt64;
 
         /// <summary>WriterGroup MaxNetworkMessageSize (4096, or Chunking_MaxNetworkMessageSize).</summary>
@@ -55,6 +59,9 @@ namespace Opc.Ua.PubSub.Tests.Compliance
         /// distributes the DataSetMessages by size.
         /// </summary>
         public bool UnassignedNetworkMessageNumbers { get; init; }
+
+        /// <summary>MaxStringLength of the String fields (0 = the CTT default of 20); RawData pads to it.</summary>
+        public uint MaxStringLength { get; init; }
 
         /// <summary>Gives every DataSet its own DataSetClassId and sends it in the NetworkMessage header.</summary>
         public bool DistinctDataSetClassIds { get; init; }
@@ -139,6 +146,19 @@ namespace Opc.Ua.PubSub.Tests.Compliance
 
             var writers = new List<DataSetWriterDataType>();
             bool secured = options.SecurityMode > MessageSecurityMode.None;
+            if (options.MaxStringLength > 0)
+            {
+                foreach (CttTestDataSet dataSet in dataSets)
+                {
+                    foreach (FieldMetaData field in dataSet.MetaData.Fields)
+                    {
+                        if (field.BuiltInType == (byte)BuiltInType.String)
+                        {
+                            field.MaxStringLength = options.MaxStringLength;
+                        }
+                    }
+                }
+            }
             int publisherIdSize = options.PublisherIdType == BuiltInType.UInt16 ? 2 : 8;
             // The CTT computes the offsets for a UInt64 PublisherId: 2 flag
             // bytes + 8 PublisherId + 11 GroupHeader = 21, plus a 14 byte
@@ -260,9 +280,12 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                 Name = "CTTGeneratedConnection",
                 Enabled = true,
                 TransportProfileUri = Profiles.PubSubUdpUadpTransport,
-                PublisherId = options.PublisherIdType == BuiltInType.UInt16
-                    ? new Variant((ushort)PublisherIdValue)
-                    : new Variant(PublisherIdValue),
+                PublisherId = options.PublisherIdType switch
+                {
+                    BuiltInType.Byte => new Variant((byte)7),
+                    BuiltInType.UInt16 => new Variant((ushort)PublisherIdValue),
+                    _ => new Variant(PublisherIdValue)
+                },
                 Address = new ExtensionObject(new NetworkAddressUrlDataType
                 {
                     NetworkInterface = string.Empty,
@@ -355,6 +378,12 @@ namespace Opc.Ua.PubSub.Tests.Compliance
             return transport.Snapshot()
                 .Where(UadpFrameDissector.IsDataSetNetworkMessage)
                 .ToList();
+        }
+
+        /// <summary>Reads a diagnostics counter of the publisher.</summary>
+        public long ReadCounter(PubSubDiagnosticsCounterKind kind)
+        {
+            return m_application.Diagnostics.Read(kind);
         }
 
         /// <summary>

@@ -27,12 +27,7 @@ namespace Opc.Ua.PubSub.Tests.Compliance
         private const uint ChunkingMaxNetworkMessageSize = 64;
 
         // A secured chunk also carries the 14 byte SecurityHeader and the 32 byte signature.
-        private const uint SecuredChunkingMaxNetworkMessageSize = 100;
-
-        // The DataSets whose DataSetMessage does not fit one NetworkMessage of
-        // the sizes above. Smaller DataSetMessages are sent in regular
-        // NetworkMessages (Part 14 §6.3.1.1.3), see UadpPublisherDistributionTests.
-        private static readonly string[] s_chunkedDataSets = ["Strings", "MixedDataTypes"];
+        private const uint SecuredChunkingMaxNetworkMessageSize = 128;
 
         [Test]
         [Property("Compliance", Cu + "001")]
@@ -40,7 +35,7 @@ namespace Opc.Ua.PubSub.Tests.Compliance
         {
             IReadOnlyList<UadpDissectedMessage> chunks = await CollectChunksAsync(1);
 
-            Assert.That(chunks, Has.Count.GreaterThan(s_chunkedDataSets.Length), "Every DataSetMessage must be split.");
+            Assert.That(chunks, Has.Count.GreaterThan(11), "Every DataSetMessage must be split.");
             foreach (UadpDissectedMessage chunk in chunks)
             {
                 Assert.That(chunk.ExtendedFlags1Flag, Is.True, "ExtendedFlags1 flag");
@@ -254,8 +249,7 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                 MaxNetworkMessageSize = mode == MessageSecurityMode.None
                     ? ChunkingMaxNetworkMessageSize
                     : SecuredChunkingMaxNetworkMessageSize,
-                SecurityMode = mode,
-                DataSetNames = s_chunkedDataSets
+                SecurityMode = mode
             });
         }
 

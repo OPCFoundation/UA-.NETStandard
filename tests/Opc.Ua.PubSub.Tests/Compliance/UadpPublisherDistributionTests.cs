@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.PubSub.Diagnostics;
 using Opc.Ua.PubSub.Encoding.Uadp;
 using Opc.Ua.Tests;
 
@@ -43,10 +44,18 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                     MaxNetworkMessageSize = (uint)maxNetworkMessageSize
                 }).ConfigureAwait(false);
 
+            long networkMessages = harness.ReadCounter(PubSubDiagnosticsCounterKind.SentNetworkMessages);
+            long dataSetMessages = harness.ReadCounter(PubSubDiagnosticsCounterKind.SentDataSetMessages);
             IReadOnlyList<byte[]> frames = await harness.CollectAsync(1).ConfigureAwait(false);
 
             Assert.That(frames, Has.Count.GreaterThan(1));
             Assert.That(frames, Has.Count.LessThan(dataSets.Count));
+            Assert.That(
+                harness.ReadCounter(PubSubDiagnosticsCounterKind.SentNetworkMessages) - networkMessages,
+                Is.EqualTo(frames.Count));
+            Assert.That(
+                harness.ReadCounter(PubSubDiagnosticsCounterKind.SentDataSetMessages) - dataSetMessages,
+                Is.EqualTo(dataSets.Count));
             var writerIds = new List<ushort>();
             for (int i = 0; i < frames.Count; i++)
             {
@@ -61,6 +70,87 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                 }
             }
             Assert.That(writerIds, Is.EqualTo(Enumerable.Range(1, dataSets.Count).Select(i => (ushort)i)));
+        }
+
+        [Test]
+        public async Task OversizedBatchWithoutPayloadHeaderIsSentAsIdentifiedChunksAsync()
+        {
+            // The fixed layout identifies a DataSetMessage by its position, so
+            // no piece of the batch may be sent without a DataSetWriterId, also
+            // when a DataSetMessage would fit on its own.
+            await using CttUadpPublisherHarness harness = await CttUadpPublisherHarness.StartAsync(
+                new CttUadpPublisherOptions { MaxNetworkMessageSize = 64 }).ConfigureAwait(false);
+            long networkMessages = harness.ReadCounter(PubSubDiagnosticsCounterKind.SentNetworkMessages);
+            long dataSetMessages = harness.ReadCounter(PubSubDiagnosticsCounterKind.SentDataSetMessages);
+
+            IReadOnlyList<byte[]> frames = await harness.CollectAsync(1).ConfigureAwait(false);
+
+            List<UadpPrefixInfo> prefixes = frames.Select(ReadPrefix).ToList();
+            Assert.That(prefixes.All(p => p.ChunkMessage), Is.True);
+            Assert.That(
+                prefixes.Select(p => p.ChunkDataSetWriterId!.Value).Distinct(),
+                Is.EqualTo(Enumerable.Range(1, harness.DataSets.Count).Select(i => (ushort)i)));
+            Assert.That(
+                harness.ReadCounter(PubSubDiagnosticsCounterKind.SentNetworkMessages) - networkMessages,
+                Is.EqualTo(frames.Count));
+            Assert.That(
+                harness.ReadCounter(PubSubDiagnosticsCounterKind.SentDataSetMessages) - dataSetMessages,
+                Is.EqualTo(harness.DataSets.Count));
+        }
+
+        [TestCase(MessageSecurityMode.None)]
+        [TestCase(MessageSecurityMode.SignAndEncrypt)]
+        public async Task BatchWithADataSetMessageBeyondTheSizesFieldRangeIsSentAsync(MessageSecurityMode mode)
+        {
+            // Two Strings of 40000 bytes exceed the UInt16 Sizes field, so the
+            // batch cannot be encoded as one NetworkMessage.
+            await using CttUadpPublisherHarness harness = await CttUadpPublisherHarness.StartAsync(
+                new CttUadpPublisherOptions
+                {
+                    SecurityMode = mode,
+                    UnassignedNetworkMessageNumbers = true,
+                    MaxStringLength = 40000,
+                    DataSetCount = 5,
+                    MaxNetworkMessageSize = 1400
+                }).ConfigureAwait(false);
+
+            IReadOnlyList<byte[]> frames = await harness.CollectAsync(1).ConfigureAwait(false);
+
+            Assert.That(frames.Max(f => f.Length), Is.LessThanOrEqualTo(1400));
+            List<UadpPrefixInfo> prefixes = frames.Select(ReadPrefix).ToList();
+            // Writers 1 to 3 fit one NetworkMessage, writer 4 is chunked, writer 5 follows.
+            Assert.That(prefixes[0].ChunkMessage, Is.False);
+            Assert.That(prefixes[0].PayloadCount, Is.EqualTo(3));
+            Assert.That(prefixes.Skip(1).Take(prefixes.Count - 2).All(p => p.ChunkMessage && p.ChunkDataSetWriterId == 4), Is.True);
+            Assert.That(prefixes, Has.Count.GreaterThan(50));
+            Assert.That(prefixes[^1].ChunkMessage, Is.False);
+            Assert.That(prefixes[^1].PayloadCount, Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task NetworkMessagesNeverExceedTheLimitAsync(
+            [Values(MessageSecurityMode.None, MessageSecurityMode.SignAndEncrypt)] MessageSecurityMode mode)
+        {
+            // A Byte PublisherId needs no ExtendedFlags1, but a secured message
+            // does; every limit in the range includes the exact-fit cases.
+            bool exactFit = false;
+            for (uint limit = 110; limit < 160; limit++)
+            {
+                await using CttUadpPublisherHarness harness = await CttUadpPublisherHarness.StartAsync(
+                    new CttUadpPublisherOptions
+                    {
+                        SecurityMode = mode,
+                        PublisherIdType = BuiltInType.Byte,
+                        UnassignedNetworkMessageNumbers = true,
+                        MaxNetworkMessageSize = limit
+                    }).ConfigureAwait(false);
+
+                IReadOnlyList<byte[]> frames = await harness.CollectAsync(1).ConfigureAwait(false);
+
+                Assert.That(frames.Max(f => f.Length), Is.LessThanOrEqualTo((int)limit));
+                exactFit |= frames.Any(f => f.Length == limit && !ReadPrefix(f).ChunkMessage);
+            }
+            Assert.That(exactFit, Is.True, "A NetworkMessage may use the limit completely.");
         }
 
         [TestCase(false)]
