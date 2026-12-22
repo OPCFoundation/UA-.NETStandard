@@ -375,6 +375,45 @@ namespace Opc.Ua.Wot
         }
 
         /// <summary>
+        /// Formats a generated type Thing Model identity from the authoritative owner and resolved native identifier.
+        /// </summary>
+        internal static string CreateTypeModelId(string modelUri, NodeId identifier)
+        {
+            (char kind, string value) = identifier switch
+            {
+                _ when identifier.TryGetValue(out uint number) => ('i', number.ToString(CultureInfo.InvariantCulture)),
+                _ when identifier.TryGetValue(out string text) => ('s', text),
+                _ when identifier.TryGetValue(out Guid guid) => ('g', guid.ToString("D", CultureInfo.InvariantCulture)),
+                _ when identifier.TryGetValue(out ByteString bytes) => ('b', Convert.ToBase64String(bytes.ToArray())),
+                _ => throw new ArgumentException("The type must have a concrete native identifier.", nameof(identifier))
+            };
+            return "urn:opcua:wot:model:" + EncodeDocumentIdComponent(modelUri) +
+                ":" + kind + "=" + EncodeDocumentIdComponent(value);
+        }
+
+        /// <summary>
+        /// Encodes the exact UTF-8 bytes for an identity component without interpreting existing escapes.
+        /// </summary>
+        internal static string EncodeDocumentIdComponent(string value)
+        {
+            var encoded = new StringBuilder(value.Length);
+            foreach (byte octet in s_documentIdEncoding.GetBytes(value))
+            {
+                if (octet is (>= (byte)'A' and <= (byte)'Z') or (>= (byte)'a' and <= (byte)'z') or
+                    (>= (byte)'0' and <= (byte)'9') or (byte)'-' or (byte)'.' or (byte)'_' or (byte)'~')
+                {
+                    encoded.Append((char)octet);
+                }
+                else
+                {
+                    const string hex = "0123456789ABCDEF";
+                    encoded.Append('%').Append(hex[octet >> 4]).Append(hex[octet & 15]);
+                }
+            }
+            return encoded.ToString();
+        }
+
+        /// <summary>
         /// Reads the single URI query component naming a target NodeId, decoding its value once.
         /// The remaining endpoint retains other query components and excludes the fragment.
         /// </summary>
@@ -598,5 +637,8 @@ namespace Opc.Ua.Wot
             }
             return builder.ToString();
         }
+
+        /// <summary>Strict UTF-8 prevents lossy identities for malformed strings.</summary>
+        private static readonly UTF8Encoding s_documentIdEncoding = new(false, true);
     }
 }
