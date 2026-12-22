@@ -38,15 +38,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             var identity = new Mock<IUserIdentity>();
             identity.SetupGet(value => value.GrantedRoleIds).Returns([ObjectIds.WellKnownRole_Anonymous]);
-            var session = new Mock<ISession>();
-            session.SetupGet(value => value.Id).Returns(new NodeId(1));
-            session.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
-            session.SetupGet(value => value.SecureChannelId).Returns("sample-channel");
-            session.SetupGet(value => value.EndpointDescription)
-                .Returns(new EndpointDescription { SecurityMode = MessageSecurityMode.SignAndEncrypt });
-            session.SetupGet(value => value.PreferredLocales).Returns([]);
-            session.Setup(value => value.CaptureIdentityRefreshSnapshot())
-                .Returns(() => new IdentityRefreshSnapshot(identity.Object, 0));
+            identity.SetupGet(value => value.TokenHandler).Returns(new AnonymousIdentityTokenHandler());
+            using Opc.Ua.Server.Session session = TestSessions.Create(
+                server.Object,
+                identity.Object,
+                sessionId: new NodeId(1),
+                endpoint: new EndpointDescription
+                {
+                    EndpointUrl = "opc.tcp://localhost:4840/sampling",
+                    SecurityMode = MessageSecurityMode.SignAndEncrypt
+                },
+                secureChannelId: "sample-channel");
 
             const AttributeWriteMask mask = AttributeWriteMask.DisplayName | AttributeWriteMask.Historizing;
             var node = new BaseDataVariableState(null)
@@ -78,7 +80,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             item.SetupGet(m => m.MonitoredItemType).Returns(MonitoredItemTypeMask.DataChange);
             item.SetupGet(m => m.MonitoringMode).Returns(MonitoringMode.Reporting);
             item.SetupGet(m => m.SamplingInterval).Returns(kInterval);
-            item.SetupGet(m => m.Session).Returns(session.Object);
+            item.SetupGet(m => m.Session).Returns(session);
             item.SetupGet(m => m.EffectiveIdentity).Returns(identity.Object);
             item.SetupGet(m => m.ManagerHandle).Returns(new NodeHandle(node.NodeId, node));
             item.SetupGet(m => m.NodeId).Returns(node.NodeId);
@@ -93,7 +95,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     (in DataValue value, ServiceResult? _) => sampled.TrySetResult(value)));
 
             using var context = new OperationContext(
-                new RequestHeader(), null!, RequestType.CreateMonitoredItems, RequestLifetime.None, session.Object);
+                new RequestHeader(), null!, RequestType.CreateMonitoredItems, RequestLifetime.None, session);
             using var group = new SamplingGroup(
                 server.Object,
                 owner,

@@ -550,10 +550,16 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             return attributeId == Attributes.UserWriteMask
-                ? RestrictAsync()
+                ? RestrictAsync(manager, context, nodeId, value, cancellationToken)
                 : new ValueTask<DataValue>(value);
 
-            async ValueTask<DataValue> RestrictAsync()
+            // static, so the closure of the permission check is not allocated for other attributes.
+            static async ValueTask<DataValue> RestrictAsync(
+                IAsyncNodeManager manager,
+                OperationContext context,
+                NodeId nodeId,
+                DataValue value,
+                CancellationToken cancellationToken)
             {
                 if (!StatusCode.IsGood(value.StatusCode) ||
                     !value.WrappedValue.TryGetValue(out uint userWriteMask))
