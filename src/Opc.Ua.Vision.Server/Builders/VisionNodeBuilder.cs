@@ -439,10 +439,7 @@ namespace Opc.Ua.Vision.Server.Builders
             VisionMandatoryProperties.Initialize(BuildContext.Context, calibration);
             var builder = new VisionIntrinsicCalibrationBuilder(BuildContext, calibration);
             configure(builder);
-            calibrations.AddChild(calibration);
-            Sensor.AddReference(
-                VisionSensorBuilderBase<TSelf, TSensor>.VisionReferenceTypeIds(BuildContext, "HasCalibration"),
-                false, calibration.NodeId);
+            AttachCalibration(calibrations, calibration);
             return Self;
         }
 
@@ -466,10 +463,8 @@ namespace Opc.Ua.Vision.Server.Builders
             VisionMandatoryProperties.Initialize(BuildContext.Context, calibration);
             var builder = new VisionExtrinsicCalibrationBuilder(BuildContext, calibration);
             configure(builder);
-            calibrations.AddChild(calibration);
-            Sensor.AddReference(
-                VisionSensorBuilderBase<TSelf, TSensor>.VisionReferenceTypeIds(BuildContext, "HasCalibration"),
-                false, calibration.NodeId);
+            AttachCalibration(calibrations, calibration);
+            m_extrinsicCalibrations.Add(builder);
             return Self;
         }
 
@@ -563,6 +558,10 @@ namespace Opc.Ua.Vision.Server.Builders
             }
 
             Registry.AddSensor(registration);
+            foreach (VisionExtrinsicCalibrationBuilder calibration in m_extrinsicCalibrations)
+            {
+                calibration.RegisterDeferredFrames();
+            }
             NodeId mountNodeId = m_mountNodeId;
             if (mountNodeId.IsNull && !string.IsNullOrEmpty(m_frameId) &&
                 Registry.TryGetFrameByFrameId(m_frameId, out FrameRegistration? mountFrame) &&
@@ -608,6 +607,28 @@ namespace Opc.Ua.Vision.Server.Builders
             return Sensor.Media!;
         }
 
+        private void AttachCalibration<TCalibration>(FolderState calibrations, TCalibration calibration)
+            where TCalibration : VisionCalibrationState
+        {
+            if (calibration.Valid is { Value: true })
+            {
+                var existing = new List<BaseInstanceState>();
+                calibrations.GetChildren(BuildContext.Context, existing);
+                foreach (BaseInstanceState child in existing)
+                {
+                    if (child is TCalibration { Valid.Value: true })
+                    {
+                        throw ServiceResultException.Create(StatusCodes.BadConfigurationError,
+                            "Sensor '{0}' already has a valid calibration of the same kind.", m_browseName);
+                    }
+                }
+            }
+            calibrations.AddChild(calibration);
+            Sensor.AddReference(
+                VisionSensorBuilderBase<TSelf, TSensor>.VisionReferenceTypeIds(BuildContext, "HasCalibration"),
+                false, calibration.NodeId);
+        }
+
         private FolderState EnsureCalibrationsFolder()
         {
             Sensor.CreateOrReplaceCalibrations(BuildContext.Context, null);
@@ -631,6 +652,7 @@ namespace Opc.Ua.Vision.Server.Builders
         private readonly string m_browseName;
         private readonly List<StreamEndpointState> m_streamEndpoints = [];
         private readonly List<ClipEndpointState> m_clipEndpoints = [];
+        private readonly List<VisionExtrinsicCalibrationBuilder> m_extrinsicCalibrations = [];
         private VisionSensorModalityEnum m_modality;
         private VisionRealityKindEnum m_realityKind = VisionRealityKindEnum.Physical;
         private string m_frameId = string.Empty;
@@ -851,6 +873,12 @@ namespace Opc.Ua.Vision.Server.Builders
             return this;
         }
 
+        public IVisionIntrinsicCalibrationBuilder WithValid(bool valid)
+        {
+            m_calibration.Valid!.Value = valid;
+            return this;
+        }
+
         public IVisionIntrinsicCalibrationBuilder WithIntrinsics(VisionIntrinsicsDataType intrinsics)
         {
             m_calibration.CreateOrReplaceIntrinsics(m_context.Context, null);
@@ -893,6 +921,12 @@ namespace Opc.Ua.Vision.Server.Builders
             return this;
         }
 
+        public IVisionExtrinsicCalibrationBuilder WithValid(bool valid)
+        {
+            m_calibration.Valid!.Value = valid;
+            return this;
+        }
+
         public IVisionExtrinsicCalibrationBuilder WithMount(VisionCalibrationMountEnum mount)
         {
             m_calibration.CreateOrReplaceMount(m_context.Context, null);
@@ -910,7 +944,6 @@ namespace Opc.Ua.Vision.Server.Builders
             m_calibration.TargetFrame!.Value = targetNodeId;
             m_sourceFrameId = sourceFrame ?? string.Empty;
             m_targetFrame = targetFrame ?? string.Empty;
-            m_context.Registry.AddDeferredExtrinsicResolution(m_calibration, m_sourceFrameId, m_targetFrame);
             return this;
         }
 
@@ -936,6 +969,17 @@ namespace Opc.Ua.Vision.Server.Builders
             m_calibration.CreateOrReplaceResidualError(m_context.Context, null);
             m_calibration.ResidualError!.Value = residualError;
             return this;
+        }
+
+        /// <summary>
+        /// Defers unresolved frame references only after the parent sensor is accepted.
+        /// </summary>
+        internal void RegisterDeferredFrames()
+        {
+            if (!string.IsNullOrEmpty(m_sourceFrameId) || !string.IsNullOrEmpty(m_targetFrame))
+            {
+                m_context.Registry.AddDeferredExtrinsicResolution(m_calibration, m_sourceFrameId, m_targetFrame);
+            }
         }
 
         private readonly VisionBuildContext m_context;

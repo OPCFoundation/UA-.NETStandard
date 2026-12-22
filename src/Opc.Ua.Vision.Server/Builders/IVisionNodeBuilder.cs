@@ -306,6 +306,11 @@ namespace Opc.Ua.Vision.Server.Builders
         IVisionIntrinsicCalibrationBuilder WithCalibrationId(string calibrationId);
 
         /// <summary>
+        /// Marks this calibration current or retains it as invalid history.
+        /// </summary>
+        IVisionIntrinsicCalibrationBuilder WithValid(bool valid);
+
+        /// <summary>
         /// Sets the <see cref="VisionIntrinsicsDataType"/> value.
         /// </summary>
         IVisionIntrinsicCalibrationBuilder WithIntrinsics(VisionIntrinsicsDataType intrinsics);
@@ -330,6 +335,11 @@ namespace Opc.Ua.Vision.Server.Builders
         /// Sets the calibration identifier.
         /// </summary>
         IVisionExtrinsicCalibrationBuilder WithCalibrationId(string calibrationId);
+
+        /// <summary>
+        /// Marks this calibration current or retains it as invalid history.
+        /// </summary>
+        IVisionExtrinsicCalibrationBuilder WithValid(bool valid);
 
         /// <summary>
         /// Sets the mount kind.

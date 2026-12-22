@@ -914,6 +914,11 @@ leaves them unset, the builders publish these defaults:
 - For calibrations, an unknown `PerformedAt` (the null `DateTime`) and `Valid` `true`.
 - The null `NodeId` for the `SourceFrame`, `TargetFrame`, `Sensor` and `Deployment` references.
 
+A sensor can have one valid intrinsic calibration and one valid extrinsic
+calibration. Set `WithValid(false)` to retain a historical calibration. The
+builder rejects a second valid calibration of the same kind before adding
+the sensor to the address space.
+
 `WithFrameId(frameId)` infers a `MountedOn` reference to the matching
 `CoordinateFrameType` under `Vision/Frames`. An explicit `MountedOn(NodeId)`
 replaces that inferred mount. A mount between nodes registered in the same
