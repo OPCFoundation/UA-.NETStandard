@@ -124,6 +124,11 @@ namespace Opc.Ua.AI.Server
         }
 
         /// <summary>
+        /// Copies the expected artifact digest, verified before publication by <see cref="Bind"/>.
+        /// </summary>
+        internal ByteString CopyDigest() => ByteString.From(m_expectedSha256.AsSpan());
+
+        /// <summary>
         /// Checks the exact current publication binding, not a Dataset identifier or NodeId.
         /// </summary>
         internal bool IsCurrent(object owner)

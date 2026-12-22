@@ -53,7 +53,14 @@ namespace Microsoft.Extensions.DependencyInjection
                     configureFallbackBackend);
             }
             builder.Services.TryAddSingleton(CreateDefinition);
-            builder.AddNodeManager<AINodeManagerFactory>();
+            builder.Services.TryAddSingleton(services =>
+                new AINodeManagerFactory(
+                    services.GetRequiredService<AIServiceDefinition>(),
+                    services.GetService<ILogger<AINodeManager>>(),
+                    services.GetService<AILocalDatasetPublication>(),
+                    services.GetService<AILocalEvaluationPublication>()));
+            builder.Services.AddSingleton(services =>
+                new OpcUaServerNodeManagerRegistration(services.GetRequiredService<AINodeManagerFactory>()));
             return builder;
         }
 

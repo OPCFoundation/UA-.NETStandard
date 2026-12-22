@@ -79,6 +79,20 @@ namespace Opc.Ua.AI.Server
             AIServiceDefinition definition,
             ILogger<AINodeManager>? logger,
             AILocalDatasetPublication? localDataset)
+            : this(server, configuration, definition, logger, localDataset, null)
+        {
+        }
+
+        /// <summary>
+        /// Creates the node manager with an optional application-owned local evaluation report.
+        /// </summary>
+        public AINodeManager(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            AIServiceDefinition definition,
+            ILogger<AINodeManager>? logger,
+            AILocalDatasetPublication? localDataset,
+            AILocalEvaluationPublication? evaluationPublication)
             : base(
                 server,
                 configuration,
@@ -90,6 +104,7 @@ namespace Opc.Ua.AI.Server
             m_logger = logger ?? (ILogger)NullLogger<AINodeManager>.Instance;
             m_files = new StreamFileManager(m_options.MaxTransferSize);
             m_localDataset = localDataset;
+            m_evaluationPublication = evaluationPublication;
 
             // counter identifiers: inference jobs and transfers come and go
             // under repeating browse names, so a browse-path identifier
