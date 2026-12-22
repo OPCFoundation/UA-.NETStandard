@@ -2131,6 +2131,21 @@ namespace Opc.Ua.Server
                 ServerUrisVersion.Update(this);
             }
 
+            // LocalTime is the offset of the server time zone and whether it includes the
+            // daylight saving correction (Part 5 §6.3.1, Part 3 §8.28); it is computed on
+            // every read so a daylight saving change is reported without a restart.
+            if (serverObject.LocalTime is { } localTime)
+            {
+                localTime.Value = GetLocalTimeZone();
+                // nothing reports a daylight saving change, so monitored items sample the value.
+                localTime.ValueSource = new CallbackValueSource(
+                    CallbackValueSource.FromHandlers(OnReadLocalTime).Read)
+                {
+                    ReportsChanges = false
+                };
+                localTime.MinimumSamplingInterval = 1000;
+            }
+
             // the diagnostics collection can be enabled and disabled by an administrator
             // (Part 5 §6.3.3); the user access level grants the write access.
             serverObject.ServerDiagnostics!.EnabledFlag!.AccessLevel = AccessLevels.CurrentReadOrWrite;
@@ -2342,6 +2357,34 @@ namespace Opc.Ua.Server
             ServerUrisVersion.Update(this);
             value = ((PropertyState<uint>)node).Value;
             return ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// Returns Server.LocalTime for the current time.
+        /// </summary>
+        private ServiceResult OnReadLocalTime(
+            NodeCallbackContext context,
+            BaseVariableState node,
+            ref Variant value)
+        {
+            value = Variant.FromStructure(GetLocalTimeZone());
+            return ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// The offset in minutes of the server time zone at the current time and
+        /// whether daylight saving time is in effect and included in the offset.
+        /// </summary>
+        private TimeZoneDataType GetLocalTimeZone()
+        {
+            DateTime nowUtc = TimeProvider.GetUtcNow().UtcDateTime;
+            // a mocked TimeProvider may return no time zone.
+            TimeZoneInfo timeZone = TimeProvider.LocalTimeZone ?? TimeZoneInfo.Local;
+            return new TimeZoneDataType
+            {
+                Offset = (short)timeZone.GetUtcOffset(nowUtc).TotalMinutes,
+                DaylightSavingInOffset = timeZone.IsDaylightSavingTime(nowUtc)
+            };
         }
 
         /// <summary>
