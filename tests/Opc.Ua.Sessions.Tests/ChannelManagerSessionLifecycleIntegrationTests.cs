@@ -68,7 +68,7 @@ namespace Opc.Ua.Sessions.Tests
                 NodeId oldRecreatedSessionId = recreatedSession.InnerSession.SessionId;
                 NodeId oldPinnedSessionId = pinnedSession.InnerSession.SessionId;
 
-                await ReferenceServer.CurrentInstance.SessionManager
+                await Opc.Ua.Server.SessionManager.Require(ReferenceServer.CurrentInstance.SessionManager)
                     .CloseSessionAsync(oldRecreatedSessionId, ct)
                     .ConfigureAwait(false);
 

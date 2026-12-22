@@ -1780,6 +1780,54 @@ namespace Opc.Ua.Client.Tests
             sut.Channel.Verify();
         }
 
+        /// <summary>
+        /// Regression test for issue #5357: a recreate that fails after CreateSession closes and
+        /// releases the channel it owned. The next reconnect must open a new connection instead of
+        /// failing with "Channel has been closed." on every attempt.
+        /// </summary>
+        [Test]
+        [CancelAfter(30_000)]
+        public async Task ReconnectAsyncOpensNewChannelAfterFailedRecreateReleasedChannelAsync(
+            CancellationToken ct)
+        {
+            var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            listener.Start();
+            try
+            {
+                int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+                using var sut = SessionMock.Create(new EndpointDescription
+                {
+                    SecurityMode = MessageSecurityMode.None,
+                    SecurityPolicyUri = SecurityPolicies.None,
+                    EndpointUrl = $"opc.tcp://127.0.0.1:{port}",
+                    UserIdentityTokens = [new UserTokenPolicy()]
+                });
+                sut.SetConnected();
+                await sut.SetFailedRecreateStateAsync().ConfigureAwait(false);
+                Assert.That(sut.NullableTransportChannel, Is.Null);
+
+#pragma warning disable CA2016 // net48 has no AcceptTcpClientAsync(CancellationToken); Stop() ends the accept
+                Task<System.Net.Sockets.TcpClient> accept = listener.AcceptTcpClientAsync();
+#pragma warning restore CA2016
+                Task reconnect = sut.ReconnectAsync(ct);
+
+                // The reconnect must reach the server before it fails; drop the connection.
+                Task first = await Task.WhenAny(accept, reconnect).ConfigureAwait(false);
+                Assert.That(first, Is.SameAs(accept), "Reconnect failed without opening a new connection.");
+                using (System.Net.Sockets.TcpClient accepted = await accept.ConfigureAwait(false))
+                {
+                }
+
+                ServiceResultException sre = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await reconnect.ConfigureAwait(false));
+                Assert.That(sre.Message, Does.Not.Contain("Channel has been closed."));
+            }
+            finally
+            {
+                listener.Stop();
+            }
+        }
+
         [Test]
         public async Task OpenAsyncShouldOpenSessionSuccessfullyAsync()
         {

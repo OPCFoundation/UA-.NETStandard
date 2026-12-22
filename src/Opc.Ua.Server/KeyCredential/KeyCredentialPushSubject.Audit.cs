@@ -135,38 +135,35 @@ namespace Opc.Ua.Server
         }
 
         private static ValueTask OnCreateCredentialRejectedAsync(
-            ISystemContext context,
+            NodeCallbackContext context,
             MethodState method,
             NodeId objectId,
             ArrayOf<Variant> inputArguments,
-            ServiceResult error,
-            CancellationToken ct)
+            ServiceResult error)
         {
-            ReportCreateCredentialAudit(context, method, objectId, default, error, DateTime.UtcNow);
+            ReportCreateCredentialAudit(context.SystemContext, method, objectId, default, error, DateTime.UtcNow);
             return default;
         }
 
         private static ValueTask OnUpdateCredentialRejectedAsync(
-            ISystemContext context,
+            NodeCallbackContext context,
             MethodState method,
             NodeId objectId,
             ArrayOf<Variant> inputArguments,
-            ServiceResult error,
-            CancellationToken ct)
+            ServiceResult error)
         {
-            ReportUpdateCredentialAudit(context, method, objectId, default, error, DateTime.UtcNow);
+            ReportUpdateCredentialAudit(context.SystemContext, method, objectId, default, error, DateTime.UtcNow);
             return default;
         }
 
         private static ValueTask OnDeleteCredentialRejectedAsync(
-            ISystemContext context,
+            NodeCallbackContext context,
             MethodState method,
             NodeId objectId,
             ArrayOf<Variant> inputArguments,
-            ServiceResult error,
-            CancellationToken ct)
+            ServiceResult error)
         {
-            ReportDeleteCredentialAudit(context, method, objectId, GetResourceUri(method), error, DateTime.UtcNow);
+            ReportDeleteCredentialAudit(context.SystemContext, method, objectId, GetResourceUri(method), error, DateTime.UtcNow);
             return default;
         }
 

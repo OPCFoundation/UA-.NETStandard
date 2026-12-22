@@ -55,13 +55,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         return ServiceResult.Good;
                     });
                 var identity = new Mock<IUserIdentity>();
-                var session = new Mock<ISession>();
-                session.SetupGet(value => value.Id).Returns(new NodeId("authenticated", 1));
-                session.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
-                Mock<ISampledDataChangeMonitoredItem> first = CreateItem(1, session.Object, identity.Object);
-                Mock<ISampledDataChangeMonitoredItem> late = CreateItem(2, session.Object, identity.Object);
+                Opc.Ua.Server.Session session = RuntimeSessions.Create(
+                    identity.Object, new NodeId("authenticated", 1));
+                Mock<ISampledDataChangeMonitoredItem> first = CreateItem(1, session, identity.Object);
+                Mock<ISampledDataChangeMonitoredItem> late = CreateItem(2, session, identity.Object);
                 bool attached = !attachesAfterCapture;
-                late.SetupGet(value => value.Session).Returns(() => attached ? session.Object : null!);
+                late.SetupGet(value => value.Session).Returns(() => attached ? session : null!);
                 var monitored = new MonitoredNode2(manager.Object, server.Object, node);
                 monitored.Add(first.Object);
                 try
@@ -226,22 +225,20 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         return ServiceResult.Good;
                     });
 
-                var subscriberSession = new Mock<ISession>();
-                subscriberSession.SetupGet(s => s.Id).Returns(new NodeId("subscriber", 1));
-                subscriberSession.SetupGet(s => s.EffectiveIdentity).Returns(subscriberIdentity);
+                Opc.Ua.Server.Session subscriberSession = RuntimeSessions.Create(
+                    subscriberIdentity, new NodeId("subscriber", 1));
                 var item = new Mock<ISampledDataChangeMonitoredItem>();
                 item.SetupGet(m => m.Id).Returns(1u);
                 item.SetupGet(m => m.AttributeId).Returns(Attributes.Value);
                 item.SetupGet(m => m.IndexRange).Returns(NumericRange.Null);
                 item.SetupGet(m => m.DataEncoding).Returns(QualifiedName.Null);
-                item.SetupGet(m => m.Session).Returns(subscriberSession.Object);
+                item.SetupGet(m => m.Session).Returns(subscriberSession);
                 item.SetupGet(m => m.EffectiveIdentity).Returns(subscriberIdentity);
 
-                var writerSession = new Mock<ISession>();
-                writerSession.SetupGet(s => s.Id).Returns(new NodeId("writer", 1));
-                writerSession.SetupGet(s => s.EffectiveIdentity).Returns(writerIdentity);
+                Opc.Ua.Server.Session writerSession = RuntimeSessions.Create(
+                    writerIdentity, new NodeId("writer", 1));
                 using var writerOperation = new OperationContext(
-                    new RequestHeader(), null!, RequestType.Write, RequestLifetime.None, writerSession.Object);
+                    new RequestHeader(), null!, RequestType.Write, RequestLifetime.None, writerSession);
                 ISystemContext writerContext = plainReporterContext
                     ? new SessionSystemContext(server.Object.Telemetry) { UserIdentity = writerIdentity }
                     : new ServerSystemContext(server.Object, writerOperation);

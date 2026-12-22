@@ -1875,7 +1875,7 @@ namespace Opc.Ua.Server
                 return false;
             }
             MonitoredItemPermissionContext context = CapturePermissionContext(monitoredItem);
-            if (context.Session?.IsIdentityStale == true)
+            if (context.Session?.HasStaleIdentity() == true)
             {
                 return false;
             }
@@ -1912,6 +1912,14 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Whether <paramref name="session"/> is set but was not created by a SessionManager.
+        /// </summary>
+        private static bool IsUnknownSession(ISession? session)
+        {
+            return session is not null && Opc.Ua.Server.Session.Resolve(session) is null;
+        }
+
+        /// <summary>
         /// Validates the event permission of an item, for every case that
         /// <see cref="TryGetCachedEventPermission"/> does not answer.
         /// </summary>
@@ -1931,11 +1939,12 @@ namespace Opc.Ua.Server
                 cancellationToken.ThrowIfCancellationRequested();
                 bool currentIdentity = MonitoredReadAuthorization.TryRefreshIdentity(m_server, monitoredItem.Session);
                 MonitoredItemPermissionContext authorization = CapturePermissionContext(monitoredItem);
-                if (!currentIdentity)
+                // A session that no SessionManager created is an unknown session: no grants.
+                if (!currentIdentity || IsUnknownSession(authorization.Session))
                 {
                     return (new ServiceResult(StatusCodes.BadUserAccessDenied), authorization.Session, null);
                 }
-                if (authorization.Session?.IsIdentityStale == true)
+                if (authorization.Session?.HasStaleIdentity() == true)
                 {
                     continue;
                 }
@@ -2136,7 +2145,7 @@ namespace Opc.Ua.Server
                 GetRoutingHost()?.RoutingRevision,
                 session,
                 session?.EffectiveIdentity ?? monitoredItem.EffectiveIdentity,
-                session?.CaptureIdentityRefreshSnapshot().Generation ?? 0);
+                session?.GetIdentityGeneration() ?? 0);
         }
 
         /// <summary>
@@ -2448,7 +2457,7 @@ namespace Opc.Ua.Server
             }
             _ = MonitoredReadAuthorization.TryRefreshIdentity(m_server, monitoredItem.Session);
             MonitoredItemPermissionContext authorization = CapturePermissionContext(monitoredItem);
-            if (authorization.Session?.IsIdentityStale == true ||
+            if (authorization.Session?.HasStaleIdentity() == true ||
                 !m_permissionCache.TryGetValue(monitoredItem.Id, out CachedDataChangePermission? cached))
             {
                 return false;
@@ -2511,7 +2520,8 @@ namespace Opc.Ua.Server
                     GetSubscriberContextTemplate(), monitoredItem);
                 OperationContext operationContext = cachedContext.OperationContext!;
                 ServiceResult result;
-                if (authorization.Session?.IsIdentityStale == true)
+                // A session that no SessionManager created is an unknown session: no grants.
+                if (authorization.Session?.HasStaleIdentity() == true || IsUnknownSession(authorization.Session))
                 {
                     return (new ServiceResult(StatusCodes.BadUserAccessDenied), cachedContext);
                 }

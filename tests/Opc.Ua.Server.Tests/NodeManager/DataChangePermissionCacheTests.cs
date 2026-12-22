@@ -265,17 +265,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>
             /// Creates a modeled session on the harness's endpoint and identity.
             /// </summary>
-            public ISession CreateSession(NodeId id)
+            public Opc.Ua.Server.Session CreateSession(NodeId id)
             {
-                var session = new Mock<ISession>();
-                session.SetupGet(value => value.Id).Returns(id);
-                session.SetupGet(value => value.EffectiveIdentity).Returns(() => m_identity);
-                session.SetupGet(value => value.SecureChannelId).Returns("channel-" + id);
-                session.SetupGet(value => value.EndpointDescription).Returns(() => m_endpoint);
-                session.SetupGet(value => value.PreferredLocales).Returns([]);
-                session.Setup(value => value.CaptureIdentityRefreshSnapshot())
-                    .Returns(() => new IdentityRefreshSnapshot(m_identity, 0));
-                return session.Object;
+                return RuntimeSessions.Create(m_identity, id, m_endpoint, "channel-" + id);
             }
 
             /// <summary>

@@ -348,7 +348,9 @@ namespace Opc.Ua.Lds.Server
 
             var configResults = new List<StatusCode>();
 
-            // gather mdns configurations; non-mdns configs are returned as Good but ignored.
+            // gather mdns configurations. Part 4 §5.5.6.2: a configuration the
+            // Discovery Server does not understand is answered with Bad_NotSupported
+            // (the registration itself still succeeds).
             var mdnsConfigs = new List<MdnsDiscoveryConfiguration>();
             if (!discoveryConfiguration.IsNull)
             {
@@ -357,8 +359,12 @@ namespace Opc.Ua.Lds.Server
                     if (!ext.IsNull && ext.TryGetValue(out MdnsDiscoveryConfiguration? mdns))
                     {
                         mdnsConfigs.Add(mdns);
+                        configResults.Add(StatusCodes.Good);
                     }
-                    configResults.Add(StatusCodes.Good);
+                    else
+                    {
+                        configResults.Add(StatusCodes.BadNotSupported);
+                    }
                 }
             }
 
@@ -436,6 +442,14 @@ namespace Opc.Ua.Lds.Server
             {
                 return new ServiceResult(StatusCodes.BadSecurityChecksFailed,
                     new LocalizedText("RegisterServer requires a signed secure channel."));
+            }
+
+            // Part 4 §5.5.5.1: RegisterServer needs a SecureChannel with client
+            // authentication, so it cannot be called over HTTPS.
+            if (IsHttpsEndpoint(secureChannelContext?.EndpointDescription))
+            {
+                return new ServiceResult(StatusCodes.BadSecurityChecksFailed,
+                    new LocalizedText("RegisterServer cannot be called over HTTPS."));
             }
 
             if (string.IsNullOrEmpty(server.ServerUri))
@@ -517,6 +531,24 @@ namespace Opc.Ua.Lds.Server
             }
 
             return ServiceResult.Good;
+        }
+
+        private static bool IsHttpsEndpoint(EndpointDescription? endpoint)
+        {
+            if (endpoint == null)
+            {
+                return false;
+            }
+
+            if (endpoint.TransportProfileUri is Profiles.HttpsBinaryTransport or Profiles.HttpsJsonTransport)
+            {
+                return true;
+            }
+
+            Uri? url = Utils.ParseUri(endpoint.EndpointUrl);
+            return url != null &&
+                (string.Equals(url.Scheme, Utils.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(url.Scheme, Utils.UriSchemeOpcHttps, StringComparison.OrdinalIgnoreCase));
         }
 
         private ArrayOf<EndpointDescription> BuildEndpointDescriptions(

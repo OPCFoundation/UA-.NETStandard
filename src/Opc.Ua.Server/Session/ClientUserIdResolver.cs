@@ -104,7 +104,7 @@ namespace Opc.Ua.Server
         /// </returns>
         public static string? ResolveSession(ISession? session)
         {
-            if (session is Session serverSession)
+            if (Session.Resolve(session) is { } serverSession)
             {
                 return serverSession.ClientUserId;
             }
