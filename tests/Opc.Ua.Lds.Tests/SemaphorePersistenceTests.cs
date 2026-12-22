@@ -83,6 +83,67 @@ namespace Opc.Ua.Lds.Tests
                 "registrations without their semaphore file are removed from the persistent store");
         }
 
+        [Description("FindServersOnNetwork lists the same servers after a restart, also for an mDNS configuration without a name or capabilities.")]
+        [TestCase("Name", "DA")]
+        [TestCase("Name", null)]
+        [TestCase(null, "DA")]
+        [TestCase(null, null)]
+        public async Task NetworkRecordsSurviveRestartAsync(string? name, string? capability)
+        {
+            string semaphore = CreateSemaphore("server.sem");
+            string before;
+            using (RegisteredServerStore store = CreateStore())
+            {
+                await store.RegisterAsync(NewServer("urn:test:server", semaphore), new MdnsDiscoveryConfiguration
+                {
+                    MdnsServerName = name,
+                    ServerCapabilities = capability == null ? default : [capability]
+                }).ConfigureAwait(false);
+                before = DescribeNetworkRecords(store);
+                Assert.That(before, Does.Contain(name ?? "Test Server"));
+            }
+
+            using RegisteredServerStore restarted = CreateStore();
+            Assert.That(DescribeNetworkRecords(restarted), Is.EqualTo(before));
+        }
+
+        [Description("A registration without an mDNS configuration has no network record after a restart.")]
+        [Test]
+        public async Task PlainRegistrationHasNoNetworkRecordAfterRestartAsync()
+        {
+            using (RegisteredServerStore store = CreateStore())
+            {
+                await store.RegisterAsync(
+                    NewServer("urn:test:server", CreateSemaphore("server.sem")), null).ConfigureAwait(false);
+            }
+
+            using RegisteredServerStore restarted = CreateStore();
+            Assert.That(restarted.Snapshot(), Has.Count.EqualTo(1));
+            Assert.That(restarted.SnapshotNetworkRecords(), Is.Empty);
+        }
+
+        [Description("The persistence path can be a file name in the current directory.")]
+        [Test]
+        public async Task PersistencePathWithoutDirectoryAsync()
+        {
+            string fileName = Path.GetRandomFileName();
+            try
+            {
+                using (var store = new RegisteredServerStore(null, null, LocalFileSystem.Instance, fileName))
+                {
+                    await store.RegisterAsync(
+                        NewServer("urn:test:server", CreateSemaphore("server.sem")), null).ConfigureAwait(false);
+                }
+
+                using var restarted = new RegisteredServerStore(null, null, LocalFileSystem.Instance, fileName);
+                Assert.That(restarted.Snapshot(), Has.Count.EqualTo(1));
+            }
+            finally
+            {
+                File.Delete(fileName);
+            }
+        }
+
         [Description("A registration that no longer has an existing semaphore file is removed from the persistent store.")]
         [TestCase(true)]
         [TestCase(false)]
@@ -210,6 +271,12 @@ namespace Opc.Ua.Lds.Tests
         private RegisteredServerStore CreateStore()
         {
             return new RegisteredServerStore(null, null, LocalFileSystem.Instance, m_storePath);
+        }
+
+        private static string DescribeNetworkRecords(RegisteredServerStore store)
+        {
+            return string.Join(";", store.SnapshotNetworkRecords().Select(r =>
+                $"{r.ServerUri}|{r.ServerName}|{r.DiscoveryUrl}|{string.Join(",", r.ServerCapabilities)}"));
         }
 
         private string CreateSemaphore(string name)

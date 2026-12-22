@@ -26,6 +26,7 @@ namespace Opc.Ua.Lds.Server
         public string? GatewayServerUri { get; set; }
         public List<string?>? DiscoveryUrls { get; set; }
         public string? SemaphoreFilePath { get; set; }
+        public bool HasMdnsConfiguration { get; set; }
         public string? MdnsServerName { get; set; }
         public List<string?>? ServerCapabilities { get; set; }
     }

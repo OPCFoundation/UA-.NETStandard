@@ -266,6 +266,7 @@ namespace Opc.Ua.Lds.Server
 
                 if (mdnsConfig != null)
                 {
+                    entry.HasMdnsConfiguration = true;
                     entry.MdnsServerName = mdnsConfig.MdnsServerName;
                     entry.ServerCapabilities = mdnsConfig.ServerCapabilities.IsNull
                         ? []
@@ -583,11 +584,12 @@ namespace Opc.Ua.Lds.Server
                     SemaphoreFilePath = saved.SemaphoreFilePath,
                     IsOnline = true,
                     LastSeenUtc = now,
+                    HasMdnsConfiguration = saved.HasMdnsConfiguration,
                     MdnsServerName = saved.MdnsServerName,
                     ServerCapabilities = [.. (saved.ServerCapabilities ?? []).OfType<string>()]
                 };
                 m_byUri[entry.ServerUri] = entry;
-                if (entry.MdnsServerName != null && entry.ServerCapabilities.Count > 0)
+                if (entry.HasMdnsConfiguration)
                 {
                     UpdateNetworkRecordsCore(entry);
                 }
@@ -648,6 +650,7 @@ namespace Opc.Ua.Lds.Server
                         GatewayServerUri = e.GatewayServerUri,
                         DiscoveryUrls = [.. e.DiscoveryUrls],
                         SemaphoreFilePath = e.SemaphoreFilePath,
+                        HasMdnsConfiguration = e.HasMdnsConfiguration,
                         MdnsServerName = e.MdnsServerName,
                         ServerCapabilities = [.. e.ServerCapabilities]
                     })]
@@ -826,7 +829,8 @@ namespace Opc.Ua.Lds.Server
                 IsOnline = e.IsOnline,
                 LastSeenUtc = e.LastSeenUtc,
                 ServerCapabilities = [.. e.ServerCapabilities],
-                MdnsServerName = e.MdnsServerName
+                MdnsServerName = e.MdnsServerName,
+                HasMdnsConfiguration = e.HasMdnsConfiguration
             };
         }
 
