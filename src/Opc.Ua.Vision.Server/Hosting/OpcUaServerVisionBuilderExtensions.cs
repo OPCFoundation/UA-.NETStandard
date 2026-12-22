@@ -64,7 +64,7 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 options.InstanceNamespaceUri = selected.InstanceNamespaceUri;
                 options.SpecificationVersion = selected.SpecificationVersion;
-                options.AdditionalFacets = selected.AdditionalFacets;
+
                 options.MachineVisionParts = selected.MachineVisionParts;
             });
             builder.Services.TryAddEnumerable(
@@ -171,9 +171,8 @@ namespace Microsoft.Extensions.DependencyInjection
         /// The inference provider type. Resolved via the DI container.
         /// </typeparam>
         /// <remarks>
-        /// The <paramref name="onServer"/> flag controls whether the
-        /// server advertises the on-server or off-server inference facet
-        /// (§8.2).
+        /// The <paramref name="onServer"/> flag records the intended inference
+        /// location. It does not establish an inference facet.
         /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="builder"/> is <c>null</c>.</exception>
         /// <exception cref="ArgumentException"></exception>

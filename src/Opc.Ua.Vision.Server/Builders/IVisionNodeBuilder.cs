@@ -372,9 +372,19 @@ namespace Opc.Ua.Vision.Server.Builders
         IVisionStreamEndpointBuilder WithEndpointUri(string endpointUri);
 
         /// <summary>
+        /// Sets the endpoint's initial service state.
+        /// </summary>
+        IVisionStreamEndpointBuilder WithState(VisionEndpointStateEnum state);
+
+        /// <summary>
         /// Sets the stream protocol.
         /// </summary>
         IVisionStreamEndpointBuilder WithProtocol(VisionStreamProtocolEnum protocol);
+
+        /// <summary>
+        /// Sets the wire protocol version; an empty RTSP version denotes RTSP/1.0.
+        /// </summary>
+        IVisionStreamEndpointBuilder WithProtocolVersion(string protocolVersion);
 
         /// <summary>
         /// Sets the media codec.
@@ -416,6 +426,11 @@ namespace Opc.Ua.Vision.Server.Builders
         /// Sets the endpoint URI.
         /// </summary>
         IVisionClipEndpointBuilder WithEndpointUri(string endpointUri);
+
+        /// <summary>
+        /// Sets the endpoint's initial service state.
+        /// </summary>
+        IVisionClipEndpointBuilder WithState(VisionEndpointStateEnum state);
 
         /// <summary>
         /// Sets the clip format.
@@ -489,9 +504,8 @@ namespace Opc.Ua.Vision.Server.Builders
 
         /// <summary>
         /// Binds the inference provider. All pipeline methods delegate
-        /// to it. When <paramref name="onServer"/> is <see langword="true"/>
-        /// the Server advertises the <c>VIS-Inference-OnServer</c>
-        /// facet — otherwise <c>VIS-Inference-OffServer</c>.
+        /// to it. <paramref name="onServer"/> records the intended inference
+        /// location. Binding a provider does not establish an inference facet.
         /// </summary>
         IVisionPipelineBuilder UseInferenceProvider(IVisionInferenceProvider provider, bool onServer = true);
 

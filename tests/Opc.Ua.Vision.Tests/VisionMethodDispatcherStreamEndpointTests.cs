@@ -371,7 +371,7 @@ namespace Opc.Ua.Vision.Tests
                     sensor,
                     VisionSensorModalityEnum.Area2D,
                     VisionRealityKindEnum.Physical,
-                    new HashSet<string>(StringComparer.Ordinal),
+
                     mediaProvider);
                 m_registry = new VisionRegistry();
                 m_registry.AddSensor(registration);

@@ -43,15 +43,6 @@ namespace Opc.Ua.Vision.Server
         public MachineVisionParts MachineVisionParts { get; set; }
 
         /// <summary>
-        /// Gets or sets the additional facets the Server declares beyond those
-        /// the facet calculator derives from the address space. This is the
-        /// escape hatch for facets whose requirements cannot be inspected
-        /// structurally (for example, an interop facet requiring behavioural
-        /// contract that is met by the host).
-        /// </summary>
-        public ArrayOf<string> AdditionalFacets { get; set; } = [];
-
-        /// <summary>
         /// Validates the option values.
         /// </summary>
         /// <exception cref="ArgumentException">

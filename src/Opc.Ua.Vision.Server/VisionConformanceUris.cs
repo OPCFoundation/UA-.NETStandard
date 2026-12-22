@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-using System;
-
 namespace Opc.Ua.Vision.Server
 {
     /// <summary>
@@ -12,14 +10,9 @@ namespace Opc.Ua.Vision.Server
     public static class VisionConformanceUris
     {
         /// <summary>
-        /// Base URI for Vision Server profiles.
-        /// </summary>
-        public const string ProfileBase = "http://opcfoundation.org/UA-Profile/Vision/Server/";
-
-        /// <summary>
         /// Base URI for Vision facets.
         /// </summary>
-        public const string FacetBase = "http://opcfoundation.org/UA-Profile/Vision/Facet/";
+        public const string FacetBase = "http://opcfoundation.org/UA/Vision/Facet/";
 
         /// <summary>
         /// Vision facet names from clause 11.2.
@@ -58,11 +51,6 @@ namespace Opc.Ua.Vision.Server
             public const string MediaInline = "VIS-Media-Inline";
 
             /// <summary>
-            /// Data-channel media facet (§6.7).
-            /// </summary>
-            public const string MediaDataChannel = "VIS-Media-DataChannel";
-
-            /// <summary>
             /// Stream configuration and selection facet (§6.5).
             /// </summary>
             public const string EndpointConfig = "VIS-Endpoint-Config";
@@ -81,6 +69,11 @@ namespace Opc.Ua.Vision.Server
             /// Detection result facet (§7.3).
             /// </summary>
             public const string ResultDetection = "VIS-Result-Detection";
+
+            /// <summary>
+            /// Vision event publication facet.
+            /// </summary>
+            public const string Events = "VIS-Events";
 
             /// <summary>
             /// Feedback and return-path facet (§9).
@@ -123,32 +116,6 @@ namespace Opc.Ua.Vision.Server
             public const string InteropRobotIntent = "VIS-Interop-RobotIntent";
         }
 
-        /// <summary>
-        /// Vision Server profile URIs.
-        /// </summary>
-        public static class Profiles
-        {
-            /// <summary>
-            /// Baseline Vision Server profile — includes the mandatory
-            /// Base and both mandatory media facets.
-            /// </summary>
-            public const string Basic = ProfileBase + "Basic";
-
-            /// <summary>
-            /// Inspection profile — Basic plus inspection results and feedback.
-            /// </summary>
-            public const string Inspection = ProfileBase + "Inspection";
-
-            /// <summary>
-            /// Detection profile — Basic plus detection results and feedback.
-            /// </summary>
-            public const string Detection = ProfileBase + "Detection";
-
-            /// <summary>
-            /// Inference profile — Basic plus on-server inference and results.
-            /// </summary>
-            public const string Inference = ProfileBase + "Inference";
-        }
 
         /// <summary>
         /// Vision facet URIs, one per name in <see cref="FacetNames"/>.
@@ -158,97 +125,97 @@ namespace Opc.Ua.Vision.Server
             /// <summary>
             /// Base facet.
             /// </summary>
-            public const string Base = FacetBase + "Base";
+            public const string Base = FacetBase + FacetNames.Base;
 
             /// <summary>
             /// Sensor parameters facet.
             /// </summary>
-            public const string SensorParams = FacetBase + "Sensor-Params";
+            public const string SensorParams = FacetBase + FacetNames.SensorParams;
 
             /// <summary>
             /// Optics facet.
             /// </summary>
-            public const string Optics = FacetBase + "Optics";
+            public const string Optics = FacetBase + FacetNames.Optics;
 
             /// <summary>
             /// RTSP stream facet.
             /// </summary>
-            public const string MediaRtsp = FacetBase + "Media-Rtsp";
+            public const string MediaRtsp = FacetBase + FacetNames.MediaRtsp;
 
             /// <summary>
             /// JPEG clip facet.
             /// </summary>
-            public const string MediaJpeg = FacetBase + "Media-Jpeg";
+            public const string MediaJpeg = FacetBase + FacetNames.MediaJpeg;
 
             /// <summary>
             /// Inline media facet.
             /// </summary>
-            public const string MediaInline = FacetBase + "Media-Inline";
-
-            /// <summary>
-            /// Data-channel media facet.
-            /// </summary>
-            public const string MediaDataChannel = FacetBase + "Media-DataChannel";
+            public const string MediaInline = FacetBase + FacetNames.MediaInline;
 
             /// <summary>
             /// Endpoint configuration facet.
             /// </summary>
-            public const string EndpointConfig = FacetBase + "Endpoint-Config";
+            public const string EndpointConfig = FacetBase + FacetNames.EndpointConfig;
 
             /// <summary>
             /// Calibration facet.
             /// </summary>
-            public const string Calibration = FacetBase + "Calibration";
+            public const string Calibration = FacetBase + FacetNames.Calibration;
 
             /// <summary>
             /// Inspection result facet.
             /// </summary>
-            public const string ResultInspection = FacetBase + "Result-Inspection";
+            public const string ResultInspection = FacetBase + FacetNames.ResultInspection;
 
             /// <summary>
             /// Detection result facet.
             /// </summary>
-            public const string ResultDetection = FacetBase + "Result-Detection";
+            public const string ResultDetection = FacetBase + FacetNames.ResultDetection;
+
+            /// <summary>
+            /// Vision events facet.
+            /// </summary>
+            public const string Events = FacetBase + FacetNames.Events;
 
             /// <summary>
             /// Feedback facet.
             /// </summary>
-            public const string Feedback = FacetBase + "Feedback";
+            public const string Feedback = FacetBase + FacetNames.Feedback;
 
             /// <summary>
             /// On-server inference facet.
             /// </summary>
-            public const string InferenceOnServer = FacetBase + "Inference-OnServer";
+            public const string InferenceOnServer = FacetBase + FacetNames.InferenceOnServer;
 
             /// <summary>
             /// Off-server inference facet.
             /// </summary>
-            public const string InferenceOffServer = FacetBase + "Inference-OffServer";
+            public const string InferenceOffServer = FacetBase + FacetNames.InferenceOffServer;
 
             /// <summary>
             /// Simulation facet.
             /// </summary>
-            public const string Simulation = FacetBase + "Simulation";
+            public const string Simulation = FacetBase + FacetNames.Simulation;
 
             /// <summary>
             /// Learning facet.
             /// </summary>
-            public const string Learning = FacetBase + "Learning";
+            public const string Learning = FacetBase + FacetNames.Learning;
 
             /// <summary>
             /// OpenUSD scene interop facet.
             /// </summary>
-            public const string InteropScene = FacetBase + "Interop-Scene";
+            public const string InteropScene = FacetBase + FacetNames.InteropScene;
 
             /// <summary>
             /// OPC 40100 interop facet.
             /// </summary>
-            public const string Interop40100 = FacetBase + "Interop-40100";
+            public const string Interop40100 = FacetBase + FacetNames.Interop40100;
 
             /// <summary>
             /// Robot Intent interop facet.
             /// </summary>
-            public const string InteropRobotIntent = FacetBase + "Interop-RobotIntent";
+            public const string InteropRobotIntent = FacetBase + FacetNames.InteropRobotIntent;
         }
 
         /// <summary>
@@ -263,11 +230,11 @@ namespace Opc.Ua.Vision.Server
             FacetNames.MediaRtsp,
             FacetNames.MediaJpeg,
             FacetNames.MediaInline,
-            FacetNames.MediaDataChannel,
             FacetNames.EndpointConfig,
             FacetNames.Calibration,
             FacetNames.ResultInspection,
             FacetNames.ResultDetection,
+            FacetNames.Events,
             FacetNames.Feedback,
             FacetNames.InferenceOnServer,
             FacetNames.InferenceOffServer,
@@ -277,22 +244,5 @@ namespace Opc.Ua.Vision.Server
             FacetNames.Interop40100,
             FacetNames.InteropRobotIntent
         };
-
-        internal static bool TryGetFacetUri(string facetName, out string facetUri)
-        {
-            const string facetNamePrefix = "VIS-";
-            if (!string.IsNullOrEmpty(facetName) &&
-                facetName.StartsWith(facetNamePrefix, StringComparison.Ordinal))
-            {
-#if NETFRAMEWORK
-                facetUri = FacetBase + facetName.Substring(facetNamePrefix.Length);
-#else
-                facetUri = string.Concat(FacetBase, facetName.AsSpan(facetNamePrefix.Length));
-#endif
-                return true;
-            }
-            facetUri = string.Empty;
-            return false;
-        }
     }
 }

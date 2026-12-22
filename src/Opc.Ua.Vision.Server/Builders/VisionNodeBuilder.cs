@@ -340,7 +340,6 @@ namespace Opc.Ua.Vision.Server.Builders
         {
             Sensor.CreateOrReplaceManufacturer(BuildContext.Context, null);
             Sensor.Manufacturer!.Value = new LocalizedText(manufacturer ?? string.Empty);
-            m_hasSensorParams = true;
             return Self;
         }
 
@@ -348,7 +347,6 @@ namespace Opc.Ua.Vision.Server.Builders
         {
             Sensor.CreateOrReplaceModel(BuildContext.Context, null);
             Sensor.Model!.Value = new LocalizedText(model ?? string.Empty);
-            m_hasSensorParams = true;
             return Self;
         }
 
@@ -356,7 +354,6 @@ namespace Opc.Ua.Vision.Server.Builders
         {
             Sensor.CreateOrReplaceSerialNumber(BuildContext.Context, null);
             Sensor.SerialNumber!.Value = serialNumber ?? string.Empty;
-            m_hasSensorParams = true;
             return Self;
         }
 
@@ -382,7 +379,6 @@ namespace Opc.Ua.Vision.Server.Builders
                 Sensor.AddReference(
                     VisionSensorBuilderBase<TSelf, TSensor>.VisionReferenceTypeIds(BuildContext, "HasScenePrim"),
                     false, scenePrimNodeId);
-                m_hasScenePrim = true;
             }
             return Self;
         }
@@ -407,7 +403,6 @@ namespace Opc.Ua.Vision.Server.Builders
             Sensor.CreateOrReplaceOptics(BuildContext.Context, null);
             var opticsBuilder = new VisionOpticsBuilder(BuildContext, Sensor.Optics!);
             configure(opticsBuilder);
-            m_hasOptics = true;
             return Self;
         }
 
@@ -420,7 +415,6 @@ namespace Opc.Ua.Vision.Server.Builders
             Sensor.CreateOrReplaceIllumination(BuildContext.Context, null);
             var illuminationBuilder = new VisionIlluminationBuilder(BuildContext, Sensor.Illumination!);
             configure(illuminationBuilder);
-            m_hasIllumination = true;
             return Self;
         }
 
@@ -448,7 +442,6 @@ namespace Opc.Ua.Vision.Server.Builders
             Sensor.AddReference(
                 VisionSensorBuilderBase<TSelf, TSensor>.VisionReferenceTypeIds(BuildContext, "HasCalibration"),
                 false, calibration.NodeId);
-            m_hasCalibration = true;
             return Self;
         }
 
@@ -476,8 +469,6 @@ namespace Opc.Ua.Vision.Server.Builders
             Sensor.AddReference(
                 VisionSensorBuilderBase<TSelf, TSensor>.VisionReferenceTypeIds(BuildContext, "HasCalibration"),
                 false, calibration.NodeId);
-            m_hasCalibration = true;
-            m_hasExtrinsicCalibration = true;
             return Self;
         }
 
@@ -502,6 +493,7 @@ namespace Opc.Ua.Vision.Server.Builders
                 qualifiedName);
             endpoint.ReferenceTypeId = ReferenceTypeIds.Organizes;
             VisionMandatoryProperties.Initialize(BuildContext.Context, endpoint);
+            endpoint.CreateOrReplaceProtocolVersion(BuildContext.Context, null).Value = string.Empty;
             var builder = new VisionStreamEndpointBuilder(BuildContext, endpoint);
             configure(builder);
             endpoints.AddChild(endpoint);
@@ -546,24 +538,20 @@ namespace Opc.Ua.Vision.Server.Builders
 
         internal void Finalize(FolderState parent)
         {
+            if (m_mediaProvider == null && BuildContext.GetMediaProvider(m_browseName) is { } provider)
+            {
+                UseMediaProvider(provider);
+            }
             Sensor.CreateOrReplaceRealityKind(BuildContext.Context, null).Value = m_realityKind;
             Sensor.CreateOrReplaceModality(BuildContext.Context, null).Value = m_modality;
             parent.AddChild(Sensor);
-            HashSet<string> facets = ComputeFacets();
             var registration = new SensorRegistration(
                 m_browseName,
                 Sensor.NodeId,
                 Sensor,
                 m_modality,
                 m_realityKind,
-                facets,
-                m_mediaProvider)
-            {
-                HasIntrinsicCalibration = m_hasCalibration,
-                HasExtrinsicCalibration = m_hasExtrinsicCalibration,
-                HasOptics = m_hasOptics,
-                HasIllumination = m_hasIllumination
-            };
+                m_mediaProvider);
             for (int ii = 0; ii < m_streamEndpoints.Count; ii++)
             {
                 registration.StreamEndpoints.Add(m_streamEndpoints[ii]);
@@ -572,7 +560,7 @@ namespace Opc.Ua.Vision.Server.Builders
             {
                 registration.ClipEndpoints.Add(m_clipEndpoints[ii]);
             }
-            OnFinalize(registration);
+
             Registry.AddSensor(registration);
             if (!string.IsNullOrEmpty(m_frameId) &&
                 Registry.TryGetFrameByFrameId(m_frameId, out FrameRegistration? mountFrame) &&
@@ -608,10 +596,6 @@ namespace Opc.Ua.Vision.Server.Builders
                 context, context.CreateVisionMediaManagementType_GetClip(media, forInstance: true));
         }
 
-        protected virtual void OnFinalize(SensorRegistration registration)
-        {
-        }
-
         protected VisionMediaManagementState EnsureMedia()
         {
             Sensor.CreateOrReplaceMedia(BuildContext.Context, null);
@@ -623,55 +607,6 @@ namespace Opc.Ua.Vision.Server.Builders
         {
             Sensor.CreateOrReplaceCalibrations(BuildContext.Context, null);
             return Sensor.Calibrations!;
-        }
-
-        private HashSet<string> ComputeFacets()
-        {
-            var facets = new HashSet<string>(StringComparer.Ordinal)
-            {
-                VisionConformanceUris.FacetNames.Base
-            };
-            if (m_hasSensorParams)
-            {
-                facets.Add(VisionConformanceUris.FacetNames.SensorParams);
-            }
-            if (m_hasOptics)
-            {
-                facets.Add(VisionConformanceUris.FacetNames.Optics);
-            }
-            if (m_hasCalibration || m_hasExtrinsicCalibration)
-            {
-                facets.Add(VisionConformanceUris.FacetNames.Calibration);
-            }
-            for (int ii = 0; ii < m_streamEndpoints.Count; ii++)
-            {
-                if (m_streamEndpoints[ii].StreamProtocol?.Value == VisionStreamProtocolEnum.Rtsp)
-                {
-                    facets.Add(VisionConformanceUris.FacetNames.MediaRtsp);
-                }
-                facets.Add(VisionConformanceUris.FacetNames.EndpointConfig);
-            }
-            for (int ii = 0; ii < m_clipEndpoints.Count; ii++)
-            {
-                if (m_clipEndpoints[ii].ClipFormat?.Value == VisionClipFormatEnum.Jpeg)
-                {
-                    facets.Add(VisionConformanceUris.FacetNames.MediaJpeg);
-                }
-                if (m_clipEndpoints[ii].InlineDeliveryEnabled?.Value == true)
-                {
-                    facets.Add(VisionConformanceUris.FacetNames.MediaInline);
-                }
-            }
-            if (m_realityKind is VisionRealityKindEnum.Simulated or
-                VisionRealityKindEnum.Hybrid)
-            {
-                facets.Add(VisionConformanceUris.FacetNames.Simulation);
-            }
-            if (m_hasScenePrim)
-            {
-                facets.Add(VisionConformanceUris.FacetNames.InteropScene);
-            }
-            return facets;
         }
 
         private static NodeId VisionReferenceTypeIds(VisionBuildContext context, string referenceName)
@@ -695,12 +630,6 @@ namespace Opc.Ua.Vision.Server.Builders
         private VisionRealityKindEnum m_realityKind = VisionRealityKindEnum.Physical;
         private string m_frameId = string.Empty;
         private IVisionMediaProvider? m_mediaProvider;
-        private bool m_hasSensorParams;
-        private bool m_hasOptics;
-        private bool m_hasIllumination;
-        private bool m_hasCalibration;
-        private bool m_hasExtrinsicCalibration;
-        private bool m_hasScenePrim;
     }
 
     internal sealed class VisionGenericSensorBuilder :
@@ -756,18 +685,11 @@ namespace Opc.Ua.Vision.Server.Builders
         {
             Sensor.CreateOrReplaceIntrinsics(BuildContext.Context, null);
             Sensor.Intrinsics!.Value = intrinsics ?? throw new ArgumentNullException(nameof(intrinsics));
-            m_hasIntrinsics = true;
             return this;
-        }
-
-        protected override void OnFinalize(SensorRegistration registration)
-        {
-            registration.HasIntrinsicCalibration = registration.HasIntrinsicCalibration || m_hasIntrinsics;
         }
 
         private new ImageSensorState Sensor => base.Sensor!;
 
-        private bool m_hasIntrinsics;
     }
 
     internal sealed class VisionDepth3DSensorBuilder :
@@ -1045,6 +967,19 @@ namespace Opc.Ua.Vision.Server.Builders
             return this;
         }
 
+        public IVisionStreamEndpointBuilder WithState(VisionEndpointStateEnum state)
+        {
+            VisionMandatoryProperties.SetEndpointState(m_context.Context, m_endpoint, state);
+            return this;
+        }
+
+        public IVisionStreamEndpointBuilder WithProtocolVersion(string protocolVersion)
+        {
+            m_endpoint.CreateOrReplaceProtocolVersion(m_context.Context, null).Value =
+                protocolVersion ?? throw new ArgumentNullException(nameof(protocolVersion));
+            return this;
+        }
+
         public IVisionStreamEndpointBuilder WithCodec(VisionVideoCodecEnum codec)
         {
             m_endpoint.CreateOrReplaceCodec(m_context.Context, null);
@@ -1112,6 +1047,12 @@ namespace Opc.Ua.Vision.Server.Builders
         {
             m_endpoint.CreateOrReplaceClipFormat(m_context.Context, null);
             m_endpoint.ClipFormat!.Value = format;
+            return this;
+        }
+
+        public IVisionClipEndpointBuilder WithState(VisionEndpointStateEnum state)
+        {
+            VisionMandatoryProperties.SetEndpointState(m_context.Context, m_endpoint, state);
             return this;
         }
 
@@ -1239,24 +1180,13 @@ namespace Opc.Ua.Vision.Server.Builders
         {
             parent.AddChild(m_pipeline);
             EnsureMethods();
-            var facets = new HashSet<string>(StringComparer.Ordinal);
-            if (m_inferenceProvider != null)
-            {
-                facets.Add(m_inferenceOnServer
-                    ? VisionConformanceUris.FacetNames.InferenceOnServer
-                    : VisionConformanceUris.FacetNames.InferenceOffServer);
-            }
-            if (m_feedbackSink != null)
-            {
-                facets.Add(VisionConformanceUris.FacetNames.Feedback);
-            }
             var registration = new PipelineRegistration(
                 m_browseName,
                 m_pipeline.NodeId,
-                m_pipeline,
-                facets)
+                m_pipeline)
             {
                 InferenceProvider = m_inferenceProvider,
+                IsOnServer = m_inferenceOnServer,
                 FeedbackSink = m_feedbackSink
             };
             m_registry.AddPipeline(registration);
@@ -1339,6 +1269,19 @@ namespace Opc.Ua.Vision.Server.Builders
             endpoint.CreateOrReplaceState(context, null).Value = VisionEndpointStateEnum.Inactive;
             endpoint.CreateOrReplaceAuthentication(context, null).Value = VisionEndpointAuthenticationEnum.None;
             endpoint.CreateOrReplaceSecureTransport(context, null).Value = false;
+        }
+
+        /// <summary>
+        /// Sets the provider's initial endpoint state, rejecting undefined literals.
+        /// </summary>
+        public static void SetEndpointState(
+            ISystemContext context, MediaEndpointState endpoint, VisionEndpointStateEnum state)
+        {
+            if (!Enum.IsDefined(typeof(VisionEndpointStateEnum), state))
+            {
+                throw new ArgumentOutOfRangeException(nameof(state));
+            }
+            endpoint.CreateOrReplaceState(context, null).Value = state;
         }
 
         /// <summary>

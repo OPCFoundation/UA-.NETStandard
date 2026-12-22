@@ -465,8 +465,7 @@ namespace Opc.Ua.Vision.Tests
                 var registration = new PipelineRegistration(
                     "pipe",
                     PipelineNodeId,
-                    pipeline,
-                    new HashSet<string>(StringComparer.Ordinal))
+                    pipeline)
                 {
                     FeedbackSink = feedbackSink
                 };

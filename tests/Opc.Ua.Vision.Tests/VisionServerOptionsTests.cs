@@ -35,7 +35,7 @@ namespace Opc.Ua.Vision.Tests
                     Is.EqualTo(VisionServerOptions.DefaultInstanceNamespaceUri));
                 Assert.That(options.SpecificationVersion,
                     Is.EqualTo(VisionServerOptions.DefaultSpecificationVersion));
-                Assert.That(options.AdditionalFacets.Count, Is.EqualTo(0));
+
             });
         }
 
@@ -107,19 +107,6 @@ namespace Opc.Ua.Vision.Tests
             Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
         }
 
-        [Test]
-        public void ValidateAcceptsCustomAdditionalFacets()
-        {
-            var options = new VisionServerOptions
-            {
-                InstanceNamespaceUri = "urn:custom:vision:instances",
-                AdditionalFacets = s_stringValues1.ToArrayOf()
-            };
 
-            Assert.That(options.Validate, Throws.Nothing);
-            Assert.That(options.AdditionalFacets.Count, Is.EqualTo(1));
-        }
-
-        private static readonly string[] s_stringValues1 = ["VIS-Custom"];
     }
 }

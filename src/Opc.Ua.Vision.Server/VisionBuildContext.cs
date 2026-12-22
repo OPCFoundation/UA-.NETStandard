@@ -99,6 +99,31 @@ namespace Opc.Ua.Vision.Server
             return m_services?.GetService<T>();
         }
 
+        /// <summary>
+        /// Resolves the uniquely registered media provider for a sensor with no explicit binding.
+        /// </summary>
+        internal IVisionMediaProvider? GetMediaProvider(string sensorBrowseName)
+        {
+            IVisionMediaProvider? provider = null;
+            if (GetService<IEnumerable<Hosting.VisionMediaProviderRegistration>>() is { } registrations)
+            {
+                foreach (Hosting.VisionMediaProviderRegistration registration in registrations)
+                {
+                    if (!string.Equals(registration.SensorBrowseName, sensorBrowseName, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    if (provider != null)
+                    {
+                        throw ServiceResultException.Create(StatusCodes.BadConfigurationError,
+                            "More than one Vision media provider is registered for sensor '{0}'.", sensorBrowseName);
+                    }
+                    provider = registration.Provider;
+                }
+            }
+            return provider;
+        }
+
         internal void EnqueueForRegistration(NodeState node)
         {
             if (node == null || node.NodeId.IsNull)

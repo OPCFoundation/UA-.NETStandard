@@ -397,7 +397,7 @@ namespace Opc.Ua.Vision.Tests
                 // StartContinuous and Stop deliberately left null.
             };
             var registration = new PipelineRegistration(
-                "pipe", new NodeId(730, 4), pipeline, new HashSet<string>(StringComparer.Ordinal));
+                "pipe", new NodeId(730, 4), pipeline);
             var registry = new VisionRegistry();
             registry.AddPipeline(registration);
             var dispatcher = new VisionMethodDispatcher(registry, NullLogger.Instance);
@@ -453,8 +453,7 @@ namespace Opc.Ua.Vision.Tests
                 var registration = new PipelineRegistration(
                     "pipe",
                     pipelineNodeId,
-                    pipeline,
-                    new HashSet<string>(StringComparer.Ordinal))
+                    pipeline)
                 {
                     InferenceProvider = inferenceProvider
                 };

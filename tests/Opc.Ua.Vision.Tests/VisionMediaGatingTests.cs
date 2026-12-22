@@ -340,7 +340,7 @@ namespace Opc.Ua.Vision.Tests
                     sensor,
                     VisionSensorModalityEnum.Area2D,
                     VisionRealityKindEnum.Physical,
-                    new HashSet<string>(StringComparer.Ordinal),
+
                     mediaProvider);
                 registration.ClipEndpoints.Add(clip);
                 sensor.Media = media;

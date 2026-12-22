@@ -82,34 +82,6 @@ namespace Opc.Ua.Vision.Tests
             Assert.That(registry.TryGetPipeline(nullId, out _), Is.False);
         }
 
-        [Test]
-        public void AnySensorHasFacetIsTrueOnlyWhenAnySensorContainsThatFacet()
-        {
-            var registry = new VisionRegistry();
-            var facets = new HashSet<string> { VisionConformanceUris.FacetNames.Optics };
-            registry.AddSensor(NewSensor("cam1", 101, facets));
-
-            Assert.Multiple(() =>
-            {
-                Assert.That(registry.AnySensorHasFacet(VisionConformanceUris.FacetNames.Optics), Is.True);
-                Assert.That(registry.AnySensorHasFacet(VisionConformanceUris.FacetNames.MediaInline), Is.False);
-                Assert.That(registry.AnySensorHasFacet("nonexistent-facet"), Is.False);
-            });
-        }
-
-        [Test]
-        public void AnyPipelineHasFacetIsTrueOnlyWhenAnyPipelineContainsThatFacet()
-        {
-            var registry = new VisionRegistry();
-            var facets = new HashSet<string> { VisionConformanceUris.FacetNames.InferenceOnServer };
-            registry.AddPipeline(NewPipeline("pipe1", 201, facets));
-
-            Assert.Multiple(() =>
-            {
-                Assert.That(registry.AnyPipelineHasFacet(VisionConformanceUris.FacetNames.InferenceOnServer), Is.True);
-                Assert.That(registry.AnyPipelineHasFacet(VisionConformanceUris.FacetNames.Feedback), Is.False);
-            });
-        }
 
         [Test]
         public void AddFrameMakesItLookupableByBrowseNameAndFrameId()
@@ -207,7 +179,7 @@ namespace Opc.Ua.Vision.Tests
         }
 
         private static SensorRegistration NewSensor(
-            string browseName, uint id, HashSet<string>? facets = null)
+            string browseName, uint id)
         {
             var sensor = new VisionSensorState(null);
             return new SensorRegistration(
@@ -216,19 +188,18 @@ namespace Opc.Ua.Vision.Tests
                 sensor,
                 VisionSensorModalityEnum.Area2D,
                 VisionRealityKindEnum.Physical,
-                facets ?? new HashSet<string>(System.StringComparer.Ordinal),
+
                 mediaProvider: null);
         }
 
         private static PipelineRegistration NewPipeline(
-            string browseName, uint id, HashSet<string>? facets = null)
+            string browseName, uint id)
         {
             var pipeline = new InferencePipelineState(null);
             return new PipelineRegistration(
                 browseName,
                 new NodeId(id, 4),
-                pipeline,
-                facets ?? new HashSet<string>(System.StringComparer.Ordinal));
+                pipeline);
         }
 
         private static FrameRegistration NewFrame(
