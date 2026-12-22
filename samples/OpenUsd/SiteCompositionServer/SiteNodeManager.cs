@@ -29,9 +29,29 @@ namespace SiteComposition
         public string? PumpServerEndpointUrl { get; set; }
 
         /// <summary>
+        /// Application URI of the server that owns the selected pump.
+        /// </summary>
+        public string? PumpServerUri { get; set; }
+
+        /// <summary>
+        /// Exact URI-qualified identifier of the pump to compose.
+        /// </summary>
+        public ExpandedNodeId PumpComponentId { get; set; }
+
+        /// <summary>
         /// Gets or sets the endpoint of the server that owns the generator sets.
         /// </summary>
         public string? GeneratorServerEndpointUrl { get; set; }
+
+        /// <summary>
+        /// Application URI of the server that owns the selected generating set.
+        /// </summary>
+        public string? GeneratorServerUri { get; set; }
+
+        /// <summary>
+        /// Exact URI-qualified identifier of the generating set to compose.
+        /// </summary>
+        public ExpandedNodeId GeneratorComponentId { get; set; }
     }
 
     /// <summary>
@@ -42,10 +62,8 @@ namespace SiteComposition
     /// <para>
     /// This is the SCADA-level counterpart to a device server. It publishes a site
     /// stage - ground, buildings, lighting and a control-room camera - and declares
-    /// one cross-server component binding per subordinate server. A connector run
-    /// with federation enabled opens a session to each of those servers, discovers
-    /// their representations and drives their bindings into the same stage, so one
-    /// scene shows machines owned by three different servers, live.
+    /// one cross-server component binding per explicitly identified device. A connector
+    /// with federation enabled verifies the owner and selects just that device's representation.
     /// </para>
     /// <para>
     /// Nothing is mirrored. The site server never proxies a subordinate's address
@@ -195,15 +213,11 @@ namespace SiteComposition
             area.AddChild(source);        }
 
         /// <summary>
-        /// Declares one cross-server component binding per subordinate server.
+        /// Declares one cross-server component binding per configured device.
         /// </summary>
         /// <remarks>
-        /// The binding carries the endpoint of the server that owns the machines.
-        /// A connector without federation still composes the placeholder prim and
-        /// renders the site shell; with federation it opens a session to each named
-        /// server and brings that server's machines in live. Failing closed on the
-        /// client rather than the server is deliberate - the site server can
-        /// advertise where the machines are without dictating that anyone connect.
+        /// The binding names the owning application and component Object; the endpoint
+        /// is only a connection hint. The base site shell is independent of federation.
         /// </remarks>
         private async ValueTask MaterialiseCrossServerCompositionAsync(
             CancellationToken cancellationToken)
@@ -218,9 +232,9 @@ namespace SiteComposition
                 m_areas, m_siteStage.NodeId, SitePrimPath, ns);
 
             AddSubordinate(site, ns, "PumpHall", s_pumpComponentId, PumpHallPrimPath,
-                m_options.PumpServerEndpointUrl);
+                m_options.PumpServerUri, m_options.PumpComponentId, m_options.PumpServerEndpointUrl);
             AddSubordinate(site, ns, "Powerhouse", s_generatorComponentId, PowerhousePrimPath,
-                m_options.GeneratorServerEndpointUrl);
+                m_options.GeneratorServerUri, m_options.GeneratorComponentId, m_options.GeneratorServerEndpointUrl);
 
             if (m_openUsdRoot?.Representations is FolderState registry)
             {
@@ -243,32 +257,38 @@ namespace SiteComposition
         /// <param name="name">Binding name.</param>
         /// <param name="definitionId">Stable binding definition id.</param>
         /// <param name="primPath">Scope the subordinate's machines land in.</param>
-        /// <param name="endpointUrl">Endpoint of the owning server.</param>
+        /// <param name="serverUri">Application URI of the owning server.</param>
+        /// <param name="componentId">URI-qualified identifier of the concrete device.</param>
+        /// <param name="endpointUrl">Optional connection hint.</param>
         private void AddSubordinate(
             OpenUsdRepresentationState site,
             ushort ns,
             string name,
             Guid definitionId,
             string primPath,
+            string? serverUri,
+            ExpandedNodeId componentId,
             string? endpointUrl)
         {
-            if (string.IsNullOrEmpty(endpointUrl))
+            if (string.IsNullOrEmpty(serverUri) && componentId.IsNull && string.IsNullOrEmpty(endpointUrl))
             {
                 return;
+            }
+            if (!Uri.TryCreate(serverUri, UriKind.Absolute, out _) || componentId.IsNull ||
+                string.IsNullOrEmpty(componentId.NamespaceUri) || componentId.ServerIndex != 0)
+            {
+                throw new InvalidOperationException("Site federation requires an exact application URI and Object ID.");
             }
             site.AddComponentBinding(
                 SystemContext,
                 ns,
                 name,
+                componentId,
                 definitionId,
-                OpenUsdCardinalityEnum.Many,
-                OpenUsdCompositionArcEnum.Reference,
+                OpenUsdCardinalityEnum.One,
+                OpenUsdCompositionArcEnum.Child,
                 primPath,
-                componentRepresentation: default,
-                assetReference: null,
-                dynamic: false,
-                changeEventSource: default,
-                componentServerUri: endpointUrl,
+                componentServerUri: serverUri,
                 componentEndpointUrl: endpointUrl);
         }
 

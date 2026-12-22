@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Opc.Ua;
 using SiteComposition;
 
 HostApplicationBuilder builder = Host.CreateApplicationBuilder(args);
@@ -18,15 +19,21 @@ builder.Logging.AddConsole();
 int port = int.TryParse(builder.Configuration["port"], out int p) ? p : 62544;
 string host = builder.Configuration["host"] is { Length: > 0 } h ? h : "0.0.0.0";
 
-string pumpServer = builder.Configuration["pump-server"]
-    ?? "opc.tcp://localhost:62542/PumpDeviceIntegrationServer";
-string generatorServer = builder.Configuration["generator-server"]
-    ?? "opc.tcp://localhost:62543/GeneratorServer";
+string? pumpServer = builder.Configuration["pump-server"];
+string? generatorServer = builder.Configuration["generator-server"];
 
 builder.Services.Configure<SiteCompositionOptions>(options =>
 {
     options.PumpServerEndpointUrl = pumpServer;
+    options.PumpServerUri = builder.Configuration["pump-server-uri"];
+    options.PumpComponentId = builder.Configuration["pump-component"] is string pump
+        ? ExpandedNodeId.Parse(pump)
+        : ExpandedNodeId.Null;
     options.GeneratorServerEndpointUrl = generatorServer;
+    options.GeneratorServerUri = builder.Configuration["generator-server-uri"];
+    options.GeneratorComponentId = builder.Configuration["generator-component"] is string generator
+        ? ExpandedNodeId.Parse(generator)
+        : ExpandedNodeId.Null;
 });
 
 builder.Services

@@ -132,6 +132,16 @@ var options = new OpenUsdConnectorOptions
 await using var connector = new OpenUsdConnector(session, sink, options, telemetry);
 ```
 
+For cross-server composition, a `One` descriptor identifies the application with
+`ComponentServerUri` and the Object with a URI-qualified `ComponentExpandedNodeId`.
+`ComponentEndpointUrl` is only a route hint. The factory must return an independently
+trusted, secured session. The connector verifies the peer identity, resolves the
+Object by namespace URI, and selects an attached, registered representation.
+Only static `Child` placements with root telemetry are supported. The connector
+does not import remote asset arcs, descendants, or dynamic placements. If the
+remote selector cannot be resolved, the connector logs that the remote component
+is `Unresolved` and leaves the layer unchanged.
+
 ### Values cross the boundary as `Variant`
 
 `IUsdSink` never exposes `object`. A scalar attribute is a `double`, a colour is a three-element `float` array
@@ -296,8 +306,7 @@ verified artifact Versions do not establish that generation.
   specification with a datasheet-driven simulation and one independent twin per
   configured generating set.
 * [`SiteCompositionServer`](../samples/OpenUsd/SiteCompositionServer) — a supervisory server that owns no devices and
-  composes the machines of the pump and generator servers into a single scene
-  through cross-server components. Render it with the connector's `--federate`
+  declares exact remote component identities for the site stage. Use the connector's `--federate`
   option. See [Samples](../samples/OpenUsd/SiteCompositionServer/README.md).
 
 ## The connector tool

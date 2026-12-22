@@ -1,10 +1,12 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Generators (generating sets)
 
 The draft **Generators companion specification**
 (`http://opcfoundation.org/UA/Generators/`) realised end to end by
 [`GeneratorServer`](README.md),
-and composed with the pump sample by
-[`SiteCompositionServer`](../SiteCompositionServer).
+with cross-server selection illustrated by [`SiteCompositionServer`](../SiteCompositionServer).
 
 ## The model
 
@@ -201,26 +203,12 @@ load and should be measured before increasing the simulated plant size.
 
 ## Cross-server composition
 
-`SiteCompositionServer` demonstrates composing several servers at a supervisory
-level. It owns no devices; it publishes a site stage and one **cross-server
-component binding** per subordinate, carrying that server's `ComponentServerUri`
-and `ComponentEndpointUrl`:
-
-```
-Opc.Ua.OpenUsd.Connector --server <site> --federate --view
-```
-
-With `--federate` the connector opens a session to each named server, discovers
-its representations and drives its bindings into the same stage — one scene, live
-machines, three servers.
-
-Nothing is mirrored. The site server never proxies a subordinate's address space,
-so there is no cache to invalidate and no second copy of the truth.
-
-`--federate` is opt-in because the endpoint the connector dials comes from the
-server being rendered rather than from the operator, which makes honouring it a
-trust decision. Federation is also best-effort per component: a subordinate that
-is down is logged and skipped, and the rest of the scene still renders.
+[`SiteCompositionServer`](../SiteCompositionServer) publishes a site stage and can
+name one generator Object by the server's application URI and the Object's
+namespace-qualified ExpandedNodeId. `--federate` uses an independently trusted,
+secured connection to that application. The connector does not import the
+generator server's whole scene; it supports only static Child placements with
+telemetry on the selected representation's root.
 
 ## See also
 

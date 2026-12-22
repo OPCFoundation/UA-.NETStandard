@@ -33,20 +33,13 @@ namespace Opc.Ua.OpenUsd.Client
             {
                 return;
             }
-            bool remote = !string.IsNullOrEmpty(c.ComponentServerUri) || !string.IsNullOrEmpty(c.ComponentEndpointUrl);
-            if (!remote && !ValidateLocalComponentSelectors(c))
-            {
-                return;
-            }
-            if (string.IsNullOrEmpty(c.TargetPrimPath))
-            {
-                return;
-            }
-            // Cross-server component (§5.14): author the reference prim, and federate to
-            // the remote server to drive its bindings when a session factory is available.
-            if (remote)
+            if (c.HasRemoteSelection)
             {
                 await ComposeCrossServerAsync(rep, c, ct).ConfigureAwait(false);
+                return;
+            }
+            if (!ValidateLocalComponentSelectors(c) || string.IsNullOrEmpty(c.TargetPrimPath))
+            {
                 return;
             }
             if (c.Cardinality == OpenUsdCardinality.Many && !c.Dynamic)
@@ -125,72 +118,6 @@ namespace Opc.Ua.OpenUsd.Client
                 foreach (string p in stale)
                 {
                     m_sink.ComposePrim(p, c.Arc, c.ComponentAssetReference, active: false);
-                }
-            }
-        }
-
-        private async Task ComposeCrossServerAsync(RepresentationInfo rep, ComponentInfo c, CancellationToken ct)
-        {
-            string primPath = ResolveTarget(rep, c);
-            OpenUsdCompositionArc arc = c.Arc == OpenUsdCompositionArc.Child
-                ? OpenUsdCompositionArc.Reference
-                : c.Arc;
-            m_sink.ComposePrim(primPath, arc, c.ComponentAssetReference, active: true);
-            lock (m_composeGate)
-            {
-                m_composedInstancePrims.Add(primPath);
-            }
-            if (m_remoteSessionFactory != null && !string.IsNullOrEmpty(c.ComponentEndpointUrl))
-            {
-                // A subordinate server is an independent process that can be down,
-                // unreachable or refuse the session. Federation is best-effort per
-                // component: the placeholder prim is already composed, so the rest of
-                // the scene still renders and only that server's machines are missing.
-                // Letting one unreachable subordinate abort StartAsync would take the
-                // whole stage down with it.
-                try
-                {
-                    ISession remote = await m_remoteSessionFactory(c.ComponentEndpointUrl!, ct)
-                        .ConfigureAwait(false);
-
-                    // The session is owned by nobody until the connector that will
-                    // close it is in m_remoteConnectors. If the constructor throws in
-                    // between, the outer catch would log and move on while the
-                    // channel and the server-side session stay alive until the
-                    // server's session timeout expires.
-                    OpenUsdConnector remoteConn;
-                    try
-                    {
-                        remoteConn = new OpenUsdConnector(
-                            remote, m_sink, m_options, m_telemetry, ownsSession: true);
-                        m_remoteConnectors.Add(remoteConn);
-                    }
-                    catch
-                    {
-                        await remote.CloseAsync(ct).ConfigureAwait(false);
-                        throw;
-                    }
-
-                    await remoteConn.StartAsync(ct).ConfigureAwait(false);
-                    m_logger.CrossServerFederated(c.ComponentEndpointUrl!);
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    throw;
-                }
-                // TODO: narrow to the transport and service exceptions once
-                // RemoteSessionFactory documents what it is allowed to throw. The
-                // catch is deliberately broad today because the factory is a public
-                // extension point: a caller-supplied implementation can throw
-                // anything, and letting an unanticipated type escape would take down
-                // the entire stage for one unreachable subordinate - the exact
-                // failure this handler exists to prevent. Cancellation is re-thrown
-                // above, so the broad catch never swallows a cancellation.
-#pragma warning disable CA1031 // One unreachable subordinate must not fail the stage.
-                catch (Exception ex)
-#pragma warning restore CA1031
-                {
-                    m_logger.CrossServerFederationFailed(c.ComponentEndpointUrl!, ex);
                 }
             }
         }
@@ -411,9 +338,7 @@ namespace Opc.Ua.OpenUsd.Client
                 {
                     foreach (ComponentInfo c in rep.Components)
                     {
-                        if (c.Dynamic
-                            && string.IsNullOrEmpty(c.ComponentServerUri)
-                            && string.IsNullOrEmpty(c.ComponentEndpointUrl))
+                        if (c.Dynamic && !c.HasRemoteSelection)
                         {
                             await ComposeComponentAsync(rep, c, ct).ConfigureAwait(false);
                         }

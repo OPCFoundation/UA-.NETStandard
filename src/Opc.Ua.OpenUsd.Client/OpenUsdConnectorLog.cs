@@ -29,8 +29,7 @@ namespace Opc.Ua.OpenUsd.Client
         public static partial void CrossServerFederated(this ILogger logger, [NetworkAddress] string endpointUrl);
 
         [LoggerMessage(EventId = OpenUsdEventIds.Connector + 6, Level = LogLevel.Warning,
-            Message = "Could not federate the cross-server component hosted at {EndpointUrl}. " +
-                "That server's machines are absent from the stage; the rest of the scene is unaffected.")]
+            Message = "OpenUSD remote component at {EndpointUrl} is Unresolved.")]
         public static partial void CrossServerFederationFailed(
             this ILogger logger, [NetworkAddress] string endpointUrl, Exception exception);
 
@@ -74,5 +73,12 @@ namespace Opc.Ua.OpenUsd.Client
         [LoggerMessage(EventId = OpenUsdEventIds.Connector + 18, Level = LogLevel.Warning,
             Message = "OpenUSD component descriptor {DescriptorId} is unresolved: no local component container.")]
         public static partial void ComponentContainerUnresolved(this ILogger logger, NodeId descriptorId);
+
+        /// <summary>
+        /// Reports a remote descriptor that did not pass configuration checks.
+        /// </summary>
+        [LoggerMessage(EventId = OpenUsdEventIds.Connector + 10, Level = LogLevel.Warning,
+            Message = "OpenUSD remote component {ComponentId} has a configuration error.")]
+        public static partial void RemoteConfigurationInvalid(this ILogger logger, NodeId componentId, Exception error);
     }
 }

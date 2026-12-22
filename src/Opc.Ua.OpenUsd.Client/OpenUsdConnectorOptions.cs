@@ -25,10 +25,10 @@ namespace Opc.Ua.OpenUsd.Client
         public bool EnableCommands { get; set; }
 
         /// <summary>
-        /// Optional factory that opens sessions to other servers for cross-server
-        /// components (§5.14). When <c>null</c>, a cross-server component is composed
-        /// structurally (its reference prim is authored) but its remote bindings are not
-        /// driven.
+        /// Optional factory for independently trusted, integrity-protected remote sessions.
+        /// The endpoint argument is a routing hint, not proof of identity. The connector
+        /// owns the returned session and verifies the peer before resolving any component.
+        /// Without a configured route nothing is authored for the remote descriptor.
         /// </summary>
         public Func<string, CancellationToken, Task<ISession>>? RemoteSessionFactory { get; set; }
 
