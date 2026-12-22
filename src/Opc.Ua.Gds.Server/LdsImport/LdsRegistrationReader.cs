@@ -114,11 +114,19 @@ namespace Opc.Ua.Gds.Server
         }
 
         /// <summary>
-        /// The key under which the ServerCapabilities of a DiscoveryUrl are found.
+        /// The key of a DiscoveryUrl: scheme and host ignore the case, the path
+        /// and the query do not.
         /// </summary>
         internal static string NormalizeUrl(string url)
         {
-            return url.TrimEnd('/').ToUpperInvariant();
+            int scheme = url.IndexOf("://", StringComparison.Ordinal);
+            int path = scheme < 0 ? -1 : url.IndexOfAny(s_authorityEnd, scheme + 3);
+            if (path < 0)
+            {
+                return url.ToUpperInvariant();
+            }
+            string rest = url.Substring(path);
+            return url.Substring(0, path).ToUpperInvariant() + (rest == "/" ? string.Empty : rest);
         }
 
         private static async ValueTask<Dictionary<string, HashSet<string>>> ReadCapabilitiesAsync(
@@ -182,6 +190,7 @@ namespace Opc.Ua.Gds.Server
             return capabilities;
         }
 
+        private static readonly char[] s_authorityEnd = ['/', '?', '#'];
         private const uint PageSize = 1000;
         private const int MaxMessageSize = 4 * 1024 * 1024;
         private const int MaxStringLength = 64 * 1024;

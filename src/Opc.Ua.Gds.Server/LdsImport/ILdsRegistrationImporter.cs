@@ -35,7 +35,8 @@ namespace Opc.Ua.Gds.Server
         /// <returns>The ApplicationId of the record.</returns>
         /// <exception cref="ServiceResultException">
         /// <see cref="StatusCodes.BadNotFound"/> if the entry is no longer pending
-        /// with the reviewed content.</exception>
+        /// with the reviewed content; <see cref="StatusCodes.BadInvalidState"/>
+        /// after the GDS stopped.</exception>
         ValueTask<NodeId> ApproveAsync(
             PendingLdsRegistration registration,
             CancellationToken cancellationToken = default);
@@ -52,6 +53,7 @@ namespace Opc.Ua.Gds.Server
 
         /// <summary>
         /// Reads all LocalDiscoveryServers now instead of at the next interval.
+        /// Canceled when the GDS stops.
         /// </summary>
         /// <param name="cancellationToken">The cancellation token.</param>
         ValueTask RefreshAsync(CancellationToken cancellationToken = default);

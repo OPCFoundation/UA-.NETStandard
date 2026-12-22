@@ -68,8 +68,17 @@ namespace Opc.Ua.Gds.Server
                 null!,
                 [Variant.FromStructure(application), application.ApplicationId],
                 m_logger);
-            await OnAliasNameSourceRegisteredAsync(application.ApplicationId, application, cancellationToken)
-                .ConfigureAwait(false);
+            if (IsAliasNameSource(application))
+            {
+                await OnAliasNameSourceRegisteredAsync(application.ApplicationId, application, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else if (m_aliasAggregator != null)
+            {
+                // An update can remove the ALIAS capability; this only removes
+                // the AliasNames and does not contact the Server.
+                await RefreshAliasNameSourceInBackground(application.ApplicationId).ConfigureAwait(false);
+            }
         }
 
         /// <summary>

@@ -18,47 +18,59 @@ namespace Opc.Ua.Gds.Server
         /// The records that were imported and not registered or updated by
         /// anybody else since.
         /// </summary>
+        [JsonRequired]
         public List<ImportedRecord> Imported { get; set; } = [];
 
         /// <summary>
         /// The registrations an administrator rejected.
         /// </summary>
+        [JsonRequired]
         public List<RejectedRegistration> Rejected { get; set; } = [];
 
         /// <summary>
         /// Loads the state; a missing file yields an empty one.
         /// </summary>
+        /// <remarks>
+        /// Any other file without a complete state is an error: the records
+        /// nobody approved would otherwise count as approved.
+        /// </remarks>
         /// <exception cref="InvalidDataException">The file is not a valid state file.</exception>
         public static LdsImportState Load(string? path)
         {
-            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            if (string.IsNullOrEmpty(path))
             {
                 return new LdsImportState();
             }
-            string json = File.ReadAllText(path);
-            if (string.IsNullOrWhiteSpace(json))
-            {
-                return new LdsImportState();
-            }
+            string json;
             try
             {
-                LdsImportState state =
-                    JsonSerializer.Deserialize(json, LdsImportStateJsonContext.Default.LdsImportState)
-                    ?? new LdsImportState();
-                state.Imported ??= [];
-                state.Imported.RemoveAll(i => i == null);
-                state.Rejected ??= [];
-                state.Rejected.RemoveAll(r => r == null);
-                foreach (RejectedRegistration rejected in state.Rejected)
-                {
-                    rejected.DiscoveryServers ??= [];
-                }
-                return state;
+                json = File.ReadAllText(path);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return new LdsImportState();
+            }
+            LdsImportState? state;
+            try
+            {
+                state = JsonSerializer.Deserialize(json, LdsImportStateJsonContext.Default.LdsImportState);
             }
             catch (JsonException ex)
             {
-                throw new InvalidDataException($"The LDS import state '{path}' is not valid JSON.", ex);
+                throw new InvalidDataException($"The LDS import state '{path}' is not valid.", ex);
             }
+            if (state?.Imported == null ||
+                state.Rejected == null ||
+                state.Imported.Contains(null!) ||
+                state.Rejected.Contains(null!))
+            {
+                throw new InvalidDataException($"The LDS import state '{path}' is not complete.");
+            }
+            foreach (RejectedRegistration rejected in state.Rejected)
+            {
+                rejected.DiscoveryServers ??= [];
+            }
+            return state;
         }
 
         /// <summary>
@@ -66,26 +78,11 @@ namespace Opc.Ua.Gds.Server
         /// </summary>
         public void Save(string? path)
         {
-            if (string.IsNullOrEmpty(path))
+            if (!string.IsNullOrEmpty(path))
             {
-                return;
-            }
-            string? directory = Path.GetDirectoryName(Path.GetFullPath(path));
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-            string temporary = path + ".tmp";
-            File.WriteAllText(
-                temporary,
-                JsonSerializer.Serialize(this, LdsImportStateJsonContext.Default.LdsImportState));
-            if (File.Exists(path))
-            {
-                File.Replace(temporary, path!, null);
-            }
-            else
-            {
-                File.Move(temporary, path!);
+                ReplacedFile.WriteAllText(
+                    path!,
+                    JsonSerializer.Serialize(this, LdsImportStateJsonContext.Default.LdsImportState));
             }
         }
 

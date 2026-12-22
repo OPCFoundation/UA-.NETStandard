@@ -1089,7 +1089,7 @@ With dependency injection use `AddLdsImport`, see
 | `AutoApprove` | `false` | Register servers without an administrator's approval. Needs `StateStorePath`; without it servers wait for approval |
 | `MaxRecordsPerDiscoveryServer` | 1000 | Servers taken from one discovery server |
 | `QueryTimeout` | 10000 ms | Time after which reading one discovery server is given up |
-| `StateStorePath` | empty | File that keeps imports and rejections over a restart |
+| `StateStorePath` | empty | File that keeps imports and rejections over a restart. The GDS creates it; do not create an empty file yourself |
 
 ### Approve servers
 
@@ -1137,7 +1137,7 @@ meantime, `ApproveAsync` throws `BadNotFound`.
 | A discovery server reports a server that was registered or updated with the GDS Methods or by the device registrar | The record is not changed; a difference is logged as a warning |
 | A discovery server cannot be read | The servers it reported last are kept, and the other discovery servers are still read |
 | The GDS restarts | Records stay in the applications database and pending servers are found again. Without `StateStorePath` the GDS forgets which records it imported, so it no longer offers their changes, and it offers rejected servers again |
-| `StateStorePath` cannot be read | The GDS starts without the import and logs an error. It reads no AliasNames of a server until the server is registered or updated again. Repair the file and restart |
+| `StateStorePath` cannot be read, is empty or is incomplete | The GDS starts without the import and logs an error. It reads no AliasNames of a server until the server is registered or updated again. Repair the file and restart |
 | `StateStorePath` cannot be written | An error is logged and the save is repeated. Nothing is registered without approval in the meantime |
 
 ### Security

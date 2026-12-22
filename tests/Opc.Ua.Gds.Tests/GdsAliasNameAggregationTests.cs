@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.Gds.Server;
+using Opc.Ua.Gds.Server.AliasNames;
 using Opc.Ua.Server.TestFramework;
 using Quickstarts.ReferenceServer;
 
@@ -165,20 +166,7 @@ namespace Opc.Ua.Gds.Tests
             ApplicationsNodeManager manager = ReferenceServer.CurrentInstance.NodeManager.AsyncNodeManagers
                 .OfType<ApplicationsNodeManager>().Single();
             LdsRegistrationImporter importer = manager.LdsRegistrationImporter!;
-            Assert.That(
-                LdsRegistration.TryCreate(
-                    new ApplicationDescription
-                    {
-                        ApplicationUri = m_sourceUri,
-                        ApplicationName = new LocalizedText("en-US", "AliasName source"),
-                        ApplicationType = ApplicationType.Server,
-                        ProductUri = "urn:opcfoundation.org:tests:alias-source",
-                        DiscoveryUrls = [m_sourceUrl]
-                    },
-                    ["ALIAS"],
-                    out LdsRegistration? registration),
-                Is.True);
-            var reader = new SingleServerReader { Registration = registration };
+            var reader = new SingleServerReader { Registration = ImportedSource("ALIAS") };
             importer.Reader = reader;
             NodeId applicationId = NodeId.Null;
             try
@@ -195,6 +183,46 @@ namespace Opc.Ua.Gds.Tests
                 Assert.That(
                     () => manager.AliasNameAggregator.Sources.Contains(applicationId),
                     Is.True.After(30_000, 200));
+            }
+            finally
+            {
+                reader.Registration = null;
+                await importer.RefreshAsync().ConfigureAwait(false);
+                if (!applicationId.IsNull)
+                {
+                    await UnregisterAsync(applicationId).ConfigureAwait(false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The AliasNames of an imported Server go with its ALIAS capability.
+        /// </summary>
+        [Test]
+        public async Task ImportedServerThatLosesTheAliasCapabilityIsRemovedFromTheAggregateAsync()
+        {
+            ApplicationsNodeManager manager = ReferenceServer.CurrentInstance.NodeManager.AsyncNodeManagers
+                .OfType<ApplicationsNodeManager>().Single();
+            LdsRegistrationImporter importer = manager.LdsRegistrationImporter!;
+            var reader = new SingleServerReader { Registration = ImportedSource("ALIAS") };
+            importer.Reader = reader;
+            NodeId applicationId = NodeId.Null;
+            try
+            {
+                await importer.RefreshAsync().ConfigureAwait(false);
+                applicationId = (await FindApplicationAsync().ConfigureAwait(false)).ApplicationId;
+
+                // Stands for AliasNames read after an approval.
+                manager.AliasNameAggregator!.SetSource(
+                    applicationId, new AliasNameSourceSnapshot(m_sourceUri, [], []));
+                Assert.That(manager.AliasNameAggregator.Sources.Contains(applicationId), Is.True);
+
+                reader.Registration = ImportedSource("DA");
+                await importer.RefreshAsync().ConfigureAwait(false);
+
+                ApplicationRecordDataType record = await FindApplicationAsync().ConfigureAwait(false);
+                Assert.That(record.ServerCapabilities[0], Is.EqualTo("DA"));
+                Assert.That(manager.AliasNameAggregator.Sources.Contains(applicationId), Is.False);
             }
             finally
             {
@@ -244,6 +272,27 @@ namespace Opc.Ua.Gds.Tests
             {
                 await UnregisterAsync(applicationId).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// The AliasName source as a LocalDiscoveryServer reports it.
+        /// </summary>
+        private LdsRegistration ImportedSource(string capability)
+        {
+            Assert.That(
+                LdsRegistration.TryCreate(
+                    new ApplicationDescription
+                    {
+                        ApplicationUri = m_sourceUri,
+                        ApplicationName = new LocalizedText("en-US", "AliasName source"),
+                        ApplicationType = ApplicationType.Server,
+                        ProductUri = "urn:opcfoundation.org:tests:alias-source",
+                        DiscoveryUrls = [m_sourceUrl]
+                    },
+                    [capability],
+                    out LdsRegistration? registration),
+                Is.True);
+            return registration!;
         }
 
         private ApplicationRecordDataType AliasSourceRecord(string discoveryUrl)

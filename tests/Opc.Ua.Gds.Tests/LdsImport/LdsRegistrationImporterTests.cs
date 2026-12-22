@@ -473,12 +473,18 @@ namespace Opc.Ua.Gds.Tests
                 Is.EqualTo("opc.tcp://host:4840"));
         }
 
-        [Test]
-        public async Task UnreadableStateFileStopsOnlyTheImportAsync()
+        [TestCase("{ not json")]
+        [TestCase("")]
+        [TestCase(" \r\n")]
+        [TestCase("null")]
+        [TestCase("{}")]
+        [TestCase("{\"Imported\":null,\"Rejected\":[]}")]
+        [TestCase("{\"Imported\":[null],\"Rejected\":[]}")]
+        public async Task UnreadableStateFileStopsOnlyTheImportAsync(string content)
         {
             Directory.CreateDirectory(m_directory);
             string statePath = StatePath();
-            File.WriteAllText(statePath, "{ not json");
+            File.WriteAllText(statePath, content);
             NodeId unknown = m_database.RegisterApplication(Record("urn:test:unknown", "opc.tcp://unknown:4840"));
             LdsRegistrationImporter importer = CreateImporter(c => c.StateStorePath = statePath);
             importer.Start(() => true);
@@ -496,8 +502,37 @@ namespace Opc.Ua.Gds.Tests
                 "urn:test:new",
                 () => m_database.RegisterApplication(Record("urn:test:new", "opc.tcp://new:4840")));
             Assert.That(importer.GetReviewedApplication(direct), Is.Not.Null);
-            Assert.That(File.ReadAllText(statePath), Is.EqualTo("{ not json"), "The file is kept for a repair.");
+            Assert.That(File.ReadAllText(statePath), Is.EqualTo(content), "The file is kept for a repair.");
         }
+
+#if NET8_0_OR_GREATER
+        [Test]
+        public async Task StateIsSavedThroughASymbolicLinkAsync()
+        {
+            string target = Path.Combine(m_directory, "volume", "lds.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            try
+            {
+                File.CreateSymbolicLink(StatePath(), target);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Assert.Ignore("Creating a symbolic link is not permitted: " + ex.Message);
+            }
+            LdsRegistrationImporter importer = CreateImporter(c => c.AutoApprove = true);
+
+            // The first save creates the target, the second one replaces it.
+            m_reader.Set(LdsA, Server(AppUri));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            m_reader.Set(LdsA, Server(AppUri), Server("urn:test:server2"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+
+            Assert.That(new FileInfo(StatePath()).LinkTarget, Is.EqualTo(target));
+            Assert.That(
+                LdsImportState.Load(target).Imported.Select(i => i.ApplicationUri),
+                Is.EquivalentTo(Strings(AppUri, "urn:test:server2")));
+        }
+#endif
 
         [Test]
         public async Task AutoApproveNeedsAStateFileAsync()
@@ -758,6 +793,100 @@ namespace Opc.Ua.Gds.Tests
         }
 
         [Test]
+        [CancelAfter(60_000)]
+        public async Task StopCancelsAndWaitsForARefreshOfAnotherCallerAsync(CancellationToken ct)
+        {
+            LdsRegistrationImporter importer = CreateImporter(c => c.AutoApprove = true);
+            var reading = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var canceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var answer = new TaskCompletionSource<LdsRegistrationSnapshot>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            m_reader.Set(LdsA, async token =>
+            {
+                // Answers late although it was canceled.
+                using CancellationTokenRegistration registration = token.Register(() => canceled.TrySetResult(true));
+                reading.TrySetResult(true);
+                return await answer.Task.ConfigureAwait(false);
+            });
+            Task refresh = importer.RefreshAsync(ct).AsTask();
+            await reading.Task.WaitAsync(ct).ConfigureAwait(false);
+            Task waiting = importer.RefreshAsync(ct).AsTask();
+
+            Task stop = importer.StopAsync();
+            await canceled.Task.WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(stop.IsCompleted, Is.False, "The refresh still runs.");
+            await AssertStoppedAsync().ConfigureAwait(false);
+
+            importer.Dispose();
+            answer.SetResult(new LdsRegistrationSnapshot([Server(AppUri)], 0));
+            await stop.WaitAsync(ct).ConfigureAwait(false);
+
+            Assert.That(async () => await refresh.ConfigureAwait(false), Throws.InstanceOf<OperationCanceledException>());
+            Assert.That(async () => await waiting.ConfigureAwait(false), Throws.InstanceOf<OperationCanceledException>());
+            Assert.That(m_database.FindApplications(AppUri), Is.Empty, "Nothing is written after the stop.");
+            await AssertStoppedAsync().ConfigureAwait(false);
+            await importer.StopAsync().ConfigureAwait(false);
+            Assert.Throws<ObjectDisposedException>(() => importer.Start(() => true));
+
+            async Task AssertStoppedAsync()
+            {
+                ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await importer.RefreshAsync(ct).ConfigureAwait(false)).ConfigureAwait(false))!;
+                Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            }
+        }
+
+        [Test]
+        public async Task StoppedImportAcceptsNoApprovalUntilItStartsAgainAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter();
+            m_reader.Set(LdsA, Server(AppUri));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            await importer.StopAsync().ConfigureAwait(false);
+
+            ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await importer.ApproveAsync(Single(importer)).ConfigureAwait(false))
+                .ConfigureAwait(false))!;
+            Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(m_database.FindApplications(AppUri), Is.Empty);
+
+            importer.Start(() => false);
+            await importer.RefreshAsync().ConfigureAwait(false);
+            await importer.ApproveAsync(Single(importer)).ConfigureAwait(false);
+            await importer.StopAsync().ConfigureAwait(false);
+            Assert.That(m_database.FindApplications(AppUri), Has.Length.EqualTo(1));
+        }
+
+        [Test]
+        public async Task DiscoveryServersThatDifferInTheCaseOfThePathAreAllReadAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter(c => c.DiscoveryServerUrls =
+            [
+                "https://lds.example:4843/Factory",
+                "https://lds.example:4843/factory",
+                "HTTPS://LDS.example:4843/Factory"
+            ]);
+            m_reader.Set("https://lds.example:4843/Factory", Server(AppUri));
+            m_reader.Set("https://lds.example:4843/factory", Server("urn:test:server2"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+
+            Assert.That(importer.PendingRegistrations.Count, Is.EqualTo(2));
+            Assert.That(m_reader.Urls, Has.Count.EqualTo(2));
+        }
+
+        [TestCase("opc.tcp://HOST:4840/", "opc.tcp://host:4840", true)]
+        [TestCase("OPC.TCP://host:4840/Path", "opc.tcp://HOST:4840/Path", true)]
+        [TestCase("https://host/Path", "https://host/path", false)]
+        [TestCase("https://host?id=A", "https://host?id=a", false)]
+        [TestCase("https://host/path/", "https://host/path", false)]
+        public void NormalizeUrlOnlyIgnoresTheCaseOfSchemeAndHost(string first, string second, bool same)
+        {
+            Assert.That(
+                LdsRegistrationReader.NormalizeUrl(first) == LdsRegistrationReader.NormalizeUrl(second),
+                Is.EqualTo(same));
+        }
+
+        [Test]
         public async Task MembersValidateTheirArgumentsAsync()
         {
             var configuration = new LdsImportConfiguration();
@@ -964,6 +1093,11 @@ namespace Opc.Ua.Gds.Tests
             public void Set(string url, params LdsRegistration[] registrations)
             {
                 m_answers[url] = _ => Task.FromResult(new LdsRegistrationSnapshot(registrations, 0));
+            }
+
+            public void Set(string url, Func<CancellationToken, Task<LdsRegistrationSnapshot>> answer)
+            {
+                m_answers[url] = answer;
             }
 
             public void Fail(string url)

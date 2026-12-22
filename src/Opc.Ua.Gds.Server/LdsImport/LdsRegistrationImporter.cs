@@ -116,35 +116,43 @@ namespace Opc.Ua.Gds.Server
             }
             cancellationToken.ThrowIfCancellationRequested();
 
-            ApplicationRecordDataType record;
-            lock (m_lock)
+            CancellationTokenSource operation = BeginOperation(cancellationToken);
+            try
             {
-                // The registration can change while the administrator reviews
-                // it; only the reviewed content is approved.
-                PendingLdsRegistration? pending = FindPending(registration);
-                ApplicationRecordDataType? existing = FindRecord(registration.ApplicationUri);
-                if (pending == null ||
-                    (existing?.ApplicationId ?? NodeId.Null) != pending.ApplicationId ||
-                    (existing != null && FindImported(existing) == null))
+                ApplicationRecordDataType record;
+                lock (m_lock)
                 {
+                    // The registration can change while the administrator reviews
+                    // it; only the reviewed content is approved.
+                    PendingLdsRegistration? pending = FindPending(registration);
+                    ApplicationRecordDataType? existing = FindRecord(registration.ApplicationUri);
+                    if (pending == null ||
+                        (existing?.ApplicationId ?? NodeId.Null) != pending.ApplicationId ||
+                        (existing != null && FindImported(existing) == null))
+                    {
+                        Evaluate(registration.ApplicationUri, null);
+                        throw new ServiceResultException(
+                            StatusCodes.BadNotFound,
+                            "The registration is no longer pending with the reviewed content.");
+                    }
+                    try
+                    {
+                        record = Register(pending.Application, pending.DiscoveryServerUrls[0], reviewed: true);
+                    }
+                    catch (ArgumentException ex)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadInvalidArgument, ex);
+                    }
+                    SaveState();
                     Evaluate(registration.ApplicationUri, null);
-                    throw new ServiceResultException(
-                        StatusCodes.BadNotFound,
-                        "The registration is no longer pending with the reviewed content.");
                 }
-                try
-                {
-                    record = Register(pending.Application, pending.DiscoveryServerUrls[0], reviewed: true);
-                }
-                catch (ArgumentException ex)
-                {
-                    throw new ServiceResultException(StatusCodes.BadInvalidArgument, ex);
-                }
-                SaveState();
-                Evaluate(registration.ApplicationUri, null);
+                await NotifyAsync(record, operation.Token).ConfigureAwait(false);
+                return record.ApplicationId;
             }
-            await NotifyAsync(record, cancellationToken).ConfigureAwait(false);
-            return record.ApplicationId;
+            finally
+            {
+                EndOperation(operation);
+            }
         }
 
         /// <inheritdoc/>
@@ -175,8 +183,8 @@ namespace Opc.Ua.Gds.Server
         }
 
         /// <inheritdoc/>
-        /// <exception cref="ServiceResultException">The GDS has not started, or the
-        /// state file cannot be read.</exception>
+        /// <exception cref="ServiceResultException">The GDS has not started or has
+        /// stopped, or the state file cannot be read.</exception>
         public async ValueTask RefreshAsync(CancellationToken cancellationToken = default)
         {
             ILdsRegistrationReader reader = Reader ?? throw new ServiceResultException(
@@ -191,38 +199,48 @@ namespace Opc.Ua.Gds.Server
                     m_stateError);
             }
 
-            await m_refreshGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            CancellationTokenSource operation = BeginOperation(cancellationToken);
             try
             {
-                List<Source> sources = FindSources();
-                using var throttle = new SemaphoreSlim(MaxConcurrentReads);
-                LdsRegistrationSnapshot?[] snapshots = await Task.WhenAll(
-                    sources.Select(s => ReadSourceAsync(reader, s, throttle, cancellationToken)))
-                    .ConfigureAwait(false);
-
-                var registered = new List<ApplicationRecordDataType>();
-                lock (m_lock)
+                await m_refreshGate.WaitAsync(operation.Token).ConfigureAwait(false);
+                try
                 {
-                    ApplySnapshots(sources, snapshots, registered);
+                    await RefreshCoreAsync(reader, operation.Token).ConfigureAwait(false);
                 }
-                foreach (ApplicationRecordDataType record in registered)
+                finally
                 {
-                    await NotifyAsync(record, cancellationToken).ConfigureAwait(false);
+                    m_refreshGate.Release();
                 }
             }
             finally
             {
-                m_refreshGate.Release();
+                EndOperation(operation);
             }
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Cancels what is in progress. The last operation releases the resources.
+        /// </summary>
         public void Dispose()
         {
-            m_shutdown?.Cancel();
-            m_shutdown?.Dispose();
-            m_shutdown = null;
-            m_refreshGate.Dispose();
+            lock (m_operationLock)
+            {
+                if (m_disposed)
+                {
+                    return;
+                }
+                m_disposed = true;
+                m_stopped = true;
+                m_operations++;
+            }
+            try
+            {
+                m_shutdown.Cancel();
+            }
+            finally
+            {
+                EndOperation(null);
+            }
             if (s_importers.TryGetValue(m_database, out Attachment? attachment) && attachment.Importer == this)
             {
                 attachment.Importer = null;
@@ -286,35 +304,134 @@ namespace Opc.Ua.Gds.Server
         /// <param name="isRunning">Returns whether the GDS serves clients.</param>
         internal void Start(Func<bool> isRunning)
         {
-            if (m_polling != null)
-            {
-                return;
-            }
             if (m_stateError != null)
             {
                 m_logger.ImportNotStarted(m_stateError);
                 return;
             }
-            m_shutdown = new CancellationTokenSource();
-            CancellationToken ct = m_shutdown.Token;
-            m_polling = Task.Run(() => PollAsync(isRunning, ct), CancellationToken.None);
+            lock (m_operationLock)
+            {
+                if (m_disposed)
+                {
+                    throw new ObjectDisposedException(nameof(LdsRegistrationImporter));
+                }
+                if (m_polling != null)
+                {
+                    return;
+                }
+                if (m_stopped)
+                {
+                    if (m_operations == 0)
+                    {
+                        m_shutdown.Dispose();
+                    }
+                    m_shutdown = new CancellationTokenSource();
+                    m_stopped = false;
+                }
+                CancellationToken ct = m_shutdown.Token;
+                m_polling = Task.Run(() => PollAsync(isRunning, ct), CancellationToken.None);
+            }
         }
 
         /// <summary>
-        /// Stops the polling and waits for a read in progress to end.
+        /// Stops the polling, refuses new refreshes and approvals, cancels
+        /// those in progress and waits for them to end.
         /// </summary>
         internal async Task StopAsync()
         {
-            Task? polling = m_polling;
-            if (polling == null)
+            Task? polling;
+            Task drained;
+            CancellationTokenSource shutdown;
+            lock (m_operationLock)
             {
-                return;
+                if (m_disposed && m_operations == 0)
+                {
+                    return;
+                }
+                m_stopped = true;
+                polling = m_polling;
+                m_polling = null;
+                shutdown = m_shutdown;
+                m_drained ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                drained = m_drained.Task;
+
+                // Keeps the resources until everything is canceled.
+                m_operations++;
             }
-            m_polling = null;
-            m_shutdown?.Cancel();
-            await polling.ConfigureAwait(false);
-            m_shutdown?.Dispose();
-            m_shutdown = null;
+            try
+            {
+                shutdown.Cancel();
+            }
+            finally
+            {
+                EndOperation(null);
+            }
+            await drained.ConfigureAwait(false);
+            if (polling != null)
+            {
+                await polling.ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Admits a refresh or an approval, which <see cref="StopAsync"/> then waits for.
+        /// </summary>
+        /// <returns>Canceled by the caller or when the import stops; ended with
+        /// <see cref="EndOperation"/>.</returns>
+        private CancellationTokenSource BeginOperation(CancellationToken cancellationToken)
+        {
+            lock (m_operationLock)
+            {
+                if (m_stopped)
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState, "The LDS import has stopped.");
+                }
+                var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, m_shutdown.Token);
+                m_operations++;
+                return operation;
+            }
+        }
+
+        private void EndOperation(CancellationTokenSource? operation)
+        {
+            operation?.Dispose();
+            lock (m_operationLock)
+            {
+                if (--m_operations > 0)
+                {
+                    return;
+                }
+                m_drained?.TrySetResult(true);
+                m_drained = null;
+                if (m_disposed)
+                {
+                    m_shutdown.Dispose();
+                    m_refreshGate.Dispose();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Reads all LocalDiscoveryServers and applies what they report.
+        /// </summary>
+        private async ValueTask RefreshCoreAsync(ILdsRegistrationReader reader, CancellationToken ct)
+        {
+            List<Source> sources = FindSources();
+            using var throttle = new SemaphoreSlim(MaxConcurrentReads);
+            LdsRegistrationSnapshot?[] snapshots = await Task.WhenAll(
+                sources.Select(s => ReadSourceAsync(reader, s, throttle, ct)))
+                .ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+
+            var registered = new List<ApplicationRecordDataType>();
+            lock (m_lock)
+            {
+                ApplySnapshots(sources, snapshots, registered);
+            }
+            foreach (ApplicationRecordDataType record in registered)
+            {
+                await NotifyAsync(record, ct).ConfigureAwait(false);
+            }
         }
 
         /// <summary>
@@ -738,9 +855,9 @@ namespace Opc.Ua.Gds.Server
 
         private async ValueTask NotifyAsync(ApplicationRecordDataType record, CancellationToken ct)
         {
-            if (RecordChanged != null)
+            if (RecordChanged is { } recordChanged)
             {
-                await RecordChanged(record, ct).ConfigureAwait(false);
+                await recordChanged(record, ct).ConfigureAwait(false);
             }
         }
 
@@ -874,8 +991,17 @@ namespace Opc.Ua.Gds.Server
         private readonly HashSet<string> m_maintained = new(StringComparer.Ordinal);
         private List<Source> m_sources = [];
         private bool m_unsaved;
-        private CancellationTokenSource? m_shutdown;
+
+        /// <summary>
+        /// Guards the state below, which decides who may still use the import.
+        /// </summary>
+        private readonly Lock m_operationLock = new();
+        private CancellationTokenSource m_shutdown = new();
+        private TaskCompletionSource<bool>? m_drained;
         private Task? m_polling;
+        private int m_operations;
+        private bool m_stopped;
+        private bool m_disposed;
     }
 
     /// <summary>
