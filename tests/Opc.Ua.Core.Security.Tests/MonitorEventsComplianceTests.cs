@@ -30,6 +30,8 @@ namespace Opc.Ua.Core.Security.Tests
         private static readonly int[] s_array = [10, 11, 12, 13, 14];
         private static readonly int[] s_pair = [1, 2];
         private static readonly int[] s_single = [3];
+        private static readonly double[] s_doubles = [10, 11, 12, 13, 14];
+        private static readonly double[] s_doublePair = [1, 2];
 
         private static readonly (NodeId Type, string Name)[] s_writeFields =
         [
@@ -40,8 +42,8 @@ namespace Opc.Ua.Core.Security.Tests
         ];
 
         /// <summary>
-        /// Writes outside the filter (other elements, the whole array, another node) raise no
-        /// notification.
+        /// Writes outside the filter (other elements, the whole array, the same elements of another
+        /// array) raise no notification.
         /// </summary>
         [Test]
         [Property("Compliance", "Monitor Events | 002")]
@@ -49,7 +51,11 @@ namespace Opc.Ua.Core.Security.Tests
         {
             NodeId array = ToNodeId(Constants.ScalarStaticArrayInt32);
             DataValue original = await Session.ReadValueAsync(array, CancellationToken.None).ConfigureAwait(false);
+            NodeId otherArray = ToNodeId(Constants.ScalarStaticArrayDouble);
+            DataValue otherOriginal = await Session.ReadValueAsync(otherArray, CancellationToken.None)
+                .ConfigureAwait(false);
             await WriteAsync(array, new Variant(s_array.ToArrayOf()), null).ConfigureAwait(false);
+            await WriteAsync(otherArray, new Variant(s_doubles.ToArrayOf()), null).ConfigureAwait(false);
             try
             {
                 await using AuditEventRecorder recorder = await StartAsync(ArrayFilter(array)).ConfigureAwait(false);
@@ -57,8 +63,9 @@ namespace Opc.Ua.Core.Security.Tests
                 await WriteAsync(array, new Variant(s_pair.ToArrayOf()), "0:1").ConfigureAwait(false);
                 await WriteAsync(array, new Variant(s_single.ToArrayOf()), "4").ConfigureAwait(false);
                 await WriteAsync(array, new Variant(s_array.ToArrayOf()), null).ConfigureAwait(false);
-                NodeId scalar = ToNodeId(Constants.ScalarStaticInt32);
-                await WriteAsync(scalar, new Variant(1), null).ConfigureAwait(false);
+                // differs from the filter in the SourceNode only.
+                await WriteAsync(otherArray, new Variant(s_doublePair.ToArrayOf()), FilterRange)
+                    .ConfigureAwait(false);
                 string matching = await WriteAsync(array, new Variant(s_pair.ToArrayOf()), FilterRange)
                     .ConfigureAwait(false);
 
@@ -73,6 +80,7 @@ namespace Opc.Ua.Core.Security.Tests
             finally
             {
                 await WriteAsync(array, original.WrappedValue, null).ConfigureAwait(false);
+                await WriteAsync(otherArray, otherOriginal.WrappedValue, null).ConfigureAwait(false);
             }
         }
 
