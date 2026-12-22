@@ -239,6 +239,57 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// Fractional requested rates reach the native service independently of server-revised rates.
+        /// </summary>
+        [Test]
+        public async Task FractionalSamplingReachesCreateModifyAndRecreationAsync()
+        {
+            Mock<ISession> session = CreateSession();
+            session.Setup(s => s.ModifyMonitoredItemsAsync(
+                It.IsAny<RequestHeader>(), 9, It.IsAny<TimestampsToReturn>(),
+                It.IsAny<ArrayOf<MonitoredItemModifyRequest>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ModifyMonitoredItemsResponse
+                {
+                    Results = [new MonitoredItemModifyResult { RevisedSamplingInterval = 2.5 }]
+                });
+            using Subscription original = CreateSubscription(session);
+            MonitoredItem item = CreateItem();
+            item.SamplingIntervalMilliseconds = 0.5;
+            original.AddItem(item);
+            await original.CreateAsync().ConfigureAwait(false);
+            Assert.That(item.Created, Is.True);
+            item.Snapshot(out MonitoredItemState saved);
+
+            item.SamplingIntervalMilliseconds = 0.75;
+            await original.ApplyChangesAsync().ConfigureAwait(false);
+            Assert.That(item.Status.SamplingInterval, Is.EqualTo(2.5));
+            Assert.That(item.SamplingIntervalMilliseconds, Is.EqualTo(0.75));
+
+            using Subscription recreated = CreateSubscription(session);
+            MonitoredItem restored = CreateItem();
+            restored.Restore(saved with { ServerId = 0 });
+            recreated.AddItem(restored);
+            await recreated.CreateAsync().ConfigureAwait(false);
+            session.Verify(s => s.CreateMonitoredItemsAsync(
+                It.IsAny<RequestHeader>(), 9, It.IsAny<TimestampsToReturn>(),
+                It.Is<ArrayOf<MonitoredItemCreateRequest>>(requests =>
+                    requests.Count == 1 && requests[0].ItemToMonitor.NodeId == new NodeId("Target", 1) &&
+                    requests[0].RequestedParameters.SamplingInterval == 0.5),
+                It.IsAny<CancellationToken>()), Times.Exactly(2));
+            session.Verify(s => s.ModifyMonitoredItemsAsync(
+                It.IsAny<RequestHeader>(), 9, It.IsAny<TimestampsToReturn>(),
+                It.Is<ArrayOf<MonitoredItemModifyRequest>>(requests =>
+                    requests.Count == 1 && requests[0].RequestedParameters.SamplingInterval == 0.75),
+                It.IsAny<CancellationToken>()), Times.Once);
+            Assert.That(restored.Status.NodeId, Is.EqualTo(item.Status.NodeId));
+            restored.SetTransferResult(restored.ClientHandle);
+            Assert.That(restored.Status.SamplingInterval, Is.EqualTo(0.5));
+            restored.SamplingInterval = 0;
+            Assert.That(restored.SamplingIntervalMilliseconds, Is.Zero);
+            Assert.That(restored.AttributesModified, Is.True);
+        }
+
+        /// <summary>
         /// A paused translation cannot admit retargeting or duplicate creation.
         /// </summary>
         [Test]

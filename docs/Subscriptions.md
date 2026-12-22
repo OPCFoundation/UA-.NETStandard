@@ -1248,6 +1248,15 @@ group co-located for the lifetime of the wrapper.
 
 ## Classic → V2 surface mapping
 
+For classic monitored items, set `SamplingIntervalMilliseconds` to request
+fractional milliseconds (for example, `0.5`). Create, modify, and recreation
+send that value as an OPC UA `Duration`. `SamplingInterval` remains the
+whole-millisecond API; setting it replaces the previous request.
+`MonitoredItem.Status.SamplingInterval` reports the server's revised interval
+after a successful create or modify. Versioned SDK saves preserve the exact
+request and still load older whole-millisecond records. Raw positional
+`IEncodeable` snapshots retain their existing whole-millisecond field.
+
 This section is the working reference for porting classic
 (`Opc.Ua.Client.Subscription` / `Opc.Ua.Client.MonitoredItem`) code to
 the V2 surface (`Opc.Ua.Client.Subscriptions.ISubscription` /

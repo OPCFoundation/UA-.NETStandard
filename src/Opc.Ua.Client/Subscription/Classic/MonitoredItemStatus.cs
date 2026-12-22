@@ -180,7 +180,7 @@ namespace Opc.Ua.Client
             DataEncoding = monitoredItem.Encoding;
             MonitoringMode = monitoredItem.MonitoringMode;
             ClientHandle = monitoredItem.ClientHandle;
-            SamplingInterval = monitoredItem.SamplingInterval;
+            SamplingInterval = monitoredItem.SamplingIntervalMilliseconds;
             QueueSize = monitoredItem.QueueSize;
             DiscardOldest = monitoredItem.DiscardOldest;
             Filter = null;

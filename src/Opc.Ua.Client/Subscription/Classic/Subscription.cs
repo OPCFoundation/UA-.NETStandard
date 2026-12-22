@@ -3925,7 +3925,7 @@ namespace Opc.Ua.Client
                     request.MonitoringMode = options.MonitoringMode;
 
                     request.RequestedParameters.ClientHandle = monitoredItem.ClientHandle;
-                    request.RequestedParameters.SamplingInterval = options.SamplingInterval;
+                    request.RequestedParameters.SamplingInterval = options.SamplingIntervalMilliseconds;
                     request.RequestedParameters.QueueSize = options.QueueSize;
                     request.RequestedParameters.DiscardOldest = options.DiscardOldest;
 
@@ -3975,7 +3975,7 @@ namespace Opc.Ua.Client
                         MonitoredItemId = monitoredItem.Status.Id
                     };
                     request.RequestedParameters.ClientHandle = monitoredItem.ClientHandle;
-                    request.RequestedParameters.SamplingInterval = monitoredItem.SamplingInterval;
+                    request.RequestedParameters.SamplingInterval = monitoredItem.SamplingIntervalMilliseconds;
                     request.RequestedParameters.QueueSize = monitoredItem.QueueSize;
                     request.RequestedParameters.DiscardOldest = monitoredItem.DiscardOldest;
 

@@ -999,7 +999,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                 var parameters = new MonitoringParameters
                 {
                     ClientHandle = item.ClientHandle,
-                    SamplingInterval = (int)options.SamplingInterval.TotalMilliseconds,
+                    SamplingInterval = options.SamplingInterval.TotalMilliseconds,
                     QueueSize = options.QueueSize,
                     DiscardOldest = options.DiscardOldest,
                     Filter = options.Filter != null ?

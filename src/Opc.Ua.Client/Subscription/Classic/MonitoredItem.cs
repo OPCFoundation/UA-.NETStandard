@@ -288,13 +288,22 @@ namespace Opc.Ua.Client
         public int SamplingInterval
         {
             get => State.SamplingInterval;
+            set => SamplingIntervalMilliseconds = value;
+        }
+
+        /// <summary>
+        /// Gets or sets the requested sampling interval in milliseconds, including fractional milliseconds.
+        /// </summary>
+        public double SamplingIntervalMilliseconds
+        {
+            get => State.SamplingIntervalMilliseconds;
             set
             {
-                if (State.SamplingInterval != value)
+                if (State.SamplingIntervalMilliseconds != value)
                 {
+                    State = State with { SamplingIntervalMilliseconds = value };
                     AttributesModified = true;
                 }
-                State = State with { SamplingInterval = value };
             }
         }
 
