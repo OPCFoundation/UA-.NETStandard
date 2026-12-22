@@ -11,6 +11,25 @@ namespace Opc.Ua.OpenUsd.Server.Scene
 {
     public static partial class UsdSceneMaterializer
     {
+#if OPENUSD_SCENE_RC2
+        /// <summary>
+        /// Qualified Scene connection ReferenceType from the opt-in generated model.
+        /// </summary>
+        internal static ExpandedNodeId ConnectionReferenceType =>
+            Opc.Ua.OpenUsd.Scene.ReferenceTypeIds.HasUsdConnection;
+
+        private static ExpandedNodeId RelationshipTargetReferenceType =>
+            Opc.Ua.OpenUsd.Scene.ReferenceTypeIds.HasUsdRelationshipTarget;
+#else
+        /// <summary>
+        /// Qualified Scene connection ReferenceType from the stock generated model.
+        /// </summary>
+        internal static ExpandedNodeId ConnectionReferenceType => Opc.Ua.OpenUsd.Scene.ReferenceTypeIds.UsdConnection;
+
+        private static ExpandedNodeId RelationshipTargetReferenceType =>
+            Opc.Ua.OpenUsd.Scene.ReferenceTypeIds.UsdRelationshipTarget;
+#endif
+
         private const string kCesiumLatitude = "cesium:anchor:latitude";
         private const string kCesiumLongitude = "cesium:anchor:longitude";
         private const string kCesiumHeight = "cesium:anchor:height";
@@ -163,7 +182,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                     resolved.Add(target.NodeId);
                     node.AddReference(
                         ExpandedNodeId.ToNodeId(
-                            Opc.Ua.OpenUsd.Scene.ReferenceTypeIds.UsdRelationshipTarget,
+                            RelationshipTargetReferenceType,
                             context.NamespaceUris),
                         false,
                         target.NodeId);
@@ -178,7 +197,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             Dictionary<string, UsdAttributeState> attributes)
         {
             NodeId connectionTypeId = ExpandedNodeId.ToNodeId(
-                Opc.Ua.OpenUsd.Scene.ReferenceTypeIds.UsdConnection, context.NamespaceUris);
+                ConnectionReferenceType, context.NamespaceUris);
             foreach ((UsdAttributeState node, UsdAttribute source) in pending)
             {
                 // ConnectionPaths is the connection counterpart of UsdRelationshipType's
@@ -515,8 +534,10 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             FolderState folder = primNode.CreateOrReplaceAppliedSchemas(context, null!);
             EnsureNodeId(context, folder);
 
+#if !OPENUSD_SCENE_RC2
             bool sawGeoreference = false;
             bool sawGlobeAnchor = false;
+#endif
 
             foreach (UsdApiSchema schema in prim.ApiSchemas)
             {
@@ -527,7 +548,11 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                 UsdApiSchemaState node;
                 if (string.Equals(schema.FamilyName, "CollectionAPI", StringComparison.Ordinal))
                 {
+#if OPENUSD_SCENE_RC2
+                    UsdCollectionApiState collection = context.CreateInstanceOfUsdCollectionApiType(
+#else
                     UsdCollectionAPIState collection = context.CreateInstanceOfUsdCollectionAPIType(
+#endif
                         folder, new QualifiedName(browseName, ns));
                     if (!string.IsNullOrEmpty(schema.ExpansionRule))
                     {
@@ -547,12 +572,15 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                 Attach(context, folder, node, Opc.Ua.ReferenceTypeIds.HasAddIn);
                 node.CreateOrReplaceSchemaName(context, null!).Value = schema.SchemaName;
 
+#if !OPENUSD_SCENE_RC2
                 sawGeoreference |= string.Equals(
                     schema.FamilyName, kCesiumGeoreference, StringComparison.Ordinal);
                 sawGlobeAnchor |= string.Equals(
                     schema.FamilyName, kCesiumGlobeAnchor, StringComparison.Ordinal);
+#endif
             }
 
+#if !OPENUSD_SCENE_RC2
             // A real Cesium stage authors the georeference as a *typed* prim
             // (def CesiumGeoreferencePrim "World" { ... }; §5.8, Annex B.1), which the reader
             // records in prim.TypeName rather than in ApiSchemas. The apiSchemas spelling used
@@ -578,8 +606,13 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             {
                 AuthorPortableGlobeAnchor(context, folder, prim, ns);
             }
+#else
+            // Vendor attributes remain available. Coordinates alone do not establish the
+            // RC2 governing CRS, height convention, or tangent plane.
+#endif
         }
 
+#if !OPENUSD_SCENE_RC2
         private static void AuthorPortableGeoreference(
             ISystemContext context, FolderState folder, UsdPrim prim, ushort ns)
         {
@@ -615,6 +648,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             node.CreateOrReplaceLongitude(context, null!).Value = longitude;
             node.CreateOrReplaceHeight(context, null!).Value = height;
         }
+#endif
 
         private static bool TryReadAnchor(
             UsdPrim prim, out double latitude, out double longitude, out double height)
