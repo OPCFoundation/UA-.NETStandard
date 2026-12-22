@@ -9,9 +9,7 @@ using Opc.Ua.OpenUsd.Scene;
 namespace Opc.Ua.OpenUsd.Server.Scene
 {
     /// <summary>
-    /// Options controlling how much of a scene is materialized. Each switch corresponds to a
-    /// conformance unit of draft OPC UA — OpenUSD Scene Materialization §12, so a Server
-    /// materializes only what it needs; Scene Structure is the always-on baseline.
+    /// Conformance switches and resource limits for stage materialization.
     /// </summary>
     public sealed class UsdMaterializationOptions
     {
@@ -45,6 +43,21 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         /// that retains a value timeline exposes it through HistoricalAccess (§9 Mode A).
         /// </summary>
         public bool HistorizeLiveAttributes { get; set; } = true;
+
+        /// <summary>
+        /// Maximum depth of the materialized prim hierarchy, inclusive. Root prims are at depth 1.
+        /// A represented variant branch adds one level beneath its owning prim; generated UA
+        /// folders and variant-set objects do not count. Defaults to 64 and accepts 0 (empty
+        /// hierarchy) through 256 to bound recursive materialization.
+        /// </summary>
+        public int MaxHierarchyDepth { get; set; } = 64;
+
+        /// <summary>
+        /// Maximum total authored time samples retained for one stage, inclusive, across all
+        /// attributes of its materialized prims and represented variant branches. Defaults to
+        /// 100,000. A limit of 0 permits only attributes without time samples.
+        /// </summary>
+        public int MaxRetainedTimeSamples { get; set; } = 100_000;
 
         /// <summary>
         /// The wall-clock UTC instant that USD time code <c>0</c> maps to, used to relate stage
@@ -311,8 +324,14 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         /// discovery folder.</param>
         /// <param name="stage">The composed scene to materialize.</param>
         /// <param name="ns">The OpenUSD Scene companion namespace index.</param>
-        /// <param name="options">Which conformance units to materialize; defaults to all.</param>
+        /// <param name="options">The conformance switches and resource limits to apply.</param>
         /// <returns>The materialized stage and its prim/attribute indexes.</returns>
+        /// <remarks>Do not modify the source stage or options during materialization.</remarks>
+        /// <exception cref="ArgumentOutOfRangeException">A configured limit is out of range.</exception>
+        /// <exception cref="ServiceResultException">
+        /// <see cref="StatusCodes.BadEncodingLimitsExceeded"/> if the scene exceeds a resource
+        /// limit. No nodes are attached in this case.
+        /// </exception>
         public static UsdMaterializationResult MaterializeUsdStage(
             this ISystemContext context,
             NodeState parent,
@@ -333,6 +352,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                 throw new ArgumentNullException(nameof(stage));
             }
             options ??= new UsdMaterializationOptions();
+            ValidateHierarchyAndSampleLimits(stage, options);
 
             UsdStageState stageNode = context.CreateInstanceOfUsdStageType(
                 parent, new QualifiedName(stage.StageName, ns));
