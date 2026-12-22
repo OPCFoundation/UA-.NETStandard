@@ -594,6 +594,7 @@ namespace Opc.Ua.Gds.Tests.Hosting
                 "gds-host-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(testRoot);
 
+            var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddSingleton(NUnitTelemetryContext.Create(isServer: true));
@@ -622,6 +623,11 @@ namespace Opc.Ua.Gds.Tests.Hosting
                         "opc.tcp://localhost:" + GetAvailablePort().ToString(CultureInfo.InvariantCulture)
                     ];
                     import.QueryTimeout = 2000;
+                })
+                .AddStartupTask((_, _, _) =>
+                {
+                    started.TrySetResult(true);
+                    return default;
                 });
 
             using ServiceProvider provider = services.BuildServiceProvider();
@@ -629,6 +635,7 @@ namespace Opc.Ua.Gds.Tests.Hosting
             try
             {
                 await hostedService.StartAsync(CancellationToken.None).ConfigureAwait(false);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(60)).ConfigureAwait(false);
 
                 ApplicationsNodeManager gds = GetServer(hostedService).CurrentInstance.NodeManager.AsyncNodeManagers
                     .OfType<ApplicationsNodeManager>().Single();
