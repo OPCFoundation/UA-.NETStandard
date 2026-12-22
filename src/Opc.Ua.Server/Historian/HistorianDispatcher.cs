@@ -317,6 +317,18 @@ namespace Opc.Ua.Server.Historian
                 return StatusCodes.BadHistoryOperationUnsupported;
             }
 
+            // an update without values is an invalid history operation (CTT HA Insert Value
+            // Err-005, Replace Value Err-003, Update Value Err-003).
+            if (details.UpdateValues.Count == 0)
+            {
+                ReportAuditUpdateData(
+                    systemContext,
+                    details,
+                    CreateFailureOutcome<DataValue>(StatusCodes.BadHistoryOperationInvalid, 0),
+                    StatusCodes.BadHistoryOperationInvalid);
+                return StatusCodes.BadHistoryOperationInvalid;
+            }
+
             HistoryUpdateType updateType = MapPerformUpdate(details.PerformInsertReplace);
             HistorianOperationContext opContext = new(
                 systemContext,
@@ -552,6 +564,17 @@ namespace Opc.Ua.Server.Historian
                 HistoryUpdateType.Delete);
 
             ArrayOf<DateTimeUtc> times = details.ReqTimes;
+
+            // an empty ReqTimes array is an invalid argument (CTT HA Delete Value dat-Err-003).
+            if (times.Count == 0)
+            {
+                ReportAuditDeleteAtTime(
+                    systemContext,
+                    details,
+                    CreateFailureOutcome<DataValue>(StatusCodes.BadInvalidArgument, 0),
+                    StatusCodes.BadInvalidArgument);
+                return StatusCodes.BadInvalidArgument;
+            }
 
             HistorianUpdateOutcome<DataValue> outcome = await data.DeleteAtTimeAsync(
                 opContext, node.NodeId, times, cancellationToken).ConfigureAwait(false);
@@ -1512,6 +1535,15 @@ namespace Opc.Ua.Server.Historian
                 HistoryUpdateType.Insert);
 
             ArrayOf<DateTimeUtc> reqTimes = details.ReqTimes;
+
+            // no timestamps to read is an invalid history operation (CTT HA Time Instance Err-001).
+            if (reqTimes.Count == 0)
+            {
+                result.StatusCode = StatusCodes.BadHistoryOperationInvalid;
+                result.ContinuationPoint = ByteString.Empty;
+                return StatusCodes.BadHistoryOperationInvalid;
+            }
+
             if (reqTimes.Count > kMaxAtTimeRequestedValues)
             {
                 result.StatusCode = StatusCodes.BadTooManyOperations;
