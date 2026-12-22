@@ -127,7 +127,7 @@ namespace Opc.Ua.Server
         /// <exception cref="ArgumentNullException"><paramref name="externalReferences"/> is <c>null</c>.</exception>
         /// <exception cref="InvalidOperationException">The manager is already activating.</exception>
         public async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
+            ExternalReferences externalReferences,
             CancellationToken cancellationToken = default)
         {
             if (externalReferences == null)
@@ -191,7 +191,7 @@ namespace Opc.Ua.Server
                 // 6. seal.
                 await OnSealAddressSpaceAsync(cancellationToken).ConfigureAwait(false);
 
-                CommitStagedReferences(staged, externalReferences);
+                CommitStagedReferences(staged, externalReferences.Map);
             }
             catch (Exception activationError)
             {
@@ -227,7 +227,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Hands the references a sealed activation staged to the host's dictionary.
+        /// Hands the references a sealed activation staged to the set of the host.
         /// </summary>
         private static void CommitStagedReferences(
             Dictionary<NodeId, IList<IReference>> staged,

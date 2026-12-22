@@ -2081,7 +2081,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(objects.ReferenceExists(ReferenceTypeIds.Organizes, false, new NodeId(8402, 1)), Is.False);
             Assert.That(node.ReferenceExists(ReferenceTypeIds.Organizes, false, new NodeId(8402, 1)), Is.False);
             manager.Verify(value => value.AddReferencesAsync(
-                It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()), Times.Never);
+                It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
         /// <summary>
@@ -2319,10 +2319,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             manager.Setup(value => value.GetManagerHandleAsync(ObjectIds.ObjectsFolder, It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<NodeHandle?>(new NodeHandle(ObjectIds.ObjectsFolder, node)));
             manager.Setup(value => value.CreateAddressSpaceAsync(
-                It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
-                .Callback((IDictionary<NodeId, IList<IReference>> references, CancellationToken _) =>
-                    MasterNodeManager.CreateExternalReference(
-                        references, ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, new NodeId(8402, 1)));
+                It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()))
+                .Callback((ExternalReferences references, CancellationToken _) =>
+                    references.Add(ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, new NodeId(8402, 1)));
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
                 It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
@@ -2685,8 +2684,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     foreach (LocalReference reference in m_references)
                     {
-                        MasterNodeManager.CreateExternalReference(
-                            activation.ExternalReferences, reference.SourceId, reference.ReferenceTypeId,
+                        ExternalReferences.FromDictionary(activation.ExternalReferences).Add(reference.SourceId, reference.ReferenceTypeId,
                             reference.IsInverse, reference.TargetId);
                     }
                     return default;

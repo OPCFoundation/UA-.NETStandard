@@ -316,12 +316,12 @@ namespace Opc.Ua.Server.Tests.Historian
             nodeManager.Setup(n => n.NamespaceUris).Returns([]);
             nodeManager
                 .Setup(n => n.CreateAddressSpaceAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                    It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask());
             nodeManager
                 .Setup(n => n.AddReferencesAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                    It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask());
         }

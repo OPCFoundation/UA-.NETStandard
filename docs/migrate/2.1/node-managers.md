@@ -5,7 +5,7 @@
 
 2.1 completes issue
 [#4735](https://github.com/OPCFoundation/UA-.NETStandard/issues/4735) for
-node managers. Five breaking changes come together:
+node managers. Six breaking changes come together:
 
 1. The synchronous node manager API, deprecated in 2.0.3 (`UA0031`, see
    [`../2.0.3/node-managers.md`](../2.0.3/node-managers.md)), is removed.
@@ -28,6 +28,9 @@ node managers. Five breaking changes come together:
    later change goes through one editor, `NodeManager.AddressSpace`. The
    overlapping load, add, remove and reference methods are removed. See
    [Declarative address space build and the address space editor](#declarative-address-space-build-and-the-address-space-editor).
+6. A manager declares the references it needs on nodes of other managers in an
+   `ExternalReferences` set of its own instead of a dictionary all managers
+   share. See [References across node managers](#references-across-node-managers).
 
 Node managers that derive from `AsyncCustomNodeManager`, `FluentNodeManagerBase`
 or the `[NodeManager]` source generator and only override per-node hooks
@@ -51,6 +54,7 @@ moves to `DefineAddressSpace` and the editor. The runtime helpers remain as
 - [Value sources and method binding](#value-sources-and-method-binding)
 - [Monitoring, value I/O and write concurrency](#monitoring-value-io-and-write-concurrency)
 - [Declarative address space build and the address space editor](#declarative-address-space-build-and-the-address-space-editor)
+- [References across node managers](#references-across-node-managers)
 - [Behaviour changes](#behaviour-changes)
 
 ## Removed synchronous API
@@ -610,6 +614,42 @@ add nodes in a `Configure` step through `activation.Editor`, which publishes
 the references to parents of other managers, and drop
 `AddReverseReferencesAsync`. A call that binds to a method of your own code is
 not reported.
+
+## References across node managers
+
+A two-way reference between nodes of two managers has a half on each side. A
+manager declares the half on the other manager's node in the
+`ExternalReferences` set it receives in `CreateAddressSpaceAsync`; the host
+delivers it to the owner of that node through `AddReferencesAsync`. Managers
+that derive from `AsyncCustomNodeManager` declare these references
+implicitly and need no change, unless they override `AddReferencesAsync`.
+
+| 2.0 / earlier 2.1 previews | 2.1 |
+| --- | --- |
+| `IAsyncNodeManager.CreateAddressSpaceAsync(IDictionary<NodeId, IList<IReference>>, ct)` | `CreateAddressSpaceAsync(ExternalReferences, ct)` |
+| `AddReferencesAsync(IDictionary<NodeId, IList<IReference>>, ct)` on `IAsyncNodeManager` and `AsyncCustomNodeManager` | `AddReferencesAsync(ExternalReferences, ct)` |
+| `MasterNodeManager.CreateExternalReference(dictionary, sourceId, referenceTypeId, isInverse, targetId)` | `externalReferences.Add(sourceId, referenceTypeId, isInverse, targetId)`; the old method is `[Obsolete]` |
+| `dictionary.TryGetValue(sourceId, out references)` | `externalReferences.GetReferences(sourceId)`, or `externalReferences.Declared` for all of them |
+
+```csharp
+// 2.0
+MasterNodeManager.CreateExternalReference(
+    externalReferences, ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, rootId);
+
+// 2.1
+externalReferences.Add(ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, rootId);
+```
+
+Code that calls these methods with a `Dictionary<NodeId, IList<IReference>>`,
+such as a test, still compiles: the dictionary converts to a set that shares
+its content. Use `ExternalReferences.FromDictionary` for an
+`IDictionary<,>`.
+
+`MasterNodeManager.StartupAsync` used to hand one dictionary to every manager
+in turn, so a manager could read or change what the managers before it had
+added. Each manager now gets an empty set tagged with it as `Publisher`.
+`MasterNodeManager.GetDeclaredReferences(manager)` returns what a manager
+declared.
 
 ## Behaviour changes
 

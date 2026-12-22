@@ -59,12 +59,12 @@ namespace Opc.Ua.Server
         /// namespace metadata re-reads the references.
         /// </remarks>
         public override async ValueTask AddReferencesAsync(
-            IDictionary<NodeId, IList<IReference>> references,
+            ExternalReferences references,
             CancellationToken cancellationToken = default)
         {
             await base.AddReferencesAsync(references, cancellationToken).ConfigureAwait(false);
 
-            if (references != null && references.ContainsKey(ObjectIds.Server_Namespaces))
+            if (references.Map.ContainsKey(ObjectIds.Server_Namespaces))
             {
                 await m_namespaceMetadata.ReferencesChangedAsync(cancellationToken).ConfigureAwait(false);
             }
