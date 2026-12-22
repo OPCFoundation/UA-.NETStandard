@@ -194,7 +194,7 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
 
         private static bool IsSemanticType(string value)
         {
-            int revision = value.LastIndexOf('.');
+            int revision = value.AsSpan().LastIndexOf('.');
             if (revision < 1 || revision + 2 >= value.Length ||
                 value[revision + 1] != 'v' || value[revision + 2] is < '1' or > '9')
             {
