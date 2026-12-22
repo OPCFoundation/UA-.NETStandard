@@ -429,6 +429,14 @@ uses the replacements:
   high bit is set, it prefixes `00`. For example, `8102` previously encoded
   a negative serial and now encodes positive `008102`. To preserve a legacy
   negative serial, pass the certificate to `CrlBuilder.AddRevokedCertificate`.
+- **History deletes without data.** A `DeleteRawModifiedDetails` update that
+  finds nothing in the time range returns `Bad_NoData` instead of
+  `Good_NoData`, for raw and modified entries (Part 11 6.9.5.2 and 6.9.5.3).
+  `HistoryClient.DeleteRawAsync` returns that status; treat it as success if an
+  already empty range is acceptable. A `DeleteEventDetails` update that matches
+  no event reports `Bad_NoData` for the node instead of `Bad_NoEntryExists`; the
+  result of each event id stays `Bad_NoEntryExists`. A custom
+  `IHistorianDataProvider.DeleteRawAsync` should return `Bad_NoData` as well.
 - **XML decoder.** `XmlDecoder.Options` is fixed at construction.
 - **JSON.** `NodeId`, `ExpandedNodeId`, `ExtensionObject` and `Variant` no longer
   carry a `[JsonConstructor]`: it was on the removed `object` constructors.
