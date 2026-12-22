@@ -1,0 +1,21 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>$(TestsTargetFrameworks)</TargetFrameworks>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="NUnit" />
+    <PackageReference Include="NUnit3TestAdapter" />
+    <ProjectReference Include="..\..\src\Opc.Ua.AI\Opc.Ua.AI.csproj" />
+  </ItemGroup>
+  <Target Name="RequireStagedAiModel" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(CustomAfterMicrosoftCommonTargets)' == '' Or
+                      '$(XRegistryC01bRoot)' == '' Or
+                      !Exists('$(AiC1CloudOverride)') Or !Exists('$(AiC1NodeSet)')"
+           Text="Run this isolated project through Stage-AiModelHandoff.ps1." />
+  </Target>
+</Project>
