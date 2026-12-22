@@ -958,7 +958,8 @@ namespace Opc.Ua.Wot
                 target.Remove("forms");
                 target.Remove("security");
             }
-            MergeAnnotation(target, reference.Annotations, sourceRouting, source, definition, selection, diagnostics);
+            MergeAnnotation(target, reference.Annotations, sourceRouting, source, definition, selection,
+                "/" + MapName(reference.AffordanceKind) + "/" + EscapePointer(reference.Name), diagnostics);
             if (sourceRouting)
             {
                 TransformForms(target, source, selection, diagnostics);
@@ -1247,15 +1248,12 @@ namespace Opc.Ua.Wot
         }
 
         /// <summary>
-        /// Merges the members a projection annotated a declared affordance
-        /// with, honouring the closed set of OPC 10101-2.
+        /// Merges admitted annotations while preserving the original meaning of vendor keys.
         /// </summary>
         /// <remarks>
         /// The set is checked again here, and not only where the projection is
         /// parsed, because this is the step that would otherwise write a
-        /// restated schema member over the source's own. A member outside the
-        /// set is dropped rather than merged; the parse reported it, so the
-        /// caller already knows it was there.
+        /// restated schema member over the source's own.
         /// </remarks>
         private static void MergeAnnotation(
             JsonObject target,
@@ -1264,6 +1262,7 @@ namespace Opc.Ua.Wot
             ResolvedSource source,
             JsonElement sourceDefinition,
             Selection selection,
+            string pointer,
             List<WotDiagnostic> diagnostics)
         {
             if (annotations.ValueKind != JsonValueKind.Object)
@@ -1272,9 +1271,19 @@ namespace Opc.Ua.Wot
             }
             foreach (JsonProperty member in annotations.EnumerateObject())
             {
-                if (string.Equals(member.Name, "tm:ref", StringComparison.Ordinal) ||
-                    !WotProjection.IsPermittedAnnotation(member.Name))
+                if (string.Equals(member.Name, "tm:ref", StringComparison.Ordinal))
                 {
+                    continue;
+                }
+                if (!WotProjection.IsPermittedAnnotation(member.Name))
+                {
+                    if (TryReadVendorAnnotation(
+                        selection.Document, annotations, member.Name, out string prefix, out string namespaceIri) &&
+                        !CarryVendorAnnotation(target, source, sourceDefinition, member, prefix, namespaceIri,
+                            pointer + "/" + EscapePointer(member.Name), diagnostics))
+                    {
+                        return;
+                    }
                     continue;
                 }
                 if (string.Equals(member.Name, "@type", StringComparison.Ordinal))

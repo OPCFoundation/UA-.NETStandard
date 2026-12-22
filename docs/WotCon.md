@@ -1271,13 +1271,18 @@ bindings still target their converter-resolved identities in their own
 namespaces. A document without portable root evidence retains the runtime
 NodeSet builder's normal namespace inference.
 
-An enumerated selection may annotate the affordance it names, but OPC 10101-2
-closes the set of members it may annotate with. Permitted beside `tm:ref` are
+An enumerated selection may annotate the affordance it names. OPC 10101-3 permits
+the following standard members beside `tm:ref`:
 `title`, `titles`, `description`, `descriptions`, additional `@type` values,
 `uav:semanticId` and `uav:metadata` — presentation and semantics — plus `forms`
-and `security` where `uav:routing` is `projection`. Every other member is
-rejected with `ProjectionAnnotationNotPermitted`, including a restated `type`,
-`unit`, `minimum`, `maximum` or `enum`. Merging one of those would silently
+and `security` where `uav:routing` is `projection`. Eligible compact-IRI vendor
+keys must have a known binding outside reserved WoT and OPC UA namespaces. If
+the source and selector bindings would give the same prefix different meanings
+on the merged affordance, resolution reports `ProjectionContextConflict`.
+Different prefix meanings may coexist at the plan root and the affordance
+when the scopes stay separate. Other members are rejected with
+`ProjectionAnnotationNotPermitted`, including a restated `type`, `unit`,
+`minimum`, `maximum` or `enum`. Merging one of those would silently
 override what the source says about the Node, which is exactly what a document
 that declares rather than defines must not be able to do. The rule mirrors the
 closed predicate set of `uav:select`: both are decidable by inspection.
@@ -1290,15 +1295,16 @@ not dropped: a dropped form is one the author wrote and the consumer silently
 did not use, which reads at run time as the source endpoint answering a request
 the document appeared to address elsewhere.
 
-Selections are applied in the total order defined by OPC 10101-2, and the **first**
+Selections are applied in the total order defined by OPC 10101-3, and the **first**
 selection of a name wins: by the position of the source in `uav:projects`;
 within one source, every enumerated selection before every bulk one; within each
 group, by affordance kind in the fixed order `properties`, `actions`, `events`;
 within one kind, by ascending Unicode code point of the name the selection takes
 **in the view**; and, where two selections still compare equal, by ascending
 Unicode code point of the affordance's name **in the source**. The last key
-makes the order total: `uav:namePrefix` upper-cases the first character of
-the source name, so `serialNumber` and `SerialNumber` in one source both become
+makes the order total: `uav:namePrefix` appends the Unicode 15.0.0 full uppercase
+mapping of the first source-name code point and the unchanged remainder. Thus
+`serialNumber` and `SerialNumber` in one source both become
 `deviceSerialNumber` in the view and nothing before it separates them. The order
 is stated over names rather than over document order because `properties`,
 `actions` and `events` are JSON objects, which RFC 8259 defines as unordered — a
