@@ -236,6 +236,14 @@ The master node manager builds a routing table keyed by namespace index. During 
 
 Multiple managers can serve the same namespace. `RegisterNamespaceManager(string namespaceUri, IAsyncNodeManager nodeManager)` appends a manager to the namespace route instead of replacing the existing route; the routing table also preserves manager order during lifecycle replacement. This is important for namespace 0 and for generated or runtime models that add nodes in namespaces already used by another manager.
 
+`OperationContext` is the request descriptor a node manager reads: request header data (request
+type and id, client handle, audit entry id, diagnostics mask, deadline), the Session, the identity,
+the preferred locales, the cancellation token and the string table of the response. The state the
+server keeps while it runs the request (the routing view and its pin, the response byte budget,
+request-tracking and Session-less leases, node-management admission, history flow, and the
+per-request system-context and namespace-default caches) is internal execution state held in the
+context. It costs no extra allocation, and node managers do not see it.
+
 An admitted request owns its routing view on `OperationContext`, before application admission callbacks run.
 Dispatch and permission lookups use that explicit view; completing the request releases it. Independent
 background work does not inherit the request's routes through `ExecutionContext`: contextless master lookups
