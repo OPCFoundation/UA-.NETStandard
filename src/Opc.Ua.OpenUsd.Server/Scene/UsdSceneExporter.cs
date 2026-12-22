@@ -16,10 +16,8 @@ namespace Opc.Ua.OpenUsd.Server.Scene
     public static class UsdSceneExporter
     {
         /// <summary>
-        /// Exports a materialized scene, recovering time samples from the materialization result so
-        /// sampled attributes round-trip (§7.2). This is the recommended overload after a
-        /// materialization, since the samples are held by the result rather than readable from the
-        /// nodes.
+        /// Exports a materialized scene, recovering time samples and up-axis authorship from the materialization
+        /// result instead of inferring them from the address space.
         /// </summary>
         /// <param name="context">The server system context.</param>
         /// <param name="result">The materialization result to export.</param>
@@ -32,7 +30,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                 throw new ArgumentNullException(nameof(result));
             }
             return ExportUsdStageCore(
-                context, result.Stage, result.SamplesByNode, result.ConnectionsByNode);
+                context, result.Stage, result.SamplesByNode, result.ConnectionsByNode, result.UpAxis);
         }
 
         /// <summary>
@@ -53,6 +51,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         /// subtree all survive. The browsable <c>UsdConnection</c> edges are used only as a
         /// fallback for a stage that was not materialized by this library, where they cannot
         /// recover authored order or an out-of-subtree target.
+        /// The observed UpAxis alone does not establish source authorship.
         /// </remarks>
         /// <returns>The reconstructed composed scene.</returns>
         public static UsdStage ExportUsdStage(
@@ -60,14 +59,15 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             UsdStageState stageNode,
             IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<UsdTimeSample>>? timeSamples = null)
         {
-            return ExportUsdStageCore(context, stageNode, timeSamples, null);
+            return ExportUsdStageCore(context, stageNode, timeSamples, null, null);
         }
 
         private static UsdStage ExportUsdStageCore(
             ISystemContext context,
             UsdStageState stageNode,
             IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<UsdTimeSample>>? timeSamples,
-            IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<string>>? connectionPaths)
+            IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<string>>? connectionPaths,
+            UsdStageUpAxis? retainedUpAxis)
         {
             if (context is null)
             {
@@ -81,7 +81,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             var stage = new UsdStage(stageNode.BrowseName.Name ?? string.Empty)
             {
                 DefaultPrim = ReadString(stageNode.DefaultPrim) ?? string.Empty,
-                UpAxis = ReadString(stageNode.UpAxis) ?? "Z",
+                UpAxis = retainedUpAxis ?? UsdStageUpAxis.Uninspected(ReadString(stageNode.UpAxis)),
                 MetersPerUnit = ReadDouble(stageNode.MetersPerUnit) ?? 1.0,
                 KilogramsPerUnit = ReadDouble(stageNode.KilogramsPerUnit),
                 TimeCodesPerSecond = ReadDouble(stageNode.TimeCodesPerSecond),

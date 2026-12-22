@@ -24,7 +24,7 @@ namespace Opc.Ua.OpenUsd.Tests
         public void StageMetadata_IsParsed()
         {
             Assert.That(_stage.DefaultPrim, Is.EqualTo("Plant"));
-            Assert.That(_stage.UpAxis, Is.EqualTo("Z"));
+            Assert.That(_stage.UpAxis, Is.EqualTo(UsdStageUpAxis.Authored("Z")));
             Assert.That(_stage.MetersPerUnit, Is.EqualTo(1.0));
             Assert.That(_stage.RootLayerIdentifier, Is.EqualTo("Plant.usda"));
             Assert.That(_stage.Documentation, Does.Contain("Base pump asset"));

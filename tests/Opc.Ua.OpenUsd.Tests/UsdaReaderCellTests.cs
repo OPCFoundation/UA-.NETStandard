@@ -28,7 +28,7 @@ namespace Opc.Ua.OpenUsd.Tests
         public void StageMetadata_IsParsed()
         {
             Assert.That(_stage.DefaultPrim, Is.EqualTo("Cell"));
-            Assert.That(_stage.UpAxis, Is.EqualTo("Z"));
+            Assert.That(_stage.UpAxis, Is.EqualTo(UsdStageUpAxis.Authored("Z")));
             Assert.That(_stage.MetersPerUnit, Is.EqualTo(1.0));
             Assert.That(_stage.RootLayerIdentifier, Is.EqualTo("Cell.usda"));
         }

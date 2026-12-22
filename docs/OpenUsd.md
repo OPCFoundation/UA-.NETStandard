@@ -472,6 +472,15 @@ relationship-for-relationship (ordered targets), metadata-, variant-selection-, 
 specifier-equivalent to the input's *composed* result, and the recorded composition arc list is
 preserved.
 
+For portable single-layer conversion, `UsdStage.UpAxis` distinguishes an
+authored Y or Z from a site fallback and from uninspected authorship. The
+reader accepts an `upAxisFallback` (Y by default). Materialization exposes
+the resolved `UpAxis` and retains source evidence in its result. Export
+from that result preserves an explicit opinion or omits a verified absent
+opinion so the destination can apply its own fallback. Exporting from the
+UA node alone only observes the resolved value; the writer refuses to save
+it as an authored round trip without source evidence.
+
 Textual, token and asset array elements, including nested composite values, are
 encoded as data in their USDA context. Quotes, delimiters and newlines in a
 writable attribute cannot introduce prims or composition arcs during export.

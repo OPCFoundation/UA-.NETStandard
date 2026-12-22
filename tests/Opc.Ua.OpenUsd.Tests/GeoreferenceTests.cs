@@ -111,7 +111,12 @@ namespace Opc.Ua.OpenUsd.Tests
 
         private static UsdStage AnnexBScene()
         {
-            var stage = new UsdStage("Geo") { DefaultPrim = "Site", UpAxis = "Z", MetersPerUnit = 1.0 };
+            var stage = new UsdStage("Geo")
+            {
+                DefaultPrim = "Site",
+                UpAxis = UsdStageUpAxis.Authored("Z"),
+                MetersPerUnit = 1.0
+            };
 
             var site = new UsdPrim("Site", "Xform");
             site.ApiSchemas.Add(new UsdApiSchema("CesiumGeoreferencePrim"));

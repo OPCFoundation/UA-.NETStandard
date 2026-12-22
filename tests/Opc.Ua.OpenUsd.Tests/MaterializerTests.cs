@@ -36,7 +36,7 @@ namespace Opc.Ua.OpenUsd.Tests
 
             Assert.That(ms.Stage.DefaultPrim!.Value, Is.EqualTo(defaultPrim));
             Assert.That(ms.Stage.DefaultPrim.Value, Is.EqualTo(parsed.DefaultPrim));
-            Assert.That(ms.Stage.UpAxis!.Value, Is.EqualTo(parsed.UpAxis));
+            Assert.That(ms.Stage.UpAxis!.Value, Is.EqualTo(parsed.UpAxis.ResolvedToken));
             Assert.That(ms.Stage.MetersPerUnit!.Value, Is.EqualTo(parsed.MetersPerUnit));
         }
 

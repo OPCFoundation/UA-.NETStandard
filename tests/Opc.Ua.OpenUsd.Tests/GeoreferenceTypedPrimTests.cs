@@ -129,7 +129,12 @@ namespace Opc.Ua.OpenUsd.Tests
 
         private static UsdStage TypedGeoreferenceScene()
         {
-            var stage = new UsdStage("Geo") { DefaultPrim = "World", UpAxis = "Z", MetersPerUnit = 1.0 };
+            var stage = new UsdStage("Geo")
+            {
+                DefaultPrim = "World",
+                UpAxis = UsdStageUpAxis.Authored("Z"),
+                MetersPerUnit = 1.0
+            };
             var world = new UsdPrim("World", "CesiumGeoreferencePrim");
             world.Attributes.Add(new UsdAttribute("cesium:anchor:latitude", "double") { Value = UsdValue.From(Latitude) });
             world.Attributes.Add(new UsdAttribute("cesium:anchor:longitude", "double") { Value = UsdValue.From(Longitude) });
