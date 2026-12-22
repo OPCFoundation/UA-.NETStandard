@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,6 +24,7 @@ using Opc.Ua.Robotics.Intent;
 using Opc.Ua.Robotics.Server;
 using Opc.Ua.Robotics.Server.Builders;
 using Opc.Ua.Server.Hosting;
+using Opc.Ua.Server.UserDatabase;
 using RiRobotIntent = Opc.Ua.RobotIntent;
 using RiServer = Opc.Ua.RobotIntent.Server;
 
@@ -191,6 +193,73 @@ namespace Opc.Ua.Robotics.Intent.Tests
                 Assert.That(partTen.IntentId, Is.EqualTo(final.Result.IntentId));
                 Assert.That(partTen.State, Is.EqualTo(final.Result.State));
                 Assert.That(partTen.Failure, Is.EqualTo(final.Result.Failure));
+            });
+        }
+
+        [Test]
+        public async Task SubmitIntentRefusesAuthenticatedNonHolderBeforeReadingSafety()
+        {
+            var safety = new CountingSafetySource();
+            await using var fixture = new TestServerFixture(manualSafetySource: safety);
+            await fixture.StartAsync().ConfigureAwait(false);
+            await using ClientContext owner = await fixture.ConnectAsync("owner", authenticate: true)
+                .ConfigureAwait(false);
+            await using ClientContext nonHolder = await fixture.ConnectAsync("non-holder", authenticate: true)
+                .ConfigureAwait(false);
+            RobotIntentControllerClient ownerController = await owner.GetControllerAsync(ManualControllerName)
+                .ConfigureAwait(false);
+            RobotIntentControllerClient controller = await nonHolder.GetControllerAsync(ManualControllerName)
+                .ConfigureAwait(false);
+            await using CommandAuthorityLease authority = await WaitForAuthorityAsync(ownerController)
+                .ConfigureAwait(false);
+            NodeId modeNode = await controller.Transport.ResolveChildAsync(
+                controller.Transport.ControllerId, "OperationalMode").ConfigureAwait(false);
+            NodeId intents = await controller.Transport.ResolveChildAsync(
+                controller.Transport.ControllerId, "Intents").ConfigureAwait(false);
+            DataValue mode = await nonHolder.Session.ReadValueAsync(modeNode).ConfigureAwait(false);
+            RobotIntentControllerState before = await controller.ReadStateAsync().ConfigureAwait(false);
+            Assert.Multiple(() =>
+            {
+                Assert.That(nonHolder.Session.Identity.TokenType, Is.EqualTo(UserTokenType.UserName));
+                Assert.That(owner.Session.SessionId, Is.Not.EqualTo(nonHolder.Session.SessionId));
+                Assert.That(before.ControlOwner.Value, Is.EqualTo(owner.Session.SessionId));
+                Assert.That(intents.IsNull, Is.False);
+                Assert.That(mode.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(mode.WrappedValue.GetInt32(), Is.EqualTo((int)OperationalModeEnum.ManualReducedSpeed));
+            });
+
+            int readsBefore = safety.ReadCount;
+            int executionsBefore = fixture.Executor.ExecutionCount;
+            var invalid = new RiRobotIntent.LinearMoveIntentDataType { IntentId = "authority-precedes-invalid" };
+            IntentSubmissionResult refused = await controller.TrySubmitIntentAsync(invalid).ConfigureAwait(false);
+            ArrayOf<IntentOperationSnapshot> operations = await controller.ListOperationsAsync().ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(refused.Accepted, Is.False);
+                Assert.That(refused.Failure, Is.EqualTo(IntentFailureEnum.ControlNotOwned));
+                Assert.That(refused.IntentId, Is.Empty);
+                Assert.That(refused.Operation.IsNull, Is.True);
+                Assert.That(refused.Message.Text, Is.Not.Null.And.Not.Empty);
+                Assert.That(safety.ReadCount, Is.EqualTo(readsBefore));
+                Assert.That(operations.Count, Is.Zero);
+                Assert.That(fixture.Executor.ExecutionCount, Is.EqualTo(executionsBefore));
+            });
+
+            IntentSubmissionResult holderRefusal = await ownerController.TrySubmitIntentAsync(invalid)
+                .ConfigureAwait(false);
+            RobotIntentControllerClient automatic = await owner.GetControllerAsync(MainControllerName)
+                .ConfigureAwait(false);
+            await using CommandAuthorityLease automaticAuthority = await WaitForAuthorityAsync(automatic)
+                .ConfigureAwait(false);
+            IntentSubmissionResult invalidInAutomatic = await automatic.TrySubmitIntentAsync(invalid)
+                .ConfigureAwait(false);
+            Assert.Multiple(() =>
+            {
+                Assert.That(holderRefusal.Failure, Is.EqualTo(IntentFailureEnum.NotPermittedInMode));
+                Assert.That(invalidInAutomatic.Failure, Is.EqualTo(IntentFailureEnum.ParameterInvalid));
+                Assert.That(safety.ReadCount, Is.EqualTo(readsBefore + 1));
+                Assert.That(fixture.Executor.ExecutionCount, Is.EqualTo(executionsBefore));
             });
         }
 
@@ -1780,10 +1849,14 @@ namespace Opc.Ua.Robotics.Intent.Tests
 
         private sealed class TestServerFixture : IAsyncDisposable
         {
-            public TestServerFixture(bool includeRoboticsInterop = false, bool includePeerController = false)
+            public TestServerFixture(
+                bool includeRoboticsInterop = false,
+                bool includePeerController = false,
+                IRobotIntentSafetySource? manualSafetySource = null)
             {
                 m_includeRoboticsInterop = includeRoboticsInterop;
                 m_includePeerController = includePeerController;
+                m_manualSafetySource = manualSafetySource;
             }
 
             public string ServerUrl { get; private set; } = string.Empty;
@@ -1801,20 +1874,36 @@ namespace Opc.Ua.Robotics.Intent.Tests
                 builder.Logging.AddConsole();
                 builder.Logging.SetMinimumLevel(LogLevel.Warning);
                 builder.Services.AddSingleton<IIntentExecutor>(m_executor);
-                IOpcUaServerBuilder serverBuilder = builder.Services
-                    .AddOpcUa()
-                    .AddServer(options =>
+                if (m_manualSafetySource != null)
+                {
+                    var users = new LinqUserDatabase();
+                    m_password = Encoding.UTF8.GetBytes(Guid.NewGuid().ToString("N"));
+                    Assert.That(
+                        users.CreateUser("intent-operator", m_password, [Opc.Ua.Server.Role.Operator], default,
+                            string.Empty),
+                        Is.True);
+                    builder.Services.AddSingleton<IUserDatabase>(users);
+                }
+                void ConfigureServer(OpcUaServerOptions options)
+                {
+                    options.ApplicationName = "RobotIntentIntegrationServer";
+                    options.ApplicationUri = "urn:localhost:OPCFoundation:RobotIntentIntegrationServer";
+                    options.ProductUri = "uri:opcfoundation.org:RobotIntentIntegrationServer";
+                    options.AutoAcceptUntrustedCertificates = true;
+                    options.EndpointUrls.Add(ServerUrl);
+                    if (m_password == null)
                     {
-                        options.ApplicationName = "RobotIntentIntegrationServer";
-                        options.ApplicationUri = "urn:localhost:OPCFoundation:RobotIntentIntegrationServer";
-                        options.ProductUri = "uri:opcfoundation.org:RobotIntentIntegrationServer";
-                        options.AutoAcceptUntrustedCertificates = true;
-                        options.EndpointUrls.Add(ServerUrl);
                         options.UserTokenPolicies.Add(new OpcUaUserTokenPolicy
                         {
                             TokenType = UserTokenType.Anonymous
                         });
-                    })
+                    }
+                }
+
+                IOpcUaBuilder ua = builder.Services.AddOpcUa();
+                IOpcUaServerBuilder serverBuilder = (m_password == null
+                        ? ua.AddServer(ConfigureServer)
+                        : ua.AddSecureServer(ConfigureServer))
                     .ConfigureRoles(options => options.Roles.Add(new Opc.Ua.Server.RoleDefinitionOptions
                     {
                         Name = "Operator",
@@ -1822,7 +1911,10 @@ namespace Opc.Ua.Robotics.Intent.Tests
                         {
                             new Opc.Ua.Server.RoleIdentityMappingOptions
                             {
-                                CriteriaType = IdentityCriteriaType.Anonymous
+                                CriteriaType = m_password == null
+                                    ? IdentityCriteriaType.Anonymous
+                                    : IdentityCriteriaType.UserName,
+                                Criteria = m_password == null ? string.Empty : "intent-operator"
                             }
                         }
                     }))
@@ -1846,12 +1938,12 @@ namespace Opc.Ua.Robotics.Intent.Tests
                 await WaitForEndpointAsync().ConfigureAwait(false);
             }
 
-            public async ValueTask<ClientContext> ConnectAsync(string name)
+            public async ValueTask<ClientContext> ConnectAsync(string name, bool authenticate = false)
             {
                 EndpointDescription? endpointDescription = await CoreClientUtils.SelectEndpointAsync(
                     m_clientConfig,
                     ServerUrl,
-                    useSecurity: false,
+                    useSecurity: authenticate,
                     m_telemetry,
                     CancellationToken.None).ConfigureAwait(false);
                 Assert.That(endpointDescription, Is.Not.Null, "The test server endpoint must be discoverable.");
@@ -1869,7 +1961,9 @@ namespace Opc.Ua.Robotics.Intent.Tests
                     updateBeforeConnect: false,
                     sessionName: name,
                     sessionTimeout: 60000,
-                    identity: new UserIdentity(new AnonymousIdentityToken()),
+                    identity: authenticate
+                        ? new UserIdentity("intent-operator", m_password!.AsSpan())
+                        : new UserIdentity(new AnonymousIdentityToken()),
                     preferredLocales: default,
                     ct: CancellationToken.None).ConfigureAwait(false);
                 if (!session.TryGetSubscriptionManager(out Opc.Ua.Client.Subscriptions.ISubscriptionManager? manager))
@@ -1957,7 +2051,14 @@ namespace Opc.Ua.Robotics.Intent.Tests
             {
                 IIntentControllerBuilder builder = await context.AddIntentControllerAsync(
                     browseName,
-                    controller => ConfigureController(controller, mode, pauseSupported),
+                    controller =>
+                    {
+                        ConfigureController(controller, mode, pauseSupported);
+                        if (browseName == ManualControllerName && m_manualSafetySource != null)
+                        {
+                            controller.WithSafetyState(m_manualSafetySource);
+                        }
+                    },
                     cancellationToken).ConfigureAwait(false);
                 m_hosts.Add((builder.Host, context.Context));
                 if (browseName == MainControllerName)
@@ -2118,7 +2219,7 @@ namespace Opc.Ua.Robotics.Intent.Tests
                             EndpointDescription? endpoint = await CoreClientUtils.SelectEndpointAsync(
                                 m_clientConfig,
                                 ServerUrl,
-                                useSecurity: false,
+                                useSecurity: m_password != null,
                                 m_telemetry,
                                 CancellationToken.None).ConfigureAwait(false);
                             return endpoint != null;
@@ -2148,6 +2249,8 @@ namespace Opc.Ua.Robotics.Intent.Tests
 
             private readonly bool m_includeRoboticsInterop;
             private readonly bool m_includePeerController;
+            private readonly IRobotIntentSafetySource? m_manualSafetySource;
+            private byte[]? m_password;
             private readonly List<(RiServer.IntentControllerHost Host, ISystemContext Context)> m_hosts = [];
             private readonly DeterministicExecutor m_executor = new();
 
@@ -2213,8 +2316,24 @@ namespace Opc.Ua.Robotics.Intent.Tests
             private readonly IStreamingSubscription m_streaming;
         }
 
+        private sealed class CountingSafetySource : IRobotIntentSafetySource
+        {
+            public int ReadCount => Volatile.Read(ref m_readCount);
+
+            public ValueTask<RobotIntentSafetySnapshot> ReadAsync(CancellationToken cancellationToken)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                Interlocked.Increment(ref m_readCount);
+                return new ValueTask<RobotIntentSafetySnapshot>(new RobotIntentSafetySnapshot(
+                    SafeMotionFunctionEnum.None, false, false, false, 0, true, LocalizedText.Null));
+            }
+
+            private int m_readCount;
+        }
+
         private sealed class DeterministicExecutor : IIntentExecutor, RiServer.IRobotIntentCapabilityProvider
         {
+            public int ExecutionCount => Volatile.Read(ref m_executionCount);
             public ValueTask<RiServer.RobotIntentProviderCapabilities> GetCapabilitiesAsync(
                 string controllerName, CancellationToken cancellationToken)
             {
@@ -2329,6 +2448,7 @@ namespace Opc.Ua.Robotics.Intent.Tests
                 IntentExecution execution,
                 CancellationToken cancellationToken)
             {
+                Interlocked.Increment(ref m_executionCount);
                 const int steps = 5;
                 for (int ii = 1; ii <= steps; ii++)
                 {
@@ -2439,6 +2559,7 @@ namespace Opc.Ua.Robotics.Intent.Tests
             private TaskCompletionSource<bool> m_completionChanged = new(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             private int m_completionVersion;
+            private int m_executionCount;
         }
 
         private static readonly string[] s_stringValues1 = ["RI-Fake"];
