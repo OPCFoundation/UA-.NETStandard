@@ -18,14 +18,17 @@ namespace Opc.Ua.WotCon.Bindings
         /// <param name="context">The service message context used to initialize the instance.</param>
         /// <param name="indexRange">The index range used to initialize the instance.</param>
         /// <param name="dataEncoding">The data encoding used to initialize the instance.</param>
+        /// <param name="diagnosticsMask">The native diagnostics to request.</param>
         public WotReadRequest(
             IServiceMessageContext context,
             NumericRange indexRange = default,
-            QualifiedName dataEncoding = default)
+            QualifiedName dataEncoding = default,
+            DiagnosticsMasks diagnosticsMask = DiagnosticsMasks.None)
         {
             Context = context ?? throw new ArgumentNullException(nameof(context));
             IndexRange = indexRange;
             DataEncoding = dataEncoding;
+            DiagnosticsMask = diagnosticsMask;
         }
 
         /// <summary>
@@ -42,6 +45,11 @@ namespace Opc.Ua.WotCon.Bindings
         /// Gets the requested data encoding in the caller's namespace table.
         /// </summary>
         public QualifiedName DataEncoding { get; }
+
+        /// <summary>
+        /// Gets the native diagnostics to request from the server.
+        /// </summary>
+        public DiagnosticsMasks DiagnosticsMask { get; }
     }
 
     /// <summary>
