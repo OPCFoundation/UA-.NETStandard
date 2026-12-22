@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using NUnit.Framework;
 using Opc.Ua.Export;
 using Opc.Ua.Wot;
+using static Opc.Ua.Types.Tests.Wot.WotTypeModelTestInputs;
 
 namespace Opc.Ua.Types.Tests.Wot
 {
@@ -245,25 +246,6 @@ namespace Opc.Ua.Types.Tests.Wot
                 "resolved portable NodeId");
         }
 
-        private static UANodeSet CreateNodeSet(string nodeId)
-        {
-            return new UANodeSet
-            {
-                NamespaceUris = [Other, Pump],
-                Models =
-                [
-                    new ModelTableEntry
-                    {
-                        ModelUri = Other,
-                        Version = "unrelated",
-                        RequiredModel = [new ModelTableEntry { ModelUri = Pump, Version = "dependency" }]
-                    },
-                    new ModelTableEntry { ModelUri = Pump, Version = "release A", ModelVersion = "1.2.3" }
-                ],
-                Items = [new UAObjectType { NodeId = nodeId, BrowseName = "1:Device" }]
-            };
-        }
-
         private static WotDocument Convert(UANodeSet source, ModelTableEntry? legacyOwner = null)
         {
             WotConversionResult<WotDocument> result =
@@ -282,8 +264,5 @@ namespace Opc.Ua.Types.Tests.Wot
                 diagnostic.Location?.JsonPointer == "/id" &&
                 diagnostic.Message?.Contains(message, StringComparison.Ordinal) == true));
         }
-
-        private const string Other = "urn:example:other";
-        private const string Pump = "urn:example:pump";
     }
 }

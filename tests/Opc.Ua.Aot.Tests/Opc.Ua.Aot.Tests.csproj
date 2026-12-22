@@ -34,6 +34,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="TUnit" />
+    <Compile Include="..\Opc.Ua.Types.Tests\Wot\WotTypeModelTestInputs.cs" Link="WotTypeModelTestInputs.cs" />
   </ItemGroup>
   <ItemGroup>
     <AdditionalFiles Include="..\Opc.Ua.Server.Tests\Programs\Assets\DomainDownloadModel.xml">
