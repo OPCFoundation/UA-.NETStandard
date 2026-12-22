@@ -138,7 +138,7 @@ namespace Opc.Ua.Robotics.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(options.InstanceNamespaceUri, Is.EqualTo("urn:opcfoundation:robot-intent:instances"));
-                Assert.That(options.SpecificationVersion, Is.EqualTo("0.1.0"));
+                Assert.That(options.SpecificationVersion, Is.EqualTo("0.4.0"));
                 Assert.That(() => options.Validate(), Throws.Nothing);
                 Assert.That(
                     () => new RobotIntentServerOptions { InstanceNamespaceUri = " " }.Validate(),
@@ -289,9 +289,14 @@ namespace Opc.Ua.Robotics.Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(manager.Root, Is.Not.Null);
-                Assert.That(manager.Root.Controllers, Is.Not.Null);
+                ushort modelNamespace = manager.SystemContext.NamespaceUris.GetIndexOrAppend(
+                    Opc.Ua.RobotIntent.Namespaces.RobotIntent);
+                Assert.That(manager.Root.NodeId, Is.EqualTo(new NodeId(173, modelNamespace)));
+                Assert.That(manager.Root.Controllers!.NodeId, Is.EqualTo(new NodeId(286, modelNamespace)));
+                Assert.That(manager.Root.SpecificationVersion!.NodeId, Is.EqualTo(new NodeId(287, modelNamespace)));
                 Assert.That(manager.Root.SpecificationVersion!.Value, Is.EqualTo("5.0.0"));
+                Assert.That(host.Controller.ActiveIntents!.Value.IsNull, Is.False);
+                Assert.That(host.Controller.ActiveIntents.Value.Count, Is.Zero);
                 Assert.That(fixture.ExternalReferences.ContainsKey(global::Opc.Ua.ObjectIds.Server), Is.True);
                 Assert.That(manager.IntentControllerHosts.Count, Is.EqualTo(1));
                 Assert.That(host, Is.SameAs(fixture.Runner.Builder!.Host));

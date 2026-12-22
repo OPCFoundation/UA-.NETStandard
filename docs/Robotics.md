@@ -17,9 +17,8 @@ them in dependency order.
 
 > **Status: draft companion model.** The namespace
 > `http://opcfoundation.org/UA/RobotIntent/` and every NodeId in it are
-> **provisional**. This implements the working-group draft *OPC UA — Robot
-> Intent*. Do not deploy it on a production robot and expect the identifiers to
-> survive.
+> **provisional**. The pinned working-group draft model is not evidence of
+> runtime conformance or qualification for use with physical equipment.
 
 OPC 40010 describes a robot in detail — its motion device system, its axes, its power trains, its
 controller, its safety states — and defines **no motion verbs at all**. Its whole actuation surface is
@@ -918,6 +917,27 @@ types and application-owned methods are resolved from the live address space, so
 no per-deployment NodeId mapping file is required.
 
 ## Robot Intent
+
+The generated model is OPC 12001-2 draft **0.4.0** (2026-08-31), from Metaverse
+revision `ae2cf440101f16209033e82c35196edb05451e6a`. The NodeSet requires only the
+base UA model (1.05.04); OPC 40010, IA, and DI are not Robot Intent NodeSet
+dependencies. The runtime and provider qualification are separate from model
+coverage; no safety-rated function is implemented by this interface.
+
+The upstream `model/` inputs have these SHA-256 pins:
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `Opc.Ua.RobotIntent.NodeSet2.xml` | `1f3665b0bdf8b9b5aafbdacd0c203444ac56958877f1c16e8119b81954ece0f7` |
+| `Opc.Ua.RobotIntent.NodeIds.csv` | `28939afd39f79bb9c43c0bf20ee050c440cb4a5b7706a7edf1bfdbd67db0d813` |
+| `Opc.Ua.RobotIntent.Types.bsd` | `e087e7c766e091f82d4fe1eb67c1d3ea0a67b533fa11fc5ae8056d7c53207ccd` |
+| `Opc.Ua.RobotIntent.Types.xsd` | `30efc2d5b746c5745bd125685f8177817054c076a1770b31af615522fbb89987` |
+
+The [vendored generation input](../src/Opc.Ua.Robotics/Model/Opc.Ua.RobotIntent.NodeSet2.xml)
+adds only the repository's SPDX header. With LF line endings, its SHA-256 is
+`7f65b49c895651c2c445a949240d1cbd41ac8ec24898c5d88d6a99c4b7d4510b`
+and its Git blob is `caed66619ea1465d79b303be57a42ddf3d88fc88`
+(upstream blob `56fb4417634cdd031119c8c153c1e8eb433d3473`).
 
 ### Hosting a controller
 
@@ -1832,6 +1852,11 @@ horizon wholly and may release some of it, extending the base. `MissionUpdateId`
 greater than the mission's current value so two updates that crossed in flight are ordered —
 the later one wins and the earlier is rejected with `Outdated` rather than applied out of order. An
 update is applied **atomically**.
+
+The generated `UpdateMission` method takes the complete proposed `Transitions` array.
+The current host accepts step-only revisions and rejects modifications to a branching
+mission's graph. The high-level step-update helper sends an empty transition array, so
+it is suitable for sequential missions, not for updating a mission with a stored graph.
 
 Where a mission carries `Transitions`, it becomes the step-and-transition form of an IEC 61131-3
 sequential function chart. Conditions are OPC UA `ContentFilter`s — the base specification's own filter

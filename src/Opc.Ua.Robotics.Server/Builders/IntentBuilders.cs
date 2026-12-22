@@ -539,6 +539,9 @@ namespace Opc.Ua.Robotics.Server.Builders
         {
             if (m_hostOptions.MissionsSupported)
             {
+                State.CreateOrReplaceActiveMissions(m_context.Context, null);
+                SetValue(State.ActiveMissions!, ArrayOf.Empty<NodeId>());
+                MarkReadOnly(State.ActiveMissions!);
                 State.AddSubmitMission(m_context.Context)
                     .AddCancelMission(m_context.Context);
                 MarkCommandMethod(State.SubmitMission!);
@@ -632,7 +635,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             }
             if (State.UpdateMission != null)
             {
-                State.UpdateMission.OnCall = (ctx, method, objectId, missionId, updateId, steps) =>
+                State.UpdateMission.OnCall = (ctx, method, objectId, missionId, updateId, steps, transitions) =>
                     new ValueTask<UpdateMissionMethodStateResult>(new UpdateMissionMethodStateResult
                     {
                         ServiceResult = HostNotStartedResult("UpdateMission")
@@ -676,7 +679,6 @@ namespace Opc.Ua.Robotics.Server.Builders
         private void EnsureMethodArguments()
         {
             EnsureRequestControlArguments(State.RequestControl!);
-            EnsureReleaseControlArguments(State.ReleaseControl!);
             EnsureSubmitIntentArguments(State.SubmitIntent!);
             EnsureCancelIntentArguments(State.CancelIntent!);
             EnsureCancelAllArguments(State.CancelAll!);
@@ -716,18 +718,11 @@ namespace Opc.Ua.Robotics.Server.Builders
 
         private void EnsureRequestControlArguments(RequestControlMethodState method)
         {
-            method.CreateOrReplaceInputArguments(m_context.Context, null).Value = [];
             method.CreateOrReplaceOutputArguments(m_context.Context, null).Value =
             [
                 Argument("Granted", global::Opc.Ua.DataTypeIds.Boolean),
                 Argument("CurrentOwner", global::Opc.Ua.DataTypeIds.NodeId)
             ];
-        }
-
-        private void EnsureReleaseControlArguments(MethodState method)
-        {
-            method.CreateOrReplaceInputArguments(m_context.Context, null).Value = [];
-            method.CreateOrReplaceOutputArguments(m_context.Context, null).Value = [];
         }
 
         private void EnsureSubmitIntentArguments(SubmitIntentMethodState method)
@@ -766,7 +761,6 @@ namespace Opc.Ua.Robotics.Server.Builders
 
         private void EnsureAcceptedArguments(MethodState method)
         {
-            method.CreateOrReplaceInputArguments(m_context.Context, null).Value = [];
             method.CreateOrReplaceOutputArguments(m_context.Context, null).Value =
             [
                 Argument("Accepted", global::Opc.Ua.DataTypeIds.Boolean)
@@ -782,6 +776,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             method.CreateOrReplaceOutputArguments(m_context.Context, null).Value =
             [
                 Argument("Accepted", global::Opc.Ua.DataTypeIds.Boolean),
+                Argument("NewIntentId", global::Opc.Ua.DataTypeIds.String),
                 Argument("Operation", global::Opc.Ua.DataTypeIds.NodeId),
                 Argument("Failure", IntentDataType(global::Opc.Ua.RobotIntent.DataTypeIds.IntentFailureEnum)),
                 Argument("Message", global::Opc.Ua.DataTypeIds.LocalizedText)
@@ -813,6 +808,10 @@ namespace Opc.Ua.Robotics.Server.Builders
                 Argument(
                     "Steps",
                     IntentDataType(global::Opc.Ua.RobotIntent.DataTypeIds.MissionStepDataType),
+                    ValueRanks.OneDimension),
+                Argument(
+                    "Transitions",
+                    IntentDataType(global::Opc.Ua.RobotIntent.DataTypeIds.MissionTransitionDataType),
                     ValueRanks.OneDimension)
             ];
             method.CreateOrReplaceOutputArguments(m_context.Context, null).Value =
@@ -897,6 +896,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             State.CreateOrReplaceReady(m_context.Context, null);
             State.CreateOrReplaceControlOwner(m_context.Context, null);
             State.CreateOrReplaceActiveIntent(m_context.Context, null);
+            State.CreateOrReplaceActiveIntents(m_context.Context, null);
             State.CreateOrReplaceActiveMission(m_context.Context, null);
             State.CreateOrReplaceCapabilities(m_context.Context, null);
             State.CreateOrReplaceFrames(m_context.Context, null);
@@ -916,12 +916,14 @@ namespace Opc.Ua.Robotics.Server.Builders
             SetValue(State.MaxQueueDepth!, m_hostOptions.MaxQueueDepth);
             SetValue(State.ControlOwner!, NodeId.Null);
             SetValue(State.ActiveIntent!, NodeId.Null);
+            SetValue(State.ActiveIntents!, ArrayOf.Empty<NodeId>());
             SetValue(State.ActiveMission!, NodeId.Null);
             MarkReadOnly(State.OperationalMode!);
             MarkReadOnly(State.Ready!);
             MarkReadOnly(State.ControlOwner!);
             MarkReadOnly(State.MaxQueueDepth!);
             MarkReadOnly(State.ActiveIntent!);
+            MarkReadOnly(State.ActiveIntents!);
             MarkReadOnly(State.ActiveMission!);
             MarkCommandMethod(State.RequestControl!);
             MarkCommandMethod(State.ReleaseControl!);

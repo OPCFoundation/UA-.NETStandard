@@ -130,15 +130,19 @@ namespace Opc.Ua.Robotics.Tests
             Assert.That(result.Failure, Is.EqualTo(IntentFailureEnum.QueueFull));
         }
 
-        [Test]
-        public async Task RetryMarshalsIntentIdAndMapsDeclaredOutputPositions()
+        [TestCase(true, "intent-8")]
+        [TestCase(false, "")]
+        public async Task RetryMarshalsIntentIdAndMapsDeclaredOutputPositions(bool accepted, string assignedId)
         {
+            NodeId operation = accepted ? OperationNode : NodeId.Null;
+            IntentFailureEnum failure = accepted ? IntentFailureEnum.None : IntentFailureEnum.ParameterInvalid;
             using TransportHarness harness = TransportHarness.Create(
                 [
-                    Variant.From(false),
-                    Variant.From(OperationNode),
-                    Variant.From(IntentFailureEnum.ParameterInvalid),
-                    Variant.From(new LocalizedText("cannot retry"))
+                    Variant.From(accepted),
+                    Variant.From(assignedId),
+                    Variant.From(operation),
+                    Variant.From(failure),
+                    Variant.From(new LocalizedText("en-US", accepted ? "retry admitted" : "cannot retry"))
                 ]);
 
             IntentSubmissionResult result = await harness.Transport.RetryAsync("intent-7");
@@ -150,11 +154,12 @@ namespace Opc.Ua.Robotics.Tests
                 Assert.That(request.InputArguments, Has.Count.EqualTo(1));
                 Assert.That(request.InputArguments[0].TryGetValue(out string intentId), Is.True);
                 Assert.That(intentId, Is.EqualTo("intent-7"));
-                Assert.That(result.Accepted, Is.False);
-                Assert.That(result.IntentId, Is.EqualTo("intent-7"));
-                Assert.That(result.Operation, Is.EqualTo(OperationNode));
-                Assert.That(result.Failure, Is.EqualTo(IntentFailureEnum.ParameterInvalid));
-                Assert.That(result.Message.Text, Is.EqualTo("cannot retry"));
+                Assert.That(result.Accepted, Is.EqualTo(accepted));
+                Assert.That(result.IntentId, Is.EqualTo(assignedId));
+                Assert.That(result.Operation, Is.EqualTo(operation));
+                Assert.That(result.Failure, Is.EqualTo(failure));
+                Assert.That(result.Message.Locale, Is.EqualTo("en-US"));
+                Assert.That(result.Message.Text, Is.EqualTo(accepted ? "retry admitted" : "cannot retry"));
             });
         }
 
@@ -219,7 +224,7 @@ namespace Opc.Ua.Robotics.Tests
                 AssertEnumArgument(harness.Calls[1], 0, StopModeEnum.OnPath);
                 AssertMethod(harness.Calls[2], harness.MethodNode(RiMethodIds.IntentControllerType_Pause), 0);
                 AssertMethod(harness.Calls[3], harness.MethodNode(RiMethodIds.IntentControllerType_Resume), 0);
-                AssertMethod(harness.Calls[4], harness.MethodNode(RiMethodIds.IntentControllerType_UpdateMission), 3);
+                AssertMethod(harness.Calls[4], harness.MethodNode(RiMethodIds.IntentControllerType_UpdateMission), 4);
                 AssertStringArgument(harness.Calls[4], 0, "mission-1");
                 AssertUInt32Argument(harness.Calls[4], 1, 9);
                 Assert.That(
@@ -228,6 +233,12 @@ namespace Opc.Ua.Robotics.Tests
                         harness.Context),
                     Is.True);
                 Assert.That(decodedSteps, Has.Count.EqualTo(1));
+                Assert.That(
+                    harness.Calls[4].InputArguments[3].TryGetValue(
+                        out ArrayOf<MissionTransitionDataType> transitions,
+                        harness.Context),
+                    Is.True);
+                Assert.That(transitions.Count, Is.Zero);
                 Assert.That(decodedSteps[0].StepId, Is.EqualTo("step-1"));
                 AssertMethod(harness.Calls[5], harness.MethodNode(RiMethodIds.IntentControllerType_CancelMission), 2);
                 AssertStringArgument(harness.Calls[5], 0, "mission-1");

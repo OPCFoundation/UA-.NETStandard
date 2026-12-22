@@ -348,7 +348,7 @@ matrix:
 
 | Extension | Implemented behavior and limits |
 | --- | --- |
-| [Perception](Vision.md#perception-model) and [Robot Intent](Robotics.md#robot-intent) | Perception/media/inference/feedback and robot task-intent interfaces; provisional identifiers and provider-dependent behavior |
+| [Perception](Vision.md#perception-model) and [Robot Intent](Robotics.md#robot-intent) | Perception/media/inference/feedback and robot task-intent interfaces. The OPC 12001-2 Robot Intent model is draft 0.4.0 with provisional identifiers; provider-dependent operation is not established by generated declarations. |
 | [AI](AI.md), [xRegistry](XRegistry.md), [OpenUSD](OpenUsd.md) | Model/deployment/inference services, registry/version/federation and scene/address-space integration; draft models with backend-specific limits |
 
 Package preview status is governed by [the release policy](ReleaseProcess.md#terms),

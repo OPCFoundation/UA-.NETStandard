@@ -299,16 +299,31 @@ namespace Opc.Ua.Robotics.Tests
         }
 
         [Test]
-        public async Task ActiveMissionIsPublishedWhenTheNodeExists()
+        public async Task ActiveMissionsAndScalarProjectionTrackTheGeneratedNodes()
         {
             HostHarness harness = CreateHost(DefaultOptions(), addActiveMission: true);
-            harness.Executor.Gate = new SemaphoreSlim(0);
+            using var gate = new SemaphoreSlim(0);
+            harness.Executor.Gate = gate;
 
-            MissionAdmission admission = harness.Host.SubmitMission(m_context, null, Mission());
-            await WaitAsync(() => !Equals(harness.ActiveMission!.Value, NodeId.Null)).ConfigureAwait(false);
-
-            Assert.That(harness.ActiveMission!.Value, Is.EqualTo(admission.Operation));
-            harness.Executor.Gate.Release();
+            MissionStepDataType step = Step("s1", 1);
+            step.Released = true;
+            MissionAdmission admission = harness.Host.SubmitMission(m_context, null, Mission(step));
+            try
+            {
+                await WaitAsync(() => harness.Controller.ActiveMissions!.Value.Count == 1).ConfigureAwait(false);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(admission.Accepted, Is.True);
+                    Assert.That(harness.Controller.ActiveMissions!.Value[0], Is.EqualTo(admission.Operation));
+                    Assert.That(harness.Controller.ActiveMission!.Value, Is.EqualTo(admission.Operation));
+                });
+            }
+            finally
+            {
+                gate.Release();
+            }
+            await WaitAsync(() => harness.Controller.ActiveMission!.Value.IsNull).ConfigureAwait(false);
+            Assert.That(harness.Controller.ActiveMissions!.Value.Count, Is.Zero);
         }
 
         private HostHarness CreateHost(IntentControllerHostOptions options, bool addActiveMission = false)
@@ -320,25 +335,14 @@ namespace Opc.Ua.Robotics.Tests
                 new QualifiedName("Controller", 1),
                 new LocalizedText("Controller"),
                 true);
-            BaseDataVariableState? activeMission = null;
             if (addActiveMission)
             {
-                activeMission = new BaseDataVariableState(controller)
-                {
-                    NodeId = new NodeId(Guid.NewGuid().ToString(), 1),
-                    BrowseName = new QualifiedName("ActiveMission", 1),
-                    DisplayName = new LocalizedText("ActiveMission"),
-                    ReferenceTypeId = global::Opc.Ua.ReferenceTypeIds.HasComponent,
-                    TypeDefinitionId = global::Opc.Ua.VariableTypeIds.BaseDataVariableType,
-                    DataType = global::Opc.Ua.DataTypeIds.NodeId,
-                    ValueRank = global::Opc.Ua.ValueRanks.Scalar,
-                    Value = NodeId.Null
-                };
-                controller.AddChild(activeMission);
+                controller.CreateOrReplaceActiveMission(m_context, null);
+                controller.CreateOrReplaceActiveMissions(m_context, null);
             }
             var executor = new ScriptedExecutor();
             var added = new List<NodeState>();
-            var harness = new HostHarness(controller, executor, added, activeMission);
+            var harness = new HostHarness(controller, executor, added);
             harness.Host = new IntentControllerHost(
                 controller,
                 executor,
@@ -493,13 +497,11 @@ namespace Opc.Ua.Robotics.Tests
         private sealed class HostHarness(
             IntentControllerState controller,
             ScriptedExecutor executor,
-            List<NodeState> added,
-            BaseDataVariableState? activeMission) : IDisposable
+            List<NodeState> added) : IDisposable
         {
             public IntentControllerState Controller { get; } = controller;
             public ScriptedExecutor Executor { get; } = executor;
             public List<NodeState> Added { get; } = added;
-            public BaseDataVariableState? ActiveMission { get; } = activeMission;
             public IntentControllerHost Host { get; set; } = null!;
 
             public void Dispose()

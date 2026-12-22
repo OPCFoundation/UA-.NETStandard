@@ -6,6 +6,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using System.Xml.Linq;
 using NUnit.Framework;
 using Opc.Ua.RobotIntent;
@@ -25,6 +28,46 @@ namespace Opc.Ua.Robotics.Server.Tests
     [Category("Robotics")]
     public sealed class IntentNodeSetConformanceTests
     {
+        [Test]
+        public void VendoredNodeSetMatchesPinnedDraft()
+        {
+            string xml = File.ReadAllText(NodeSetPath()).Replace("\r\n", "\n", StringComparison.Ordinal);
+#if NET6_0_OR_GREATER
+            byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(xml));
+#else
+            using SHA256 sha256 = SHA256.Create();
+            byte[] digest = sha256.ComputeHash(Encoding.UTF8.GetBytes(xml));
+#endif
+            Assert.That(
+                CoreUtils.ToHexString(digest),
+                Is.EqualTo("7F65B49C895651C2C445A949240D1CBD41AC8EC24898C5D88D6A99C4B7D4510B"));
+        }
+
+        [Test]
+        public void NodeSetContainsTheExactServerConformanceCategories()
+        {
+            (string Name, int Count)[] expected =
+            [
+                ("RobotIntent", 15), ("RobotIntent DataTypes", 58), ("RobotIntent ReferenceTypes", 2),
+                ("RobotIntent Events", 3), ("RI-Base", 57), ("RI-Safety", 17), ("RI-Events", 14),
+                ("RI-Mission", 12), ("RI-Description", 11), ("RI-Interop-Vision", 8),
+                ("RI-Mission-Branching", 8), ("RI-RealTimeChannel", 8), ("RI-Blending", 7),
+                ("RI-Motion-Joint", 6), ("RI-Mission-Horizon", 6), ("RI-Trajectory", 6), ("RI-Retry", 5),
+                ("RI-Interop-40010", 5), ("RI-Process-Palletise", 5), ("RI-Process-ArcWeld", 5),
+                ("RI-Grasp", 4), ("RI-Process-SpotWeld", 4), ("RI-Process-Dispense", 4),
+                ("RI-Process-Fasten", 4), ("RI-Process-SurfaceFinish", 4), ("RI-Path", 4), ("RI-Pause", 3),
+                ("RI-Queue", 3), ("RI-PickPlace", 3), ("RI-ToolChange", 3), ("RI-Output", 3), ("RI-Program", 3),
+                ("RI-Force", 3), ("RI-Motion-Linear", 2), ("RI-Motion-Circular", 2), ("RI-Wait", 1)
+            ];
+            XDocument nodeSet = LoadNodeSet();
+
+            Assert.That(
+                nodeSet.Descendants(s_ua + "Category")
+                    .GroupBy(category => category.Value)
+                    .Select(group => (group.Key, group.Count())),
+                Is.EquivalentTo(expected));
+        }
+
         [TestCaseSource(nameof(EnumerationCases))]
         public void EnumerationValuesMatchClauseFiveEight(EnumerationCase testCase)
         {
@@ -86,6 +129,154 @@ namespace Opc.Ua.Robotics.Server.Tests
         }
 
         [Test]
+        public void GeneratedDataTypeAndEncodingIdsMatchThePinnedNodeSet()
+        {
+            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create(true));
+            context.Factory.Builder.AddOpcUaRobotIntent().Commit();
+            XElement[] dataTypes = [.. LoadNodeSet().Descendants(s_ua + "UADataType")];
+            Assert.That(dataTypes, Has.Length.EqualTo(58));
+
+            Assert.Multiple(() =>
+            {
+                foreach (XElement dataType in dataTypes)
+                {
+                    string name = BrowseName(dataType);
+                    ExpandedNodeId typeId = ModelIdentifier(dataType.Attribute("NodeId")!.Value);
+                    Assert.That(RiDataTypeIds.GetIdentifier(name), Is.EqualTo(typeId), name);
+
+                    XElement[] encodings = [.. dataType.Descendants(s_ua + "Reference")
+                        .Where(reference => reference.Attribute("ReferenceType")?.Value == "HasEncoding")];
+                    if (encodings.Length == 0 || dataType.Attribute("IsAbstract")?.Value == "true")
+                    {
+                        continue;
+                    }
+
+                    Assert.That(encodings, Has.Length.EqualTo(1), name);
+                    ExpandedNodeId encodingId = ModelIdentifier(encodings[0].Value);
+                    Assert.That(context.Factory.TryGetEncodeableType(typeId, out IEncodeableType? type), Is.True, name);
+                    Assert.That(
+                        context.Factory.TryGetEncodeableType(encodingId, out IEncodeableType? encoding), Is.True, name);
+                    if (type != null && encoding != null)
+                    {
+                        IEncodeable instance = type.CreateInstance();
+                        Assert.That(instance.TypeId, Is.EqualTo(typeId), name);
+                        Assert.That(instance.BinaryEncodingId, Is.EqualTo(encodingId), name);
+                        Assert.That(encoding.Type, Is.EqualTo(type.Type), name);
+                    }
+                }
+            });
+        }
+
+        [TestCase(63u, "HasIntentController", "IntentControllerOf")]
+        [TestCase(64u, "HasFrameParent", "FrameParentOf")]
+        public void GeneratedReferenceTypesHaveExactDirectionAndSupertype(uint id, string name, string inverse)
+        {
+            SystemContext context = CreateSystemContext();
+            var nodes = new NodeStateCollection();
+            nodes.AddOpcUaRobotIntent(context);
+            NodeId nodeId = ExpandedNodeId.ToNodeId(new ExpandedNodeId(id, RobotIntentNamespace), context.NamespaceUris);
+            ReferenceTypeState declaration = nodes.OfType<ReferenceTypeState>().Single(node => node.NodeId == nodeId);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(declaration.BrowseName.Name, Is.EqualTo(name));
+                Assert.That(declaration.InverseName.Text, Is.EqualTo(inverse));
+                Assert.That(declaration.IsAbstract, Is.False);
+                Assert.That(declaration.Symmetric, Is.False);
+                Assert.That(declaration.SuperTypeId, Is.EqualTo(new NodeId(32)));
+            });
+        }
+
+        [TestCase("IntentEventType", "i=2041", true, "IntentId,Operation,IntentTypeId", "MissionId")]
+        [TestCase("IntentCompletedEventType", "ns=1;i=260", false, "State,Failure,Result", "DecidedBy")]
+        [TestCase("MissionCompletedEventType", "i=2041", false,
+            "MissionId,MissionOperation,State,CompletedSteps,Result", "FailedStepId")]
+        public void EventTypeDeclarationsHaveExactModelRules(
+            string typeName, string supertype, bool isAbstract, string mandatory, string optional)
+        {
+            XDocument nodeSet = LoadNodeSet();
+            XElement owner = RequiredNode(nodeSet, "UAObjectType", typeName);
+            Assert.Multiple(() =>
+            {
+                AssertHasReference(owner, "HasSubtype", supertype, false, $"{typeName} supertype");
+                Assert.That(owner.Attribute("IsAbstract")?.Value == "true", Is.EqualTo(isAbstract));
+                foreach (string field in mandatory.Split(','))
+                {
+                    AssertHasReference(
+                        RequiredChild(nodeSet, owner, field), "HasModellingRule", "i=78", true, field);
+                }
+                AssertHasReference(
+                    RequiredChild(nodeSet, owner, optional), "HasModellingRule", "i=80", true, optional);
+            });
+        }
+
+        [Test]
+        public void PalletCellBinaryFieldsUseTheDeclaredOrderAndWidths()
+        {
+            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create(true));
+            using var encoded = new MemoryStream();
+            using (var encoder = new BinaryEncoder(encoded, context, leaveOpen: true))
+            {
+                CreatePalletCell().Encode(encoder);
+            }
+
+            encoded.Position = 0;
+            using var reader = new BinaryReader(encoded);
+            Assert.Multiple(() =>
+            {
+                Assert.That(reader.ReadUInt32(), Is.EqualTo(17u));
+                Assert.That(reader.ReadUInt32(), Is.EqualTo(33u));
+                Assert.That(reader.ReadUInt32(), Is.EqualTo(71u));
+                Assert.That(reader.ReadInt32(), Is.EqualTo(3));
+                Assert.That(new[] { reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble() },
+                    Is.EqualTo(s_palletCellPosition));
+                Assert.That(reader.ReadInt32(), Is.EqualTo(4));
+                Assert.That(new[] { reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble() },
+                    Is.EqualTo(s_palletCellOrientation));
+                Assert.That(encoded.Position, Is.EqualTo(encoded.Length));
+            });
+        }
+
+        [Test]
+        public void PalletCellJsonAndXmlFieldsMatchThePublishedLayout()
+        {
+            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create(true));
+            PalletCellDataType cell = CreatePalletCell();
+            using var jsonEncoder = new JsonEncoder(context, JsonEncoderOptions.Verbose);
+            using var xmlEncoder = new XmlEncoder(context);
+            jsonEncoder.WriteEncodeable("Cell", cell);
+            xmlEncoder.PushNamespace(OpcUaNamespace);
+            xmlEncoder.WriteEncodeable("Cell", cell);
+            xmlEncoder.PopNamespace();
+
+            using JsonDocument json = JsonDocument.Parse(jsonEncoder.CloseAndReturnText());
+            JsonElement jsonCell = json.RootElement.GetProperty("Cell");
+            XElement xmlCell = XDocument.Parse(xmlEncoder.CloseAndReturnText()!)
+                .Descendants().Single(element => element.Name.LocalName == "Cell");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(jsonCell.EnumerateObject().Select(field => field.Name),
+                    Is.EquivalentTo(s_palletCellFields));
+                Assert.That(jsonCell.GetProperty("Layer").GetUInt32(), Is.EqualTo(17u));
+                Assert.That(jsonCell.GetProperty("Row").GetUInt32(), Is.EqualTo(33u));
+                Assert.That(jsonCell.GetProperty("Column").GetUInt32(), Is.EqualTo(71u));
+                Assert.That(jsonCell.GetProperty("Position").EnumerateArray().Select(value => value.GetDouble()),
+                    Is.EqualTo(s_palletCellPosition));
+                Assert.That(jsonCell.GetProperty("Orientation").EnumerateArray().Select(value => value.GetDouble()),
+                    Is.EqualTo(s_palletCellOrientation));
+                Assert.That(xmlCell.Elements().Select(element => element.Name.LocalName),
+                    Is.EqualTo(s_palletCellFields));
+                Assert.That(xmlCell.Elements().Take(3).Select(element => (uint)element),
+                    Is.EqualTo(s_palletCellIndices));
+                Assert.That(xmlCell.Elements().ElementAt(3).Elements().Select(element => (double)element),
+                    Is.EqualTo(s_palletCellPosition));
+                Assert.That(xmlCell.Elements().ElementAt(4).Elements().Select(element => (double)element),
+                    Is.EqualTo(s_palletCellOrientation));
+            });
+        }
+
+        [Test]
         public void IntentOperationPromotesPartTenMembersExactly()
         {
             XDocument nodeSet = LoadNodeSet();
@@ -100,15 +291,58 @@ namespace Opc.Ua.Robotics.Server.Tests
                 AssertHasReference(missionType, "HasSubtype", "i=2391", false, "MissionType base type");
                 Assert.That(finalResultData.Name.LocalName, Is.EqualTo("UAObject"));
                 Assert.That(finalResultData.Attribute("BrowseName")?.Value, Is.EqualTo("FinalResultData"));
-                AssertHasReference(finalResultData, "HasComponent", "ns=1;i=1003", false, "FinalResultData parent");
+                AssertHasReference(finalResultData, "HasComponent", "ns=1;i=112", false, "FinalResultData parent");
                 AssertHasReference(finalResultData, "HasTypeDefinition", "i=58", true, "FinalResultData type");
                 AssertHasReference(finalResultData, "HasModellingRule", "i=78", true, "FinalResultData rule");
                 Assert.That(programDiagnostic.Name.LocalName, Is.EqualTo("UAVariable"));
                 Assert.That(programDiagnostic.Attribute("BrowseName")?.Value, Is.EqualTo("ProgramDiagnostic"));
                 Assert.That(NormalizeNodeId(programDiagnostic.Attribute("DataType")?.Value), Is.EqualTo("i=24033"));
-                AssertHasReference(programDiagnostic, "HasComponent", "ns=1;i=1003", false, "ProgramDiagnostic parent");
+                AssertHasReference(programDiagnostic, "HasComponent", "ns=1;i=112", false, "ProgramDiagnostic parent");
                 AssertHasReference(programDiagnostic, "HasTypeDefinition", "i=15383", true, "ProgramDiagnostic type");
                 AssertHasReference(programDiagnostic, "HasModellingRule", "i=78", true, "ProgramDiagnostic rule");
+            });
+        }
+
+        [TestCase("IntentOperationType", 310u)]
+        [TestCase("MissionType", 338u)]
+        public void PartTenStateMachineDeclarationsUseStandardBrowseNamesAndPinnedIds(string typeName, uint firstId)
+        {
+            XDocument nodeSet = LoadNodeSet();
+            XElement owner = RequiredNode(nodeSet, "UAObjectType", typeName);
+            string[] declarations =
+            [
+                "Halted", "Ready", "Running", "Suspended", "HaltedToReady", "ReadyToRunning",
+                "RunningToHalted", "RunningToReady", "RunningToSuspended", "SuspendedToRunning",
+                "SuspendedToHalted", "SuspendedToReady", "ReadyToHalted"
+            ];
+            Assert.Multiple(() =>
+            {
+                for (int ii = 0; ii < declarations.Length; ii++)
+                {
+                    string name = declarations[ii];
+                    XElement declaration = RequiredChild(nodeSet, owner, name);
+                    string id = declaration.Attribute("NodeId")!.Value;
+                    Assert.That(id, Is.EqualTo(FormattableString.Invariant($"ns=1;i={firstId + (2 * ii)}")), name);
+                    Assert.That(declaration.Attribute("BrowseName")?.Value, Is.EqualTo(name));
+                    Assert.That(
+                        declaration.Descendants(s_ua + "Reference").Any(reference =>
+                            reference.Attribute("ReferenceType")?.Value == "HasModellingRule"),
+                        Is.False,
+                        $"{name} is a declaration on the type only.");
+                    XElement number = RequiredChild(nodeSet, declaration, ii < 4 ? "StateNumber" : "TransitionNumber");
+                    Assert.That((uint)number.Descendants(s_uax + "UInt32").Single(),
+                        Is.EqualTo(ii < 4 ? 11u + (uint)ii : (uint)ii - 3u), name);
+                }
+
+                XElement creatable = RequiredChild(nodeSet, owner, "Creatable");
+                XElement maxRecycleCount = RequiredChild(nodeSet, owner, "MaxRecycleCount");
+                Assert.That((bool)creatable.Descendants(s_uax + "Boolean").Single(), Is.False);
+                Assert.That((uint)maxRecycleCount.Descendants(s_uax + "UInt32").Single(), Is.Zero);
+
+                Assert.That(
+                    nodeSet.Descendants(s_ua + "UAMethod").Where(method =>
+                        method.Attribute("ParentNodeId")?.Value == owner.Attribute("NodeId")?.Value),
+                    Is.Empty);
             });
         }
 
@@ -163,35 +397,34 @@ namespace Opc.Ua.Robotics.Server.Tests
         {
             XDocument nodeSet = LoadNodeSet();
             XElement robotIntent = RequiredNode(nodeSet, "UAObject", "RobotIntent");
-            XElement robotIntentRootType = RequiredNode(nodeSet, "UAObjectType", "RobotIntentRootType");
-            XElement controllers = RequiredChild(nodeSet, robotIntentRootType, "Controllers");
-            XElement specificationVersion = RequiredChild(nodeSet, robotIntentRootType, "SpecificationVersion");
+            XElement controllers = RequiredChild(nodeSet, robotIntent, "Controllers");
+            XElement specificationVersion = RequiredChild(nodeSet, robotIntent, "SpecificationVersion");
 
             Assert.Multiple(() =>
             {
-                Assert.That(robotIntent.Attribute("NodeId")?.Value, Is.EqualTo("ns=1;i=7001"));
+                Assert.That(robotIntent.Attribute("NodeId")?.Value, Is.EqualTo("ns=1;i=173"));
                 Assert.That(robotIntent.Attribute("BrowseName")?.Value, Is.EqualTo("1:RobotIntent"));
                 Assert.That(robotIntent.Attribute("ParentNodeId")?.Value, Is.EqualTo("i=2253"));
                 AssertHasReference(robotIntent, "HasComponent", "i=2253", false, "RobotIntent parent");
-                AssertHasReference(robotIntent, "HasTypeDefinition", "ns=1;i=1001", true, "RobotIntent type");
+                AssertHasReference(robotIntent, "HasNotifier", "i=2253", false, "RobotIntent notifier");
+                AssertHasReference(robotIntent, "HasTypeDefinition", "ns=1;i=65", true, "RobotIntent type");
                 Assert.That(RiObjectIds.GetIdentifier("RobotIntent"), Is.EqualTo(RiObjectIds.RobotIntent));
                 Assert.That(controllers.Name.LocalName, Is.EqualTo("UAObject"));
-                Assert.That(controllers.Attribute("NodeId")?.Value, Is.EqualTo("ns=1;i=6001"));
-                AssertHasReference(controllers, "HasComponent", "ns=1;i=1001", false, "Controllers parent");
+                Assert.That(controllers.Attribute("NodeId")?.Value, Is.EqualTo("ns=1;i=286"));
+                AssertHasReference(controllers, "HasComponent", "ns=1;i=173", false, "Controllers parent");
                 AssertHasReference(controllers, "HasTypeDefinition", "i=61", true, "Controllers folder type");
-                AssertHasReference(controllers, "HasModellingRule", "i=78", true, "Controllers rule");
                 Assert.That(specificationVersion.Name.LocalName, Is.EqualTo("UAVariable"));
-                Assert.That(specificationVersion.Attribute("NodeId")?.Value, Is.EqualTo("ns=1;i=6002"));
+                Assert.That(specificationVersion.Attribute("NodeId")?.Value, Is.EqualTo("ns=1;i=287"));
                 Assert.That(
                     NormalizeNodeId(specificationVersion.Attribute("DataType")?.Value),
                     Is.EqualTo("i=12"));
                 AssertHasReference(
                     specificationVersion,
                     "HasProperty",
-                    "ns=1;i=1001",
+                    "ns=1;i=173",
                     false,
                     "SpecificationVersion parent");
-                AssertHasReference(specificationVersion, "HasModellingRule", "i=78", true, "SpecificationVersion rule");
+                Assert.That(specificationVersion.Descendants(s_uax + "String").Single().Value, Is.EqualTo("0.4.0"));
             });
         }
 
@@ -211,8 +444,8 @@ namespace Opc.Ua.Robotics.Server.Tests
             Assert.Multiple(() =>
             {
                 AssertDataTypeSubtype(nodeSet, "IntentDataType", "i=22");
-                AssertDataTypeSubtype(nodeSet, "MotionIntentDataType", "ns=1;i=3053");
-                AssertDataTypeSubtype(nodeSet, "ProcessIntentDataType", "ns=1;i=3054");
+                AssertDataTypeSubtype(nodeSet, "MotionIntentDataType", "ns=1;i=31");
+                AssertDataTypeSubtype(nodeSet, "ProcessIntentDataType", "ns=1;i=32");
                 Assert.That(
                     RequiredNode(nodeSet, "UADataType", "IntentDataType").Attribute("IsAbstract")?.Value,
                     Is.EqualTo("true"));
@@ -225,17 +458,17 @@ namespace Opc.Ua.Robotics.Server.Tests
 
                 foreach (string name in MotionIntentNames)
                 {
-                    AssertDataTypeSubtype(nodeSet, name, "ns=1;i=3054");
+                    AssertDataTypeSubtype(nodeSet, name, "ns=1;i=32");
                 }
 
                 foreach (string name in ProcessIntentNames)
                 {
-                    AssertDataTypeSubtype(nodeSet, name, "ns=1;i=3076");
+                    AssertDataTypeSubtype(nodeSet, name, "ns=1;i=198");
                 }
 
                 foreach (string name in DirectIntentNames)
                 {
-                    AssertDataTypeSubtype(nodeSet, name, "ns=1;i=3053");
+                    AssertDataTypeSubtype(nodeSet, name, "ns=1;i=31");
                 }
             });
         }
@@ -249,8 +482,28 @@ namespace Opc.Ua.Robotics.Server.Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(NormalizeNodeId(intentField.Attribute("DataType")?.Value), Is.EqualTo("ns=1;i=3053"));
+                Assert.That(NormalizeNodeId(intentField.Attribute("DataType")?.Value), Is.EqualTo("ns=1;i=31"));
                 Assert.That(intentField.Attribute("AllowSubTypes")?.Value, Is.EqualTo("true"));
+            });
+        }
+
+        [Test]
+        public void GeneratedMissionStepDefinitionAllowsSubtypedIntentValuesWithoutOmission()
+        {
+            SystemContext context = CreateSystemContext();
+            var nodes = new NodeStateCollection();
+            nodes.AddOpcUaRobotIntent(context);
+            NodeId typeId = ExpandedNodeId.ToNodeId(RiDataTypeIds.MissionStepDataType, context.NamespaceUris);
+            DataTypeState node = nodes.OfType<DataTypeState>().Single(candidate => candidate.NodeId == typeId);
+            Assert.That(node.DataTypeDefinition.TryGetValue(out StructureDefinition? definition), Is.True);
+            StructureField intent = definition!.Fields.ToList().Single(field => field.Name == "Intent");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(definition.StructureType, Is.EqualTo(StructureType.StructureWithSubtypedValues));
+                Assert.That(intent.DataType,
+                    Is.EqualTo(ExpandedNodeId.ToNodeId(RiDataTypeIds.IntentDataType, context.NamespaceUris)));
+                Assert.That(intent.IsOptional, Is.True);
             });
         }
 
@@ -259,11 +512,17 @@ namespace Opc.Ua.Robotics.Server.Tests
         {
             XDocument nodeSet = LoadNodeSet();
             XElement[] requiredModels = [.. nodeSet.Descendants(s_ua + "RequiredModel")];
+            XElement model = nodeSet.Descendants(s_ua + "Model").Single();
 
             Assert.Multiple(() =>
             {
                 Assert.That(requiredModels, Has.Length.EqualTo(1));
                 Assert.That(requiredModels[0].Attribute("ModelUri")?.Value, Is.EqualTo(OpcUaNamespace));
+                Assert.That(requiredModels[0].Attribute("Version")?.Value, Is.EqualTo("1.05.04"));
+                Assert.That(requiredModels[0].Attribute("PublicationDate")?.Value, Is.EqualTo("2024-12-01T00:00:00Z"));
+                Assert.That(model.Attribute("ModelUri")?.Value, Is.EqualTo(RobotIntentNamespace));
+                Assert.That(model.Attribute("ModelVersion")?.Value, Is.EqualTo("0.4.0"));
+                Assert.That(model.Attribute("PublicationDate")?.Value, Is.EqualTo("2026-08-31T00:00:00Z"));
             });
         }
 
@@ -281,7 +540,7 @@ namespace Opc.Ua.Robotics.Server.Tests
                 AssertField(pose, "Orientation", "i=11", "1", "4", null);
                 AssertField(jointMove, "HasJointTargets", "i=1", null, null, null);
                 AssertField(jointMove, "JointTargets", "i=11", "1", null, null);
-                AssertField(jointMove, "TargetPose", "ns=1;i=3050", null, null, null);
+                AssertField(jointMove, "TargetPose", "ns=1;i=25", null, null, null);
             });
         }
 
@@ -296,7 +555,8 @@ namespace Opc.Ua.Robotics.Server.Tests
                 ("Succeeded", 5),
                 ("Failed", 6),
                 ("Cancelled", 7),
-                ("Retriable", 8));
+                ("Retriable", 8),
+                ("WaitingForRelease", 9));
             yield return EnumCase<BufferModeEnum>(
                 ("Aborting", 0),
                 ("Buffered", 1),
@@ -342,7 +602,12 @@ namespace Opc.Ua.Robotics.Server.Tests
                 ("SafetyStop", 17),
                 ("Other", 18),
                 ("SafetyLimitExceeded", 19),
-                ("NoTransition", 20));
+                ("NoTransition", 20),
+                ("PredecessorNotSucceeded", 21),
+                ("ConditionEvaluationFailed", 22),
+                ("ControllerPaused", 23),
+                ("ControllerStateUnavailable", 24),
+                ("ChannelFenceUnconfirmed", 25));
             yield return EnumCase<StopModeEnum>(
                 ("OnPath", 1),
                 ("EndOfCycle", 2),
@@ -383,6 +648,8 @@ namespace Opc.Ua.Robotics.Server.Tests
                 ("Compensate", 4));
             yield return EnumCase<DivergenceKindEnum>(("Alternative", 0), ("Parallel", 1));
             yield return EnumCase<WeaveShapeEnum>(("None", 0), ("Sine", 1), ("Zigzag", 2), ("Trapezoid", 3));
+            yield return EnumCase<CompensationOutcomeEnum>(
+                ("NotRequested", 0), ("Succeeded", 1), ("Failed", 2), ("Cancelled", 3), ("NotStarted", 4));
         }
 
         private static IEnumerable<TestCaseData> MethodArgumentCases()
@@ -391,19 +658,19 @@ namespace Opc.Ua.Robotics.Server.Tests
             yield return MethodCase("ReleaseControl", [], []);
             yield return MethodCase(
                 "SubmitIntent",
-                [Arg("Intent", "ns=1;i=3053")],
+                [Arg("Intent", "ns=1;i=31")],
                 [
                     Arg("Accepted", "i=1"),
                     Arg("IntentId", "i=12"),
                     Arg("Operation", "i=17"),
-                    Arg("Failure", "ns=1;i=3009"),
+                    Arg("Failure", "ns=1;i=17"),
                     Arg("Message", "i=21")
                 ]);
             yield return MethodCase(
                 "CancelIntent",
-                [Arg("IntentId", "i=12"), Arg("StopMode", "ns=1;i=3010")],
+                [Arg("IntentId", "i=12"), Arg("StopMode", "ns=1;i=19")],
                 [Arg("Accepted", "i=1")]);
-            yield return MethodCase("CancelAll", [Arg("StopMode", "ns=1;i=3010")], [Arg("Cancelled", "i=7")]);
+            yield return MethodCase("CancelAll", [Arg("StopMode", "ns=1;i=19")], [Arg("Cancelled", "i=7")]);
             yield return MethodCase("Pause", [], [Arg("Accepted", "i=1")]);
             yield return MethodCase("Resume", [], [Arg("Accepted", "i=1")]);
             yield return MethodCase(
@@ -411,27 +678,33 @@ namespace Opc.Ua.Robotics.Server.Tests
                 [Arg("IntentId", "i=12")],
                 [
                     Arg("Accepted", "i=1"),
+                    Arg("NewIntentId", "i=12"),
                     Arg("Operation", "i=17"),
-                    Arg("Failure", "ns=1;i=3009"),
+                    Arg("Failure", "ns=1;i=17"),
                     Arg("Message", "i=21")
                 ]);
             yield return MethodCase(
                 "SubmitMission",
-                [Arg("Mission", "ns=1;i=3068")],
+                [Arg("Mission", "ns=1;i=59")],
                 [
                     Arg("Accepted", "i=1"),
                     Arg("MissionId", "i=12"),
                     Arg("Operation", "i=17"),
-                    Arg("Failure", "ns=1;i=3009"),
+                    Arg("Failure", "ns=1;i=17"),
                     Arg("Message", "i=21")
                 ]);
             yield return MethodCase(
                 "UpdateMission",
-                [Arg("MissionId", "i=12"), Arg("MissionUpdateId", "i=7"), Arg("Steps", "ns=1;i=3067", 1)],
-                [Arg("Result", "ns=1;i=3012"), Arg("Message", "i=21")]);
+                [
+                    Arg("MissionId", "i=12"),
+                    Arg("MissionUpdateId", "i=7"),
+                    Arg("Steps", "ns=1;i=57", 1),
+                    Arg("Transitions", "ns=1;i=211", 1)
+                ],
+                [Arg("Result", "ns=1;i=23"), Arg("Message", "i=21")]);
             yield return MethodCase(
                 "CancelMission",
-                [Arg("MissionId", "i=12"), Arg("StopMode", "ns=1;i=3010")],
+                [Arg("MissionId", "i=12"), Arg("StopMode", "ns=1;i=19")],
                 [Arg("Accepted", "i=1")]);
             yield return MethodCase(
                 "OpenRealTimeChannel",
@@ -488,6 +761,26 @@ namespace Opc.Ua.Robotics.Server.Tests
         private static ExpectedArgument Arg(string name, string dataType, int valueRank = -1)
         {
             return new ExpectedArgument(name, dataType, valueRank);
+        }
+
+        private static PalletCellDataType CreatePalletCell()
+        {
+            return new PalletCellDataType
+            {
+                Layer = 17,
+                Row = 33,
+                Column = 71,
+                Position = [1.0, -2.0, 3.0],
+                Orientation = [0.0, 0.0, 1.0, 0.0]
+            };
+        }
+
+        private static ExpandedNodeId ModelIdentifier(string identifier)
+        {
+            NodeId local = NodeId.Parse(identifier);
+            Assert.That(local.NamespaceIndex, Is.EqualTo(1));
+            Assert.That(local.TryGetValue(out uint numericId), Is.True);
+            return new ExpandedNodeId(numericId, RobotIntentNamespace);
         }
 
         private static TestCaseData TypeCase(string name, string baseTypeId)
@@ -608,7 +901,8 @@ namespace Opc.Ua.Robotics.Server.Tests
             }
 
             Assert.That(variable, Is.Not.Null, $"{BrowseName(method)} declares {browseName}.");
-            ExpectedArgument[] actualArguments = [.. variable!.Descendants(s_uax + "Argument")
+            Assert.That(variable!.Attribute("BrowseName")?.Value, Is.EqualTo(browseName));
+            ExpectedArgument[] actualArguments = [.. variable.Descendants(s_uax + "Argument")
                 .Select(argument => new ExpectedArgument(
                     RequiredElementValue(argument, "Name"),
                     NormalizeNodeId(RequiredElementValue(argument.Element(s_uax + "DataType")!, "Identifier")),
@@ -727,6 +1021,11 @@ namespace Opc.Ua.Robotics.Server.Tests
 
         private static readonly XNamespace s_ua = UaNodeSetNamespace;
         private static readonly XNamespace s_uax = UaTypesNamespace;
+
+        private static readonly string[] s_palletCellFields = ["Layer", "Row", "Column", "Position", "Orientation"];
+        private static readonly uint[] s_palletCellIndices = [17, 33, 71];
+        private static readonly double[] s_palletCellPosition = [1.0, -2.0, 3.0];
+        private static readonly double[] s_palletCellOrientation = [0.0, 0.0, 1.0, 0.0];
 
         private static readonly string[] MotionIntentNames =
         [

@@ -493,12 +493,12 @@ namespace Opc.Ua.Robotics.Client.Intent
         /// <inheritdoc/>
         public async ValueTask<IntentSubmissionResult> RetryAsync(string intentId, CancellationToken ct = default)
         {
-            (bool accepted, NodeId operation, IntentFailureEnum failure, LocalizedText message) =
+            (bool accepted, string newIntentId, NodeId operation, IntentFailureEnum failure, LocalizedText message) =
                 await m_proxy.RetryAsync(intentId, ct).ConfigureAwait(false);
             return new IntentSubmissionResult
             {
                 Accepted = accepted,
-                IntentId = intentId,
+                IntentId = newIntentId ?? string.Empty,
                 Operation = operation.IsNull ? NodeId.Null : operation,
                 Failure = failure,
                 Message = message.IsNull ? LocalizedText.Null : message
@@ -533,6 +533,7 @@ namespace Opc.Ua.Robotics.Client.Intent
                 missionId,
                 missionUpdateId,
                 steps,
+                [],
                 ct).ConfigureAwait(false);
             if (result != MissionUpdateResultEnum.Accepted)
             {
