@@ -3773,33 +3773,30 @@ namespace Opc.Ua.Server
         /// <param name="node">The node subtree to register.</param>
         /// <param name="registration">The registration the node is part of.</param>
         /// <param name="cancellationToken">Cancels the registration.</param>
+        /// <param name="addition">Records what the registration changes, for a caller that rolls it back.</param>
         /// <returns>The registered node: <paramref name="node"/> or its replacement by an instance hook.</returns>
         internal async ValueTask<NodeState> RegisterSubtreeAsync(
             ISystemContext context,
             NodeState node,
             PredefinedNodeRegistration registration,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            SubtreeAddition? addition = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             PrepareInstanceNodeIdsForRegistration(context, node);
-            NodeStateLifecycle.CompleteForRegistration(
-                context,
-                node,
-                m_logger,
-                cancellationToken);
+            CompleteLifecycleForRegistration(context, node, cancellationToken);
+            NodeState? parent = (node as BaseInstanceState)?.Parent;
             NodeState activeNode = await ApplyInstanceHooksAsync(context, node, cancellationToken).ConfigureAwait(false);
             if (!ReferenceEquals(activeNode, node))
             {
+                addition?.RecordReplacement(node, parent, activeNode);
                 PrepareInstanceNodeIdsForRegistration(context, activeNode);
-                NodeStateLifecycle.CompleteForRegistration(
-                    context,
-                    activeNode,
-                    m_logger,
-                    cancellationToken);
+                CompleteLifecycleForRegistration(context, activeNode, cancellationToken);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+            addition?.RecordIndexing(activeNode, Find(activeNode.NodeId));
             IndexPredefinedNode(activeNode, registration.ReservedNodeId);
 
             var children = new List<BaseInstanceState>();
@@ -3814,7 +3811,8 @@ namespace Opc.Ua.Server
                     children[ii].IsPartOfTypeHierarchy = true;
                 }
 
-                await RegisterSubtreeAsync(context, children[ii], childRegistration, cancellationToken).ConfigureAwait(false);
+                await RegisterSubtreeAsync(context, children[ii], childRegistration, cancellationToken, addition)
+                    .ConfigureAwait(false);
             }
 
             if (NodeManagerGenerationRegistry.Of(Server).GetHost(this, out _) is { } recovery)
@@ -3834,6 +3832,23 @@ namespace Opc.Ua.Server
                 OnPredefinedNodeAdded(context, activeNode);
             }
             return activeNode;
+        }
+
+        /// <summary>
+        /// Completes the create lifecycle of a node that was not created yet. Its create
+        /// callbacks run inside the edit, so an edit they make is rejected.
+        /// </summary>
+        private void CompleteLifecycleForRegistration(
+            ISystemContext context,
+            NodeState node,
+            CancellationToken cancellationToken)
+        {
+            if (node.IsCreated)
+            {
+                return;
+            }
+            using var callbackScope = new EditCallbackScope(s_editCallback.Value);
+            NodeStateLifecycle.CompleteForRegistration(context, node, m_logger, cancellationToken);
         }
 
         private void PrepareInstanceNodeIdsForRegistration(
@@ -3998,25 +4013,21 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The system context of the registration.</param>
         /// <param name="node">The node subtree to register.</param>
+        /// <param name="addition">Records what the registration changes, for the rollback.</param>
         /// <returns>The registered node: <paramref name="node"/> or its replacement by an instance hook.</returns>
-        private NodeState RegisterSubtree(ISystemContext context, NodeState node)
+        private NodeState RegisterSubtree(ISystemContext context, NodeState node, SubtreeAddition addition)
         {
             PrepareInstanceNodeIdsForRegistration(context, node);
-            NodeStateLifecycle.CompleteForRegistration(
-                context,
-                node,
-                m_logger,
-                CancellationToken.None);
+            CompleteLifecycleForRegistration(context, node, CancellationToken.None);
+            NodeState? parent = (node as BaseInstanceState)?.Parent;
             NodeState activeNode = ApplyInstanceHooks(context, node);
             if (!ReferenceEquals(activeNode, node))
             {
+                addition.RecordReplacement(node, parent, activeNode);
                 PrepareInstanceNodeIdsForRegistration(context, activeNode);
-                NodeStateLifecycle.CompleteForRegistration(
-                    context,
-                    activeNode,
-                    m_logger,
-                    CancellationToken.None);
+                CompleteLifecycleForRegistration(context, activeNode, CancellationToken.None);
             }
+            addition.RecordIndexing(activeNode, Find(activeNode.NodeId));
             IndexPredefinedNode(activeNode, NodeId.Null);
 
             var children = new List<BaseInstanceState>();
@@ -4030,7 +4041,7 @@ namespace Opc.Ua.Server
                     children[ii].IsPartOfTypeHierarchy = true;
                 }
 
-                RegisterSubtree(context, children[ii]);
+                RegisterSubtree(context, children[ii], addition);
             }
 
             using (new EditCallbackScope(s_editCallback.Value))
@@ -4174,7 +4185,7 @@ namespace Opc.Ua.Server
             {
                 stagingServer.DiscardNodeReferences(node);
             }
-            DiscardStagedActivationReferences(node.NodeId);
+            DiscardStagedActivationReferences(node);
             DisposeValueReadAuthorization(node);
             // Drop any cached component view so a later resolution does not
             // return the removed node.
@@ -4656,7 +4667,7 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                DiscardStagedActivationReferences(node.NodeId);
+                DiscardStagedActivationReferences(node);
 
                 DisposeValueReadAuthorization(node);
                 await OnNodeRemovedAsync(node, cancellationToken).ConfigureAwait(false);
@@ -13229,7 +13240,7 @@ namespace Opc.Ua.Server
         /// Reports a rollback of a failed add that failed itself; the add's own error
         /// still propagates.
         /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager + 4, Level = LogLevel.Warning,
+        [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager + 4, Level = LogLevel.Error,
             Message = "Rolling back the failed add of node {NodeId} failed; the add failed with: {Error}")]
         public static partial void AddRollbackFailed(
             this ILogger logger, Exception exception, NodeId nodeId, string error);

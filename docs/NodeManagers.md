@@ -1375,6 +1375,7 @@ The contract, for every operation:
   that holds a node and must not remove a later replacement passes the
   instance: `RemoveNodeAsync(node)`.
 - **Re-entrancy.** An instance hook, a node hook, `OnPredefinedNodeAdded`, a
+  create callback (`OnBeforeCreate`, `OnAfterCreate`) of a node being added, a
   Fluent `OnNodeAdded` handler, an `OnReplaced` callback and the removal
   callbacks of the instance that `ReplaceInstanceAsync` replaces run inside an
   edit of their manager. An edit they make, on this or on any other manager, throws
@@ -1386,8 +1387,13 @@ The contract, for every operation:
   it starts on this manager waits for the running one, so it must not be awaited
   there.
 - **Failed adds.** An add under a `ParentId` no manager serves fails with
-  `Bad_NodeIdUnknown` and changes nothing. When the manager that owns the parent
-  refuses the reference, the added subtree is removed again.
+  `Bad_NodeIdUnknown` and changes nothing. An add that fails later or is
+  cancelled (a throwing hook on any node of the subtree, a parent reference its
+  owner refuses) removes the nodes it indexed and the links it made, and keeps
+  nodes that were indexed before. A subtree that was partly indexed is taken
+  apart like a removed one: create it again to retry. `AddNode` does not wait
+  for a removal callback that awaits; the rollback then finishes in the
+  background.
 
 `AsyncCustomNodeManager` implements `IAddressSpaceEditorProvider`, so code
 outside a manager finds the editor by capability:

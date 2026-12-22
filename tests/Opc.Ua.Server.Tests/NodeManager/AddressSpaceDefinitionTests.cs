@@ -618,6 +618,203 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(h.Events, Is.Empty);
         }
 
+        private static Harness CreateHarnessWithFailingHook()
+        {
+            return CreateHarness(definition => definition
+                .OnInstanceOf<BaseObjectState>(
+                    ObjectTypeIds.FolderType,
+                    (_, _) => throw new InvalidOperationException("The hook of the second child failed."),
+                    includeSubtypes: false));
+        }
+
+        private static BaseObjectState CreateSubtreeWithFailingChild(Harness h, string id)
+        {
+            BaseObjectState root = CreateObject(h.Context, id, h.Namespace, ObjectTypeIds.BaseObjectType);
+            root.AddChild(CreateObject(h.Context, id + ".A", h.Namespace, ObjectTypeIds.BaseObjectType, "A"));
+            root.AddChild(CreateObject(h.Context, id + ".B", h.Namespace, ObjectTypeIds.FolderType, "B"));
+            return root;
+        }
+
+        [TestCase("AddNodeAsync")]
+        [TestCase("AddNode")]
+        [TestCase("CreateInstanceAsync")]
+        public async Task FailingChildHookLeavesTheAddressSpaceUnchangedAsync(string operation)
+        {
+            using Harness h = CreateHarnessWithFailingHook();
+            await h.ActivateAsync().ConfigureAwait(false);
+            IAddressSpaceEditor editor = h.Manager.AddressSpace;
+            BaseObjectState parent = CreateObject(h.Context, "Parent", h.Namespace, ObjectTypeIds.BaseObjectType);
+            await editor.AddNodeAsync(parent, new AddNodeOptions { EmitModelChange = false }).ConfigureAwait(false);
+            BaseObjectState root = CreateSubtreeWithFailingChild(h, "Root");
+            var options = new AddNodeOptions { ParentId = parent.NodeId };
+
+            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            {
+                switch (operation)
+                {
+                    case "AddNode":
+                        editor.AddNode(root, options);
+                        break;
+                    case "CreateInstanceAsync":
+                        await editor
+                            .CreateInstanceAsync(parent.NodeId, ReferenceTypeIds.HasComponent, root.BrowseName, root)
+                            .ConfigureAwait(false);
+                        break;
+                    default:
+                        await editor.AddNodeAsync(root, options).ConfigureAwait(false);
+                        break;
+                }
+            });
+
+            Assert.That(h.Manager.PredefinedNodes.Keys, Is.EqualTo(new[] { parent.NodeId }));
+            var children = new List<BaseInstanceState>();
+            parent.GetChildren(h.Context, children);
+            Assert.That(children, Is.Empty, "the parent keeps no link to the node that was not added");
+            Assert.That(h.Events, Is.Empty);
+
+            // the gate is free again.
+            await editor.AddNodeAsync(CreateObject(h.Context, "Later", h.Namespace, ObjectTypeIds.BaseObjectType))
+                .ConfigureAwait(false);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FailedAddKeepsTheNodesThatWereIndexedBeforeAsync(bool synchronous)
+        {
+            using Harness h = CreateHarnessWithFailingHook();
+            await h.ActivateAsync().ConfigureAwait(false);
+            IAddressSpaceEditor editor = h.Manager.AddressSpace;
+            BaseObjectState kept = CreateObject(h.Context, "Kept", h.Namespace, ObjectTypeIds.BaseObjectType, "Kept");
+            BaseObjectState displaced = CreateObject(h.Context, "Root.A", h.Namespace, ObjectTypeIds.BaseObjectType);
+            await editor.AddNodeAsync(kept).ConfigureAwait(false);
+            await editor.AddNodeAsync(displaced).ConfigureAwait(false);
+            BaseObjectState root = CreateSubtreeWithFailingChild(h, "Root");
+            root.AddChild(kept);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            {
+                if (synchronous)
+                {
+                    editor.AddNode(root);
+                    return;
+                }
+                await editor.AddNodeAsync(root).ConfigureAwait(false);
+            });
+
+            Assert.That(h.Manager.PredefinedNodes.Keys, Is.EquivalentTo(new[] { kept.NodeId, displaced.NodeId }));
+            Assert.That(editor.Find(kept.NodeId), Is.SameAs(kept));
+            Assert.That(editor.Find(displaced.NodeId), Is.SameAs(displaced), "the displaced node is back");
+        }
+
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task EditFromACreateCallbackIsRejectedAsync(bool synchronous, bool replacedByHook)
+        {
+            EditingObjectState? created = null;
+            using Harness h = CreateHarness(definition =>
+            {
+                if (replacedByHook)
+                {
+                    definition.OnInstanceOf<EditingObjectState>(
+                        ObjectTypeIds.FolderType,
+                        (_, _) => { },
+                        create: _ => created!,
+                        includeSubtypes: false);
+                }
+            });
+            await h.ActivateAsync().ConfigureAwait(false);
+            IAddressSpaceEditor editor = h.Manager.AddressSpace;
+            created = new EditingObjectState(() => editor.AddNode(
+                CreateObject(h.Context, "Nested", h.Namespace, ObjectTypeIds.BaseObjectType)))
+            {
+                NodeId = new NodeId("Created", h.Namespace),
+                BrowseName = new QualifiedName("Created", h.Namespace),
+                TypeDefinitionId = ObjectTypeIds.BaseObjectType
+            };
+            NodeState added = replacedByHook
+                ? CreateObject(h.Context, "Created", h.Namespace, ObjectTypeIds.FolderType)
+                : created;
+
+            Task add = Task.Run(async () =>
+            {
+                if (synchronous)
+                {
+                    editor.AddNode(added);
+                    return;
+                }
+                await editor.AddNodeAsync(added).ConfigureAwait(false);
+            });
+            Task finished = await Task.WhenAny(add, Task.Delay(TimeSpan.FromSeconds(30))).ConfigureAwait(false);
+
+            Assert.That(finished, Is.SameAs(add), "The nested edit waited on the edit gate.");
+            Assert.That(async () => await add.ConfigureAwait(false), Throws.InvalidOperationException);
+            Assert.That(h.Manager.PredefinedNodes, Is.Empty);
+        }
+
+        private sealed class EditingObjectState : BaseObjectState
+        {
+            public EditingObjectState(Action edit)
+                : base(null)
+            {
+                m_edit = edit;
+            }
+
+            protected override void OnAfterCreate(
+                ISystemContext context,
+                NodeState node,
+                CancellationToken ct = default)
+            {
+                base.OnAfterCreate(context, node, ct);
+                m_edit();
+            }
+
+            private readonly Action m_edit;
+        }
+
+        [Test]
+        public async Task ActivationDropsReferencesStagedFromANodeItRemovesAgainAsync()
+        {
+            using Harness h = CreateHarness(definition => definition
+                .AddNodes(context =>
+                [
+                    CreateObject(context, "Shared", 0, ObjectTypeIds.FolderType),
+                    CreateObject(context, "Target", 0, ObjectTypeIds.BaseObjectType)
+                ])
+                .Configure(async (activation, ct) =>
+                {
+                    var sharedId = new NodeId("Shared", activation.NamespaceIndexes[0]);
+                    await activation.Editor
+                        .AddReferenceAsync(
+                            sharedId,
+                            ReferenceTypeIds.Organizes,
+                            false,
+                            new NodeId("Target", activation.NamespaceIndexes[0]),
+                            ct)
+                        .ConfigureAwait(false);
+                    await activation.Editor.RemoveNodeAsync(sharedId, ct).ConfigureAwait(false);
+                }));
+            // another manager serves a copy of the source.
+            h.Master
+                .Setup(m => m.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns((NodeId id, CancellationToken _) => new ValueTask<(NodeHandle?, IAsyncNodeManager?)>(
+                    (new NodeHandle { NodeId = id }, new Mock<IAsyncNodeManager>().Object)));
+            var host = new Dictionary<NodeId, IList<IReference>>();
+
+            await h.Manager.CreateAddressSpaceAsync(host).ConfigureAwait(false);
+
+            Assert.That(host, Is.Empty, "the edge was removed with its source");
+            var targetId = new NodeId("Target", h.Namespace);
+            h.Master.Verify(
+                m => m.RemoveReferencesAsync(
+                    It.Is<List<LocalReference>>(removed => removed.Any(r =>
+                        r.SourceId == targetId && r.IsInverse && r.ReferenceTypeId == ReferenceTypeIds.Organizes)),
+                    It.IsAny<CancellationToken>()),
+                Times.Once,
+                "the target loses its end of the edge");
+        }
+
         [Test]
         public async Task SynchronousAddRejectsAsynchronousHooksAsync()
         {

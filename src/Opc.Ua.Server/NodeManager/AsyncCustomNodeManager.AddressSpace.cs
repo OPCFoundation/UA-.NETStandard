@@ -639,7 +639,8 @@ namespace Opc.Ua.Server
                 {
                     throw new InvalidOperationException(
                         "The address space of this or another node manager cannot be edited from an " +
-                        "instance hook, a node hook, OnPredefinedNodeAdded or an OnReplaced callback; " +
+                        "instance hook, a node hook, a create callback, OnPredefinedNodeAdded or a callback " +
+                        "of an instance replacement; " +
                         "change the node passed to the hook, or edit after the add completed.");
                 }
             }
@@ -673,7 +674,8 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Marks the flow as editing while this manager runs a callback inside an
-        /// edit (<see cref="OnPredefinedNodeAdded"/>, a Fluent <c>OnNodeAdded</c>
+        /// edit (the create lifecycle of a node it registers,
+        /// <see cref="OnPredefinedNodeAdded"/>, a Fluent <c>OnNodeAdded</c>
         /// handler, the removal callbacks of an instance replacement and its
         /// <see cref="ReplaceInstanceOptions.OnReplaced"/> callback), so
         /// an edit the callback makes throws instead of waiting on the gate the
@@ -725,22 +727,31 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Drops the references an activation staged toward a node it removes again,
-        /// so a node rolled back during activation is not referenced by another
-        /// manager once the activation commits.
+        /// Drops the references an activation staged from or toward a node it removes
+        /// again, so another manager gets no reference of a node removed during activation
+        /// once the activation commits.
         /// </summary>
-        private void DiscardStagedActivationReferences(NodeId targetId)
+        /// <remarks>
+        /// Another manager may serve the same NodeId: of the references staged from it,
+        /// only those the removed node holds itself are dropped.
+        /// </remarks>
+        private void DiscardStagedActivationReferences(NodeState node)
         {
             if (Volatile.Read(ref m_activationExternalReferences) is not { } staged)
             {
                 return;
             }
-            foreach (IList<IReference> references in staged.Values)
+            NodeId nodeId = node.NodeId;
+            foreach (KeyValuePair<NodeId, IList<IReference>> entry in staged)
             {
+                IList<IReference> references = entry.Value;
+                bool fromNode = entry.Key == nodeId;
                 for (int ii = references.Count - 1; ii >= 0; ii--)
                 {
                     IReference reference = references[ii];
-                    if (!reference.TargetId.IsAbsolute && (NodeId)reference.TargetId == targetId)
+                    if ((!reference.TargetId.IsAbsolute && (NodeId)reference.TargetId == nodeId) ||
+                        (fromNode &&
+                            node.ReferenceExists(reference.ReferenceTypeId, reference.IsInverse, reference.TargetId)))
                     {
                         references.RemoveAt(ii);
                     }
@@ -852,35 +863,38 @@ namespace Opc.Ua.Server
                 // the parent references such a node explicitly, by its final NodeId.
                 AssignNodeIds(context, node, options);
             }
+            var addition = new SubtreeAddition(node);
             (NodeState? localParent, NodeId externalParentId, NodeId referenceTypeId) =
-                AttachToParent(context, node, options);
+                AttachToParent(context, node, options, addition);
 
-            if (node is BaseInstanceState)
+            NodeState active;
+            NodeId parentId;
+            try
             {
-                AssignNodeIds(context, node, options);
-            }
+                if (node is BaseInstanceState)
+                {
+                    AssignNodeIds(context, node, options);
+                }
 
-            bool wasIndexed = !node.NodeId.IsNull && ReferenceEquals(Find(node.NodeId), node);
-            NodeState active = await RegisterSubtreeAsync(
-                context,
-                node,
-                PredefinedNodeRegistration.TopLevel,
-                cancellationToken).ConfigureAwait(false);
+                active = await RegisterSubtreeAsync(
+                    context,
+                    node,
+                    PredefinedNodeRegistration.TopLevel,
+                    cancellationToken,
+                    addition).ConfigureAwait(false);
 
-            if (!externalParentId.IsNull &&
-                options.ParentId.IsNull &&
-                m_activationExternalReferences == null &&
-                (await Server.NodeManager.GetManagerHandleAsync(externalParentId, cancellationToken)
-                    .ConfigureAwait(false)).Item1 is null)
-            {
-                // an in-memory parent the caller linked but no manager serves: the
-                // node keeps the in-memory link only, as before the editor.
-                externalParentId = NodeId.Null;
-            }
+                if (!externalParentId.IsNull &&
+                    options.ParentId.IsNull &&
+                    m_activationExternalReferences == null &&
+                    (await Server.NodeManager.GetManagerHandleAsync(externalParentId, cancellationToken)
+                        .ConfigureAwait(false)).Item1 is null)
+                {
+                    // an in-memory parent the caller linked but no manager serves: the
+                    // node keeps the in-memory link only, as before the editor.
+                    externalParentId = NodeId.Null;
+                }
 
-            if (!externalParentId.IsNull)
-            {
-                try
+                if (!externalParentId.IsNull)
                 {
                     await PublishParentReferenceAsync(
                         externalParentId,
@@ -888,20 +902,19 @@ namespace Opc.Ua.Server
                         active.NodeId,
                         cancellationToken).ConfigureAwait(false);
                 }
-                catch (Exception publishError) when (!wasIndexed)
+
+                parentId = localParent?.NodeId ?? externalParentId;
+                if (!parentId.IsNull)
                 {
-                    // removal is not gated: its callbacks may edit this manager.
-                    lease.Dispose();
-                    await RollBackAddedSubtreeAsync(context, active, publishError).ConfigureAwait(false);
-                    DetachFromParent(active, localParent, externalParentId, referenceTypeId);
-                    throw;
+                    await RefreshParentComponentCacheAsync(parentId, cancellationToken).ConfigureAwait(false);
                 }
             }
-
-            NodeId parentId = localParent?.NodeId ?? externalParentId;
-            if (!parentId.IsNull)
+            catch (Exception addError)
             {
-                await RefreshParentComponentCacheAsync(parentId, cancellationToken).ConfigureAwait(false);
+                // removal is not gated: its callbacks may edit this manager.
+                lease.Dispose();
+                await RollBackAdditionAsync(context, addition, addError).ConfigureAwait(false);
+                throw;
             }
 
             RecordAddedForModelChange(context, active, parentId, options.EmitModelChange);
@@ -909,27 +922,155 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Removes a subtree whose add failed after it was indexed. A failing rollback
-        /// must not hide the error of the add.
+        /// Undoes a failed add: removes the nodes it indexed and the links it made, and
+        /// keeps what was there before. A failing rollback must not hide the error of the
+        /// add, so it is logged only.
         /// </summary>
-        private async ValueTask RollBackAddedSubtreeAsync(
+        private async ValueTask RollBackAdditionAsync(
             ServerSystemContext context,
-            NodeState active,
+            SubtreeAddition addition,
             Exception addError)
         {
+            // children first, one node at a time: what is still linked below a node is not
+            // indexed, or was indexed before the add and stays.
+            for (int ii = addition.Indexed.Count - 1; ii >= 0; ii--)
+            {
+                NodeState node = addition.Indexed[ii].Node;
+                if (!ReferenceEquals(Find(node.NodeId), node))
+                {
+                    continue;
+                }
+                try
+                {
+                    var children = new List<BaseInstanceState>();
+                    node.GetChildren(context, children);
+                    foreach (BaseInstanceState child in children)
+                    {
+                        node.RemoveChild(child);
+                    }
+                    await DeleteSubtreeAsync(
+                        context,
+                        node.NodeId,
+                        emitModelChange: false,
+                        CancellationToken.None,
+                        node).ConfigureAwait(false);
+                }
+                catch (Exception rollbackError)
+                {
+                    m_logger.AddRollbackFailed(rollbackError, node.NodeId, addError.Message);
+                }
+            }
+
             try
             {
-                await DeleteSubtreeAsync(
-                    context,
-                    active.NodeId,
-                    emitModelChange: false,
-                    CancellationToken.None,
-                    active).ConfigureAwait(false);
+                foreach ((NodeState _, NodeState? displaced) in addition.Indexed)
+                {
+                    if (displaced != null && Find(displaced.NodeId) == null)
+                    {
+                        IndexPredefinedNode(displaced, NodeId.Null);
+                    }
+                }
+                addition.Unlink(node => ReferenceEquals(Find(node.NodeId), node));
             }
             catch (Exception rollbackError)
             {
-                m_logger.AddRollbackFailed(rollbackError, active.NodeId, addError.Message);
+                m_logger.AddRollbackFailed(rollbackError, addition.Root.NodeId, addError.Message);
             }
+        }
+
+        /// <summary>
+        /// What adding a subtree changed so far, to undo exactly that when the add fails.
+        /// </summary>
+        internal sealed class SubtreeAddition
+        {
+            public SubtreeAddition(NodeState root)
+            {
+                Root = root;
+            }
+
+            /// <summary>
+            /// The node the caller adds.
+            /// </summary>
+            public NodeState Root { get; }
+
+            /// <summary>
+            /// The nodes the add indexed, parents first, each with the node it displaced.
+            /// </summary>
+            public List<(NodeState Node, NodeState? Displaced)> Indexed { get; } = [];
+
+            /// <summary>
+            /// Records a node about to be indexed; one that is indexed already is not part
+            /// of the add.
+            /// </summary>
+            public void RecordIndexing(NodeState node, NodeState? existing)
+            {
+                if (!ReferenceEquals(node, existing))
+                {
+                    Indexed.Add((node, existing));
+                }
+            }
+
+            /// <summary>
+            /// Records that an instance hook put another node in the place of a node.
+            /// </summary>
+            public void RecordReplacement(NodeState node, NodeState? parent, NodeState replacement)
+            {
+                (m_replacements ??= []).Add((node, parent, replacement));
+            }
+
+            /// <summary>
+            /// Records that the add made the root a child of a node of this manager.
+            /// </summary>
+            public void RecordChildLink(NodeState parent)
+            {
+                m_linkedParent = parent;
+            }
+
+            /// <summary>
+            /// Records a parent reference the add made on a node.
+            /// </summary>
+            public void RecordReference(NodeState node, NodeId referenceTypeId, bool isInverse, NodeId targetId)
+            {
+                (m_references ??= []).Add((node, referenceTypeId, isInverse, targetId));
+            }
+
+            /// <summary>
+            /// Removes the links the add made and puts a node a hook replaced back in its
+            /// place, unless the add indexed and removed it.
+            /// </summary>
+            public void Unlink(Func<NodeState, bool> isIndexed)
+            {
+                for (int ii = (m_replacements?.Count ?? 0) - 1; ii >= 0; ii--)
+                {
+                    (NodeState node, NodeState? parent, NodeState replacement) = m_replacements![ii];
+                    if (parent == null || node is not BaseInstanceState original)
+                    {
+                        continue;
+                    }
+                    bool replaced = replacement is BaseInstanceState instance &&
+                        ReferenceEquals(instance.Parent, parent);
+                    if (replaced)
+                    {
+                        parent.RemoveChild((BaseInstanceState)replacement);
+                    }
+                    if (replaced || isIndexed(node))
+                    {
+                        parent.AddChild(original);
+                    }
+                }
+                if (m_linkedParent != null)
+                {
+                    m_linkedParent.RemoveChild((BaseInstanceState)Root);
+                }
+                foreach ((NodeState node, NodeId typeId, bool isInverse, NodeId targetId) in m_references ?? [])
+                {
+                    node.RemoveReference(typeId, isInverse, targetId);
+                }
+            }
+
+            private List<(NodeState Node, NodeState? Parent, NodeState Replacement)>? m_replacements;
+            private List<(NodeState Node, NodeId ReferenceTypeId, bool IsInverse, NodeId TargetId)>? m_references;
+            private NodeState? m_linkedParent;
         }
 
         /// <summary>
@@ -944,49 +1085,62 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(node));
             }
 
-            using EditScope scope = EnterEdit();
+            using var lease = new EditLease(EnterEdit());
             ServerSystemContext context = SystemContext;
             if (node is not BaseInstanceState)
             {
                 // the parent references such a node explicitly, by its final NodeId.
                 AssignNodeIds(context, node, options);
             }
+            var addition = new SubtreeAddition(node);
             (NodeState? localParent, NodeId externalParentId, NodeId referenceTypeId) =
-                AttachToParent(context, node, options);
+                AttachToParent(context, node, options, addition);
 
-            if (!externalParentId.IsNull && !IsActivatingAddressSpace && options.ParentId.IsNull)
+            NodeState active;
+            try
             {
-                // an in-memory parent the caller linked that this manager has not
-                // indexed (for example a node a builder seals later): the sync path
-                // cannot ask the master, so the node keeps the in-memory link only.
-                externalParentId = NodeId.Null;
+                if (!externalParentId.IsNull && !IsActivatingAddressSpace && options.ParentId.IsNull)
+                {
+                    // an in-memory parent the caller linked that this manager has not
+                    // indexed (for example a node a builder seals later): the sync path
+                    // cannot ask the master, so the node keeps the in-memory link only.
+                    externalParentId = NodeId.Null;
+                }
+                else if (!externalParentId.IsNull && !IsActivatingAddressSpace)
+                {
+                    throw new InvalidOperationException(
+                        "A node under a parent of another node manager must be added with AddNodeAsync.");
+                }
+
+                if (node is BaseInstanceState)
+                {
+                    AssignNodeIds(context, node, options);
+                }
+
+                active = RegisterSubtree(context, node, addition);
+                m_localAddressSpace?.NotifyAdded(active);
+
+                if (!externalParentId.IsNull)
+                {
+                    AddExternalReference(
+                        externalParentId,
+                        referenceTypeId,
+                        false,
+                        active.NodeId,
+                        m_activationExternalReferences!);
+                }
+
+                RefreshComponentCache(active.NodeId, active);
             }
-            else if (!externalParentId.IsNull && !IsActivatingAddressSpace)
+            catch (Exception addError)
             {
-                DetachFromParent(node, localParent, externalParentId, referenceTypeId);
-                throw new InvalidOperationException(
-                    "A node under a parent of another node manager must be added with AddNodeAsync.");
+                // removal is not gated: its callbacks may edit this manager. A callback that
+                // awaits finishes the rollback in the background: the caller may hold a lock
+                // the callback needs, so it is not waited for. The rollback never throws.
+                lease.Dispose();
+                _ = RollBackAdditionAsync(context, addition, addError).AsTask();
+                throw;
             }
-
-            if (node is BaseInstanceState)
-            {
-                AssignNodeIds(context, node, options);
-            }
-
-            NodeState active = RegisterSubtree(context, node);
-            m_localAddressSpace?.NotifyAdded(active);
-
-            if (!externalParentId.IsNull)
-            {
-                AddExternalReference(
-                    externalParentId,
-                    referenceTypeId,
-                    false,
-                    active.NodeId,
-                    m_activationExternalReferences!);
-            }
-
-            RefreshComponentCache(active.NodeId, active);
             RecordAddedForModelChange(context, active, localParent?.NodeId ?? externalParentId, options.EmitModelChange);
             return active;
         }
@@ -1012,7 +1166,8 @@ namespace Opc.Ua.Server
         private (NodeState? LocalParent, NodeId ExternalParentId, NodeId ReferenceTypeId) AttachToParent(
             ISystemContext context,
             NodeState node,
-            AddNodeOptions options)
+            AddNodeOptions options,
+            SubtreeAddition addition)
         {
             var instance = node as BaseInstanceState;
             NodeId referenceTypeId = !options.ReferenceTypeId.IsNull
@@ -1060,17 +1215,27 @@ namespace Opc.Ua.Server
                     if (!ReferenceEquals(parent.FindChild(context, instance.BrowseName), instance))
                     {
                         parent.AddChild(instance);
+                        addition.RecordChildLink(parent);
                     }
                 }
                 else
                 {
-                    parent.AddReferenceIfMissing(referenceTypeId, false, node.NodeId);
-                    node.AddReferenceIfMissing(referenceTypeId, true, parent.NodeId);
+                    if (parent.AddReferenceIfMissing(referenceTypeId, false, node.NodeId))
+                    {
+                        addition.RecordReference(parent, referenceTypeId, false, node.NodeId);
+                    }
+                    if (node.AddReferenceIfMissing(referenceTypeId, true, parent.NodeId))
+                    {
+                        addition.RecordReference(node, referenceTypeId, true, parent.NodeId);
+                    }
                 }
                 return (parent, NodeId.Null, referenceTypeId);
             }
 
-            node.AddReferenceIfMissing(referenceTypeId, true, options.ParentId);
+            if (node.AddReferenceIfMissing(referenceTypeId, true, options.ParentId))
+            {
+                addition.RecordReference(node, referenceTypeId, true, options.ParentId);
+            }
             return (null, options.ParentId, referenceTypeId);
         }
 
@@ -1095,22 +1260,6 @@ namespace Opc.Ua.Server
                 }
             }
             return false;
-        }
-
-        private static void DetachFromParent(
-            NodeState node,
-            NodeState? localParent,
-            NodeId externalParentId,
-            NodeId referenceTypeId)
-        {
-            if (node is BaseInstanceState instance && localParent != null)
-            {
-                localParent.RemoveChild(instance);
-            }
-            if (!externalParentId.IsNull)
-            {
-                node.RemoveReference(referenceTypeId, true, externalParentId);
-            }
         }
 
         /// <summary>
@@ -1203,21 +1352,23 @@ namespace Opc.Ua.Server
             parent?.AddChild(instance);
             try
             {
-                using var callbackScope = new EditCallbackScope(s_editCallback.Value);
-                instance.Create(createContext ?? SystemContext, default, browseName, default, true);
+                using (new EditCallbackScope(s_editCallback.Value))
+                {
+                    instance.Create(createContext ?? SystemContext, default, browseName, default, true);
+                }
+
+                NodeState active = await EditorAddNodeCoreAsync(
+                    instance,
+                    AddNodeOptions.Default,
+                    lease,
+                    cancellationToken).ConfigureAwait(false);
+                return active.NodeId;
             }
             catch
             {
                 parent?.RemoveChild(instance);
                 throw;
             }
-
-            NodeState active = await EditorAddNodeCoreAsync(
-                instance,
-                AddNodeOptions.Default,
-                lease,
-                cancellationToken).ConfigureAwait(false);
-            return active.NodeId;
         }
 
         /// <summary>

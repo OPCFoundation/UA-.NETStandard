@@ -550,9 +550,9 @@ cannot keep working, because activation no longer calls them; the
 | --- | --- | --- |
 | `AddPredefinedNodeAsync(node, ct)` | forwarder to `AddressSpace.AddNodeAsync(node, new AddNodeOptions { EmitModelChange = false }, ct)` (`UA0032`) | yes |
 | `AddNode(node)`, `AddPredefinedNodeSynchronously(node)` | forwarder to `AddressSpace.AddNode(node, new AddNodeOptions { EmitModelChange = false })` (`UA0032`) | yes |
-| `AddNodeAsync(ctx, parentId, instance, ct)` | forwarder to `AddressSpace.AddNodeAsync(instance, new AddNodeOptions { ParentId = parentId, NodeIds = NodeIdAssignment.Assign }, ct)`; returns the NodeId (`UA0032`) | yes, when awaited (reads `.NodeId`) |
+| `AddNodeAsync(ctx, parentId, instance, ct)` | forwarder to `AddressSpace.AddNodeAsync(instance, new AddNodeOptions { ParentId = parentId, NodeIds = NodeIdAssignment.Assign }, ct)`; returns the NodeId (`UA0032`) | yes, when awaited (reads `.NodeId`) and evaluating `ctx` has no side effect |
 | `CreateNodeAsync(ctx, parentId, refType, name, instance, ct)` | forwarder to `AddressSpace.CreateInstanceAsync(parentId, refType, name, instance, ct)` (`UA0032`) | yes |
-| `DeleteNodeAsync(ctx, id, ct)`, `DeleteNodeAsync(ctx, id, emitModelChange, ct)` | forwarder to `AddressSpace.RemoveNodeAsync(id, ct)`, or with `new RemoveNodeOptions { EmitModelChange = emitModelChange }` (`UA0032`) | yes |
+| `DeleteNodeAsync(ctx, id, ct)`, `DeleteNodeAsync(ctx, id, emitModelChange, ct)` | forwarder to `AddressSpace.RemoveNodeAsync(id, ct)`, or with `new RemoveNodeOptions { EmitModelChange = emitModelChange }` (`UA0032`) | yes, when evaluating `ctx` has no side effect |
 | `ReplacePredefinedInstanceSubtypeAsync(...)`, `IPredefinedNodeSubtypeReplacer` | forwarder to the replacement of `AddressSpace.ReplaceInstanceAsync`; `AsyncCustomNodeManager` still implements the interface (`UA0032`) | yes, for the method |
 | `AddReferenceFromNodeAsync`, `AddExternalReferenceAsync` | forwarders that serialize with the editor and emit no model change event, as in 2.0 (`UA0032`) | no: `AddressSpace.AddReferenceAsync` also emits a model change event |
 | `SetNamespaces`, `SetNamespaceIndexes`, the `NamespaceUris` setter | forwarders that re-bind the namespaces; call them from the constructor only (`UA0032`) | no: pass the URIs to the base constructor |

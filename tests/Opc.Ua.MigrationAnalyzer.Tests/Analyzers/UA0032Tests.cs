@@ -421,6 +421,38 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Analyzers
             Assert.That(await FixAsync(source), Is.EqualTo(source));
         }
 
+        [TestCase("DeleteNodeAsync(NextContext(), id)")]
+        [TestCase("DeleteNodeAsync(NextContext(), id, false, default)")]
+        [TestCase("AddNodeAsync(NextContext(), id, instance)")]
+        [TestCase("AddNodeAsync(CurrentContext, id, instance)")]
+        public async Task NoFixWhenDroppingTheContextDropsASideEffectAsync(string call)
+        {
+            string source = Manager($$"""
+                    ServerSystemContext NextContext() => null;
+                    ServerSystemContext CurrentContext => null;
+
+                    async Task M(NodeId id, BaseInstanceState instance)
+                    {
+                        await {{call}};
+                    }
+                """);
+
+            Assert.That(await FixAsync(source), Is.EqualTo(source));
+        }
+
+        [Test]
+        public async Task FixDropsAContextWithoutASideEffectAsync()
+        {
+            string source = Manager("""
+                    ValueTask<bool> M(ServerSystemContext c, NodeId id) => DeleteNodeAsync(c, id);
+                """);
+            string expected = Manager("""
+                    ValueTask<bool> M(ServerSystemContext c, NodeId id) => AddressSpace.RemoveNodeAsync(id);
+                """);
+
+            Assert.That(await FixAsync(source), Is.EqualTo(expected));
+        }
+
         [Test]
         public async Task NoFixForAReturnedAddPredefinedNodeAsyncTaskAsync()
         {

@@ -31,7 +31,8 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
     /// because the editor returns <c>ValueTask&lt;NodeState&gt;</c>, and
     /// <c>CreateNodeAsync</c> and <c>ReplacePredefinedInstanceSubtypeAsync</c> only when
     /// the context is <c>null</c> or the manager's own <c>SystemContext</c>, because the
-    /// editor always uses that context.
+    /// editor always uses that context. <c>AddNodeAsync</c> and <c>DeleteNodeAsync</c> are
+    /// fixed only when evaluating the context, which the editor call drops, has no side effect.
     /// <c>AddReferenceFromNodeAsync</c> and <c>AddExternalReferenceAsync</c> have no fix,
     /// because the editor also emits a model change event, and the namespace setters have
     /// none, because the URIs move to the constructor.
@@ -149,6 +150,10 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
             bool hasManagerContext = arguments.Count > 0 &&
                 IsManagerSystemContext(model, arguments[0].Expression, receiver, cancellationToken);
 
+            // the editor call drops the context: its evaluation must not do anything.
+            bool canDropContext = hasManagerContext ||
+                (arguments.Count > 0 && HasNoSideEffect(model, arguments[0].Expression, cancellationToken));
+
             string text;
             switch (methodName)
             {
@@ -161,7 +166,7 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
                 case "CreateNodeAsync" when args.Count is 5 or 6 && hasManagerContext:
                     text = Call(editor, "CreateInstanceAsync", args[1], args[2], args[3], args[4], Optional(args, 5));
                     break;
-                case "DeleteNodeAsync" when args.Count is 2 or 3:
+                case "DeleteNodeAsync" when args.Count is 2 or 3 && canDropContext:
                     // a bare default token would be ambiguous with the RemoveNodeOptions overload.
                     text = Call(
                         editor,
@@ -169,7 +174,7 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
                         args[1],
                         args.Count == 3 ? "cancellationToken: " + args[2] : null);
                     break;
-                case "DeleteNodeAsync" when args.Count == 4:
+                case "DeleteNodeAsync" when args.Count == 4 && canDropContext:
                     text = Call(
                         editor,
                         "RemoveNodeAsync",
@@ -186,7 +191,7 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
                         ReplaceOptions(Optional(args, 3), Optional(args, 4), args.Count == 6),
                         Optional(args, 5));
                     break;
-                case "AddNodeAsync" when args.Count is 3 or 4:
+                case "AddNodeAsync" when args.Count is 3 or 4 && canDropContext:
                     return RewriteAddNode(model, invocation, editor, arguments, args, cancellationToken);
                 default:
                     return null;
