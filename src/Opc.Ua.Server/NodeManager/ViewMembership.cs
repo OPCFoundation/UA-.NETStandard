@@ -20,6 +20,8 @@ namespace Opc.Ua.Server
     /// child Nodes are followed downwards when the way up does not lead to the View Node.
     /// The same applies to the References of the browsed Node. This is done once and kept for the following pages. Only NodeIds are kept, so a saved
     /// continuation point does not hold on to a routing view or its node managers.
+    /// Only References in memory are followed; a Reference that a browser fetches from an
+    /// underlying system does not add its target to the View.
     /// The class is not thread safe.
     /// </remarks>
     internal sealed class ViewMembership
