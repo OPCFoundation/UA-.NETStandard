@@ -536,7 +536,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// </summary>
         private static async ValueTask DeliverToAuthorizedReceiversAsync(
             IFilterTarget occurrence,
-            IAsyncNodeManager manager,
+            TestableAsyncCustomNodeManager manager,
             IList<IEventMonitoredItem> receivers,
             CancellationToken ct)
         {
