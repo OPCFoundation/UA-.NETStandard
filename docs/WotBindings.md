@@ -74,14 +74,19 @@ This document starts with the bindings that ship today and how to register them,
 | Project, assembly, or namespace | Contents | Availability and dependencies |
 | --- | --- | --- |
 | `src/Opc.Ua.WotCon.Bindings` / `Opc.Ua.WotCon.Bindings` | Stable interfaces, plan model, codecs, the eight planner/validator binders, and registry. No sample binding ships in this library. | Base package `OPCFoundation.NetStandard.Opc.Ua.WotCon.Bindings`; full `net48;net10.0;net11.0` matrix. |
-| `Opc.Ua.WotCon.Bindings.Http` | HTTP executor and options, included in the base Bindings package | `net10.0` and `net11.0`; `HttpClient`. |
-| `Opc.Ua.WotCon.Bindings.Modbus` | Modbus TCP client, executor, addressing, and conversion, included in the base Bindings package | `net10.0` and `net11.0`; sockets only. |
-| `Opc.Ua.WotCon.Bindings.OpcUa` | OPC UA-to-OPC UA executor and options, included in the base Bindings package | `net10.0` and `net11.0`; `Opc.Ua.Client`. |
-| `src/Opc.Ua.WotCon.Bindings.Mqtt` / `Opc.Ua.WotCon.Bindings.Mqtt` | MQTT executor and options | Separate `OPCFoundation.NetStandard.Opc.Ua.WotCon.Bindings.Mqtt` package for `net10.0` and `net11.0`; MQTTnet. |
+| `Opc.Ua.WotCon.Bindings.Http` | HTTP executor and options, included in the base Bindings package | `net48`, `net10.0` and `net11.0`; `HttpClient`. |
+| `Opc.Ua.WotCon.Bindings.Modbus` | Modbus TCP client, executor, addressing, and conversion, included in the base Bindings package | `net48`, `net10.0` and `net11.0`; sockets only. |
+| `Opc.Ua.WotCon.Bindings.OpcUa` | OPC UA-to-OPC UA executor and options, included in the base Bindings package | `net48`, `net10.0` and `net11.0`; `Opc.Ua.Client`. |
+| `src/Opc.Ua.WotCon.Bindings.Mqtt` / `Opc.Ua.WotCon.Bindings.Mqtt` | MQTT executor and options | Separate `OPCFoundation.NetStandard.Opc.Ua.WotCon.Bindings.Mqtt` package for `net48`, `net10.0` and `net11.0`; MQTTnet. |
 | `Opc.Ua.WotCon.Server` | Materialization coordinator integration | References `Opc.Ua.WotCon.Bindings` only. |
 | `samples/WotCon` | Runnable sample guide plus `AggregationClient`, `AggregationServer`, and `FlatTagServer` projects. `AggregationServer/Bindings/MemoryWotBinding.cs` is a reference custom binding only. | Sample applications; the memory binding is deliberately not registered in the sample host. |
 
-The base Bindings package keeps its full TFM matrix, but its concrete HTTP, Modbus, and OPC UA executor namespaces are compiled only for `net10.0` and `net11.0`. MQTT remains separate because it carries an optional external transport dependency. Planner-only use therefore remains available on every base-package TFM. The WoT samples now live under `samples/WotCon`; their project, assembly, and namespace names are `AggregationClient`, `AggregationServer`, and `FlatTagServer` without a `Wot` prefix. The sample guide is [`samples/WotCon/README.md`](../samples/WotCon/README.md).
+The base Bindings package ships all planners and the OPC UA, Modbus TCP,
+and HTTP executors on `net48`, `net10.0`, and `net11.0`. The optional MQTT
+executor targets the same frameworks and ships separately because it carries
+an external transport dependency. The WoT samples live under `samples/WotCon`; see the
+[`samples/WotCon/README.md`](../samples/WotCon/README.md) for their setup and
+target requirements.
 
 The plural `Bindings` name is part of every current artifact and namespace. Do not add new references to the retired singular `Opc.Ua.WotCon.Binding*` names.
 
@@ -119,7 +124,10 @@ Consecutive unhealthy polls back off through an `IChannelReconnectPolicy` — th
 
 The interval itself comes from the form where the protocol binding defines a standard term for it. Modbus does: **`modv:pollingTime`** (milliseconds, per the W3C Modbus binding — distinct from `modv:timeout`, which is a request timeout) is compiled onto `WotOperationDescriptor.PollInterval` and wins over the executor's configured `ObserveInterval`. HTTP has no standard polling term, so it uses `HttpWotBindingOptions.ObserveInterval`. No vendor-specific `uav:` term is introduced for this.
 
-For Modbus TCP, `ModbusTcpClient` treats a faulted socket as disposable state. The next read or write transaction reconnects before sending the MBAP request, so polling backoff controls retry rate while ordinary operations can recover without recreating the binding channel.
+For Modbus TCP, `ModbusTcpClient` closes a faulted socket. On .NET Framework,
+closing the socket also interrupts built-in network I/O on cancellation. The
+next read or write transaction reconnects before sending the MBAP request,
+so ordinary operations can recover without recreating the binding channel.
 
 
 
@@ -127,14 +135,14 @@ Eight planner/validator binders ship in `Opc.Ua.WotCon.Bindings` (`WotBuiltInBin
 
 | Binding | Id | Pinned source | Maturity | Executable |
 | --- | --- | --- | --- | --- |
-| HTTP | `w3c.http` | W3C TD 1.1 (normative HTTP mapping) | REC | yes (`Opc.Ua.WotCon.Bindings.Http`, bundled on net10+) |
+| HTTP | `w3c.http` | W3C TD 1.1 (normative HTTP mapping) | REC | yes (`Opc.Ua.WotCon.Bindings.Http`, bundled on all base-package targets) |
 | CoAP | `w3c.coap` | W3C Binding Templates CoAP | Editor's Draft | planner only |
 | MQTT | `w3c.mqtt` | W3C Binding Templates MQTT | Editor's Draft | yes (`Opc.Ua.WotCon.Bindings.Mqtt`, separate package) |
-| Modbus TCP | `w3c.modbus` | W3C Binding Templates Modbus | Editor's Draft | yes (`Opc.Ua.WotCon.Bindings.Modbus`, bundled on net10+) |
+| Modbus TCP | `w3c.modbus` | W3C Binding Templates Modbus | Editor's Draft | yes (`Opc.Ua.WotCon.Bindings.Modbus`, bundled on all base-package targets) |
 | BACnet | `w3c.bacnet` | W3C Binding Templates BACnet | Editor's Draft | planner only |
 | PROFINET | `w3c.profinet` | WoT PROFINET contribution | Unofficial Draft | planner only |
 | LoRaWAN | `w3c.lorawan` | WoT LoRaWAN contribution | Unofficial Draft | planner only |
-| OPC UA | `opc.opcua` | OPC 10101 (OPC UA for WoT Binding) | OPC specification | yes (`Opc.Ua.WotCon.Bindings.OpcUa`, bundled on net10+) |
+| OPC UA | `opc.opcua` | OPC 10101 (OPC UA for WoT Binding) | OPC specification | yes (`Opc.Ua.WotCon.Bindings.OpcUa`, bundled on all base-package targets) |
 
 Notes:
 
@@ -521,7 +529,9 @@ is a detached deterministic snapshot of published plans. Direct consumers use
 `GetSelectedBindingCapabilitiesAsync`; register `WoTBindingCapabilityDataType`
 with the Session's encodeable factory before decoding it.
 
-The planner binders are opt-in and replaceable. `AddHttpWotBinding`, `AddModbusWotBinding`, and `AddOpcUaWotBinding` come from the base Bindings package on `net10.0+`; `AddMqttWotBinding` requires the separate MQTT package:
+The planner binders are opt-in and replaceable. `AddOpcUaWotBinding`,
+`AddModbusWotBinding`, and `AddHttpWotBinding` come from the base Bindings
+package on all targets. `AddMqttWotBinding` requires the separate MQTT package:
 
 ```csharp
 builder
@@ -554,6 +564,14 @@ to an in-process key/value store.
 * The Modbus binding does not support action invocation or events (Modbus has no such concept); those operations return `BadNotSupported`.
 * The OPC UA executor implements read/write/invoke and **native** observe / event subscription (a `Subscription` / `MonitoredItem` pair per channel, Part 4 §5.12 / §5.13) — see [Operation coverage](#operation-coverage-opc-ua-executor) below.
 * The MQTT executor implements publish/subscribe; request/response RPC with a dedicated response topic is not modelled (actions publish only).
+  It uses MQTT 5 on every target. MQTTnet 4.3.7 on `net48` supports the
+  built-in TCP/TLS connector and MQTT 5 packet limits, but does not expose
+  the custom `StreamProvider` hook available with MQTTnet 5.2 on modern .NET.
+  `PinnedAddressResolver` is available on both versions. It supplies an
+  already-approved numeric address; the original authority and returned
+  address must both pass the endpoint policy. The socket uses that address
+  while TLS keeps the broker's original name. Do not combine this option
+  with `StreamProvider`.
 
 ### Transport security
 
@@ -562,6 +580,30 @@ The executable bindings fail closed and never downgrade a secure form to an inse
 * **MQTT** — an `mqtts://` href always enables TLS and defaults to port 8883; an `mqtt://` href stays explicit plaintext (port 1883). Username / password, the TLS client certificate and TLS trust anchors are resolved through the `IWotCredentialProvider`; a form that declares a security scheme is refused when the provider resolves no credential. Username / password over plaintext `mqtt://` is refused unless `MqttWotBindingOptions.AllowCredentialsOverPlaintext` is set.
 * **HTTP** — the executor-owned `HttpClient` disables automatic redirects and applies a bounded, origin-aware redirect policy: custom header and query credentials are stripped across origins, redirect loops and non-`http(s)` schemes are refused, an `https`→`http` downgrade is refused unless `AllowInsecureRedirectDowngrade` is set, and the hop count is capped by `MaxAutomaticRedirects` (default 5). A caller-supplied client used with a credential-bearing form fails closed unless `HttpWotBindingOptions.CallerClientHandlesRedirectSafety` confirms the client handles redirects without leaking credentials.
 * **Modbus** — `modv:address` must be 0–65535 and the addressed range (`address + quantity - 1`) must stay in the 16-bit space; function-only forms map exactly onto function codes 1, 2, 3, 4, 5, 6, 15 and 16, and op/function (or entity/function) mismatches are rejected. The executor re-validates the range before narrowing to `ushort` / `byte`.
+
+For a loopback-only broker addressed as `mqtts://localhost:8883`, pin the
+approved IP without replacing `localhost` as the TLS certificate name:
+
+```csharp
+var policy = new WotEndpointPolicy { AllowLoopback = true };
+policy.AllowedHosts.Add("localhost");
+policy.AllowedHosts.Add("127.0.0.1");
+
+builder.AddWotEndpointPolicy(policy)
+    .AddMqttWotBinding(options => options.PinnedAddressResolver = (host, port, ct) =>
+    {
+        ct.ThrowIfCancellationRequested();
+        if (host != "localhost" || port != 8883)
+        {
+            throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed,
+                "No approved endpoint matches this broker authority.");
+        }
+        return new ValueTask<IPAddress>(IPAddress.Loopback);
+    });
+```
+
+Configure trust through the credential provider as usual; pinning an address
+does not disable TLS certificate validation or revocation checking.
 
 ### Operation coverage (OPC UA executor)
 
@@ -1503,9 +1545,12 @@ The base Bindings project sets `IsAotCompatible` for compatible `net10.0` builds
 
 ### Packaging and TFM decisions
 
-Keep protocol abstractions and planners in the base Bindings project when they can compile across the full library matrix without a transport dependency. Place a concrete executor in the base project only when its dependencies are already suitable for the bundled `net10.0+` build, as with HTTP, Modbus TCP, and OPC UA. Use a separate package when the executor introduces an optional external dependency, as MQTT does.
-
-Conditionally exclude executor source on older TFMs rather than reducing the base package's TFM matrix. Public documentation and package README files must state both facts: the package is available on all library TFMs, and the concrete executor namespaces exist only on `net10.0+`.
+Keep protocol abstractions and planners portable across the full library
+matrix. Prefer one executor across compatible targets, as the OPC UA binding
+does with `Opc.Ua.Client`. Where a backend is not shipped for a target, limit
+the exclusion to that executor and its transport-specific tests. Use a separate
+package for optional external dependencies, as MQTT does. Document each
+executor's target frameworks separately from the base package's framework list.
 
 ### Contributor checklist
 
@@ -1545,7 +1590,7 @@ Conditionally exclude executor source on older TFMs rather than reducing the bas
 | Target mapping | Affordance-level direct mapping, `nsu=` mapping, forms-level rejection, action/event rejection, field path requires type, direct/field conflict, duplicate field direction. |
 | Structured mapping | Nested fields, unknown field, non-structure intermediate, array-valued intermediate, one failed field, status/timestamp aggregation. |
 | Materialization | Strict rejection, non-strict degradation, successful activation, failed shadow replacement retaining old generation, old monitored-item drain. |
-| Packaging | Full base TFM matrix, executor source absent before `net10.0`, MQTT separate package, package README and dependency graph. |
+| Packaging | Full base TFM matrix for OPC UA, Modbus TCP, and HTTP executors, MQTT separate package, package README and dependency graph. |
 | AOT/trimming | `net10.0` analyzer-clean build and NativeAOT publish/run smoke test for the concrete executor path. |
 
 ## Related documentation

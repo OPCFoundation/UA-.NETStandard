@@ -22,11 +22,11 @@ namespace Opc.Ua.WotCon.Bindings.Tests
 
             public TimeSpan GetDelay(int attempt)
             {
-                m_faulted.TrySetResult();
+                m_faulted.TrySetResult(true);
                 throw new InvalidOperationException("retry policy fault");
             }
 
-            private readonly TaskCompletionSource m_faulted = new(
+            private readonly TaskCompletionSource<bool> m_faulted = new(
                 TaskCreationOptions.RunContinuationsAsynchronously);
         }
 

@@ -3,11 +3,22 @@
 
 using System;
 using System.Collections.Immutable;
+using System.Net;
+#if NETFRAMEWORK
+using System.Net.Security;
+using System.Security.Cryptography;
+#endif
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+#if NETFRAMEWORK
+using MQTTnet.Client;
+using Opc.Ua.Security.Certificates;
+#else
 using MQTTnet;
+#endif
+using MQTTnet.Formatter;
 
 namespace Opc.Ua.WotCon.Bindings.Mqtt
 {
@@ -127,16 +138,33 @@ namespace Opc.Ua.WotCon.Bindings.Mqtt
             string host = WotEndpointValidator.ToAsciiHost(destination);
             port = destination.Port;
 
+            Func<string, int, CancellationToken, ValueTask<IPAddress>>? addressResolver = options.PinnedAddressResolver;
+#if !NETFRAMEWORK
+            var streamProvider = options.StreamProvider;
+            if (addressResolver is not null && streamProvider is not null)
+            {
+                throw new InvalidOperationException(
+                    "The MQTT address resolver and stream provider cannot be combined.");
+            }
+#endif
+            IPEndPoint? pinned = addressResolver is null
+                ? null
+                : await ResolvePinnedEndpointAsync(addressResolver, destination, host, context.EndpointPolicy,
+                    cancellationToken).ConfigureAwait(false);
+
             WotCredential? credential = await ResolveRequiredCredentialAsync(form, context, cancellationToken)
                 .ConfigureAwait(false);
 
             MqttClientOptionsBuilder builder = new MqttClientOptionsBuilder()
-                .WithTcpServer(host, port)
-                .WithClientId(clientId);
-            if (options.StreamProvider is not null)
+                .WithClientId(clientId)
+                .WithProtocolVersion(MqttProtocolVersion.V500);
+            builder = pinned is null ? builder.WithTcpServer(host, port) : builder.WithEndPoint(pinned);
+#if !NETFRAMEWORK
+            if (streamProvider is not null)
             {
-                builder.WithStreamProvider(options.StreamProvider);
+                builder.WithStreamProvider(streamProvider);
             }
+#endif
             if (options.MaximumPacketSize > 0)
             {
                 builder.WithMaximumPacketSize(options.MaximumPacketSize);
@@ -179,9 +207,13 @@ namespace Opc.Ua.WotCon.Bindings.Mqtt
                 builder = builder.WithTlsOptions(tls =>
                 {
                     tls.UseTls().WithAllowUntrustedCertificates(!validate);
+                    if (pinned is not null)
+                    {
+                        tls.WithTargetHost(host);
+                    }
                     if (clientCertificate is not null)
                     {
-                        tls.WithClientCertificates([clientCertificate]);
+                        tls.WithClientCertificates(new X509Certificate2Collection(clientCertificate));
                     }
                     if (!trust.IsDefaultOrEmpty)
                     {
@@ -190,13 +222,110 @@ namespace Opc.Ua.WotCon.Bindings.Mqtt
                         {
                             chain.Add(anchor);
                         }
+#if NETFRAMEWORK
+                        if (validate)
+                        {
+                            tls.WithCertificateValidationHandler(context => ValidateTrustAnchors(context, chain));
+                        }
+#else
                         tls.WithTrustChain(chain);
+#endif
                     }
                 });
             }
 
             return new MqttWotConnectPlan(builder.Build(), host, port, useTls, hasCredentials);
         }
+
+        private static async ValueTask<IPEndPoint> ResolvePinnedEndpointAsync(
+            Func<string, int, CancellationToken, ValueTask<IPAddress>> resolveAddress,
+            Uri destination,
+            string host,
+            WotEndpointPolicy policy,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            IPAddress approved = await resolveAddress(host, destination.Port, cancellationToken).ConfigureAwait(false)
+                ?? throw new ServiceResultException(
+                    StatusCodes.BadInvalidArgument, "The MQTT address resolver returned no address.");
+            cancellationToken.ThrowIfCancellationRequested();
+            IPAddress address = approved.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
+                ? new IPAddress(approved.GetAddressBytes(), approved.ScopeId)
+                : new IPAddress(approved.GetAddressBytes());
+            IPAddress ip = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+            if (ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any) || ip.Equals(IPAddress.Broadcast))
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadInvalidArgument, "The pinned MQTT address must identify a single destination.");
+            }
+            if (IPAddress.TryParse(host, out IPAddress? literal) && !literal.Equals(address))
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadSecurityChecksFailed,
+                    "The pinned MQTT address differs from the literal broker host.");
+            }
+            Uri pinnedUri = new UriBuilder(destination.Scheme, address.ToString(), destination.Port).Uri;
+            ServiceResult validation = WotEndpointValidator.Validate(pinnedUri.AbsoluteUri, policy, out _);
+            if (ServiceResult.IsBad(validation))
+            {
+                throw new ServiceResultException(validation);
+            }
+            return new IPEndPoint(address, destination.Port);
+        }
+
+#if NETFRAMEWORK
+        private static bool ValidateTrustAnchors(
+            MqttClientCertificateValidationEventArgs context, X509Certificate2Collection trustAnchors)
+        {
+            if (context.Certificate is null || context.Chain is not { } platformChain ||
+                (context.SslPolicyErrors & ~SslPolicyErrors.RemoteCertificateChainErrors) != SslPolicyErrors.None ||
+                !HasOnlyTrustAnchorErrors(platformChain))
+            {
+                return false;
+            }
+
+            using var certificate = new X509Certificate2(context.Certificate);
+            using var chain = new X509Chain();
+            chain.ChainPolicy.RevocationMode = platformChain.ChainPolicy.RevocationMode;
+            chain.ChainPolicy.RevocationFlag = platformChain.ChainPolicy.RevocationFlag;
+            chain.ChainPolicy.VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority;
+            chain.ChainPolicy.ApplicationPolicy.Add(new Oid(Oids.ServerAuthentication));
+            chain.ChainPolicy.ExtraStore.AddRange(trustAnchors);
+            for (int i = 1; i < platformChain.ChainElements.Count; i++)
+            {
+                chain.ChainPolicy.ExtraStore.Add(platformChain.ChainElements[i].Certificate);
+            }
+
+            // Framework has no custom root store; build the chain and require an exact configured anchor in it.
+            _ = chain.Build(certificate);
+            if (!HasOnlyTrustAnchorErrors(chain))
+            {
+                return false;
+            }
+            foreach (X509ChainElement element in chain.ChainElements)
+            {
+                if (trustAnchors.Contains(element.Certificate))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool HasOnlyTrustAnchorErrors(X509Chain chain)
+        {
+            const X509ChainStatusFlags trustErrors = X509ChainStatusFlags.UntrustedRoot |
+                X509ChainStatusFlags.PartialChain;
+            foreach (X509ChainStatus status in chain.ChainStatus)
+            {
+                if ((status.Status & ~trustErrors) != X509ChainStatusFlags.NoError)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+#endif
 
         private static async ValueTask<WotCredential?> ResolveRequiredCredentialAsync(
             WotCompiledForm form, WotExecutorContext context, CancellationToken cancellationToken)
