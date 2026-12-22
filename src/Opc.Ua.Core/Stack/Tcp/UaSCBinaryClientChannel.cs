@@ -890,7 +890,15 @@ namespace Opc.Ua.Bindings
 
                 // read message body.
 
-                if (ParseResponse(chunksToProcess) is not OpenSecureChannelResponse response)
+                IServiceResponse parsed = ParseResponse(chunksToProcess);
+                if (parsed is ServiceFault fault)
+                {
+                    // the server rejected the request (e.g. BadSecurityModeRejected):
+                    // report its status instead of hiding it behind a type mismatch.
+                    throw new ServiceResultException(CreateFaultResult(fault));
+                }
+
+                if (parsed is not OpenSecureChannelResponse response)
                 {
                     throw ServiceResultException.Create(
                         StatusCodes.BadTypeMismatch,
@@ -1551,6 +1559,27 @@ namespace Opc.Ua.Bindings
                 throw ServiceResultException.Create(
                     StatusCodes.BadStructureMissing,
                     "Could not parse response body.");
+        }
+
+        /// <summary>
+        /// Builds the result a ServiceFault reports, with the diagnostics the
+        /// server attached to it. A fault without a Bad status is reported as
+        /// BadUnknownResponse.
+        /// </summary>
+        private static ServiceResult CreateFaultResult(ServiceFault fault)
+        {
+            ResponseHeader? header = fault.ResponseHeader;
+            if (header == null || !StatusCode.IsBad(header.ServiceResult))
+            {
+                return ServiceResult.Create(
+                    StatusCodes.BadUnknownResponse,
+                    "Server returned a ServiceFault without a Bad status.");
+            }
+
+            return new ServiceResult(
+                header.ServiceResult,
+                header.ServiceDiagnostics,
+                header.StringTable);
         }
 
         /// <summary>

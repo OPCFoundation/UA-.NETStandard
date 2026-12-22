@@ -30,11 +30,33 @@ public sealed class NodeAttributesViewWorkflowTests
     {
         string expected = $"UaLens attribute clipboard {Guid.NewGuid():N}";
 
-        await ClipboardTextWriter.SetTextAsync(null, expected)
-            .WaitAsync(DesktopApplication.Timeout)
-            .ConfigureAwait(false);
+        // Retry the write while another process holds the clipboard, and report
+        // inconclusive only when the contention outlasts the whole deadline.
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                await ClipboardTextWriter.SetTextAsync(null, expected)
+                    .WaitAsync(DesktopApplication.Timeout)
+                    .ConfigureAwait(false);
+                break;
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                if (deadline.Elapsed >= ClipboardWriteDeadline)
+                {
+                    Assert.Inconclusive("The clipboard is locked by another process: " + ex.Message);
+                }
+            }
+            await Task.Delay(ClipboardRetryDelayMilliseconds).ConfigureAwait(false);
+        }
 
-        string? actual = await Task.Run(ReadWindowsClipboardText).ConfigureAwait(false);
+        (bool opened, string? actual) = await Task.Run(ReadWindowsClipboardText).ConfigureAwait(false);
+        if (!opened)
+        {
+            Assert.Inconclusive("The clipboard is locked by another process; could not read it back.");
+        }
         Assert.That(actual, Is.EqualTo(expected));
     }
 
@@ -241,13 +263,17 @@ public sealed class NodeAttributesViewWorkflowTests
         return input;
     }
 
-    private static string? ReadWindowsClipboardText()
+
+    /// <summary>
+    /// Reads Unicode text from the clipboard, retrying briefly while another process holds it.
+    /// </summary>
+    private static (bool Opened, string? Text) ReadWindowsClipboardText()
     {
-        for (int attempt = 0; attempt < 10; attempt++)
+        for (int attempt = 0; attempt < ClipboardOpenAttempts; attempt++)
         {
             if (!OpenClipboard(IntPtr.Zero))
             {
-                Thread.Sleep(50);
+                Thread.Sleep(ClipboardRetryDelayMilliseconds);
                 continue;
             }
 
@@ -256,17 +282,17 @@ public sealed class NodeAttributesViewWorkflowTests
                 IntPtr memory = GetClipboardData(13);
                 if (memory == IntPtr.Zero)
                 {
-                    return null;
+                    return (true, null);
                 }
 
                 IntPtr text = GlobalLock(memory);
                 if (text == IntPtr.Zero)
                 {
-                    return null;
+                    return (true, null);
                 }
                 try
                 {
-                    return Marshal.PtrToStringUni(text);
+                    return (true, Marshal.PtrToStringUni(text));
                 }
                 finally
                 {
@@ -278,8 +304,12 @@ public sealed class NodeAttributesViewWorkflowTests
                 _ = CloseClipboard();
             }
         }
-        return null;
+        return (false, null);
     }
+
+    private const int ClipboardOpenAttempts = 40;
+    private const int ClipboardRetryDelayMilliseconds = 50;
+    private static readonly TimeSpan ClipboardWriteDeadline = TimeSpan.FromSeconds(2);
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("user32.dll", SetLastError = true)]

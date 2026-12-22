@@ -7,15 +7,16 @@ using Opc.Ua.Security.Certificates;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Factory for the server's <see cref="ISessionManager"/>.
+    /// Factory for the server's <see cref="SessionManager"/>.
     /// </summary>
     /// <remarks>
     /// Register an implementation (e.g. via
     /// <c>StandardServer.SessionManagerFactory</c>) so the server builds a
-    /// custom session manager — for example a distributed one that mirrors
-    /// session state across replicas — instead of the default
-    /// <see cref="SessionManager"/>. This keeps the customization additive: the
-    /// default path is unchanged when no factory is supplied.
+    /// subclass of <see cref="SessionManager"/> — for example a distributed one
+    /// that mirrors session state across replicas — instead of the default.
+    /// The default path is unchanged when no factory is supplied. Session
+    /// managers that do not derive from <see cref="SessionManager"/> are not
+    /// supported.
     /// </remarks>
     public interface ISessionManagerFactory
     {
@@ -33,7 +34,7 @@ namespace Opc.Ua.Server
         /// or <c>null</c> when no certificate is configured for the policy.
         /// </param>
         /// <returns>The session manager to use.</returns>
-        ISessionManager Create(
+        SessionManager Create(
             IServerInternal server,
             ApplicationConfiguration configuration,
             TimeProvider timeProvider,

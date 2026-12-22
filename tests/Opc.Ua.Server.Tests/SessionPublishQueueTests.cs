@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests
@@ -19,7 +20,7 @@ namespace Opc.Ua.Server.Tests
     public class SessionPublishQueueTests
     {
         private Mock<IServerInternal> m_serverMock;
-        private Mock<ISession> m_sessionMock;
+        private Session m_session;
         private Mock<ISubscriptionManager> m_subscriptionManagerMock;
         private ITelemetryContext m_telemetry;
         private const int kMaxPublishRequests = 10;
@@ -41,27 +42,34 @@ namespace Opc.Ua.Server.Tests
         {
             m_telemetry = NUnitTelemetryContext.Create();
             m_serverMock = new Mock<IServerInternal>();
-            m_sessionMock = new Mock<ISession>();
             m_subscriptionManagerMock = new Mock<ISubscriptionManager>();
 
             m_serverMock.Setup(s => s.Telemetry).Returns(m_telemetry);
             m_serverMock.Setup(s => s.SubscriptionManager).Returns(m_subscriptionManagerMock.Object);
+            m_serverMock.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
 
-            m_sessionMock.Setup(s => s.Id).Returns(new NodeId(Guid.NewGuid()));
-            m_sessionMock.Setup(s => s.IsSecureChannelValid(It.IsAny<string>())).Returns(true);
+            // the queue validates each request against the channel the session is bound to.
+            m_session = TestSessions.Create(
+                m_serverMock.Object, sessionId: new NodeId(Guid.NewGuid()), secureChannelId: "channel1");
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            m_session?.Dispose();
         }
 
         [Test]
         public void Constructor_NullArgs_ThrowsArgumentNullException()
         {
-            Assert.Throws<ArgumentNullException>(() => new SessionPublishQueue(null!, m_sessionMock.Object, kMaxPublishRequests));
+            Assert.Throws<ArgumentNullException>(() => new SessionPublishQueue(null!, m_session, kMaxPublishRequests));
             Assert.Throws<ArgumentNullException>(() => new SessionPublishQueue(m_serverMock.Object, null!, kMaxPublishRequests));
         }
 
         [Test]
         public async Task PublishAsync_NoSubscriptions_ThrowsBadNoSubscription()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             ServiceResultException ex =
                 await Assert.CatchAsync<ServiceResultException>(() => queue.PublishAsync("channel1", DateTime.MaxValue, false, null, CancellationToken.None));
@@ -71,7 +79,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task PublishAsync_QueueFull_FailsOldestRequestAndQueuesNewRequest()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -105,7 +113,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void PublishAsync_RequeueWhenQueueFull_DoesNotFailQueuedRequests()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -130,7 +138,7 @@ namespace Opc.Ua.Server.Tests
         {
             // The configured limit is lower than the number of Subscriptions.
             const int subscriptionCount = 3;
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, 1);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, 1);
 
             for (uint id = 1; id <= subscriptionCount; id++)
             {
@@ -158,7 +166,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task PublishAsync_ReturnsSubscriptionIfReadyAsync()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -179,7 +187,7 @@ namespace Opc.Ua.Server.Tests
         {
             using var queue = new SessionPublishQueue(
                 m_serverMock.Object,
-                m_sessionMock.Object,
+                m_session,
                 kMaxPublishRequests);
 
             PublishingState publishingState = PublishingState.Idle;
@@ -241,7 +249,7 @@ namespace Opc.Ua.Server.Tests
         {
             using var queue = new SessionPublishQueue(
                 m_serverMock.Object,
-                m_sessionMock.Object,
+                m_session,
                 kMaxPublishRequests);
 
             // The queued subscriptions are enumerated in an unspecified order, so the
@@ -294,7 +302,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void PublishAsync_WhenParked_NotifiesParkSinkOnce()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -319,7 +327,7 @@ namespace Opc.Ua.Server.Tests
             // cancel a Publish request that has parked (released its worker) while waiting
             // for the next notification - not only a client-side cancellation token.
             using var requestManager = new RequestManager(m_serverMock.Object);
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -363,7 +371,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task PublishAsync_WhenSubscriptionReady_DoesNotNotifyParkSinkAsync()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -384,7 +392,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task PublishAsync_NoSubscriptions_DoesNotNotifyParkSink()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var sink = new TestParkSink();
 
@@ -399,7 +407,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task Add_And_PublishTimerExpired_AssignsSubscriptionToRequestAsync()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -418,13 +426,13 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task Close_ClearsQueuesAndSignalsSessionClosed()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
-            subMock.Setup(s => s.Session).Returns(m_sessionMock.Object);
+            subMock.Setup(s => s.Session).Returns(m_session);
             subMock
-                .Setup(s => s.SessionClosed(m_sessionMock.Object))
+                .Setup(s => s.SessionClosed(m_session))
                 .Returns(true);
             queue.Add(subMock.Object);
 
@@ -434,7 +442,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(subs, Has.Count.EqualTo(1));
             Assert.That(subs[0], Is.SameAs(subMock.Object));
-            subMock.Verify(s => s.SessionClosed(m_sessionMock.Object), Times.Once);
+            subMock.Verify(s => s.SessionClosed(m_session), Times.Once);
 
             ServiceResultException ex = await Assert.CatchAsync<ServiceResultException>(() => task);
             Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadSessionClosed));
@@ -445,7 +453,7 @@ namespace Opc.Ua.Server.Tests
         {
             using var queue = new SessionPublishQueue(
                 m_serverMock.Object,
-                m_sessionMock.Object,
+                m_session,
                 kMaxPublishRequests);
             var destinationSession = new Mock<ISession>();
             var subMock = new Mock<ISubscriptionPublishPipeline>();
@@ -458,13 +466,13 @@ namespace Opc.Ua.Server.Tests
             // The queue asks every queued subscription and keeps only the ones that report
             // they were released, so ownership is decided by the subscription itself.
             Assert.That(subs, Is.Empty);
-            subMock.Verify(s => s.SessionClosed(m_sessionMock.Object), Times.Once);
+            subMock.Verify(s => s.SessionClosed(m_session), Times.Once);
         }
 
         [Test]
         public async Task Remove_RemovesSubscription()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -481,7 +489,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task TryPublishCustomStatus_CompletesRemainingRequestsAsync()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -502,7 +510,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void Acknowledge_ValidAcks_ReturnsGood()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -515,7 +523,7 @@ namespace Opc.Ua.Server.Tests
                 new SubscriptionAcknowledgement { SubscriptionId = 1, SequenceNumber = 10 }
             ];
 
-            var context = new OperationContext(new RequestHeader(), null!, RequestType.Publish, RequestLifetime.None, m_sessionMock.Object);
+            var context = new OperationContext(new RequestHeader(), null!, RequestType.Publish, RequestLifetime.None, m_session);
 
             queue.Acknowledge(context, acks, out ArrayOf<StatusCode> results, out ArrayOf<DiagnosticInfo> diagInfos);
 
@@ -527,13 +535,13 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void Acknowledge_InvalidSubscription_ReturnsBadSubscriptionIdInvalid()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var acks = (ArrayOf<SubscriptionAcknowledgement>)[
                 new SubscriptionAcknowledgement { SubscriptionId = 99, SequenceNumber = 10 }
             ];
 
-            var context = new OperationContext(new RequestHeader(), null!, RequestType.Publish, RequestLifetime.None, m_sessionMock.Object);
+            var context = new OperationContext(new RequestHeader(), null!, RequestType.Publish, RequestLifetime.None, m_session);
 
             queue.Acknowledge(context, acks, out ArrayOf<StatusCode> results, out ArrayOf<DiagnosticInfo> diagInfos);
 
@@ -544,7 +552,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void Acknowledge_SubscriptionThrows_ReturnsPerAckResultAndKeepsOtherResults()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             // A subscription deleted/transferred concurrently throws from Acknowledge.
             var deleted = new Mock<ISubscriptionPublishPipeline>();
@@ -562,7 +570,7 @@ namespace Opc.Ua.Server.Tests
                 new SubscriptionAcknowledgement { SubscriptionId = 1, SequenceNumber = 5 },
                 new SubscriptionAcknowledgement { SubscriptionId = 2, SequenceNumber = 10 }
             ];
-            var context = new OperationContext(new RequestHeader(), null!, RequestType.Publish, RequestLifetime.None, m_sessionMock.Object);
+            var context = new OperationContext(new RequestHeader(), null!, RequestType.Publish, RequestLifetime.None, m_session);
 
             queue.Acknowledge(context, acks, out ArrayOf<StatusCode> results, out _);
 
@@ -574,7 +582,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task PublishCompleted_MoreNotifications_AssignsNextRequestAsync()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -586,7 +594,7 @@ namespace Opc.Ua.Server.Tests
             subMock.Setup(s => s.PublishTimerExpired(It.IsAny<bool>())).Returns(PublishingState.NotificationsAvailable);
             queue.PublishTimerExpired();
 
-            Task<ISubscriptionPublishPipeline> task2 = queue.PublishAsync("channel2", DateTime.MaxValue, false, null, CancellationToken.None);
+            Task<ISubscriptionPublishPipeline> task2 = queue.PublishAsync("channel1", DateTime.MaxValue, false, null, CancellationToken.None);
             Assert.That(task2.IsCompleted, Is.False);
 
             // Complete first publish and state there's more notifications
@@ -599,7 +607,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void PublishCompleted_NoMoreNotifications_SetsReadyToPublishFalse()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -612,7 +620,7 @@ namespace Opc.Ua.Server.Tests
 
             queue.PublishCompleted(subMock.Object, moreNotifications: false);
 
-            Task<ISubscriptionPublishPipeline> task2 = queue.PublishAsync("channel2", DateTime.MaxValue, false, null, CancellationToken.None);
+            Task<ISubscriptionPublishPipeline> task2 = queue.PublishAsync("channel1", DateTime.MaxValue, false, null, CancellationToken.None);
             Assert.That(task2.IsCompleted, Is.False); // Still incomplete because it's no longer ready
         }
 
@@ -623,7 +631,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void PublishTimerPassesWhetherAPublishRequestIsQueued()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -643,7 +651,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void PublishTimerExpired_Idle_SetsReadyToPublishFalse()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -662,7 +670,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task TryPublishCustomStatus_BadStatus_CompletesRequestWithException()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -680,7 +688,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task PublishAsync_TimesOut_ThrowsBadTimeout()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -693,7 +701,7 @@ namespace Opc.Ua.Server.Tests
             // timeOut = operationTimeout.AddMilliseconds(500) - DateTime.UtcNow
             // If already past, timeout immediately? Let's use a short delay.
             DateTime timeout2 = DateTime.UtcNow.AddMilliseconds(1);
-            Task<ISubscriptionPublishPipeline> task2 = queue.PublishAsync("channel2", timeout2, false, null, CancellationToken.None);
+            Task<ISubscriptionPublishPipeline> task2 = queue.PublishAsync("channel1", timeout2, false, null, CancellationToken.None);
 
             ServiceResultException ex = await Assert.CatchAsync<ServiceResultException>(() => task2);
             Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadTimeout));
@@ -702,7 +710,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void PublishAsyncWithMaximumTimeoutHintParksRequest()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -729,7 +737,7 @@ namespace Opc.Ua.Server.Tests
             var timeProvider = new FakeTimeProvider();
             using var queue = new SessionPublishQueue(
                 m_serverMock.Object,
-                m_sessionMock.Object,
+                m_session,
                 kMaxPublishRequests,
                 timeProvider);
 
@@ -767,7 +775,7 @@ namespace Opc.Ua.Server.Tests
                 TimeSpan.FromMilliseconds(20), () => timestamp, automatic: false);
             using var lifetime = new RequestLifetime(monitor, TimeSpan.FromSeconds(2), default, default);
             using var queue = new SessionPublishQueue(
-                m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests, clock);
+                m_serverMock.Object, m_session, kMaxPublishRequests, clock);
             var subscription = new Mock<ISubscriptionPublishPipeline>();
             subscription.Setup(value => value.Id).Returns(1);
             queue.Add(subscription.Object);
@@ -789,7 +797,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void RequeueServesParkedRequest()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -816,7 +824,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void RestoreTransferClaimServesParkedRequestWhenReady()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -826,7 +834,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(
                 queue.TryClaimForTransfer(
                     subMock.Object,
-                    m_sessionMock.Object,
+                    m_session,
                     out SessionPublishQueue.SubscriptionTransferClaim? claim),
                 Is.True);
 
@@ -847,7 +855,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task PublishAsyncParksWhileOnlySubscriptionIsClaimedForTransfer()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -857,7 +865,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(
                 queue.TryClaimForTransfer(
                     subMock.Object,
-                    m_sessionMock.Object,
+                    m_session,
                     out SessionPublishQueue.SubscriptionTransferClaim? claim),
                 Is.True);
 
@@ -880,7 +888,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task RemoveQueuedRequests_NoSubscriptions_FailsRequests()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             // Force add a request bypassing normal validations by providing a sub then removing it without auto-removal
             var subMock = new Mock<ISubscriptionPublishPipeline>();
@@ -901,7 +909,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task AssignSubscriptionToRequest_InvalidSecureChannel_ThrowsBadSecureChannelIdInvalid()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -910,8 +918,7 @@ namespace Opc.Ua.Server.Tests
             // Initial publish request with a specific channel ID
             Task<ISubscriptionPublishPipeline> task = queue.PublishAsync("invalid_channel", DateTime.MaxValue, false, null, CancellationToken.None);
 
-            // Mock the session to return false for this channel
-            m_sessionMock.Setup(s => s.IsSecureChannelValid("invalid_channel")).Returns(false);
+            // the session is bound to another channel.
 
             subMock.Setup(s => s.PublishTimerExpired(It.IsAny<bool>())).Returns(PublishingState.NotificationsAvailable);
             queue.PublishTimerExpired(); // Triggers assignment
@@ -923,7 +930,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task GetSubscriptionToPublish_SelectsHighestPriorityAndOldestAsync()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var sub1 = new Mock<ISubscriptionPublishPipeline>();
             sub1.Setup(s => s.Id).Returns(1);
@@ -971,7 +978,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task PublishAsync_RequeueTrue_AddsToFrontOfQueueAsync()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, kMaxPublishRequests);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, kMaxPublishRequests);
 
             var subMock = new Mock<ISubscriptionPublishPipeline>();
             subMock.Setup(s => s.Id).Returns(1);
@@ -1021,7 +1028,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task Concurrency_MultipleRequestsAndSubscriptionsAsync()
         {
-            using var queue = new SessionPublishQueue(m_serverMock.Object, m_sessionMock.Object, 100);
+            using var queue = new SessionPublishQueue(m_serverMock.Object, m_session, 100);
 
             const int numItems = 50;
 

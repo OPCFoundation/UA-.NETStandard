@@ -477,7 +477,7 @@ namespace Opc.Ua.Pumps.Tests
             await fixture.StartAsync();
             IPumpBuilder pump = await CreateAsync(fixture, "ExternalBinding");
             var assetId = (BaseVariableState)pump.Identification.Child(Opc.Ua.Di.BrowseNames.AssetId)!;
-            assetId.ValueSource = new ExternalValueSource(new Mock<IExternalValueProvider>().Object)
+            assetId.ValueSource = new ExternalValueSource(new Mock<IValueIo>().Object)
             {
                 Writable = false
             };

@@ -41,7 +41,7 @@ namespace Opc.Ua.Server.Tests
             {
                 AllNodeManagers = true,
                 DurableSubscriptionsEnabled = false,
-                UseSamplingGroupsInReferenceNodeManager = false,
+                ReferenceNodeManagerSamplingPolicy = ValueSamplingPolicy.Auto,
                 AutoAccept = true
             };
             await m_fixture.LoadConfigurationAsync().ConfigureAwait(false);

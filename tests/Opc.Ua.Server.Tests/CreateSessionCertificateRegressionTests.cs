@@ -236,7 +236,7 @@ namespace Opc.Ua.Server.Tests
                 await token.EncryptAsync(
                     serverChain[0], response.ServerNonce.ToArray(), policy.SecurityPolicyUri,
                     m_fixture.Server.MessageContext).ConfigureAwait(false);
-                ISession session = m_fixture.Server.CurrentInstance.SessionManager.GetSession(
+                var session = (Session)m_fixture.Server.CurrentInstance.SessionManager.GetSession(
                     response.AuthenticationToken)!;
                 Assert.That(session, Is.Not.Null);
                 using var context = new OperationContext(

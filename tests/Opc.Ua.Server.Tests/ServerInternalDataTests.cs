@@ -296,7 +296,9 @@ namespace Opc.Ua.Server.Tests
             // closing must not be left registered and serving when teardown fails.
             using ServerInternalData data = CreateServerInternalData();
             var sessionId = new NodeId(Guid.NewGuid());
-            var mockSessionManager = new Mock<ISessionManager>();
+            var mockSessionManager = new Mock<SessionManager>(
+                data,
+                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() });
             var mockSubscriptionManager = new Mock<ISubscriptionManager>();
             mockSessionManager.Setup(manager => manager.GetSessions()).Returns([]);
             data.SetSessionManager(mockSessionManager.Object, mockSubscriptionManager.Object);
@@ -1078,7 +1080,7 @@ namespace Opc.Ua.Server.Tests
             data.SetNodeManager(mockNodeManager.Object);
 
             var mockSessionManager = new Mock<ISessionManager>();
-            mockSessionManager.Setup(manager => manager.Dispose()).Callback(() => counts.SessionManager++);
+            mockSessionManager.As<IDisposable>().Setup(manager => manager.Dispose()).Callback(() => counts.SessionManager++);
 
             var mockSubscriptionManager = new Mock<ISubscriptionManager>();
             mockSubscriptionManager.Setup(manager => manager.Dispose()).Callback(() => counts.SubscriptionSync++);

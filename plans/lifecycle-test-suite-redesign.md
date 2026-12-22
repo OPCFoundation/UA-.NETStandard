@@ -249,6 +249,11 @@ items"; they now run alone.
   45343833827, Linux and Windows net11.0). They now run alone, as they did before.
   Whether the product should decide this deterministically (for example at
   publication) is a question for the lifecycle owners (#4931).
+  History is now deterministic: the retirement pass that invalidates continuation
+  points before the requests drain ran between the save of the first page's point
+  and the binding of its result (net48 CI runs 49247929852 and 50493545691). That
+  pass now keeps the points a request in flight saved; the pass after the drain,
+  or the resumed read, rejects them. Browse is unchanged.
 
 * `PreparedCutoffPreservesAuthorizedSourceSnapshotsAndCoreIdentityAsync`: under
   load the retired source's last queued emission can be published after a

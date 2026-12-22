@@ -1407,10 +1407,12 @@ namespace Opc.Ua.Di.Server
         {
             foreach (NodeState node in PredefinedNodes.Values)
             {
+                // the untyped MethodState.OnCall slot: a generated method's typed OnCall
+                // is null once that slot was bound to something else.
                 if (node is LockingServicesState lockState &&
-                    (lockState.InitLock?.OnCall != null ||
-                        lockState.RenewLock?.OnCall != null ||
-                        lockState.ExitLock?.OnCall != null))
+                    (lockState.InitLock is MethodState { OnCall: not null } ||
+                        lockState.RenewLock is MethodState { OnCall: not null } ||
+                        lockState.ExitLock is MethodState { OnCall: not null }))
                 {
                     return true;
                 }
@@ -1423,7 +1425,7 @@ namespace Opc.Ua.Di.Server
             foreach (NodeState node in PredefinedNodes.Values)
             {
                 if (node is LockingServicesState lockState &&
-                    lockState.BreakLock?.OnCall != null)
+                    lockState.BreakLock is MethodState { OnCall: not null })
                 {
                     return true;
                 }

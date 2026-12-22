@@ -1982,6 +1982,130 @@ namespace Opc.Ua.Gds.Server
             return "USER";
         }
 
+        /// <summary>
+        /// Whether a subject name has a non-empty field without an unquoted
+        /// '=', such as the trailing "CN" in "CN=A,O=B,CN", an unclosed quote,
+        /// or text around a quoted value, such as "CN="A"B". The delimiter is
+        /// found the way <see cref="X509Utils.ParseDistinguishedName"/> finds
+        /// it, so slash-delimited and quoted names are handled alike.
+        /// </summary>
+        private static bool IsMalformedSubjectName(string subjectName)
+        {
+            char delimiter = ',';
+            bool quoted = false;
+            for (int ii = subjectName.Length - 1; ii >= 0; ii--)
+            {
+                char ch = subjectName[ii];
+                if (ch == '"')
+                {
+                    quoted = !quoted;
+                    continue;
+                }
+
+                if (!quoted && ch == '=')
+                {
+                    ii--;
+                    while (ii >= 0 && char.IsWhiteSpace(subjectName[ii]))
+                    {
+                        ii--;
+                    }
+                    while (ii >= 0 && (char.IsLetterOrDigit(subjectName[ii]) || subjectName[ii] == '.'))
+                    {
+                        ii--;
+                    }
+                    while (ii >= 0 && char.IsWhiteSpace(subjectName[ii]))
+                    {
+                        ii--;
+                    }
+                    if (ii >= 0)
+                    {
+                        delimiter = subjectName[ii];
+                    }
+                    break;
+                }
+            }
+
+            quoted = false;
+            bool hasContent = false;
+            bool hasEquals = false;
+            bool valueStarted = false;
+            bool closed = false;
+            foreach (char ch in subjectName)
+            {
+                if (quoted)
+                {
+                    if (ch == '"')
+                    {
+                        quoted = false;
+                        closed = true;
+                    }
+                    continue;
+                }
+
+                if (ch == delimiter)
+                {
+                    if (hasContent && !hasEquals)
+                    {
+                        return true;
+                    }
+                    hasContent = false;
+                    hasEquals = false;
+                    valueStarted = false;
+                    closed = false;
+                    continue;
+                }
+
+                if (char.IsWhiteSpace(ch))
+                {
+                    continue;
+                }
+
+                // nothing but white space may follow a closing quote
+                if (closed)
+                {
+                    return true;
+                }
+
+                hasContent = true;
+                if (ch == '"')
+                {
+                    // a quote may only open the value
+                    if (!hasEquals || valueStarted)
+                    {
+                        return true;
+                    }
+                    quoted = true;
+                    valueStarted = true;
+                }
+                else if (ch == '=' && !hasEquals)
+                {
+                    hasEquals = true;
+                }
+                else if (hasEquals)
+                {
+                    valueStarted = true;
+                }
+            }
+            return quoted || (hasContent && !hasEquals);
+        }
+
+        /// <summary>
+        /// Whether a subject name is a distinguished name that a certificate
+        /// can be issued for: every field is a known attribute with a value.
+        /// </summary>
+        private static bool IsValidSubjectName(string subjectName)
+        {
+            try
+            {
+                var distinguishedName = new X500DistinguishedName(subjectName);
+                return distinguishedName.RawData.Length > 2;
+            }
+            catch (CryptographicException)
+            {
+                return false;
+            }
+        }
+
         private string GetSubjectName(
             ApplicationRecordDataType application,
             ICertificateGroup certificateGroup,
@@ -2218,9 +2342,34 @@ namespace Opc.Ua.Gds.Server
                         LocalizedText.From("The CertificateType is invalid."));
                 }
 
+                // OPC 10000-12 §7.9.4: the private key is returned as "PFX" or
+                // "PEM"; the certificate group cannot issue any other format, so
+                // reject it now instead of failing the approved request later.
+                if (privateKeyFormat != "PFX" && privateKeyFormat != "PEM")
+                {
+                    return result = new ServiceResult(
+                        StatusCodes.BadInvalidArgument,
+                        LocalizedText.From("The PrivateKeyFormat must be PFX or PEM."));
+                }
+
                 if (!string.IsNullOrEmpty(subjectName))
                 {
+                    // the parser behind GetSubjectName drops fields without a
+                    // value, so check the supplied name before it is normalized.
+                    if (IsMalformedSubjectName(subjectName))
+                    {
+                        return result = new ServiceResult(
+                            StatusCodes.BadInvalidArgument,
+                            LocalizedText.From("The SubjectName is not a valid distinguished name."));
+                    }
+
                     subjectName = GetSubjectName(application, certificateGroup, subjectName);
+                    if (!IsValidSubjectName(subjectName))
+                    {
+                        return result = new ServiceResult(
+                            StatusCodes.BadInvalidArgument,
+                            LocalizedText.From("The SubjectName is not a valid distinguished name."));
+                    }
                 }
                 else
                 {
