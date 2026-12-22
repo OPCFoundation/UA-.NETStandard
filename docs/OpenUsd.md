@@ -248,6 +248,22 @@ the child but does not make it browsable. A representation's NodeId-valued `Stag
 this hierarchy link. The registry hierarchy and the stage's non-owning `Assets` view let a hierarchy-only
 address-space snapshot discover the stage and its shared asset closure.
 
+The internal cyclic PubSub declaration check matches one read-only scalar
+Variable's complete `Value` to a selected Part 14 JSON-Minimal writer. It retains
+the native field GUID and type, typed publisher, writer and metadata versions.
+The single-Double processing-document check verifies exact URI and SHA-256 pins
+for the Descriptor, resolved TD, payload schema and projected source in the
+Binding's WoT `7c84d94` / CloudEvents `6ac67d40` edition. It correlates the form,
+writer and source field and checks the preserved live Double Scene annotations.
+The explicit archive tests take the frozen Shaft `extras/openusd-binding/examples/pubsub`
+directory from `OPCUA_OPENUSD_SHAFT_VECTORS`; they do not fetch example URLs.
+
+Neither check admits a deployment or starts a publisher or receiver. The
+runtime still needs the native field-target's committed revision, independent
+deployment authorization and an owning transaction or read lease spanning the
+exact four processing documents. Guarded Scene/Binding UA nodes and individually
+verified artifact Versions do not establish that generation.
+
 ## Samples
 
 * [`MinimalRobotServer`](../samples/Robotics/MinimalRobotServer) — a self-contained server exposing an OPC 40010
