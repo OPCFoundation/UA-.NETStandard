@@ -32,17 +32,10 @@ namespace Opc.Ua.AI.Tests
         public async Task LocalEvaluationPublishesOwnedNativeEvidenceAsync()
         {
             RequireStagedEvaluationModel();
-            BackendModel model = EvaluationModel();
-            AILocalDatasetPublication dataset = EvaluationDataset();
-            string fixture = EvaluationReport(model);
-            byte[] bytes = Encoding.UTF8.GetBytes(fixture);
-            byte[] sha256 = ComputeFixtureSha256(bytes);
-            Assert.That(CoreUtils.ToHexString(sha256),
-                Is.EqualTo("55B2EA6C2C9A44B7CA6EDA510B78E730D050BDDA9E04F1464F405B5471B0DBE2"));
-            var publication = new AILocalEvaluationPublication(dataset, k_localEvaluationOwner,
-                ByteString.From(bytes), ByteString.From(sha256));
-            Array.Clear(bytes);
-            Array.Clear(sha256);
+            (LocalEvaluationExercise evaluation, string fixture, _) = CreateVerifiedLocalEvaluation();
+            BackendModel model = evaluation.Model;
+            AILocalDatasetPublication dataset = evaluation.Dataset
+                ?? throw new AssertionException("The verified evaluation requires the local Dataset.");
 
             string? evidence = Environment.GetEnvironmentVariable("OPCUA_PHYSICAL_AI_EVALUATION_CAPTURE");
             await using StreamWriter? output = evidence is null ? null : new StreamWriter(evidence, append: false);
@@ -53,8 +46,8 @@ namespace Opc.Ua.AI.Tests
             NodeId sampleRun = NodeId.Null;
             NodeId datasetId = NodeId.Null;
             NodeId evaluatedBy = NodeId.Null;
-            await WithReadOnlyEvaluationSessionsAsync(InspectAsync,
-                new LocalEvaluationExercise(model, dataset, publication, InspectOther: DenyAsync), ObserveAsync)
+            await WithReadOnlyEvaluationSessionsAsync(InspectAsync, evaluation with { InspectOther = DenyAsync },
+                ObserveAsync)
                 .ConfigureAwait(false);
             await RecordAsync("providerOperations", "0").ConfigureAwait(false);
 
@@ -590,6 +583,23 @@ namespace Opc.Ua.AI.Tests
             {
                 Assert.Ignore("Requires the exact staged AI NodeSet.");
             }
+        }
+
+        private static (LocalEvaluationExercise Exercise, string Report, string Digest) CreateVerifiedLocalEvaluation()
+        {
+            BackendModel model = EvaluationModel();
+            AILocalDatasetPublication dataset = EvaluationDataset();
+            string report = EvaluationReport(model);
+            byte[] bytes = Encoding.UTF8.GetBytes(report);
+            byte[] digest = ComputeFixtureSha256(bytes);
+            string digestHex = CoreUtils.ToHexString(digest);
+            Assert.That(digestHex,
+                Is.EqualTo("55B2EA6C2C9A44B7CA6EDA510B78E730D050BDDA9E04F1464F405B5471B0DBE2"));
+            var publication = new AILocalEvaluationPublication(dataset, k_localEvaluationOwner,
+                ByteString.From(bytes.AsSpan()), ByteString.From(digest.AsSpan()));
+            Array.Clear(bytes);
+            Array.Clear(digest);
+            return (new LocalEvaluationExercise(model, dataset, publication), report, digestHex);
         }
 
         private static BackendModel EvaluationModel() => new()

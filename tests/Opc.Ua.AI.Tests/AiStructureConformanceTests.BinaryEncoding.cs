@@ -18,7 +18,7 @@ namespace Opc.Ua.AI.Tests
         /// <summary>
         /// Compares the native HasEncoding graph of the eight qualified structures with frozen XML.
         /// </summary>
-        internal static async Task AssertStagedBinaryEncodingsAsync(
+        internal static async Task<(NodeId Type, NodeId Encoding)> AssertStagedBinaryEncodingsAsync(
             ISession session,
             string frozenNodeSetPath,
             CancellationToken ct)
@@ -59,6 +59,8 @@ namespace Opc.Ua.AI.Tests
             var defaultBinary = new QualifiedName("Default Binary");
             int aiIndex = session.NamespaceUris.GetIndex(kAiUri);
             Assert.That(aiIndex, Is.GreaterThan(0));
+            NodeId metricType = NodeId.Null;
+            NodeId metricEncoding = NodeId.Null;
             foreach (Shape shape in shapes)
             {
                 EncodingEdge[] xml = expected[shape.Id].Select(id =>
@@ -134,7 +136,52 @@ namespace Opc.Ua.AI.Tests
                     $"expected: {string.Join(", ", xml.AsEnumerable())}; observed: {string.Join(", ", observed)}; " +
                     $"XML-only: {xmlOnly}; host-only: {hostOnly}");
                 Assert.That(observed, Is.EquivalentTo(xml), shape.Name);
+                if (shape.Name == "EvaluationMetricDataType")
+                {
+                    EncodingEdge binary = observed.Single(edge => edge.BrowseUri == Ua.Namespaces.OpcUa &&
+                        edge.BrowseName == defaultBinary.Name && edge.Kind == NodeClass.Object);
+                    Assert.That(binary.Id.NamespaceUri, Is.EqualTo(kAiUri));
+                    metricType = type;
+                    metricEncoding = binary.Id.Id.WithNamespaceIndex((ushort)aiIndex);
+                }
             }
+            Assert.That(metricType.IsNull || metricEncoding.IsNull, Is.False);
+            return (metricType, metricEncoding);
+        }
+
+        /// <summary>
+        /// Verifies the ordered native metric definition before it is used to read binary bodies.
+        /// </summary>
+        internal static async Task<StructureDefinition> ReadVerifiedMetricDefinitionAsync(
+            ISession session,
+            string frozenNodeSetPath,
+            NodeId metricType,
+            NodeId metricEncoding,
+            CancellationToken ct)
+        {
+            Shape expected = LoadFrozen(frozenNodeSetPath).Single(shape => shape.Name == "EvaluationMetricDataType");
+            Assert.That(Qualify(metricType, session.NamespaceUris), Is.EqualTo(expected.Id));
+            DataValue value = await ReadAttributeAsync(session, metricType, Attributes.DataTypeDefinition, ct)
+                .ConfigureAwait(false);
+            if (!value.WrappedValue.TryGetValue(out ExtensionObject extension) ||
+                !extension.TryGetValue(out StructureDefinition? definition, session.MessageContext))
+            {
+                throw new AssertionException("The native metric did not return a StructureDefinition.");
+            }
+            Assert.That(definition.BaseDataType, Is.EqualTo(Ua.DataTypeIds.Structure));
+            Assert.That(definition.DefaultEncodingId, Is.EqualTo(metricEncoding));
+            Assert.That(definition.StructureType, Is.EqualTo(StructureType.Structure));
+            var fields = new Field[definition.Fields.Count];
+            for (int i = 0; i < fields.Length; i++)
+            {
+                StructureField field = definition.Fields[i];
+                Assert.That(field.IsOptional, Is.False);
+                fields[i] = new Field(field.Name, Qualify(field.DataType, session.NamespaceUris), field.ValueRank);
+            }
+            AssertFields(expected.Name, expected.Fields, fields);
+            TestContext.Out.WriteLine($"Metric definition: {metricType}; Default Binary {metricEncoding}; " +
+                string.Join(", ", fields.AsEnumerable()));
+            return definition;
         }
 
         private readonly record struct EncodingEdge(ModelId Id, string BrowseUri, string? BrowseName, NodeClass Kind);
