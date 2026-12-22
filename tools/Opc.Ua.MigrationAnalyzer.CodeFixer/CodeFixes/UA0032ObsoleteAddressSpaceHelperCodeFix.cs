@@ -174,7 +174,7 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
                         Optional(args, 5));
                     break;
                 case "AddNodeAsync" when args.Count is 3 or 4:
-                    return RewriteAddNode(invocation, editor, arguments, args);
+                    return RewriteAddNode(model, invocation, editor, arguments, args, cancellationToken);
                 default:
                     return null;
             }
@@ -187,10 +187,12 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
         /// result is read through <c>.NodeId</c> unless it is discarded.
         /// </summary>
         private static (SyntaxNode Target, SyntaxNode Replacement)? RewriteAddNode(
+            SemanticModel model,
             InvocationExpressionSyntax invocation,
             string editor,
             SeparatedSyntaxList<ArgumentSyntax> arguments,
-            List<string> args)
+            List<string> args,
+            CancellationToken cancellationToken)
         {
             string options =
                 "new global::Opc.Ua.Server.AddNodeOptions { ParentId = " + args[1] +
@@ -198,7 +200,8 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
 
             // the parent moves into the options after the node: name the arguments to keep
             // the parent evaluated first unless neither has a side effect.
-            string text = HasNoSideEffect(arguments[1].Expression) && HasNoSideEffect(arguments[2].Expression)
+            string text = HasNoSideEffect(model, arguments[1].Expression, cancellationToken) &&
+                HasNoSideEffect(model, arguments[2].Expression, cancellationToken)
                 ? Call(editor, "AddNodeAsync", args[2], options, Optional(args, 3))
                 : Call(
                     editor,
@@ -265,15 +268,27 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
 
         /// <summary>
         /// Whether evaluating the expression has no side effect another argument could see:
-        /// a literal, a name or a member access chain of names.
+        /// a literal, or a local, parameter or field, also through a chain of them. A property
+        /// runs its getter, so it is not one of them.
         /// </summary>
-        private static bool HasNoSideEffect(ExpressionSyntax expression)
+        private static bool HasNoSideEffect(
+            SemanticModel model,
+            ExpressionSyntax expression,
+            CancellationToken cancellationToken)
         {
             expression = Unparenthesize(expression);
             return expression switch
             {
-                LiteralExpressionSyntax or IdentifierNameSyntax or ThisExpressionSyntax or BaseExpressionSyntax => true,
-                MemberAccessExpressionSyntax memberAccess => HasNoSideEffect(memberAccess.Expression),
+                LiteralExpressionSyntax or ThisExpressionSyntax or BaseExpressionSyntax => true,
+                IdentifierNameSyntax or MemberAccessExpressionSyntax =>
+                    model.GetSymbolInfo(expression, cancellationToken).Symbol switch
+                    {
+                        ILocalSymbol or IParameterSymbol or INamespaceOrTypeSymbol => true,
+                        IFieldSymbol field => field.IsStatic ||
+                            expression is not MemberAccessExpressionSyntax memberAccess ||
+                            HasNoSideEffect(model, memberAccess.Expression, cancellationToken),
+                        _ => false
+                    },
                 _ => false
             };
         }

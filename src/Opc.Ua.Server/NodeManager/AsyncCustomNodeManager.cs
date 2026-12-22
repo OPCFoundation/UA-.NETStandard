@@ -4036,6 +4036,22 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Indexes one node ahead of the registration of its subtree, for the 2.0.3
+        /// migration shim: its per-node hooks look up the node and its parents before
+        /// the subtree is added. Adding the subtree indexes the node again.
+        /// </summary>
+        /// <param name="context">The system context of the registration.</param>
+        /// <param name="node">The node to index, without its children.</param>
+        internal void IndexNodeAhead(ISystemContext context, NodeState node)
+        {
+            PrepareInstanceNodeIdsForRegistration(context, node);
+            if (!node.NodeId.IsNull)
+            {
+                IndexPredefinedNode(node, NodeId.Null);
+            }
+        }
+
+        /// <summary>
         /// Indexes a single (already behaviour-resolved) node into the
         /// <see cref="PredefinedNodes"/> table, the type tree, and the
         /// root-notifier set. Shared by the asynchronous and synchronous

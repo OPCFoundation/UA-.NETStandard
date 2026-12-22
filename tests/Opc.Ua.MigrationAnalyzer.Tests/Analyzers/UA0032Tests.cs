@@ -312,6 +312,62 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Analyzers
             AssertCompiles(actual);
         }
 
+        [TestCase("CurrentParent", "NextInstance")]
+        [TestCase("this.CurrentParent", "instance")]
+        [TestCase("parent", "NextInstance")]
+        public async Task FixKeepsTheEvaluationOrderOfPropertyGettersAsync(string parent, string instance)
+        {
+            const string members = """
+                    private int m_index;
+                    NodeId CurrentParent => new NodeId((uint)m_index++);
+                    BaseInstanceState NextInstance { get { m_index++; return null; } }
+                """;
+            string source = Manager(members + $$"""
+
+                    async Task M(NodeId parent, BaseInstanceState instance)
+                    {
+                        await AddNodeAsync(SystemContext, {{parent}}, {{instance}});
+                    }
+                """);
+            string arguments =
+                $"options: new AddNodeOptions {{ ParentId = {parent}, NodeIds = NodeIdAssignment.Assign }}, " +
+                $"node: {instance}";
+            string expected = Manager(members + $$"""
+
+                    async Task M(NodeId parent, BaseInstanceState instance)
+                    {
+                        await AddressSpace.AddNodeAsync({{arguments}});
+                    }
+                """);
+
+            Assert.That(await FixAsync(source), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public async Task FixReordersFieldsWithoutNamingTheArgumentsAsync()
+        {
+            const string members = """
+                    private NodeId m_p;
+                    private BaseInstanceState m_i;
+                """;
+            string source = Manager(members + """
+
+                    async Task M()
+                    {
+                        await AddNodeAsync(SystemContext, this.m_p, m_i);
+                    }
+                """);
+            string expected = Manager(members + """
+
+                    async Task M()
+                    {
+                        await AddressSpace.AddNodeAsync(m_i, new AddNodeOptions { ParentId = this.m_p, NodeIds = NodeIdAssignment.Assign });
+                    }
+                """);
+
+            Assert.That(await FixAsync(source), Is.EqualTo(expected));
+        }
+
         [Test]
         public async Task FixKeepsTheContextOfTheReceiverAsync()
         {

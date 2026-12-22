@@ -59,6 +59,14 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
                     Assert.That(manager.AddedNodes, Is.EqualTo(new[] { folderId, valueId, sideId }));
                     Assert.That(side, Is.InstanceOf<FolderState>(), "A root a hook added was not registered.");
                     Assert.That(manager.BehaviourNodes, Does.Contain(valueId));
+                    Assert.That(
+                        manager.FoundAfterBase,
+                        Is.EquivalentTo(manager.AddedNodes),
+                        "An override did not find the node it added with the base call.");
+                    Assert.That(
+                        manager.ParentsFoundByChildHook,
+                        Does.Contain(folderId),
+                        "The hook of a child did not find its parent.");
                     Assert.That(node, Is.InstanceOf<BaseDataVariableState>());
                     Assert.That(StatusCode.IsGood(value.StatusCode), Is.True, value.StatusCode.ToString());
                     Assert.That(value.WrappedValue, Is.EqualTo(Variant.From(42)));
@@ -205,6 +213,10 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
 
             public List<NodeId> BehaviourNodes { get; } = [];
 
+            public List<NodeId> FoundAfterBase { get; } = [];
+
+            public List<NodeId> ParentsFoundByChildHook { get; } = [];
+
             public override void CreateAddressSpace(IDictionary<NodeId, IList<IReference>> externalReferences)
             {
                 lock (Lock)
@@ -247,11 +259,20 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
             {
                 AddedNodes.Add(node.NodeId);
                 base.AddPredefinedNode(context, node);
+                if (ReferenceEquals(Find(node.NodeId), node))
+                {
+                    FoundAfterBase.Add(node.NodeId);
+                }
             }
 
             protected override NodeState AddBehaviourToPredefinedNode(ISystemContext context, NodeState predefinedNode)
             {
                 BehaviourNodes.Add(predefinedNode.NodeId);
+                if (predefinedNode is BaseInstanceState { Parent: { } parent } &&
+                    ReferenceEquals(Find(parent.NodeId), parent))
+                {
+                    ParentsFoundByChildHook.Add(parent.NodeId);
+                }
                 if (predefinedNode.NodeId == new NodeId("Legacy.Value", NamespaceIndex))
                 {
                     // a second root, added while the Legacy subtree is registered.
