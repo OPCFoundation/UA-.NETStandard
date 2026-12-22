@@ -298,7 +298,8 @@ namespace Opc.Ua.Server
         /// (OPC 10000-12 Annex G.2). It therefore accepts only a request for the state it is in
         /// when that state serves requests and rejects everything else with
         /// <c>Bad_InvalidState</c>, which §9.4 defines for a state the server does not accept.
-        /// An accepted Running request publishes <c>EstimatedReturnTime</c> as null.
+        /// An accepted Running request publishes <c>EstimatedReturnTime</c> as null; an accepted
+        /// NoConfiguration request publishes the supplied time.
         /// </para>
         /// <para>
         /// Hosts that support further states replace this handler, for example with the
@@ -338,11 +339,13 @@ namespace Opc.Ua.Server
             }
 
             // OPC 10000-5 §9.4: estimatedReturnTime is ignored and published as null for Running.
-            if (state == ServerState.Running &&
-                Server.ServerObject?.EstimatedReturnTime is { } estimatedReturnTimeNode &&
-                estimatedReturnTimeNode.Value != DateTimeUtc.MinValue)
+            DateTimeUtc publishedReturnTime = state == ServerState.Running
+                ? DateTimeUtc.MinValue
+                : estimatedReturnTime;
+            if (Server.ServerObject?.EstimatedReturnTime is { } estimatedReturnTimeNode &&
+                estimatedReturnTimeNode.Value != publishedReturnTime)
             {
-                estimatedReturnTimeNode.Value = DateTimeUtc.MinValue;
+                estimatedReturnTimeNode.Value = publishedReturnTime;
                 estimatedReturnTimeNode.ClearChangeMasks(SystemContext, false);
             }
 

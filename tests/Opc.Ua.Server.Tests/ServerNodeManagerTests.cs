@@ -1455,6 +1455,26 @@ TimestampsToReturn.Both,
         }
 
         [Test]
+        public async Task RequestServerStateChangeAcceptsNoConfigurationAndPublishesEstimatedReturnTimeAsync()
+        {
+            (ServerNodeManager manager, RequestServerStateChangeMethodState method) =
+                await CreateRequestServerStateChangeManagerAsync(ServerState.NoConfiguration).ConfigureAwait(false);
+            using (manager)
+            {
+                ServerObjectState serverObject = manager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
+                serverObject.EstimatedReturnTime!.Value = new DateTimeUtc(2030, 1, 1);
+                var estimatedReturnTime = new DateTimeUtc(2031, 2, 3);
+
+                ServiceResult result = await CallRequestServerStateChangeAsync(
+                    method, CreateAdminContext(m_serverMock.Object, Role.SecurityAdmin),
+                    ServerState.NoConfiguration, restart: false, estimatedReturnTime).ConfigureAwait(false);
+
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(serverObject.EstimatedReturnTime.Value, Is.EqualTo(estimatedReturnTime));
+            }
+        }
+
+        [Test]
         public async Task RequestServerStateChangeRejectsStatesThatWouldHaltTheServerAsync(
             [Values(
                 ServerState.Suspended,
@@ -1532,12 +1552,13 @@ TimestampsToReturn.Both,
             RequestServerStateChangeMethodState method,
             ISystemContext context,
             ServerState state,
-            bool restart)
+            bool restart,
+            DateTimeUtc estimatedReturnTime = default)
         {
             ArrayOf<Variant> inputs =
             [
                 Variant.From((int)state),
-                Variant.From(DateTimeUtc.MinValue),
+                Variant.From(estimatedReturnTime),
                 Variant.From(0u),
                 Variant.From(new LocalizedText("en-US", "test")),
                 Variant.From(restart)
