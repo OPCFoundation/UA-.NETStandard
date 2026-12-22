@@ -58,10 +58,11 @@ namespace Alarms
             GetValue(ref level, ref active);
 
             DateTime now = GetSampleTime();
-            double value = m_lastValue;
+            // A new cycle starts at 0: added to a very large written value the steps would be lost.
+            double value = 0;
             if (m_hasSample)
             {
-                value += (level - m_midpoint) * (now - m_lastSample).TotalSeconds;
+                value = m_lastValue + ((level - m_midpoint) * (now - m_lastSample).TotalSeconds);
             }
             AddSample(systemContext, value, StatusCodes.Good, now);
             return true;

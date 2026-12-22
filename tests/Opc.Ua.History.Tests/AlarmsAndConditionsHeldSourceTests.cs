@@ -153,6 +153,32 @@ namespace Opc.Ua.History.Tests
         }
 
         /// <summary>
+        /// The simulation activates the alarms again after a client wrote a value that is so large
+        /// that the simulated steps are below its precision.
+        /// </summary>
+        [Test]
+        public async Task RestartedSimulationRecoversFromALargeRateSourceValueAsync()
+        {
+            NodeId alarm = RequireCttAlarm("ExclusiveRateOfChangeAlarmType");
+            await WriteSourceAsync(RateSource, new Variant(1e20)).ConfigureAwait(false);
+            await WriteSourceAsync(RateSource, new Variant(1e20)).ConfigureAwait(false);
+            Assert.That(await ReadStateBoolAsync(alarm, BrowseNames.ActiveState).ConfigureAwait(false), Is.False);
+
+            try
+            {
+                await CallAlarmsFolderMethodAsync("Alarms.Start", new Variant(uint.MaxValue)).ConfigureAwait(false);
+                Assert.That(
+                    async () => await ReadStateBoolAsync(alarm, BrowseNames.ActiveState).ConfigureAwait(false),
+                    Is.True.After((int)s_eventTimeout.TotalMilliseconds, 250),
+                    "The simulated rate activates the alarm.");
+            }
+            finally
+            {
+                await StopSimulationAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// A value without a rate is rejected and does not affect the following samples.
         /// </summary>
         [TestCase(double.NaN)]
