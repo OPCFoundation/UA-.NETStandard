@@ -1983,8 +1983,33 @@ namespace Opc.Ua.Gds.Server
         }
 
         /// <summary>
+        /// Quotes the value of a subject name with a single field, such as
+        /// "CN=Acme, Inc.". OPC 10000-12 §7.9.4 separates fields by "/", so the
+        /// commas belong to the value, but the parser would take them for
+        /// delimiters. A name with an empty part between its commas, such as
+        /// "CN=A,", is returned unchanged and rejected as malformed.
+        /// </summary>
+        private static string QuoteSingleFieldValue(string subjectName)
+        {
+            string[] parts = subjectName.Split('=');
+            if (parts.Length != 2 || subjectName.Split('"').Length != 1)
+            {
+                return subjectName;
+            }
+
+            foreach (string part in parts[1].Split(','))
+            {
+                if (string.IsNullOrWhiteSpace(part))
+                {
+                    return subjectName;
+                }
+            }
+            return parts[0] + "=\"" + parts[1].Trim() + "\"";
+        }
+
+        /// <summary>
         /// Whether a subject name has a field without a value, such as the
-        /// last one in "CN=A,CN", "CN=A,O=" and "CN=A,", an unclosed quote, text
+        /// last one in "CN=A,O=B,CN", "CN=A,O=" and "CN=A,", an unclosed quote, text
         /// around a quoted value, such as "CN="A"B", or an unquoted "=" in a
         /// value, which shows that no delimiter separates two fields, such as
         /// "CN=A OU=B,O=C". The delimiter is found the way
@@ -2367,6 +2392,7 @@ namespace Opc.Ua.Gds.Server
                 {
                     // the parser behind GetSubjectName drops fields without a
                     // value, so check the supplied name before it is normalized.
+                    subjectName = QuoteSingleFieldValue(subjectName);
                     if (IsMalformedSubjectName(subjectName))
                     {
                         return result = new ServiceResult(

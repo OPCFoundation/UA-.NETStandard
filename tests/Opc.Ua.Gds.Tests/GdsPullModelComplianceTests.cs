@@ -405,6 +405,7 @@ namespace Opc.Ua.Gds.Tests
         [TestCase("CN=CT OU=Unit,O=Example")]
         [TestCase("CN=CTT;OU=Unit,O=Example")]
         [TestCase("CN=CTT,O=Example,")]
+        [TestCase("CN=CTT,")]
         [TestCase("CN=CTT,,O=Example")]
         [TestCase(",CN=CTT,O=Example")]
         [TestCase("CN=\"CTT,O=Example")]
@@ -433,6 +434,21 @@ namespace Opc.Ua.Gds.Tests
                 X509Utils.ParseDistinguishedName(issued.Subject),
                 Is.EquivalentTo(s_exampleSubjectFields),
                 subject);
+        }
+
+        [TestCase("CN=Acme, Inc.")]
+        [TestCase("CN = Acme, Inc.")]
+        [TestCase("CN=Acme, Inc./O=Example")]
+        public async Task StartNewKeyPairRequestKeepsCommasInTheCommonNameAsync(string subject)
+        {
+            (ByteString certificate, _, _) = await NewKeyPairAsync(
+                m_serverAppId, NodeId.Null, NodeId.Null, subject, ["localhost"], "PEM", null)
+                .ConfigureAwait(false);
+            using Certificate issued = Certificate.FromRawData(certificate.ToArray());
+            Assert.That(
+                X509Utils.ParseDistinguishedName(issued.Subject),
+                Does.Contain("CN=\"Acme, Inc.\""),
+                issued.Subject);
         }
 
         [Test]
