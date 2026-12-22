@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests
@@ -301,7 +302,6 @@ namespace Opc.Ua.Server.Tests
                 m_clock = new FakeTimeProvider();
 
                 m_server = new Mock<IServerInternal>();
-                m_session = new Mock<ISession>();
                 var diagnostics = new Mock<IServerDiagnostics>();
                 m_nodeManager = new Mock<IMasterNodeManager>();
                 m_server.Setup(s => s.Telemetry).Returns(m_telemetry);
@@ -315,9 +315,7 @@ namespace Opc.Ua.Server.Tests
                 m_server.Setup(s => s.Factory).Returns(new Mock<IEncodeableFactory>().Object);
                 m_server.Setup(s => s.DefaultSystemContext).Returns(new ServerSystemContext(m_server.Object));
                 var identity = new UserIdentity(new AnonymousIdentityToken());
-                m_session.Setup(s => s.Id).Returns(new NodeId(Guid.NewGuid()));
-                m_session.Setup(s => s.Identity).Returns(identity);
-                m_session.Setup(s => s.IdentityToken).Returns(identity.TokenHandler);
+                m_session = TestSessions.Create(m_server.Object, identity, sessionId: new NodeId(Guid.NewGuid()));
                 diagnostics
                     .Setup(d => d.CreateSubscriptionDiagnosticsAsync(
                         It.IsAny<ServerSystemContext>(),
@@ -343,7 +341,7 @@ namespace Opc.Ua.Server.Tests
 
                 Subscription = new Subscription(
                     m_server.Object,
-                    m_session.Object,
+                    m_session,
                     subscriptionId: 1,
                     publishingInterval: kPublishingInterval,
                     maxLifetimeCount: 1000,
@@ -353,7 +351,7 @@ namespace Opc.Ua.Server.Tests
                     publishingEnabled: true,
                     maxMessageCount: maxMessageCount,
                     timeProvider: m_clock);
-                m_context = new OperationContext(m_session.Object, DiagnosticsMasks.None);
+                m_context = new OperationContext(m_session, DiagnosticsMasks.None);
             }
 
             public Subscription Subscription { get; }
@@ -576,6 +574,7 @@ namespace Opc.Ua.Server.Tests
                     item.Dispose();
                 }
                 m_context.Dispose();
+                m_session.Dispose();
                 m_queueFactory.Dispose();
             }
 
@@ -584,7 +583,7 @@ namespace Opc.Ua.Server.Tests
             private readonly MonitoredItemQueueFactory m_queueFactory;
             private readonly FakeTimeProvider m_clock;
             private readonly Mock<IServerInternal> m_server;
-            private readonly Mock<ISession> m_session;
+            private readonly Opc.Ua.Server.Session m_session;
             private readonly Mock<IMasterNodeManager> m_nodeManager;
             private readonly OperationContext m_context;
             private readonly Dictionary<uint, MonitoredItem> m_items = [];

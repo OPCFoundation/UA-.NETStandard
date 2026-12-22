@@ -31,6 +31,8 @@ a server yet, start with [Getting started](GettingStarted.md).
   - [Operational behaviour](#operational-behaviour)
     - [Reading & Writing](#reading--writing)
     - [Value sources](#value-sources)
+    - [Pushing values from a source](#pushing-values-from-a-source)
+    - [Concurrency contract for value sources](#concurrency-contract-for-value-sources)
     - [Attribute middleware](#attribute-middleware)
     - [Write cache suppression](#write-cache-suppression)
     - [Method Calls](#method-calls)
@@ -513,15 +515,48 @@ setpoint.ValueSource = new CallbackValueSource(
         new AttributeWriteResult(await plc.WriteAsync(request.Value, context.CancellationToken)));
 ```
 
-An `IExternalValueProvider` receives every Value read of one Read request that
+An `IValueIo` receives every Value read of one Read request that
 targets it in a single `ReadAsync` batch, in request order, and
 `AsyncCustomNodeManager` charges the response byte budget per completed value.
 A node with node middleware is read on its own so the middleware sees it.
-Writes reach `IExternalValueProvider.WriteAsync` one at a time. With
+Writes are batched the same way: the Value writes of one Write request to
+variables of one `IValueIo` (without node middleware, writable) reach a single
+`WriteAsync` call in request order, after the access, type and timestamp checks
+and before the stored values, audit events and change notifications are
+committed. A write rejected by the I/O leaves its variable unchanged. With
 `ExternalValueSource.Writable = false` (or a `CallbackValueSource` without a
 `Write` callback) a write updates the stored value instead, as it did for a
 variable with only a read handler; restrict the access level, or reject the
 write in `ValidateValueWrite` or node middleware, to make the variable read-only.
+
+A Read honours its `MaxAge` (OPC 10000-4, 5.11.2) for the Value of a variable
+with an external source. The variable caches the last value the server received
+from the source: a `MonitoredValue.ReportAsync`, or a write the I/O accepted.
+The age of that cache is the time since the server received it, not the source
+timestamp of the value, so a value that has not changed at the device for an
+hour is still fresh if it was reported a second ago, and a cache that stopped
+being refreshed (monitoring stopped, the device went quiet) ages out.
+
+| `MaxAge` | Value of an external variable |
+| --- | --- |
+| `0` | always read from the `IValueIo` |
+| `> 0` | the cached value when it is no older than `MaxAge` milliseconds, otherwise read from the `IValueIo` |
+| `>= Int32.MaxValue` | the cached value whatever its age |
+
+A cached value is only served when it came from the source: the value loaded
+with the node, and a value the application stored on the variable afterwards
+(`variable.Value`, `variable.StatusCode`), are never served from the cache, so
+such a read goes to the I/O for any `MaxAge`. A value served from the cache
+keeps its source timestamp and status code, and its `ServerTimestamp` is the
+time the server received it (also when the clock of the device is ahead), so the
+client can see its age. A read of the I/O does not refresh the cache. Assigning
+another `ValueSource` makes the cache of the old one stale, and so does a write
+with an index range (the I/O confirmed only the written elements). When writes
+of several requests to one variable overlap, the cache keeps the value the
+server got from the source last, even if an older request commits later.
+Stored values are always current and callback sources are always called, so
+`MaxAge` does not change their reads. A node with node middleware, and a node read through `ValidateNodeAsync`, always read the
+source.
 
 A synchronous `ReadValue` / `WriteValue` call on a variable whose source only
 completes asynchronously returns `Bad_NotSupported`. The services always use the
@@ -534,6 +569,85 @@ carries the `SystemContext`, the request `CancellationToken`, the
 adds `ServerContext`, `Server`, `RequestContext` and `Session`. The fluent
 builders also accept the 2.0 `ISystemContext` callback shapes and adapt them to
 these callbacks (see [the 2.1 migration guide](migrate/2.1/node-managers.md#fluent-api)).
+
+#### Pushing values from a source
+
+A value source either reports its changes or has to be polled
+(`VariableValueSource.ReportsChanges`). Stored and callback sources report: a
+write, or `ClearChangeMasksAsync` after the application changed the value,
+reaches subscribers at once. An external source reports when its `IValueIo` also
+implements `IValueMonitor`; otherwise the manager's shared sampler polls it (see
+[sampler policy](AsyncServerSupport.md#monitored-item-manager-selection)).
+Set `ReportsChanges` or `Monitor` on any source to override that:
+
+```csharp
+sealed class PlcIo : IValueIo, IValueMonitor
+{
+    public ValueTask StartMonitoringAsync(NodeCallbackContext context, ReadOnlyMemory<MonitoredValue> values)
+    {
+        foreach (MonitoredValue value in values.Span)
+        {
+            // value.Address, value.SamplingInterval: subscribe or change the rate
+            value.State = m_plc.Subscribe(value.Address, value.SamplingInterval,
+                v => value.ReportAsync(new DataValue(v)));
+        }
+        return default;
+    }
+
+    public ValueTask StopMonitoringAsync(NodeCallbackContext context, ReadOnlyMemory<MonitoredValue> values)
+    {
+        foreach (MonitoredValue value in values.Span)
+        {
+            ((IDisposable)value.State!).Dispose();
+        }
+        return default;
+    }
+    // ReadAsync / WriteAsync as before
+}
+```
+
+The manager keeps one `MonitoredValue` per monitored variable. It calls
+`StartMonitoringAsync` when the first enabled item appears and again whenever
+the fastest sampling interval of the enabled items changes, and
+`StopMonitoringAsync` when the last one is deleted or disabled; each call batches
+the values of one monitor. A value reported through `MonitoredValue.ReportAsync`
+goes to the pushed items of the variable without a read, after each
+subscriber's access checks and the node middleware (`OnReading` may reject it,
+`OnRead` may change it, as for a read). It is stamped once: a missing source
+timestamp becomes the receive time, and the server timestamp is the receive
+time. It is also stored, under the variable's `CopyPolicy`, as the node's
+cached value, status code and timestamp (`BaseVariableState.Value`), so code in the server
+sees the latest reported value, and a Read with a `MaxAge` the report meets is
+answered from it without reading the source (see [Value sources](#value-sources)).
+A stopped value reaches no item, but its reports still update the cache.
+Start and stop notifications, once the registry recorded them, are not
+cancelled with the request that caused them, and disposing the node manager
+stops every started value, so a monitor can release its device subscription.
+`AsyncCustomNodeManager.GetMonitoredValue`
+returns the current monitored value of a variable.
+
+#### Concurrency contract for value sources
+
+`AsyncCustomNodeManager` has no manager-wide write lock:
+
+- Writes to one node are serialized, in request order, whenever the write reads
+  before it writes or runs node code: a callback source, node middleware, an
+  index range or OptionSet merge, a Property, a non-Value attribute, or auditing.
+  Writes to different nodes, from one request or from several sessions, run
+  concurrently; a slow write callback delays only later writes to its own node.
+- A plain Value write of a stored variable takes no lock: it commits atomically
+  in the variable, and concurrent writers of one node are last-writer-wins. A
+  `ValidateValueWrite` override of a stored variable can therefore run
+  concurrently for the same node; add node middleware (or a callback source) if
+  it needs exclusive access.
+- Batched external writes are not serialized per node: an `IValueIo` may receive
+  two batches at once and orders writes to the same address itself.
+- Reads, sampling and value reports never wait for writes. A read can observe a
+  value a concurrent write has not yet committed to the node.
+- `IValueIo` and `IValueMonitor` calls of different requests can overlap. Start
+  and stop notifications of one manager never overlap each other.
+- History updates are serialized per node by the historian. Method calls take
+  no manager lock; a method that changes several nodes coordinates itself.
 
 #### Attribute middleware
 
@@ -670,13 +784,16 @@ The operation is deliberately exposed as a capability interface method rather th
 
 ### Monitoring and subscriptions
 
-The server node manager uses the async manager's `IMonitoredItemManager`
-infrastructure without sampling groups; its diagnostics service samples the
-diagnostics variables itself. Application `AsyncCustomNodeManager` instances can use
-change-triggered monitoring or opt into sampling groups. Both manager bases
-support filter validation, event subscriptions, condition refresh, and role checks.
-See [monitoring selection](AsyncServerSupport.md#monitored-item-manager-selection)
-for the tradeoff between periodic sampling and change notifications.
+Monitoring is push-first. The server node manager pushes every item; its
+diagnostics service samples the diagnostics variables itself. An application
+`AsyncCustomNodeManager` pushes the items of sources that report their changes
+and polls the rest with one shared sampler, as its `ValueSamplingPolicy` selects
+(`Auto` by default, `Always` to sample every data-change item, `Never` to sample
+none). Both paths support filter validation, event subscriptions, condition
+refresh, and role checks. See
+[monitoring selection](AsyncServerSupport.md#monitored-item-manager-selection)
+for the policies and [pushing values from a source](#pushing-values-from-a-source)
+for sources that monitor their values.
 
 For terminal observations before deleting dynamic nodes, use the
 [final-value publication barrier](#final-value-publication-before-node-removal),
@@ -1276,7 +1393,7 @@ This state is passed explicitly instead of through an ambient slot:
 
 | State | Explicit carrier |
 | --- | --- |
-| HistoryRead request, manager callback and resumed read | the `OperationContext` history flow; `SaveHistoryContinuationPoint[Async]`, `RestoreHistoryContinuationPoint[Async]` |
+| HistoryRead request, manager callback and resumed read | the `OperationContext` history flow; `SaveHistoryContinuationPointAsync`, `RestoreHistoryContinuationPointAsync` |
 | `AddPredefinedNodeAsync` registration scope, AddNodes NodeId, driving address-space operation | the `PredefinedNodeRegistration` overload of `AddPredefinedNodeAsync` |
 | All-events root change and dispatch binding | the `SubscribeToEventsAsync` overload with `AllEventsRootChange`; `IAllEventsSubscriptionAsyncNodeManager` with `AllEventsBinding` |
 | Custom lookup context | `INodeManagerHandleLookup.GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)` |
@@ -1290,8 +1407,8 @@ request: the request pins the point, holds the continuation-slot reservation
 this request, the manager callback and the resumed read to the
 `OperationContext` it passes to `HistoryReadAsync`, as
 `SessionContinuationPoints.HistoryFlow`. Calls through
-`SaveHistoryContinuationPoint`, `RestoreHistoryContinuationPoint` and their
-asynchronous variants use that explicit flow. So do the historian and every
+`SaveHistoryContinuationPointAsync` and `RestoreHistoryContinuationPointAsync`
+use that explicit flow. So do the historian and every
 other in-tree caller. The `ISessionContinuationPoints` history members take
 the `OperationContext` too, so a custom store passes the request on. The
 dispatcher opens the request scope on the built-in store, also when the session

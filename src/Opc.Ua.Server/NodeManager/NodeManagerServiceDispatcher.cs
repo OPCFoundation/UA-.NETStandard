@@ -1796,6 +1796,9 @@ namespace Opc.Ua.Server
 
                 // the parsed index ranges, allocated for the first request item that has one.
                 NumericRange[]? indexRanges = null;
+
+                // whether a routed request item reads the UserWriteMask attribute.
+                bool readsUserWriteMask = false;
                 try
                 {
                     for (int ii = 0; ii < count; ii++)
@@ -1839,6 +1842,7 @@ namespace Opc.Ua.Server
                         handles[ii] = handle;
                         nodes[ii] = node;
                         partition.Assign(ii, owner);
+                        readsUserWriteMask |= nodeToRead.AttributeId == Attributes.UserWriteMask;
                     }
 
                     // call each owner with the nodes routed to it.
@@ -1881,6 +1885,13 @@ namespace Opc.Ua.Server
                         ArrayPool<NodeHandle?>.Shared.Return(handles, clearArray: true);
                         ArrayPool<NodeState?>.Shared.Return(nodes, clearArray: true);
                     }
+                }
+
+                // the UserWriteMask takes the role permissions of the user into account.
+                if (readsUserWriteMask && IsClientRequest(context))
+                {
+                    await RestrictUserWriteMasksAsync(
+                        context, nodesToRead, values, errors, cancellationToken).ConfigureAwait(false);
                 }
 
                 // process results.
@@ -1958,6 +1969,38 @@ namespace Opc.Ua.Server
                 // every node manager call has completed: none of them writes the buffer any more.
                 buffer.Return();
                 throw;
+            }
+        }
+
+        /// <summary>
+        /// Applies the permissions of the user to the UserWriteMask values of a Read. A separate
+        /// method, so a Read of other attributes does not allocate the closure of the check.
+        /// </summary>
+        private async ValueTask RestrictUserWriteMasksAsync(
+            OperationContext context,
+            ArrayOf<ReadValueId> nodesToRead,
+            DataValue[] values,
+            ServiceResult[] errors,
+            CancellationToken cancellationToken)
+        {
+            for (int ii = 0; ii < nodesToRead.Count; ii++)
+            {
+                if (nodesToRead[ii].AttributeId == Attributes.UserWriteMask &&
+                    (errors[ii] == null || ServiceResult.IsGood(errors[ii])) &&
+                    StatusCode.IsGood(values[ii].StatusCode) &&
+                    values[ii].WrappedValue.TryGetValue(out uint userWriteMask))
+                {
+                    NodeId nodeId = nodesToRead[ii].NodeId;
+                    uint restricted = await UserWriteMaskPermissions.RestrictAsync(
+                            userWriteMask,
+                            permission => ValidatePermissionsAsync(
+                                context, nodeId, permission, null, true, cancellationToken))
+                        .ConfigureAwait(false);
+                    if (restricted != userWriteMask)
+                    {
+                        values[ii] = values[ii].WithWrappedValue(Variant.From(restricted));
+                    }
+                }
             }
         }
 
@@ -3447,6 +3490,15 @@ namespace Opc.Ua.Server
                     if (nodeMetadata == null)
                     {
                         errors[ii] = StatusCodes.BadNodeIdUnknown;
+                        continue;
+                    }
+
+                    // only Objects and Views have the EventNotifier attribute (Part 3 5.5.1, 5.4).
+                    if (nodeMetadata.NodeClass is not NodeClass.Object and
+                        not NodeClass.View and
+                        not NodeClass.Unspecified)
+                    {
+                        errors[ii] = StatusCodes.BadAttributeIdInvalid;
                         continue;
                     }
 

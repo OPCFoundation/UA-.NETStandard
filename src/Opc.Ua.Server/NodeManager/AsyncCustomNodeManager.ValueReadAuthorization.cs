@@ -303,7 +303,7 @@ namespace Opc.Ua.Server
         /// </summary>
         public static EndpointDescription? GetEndpoint(ISession? session)
         {
-            return session is Session native ? native.BoundEndpointDescription : session?.EndpointDescription;
+            return Session.Resolve(session) is { } native ? native.BoundEndpointDescription : session?.EndpointDescription;
         }
 
         /// <summary>
@@ -311,12 +311,12 @@ namespace Opc.Ua.Server
         /// </summary>
         internal static bool TryRefreshIdentity(IServerInternal server, ISession? session)
         {
-            if (session?.IsIdentityStale != true)
+            if (session?.HasStaleIdentity() != true)
             {
                 return true;
             }
             using OperationContext context = CreateContext(session);
-            return server.TryGetSessionManager() is SessionManager manager &&
+            return SessionManager.Resolve(server.TryGetSessionManager()) is { } manager &&
                 manager.TryRefreshEffectiveIdentity(session, context.ChannelContext);
         }
 
@@ -394,7 +394,7 @@ namespace Opc.Ua.Server
 #pragma warning disable CA2000
                 var operationContext = new OperationContext(item, diagnostics);
                 operationContext.EnableWeakSystemContextCache();
-                var created = new SubscriberContext(identity, null, 0, null, null, operationContext);
+                var created = new SubscriberContext(identity, null, null, null, operationContext);
 #pragma warning restore CA2000
                 Volatile.Write(
                     ref s_itemContexts.GetValue(item, static _ => new SubscriberContextSlot()).GetEntry(diagnostics),
@@ -404,9 +404,9 @@ namespace Opc.Ua.Server
 
             // read without the session's lock; a context captured under it is reused only when
             // every input it captured is still current.
-            // A custom session has no epoch object to compare; its identity refresh generation is.
-            NotificationAuthorization? authorization = (session as Session)?.NotificationAuthorization;
-            long generation = session is Session ? 0 : session.CaptureIdentityRefreshSnapshot().Generation;
+            // The epoch of a session changes with its identity. A session that no SessionManager created has
+            // none, so its notification checks fail closed.
+            NotificationAuthorization? authorization = Session.Resolve(session)?.NotificationAuthorization;
             IUserIdentity effectiveIdentity = session.EffectiveIdentity;
             EndpointDescription? endpoint = GetEndpoint(session);
             string secureChannelId = session.SecureChannelId ?? string.Empty;
@@ -416,11 +416,10 @@ namespace Opc.Ua.Server
             if (current != null &&
                 current.Context.DiagnosticsMask == diagnostics &&
                 ReferenceEquals(current.Identity, effectiveIdentity) &&
-                current.Generation == generation &&
                 ReferenceEquals(current.Endpoint, endpoint) &&
                 current.SecureChannelId == secureChannelId &&
                 current.Context.PreferredLocales == session.PreferredLocales &&
-                (session is not Session || ReferenceEquals(current.Authorization, authorization)))
+                ReferenceEquals(current.Authorization, authorization))
             {
                 return current.Context;
             }
@@ -428,7 +427,7 @@ namespace Opc.Ua.Server
             context.EnableWeakSystemContextCache();
             // the constructor captured identity and epoch together; key the entry on what it captured.
             current = new SubscriberContext(
-                context.UserIdentity, context.NotificationAuthorization, generation, endpoint, secureChannelId, context);
+                context.UserIdentity, context.NotificationAuthorization, endpoint, secureChannelId, context);
             Volatile.Write(ref entry, current);
             return context;
         }
@@ -439,14 +438,12 @@ namespace Opc.Ua.Server
         private sealed class SubscriberContext(
             IUserIdentity? identity,
             NotificationAuthorization? authorization,
-            long generation,
             EndpointDescription? endpoint,
             string? secureChannelId,
             OperationContext context)
         {
             public IUserIdentity? Identity { get; } = identity;
             public NotificationAuthorization? Authorization { get; } = authorization;
-            public long Generation { get; } = generation;
             public EndpointDescription? Endpoint { get; } = endpoint;
             public string? SecureChannelId { get; } = secureChannelId;
             public OperationContext Context { get; } = context;
@@ -537,6 +534,92 @@ namespace Opc.Ua.Server
                 ? PermissionType.Read
                 : attributeId == Attributes.RolePermissions
                     ? PermissionType.ReadRolePermissions : PermissionType.Browse;
+        }
+
+        /// <summary>
+        /// Applies <see cref="UserWriteMaskPermissions.RestrictAsync"/> to the value of a monitored
+        /// UserWriteMask, so a notification reports the same mask as a Read of the subscriber. The
+        /// value of any other attribute is returned unchanged.
+        /// </summary>
+        public static ValueTask<DataValue> RestrictUserWriteMaskAsync(
+            IAsyncNodeManager manager,
+            OperationContext context,
+            NodeId nodeId,
+            uint attributeId,
+            DataValue value,
+            CancellationToken cancellationToken)
+        {
+            return attributeId == Attributes.UserWriteMask
+                ? RestrictAsync(manager, context, nodeId, value, cancellationToken)
+                : new ValueTask<DataValue>(value);
+
+            // static, so the closure of the permission check is not allocated for other attributes.
+            static async ValueTask<DataValue> RestrictAsync(
+                IAsyncNodeManager manager,
+                OperationContext context,
+                NodeId nodeId,
+                DataValue value,
+                CancellationToken cancellationToken)
+            {
+                if (!StatusCode.IsGood(value.StatusCode) ||
+                    !value.WrappedValue.TryGetValue(out uint userWriteMask))
+                {
+                    return value;
+                }
+                uint restricted = await UserWriteMaskPermissions.RestrictAsync(
+                    userWriteMask,
+                    permission => ValidateWritePermissionAsync(
+                        manager, context, nodeId, permission, cancellationToken)).ConfigureAwait(false);
+                return restricted == userWriteMask
+                    ? value
+                    : value.WithWrappedValue(Variant.From(restricted));
+            }
+        }
+
+        /// <summary>
+        /// Validates the role permissions and the AccessRestrictions of a node for a write permission,
+        /// like the service dispatcher does for a Read of the UserWriteMask. Type hierarchy nodes stay
+        /// readable regardless of their AccessRestrictions, but are not writable.
+        /// </summary>
+        private static async ValueTask<ServiceResult> ValidateWritePermissionAsync(
+            IAsyncNodeManager manager,
+            OperationContext context,
+            NodeId nodeId,
+            PermissionType permission,
+            CancellationToken cancellationToken)
+        {
+            ServiceResult roles = await manager.ValidateRolePermissionsAsync(
+                context, nodeId, permission, cancellationToken).ConfigureAwait(false);
+            if (!ServiceResult.IsGood(roles))
+            {
+                return roles;
+            }
+            NodeHandle? handle = await manager.GetManagerHandleAsync(nodeId, cancellationToken).ConfigureAwait(false);
+            if (handle == null)
+            {
+                return roles;
+            }
+            if (manager is AsyncCustomNodeManager custom)
+            {
+                (bool handled, ServiceResult? result) = await custom.TryValidatePermissionsAsync(
+                    context,
+                    handle,
+                    permission,
+                    null,
+                    permissionsOnly: true,
+                    logger: null,
+                    validateAccessRestrictions: true,
+                    cancellationToken).ConfigureAwait(false);
+                if (handled)
+                {
+                    return result!;
+                }
+            }
+            NodeMetadata? metadata = await manager.GetNodeMetadataAsync(
+                context, handle, BrowseResultMask.All, cancellationToken).ConfigureAwait(false);
+            return metadata == null
+                ? roles
+                : NodeManagerRequestValidation.ValidateAccessRestrictions(context, metadata, permission);
         }
 
         /// <summary>

@@ -26,6 +26,7 @@ migrations, is
   - [Kept for now](#kept-for-now)
   - [Custom certificate store types](#custom-certificate-store-types)
   - [Custom history continuation stores](#custom-history-continuation-stores)
+  - [One session type, one session manager](#one-session-type-one-session-manager)
   - [Behaviour changes in 2.1](#behaviour-changes-in-21)
   - [Node manager service contract](#node-manager-service-contract)
   - [Variable value sources and method binding](#variable-value-sources-and-method-binding)
@@ -115,7 +116,8 @@ Every other row concerns servers.
 | Most NodeManager lifecycle types are internal | uses `NodeManagerRegistration`, `INodeManagerCallbackLifecycle`, `NodeManagerDecisionContext` or the cleanup recovery types | [NodeManager lifecycle public surface](#nodemanager-lifecycle-public-surface-in-21) |
 | `ReadValueId` and `WriteValue` are value types | treats them as references (`null` elements, mutating a list element or `ItemToMonitor.NodeId` in place), or reads `ParsedIndexRange` / `WriteValue.Handle` | [Value-type ReadValueId and WriteValue](#value-type-readvalueid-and-writevalue-in-21) |
 | Custom certificate store types are `ICertificateStoreProvider` instances | registers a store type with `CertificateStoreType.RegisterCertificateStoreType`, or opens a custom store with `CertificateStoreIdentifier.OpenStore(telemetry)` | [Custom certificate store types](#custom-certificate-store-types) |
-| History continuation point stores receive the `OperationContext` | implements `ISessionContinuationPoints` | [Custom history continuation stores](#custom-history-continuation-stores) |
+| History continuation point stores receive the `OperationContext`; the history members are asynchronous only; `IContinuationPointStore` mirrors Browse points only | implements `ISessionContinuationPoints` or `IContinuationPointStore`, uses `ContinuationPointKind` or `ContinuationPointEnvelope.Kind`, or calls `SaveHistoryContinuationPoint`, `RestoreHistoryContinuationPoint` or `HistorianDispatcher.ReleaseContinuationPoint` | [Custom history continuation stores](#custom-history-continuation-stores) |
+| The server runs only `Session` objects created by a `SessionManager`; `ISession` and `ISessionManager` are read-only views | implements `ISession` or `ISessionManager`, derives from `Session`, overrides `SessionManager.CreateSession` or `RestoreSessionAsync`, or calls a mutating `ISession` member or a session service through `ISessionManager` | [One session type, one session manager](#one-session-type-one-session-manager) |
 | The migration analyzer drops the 1.x rules | still migrates 1.x code | [Migration analyzer](#migration-analyzer) |
 
 ### Removed obsolete API
@@ -221,14 +223,60 @@ unchanged until you implement `ICertificateStoreProvider` directly.
 ### Custom history continuation stores
 
 `ISessionContinuationPoints` passes the `OperationContext` of the HistoryRead
-request to every history member: `SaveHistory(context, point)`,
-`SaveHistoryAsync(context, point, ct)`, `RestoreHistory(context, token)` and
+request to every history member: `SaveHistoryAsync(context, point, ct)` and
 `RestoreHistoryAsync(context, token, ct)`. The context identifies the request,
 the node manager callback and the resumed read. A custom store implements the
 new signatures; a store that wraps the built-in store of a `Session` passes the
-context on unchanged. Node managers keep calling
-`OperationContext.SaveHistoryContinuationPoint[Async]` and
-`RestoreHistoryContinuationPoint[Async]`.
+context on unchanged. Node managers call
+`OperationContext.SaveHistoryContinuationPointAsync` and
+`RestoreHistoryContinuationPointAsync`.
+
+History continuation points are asynchronous only in 2.1. These synchronous
+members are removed:
+
+| Removed | Replacement |
+| --- | --- |
+| `ISessionContinuationPoints.SaveHistory(OperationContext, IHistoryContinuationPoint)` | `SaveHistoryAsync(OperationContext, IHistoryContinuationPoint, CancellationToken)` |
+| `ISessionContinuationPoints.RestoreHistory(OperationContext, ByteString)` | `RestoreHistoryAsync(OperationContext, ByteString, CancellationToken)` |
+| `OperationContext.SaveHistoryContinuationPoint(IHistoryContinuationPoint)` | `SaveHistoryContinuationPointAsync` |
+| `OperationContext.RestoreHistoryContinuationPoint(ByteString)` | `RestoreHistoryContinuationPointAsync` |
+| `HistorianDispatcher.ReleaseContinuationPoint(ServerSystemContext, HistoryReadValueId)` | `ReleaseContinuationPointAsync` |
+
+The synchronous restore could not claim a portable point, one the session
+persisted in its durable `IHistoryContinuationPointStore`: it returned `null`
+where the asynchronous restore returned the point, and the synchronous release
+reported a point another server had already taken as released. The
+asynchronous members give one answer for every kind of point.
+`ISessionContinuationPoints.ReleaseHistory` stays synchronous; it does not wait
+for the durable store. When the durable save of a claimed point fails, the
+built-in store keeps the point locally. A custom store has no local-only save,
+so it gets one more `SaveHistoryAsync` call with the original point.
+
+The compatibility shim of the [migration analyzer](#migration-analyzer)
+package restores the 2.0.3 `OperationContext.SaveHistoryContinuationPoint`,
+`RestoreHistoryContinuationPoint` and
+`HistorianDispatcher.ReleaseContinuationPoint` as `[Obsolete]` members that
+block on the asynchronous ones. The save and restore work both as extension
+calls and in the static form
+`HistoryContinuationPointExtensions.SaveHistoryContinuationPoint(context, point)`.
+The 2.0.3 `ISessionContinuationPoints` history
+members without a context were already `[Obsolete]` and are not restored.
+
+HistoryRead continuation points have one store, `IHistoryContinuationPointStore`.
+The identifier-only history records that `IContinuationPointStore` mirrored
+could not resume a read on a standby, and no 2.1 path writes them, so
+`IContinuationPointStore` now mirrors Browse continuation points only:
+
+| Removed or changed | Replacement |
+| --- | --- |
+| `ContinuationPointKind` | None: every `ContinuationPointEnvelope` is a Browse envelope |
+| `ContinuationPointEnvelope.Kind` | None |
+| `IContinuationPointStore.RemoveContinuationPoint(NodeId, ContinuationPointKind, Guid)` | `RemoveContinuationPoint(NodeId, Guid)` |
+
+A custom `IContinuationPointStore` drops the kind parameter. A store that keyed
+records by kind can keep its Browse key. `SharedKeyValueSubscriptionStore`
+keeps its record format and deletes the history-kind records of an earlier
+version when it loads a session's records.
 
 The dispatcher pins history points to their request and keeps the Part 4 §7.9
 slot reservation of a resumed read when the session store is the built-in
@@ -241,19 +289,98 @@ history point in it, because a resumed read claims the client's point from the
 built-in store before the node manager runs. A store that keeps points of its
 own gets no request pinning or slot reservation.
 
+A wrapper is installed by overriding `SessionManager.WrapContinuationPoints`,
+which receives the built-in store of each new session and returns the store
+that `ISession.ContinuationPoints` exposes. A store that does not lead to the
+built-in store through `InnerContinuationPoints` is refused there, and the
+session is not created. A custom `ISession` that returns a store of its own
+is no longer supported (see
+[One session type, one session manager](#one-session-type-one-session-manager)).
+
 ```csharp
 public sealed class AuditingContinuationPoints(ISessionContinuationPoints inner)
     : IDelegatingSessionContinuationPoints
 {
     public ISessionContinuationPoints InnerContinuationPoints => inner;
 
-    public void SaveHistory(OperationContext context, IHistoryContinuationPoint point)
+    public ValueTask SaveHistoryAsync(
+        OperationContext context,
+        IHistoryContinuationPoint point,
+        CancellationToken cancellationToken = default)
     {
         // audit, then pass the call and its context on unchanged
-        inner.SaveHistory(context, point);
+        return inner.SaveHistoryAsync(context, point, cancellationToken);
     }
 
     // ... forward the other members the same way
+}
+```
+
+### One session type, one session manager
+
+In 2.1 the server runs every session through the `Session` that a
+`SessionManager` created. The runtime keeps state that the public `ISession`
+contract cannot express (authorization epochs, identity generations, the
+close claim, EphemeralKey use, request-bound history continuation points), and
+in 2.0 it served other `ISession` implementations with weaker guarantees.
+2.1 drops that support:
+
+- `Session` is `sealed` and its constructors are internal.
+- An `ISession` that no `SessionManager` created is treated as an unknown
+  session: it gets no notification authorization, its notifications and
+  sampled reads are denied, and the server never claims it for closing.
+- A session manager must derive from `SessionManager`.
+  `AddSessionManager<TManager>` requires `TManager : SessionManager`, the
+  factory overload and `ISessionManagerFactory.Create` return
+  `SessionManager`, and a registered `ISessionManager` of another type fails
+  server startup with `BadConfigurationError`.
+- `ISession` is a read-only view for node managers, event handlers and
+  diagnostics. It keeps `Id`, `SessionName`, `EndpointDescription`,
+  `SecureChannelId`, `ClientApplicationUri`, `ClientCertificate`,
+  `ServerCertificate`, `Identity`, `EffectiveIdentity`, `IdentityToken`,
+  `Activated`, `IsClosing`, `HasExpired`, `ClientLastContactTime`,
+  `PreferredLocales`, `ReadDiagnostics` and `ContinuationPoints`. The members
+  that change a session or take part in authorizing it are internal to
+  `Session`: `InitializeAsync`, `Activate`, `CloseAsync`,
+  `ValidateBeforeActivateAsync`, `ValidateRequest`, `ValidateDiagnosticInfo`,
+  `MarkIdentityStale`, `RefreshEffectiveIdentity`,
+  `TryRefreshEffectiveIdentity`, `CaptureIdentityRefreshSnapshot`,
+  `IsIdentityStale`, `UpdateDiagnostics`, `UpdateLocaleIds`,
+  `SetUserTokenSecurityPolicy`, `GetNewEphemeralKey`, `IsSecureChannelValid`,
+  `ClientNonce` and `LastContactTickCount`. `ISession` no longer extends
+  `IDisposable`; the session manager disposes the sessions it created.
+- `ISessionManager` is the view that node managers and hosts read: the
+  sessions (`GetSessions`, `GetSession`), the five session events and
+  `RaiseSessionDiagnosticsChangedEvent`. The session services
+  (`CreateSessionAsync`, `ActivateSessionAsync`, `CloseSessionAsync`,
+  `ValidateRequestAsync`), `StartupAsync`, `ShutdownAsync` and
+  `ClearAuthenticationLockouts` are members of `SessionManager` only, and
+  `ISessionManager` no longer extends `IDisposable`.
+  `CreateSessionResult.Session` is a `Session`.
+- To let a role change reach the sessions, use the role manager
+  (`IRoleManager.RoleConfigurationChanged`) instead of calling
+  `MarkIdentityStale`; the session manager marks its sessions stale.
+
+| 2.0 | 2.1 |
+| --- | --- |
+| `override ISession CreateSession(context, server, …, maxContinuationPoints)` (15 parameters) | `override SessionCreationParameters ConfigureNewSession(SessionCreationParameters parameters)`, returning `parameters with { … }` |
+| Setting `Session.RequestedId` or the original server certificate after `CreateSession` | `SessionCreationParameters.RequestedId` and `OriginalServerCertificate` |
+| `override ValueTask<ISession?> RestoreSessionAsync(…)` | `override ValueTask<Session?> RestoreSessionAsync(…)`; build the session with the protected `CreateSession(SessionCreationParameters)` and return it uninitialized; the manager initializes it before admitting it |
+| A custom `ISession` whose `ContinuationPoints` wraps the built-in store | `override ISessionContinuationPoints WrapContinuationPoints(ISession session, ISessionContinuationPoints continuationPoints)` |
+| Deriving from `Session` to override `ValidateRequest`, `ValidateDiagnosticInfo`, `GetNewEphemeralKey`, `SetUserTokenSecurityPolicy` or `IsSecureChannelValid` | the admission hooks of `SessionManager` (`ValidateSessionRequestAdmissionAsync`, `AdmitActivationAsync`, `ReevaluateIdentityIfStale`) |
+| A custom `ISessionManager` | a class that derives from `SessionManager` |
+
+```csharp
+public sealed class ReplicaSessionManager(
+    IServerInternal server, ApplicationConfiguration configuration)
+    : SessionManager(server, configuration)
+{
+    protected override SessionCreationParameters ConfigureNewSession(
+        SessionCreationParameters parameters)
+    {
+        // a SessionId that is unique across the replicas of the server set
+        return parameters with { RequestedId = new NodeId(Guid.NewGuid(), 2) };
+    }
 }
 ```
 
@@ -897,9 +1024,12 @@ synchronous `MethodState.Call`, the data change and event members that moved
 off the server `MonitoredItem`, `AddSecurityConfiguration(string, ...)` on
 the `ApplicationConfigurationBuilder` class, and the certificate store-type
 lookups (`ICertificateStoreType`, `GetCertificateStoreTypeByName`,
-`RegisteredStoreTypeNames`), and the `DiagnosticsNodeManager` and
+`RegisteredStoreTypeNames`), the `DiagnosticsNodeManager` and
 `ConfigurationNodeManager` classes, accessors and interface members, which
-forward to `ServerNodeManager` and its services. Code that built against 2.0.3
+forward to `ServerNodeManager` and its services, and the synchronous history
+continuation members (`OperationContext.SaveHistoryContinuationPoint`,
+`RestoreHistoryContinuationPoint`, `HistorianDispatcher.ReleaseContinuationPoint`).
+Code that built against 2.0.3
 without warnings then builds against 2.1, and the warnings name the
 replacements. API that 2.0.3 already marked `[Obsolete]` is not restored,
 except the synchronous node manager base class `CustomNodeManager2` (its

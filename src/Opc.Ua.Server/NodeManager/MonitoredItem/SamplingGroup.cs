@@ -730,6 +730,12 @@ namespace Opc.Ua.Server
 
             // read values.
             await m_nodeManager.ReadAsync(context, 0, operations, cancellationToken).ConfigureAwait(false);
+            for (int ii = 0; ii < count; ii++)
+            {
+                values[ii] = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                    m_nodeManager, context, itemsToRead[ii].NodeId, itemsToRead[ii].AttributeId, values[ii],
+                    cancellationToken).ConfigureAwait(false);
+            }
 
             ServerSystemContext systemContext = GetSampleSystemContext(context);
             // update monitored items, unless the group stopped while reading: its items
@@ -783,7 +789,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Checks that a sampling pass still belongs to the current item owner.
+        /// Checks that a sampling pass still belongs to the current item owner. A session that no
+        /// <see cref="SessionManager"/> created never owns a pass.
         /// </summary>
         private static bool IsCurrentOwner(ISampledDataChangeMonitoredItem item, OperationContext context)
         {
@@ -793,8 +800,9 @@ namespace Opc.Ua.Server
                 (session is null ||
                 (context.ChannelContext?.SecureChannelId ?? string.Empty) ==
                     (session.SecureChannelId ?? string.Empty)) &&
-                (session is not Session concreteSession ||
-                    ReferenceEquals(context.NotificationAuthorization, concreteSession.NotificationAuthorization));
+                (session is null ||
+                    (Session.Resolve(session) is { } runtime &&
+                        ReferenceEquals(context.NotificationAuthorization, runtime.NotificationAuthorization)));
         }
 
         /// <summary>
@@ -812,8 +820,6 @@ namespace Opc.Ua.Server
                 ReferenceEquals(verdict.ReadNode, node) &&
                 verdict.Epoch == PermissionEpoch &&
                 IsCurrentOwner(item, context) &&
-                (item.Session is Session ||
-                    verdict.IdentityGeneration == (item.Session?.CaptureIdentityRefreshSnapshot().Generation ?? 0)) &&
                 MonitoredReadVerdict.TryReuse(
                     verdict.Read, m_server, m_nodeManager, node, item.AttributeId,
                     MonitoredReadInputs.Capture(item.Session, node), out result);
@@ -836,7 +842,17 @@ namespace Opc.Ua.Server
             ServiceResult permission,
             CancellationToken cancellationToken)
         {
-            if (ServiceResult.IsBad(permission) || node == null)
+            if (ServiceResult.IsBad(permission))
+            {
+                return (permission, null, 0);
+            }
+            // A session that no SessionManager created is an unknown session: no grants,
+            // also for a provider-specific handle.
+            if (item.Session is not null && Session.Resolve(item.Session) is null)
+            {
+                return (StatusCodes.BadUserAccessDenied, null, 0);
+            }
+            if (node == null)
             {
                 // Provider-specific non-NodeState handles retain their existing Read and role validation contracts.
                 return (permission, null, 0);
@@ -846,21 +862,20 @@ namespace Opc.Ua.Server
                 while (true)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (!IsCurrentOwner(item, readContext) || item.Session?.IsIdentityStale == true)
+                    // A session that no SessionManager created is an unknown session: no grants.
+                    if (!IsCurrentOwner(item, readContext) ||
+                        item.Session?.HasStaleIdentity() == true ||
+                        (item.Session is not null && Session.Resolve(item.Session) is null))
                     {
                         return (StatusCodes.BadUserAccessDenied, null, 0);
                     }
                     MonitoredReadInputs inputs = MonitoredReadInputs.Capture(item.Session, node);
                     long epoch = PermissionEpoch;
-                    long identityGeneration = item.Session is Session
-                        ? 0 : item.Session?.CaptureIdentityRefreshSnapshot().Generation ?? 0;
                     m_metrics?.VerdictValidated(NodeManagerMetrics.SampledPath);
                     (ServiceResult result, MonitoredReadVerdict? verdict) = await MonitoredReadVerdict.ValidateAsync(
                         m_server, m_nodeManager, node, systemContext, item.AttributeId, inputs, cancellationToken)
                         .ConfigureAwait(false);
                     if (IsCurrentOwner(item, readContext) &&
-                        (item.Session is Session ||
-                            identityGeneration == (item.Session?.CaptureIdentityRefreshSnapshot().Generation ?? 0)) &&
                         inputs.IsCurrent(item.Session, node) &&
                         epoch == PermissionEpoch)
                     {
@@ -1329,6 +1344,8 @@ namespace Opc.Ua.Server
                 }
 
                 m_readValueIds = readValueIds;
+                m_samplesUserWriteMask = Array.Exists(
+                    readValueIds, static read => read.AttributeId == Attributes.UserWriteMask);
                 m_values = new DataValue[items.Length];
                 m_errors = new ServiceResult[items.Length];
                 m_handles = new NodeHandle?[items.Length];
@@ -1498,10 +1515,20 @@ namespace Opc.Ua.Server
                 await m_group.m_nodeManager.ReadAsync(
                     context, 0, new ReadOnlyMemory<ReadOperation>(m_operations, 0, operationCount), cancellationToken).ConfigureAwait(false);
 
+                for (int ii = 0; m_samplesUserWriteMask && ii < items.Length; ii++)
+                {
+                    if (m_enabled[ii])
+                    {
+                        m_values[ii] = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                            m_group.m_nodeManager, context, m_readValueIds[ii].NodeId, m_readValueIds[ii].AttributeId,
+                            m_values[ii], cancellationToken).ConfigureAwait(false);
+                    }
+                }
+
                 long epoch = m_group.PermissionEpoch;
                 // local index ii is due when (offset + ii) % stride == cycle % stride.
                 int slice = (int)(((cycle % m_revalidationStride) - m_slotOffset + m_revalidationStride) % m_revalidationStride);
-                long identityGeneration = context.Session?.CaptureIdentityRefreshSnapshot().Generation ?? 0;
+                long identityGeneration = context.Session?.GetIdentityGeneration() ?? 0;
                 ServerSystemContext? systemContext = null;
 
                 // update monitored items, unless the group stopped while reading: its items
@@ -1569,7 +1596,7 @@ namespace Opc.Ua.Server
 
                     if (node != null &&
                         ServiceResult.IsGood(permissionResult) &&
-                        context.Session?.IsIdentityStale != true &&
+                        context.Session?.HasStaleIdentity() != true &&
                         m_group.TryReuseSampleReadAccess(items[ii], node, context, verdict, out ServiceResult? reused))
                     {
                         permissionResult = reused;
@@ -1629,7 +1656,7 @@ namespace Opc.Ua.Server
                     !ReferenceEquals(verdict.Identity, context.UserIdentity) ||
                     !ReferenceEquals(verdict.Handle, m_handles[index]) ||
                     !ServiceResult.IsGood(permissionResult) ||
-                    context.Session?.IsIdentityStale == true)
+                    context.Session?.HasStaleIdentity() == true)
                 {
                     return false;
                 }
@@ -1658,6 +1685,7 @@ namespace Opc.Ua.Server
             private readonly Func<Task> m_run;
             private readonly ISampledDataChangeMonitoredItem[] m_items;
             private readonly ReadValueId[] m_readValueIds;
+            private readonly bool m_samplesUserWriteMask;
             private readonly DataValue[] m_values;
             private readonly ServiceResult[] m_errors;
             private readonly NodeHandle?[] m_handles;

@@ -30,14 +30,17 @@ namespace Quickstarts.ReferenceServer
         /// <summary>
         /// Initializes the node manager.
         /// </summary>
+        /// <param name="server">The server.</param>
+        /// <param name="configuration">The application configuration.</param>
+        /// <param name="samplingPolicy">Which monitored items the shared sampler polls.</param>
         public ReferenceNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
-            bool useSamplingGroups = false)
+            ValueSamplingPolicy samplingPolicy = ValueSamplingPolicy.Auto)
             : base(
                   server,
                   configuration,
-                  useSamplingGroups,
+                  samplingPolicy,
                   server.Telemetry.CreateLogger<ReferenceNodeManager>(),
                   Namespaces.ReferenceServer)
         {
@@ -227,6 +230,12 @@ namespace Quickstarts.ReferenceServer
             SetPredefinedVariableValue(
                 "Scalar_Static_ArrayDynamic_UInteger",
                 Variant.From(CreateArray(10, i => (ulong)i).ToArrayOf()));
+            // A Decimal (i=50) value is an ExtensionObject whose TypeId is the DataType
+            // itself (Part 6 §5.1.10); the NodeSet2 model carries no value for it.
+            SetPredefinedVariableValue(
+                "Scalar_Static_Decimal",
+                Variant.FromStructure(new Opc.Ua.Decimal(
+                    BigInteger.Parse("12345678901234567890123456789", CultureInfo.InvariantCulture), 10)));
             SetPredefinedVariableValue("DataAccess_ArrayItemType_YArray", Variant.From(s_doubleArray));
             SetPredefinedVariableValue(
                 "DataAccess_ArrayItemType_XYArray",
@@ -258,6 +267,15 @@ namespace Quickstarts.ReferenceServer
                 {
                     { 0.0, 1.0, 2.0 },
                     { 3.0, 4.0, 5.0 }
+                })));
+
+            // Ten of the sixteen bits have a meaning; the ValidBits tell the client which.
+            SetPredefinedVariableValue(
+                "DataAccess_OptionSet_Features",
+                Variant.From(new ExtensionObject(new ReferenceFeaturesOptionSet
+                {
+                    Value = ByteString.From(0x05, 0x01),
+                    ValidBits = ByteString.From(0xFF, 0x03)
                 })));
 
             // MinimumSamplingInterval is an optional attribute (Part 3 §5.6.2). One static
@@ -355,7 +373,7 @@ namespace Quickstarts.ReferenceServer
             // The CTT (Monitor Value Change V2 020.js) skips a ByteString array
             // with any element shorter than four bytes. The random generator can
             // produce shorter values, so pad every element up to the minimum length.
-            if (variable.DataType == DataTypeIds.ByteString &&
+            if (variable.DataType == Opc.Ua.DataTypeIds.ByteString &&
                 variable.ValueRank == ValueRanks.OneDimension &&
                 value.TryGetValue(out ArrayOf<ByteString> byteStringArray))
             {
@@ -910,7 +928,7 @@ namespace Quickstarts.ReferenceServer
                 DisplayName = new LocalizedText(
                     "en",
                     "Structured Historical KeyValuePairs"),
-                DataType = DataTypeIds.KeyValuePair,
+                DataType = Opc.Ua.DataTypeIds.KeyValuePair,
                 ValueRank = ValueRanks.Scalar,
                 AccessLevel =
                     AccessLevels.CurrentRead |
@@ -1084,7 +1102,7 @@ namespace Quickstarts.ReferenceServer
         private static bool HasFixedHistorySegment(BaseVariableState variable)
         {
             DateTime fixedEnd = s_fixedHistoryStart.AddSeconds(FixedHistorySampleCount * 10);
-            return variable.DataType != DataTypeIds.DecimalDataType &&
+            return variable.DataType != Opc.Ua.DataTypeIds.Decimal &&
                 variable.ValueRank < ValueRanks.OneDimension &&
                 fixedEnd < DateTime.UtcNow.AddSeconds(-10000);
         }
@@ -1093,7 +1111,7 @@ namespace Quickstarts.ReferenceServer
         {
             NodeId nodeId = variable.NodeId;
             BuiltInType dataType = TypeInfo.GetBuiltInType(variable.DataType);
-            bool isStructure = variable.DataType == DataTypeIds.DecimalDataType;
+            bool isStructure = variable.DataType == Opc.Ua.DataTypeIds.Decimal;
             bool isMatrix = variable.ValueRank >= ValueRanks.TwoDimensions;
             bool isArray = variable.ValueRank == ValueRanks.OneDimension;
             DateTime now = DateTime.UtcNow;
@@ -1278,14 +1296,10 @@ namespace Quickstarts.ReferenceServer
 
         private static Variant CreateHistoricalStructureValue(int value)
         {
-            // Emit a structure (DecimalDataType) value per historical sample so
-            // the CTT "StructureNodeSupportingHistory" node returns encodeable
-            // structured data on History Read Raw.
-            return Variant.FromStructure(new DecimalDataType
-            {
-                Scale = 100,
-                Value = new BigInteger(value).ToByteString()
-            });
+            // Emit a Decimal (carried in an ExtensionObject, Part 6 §5.1.10) value
+            // per historical sample so the CTT "StructureNodeSupportingHistory"
+            // node returns encodeable structured data on History Read Raw.
+            return Variant.FromStructure(new Opc.Ua.Decimal(new BigInteger(value), 2));
         }
 
         private static T[] CreateArray<T>(int length, Func<int, T> factory)

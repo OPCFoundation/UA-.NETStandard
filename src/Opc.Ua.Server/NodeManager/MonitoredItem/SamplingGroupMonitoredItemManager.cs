@@ -10,9 +10,10 @@ using System.Threading.Tasks;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Manages the montioredItems for a NodeManager
+    /// The shared sampler of a node manager: sampling groups poll the values of the items
+    /// whose source cannot report changes. Used by <see cref="ValueMonitoringManager"/>.
     /// </summary>
-    public class SamplingGroupMonitoredItemManager :
+    internal class SamplingGroupMonitoredItemManager :
         IMonitoredItemManager,
         IMonitoredItemSourceManager,
         ICustomMonitoredItemManager
@@ -43,12 +44,24 @@ namespace Opc.Ua.Server
             IAsyncNodeManager nodeManager,
             IServerInternal server,
             SamplingGroupManager samplingGroupManager)
+            : this(nodeManager, server, samplingGroupManager, new ConcurrentDictionary<uint, IMonitoredItem>())
+        {
+        }
+
+        /// <summary>
+        /// Creates the sampler with an item table shared with the push half.
+        /// </summary>
+        internal SamplingGroupMonitoredItemManager(
+            IAsyncNodeManager nodeManager,
+            IServerInternal server,
+            SamplingGroupManager samplingGroupManager,
+            ConcurrentDictionary<uint, IMonitoredItem> monitoredItems)
         {
             m_nodeManager = nodeManager;
             m_server = server;
             m_samplingGroupManager = samplingGroupManager;
             MonitoredNodes = [];
-            MonitoredItems = new ConcurrentDictionary<uint, IMonitoredItem>();
+            MonitoredItems = monitoredItems;
         }
 
         /// <inheritdoc/>
@@ -380,10 +393,11 @@ namespace Opc.Ua.Server
                             m_nodeManager, node, subscriber, monitoredItem.AttributeId, cancellationToken)
                             .ConfigureAwait(false);
                     }
-                    if (ServiceResult.IsBad(authorization))
-                    {
-                        initialValue = DataValue.FromStatusCode(authorization.StatusCode);
-                    }
+                    initialValue = ServiceResult.IsBad(authorization)
+                        ? DataValue.FromStatusCode(authorization.StatusCode)
+                        : await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                            m_nodeManager, operation, node.NodeId, monitoredItem.AttributeId, initialValue,
+                            cancellationToken).ConfigureAwait(false);
                 }
 
                 if (MonitoredItemFastPath.TryGetNative(monitoredItem, out DataChangeMonitoredItem? concreteItem) &&

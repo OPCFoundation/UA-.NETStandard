@@ -235,6 +235,136 @@ namespace Opc.Ua.Server.Tests
                 Is.EqualTo(StatusCodes.BadAlreadyExists));
         }
 
+        [TestCase("")]
+        [TestCase(" ")]
+        [TestCase("not.a.uri")]
+        [TestCase("/relative/path")]
+        [TestCase("urn:has space")]
+        public void AddApplicationMalformedUriReturnsBadInvalidArgument(string applicationUri)
+        {
+            using var manager = new RoleManager();
+            ServiceResult result = manager.AddApplication(ObjectIds.WellKnownRole_Observer, applicationUri);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+            Assert.That(manager.GetRole(ObjectIds.WellKnownRole_Observer)!.Applications, Is.Empty);
+        }
+
+        [Test]
+        public void AddApplicationOverlongUriReturnsBadInvalidArgument()
+        {
+            using var manager = new RoleManager();
+            string uri = "urn:" + new string('a', 4096);
+            Assert.That(manager.AddApplication(ObjectIds.WellKnownRole_Observer, uri).StatusCode,
+                Is.EqualTo(StatusCodes.BadInvalidArgument));
+        }
+
+        [TestCase("https://host/%zz")]
+        [TestCase("urn:host:app%2")]
+        public void MalformedPercentEscapeReturnsBadInvalidArgument(string uri)
+        {
+            using var manager = new RoleManager();
+            Assert.That(manager.AddApplication(ObjectIds.WellKnownRole_Observer, uri).StatusCode,
+                Is.EqualTo(StatusCodes.BadInvalidArgument));
+            Assert.That(manager.AddEndpoint(
+                ObjectIds.WellKnownRole_Observer, new EndpointType { EndpointUrl = uri }).StatusCode,
+                Is.EqualTo(StatusCodes.BadInvalidArgument));
+        }
+
+        [Test]
+        public void ConfiguredRoleWithInvalidApplicationIsRejectedWithoutChangingRoles()
+        {
+            var role = new RoleDefinitionOptions { Name = BrowseNames.WellKnownRole_Observer };
+            role.Identities.Add(new RoleIdentityMappingOptions
+            {
+                CriteriaType = IdentityCriteriaType.AuthenticatedUser
+            });
+            role.Applications.Add("not a uri");
+            AssertConfigurationRejected(role);
+        }
+
+        [Test]
+        public void ConfiguredRoleWithInvalidEndpointIsRejectedWithoutChangingRoles()
+        {
+            var role = new RoleDefinitionOptions { Name = BrowseNames.WellKnownRole_Observer };
+            role.Identities.Add(new RoleIdentityMappingOptions
+            {
+                CriteriaType = IdentityCriteriaType.AuthenticatedUser
+            });
+            role.Endpoints.Add(new EndpointType { EndpointUrl = "localhost" });
+            AssertConfigurationRejected(role);
+        }
+
+        [Test]
+        public void ConfiguredRoleWithValidRestrictionsIsApplied()
+        {
+            var role = new RoleDefinitionOptions { Name = BrowseNames.WellKnownRole_Observer };
+            role.Applications.Add("urn:opcfoundation.org:app");
+            role.Endpoints.Add(new EndpointType { EndpointUrl = "opc.tcp://localhost:4840" });
+            var options = new RoleConfigurationOptions();
+            options.Roles.Add(role);
+            using var manager = new RoleManager { PendingConfiguration = options };
+
+            manager.ApplyPendingConfiguration(namespaces: null);
+
+            RoleEntry entry = manager.GetRole(ObjectIds.WellKnownRole_Observer)!;
+            Assert.That(entry.Applications, Has.Count.EqualTo(1));
+            Assert.That(entry.Endpoints, Has.Count.EqualTo(1));
+        }
+
+        private static void AssertConfigurationRejected(RoleDefinitionOptions invalidRole)
+        {
+            // A valid role in front of the invalid one must not be applied either.
+            var validRole = new RoleDefinitionOptions { Name = BrowseNames.WellKnownRole_Operator };
+            validRole.Identities.Add(new RoleIdentityMappingOptions
+            {
+                CriteriaType = IdentityCriteriaType.AuthenticatedUser
+            });
+            var options = new RoleConfigurationOptions();
+            options.Roles.Add(validRole);
+            options.Roles.Add(invalidRole);
+            using var manager = new RoleManager { PendingConfiguration = options };
+
+            Assert.That(() => manager.ApplyPendingConfiguration(namespaces: null),
+                Throws.InvalidOperationException.With.Message.Contains(invalidRole.Name));
+            Assert.That(manager.GetRole(ObjectIds.WellKnownRole_Observer)!.Identities, Is.Empty);
+            Assert.That(manager.GetRole(ObjectIds.WellKnownRole_Operator)!.Identities, Is.Empty);
+        }
+
+        [TestCase("urn:opcfoundation.org:app")]
+        [TestCase("http://example.com/app")]
+        public void AddApplicationWellFormedUriSucceeds(string applicationUri)
+        {
+            using var manager = new RoleManager();
+            Assert.That(ServiceResult.IsGood(
+                manager.AddApplication(ObjectIds.WellKnownRole_Observer, applicationUri)), Is.True);
+        }
+
+        [TestCase("localhost")]
+        [TestCase("tcp.opc://localhost:4840")]
+        [TestCase("://:4840")]
+        [TestCase("& ping localhost")]
+        [TestCase("urn:not-an-endpoint")]
+        [TestCase("opc.tcp://")]
+        public void AddEndpointMalformedUrlReturnsBadInvalidArgument(string endpointUrl)
+        {
+            using var manager = new RoleManager();
+            ServiceResult result = manager.AddEndpoint(
+                ObjectIds.WellKnownRole_Observer, new EndpointType { EndpointUrl = endpointUrl });
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+            Assert.That(manager.GetRole(ObjectIds.WellKnownRole_Observer)!.Endpoints, Is.Empty);
+        }
+
+        [TestCase("opc.tcp://localhost:4840")]
+        [TestCase("opc.tcp://[::1]:4840/path")]
+        [TestCase("opc.https://host/ua")]
+        [TestCase("https://host:443")]
+        [TestCase("opc.wss://host:443")]
+        public void AddEndpointWellFormedUrlSucceeds(string endpointUrl)
+        {
+            using var manager = new RoleManager();
+            Assert.That(ServiceResult.IsGood(manager.AddEndpoint(
+                ObjectIds.WellKnownRole_Observer, new EndpointType { EndpointUrl = endpointUrl })), Is.True);
+        }
+
         [Test]
         public void AddEndpoint_DuplicateEndpoint_ReturnsBadAlreadyExists()
         {
