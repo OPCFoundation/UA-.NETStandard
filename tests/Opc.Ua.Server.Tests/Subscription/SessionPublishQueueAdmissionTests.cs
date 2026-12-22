@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests
@@ -194,14 +195,13 @@ namespace Opc.Ua.Server.Tests
             server.SetupGet(s => s.ServerUris).Returns(new StringTable());
             server.SetupGet(s => s.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
 
-            var identity = new UserIdentity();
-            var session = new Mock<ISession>();
-            session.SetupGet(s => s.Id).Returns(new NodeId(1));
-            session.SetupGet(s => s.Identity).Returns(identity);
-            session.SetupGet(s => s.IdentityToken).Returns(identity.TokenHandler);
-            session.SetupGet(s => s.ClientApplicationUri).Returns("urn:publish-admission");
-            session.Setup(s => s.IsSecureChannelValid("channel")).Returns(true);
-            return (server.Object, session.Object);
+            Session session = TestSessions.Create(
+                server.Object,
+                new UserIdentity(),
+                sessionId: new NodeId(1),
+                secureChannelId: "channel",
+                clientApplicationUri: "urn:publish-admission");
+            return (server.Object, session);
         }
 
         /// <summary>

@@ -147,7 +147,7 @@ namespace Opc.Ua
         /// Stops monitoring a lifetime. A lifetime that is not monitored (any more) is ignored.
         /// </summary>
         /// <param name="lifetime">The lifetime.</param>
-        public void Remove(RequestLifetime lifetime)
+        public static void Remove(RequestLifetime lifetime)
         {
             Shard? shard = Volatile.Read(ref lifetime.m_monitorShard);
             if (shard == null)

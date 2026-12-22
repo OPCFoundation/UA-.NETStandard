@@ -42,7 +42,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
     [SetCulture("en-us")]
     [SetUICulture("en-us")]
     [Category("Integration")]
-    public sealed partial class WotRegistryLifecycleTests
+    public sealed partial class WotRegistryLifecycleTests : IAsyncDisposable
     {
         private const double kMaxAge = 10000;
         private const string kModelNamespaceUri = "urn:wot:e2e:sensor";
@@ -117,8 +117,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         /// <summary>
         /// Closes client sessions, stops the test server, and releases the registry fixtures and files.
         /// </summary>
-        [TearDown]
-        public async Task TearDownAsync()
+        public async ValueTask DisposeAsync()
         {
             await CloseActiveSessionAsync().ConfigureAwait(false);
 

@@ -23,6 +23,8 @@ namespace Opc.Ua.Server.Tests
     {
         private Mock<IServerInternal> m_serverMock;
         private Mock<ISession> m_sessionMock;
+        private Opc.Ua.Server.Session m_session;
+        private readonly List<Opc.Ua.Server.Session> m_ownedSessions = [];
         private Mock<IServerNodeManager> m_serverNodeManagerMock;
         private Mock<IServerDiagnostics> m_diagnosticsMock;
         private Mock<IServerCapabilitiesRegistry> m_capabilitiesMock;
@@ -77,13 +79,13 @@ namespace Opc.Ua.Server.Tests
                     ApplicationUri = "urn:localhost:opcfoundation.org:SubscriptionTests"
                 }
             };
-            m_sessionMock
-                .Setup(s => s.UpdateDiagnostics(
-                    It.IsAny<Action<SessionDiagnosticsDataType>>()))
-                .Callback<Action<SessionDiagnosticsDataType>>(
-                    update => update(sessionDiagnostics));
             m_sessionMock.Setup(s => s.ClientApplicationUri)
                 .Returns(() => sessionDiagnostics.ClientDescription?.ApplicationUri);
+            m_session = TestSessions.Create(
+                m_serverMock.Object,
+                identity,
+                sessionId: new NodeId(Guid.NewGuid()),
+                clientApplicationUri: "urn:localhost:opcfoundation.org:SubscriptionTests");
 
             m_diagnosticsMock
                 .Setup(d => d.CreateSubscriptionDiagnosticsAsync(
@@ -91,6 +93,35 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<SubscriptionDiagnosticsDataType>(),
                     It.IsAny<DiagnosticsUpdateHandler>()))
                 .ReturnsAsync(new NodeId(1));
+        }
+
+        [TearDown]
+        public void TearDownSessions()
+        {
+            m_session?.Dispose();
+            foreach (Opc.Ua.Server.Session session in m_ownedSessions)
+            {
+                session.Dispose();
+            }
+            m_ownedSessions.Clear();
+        }
+
+        /// <summary>
+        /// Creates an activated session that the server runs; it is disposed after the test.
+        /// </summary>
+        private Opc.Ua.Server.Session CreateTestSession(
+            IUserIdentity identity,
+            string? clientApplicationUri = null,
+            string secureChannelId = "test-channel")
+        {
+            Opc.Ua.Server.Session session = TestSessions.Create(
+                m_serverMock.Object,
+                identity,
+                sessionId: new NodeId(Guid.NewGuid()),
+                secureChannelId: secureChannelId,
+                clientApplicationUri: clientApplicationUri);
+            m_ownedSessions.Add(session);
+            return session;
         }
 
         private Subscription CreateSubscription(
@@ -101,6 +132,25 @@ namespace Opc.Ua.Server.Tests
             return new Subscription(
                 m_serverMock.Object,
                 m_sessionMock.Object,
+                subscriptionId: 1,
+                publishingInterval: publishingInterval,
+                maxLifetimeCount: 10,
+                maxKeepAliveCount: 5,
+                maxNotificationsPerPublish: maxNotificationsPerPublish,
+                priority: 0,
+                publishingEnabled: true,
+                maxMessageCount: 10,
+                timeProvider: timeProvider);
+        }
+
+        private Subscription CreateRuntimeSubscription(
+            double publishingInterval = 1000,
+            uint maxNotificationsPerPublish = 0,
+            TimeProvider? timeProvider = null)
+        {
+            return new Subscription(
+                m_serverMock.Object,
+                m_session,
                 subscriptionId: 1,
                 publishingInterval: publishingInterval,
                 maxLifetimeCount: 10,
@@ -393,11 +443,6 @@ namespace Opc.Ua.Server.Tests
                     ApplicationUri = "urn:localhost:opcfoundation.org:SubscriptionTests"
                 }
             };
-            session
-                .Setup(s => s.UpdateDiagnostics(
-                    It.IsAny<Action<SessionDiagnosticsDataType>>()))
-                .Callback<Action<SessionDiagnosticsDataType>>(
-                    update => update(diagnostics));
             session.Setup(s => s.ClientApplicationUri)
                 .Returns(() => diagnostics.ClientDescription?.ApplicationUri);
         }
@@ -467,9 +512,12 @@ namespace Opc.Ua.Server.Tests
             Subscription Subscription,
             OperationContext SourceContext,
             OperationContext DestinationContext,
-            Mock<ISession> DestinationSession);
+            ISession DestinationSession,
+            ISession SourceSession);
 
-        private async Task<TransferFixture> CreateTransferSubscriptionAsync()
+        private async Task<TransferFixture> CreateTransferSubscriptionAsync(
+            bool runtimeSource = false,
+            string sourceChannelId = "test-channel")
         {
             var configuration = new ApplicationConfiguration
             {
@@ -485,26 +533,18 @@ namespace Opc.Ua.Server.Tests
             m_sessionMock.SetupGet(session => session.Identity).Returns(identity);
             m_sessionMock.SetupGet(session => session.IdentityToken).Returns(identity.TokenHandler);
             m_sessionMock.SetupGet(session => session.IsClosing).Returns(false);
-            var destinationSession = new Mock<ISession>();
-            destinationSession.SetupGet(session => session.Id)
-                .Returns(new NodeId(Guid.NewGuid()));
-            destinationSession.SetupGet(session => session.EffectiveIdentity).Returns(identity);
-            destinationSession.SetupGet(session => session.Identity).Returns(identity);
-            destinationSession.SetupGet(session => session.IdentityToken)
-                .Returns(identity.TokenHandler);
-            SessionDiagnosticsDataType destinationDiagnostics = CreateSessionDiagnostics();
-            destinationSession.SetupGet(session => session.ClientApplicationUri)
-                .Returns(() => destinationDiagnostics.ClientDescription?.ApplicationUri);
-            destinationSession
-                .Setup(session => session.UpdateDiagnostics(
-                    It.IsAny<Action<SessionDiagnosticsDataType>>()))
-                .Callback<Action<SessionDiagnosticsDataType>>(
-                    update => update(destinationDiagnostics));
+            Opc.Ua.Server.Session destinationSession = CreateTestSession(
+                identity, secureChannelId: "destination-channel");
+
+            // a source the server runs delivers notifications; the mock source lets a test drive its closing state.
+            ISession sourceSession = runtimeSource
+                ? CreateTestSession(identity, secureChannelId: sourceChannelId)
+                : m_sessionMock.Object;
             var sourceContext = new OperationContext(
-                m_sessionMock.Object,
+                sourceSession,
                 DiagnosticsMasks.None);
             var destinationContext = new OperationContext(
-                destinationSession.Object,
+                destinationSession,
                 DiagnosticsMasks.None);
 
             CreateSubscriptionResponse created = await manager.CreateSubscriptionAsync(
@@ -528,7 +568,8 @@ namespace Opc.Ua.Server.Tests
                 (Subscription)subscription,
                 sourceContext,
                 destinationContext,
-                destinationSession);
+                destinationSession,
+                sourceSession);
         }
 
         private static async ValueTask DeleteSubscriptionAndSignalAsync(
@@ -669,7 +710,7 @@ namespace Opc.Ua.Server.Tests
         public async Task PublishTimerKeepsQueuedMessagesReadyUntilDrainedAsync(bool eventNotifications)
         {
             var clock = new FakeTimeProvider();
-            using Subscription subscription = CreateSubscription(
+            using Subscription subscription = CreateRuntimeSubscription(
                 publishingInterval: 100,
                 maxNotificationsPerPublish: 1,
                 timeProvider: clock);
@@ -678,7 +719,7 @@ namespace Opc.Ua.Server.Tests
                 ? CreateEventMonitoredItem(1, 3, limits).Object
                 : CreateDataChangeMonitoredItem(1, 3, limits).Object;
             await RegisterMonitoredItemsAsync(subscription, item).ConfigureAwait(false);
-            using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
 
             for (uint sequence = 1; sequence <= 3; sequence++)
             {
@@ -706,7 +747,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task PublishTimerExpiredTriggeringCorrectlyTriggersAndPublishesAsync()
         {
-            using Subscription subscription = CreateSubscription(1000);
+            using Subscription subscription = CreateRuntimeSubscription(1000);
             ResetKeepAlive(subscription);
             SetExpiryTime(subscription, TimeProvider.System.GetTimestampMilliseconds() - 100);
 
@@ -772,7 +813,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task PublishMultipleTimesWithMaxMessageCountAsync()
         {
-            using var subscription = new Subscription(m_serverMock.Object, m_sessionMock.Object, 1, 100, 1000, 10, 1, 0, true, 2);
+            using var subscription = new Subscription(m_serverMock.Object, m_session, 1, 100, 1000, 10, 1, 0, true, 2);
             var itemMock = new Mock<ISampledDataChangeMonitoredItem>().WithDataChangeFacet();
             itemMock.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
 
@@ -816,7 +857,7 @@ namespace Opc.Ua.Server.Tests
             var messages = new List<NotificationMessage>();
 
             // First publish
-            var ctx1 = new OperationContext(m_sessionMock.Object, new DiagnosticsMasks());
+            var ctx1 = new OperationContext(m_session, new DiagnosticsMasks());
             NotificationMessage message = subscription.Publish(ctx1, out ArrayOf<uint> availableSequenceNumbers, out bool moreNotifications1)!;
             messages.Add(message!);
 
@@ -846,7 +887,7 @@ namespace Opc.Ua.Server.Tests
         {
             var timeProvider = new FakeTimeProvider(
                 new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
-            using Subscription subscription = CreateSubscription(
+            using Subscription subscription = CreateRuntimeSubscription(
                 publishingInterval: 100,
                 maxNotificationsPerPublish: 0,
                 timeProvider);
@@ -869,7 +910,7 @@ namespace Opc.Ua.Server.Tests
                 subscription.PublishTimerExpired(),
                 Is.EqualTo(PublishingState.NotificationsAvailable));
 
-            var context = new OperationContext(m_sessionMock.Object, new DiagnosticsMasks());
+            var context = new OperationContext(m_session, new DiagnosticsMasks());
             NotificationMessage message = subscription.Publish(
                 context,
                 out _,
@@ -902,7 +943,7 @@ namespace Opc.Ua.Server.Tests
         {
             var clock = new FakeTimeProvider();
             using var subscription = new Subscription(
-                m_serverMock.Object, m_sessionMock.Object, 1, 100, 1000, 10, 10, 0, true, maxMessageCount, clock);
+                m_serverMock.Object, m_session, 1, 100, 1000, 10, 10, 0, true, maxMessageCount, clock);
             int itemCount = valuesPerItem == 1 ? 151 : 6;
             var items = new IMonitoredItem[itemCount];
             var expected = new List<(uint Handle, int Value)>();
@@ -921,7 +962,7 @@ namespace Opc.Ua.Server.Tests
             await RegisterMonitoredItemsAsync(subscription, items).ConfigureAwait(false);
             clock.Advance(TimeSpan.FromMilliseconds(101));
             Assert.That(subscription.PublishTimerExpired(), Is.EqualTo(PublishingState.NotificationsAvailable));
-            using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
             var received = new List<(uint Handle, int Value)>();
             uint expectedSequenceNumber = 1;
             bool moreNotifications;
@@ -1009,8 +1050,8 @@ namespace Opc.Ua.Server.Tests
         [TestCase("Dispose", false)]
         public async Task ForeignItemCleanupUsesItsClaimedGenerationAsync(string cleanup, bool hasOwner)
         {
-            using Subscription subscription = CreateSubscription();
-            using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            using Subscription subscription = CreateRuntimeSubscription();
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
             IAsyncNodeManager originalManager = new Mock<IAsyncNodeManager>().Object;
             NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(m_serverMock.Object);
             NodeManagerGeneration original = generations.GetOrCreate(originalManager);
@@ -1057,8 +1098,8 @@ namespace Opc.Ua.Server.Tests
             bool failDelete,
             bool abortedRestore)
         {
-            using Subscription subscription = CreateSubscription();
-            using var caller = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            using Subscription subscription = CreateRuntimeSubscription();
+            using var caller = new OperationContext(m_session, DiagnosticsMasks.None);
             Mock<IDataChangeMonitoredItem> item = CreateDataChangeMonitoredItem(7, 1, []);
             await RegisterMonitoredItemsAsync(subscription, item.Object).ConfigureAwait(false);
             var routing = new NodeManagerRoutingTable();
@@ -1110,8 +1151,8 @@ namespace Opc.Ua.Server.Tests
         [TestCase("diagnostics-stopping")]
         public async Task DeleteCleansDetachedItemsDespiteDiagnosticsCancellationOrStopAsync(string failure)
         {
-            using Subscription subscription = CreateSubscription();
-            using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
+            using Subscription subscription = CreateRuntimeSubscription();
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
             using var cancellation = new CancellationTokenSource();
             var calls = new List<string>();
             Mock<IDataChangeMonitoredItem> item = CreateDataChangeMonitoredItem(7, 1, []);
@@ -1171,7 +1212,7 @@ namespace Opc.Ua.Server.Tests
         {
             var timeProvider = new FakeTimeProvider(
                 new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
-            using Subscription subscription = CreateSubscription(
+            using Subscription subscription = CreateRuntimeSubscription(
                 publishingInterval: 100,
                 maxNotificationsPerPublish: 2,
                 timeProvider);
@@ -1199,7 +1240,7 @@ namespace Opc.Ua.Server.Tests
                 subscription.PublishTimerExpired(),
                 Is.EqualTo(PublishingState.NotificationsAvailable));
 
-            var context = new OperationContext(m_sessionMock.Object, new DiagnosticsMasks());
+            var context = new OperationContext(m_session, new DiagnosticsMasks());
             NotificationMessage firstMessage = subscription.Publish(
                 context,
                 out _,
@@ -1261,7 +1302,7 @@ namespace Opc.Ua.Server.Tests
                 m_serverMock.Object,
                 configuration);
 
-            var context = new OperationContext(m_sessionMock.Object, new DiagnosticsMasks());
+            var context = new OperationContext(m_session, new DiagnosticsMasks());
             CreateSubscriptionResponse response = await manager.CreateSubscriptionAsync(
                 context,
                 requestedPublishingInterval: 1000,
@@ -1325,7 +1366,7 @@ namespace Opc.Ua.Server.Tests
                     ServerConfiguration = new ServerConfiguration()
                 },
                 impostor.Object);
-            var context = new OperationContext(m_sessionMock.Object, new DiagnosticsMasks());
+            var context = new OperationContext(m_session, new DiagnosticsMasks());
 
             ServiceResultException exception = await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await manager.CreateSubscriptionAsync(
@@ -1491,11 +1532,6 @@ namespace Opc.Ua.Server.Tests
             SessionDiagnosticsDataType destinationDiagnostics = CreateSessionDiagnostics();
             destinationSession.SetupGet(session => session.ClientApplicationUri)
                 .Returns(() => destinationDiagnostics.ClientDescription?.ApplicationUri);
-            destinationSession
-                .Setup(session => session.UpdateDiagnostics(
-                    It.IsAny<Action<SessionDiagnosticsDataType>>()))
-                .Callback<Action<SessionDiagnosticsDataType>>(
-                    update => update(destinationDiagnostics));
             var sourceContext = new OperationContext(
                 m_sessionMock.Object,
                 DiagnosticsMasks.None);
@@ -1575,7 +1611,8 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task TransferClaimsSourceBeforeCallbacksAndBlocksStalePublishAsync()
         {
-            TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);
+            TransferFixture fixture = await CreateTransferSubscriptionAsync(
+                runtimeSource: true, sourceChannelId: "source-channel").ConfigureAwait(false);
             using SubscriptionManager manager = fixture.Manager;
             Subscription subscription = fixture.Subscription;
             SessionPublishQueue sourceQueue = GetPublishQueue(
@@ -1586,9 +1623,6 @@ namespace Opc.Ua.Server.Tests
             SetExpiryTime(
                 subscription,
                 TimeProvider.System.GetTimestampMilliseconds() - 100);
-            m_sessionMock
-                .Setup(session => session.IsSecureChannelValid("source-channel"))
-                .Returns(true);
             IReadOnlyList<SessionPublishQueue.QueuedSubscription> staleSnapshot =
                 sourceQueue.CapturePublishTimerSnapshot();
             using var publishCancellation = new CancellationTokenSource();
@@ -1676,7 +1710,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(transferred.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(
                     subscription.Session,
-                    Is.SameAs(fixture.DestinationSession.Object));
+                    Is.SameAs(fixture.DestinationSession));
             });
             Assert.DoesNotThrow(
                 () => subscription.ResendData(fixture.DestinationContext));
@@ -1685,7 +1719,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task TransferInitialValueIsPublishedOnlyByDestinationAsync()
         {
-            TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);
+            TransferFixture fixture = await CreateTransferSubscriptionAsync(runtimeSource: true).ConfigureAwait(false);
             using SubscriptionManager manager = fixture.Manager;
             Subscription subscription = fixture.Subscription;
             using var queueFactory = new MonitoredItemQueueFactory(m_telemetry);
@@ -1839,7 +1873,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task TransferFallbackAppliesInitialValueExactlyOnceAsync()
         {
-            TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);
+            TransferFixture fixture = await CreateTransferSubscriptionAsync(runtimeSource: true).ConfigureAwait(false);
             using SubscriptionManager manager = fixture.Manager;
             Subscription subscription = fixture.Subscription;
             using var queueFactory = new MonitoredItemQueueFactory(m_telemetry);
@@ -1997,7 +2031,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(transferred.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(
                     subscription.Session,
-                    Is.SameAs(fixture.DestinationSession.Object));
+                    Is.SameAs(fixture.DestinationSession));
                 Assert.That(
                     manager.TryGetSubscription(subscription.Id, out _),
                     Is.True);
@@ -2009,7 +2043,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task FirstPublishAfterTransferOfAbandonedSubscriptionReturnsQueuedDataAsync()
         {
-            TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);
+            TransferFixture fixture = await CreateTransferSubscriptionAsync(runtimeSource: true).ConfigureAwait(false);
             using SubscriptionManager manager = fixture.Manager;
             Subscription subscription = fixture.Subscription;
             using var queueFactory = new MonitoredItemQueueFactory(m_telemetry);
@@ -2089,7 +2123,7 @@ namespace Opc.Ua.Server.Tests
                 .Returns(default(ValueTask));
 
             // The client closes its Session without deleting the (durable) subscription.
-            m_sessionMock.SetupGet(session => session.IsClosing).Returns(true);
+            Assert.That(((Opc.Ua.Server.Session)fixture.SourceSession).MarkClosing(), Is.True);
             await manager.SessionClosingAsync(
                     fixture.SourceContext,
                     fixture.SourceContext.SessionId,
@@ -2260,7 +2294,7 @@ namespace Opc.Ua.Server.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(transferred.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
-                Assert.That(fixture.Subscription.Session, Is.SameAs(fixture.DestinationSession.Object));
+                Assert.That(fixture.Subscription.Session, Is.SameAs(fixture.DestinationSession));
             });
         }
 
@@ -2462,7 +2496,7 @@ namespace Opc.Ua.Server.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(transferred.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
-                Assert.That(subscription.Session, Is.SameAs(fixture.DestinationSession.Object));
+                Assert.That(subscription.Session, Is.SameAs(fixture.DestinationSession));
                 Assert.That(manager.TryGetSubscription(subscription.Id, out _), Is.True);
                 Assert.That(((ISubscriptionPublishPipeline)subscription).IsExpirationClaimed, Is.False);
             });
@@ -2542,7 +2576,7 @@ namespace Opc.Ua.Server.Tests
             {
                 Assert.That(firstResult.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(secondResult.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadNothingToDo));
-                Assert.That(subscription.Session, Is.SameAs(fixture.DestinationSession.Object));
+                Assert.That(subscription.Session, Is.SameAs(fixture.DestinationSession));
             });
         }
 
@@ -2741,7 +2775,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(transferred.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(
                     subscription.Session,
-                    Is.SameAs(fixture.DestinationSession.Object));
+                    Is.SameAs(fixture.DestinationSession));
                 Assert.That(abandonedSubscriptions, Is.Empty);
                 Assert.That(
                     manager.TryGetSubscription(subscription.Id, out _),
@@ -2910,9 +2944,7 @@ namespace Opc.Ua.Server.Tests
             TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);
             using SubscriptionManager manager = fixture.Manager;
             Subscription subscription = fixture.Subscription;
-            fixture.DestinationSession
-                .Setup(session => session.IsSecureChannelValid("destination-channel"))
-                .Returns(true);
+
             CreateSubscriptionResponse destinationCreated = await manager
                 .CreateSubscriptionAsync(
                     fixture.DestinationContext,
@@ -3313,7 +3345,7 @@ namespace Opc.Ua.Server.Tests
                     out SessionPublishQueue.SubscriptionTransferClaim? claim),
                 Is.True);
             var diagnosticsContext = new OperationContext(
-                fixture.DestinationSession.Object,
+                fixture.DestinationSession,
                 DiagnosticsMasks.OperationAll);
 
             TransferSubscriptionsResponse failed = await manager
@@ -3364,7 +3396,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(subscription.Session, Is.Null);
             Assert.That(subscription.TryBeginTransfer(null), Is.True);
             var diagnosticsContext = new OperationContext(
-                fixture.DestinationSession.Object,
+                fixture.DestinationSession,
                 DiagnosticsMasks.OperationAll);
 
             TransferSubscriptionsResponse failed = await manager
@@ -3467,7 +3499,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(retried.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(
                     subscription.Session,
-                    Is.SameAs(fixture.DestinationSession.Object));
+                    Is.SameAs(fixture.DestinationSession));
             });
         }
 
@@ -3601,7 +3633,7 @@ namespace Opc.Ua.Server.Tests
             }
             ArrayOf<MonitoredItemCreateRequest> itemsToCreate = [.. requests];
 
-            var context = new OperationContext(m_sessionMock.Object, new DiagnosticsMasks());
+            var context = new OperationContext(subscription.Session!, new DiagnosticsMasks());
             CreateMonitoredItemsResponse response = await subscription.CreateMonitoredItemsAsync(
                 context,
                 TimestampsToReturn.Both,

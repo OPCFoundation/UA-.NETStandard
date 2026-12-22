@@ -61,6 +61,7 @@ namespace Opc.Ua.History.Tests
         }
 
         [Test]
+        [Property("Compliance", "A & C Confirm | 001")]
         public async Task ConfirmWithUniqueCommentReachesEventPayloadAsync()
         {
             NodeId alarmId = RequireCttAlarm("AlarmConditionType");
@@ -412,6 +413,7 @@ namespace Opc.Ua.History.Tests
         }
 
         [Test]
+        [Property("Compliance", "A & C Confirm | Err-004")]
         public async Task ConfirmAlreadyConfirmedAcrossSessionsReturnsBranchAlreadyConfirmedAsync()
         {
             NodeId alarmId = RequireCttAlarm("AlarmConditionType");

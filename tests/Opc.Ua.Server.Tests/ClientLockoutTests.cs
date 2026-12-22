@@ -50,7 +50,7 @@ namespace Opc.Ua.Server.Tests
         [TearDown]
         public void ClearAuthenticationLockouts()
         {
-            m_server.CurrentInstance.SessionManager.ClearAuthenticationLockouts();
+            Opc.Ua.Server.SessionManager.Require(m_server.CurrentInstance.SessionManager).ClearAuthenticationLockouts();
         }
 
         [Test]
@@ -300,7 +300,7 @@ namespace Opc.Ua.Server.Tests
                         context, header, session.ServerSignature, [], [],
                         new ExtensionObject(token), null, RequestLifetime.None).ConfigureAwait(false));
                 Assert.That(rejected.Message, Does.Contain("tracking is temporarily at capacity"));
-                m_server.CurrentInstance.SessionManager.ClearAuthenticationLockouts();
+                Opc.Ua.Server.SessionManager.Require(m_server.CurrentInstance.SessionManager).ClearAuthenticationLockouts();
             }
 
             ActivateSessionResponse activated = await m_server.ActivateSessionAsync(
@@ -348,7 +348,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(rejected.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             Assert.That(rejected.Message, Does.Contain("tracking is temporarily at capacity"));
 
-            m_server.CurrentInstance.SessionManager.ClearAuthenticationLockouts();
+            Opc.Ua.Server.SessionManager.Require(m_server.CurrentInstance.SessionManager).ClearAuthenticationLockouts();
             rejected = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await m_server.ActivateSessionAsync(
                     context, header, session.ServerSignature, [], [],
@@ -462,7 +462,7 @@ namespace Opc.Ua.Server.Tests
             ServerFixtureUtils.ValidateResponse(activated.ResponseHeader);
             await m_server.CloseSessionAsync(otherOrigin, otherHeader, true, RequestLifetime.None).ConfigureAwait(false);
 
-            m_server.CurrentInstance.SessionManager.ClearAuthenticationLockouts();
+            Opc.Ua.Server.SessionManager.Require(m_server.CurrentInstance.SessionManager).ClearAuthenticationLockouts();
             activated = await m_server.ActivateSessionAsync(
                 second, secondHeader, secondSession.ServerSignature, [], [],
                 new ExtensionObject(token), null, RequestLifetime.None).ConfigureAwait(false);

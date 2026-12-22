@@ -143,7 +143,7 @@ namespace Opc.Ua.Server.Tests
                 SecureChannelContext channel = CreateChannel(server, "post-commit-close");
                 NodeId token = await CreateSessionAsync(server, channel).ConfigureAwait(false);
                 NodeId sessionId = server.CurrentInstance.SessionManager.GetSession(token)!.Id;
-                server.CloseDuringPostCommit = () => server.CurrentInstance.SessionManager
+                server.CloseDuringPostCommit = () => Opc.Ua.Server.SessionManager.Require(server.CurrentInstance.SessionManager)
                     .CloseSessionAsync(sessionId).AsTask().GetAwaiter().GetResult();
 
                 using var lifetime = new RequestLifetime();

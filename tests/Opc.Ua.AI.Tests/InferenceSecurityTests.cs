@@ -817,25 +817,23 @@ namespace Opc.Ua.AI.Tests
                 bool grantAuthenticatedRole = true,
                 MessageSecurityMode securityMode = MessageSecurityMode.SignAndEncrypt)
             {
-                var session = new Mock<ISession>();
                 IUserIdentity effective = grantAuthenticatedRole && identity.TokenType != UserTokenType.Anonymous
                     ? new RoleBasedIdentity(identity, [Role.AuthenticatedUser], nm.SystemContext.NamespaceUris)
                     : identity;
-                session.SetupGet(s => s.Id).Returns(new NodeId(sessionId, nm.NamespaceIndex));
-                session.SetupGet(s => s.Identity).Returns(identity);
-                session.SetupGet(s => s.IdentityToken).Returns(identity.TokenHandler);
-                session.SetupGet(s => s.EffectiveIdentity).Returns(effective);
-                session.SetupGet(s => s.PreferredLocales).Returns([]);
-                Session = session.Object;
-                var channel = new SecureChannelContext(
-                    "in-memory-channel",
-                    new EndpointDescription
-                    {
-                        SecurityMode = securityMode,
-                        SecurityPolicyUri = SecurityPolicies.Basic256Sha256,
-                        TransportProfileUri = Profiles.UaTcpTransport
-                    },
-                    RequestEncoding.Binary);
+                var endpoint = new EndpointDescription
+                {
+                    SecurityMode = securityMode,
+                    SecurityPolicyUri = SecurityPolicies.Basic256Sha256,
+                    TransportProfileUri = Profiles.UaTcpTransport
+                };
+                Session = TestSessions.Create(
+                    nm.SystemContext.Server,
+                    identity,
+                    effective,
+                    new NodeId(sessionId, nm.NamespaceIndex),
+                    endpoint,
+                    secureChannelId: "in-memory-channel");
+                var channel = new SecureChannelContext("in-memory-channel", endpoint, RequestEncoding.Binary);
                 Operation = new OperationContext(
                     new RequestHeader(), channel, RequestType.Call, RequestLifetime.None, Session);
                 Context = new ServerSystemContext(nm.SystemContext.Server, Operation);
@@ -844,7 +842,7 @@ namespace Opc.Ua.AI.Tests
             /// <summary>
             /// The distinct server-side session.
             /// </summary>
-            public ISession Session { get; }
+            public Opc.Ua.Server.Session Session { get; }
 
             /// <summary>
             /// The operation dispatched for this caller.
@@ -860,7 +858,6 @@ namespace Opc.Ua.AI.Tests
             public void Dispose()
             {
                 Operation.Dispose();
-                Session.Dispose();
             }
         }
 

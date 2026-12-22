@@ -461,7 +461,7 @@ namespace Opc.Ua.Server.Tests
 
             public TestRestoreSessionManager? Manager { get; private set; }
 
-            public ISessionManager Create(
+            public SessionManager Create(
                 IServerInternal server,
                 ApplicationConfiguration configuration,
                 TimeProvider timeProvider,
@@ -495,7 +495,24 @@ namespace Opc.Ua.Server.Tests
 
             public ConcurrentDictionary<string, int> RestoreAttempts { get; } = new(StringComparer.Ordinal);
 
-            public ConcurrentDictionary<string, int> DisposedRestoredSessions { get; } = new(StringComparer.Ordinal);
+            /// <summary>
+            /// The number of disposed restored sessions by authentication token.
+            /// </summary>
+            public ConcurrentDictionary<string, int> DisposedRestoredSessions
+            {
+                get
+                {
+                    var disposed = new ConcurrentDictionary<string, int>(StringComparer.Ordinal);
+                    foreach ((string token, Server.Session session) in m_restoredSessions)
+                    {
+                        if (session.IsDisposed)
+                        {
+                            disposed.AddOrUpdate(token, 1, static (_, value) => value + 1);
+                        }
+                    }
+                    return disposed;
+                }
+            }
 
             public ConcurrentDictionary<string, int> AdmitAttempts { get; } = new(StringComparer.Ordinal);
 
@@ -523,7 +540,7 @@ namespace Opc.Ua.Server.Tests
 
             protected override bool SupportsSessionRestore => true;
 
-            protected override async ValueTask<ISession?> RestoreSessionAsync(
+            protected override async ValueTask<Server.Session?> RestoreSessionAsync(
                 NodeId authenticationToken,
                 OperationContext context,
                 CancellationToken cancellationToken = default)
@@ -543,46 +560,7 @@ namespace Opc.Ua.Server.Tests
                     await m_restoreGate.Task.ConfigureAwait(false);
                 }
 
-                return await CreateRestoredSessionAsync(authenticationToken, context, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-
-            protected override ISession CreateSession(
-                OperationContext context,
-                IServerInternal server,
-                Certificate serverCertificate,
-                NodeId sessionCookie,
-                ByteString clientNonce,
-                Nonce serverNonce,
-                string sessionName,
-                ApplicationDescription clientDescription,
-                string endpointUrl,
-                Certificate clientCertificate,
-                CertificateCollection clientCertificateChain,
-                double sessionTimeout,
-                uint maxResponseMessageSize,
-                int maxRequestAge,
-                int maxContinuationPoints)
-            {
-                return new TrackingSession(
-                    context,
-                    server,
-                    serverCertificate,
-                    sessionCookie,
-                    clientNonce,
-                    serverNonce,
-                    sessionName,
-                    clientDescription,
-                    endpointUrl,
-                    clientCertificate,
-                    clientCertificateChain,
-                    sessionTimeout,
-                    maxBrowseContinuationPoints: 10,
-                    maxHistoryContinuationPoints: 10,
-                    onDispose: () => DisposedRestoredSessions.AddOrUpdate(
-                        sessionCookie.ToString(),
-                        1,
-                        static (_, value) => value + 1));
+                return CreateRestoredSession(authenticationToken, context);
             }
 
             protected override void Dispose(bool disposing)
@@ -595,33 +573,30 @@ namespace Opc.Ua.Server.Tests
                 base.Dispose(disposing);
             }
 
-            private async ValueTask<ISession> CreateRestoredSessionAsync(
+            private Server.Session CreateRestoredSession(
                 NodeId authenticationToken,
-                OperationContext context,
-                CancellationToken cancellationToken)
+                OperationContext context)
             {
-                ISession session = CreateSession(
-                    context,
-                    m_server,
-                    m_serverCertificate,
-                    authenticationToken,
-                    ByteString.Empty,
-                    Nonce.CreateNonce(SecurityPolicies.None),
-                    "restored-" + authenticationToken,
-                    new ApplicationDescription
+                Server.Session session = CreateSession(new SessionCreationParameters
+                {
+                    Context = context,
+                    ServerCertificate = m_serverCertificate,
+                    AuthenticationToken = authenticationToken,
+                    ClientNonce = ByteString.Empty,
+                    ServerNonce = Nonce.CreateNonce(SecurityPolicies.None),
+                    SessionName = "restored-" + authenticationToken,
+                    ClientDescription = new ApplicationDescription
                     {
                         ApplicationUri = "urn:test:restored",
                         ApplicationName = new LocalizedText("RestoredSession"),
                         ApplicationType = ApplicationType.Client
                     },
-                    context.ChannelContext!.EndpointDescription!.EndpointUrl!,
-                    null!,
-                    [],
-                    60_000,
-                    0,
-                    0,
-                    0);
-                await session.InitializeAsync(context, cancellationToken).ConfigureAwait(false);
+                    EndpointUrl = context.ChannelContext!.EndpointDescription!.EndpointUrl!,
+                    ClientCertificate = null,
+                    ClientCertificateChain = [],
+                    SessionTimeout = 60_000
+                });
+                m_restoredSessions.Enqueue((authenticationToken.ToString(), session));
                 if (m_behavior != RestoreBehavior.RestoreWithoutSecurityState)
                 {
                     EndpointDescription endpoint =
@@ -644,59 +619,10 @@ namespace Opc.Ua.Server.Tests
             private readonly IServerInternal m_server;
             private readonly RestoreBehavior m_behavior;
             private readonly Certificate m_serverCertificate;
+            private readonly ConcurrentQueue<(string Token, Server.Session Session)> m_restoredSessions = new();
 
             private readonly TaskCompletionSource<bool> m_restoreGate =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
-        }
-
-        private sealed class TrackingSession : Server.Session
-        {
-            public TrackingSession(
-                OperationContext context,
-                IServerInternal server,
-                Certificate serverCertificate,
-                NodeId authenticationToken,
-                ByteString clientNonce,
-                Nonce serverNonce,
-                string sessionName,
-                ApplicationDescription clientDescription,
-                string endpointUrl,
-                Certificate clientCertificate,
-                CertificateCollection clientCertificateChain,
-                double sessionTimeout,
-                int maxBrowseContinuationPoints,
-                int maxHistoryContinuationPoints,
-                Action onDispose)
-                : base(
-                    context,
-                    server,
-                    serverCertificate,
-                    authenticationToken,
-                    clientNonce,
-                    serverNonce,
-                    sessionName,
-                    clientDescription,
-                    endpointUrl,
-                    clientCertificate,
-                    clientCertificateChain,
-                    sessionTimeout,
-                    maxBrowseContinuationPoints,
-                    maxHistoryContinuationPoints)
-            {
-                m_onDispose = onDispose;
-            }
-
-            protected override void Dispose(bool disposing)
-            {
-                if (disposing)
-                {
-                    m_onDispose();
-                }
-
-                base.Dispose(disposing);
-            }
-
-            private readonly Action m_onDispose;
         }
 
         private static async Task WaitForAsync(Func<bool> condition, TimeSpan timeout)
