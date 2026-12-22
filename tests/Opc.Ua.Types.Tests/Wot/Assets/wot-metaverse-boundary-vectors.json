@@ -1,0 +1,138 @@
+{
+  "$comment": "SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL\nSPDX-License-Identifier: MIT",
+  "contract": "WOT-CONTEXT-FIXTURE",
+  "revision": "1.0.0",
+  "editions": {
+    "wot-current": {
+      "wotCommit": "6d9d1af97816c60a9ddd0030afd70af4b8b42d20",
+      "sources": {
+        "WoT-Connectivity/spec.md": "a80dfa87fd44bc76391a460674afdba1959a891526fc207f64bb1f058eec4fbe",
+        "WoT-Connectivity/ctt-tests.md": "ba5abc22fd4a9f5bd6aa43d85dbb1cbc168276ffb1102208185fc59278307b85",
+        "WoT-ModelMapping/spec.md": "4d65098b1561ed2c1beb5e094b5cdd5871b8e7d63dfb960cca2f30ecec3bff00",
+        "WoT-ModelMapping/ctt-tests.md": "7ddc97632a628d5d3469435f7e9b710b0416f5ec0f8424c74297566bb83e4967",
+        "WoT-Projections/spec.md": "956f1b5d0f554474c30a237b6819a1e9c062a1e2be470f9f75ac13c04ba148a4",
+        "WoT-Projections/ctt-tests.md": "a87a7d10db280d8c16e63f4cdf6ab7cb73d93df5dd95423651d62c635928653f",
+        "WoT-PubSubBinding/spec.md": "01c811a50aa285af55d399be774a816657bc1e0cd76d3f49f03e593c2d8d1961",
+        "WoT-PubSubBinding/ctt-tests.md": "946ac8cc2a945c2059255a766f1257c5851e516e0cb1ee9c816a2fb38efb05e8"
+      },
+      "cloudEvents": {
+        "coreMqttSequenceRelease": "v1.0.2",
+        "descriptor": {
+          "commit": "22efd975e254925e44ec67619e250b9d65a25f38",
+          "sha256": "f7225afaf73d7e75886e61e9fb060864946524d731b68b486d3e7553f038c2a4"
+        },
+        "opcua": {
+          "commit": "a20ce5f3e98bd06bd1d60db2aee28781934f26e0",
+          "sha256": "6f66904d5ee3d0ac3f7f5f1699378454a51240848d054d93e524b32b2b80db90"
+        },
+        "wot": {
+          "commit": "2bc1e1364075e4342bf44d56b498b1109993e97c",
+          "sha256": "b4ed1a02dd8530cd3e5b20853a7d136570e416a3739ebff41cb7703a67201aea"
+        }
+      },
+      "managed": {
+        "capture": {
+          "source": "fixture-publisher",
+          "thingId": "https://fixtures.invalid/captured/valve.td.json",
+          "contentType": "application/td+json",
+          "received": " {\"@type\":\"Thing\",\"id\":\"https://fixtures.invalid/captured/valve.td.json\",\"title\":\"Valve\",\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\",{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\",\"fixture\":\"urn:valve:source\"}],\"base\":\"https://device.invalid/\",\"security\":\"none\",\"securityDefinitions\":{\"none\":{\"scheme\":\"nosec\"}},\"properties\":{\"position\":{\"type\":\"integer\",\"uav:dataTypeId\":\"i=5\",\"uav:browseName\":\"fixture:Position\",\"uav:instanceOfDeclaration\":[\"./valve.tm.json?rev=4#%2Fproperties%2Fstroke~1pct\"],\"uav:resolvedFrom\":\"../original/actuator.td.json#/properties/position\",\"forms\":[{\"href\":\"position\"}]}}}\r\n",
+          "sha256": "731f79ba517597ca761ccad5550883e8482b4962f2bedfc2d0ba28a2445e2289",
+          "pins": {
+            "incremental": { "version": "71", "profile": "Incremental", "line": "urn:fixture:line:green" },
+            "higher": { "version": "72", "profile": "Incremental", "line": "urn:fixture:line:green" },
+            "otherLine": { "version": "71", "profile": "Incremental", "line": "urn:fixture:line:blue" },
+            "noLine": { "version": "71", "profile": "Incremental" },
+            "otherAuthority": { "version": "71", "profile": "Incremental", "line": "urn:fixture:line:green", "source": "second-fixture-publisher" },
+            "otherThing": { "version": "71", "profile": "Incremental", "line": "urn:fixture:line:green", "thingId": "https://fixtures.invalid/captured/other.td.json" },
+            "otherProfile": { "version": "71", "profile": "SemVer", "line": "urn:fixture:line:green" },
+            "semver": { "version": "3.4.0", "profile": "SemVer" },
+            "otherMajor": { "version": "4.0.0-rc.2", "profile": "SemVer" },
+            "semverLine": { "version": "3.4.0", "profile": "SemVer", "line": "urn:fixture:line:green" }
+          },
+          "cases": [
+            { "id": "ExactIncremental", "captured": "incremental", "supplied": "incremental", "requiredLine": "urn:fixture:line:green", "floor": "71" },
+            { "id": "IncrementalWithoutFloor", "captured": "incremental", "supplied": "incremental", "requiredLine": "urn:fixture:line:green" },
+            { "id": "HigherSameDigest", "captured": "incremental", "supplied": "higher", "requiredLine": "urn:fixture:line:green", "code": "ResolverNotFound", "token": "closure-incomplete" },
+            { "id": "OtherAuthority", "captured": "incremental", "supplied": "otherAuthority", "requiredLine": "urn:fixture:line:green", "code": "ResolverNotFound", "token": "closure-incomplete" },
+            { "id": "OtherThing", "captured": "incremental", "supplied": "otherThing", "requiredLine": "urn:fixture:line:green", "code": "ResolverNotFound", "token": "closure-incomplete" },
+            { "id": "MissingCapturedPin", "captured": null, "supplied": "incremental", "requiredLine": "urn:fixture:line:green", "code": "ResolverNotFound", "token": "closure-incomplete" },
+            { "id": "LineNotSupplied", "captured": "incremental", "supplied": "noLine", "requiredLine": "urn:fixture:line:green", "code": "ResolverNotFound", "token": "closure-incomplete" },
+            { "id": "SourceProfileConflict", "captured": "incremental", "supplied": "otherProfile", "requiredLine": "urn:fixture:line:green", "code": "ValidationError", "token": "inconsistent-publication" },
+            { "id": "SourceLineConflict", "captured": "incremental", "supplied": "otherLine", "requiredLine": "urn:fixture:line:green", "code": "ValidationError", "token": "inconsistent-publication" },
+            { "id": "RequiredLineMismatch", "captured": "incremental", "supplied": "incremental", "requiredLine": "urn:fixture:line:Green", "code": "ValidationError", "token": "unsatisfied" },
+            { "id": "BelowIncrementalFloor", "captured": "incremental", "supplied": "incremental", "requiredLine": "urn:fixture:line:green", "floor": "72", "code": "ValidationError", "token": "unsatisfied" },
+            { "id": "WhitespaceChangedBytes", "captured": "incremental", "supplied": "incremental", "requiredLine": "urn:fixture:line:green", "append": "\n", "code": "DigestMismatch", "token": "pin-mismatch" },
+            { "id": "SemVerSameMajor", "captured": "semver", "supplied": "semver", "floor": "3.3.0" },
+            { "id": "SemVerNextMajorPrerelease", "captured": "otherMajor", "supplied": "otherMajor", "floor": "3.3.0", "code": "ValidationError", "token": "unsatisfied" },
+            { "id": "SemVerWithLine", "captured": "semver", "supplied": "semverLine", "floor": "3.3.0", "code": "ValidationError", "token": "invalid-line" }
+          ]
+        },
+        "mapping": {
+          "affordance": "position",
+          "occurrencePointer": "/properties/position",
+          "parentUri": "https://fixtures.invalid/captured/valve.tm.json?rev=4",
+          "parentReceived": "{\"@type\":\"tm:ThingModel\",\"properties\":{\"stroke/pct\":{\"type\":\"integer\",\"uav:dataTypeId\":\"i=5\"},\"spare\":{\"type\":\"integer\",\"uav:dataTypeId\":\"i=5\"}}}\n",
+          "parentSha256": "319d75a5910574338c9246c0d6ea6beb4851c44caf37caf31ef8fed3567ae94d",
+          "declarationPointer": "/properties/stroke~1pct",
+          "unrelatedPointer": "/properties/spare",
+          "dataTypeId": 5,
+          "builtInType": "UInt16",
+          "valueRank": -1,
+          "expandedBrowseName": "nsu=urn:valve:source;Position"
+        },
+        "importedProjection": {
+          "received": "{\"@context\":\"https://www.w3.org/2022/wot/td/v1.1\",\"@type\":[\"Thing\",\"uav:projection\"],\"id\":\"https://views.invalid/export/valve.td.json\",\"title\":\"Valve view\",\"uav:scenario\":\"urn:fixture:valve\",\"security\":\"none\",\"securityDefinitions\":{\"none\":{\"scheme\":\"nosec\"}},\"uav:projects\":[{\"uav:sourceName\":\"valve\",\"href\":\"https://fixtures.invalid/captured/valve.td.json\",\"type\":\"application/td+json\",\"uav:sourceDigest\":\"sha-256:731f79ba517597ca761ccad5550883e8482b4962f2bedfc2d0ba28a2445e2289\"}],\"properties\":{\"travel\":{\"tm:ref\":\"https://fixtures.invalid/captured/valve.td.json#/properties/position\"},\"local\":{\"type\":\"string\",\"const\":\"fixture\"}}}",
+          "importedAffordance": "travel",
+          "localAffordance": "local",
+          "resolvedFrom": "https://fixtures.invalid/original/actuator.td.json#/properties/position",
+          "transformedSourceSuffix": "\n",
+          "mismatchCode": "ProjectionDigestMismatch",
+          "sourceName": "valve"
+        },
+        "localComposition": {
+          "received": "\ufeff {\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\",{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}],\"@type\":[\"Thing\",\"uav:projection\"],\"id\":\"https://views.invalid/plans/settings.td.json\",\"title\":\"Settings\",\"base\":\"https://views.invalid/read/\",\"uav:scenario\":\"urn:fixture:settings\",\"security\":\"none\",\"securityDefinitions\":{\"none\":{\"scheme\":\"nosec\"}},\"uav:projects\":[{\"uav:sourceName\":\"unused\",\"href\":\"urn:fixture:unused\",\"type\":\"application/td+json\"}],\"properties\":{\"auto/mode\":{\"type\":\"boolean\",\"const\":true},\"settings\":{\"type\":\"object\",\"readOnly\":true,\"required\":[\"auto\"],\"forms\":[{\"href\":\"settings\",\"op\":\"readproperty\",\"contentType\":\"application/json\"}],\"properties\":{\"auto\":{\"type\":\"boolean\",\"uav:sourceProperty\":\"/properties/auto~1mode\"}}}}}\t\r\n",
+          "planHref": "https://views.invalid/plans/settings.td.json",
+          "planSha256": "127e3a202382ec20630c47e40030f9fe564c6f35c6d1a444d4db9572146f7084",
+          "affordance": "settings",
+          "member": "auto",
+          "memberType": "boolean",
+          "authoredPointer": "/properties/auto~1mode",
+          "resolvedFrom": "https://views.invalid/plans/settings.td.json#/properties/auto~1mode",
+          "hostForm": "https://views.invalid/read/settings",
+          "foreignForm": "https://contributors.invalid/settings",
+          "foreignFormCode": "UnsupportedSchema"
+        }
+      }
+    },
+    "openusd-binding-normative": {
+      "bindingCommit": "ae2cf440101f16209033e82c35196edb05451e6a",
+      "wotCommit": "7c84d94d49b3fad11312734158e63504dab38e4f",
+      "sources": {
+        "WoT-Connectivity/spec.md": "750ab00800aaf891ffb6b065348292472a85267e9dd36eeff1bc4c24dc0dfdb3",
+        "WoT-ModelMapping/spec.md": "cb85dc95f1181202bf94e8ab4d4306c190bc7595ad61342c75306713721539d8",
+        "WoT-Projections/spec.md": "dabdd67472c0e65162800c15a456a634727934593c427128523c67eb1b6676aa",
+        "WoT-Binding/spec.md": "02eac8a5c8310d0c737f630ebf356d4637e2487c60091aef65c3c8bf418ab623",
+        "WoT-PubSub/spec.md": "b36dcea776fc7b5714863bb6ff271a47780b63894d9397994515c92059118c8f",
+        "WoT-PubSubBinding/spec.md": "22c19d2d1f10c73360eeca326d19ba20402318fa7de49234db2018bb866e10f4",
+        "openusd-binding/spec.md": "1905aff711b30b53ecc54e914c829bbcbc3234c46acaea93c381a324e43fb0bd",
+        "openusd-binding/ctt-tests.md": "a3b744461f32e6b2cdeb8b75fa38c7900b512a8a65118e69130bdd609ec39531"
+      },
+      "cloudEvents": {
+        "coreMqttSequenceRelease": "v1.0.2",
+        "descriptor": {
+          "commit": "6ac67d40c38e63621d32f29c9f1a0d69c2d583da",
+          "sha256": "d167191f5eebd4a8cc7eca63e37041cbd7a423a04e96950b95abcb3a274ead2e"
+        },
+        "opcua": {
+          "commit": "6ac67d40c38e63621d32f29c9f1a0d69c2d583da",
+          "sha256": "1e6df1cde4c49086522bb311944f77e666e238aef2d9d2bf6ce57e8ef6e73977"
+        },
+        "wot": {
+          "commit": "6ac67d40c38e63621d32f29c9f1a0d69c2d583da",
+          "sha256": "73051cd90511032e421675345c50faa667492abc7fd790e62f8ce6d42d5188a1"
+        }
+      },
+      "unavailable": "B-W7 edition-specific Descriptor admission and publisher, application receipt, consumer, MQTT5, and native execution were not assessed by this managed corpus."
+    }
+  }
+}

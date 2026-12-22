@@ -25,6 +25,7 @@ authoring and runtime integration.
 ## Contents
 
 - [Conversion providers](#conversion-providers)
+  - [Shared WoT and OpenUSD test corpus](#shared-wot-and-openusd-test-corpus)
   - [DataType declaration inputs](#datatype-declaration-inputs)
 - [Which specification revision this tracks](#which-specification-revision-this-tracks)
 - [Importable output](#importable-output)
@@ -67,6 +68,49 @@ An embedded `uav:nodeSet` needs no external model fetch. Required models absent
 from both the converted document and the caller's resolver remain diagnostics.
 These conversion contracts do not establish Full-profile or full JSON Schema
 conformance.
+
+### Shared WoT and OpenUSD test corpus
+
+The `WOT-BINDING-COMMON` handoff uses the frozen
+[`WOT-CONTEXT-FIXTURE` corpus](../tests/Opc.Ua.Types.Tests/Wot/Assets/wot-metaverse-boundary-vectors.json).
+Consumers share `tests\Common\WotSpecVectors.cs` and embed the same asset under
+the logical name `wot-metaverse-boundary-vectors.json`. Call
+`MetaverseBoundaryEdition(revision, sha256, edition)` with revision `1.0.0` and
+SHA-256 `308b24ff894086c2fe9157f91c753584d5458fc0cc4d12186549aced74d8db76`.
+Select `wot-current` for the authored managed inputs or
+`openusd-binding-normative` for the separate OpenUSD Binding edition.
+The loader rejects an unknown revision, hash or edition instead of substituting
+another entry. The `received` and `parentReceived` strings represent exact
+UTF-8 bytes after decoding the JSON string. Do not reserialize them, remove
+whitespace or strip a BOM before checking a source pin.
+
+The Binding edition entry is provenance metadata, not runtime admission.
+One of its historical source digests could not be reproduced: the Git blob
+`74d66f6efafce96e05deb0425bf671a8c1a7582e` for `cloudevents/extensions/opcua.md`
+at `6ac67d40c38e63621d32f29c9f1a0d69c2d583da` hashes to
+`62d5c3871177f9a4152c2005af212d273e9de39e2e5a0df9b54cd86246d21e86`, not to the
+recorded `1e6df1cde4c49086522bb311944f77e666e238aef2d9d2bf6ce57e8ef6e73977`.
+The original corpus is unchanged. Do not use that entry as verified source-byte
+evidence until the discrepancy is reconciled.
+
+`WotMetaverseBoundaryContractTests` provides only these managed observations:
+
+| Authored observation | Executable scope |
+|---|---|
+| WoT Projection [`CTT-WOTB-VALIDATION-035`][wot-c8-source-pin] expected 1-3 | `ImportedProjectionRequiresExactSourceBytes` resolves the selected property from the exact authored source bytes and rejects a whitespace-only change with a diagnostic identifying that source. It does not test the parsed-only case. |
+| WoT Projection [`CTT-WOTP-MERGE-002`][wot-c8-source-origin] expected 2 | `ImportedProjectionRequiresExactSourceBytes` checks that the local property has no invented upstream origin. It does not establish that imported relative provenance survives resolution. |
+| Managed source schema, no CTT credit | `SourceSchemaUsesItsOwnTypedAnnotations` observes the scalar `UInt16` and source-context BrowseName; a detached schema is rejected. It does not verify declaration correspondence or author native annotations. |
+
+The remaining vectors do not by themselves prove captured Incremental or
+SemVer admission, raw/live selection, declaration correspondence, original
+imported provenance, or plan-local composition. Those need the corresponding
+C2, Mapping and Projection implementations. Generated publication records,
+native and AOT execution, and the OpenUSD Binding B-W7 adapter, publisher,
+application receipt, consumer and MQTT5/Stage paths are also unassessed. No
+complete CTT case or conformance unit is claimed.
+
+[wot-c8-source-pin]: https://github.com/OPCF-Members/OPC10100-WoT/blob/6d9d1af97816c60a9ddd0030afd70af4b8b42d20/source/WoT-Projections/ctt-tests.md#ctt-wotb-validation-035
+[wot-c8-source-origin]: https://github.com/OPCF-Members/OPC10100-WoT/blob/6d9d1af97816c60a9ddd0030afd70af4b8b42d20/source/WoT-Projections/ctt-tests.md#ctt-wotp-merge-002
 
 ### DataType declaration inputs
 
