@@ -139,8 +139,14 @@ namespace Alarms
             if (alarm.EnabledState!.Id!.Value)
             {
                 alarm.EventId!.Value = Uuid.NewUuid().ToByteString();
-                alarm.Time!.Value = DateTimeUtc.Now;
-                alarm.ReceiveTime!.Value = alarm.Time.Value;
+                DateTimeUtc now = DateTimeUtc.Now;
+
+                // An event caused by a source change carries the time of that change, unless the
+                // condition reported another event (e.g. a method call) since: Time never goes back.
+                alarm.Time!.Value = m_changeTime is { } changeTime && changeTime > alarm.Time.Value
+                    ? changeTime
+                    : now;
+                alarm.ReceiveTime!.Value = now;
 
                 Log(
                     "ReportEvent",

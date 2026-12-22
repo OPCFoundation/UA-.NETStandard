@@ -141,6 +141,27 @@ namespace Alarms
             }
         }
 
+        /// <summary>
+        /// Updates the alarm after the simulation changed its source.
+        /// </summary>
+        /// <param name="updated">Whether the source has a new value.</param>
+        /// <param name="sourceTimestamp">
+        /// The SourceTimestamp of the new value. An event caused by the value occurred at that
+        /// time (Part 5, 6.4.2 Time), however long the simulation takes to reach this alarm.
+        /// </param>
+        public void Update(bool updated, DateTimeUtc sourceTimestamp)
+        {
+            m_changeTime = updated ? sourceTimestamp : null;
+            try
+            {
+                Update(updated);
+            }
+            finally
+            {
+                m_changeTime = null;
+            }
+        }
+
         public virtual void DelayedEvents()
         {
             // Method calls are done by the core.
@@ -347,6 +368,11 @@ namespace Alarms
         protected string m_alarmTypeName = string.Empty;
         protected SupportedAlarmConditionType m_alarmConditionType = null!;
         protected List<string> m_delayedMessages = [];
+
+        /// <summary>
+        /// The time of the source change being processed, or null when the alarm changes for another reason.
+        /// </summary>
+        protected DateTimeUtc? m_changeTime;
     }
 
     internal static partial class AlarmHolderLog
