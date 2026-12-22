@@ -436,4 +436,5 @@ is exposed to sources as `ValueReadRequest.CachedAt`. See
   used to ignore the View. A node is in the View when hierarchical References lead
   from the View node to it; a node needs the inverse Reference to its parent for
   this, unless the View node (or a child of it) references the node directly.
+  The pages read with `BrowseNext` use the View as it was when the `Browse` started.
   Overrides of `IsNodeInView` and `IsReferenceInView` can restrict the View further.

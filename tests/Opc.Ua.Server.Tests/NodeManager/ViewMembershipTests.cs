@@ -1,0 +1,327 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Moq;
+using NUnit.Framework;
+
+namespace Opc.Ua.Server.Tests.NodeManager
+{
+    /// <summary>
+    /// Verifies which Nodes a Browse with a View finds in the View.
+    /// </summary>
+    [TestFixture]
+    [Category("NodeManager")]
+    [Parallelizable(ParallelScope.All)]
+    public sealed class ViewMembershipTests
+    {
+        /// <summary>
+        /// A View that organizes a Node of another server does not contain the local Node with
+        /// the same NodeId.
+        /// </summary>
+        [Test]
+        public async Task ViewWithARemoteTargetDoesNotContainTheLocalNodeAsync()
+        {
+            await using var harness = new Harness();
+            BaseObjectState local = await harness.AddAsync(harness.First, "Local").ConfigureAwait(false);
+            harness.View.AddReference(ReferenceTypeIds.Organizes, false,
+                new ExpandedNodeId(local.NodeId, Harness.FirstUri, 1));
+
+            Assert.That(await harness.BrowseAsync(harness.First, local).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadNodeNotInView));
+        }
+
+        /// <summary>
+        /// A Node whose inverse Reference leads to a Node of another server is not in a View
+        /// that contains the local Node with the same NodeId.
+        /// </summary>
+        [Test]
+        public async Task NodeWithARemoteParentIsNotInTheViewAsync()
+        {
+            await using var harness = new Harness();
+            BaseObjectState node = await harness.AddAsync(harness.First, "Node").ConfigureAwait(false);
+            node.AddReference(ReferenceTypeIds.Organizes, true,
+                new ExpandedNodeId(harness.View.NodeId, Harness.FirstUri, 1));
+
+            Assert.That(await harness.BrowseAsync(harness.First, node).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadNodeNotInView));
+        }
+
+        /// <summary>
+        /// Ancestors that their node manager creates on demand lead to the View.
+        /// </summary>
+        [Test]
+        public async Task NodeBelowAnAncestorCreatedOnDemandIsInTheViewAsync()
+        {
+            await using var harness = new Harness();
+            BaseObjectState root = harness.AddLazy(harness.Second, "Root", default);
+            BaseObjectState folder = harness.AddLazy(harness.Second, "Folder", root.NodeId);
+            BaseObjectState leaf = harness.AddLazy(harness.Second, "Leaf", folder.NodeId);
+            BaseObjectState other = harness.AddLazy(harness.Second, "Other", default);
+            harness.View.AddReference(ReferenceTypeIds.Organizes, false, root.NodeId);
+
+            Assert.That(await harness.BrowseAsync(harness.Second, leaf).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.Good));
+            Assert.That(await harness.BrowseAsync(harness.Second, other).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadNodeNotInView));
+        }
+
+        /// <summary>
+        /// The References of a replaced child Node of the View do not add Nodes to the View.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ReferencesOfAReplacedChildAreNotFollowedAsync(bool replaced)
+        {
+            NodeId groupId = Harness.Id("Group", 1);
+            await using var harness = new Harness(replaced ? groupId : default);
+            BaseObjectState member = await harness.AddAsync(harness.Second, "Member").ConfigureAwait(false);
+            var group = new BaseObjectState(harness.View)
+            {
+                NodeId = groupId,
+                BrowseName = new QualifiedName("Group", 1),
+                ReferenceTypeId = ReferenceTypeIds.Organizes
+            };
+            group.AddReference(ReferenceTypeIds.Organizes, false, member.NodeId);
+            harness.View.AddChild(group);
+            if (replaced)
+            {
+                harness.AddLazy(harness.Second, "Group", harness.View.NodeId, 1);
+            }
+
+            Assert.That(await harness.BrowseAsync(harness.Second, member).ConfigureAwait(false),
+                Is.EqualTo(replaced ? StatusCodes.BadNodeNotInView : StatusCodes.Good));
+        }
+
+        /// <summary>
+        /// A Node below a replaced ancestor is in the View of the new ancestor, although its
+        /// inverse Reference still holds the previous one.
+        /// </summary>
+        [Test]
+        public async Task ReplacedAncestorLeadsToTheViewAsync()
+        {
+            NodeId groupId = Harness.Id("Group", 1);
+            await using var harness = new Harness(groupId);
+            BaseObjectState previous = await harness.AddAsync(harness.First, "Group").ConfigureAwait(false);
+            var leaf = new BaseObjectState(previous)
+            {
+                NodeId = Harness.Id("Leaf", 1),
+                BrowseName = new QualifiedName("Leaf", 1),
+                ReferenceTypeId = ReferenceTypeIds.Organizes
+            };
+            harness.AddLazy(harness.Second, "Group", harness.View.NodeId, 1);
+
+            Assert.That(await harness.BrowseAsync(harness.First, leaf).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.Good));
+        }
+
+        /// <summary>
+        /// The content of the View is not read for a Node whose inverse References lead to the
+        /// View, and at most once for all pages of a Browse.
+        /// </summary>
+        [Test]
+        public async Task ContentOfTheViewIsReadOncePerBrowseAsync()
+        {
+            await using var harness = new Harness();
+            int reads = 0;
+            var content = new CountingNode(harness.View, () => reads++)
+            {
+                NodeId = Harness.Id("Content", 1),
+                BrowseName = new QualifiedName("Content", 1),
+                ReferenceTypeId = ReferenceTypeIds.Organizes
+            };
+            harness.View.AddChild(content);
+            BaseObjectState node = await harness.AddAsync(harness.First, "Node").ConfigureAwait(false);
+            node.AddReference(ReferenceTypeIds.Organizes, true, harness.View.NodeId);
+            using ContinuationPoint first = harness.CreatePoint(node, 1);
+            for (int ii = 0; ii < 3; ii++)
+            {
+                BaseObjectState member = await harness.AddAsync(harness.Second, "Member" + ii).ConfigureAwait(false);
+                node.AddReference(ReferenceTypeIds.Organizes, false, member.NodeId);
+            }
+
+            var references = new List<ReferenceDescription>();
+            ContinuationPoint? point = await harness.BrowsePageAsync(harness.First, first, references)
+                .ConfigureAwait(false);
+            Assert.That(point, Is.Not.Null);
+            Assert.That(reads, Is.Zero);
+
+            // References that lead out of the View need the content of the View.
+            using ContinuationPoint second = harness.CreatePoint(node, 1);
+            for (int ii = 0; ii < 3; ii++)
+            {
+                BaseObjectState outside = await harness.AddAsync(harness.Second, "Outside" + ii).ConfigureAwait(false);
+                node.AddReference(ReferenceTypeIds.Organizes, true, outside.NodeId);
+            }
+            point = second;
+            int pages = 0;
+            references.Clear();
+            while (point != null)
+            {
+                var page = new List<ReferenceDescription>();
+                point = await harness.BrowsePageAsync(harness.First, point, page).ConfigureAwait(false);
+                references.AddRange(page);
+                pages++;
+            }
+            Assert.That(pages, Is.GreaterThan(2));
+            Assert.That(references, Has.Count.EqualTo(4), "the View and three members");
+            Assert.That(reads, Is.EqualTo(1));
+        }
+
+        private sealed class CountingNode(NodeState parent, Action onBrowse) : BaseObjectState(parent)
+        {
+            protected override void PopulateBrowser(ISystemContext context, NodeBrowser browser)
+            {
+                onBrowse();
+                base.PopulateBrowser(context, browser);
+            }
+        }
+
+        private sealed class Harness : IAsyncDisposable
+        {
+            public const string FirstUri = DeterministicServerMock.TestNamespaceUri;
+            private const string kSecondUri = "urn:opcfoundation:server:tests:viewmembership";
+
+            /// <param name="overridden">The Node of the first node manager that the second one replaces.</param>
+            public Harness(NodeId overridden = default)
+            {
+                Mock<IServerInternal> server = DeterministicServerMock.Create(out _);
+                server.Object.NamespaceUris.Append(kSecondUri);
+                TypeTable types = server.Object.TypeTree;
+                types.AddSubtype(ReferenceTypeIds.References, NodeId.Null);
+                types.AddSubtype(ReferenceTypeIds.HierarchicalReferences, ReferenceTypeIds.References);
+                types.AddSubtype(ReferenceTypeIds.Organizes, ReferenceTypeIds.HierarchicalReferences);
+                var configuration = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
+                First = new ViewNodeManager(server.Object, configuration, FirstUri, default);
+                Second = new ViewNodeManager(server.Object, configuration, kSecondUri, overridden);
+                m_master = DeterministicServerMock.CreateMasterNodeManager(server, [First, Second]);
+                View = new ViewState
+                {
+                    NodeId = Id("View", 1),
+                    BrowseName = new QualifiedName("View", 1)
+                };
+                First.Lazy[View.NodeId] = View;
+            }
+
+            public ViewNodeManager First { get; }
+
+            public ViewNodeManager Second { get; }
+
+            public ViewState View { get; }
+
+            public static NodeId Id(string name, ushort namespaceIndex)
+            {
+                return new NodeId(name, namespaceIndex);
+            }
+
+            public async Task<BaseObjectState> AddAsync(ViewNodeManager manager, string name)
+            {
+                BaseObjectState node = Create(name, manager.NamespaceIndex);
+                await manager.AddPredefinedNodeAsync(node).ConfigureAwait(false);
+                return node;
+            }
+
+            public BaseObjectState AddLazy(
+                ViewNodeManager manager, string name, NodeId parentId, ushort namespaceIndex = 0)
+            {
+                BaseObjectState node = Create(name, namespaceIndex == 0 ? manager.NamespaceIndex : namespaceIndex);
+                if (!parentId.IsNull)
+                {
+                    node.AddReference(ReferenceTypeIds.Organizes, true, parentId);
+                }
+                manager.Lazy[node.NodeId] = node;
+                return node;
+            }
+
+            public ContinuationPoint CreatePoint(NodeState node, uint maxResults)
+            {
+                return new ContinuationPoint
+                {
+                    Id = Guid.NewGuid(),
+                    NodeToBrowse = new NodeHandle { NodeId = node.NodeId, Node = node, Validated = true },
+                    View = new ViewDescription { ViewId = View.NodeId },
+                    MaxResultsToReturn = maxResults,
+                    BrowseDirection = BrowseDirection.Both,
+                    ReferenceTypeId = ReferenceTypeIds.HierarchicalReferences,
+                    IncludeSubtypes = true
+                };
+            }
+
+            public async Task<ContinuationPoint?> BrowsePageAsync(
+                ViewNodeManager manager, ContinuationPoint point, List<ReferenceDescription> references)
+            {
+                using var context = new OperationContext(
+                    new RequestHeader(), null, RequestType.Browse, RequestLifetime.None);
+                ((IRequestRouting)m_master).PinRequest(context);
+                return await manager.BrowseAsync(context, point, references).ConfigureAwait(false);
+            }
+
+            public async Task<StatusCode> BrowseAsync(ViewNodeManager manager, NodeState node)
+            {
+                using ContinuationPoint point = CreatePoint(node, 0);
+                try
+                {
+                    await BrowsePageAsync(manager, point, []).ConfigureAwait(false);
+                    return StatusCodes.Good;
+                }
+                catch (ServiceResultException exception)
+                {
+                    return exception.StatusCode;
+                }
+            }
+
+            public async ValueTask DisposeAsync()
+            {
+                await m_master.DisposeAsync().ConfigureAwait(false);
+            }
+
+            private static BaseObjectState Create(string name, ushort namespaceIndex)
+            {
+                return new BaseObjectState(null)
+                {
+                    NodeId = Id(name, namespaceIndex),
+                    BrowseName = new QualifiedName(name, namespaceIndex)
+                };
+            }
+
+            private readonly MasterNodeManager m_master;
+        }
+
+        /// <summary>
+        /// Provides the Nodes in <see cref="Lazy"/> only when their handle is validated.
+        /// </summary>
+        private sealed class ViewNodeManager(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            string namespaceUri,
+            NodeId overridden)
+            : AsyncCustomNodeManager(server, configuration, namespaceUri), INodeManagerNodeOverrides
+        {
+            public Dictionary<NodeId, NodeState> Lazy { get; } = [];
+
+            public ArrayOf<NodeId> OverriddenNodeIds { get; } = overridden.IsNull ? [] : [overridden];
+
+            public override ValueTask<NodeHandle?> GetManagerHandleAsync(
+                NodeId nodeId, CancellationToken cancellationToken = default)
+            {
+                return Lazy.ContainsKey(nodeId)
+                    ? new ValueTask<NodeHandle?>(new NodeHandle { NodeId = nodeId })
+                    : base.GetManagerHandleAsync(nodeId, cancellationToken);
+            }
+
+            protected override ValueTask<NodeState> ValidateNodeAsync(
+                ServerSystemContext context,
+                NodeHandle handle,
+                IDictionary<NodeId, NodeState> cache,
+                CancellationToken cancellationToken = default)
+            {
+                return Lazy.TryGetValue(handle.NodeId, out NodeState? node)
+                    ? new ValueTask<NodeState>(node)
+                    : base.ValidateNodeAsync(context, handle, cache, cancellationToken);
+            }
+        }
+    }
+}
