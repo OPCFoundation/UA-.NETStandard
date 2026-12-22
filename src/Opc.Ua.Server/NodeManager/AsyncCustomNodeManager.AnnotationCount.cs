@@ -28,14 +28,10 @@ namespace Opc.Ua.Server
                 return AnnotationTimestamps.None;
             }
 
-            using OperationContext operationContext = MonitoredReadAuthorization.CreateContext(monitoredItem);
+            using OperationContext operationContext = await AuthorizeAnnotationReadAsync(
+                monitoredItem, handle, cancellationToken).ConfigureAwait(false);
             ServerSystemContext context = SystemContext.Copy(operationContext);
-            if (!await CanReadInitialHistoryAsync(context, handle, cancellationToken).ConfigureAwait(false))
-            {
-                throw new ServiceResultException(StatusCodes.BadUserAccessDenied);
-            }
-
-            return await HistorianDispatcher.ReadAnnotationTimestampsAsync(
+            AnnotationTimestamps annotations = await HistorianDispatcher.ReadAnnotationTimestampsAsync(
                 annotationProvider,
                 new HistorianOperationContext(context, operationContext, variable, HistoryUpdateType.Insert),
                 new HistorianAnnotationReadRequest
@@ -49,6 +45,52 @@ namespace Opc.Ua.Server
                 readBefore,
                 readAfter,
                 cancellationToken).ConfigureAwait(false);
+
+            // the identity, the channel or the policy of the node can change during the read.
+            using OperationContext current = await AuthorizeAnnotationReadAsync(
+                monitoredItem, handle, cancellationToken).ConfigureAwait(false);
+            return annotations;
+        }
+
+        /// <summary>
+        /// Checks that the subscriber may read the Value of the node, as for a sample, and its
+        /// history. This includes the AccessRestrictions of the node and its namespace, which
+        /// apply to the current channel of the subscriber.
+        /// </summary>
+        /// <returns>The current context of the subscriber.</returns>
+        /// <exception cref="ServiceResultException">The subscriber may not read them.</exception>
+        private async ValueTask<OperationContext> AuthorizeAnnotationReadAsync(
+            IMonitoredItem monitoredItem,
+            NodeHandle handle,
+            CancellationToken cancellationToken)
+        {
+            _ = MonitoredReadAuthorization.TryRefreshIdentity(Server, monitoredItem.Session);
+            OperationContext operationContext = MonitoredReadAuthorization.CreateContext(monitoredItem);
+            try
+            {
+                ServerSystemContext context = SystemContext.Copy(operationContext);
+                ServiceResult authorization = await ValidateRolePermissionsAsync(
+                    operationContext, handle.NodeId, PermissionType.Read, cancellationToken).ConfigureAwait(false);
+                if (!ServiceResult.IsBad(authorization))
+                {
+                    authorization = await MonitoredReadAuthorization.ValidateAsync(
+                        this, handle.Node!, context, Attributes.Value, cancellationToken).ConfigureAwait(false);
+                }
+                if (ServiceResult.IsBad(authorization))
+                {
+                    throw new ServiceResultException(authorization);
+                }
+                if (!await CanReadInitialHistoryAsync(context, handle, cancellationToken).ConfigureAwait(false))
+                {
+                    throw new ServiceResultException(StatusCodes.BadUserAccessDenied);
+                }
+                return operationContext;
+            }
+            catch
+            {
+                operationContext.Dispose();
+                throw;
+            }
         }
     }
 }
