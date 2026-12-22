@@ -22,6 +22,19 @@ namespace Opc.Ua.Vision.Tests
     [Category("Vision")]
     public sealed class VisionBuilderIntegrationTests
     {
+        [Test]
+        public async Task ConfiguredSensorWithoutQualifiedMediaDoesNotAdvertiseVisionFacets()
+        {
+            await using var fixture = new VisionServerFixture();
+            await fixture.StartAsync().ConfigureAwait(false);
+            await fixture.Manager.ConfigureVisionAsync(context =>
+                context.Nodes.AddImageSensor("UnqualifiedCamera", sensor =>
+                    sensor.WithSensorId("unqualified-camera")
+                        .WithModality(VisionSensorModalityEnum.Area2D))).ConfigureAwait(false);
+
+            Assert.That(fixture.Manager.ServerProfiles.Count, Is.Zero);
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public async Task MediaInstancesDoNotExposeTypeDeclarationPlaceholders(bool addEndpoints)
@@ -308,7 +321,7 @@ namespace Opc.Ua.Vision.Tests
         }
 
         [Test]
-        public async Task AddPipelineHonoursOffServerInferenceFacet()
+        public async Task OffServerProviderBindingDoesNotByItselfClaimInference()
         {
             await using var fixture = new VisionServerFixture();
             await fixture.StartAsync().ConfigureAwait(false);
@@ -324,6 +337,8 @@ namespace Opc.Ua.Vision.Tests
             Assert.That(
                 FindChild(fixture.Manager.Root.Pipelines!, "Off"),
                 Is.Not.Null);
+            Assert.That(((VisionBuildContext)context).Registry.Pipelines["Off"].IsOnServer, Is.False);
+            Assert.That(fixture.Manager.ServerProfiles.Count, Is.Zero);
         }
 
         [Test]

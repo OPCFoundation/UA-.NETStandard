@@ -622,14 +622,15 @@ force:
   does not prescribe them. `RunInference`,
   `StartContinuous` and `Stop` all delegate to the provider; the Server
   publishes the resulting `DetectionResultType` / `InspectionResultType` /
-  `SegmentationResultType` under the pipeline's `Results` folder and
-  advertises `VIS-Inference-OnServer`.
+  `SegmentationResultType` under the pipeline's `Results` folder.
 - **`InferenceLocation = EdgeOffServer`** — the pipeline exposes a
   `VisionFeedbackType` object bound to an `IVisionFeedbackSink`; an
   off-Server agent (a vision-language model over MCP, an edge inference
   service, another Server) is expected to look at the current frame and
   call `SubmitDetections`, `SubmitCorrection` or `SubmitImageReference`.
   The sink controls how accepted detections are published.
+
+Binding either provider path does not advertise an inference facet by itself.
 
 Choose `OnServer` when the inference implementation runs within the server,
 including deterministic algorithms or local model execution. The bin-picking
@@ -773,7 +774,7 @@ hosting surface:
 | `AddVision(Action<VisionServerOptions>?)` | Registers the standalone `VisionNodeManager` and its factory; accepts an optional options delegate |
 | `AddVisionMediaProvider<TProvider>(string sensorBrowseName)` | Registers a media provider type — resolved from DI — for the sensor with the given BrowseName |
 | `AddVisionMediaProvider(string sensorBrowseName, IVisionMediaProvider provider)` | Registers a media provider instance for the sensor with the given BrowseName |
-| `AddVisionInferenceProvider<TProvider>(string pipelineBrowseName, bool onServer)` | Registers an inference provider type — resolved from DI — for the pipeline; `onServer` controls the advertised `VIS-Inference-OnServer` / `VIS-Inference-OffServer` facet (§8.2) |
+| `AddVisionInferenceProvider<TProvider>(string pipelineBrowseName, bool onServer)` | Registers an inference provider type and its intended location; neither setting establishes an inference facet. |
 | `AddVisionInferenceProvider(string pipelineBrowseName, bool onServer, IVisionInferenceProvider provider)` | Registers an inference provider instance |
 | `AddVisionFeedbackSink<TSink>(string pipelineBrowseName)` | Registers a feedback sink type — resolved from DI — for the pipeline's `Feedback` object |
 | `AddVisionFeedbackSink(string pipelineBrowseName, IVisionFeedbackSink sink)` | Registers a feedback sink instance |
@@ -794,8 +795,8 @@ lambda in `Program.cs`.
 | Property | Purpose |
 |---|---|
 | `InstanceNamespaceUri` | The application-owned namespace URI used for the instances the configurator materialises. Must be distinct from the OPC UA base namespace and from `http://opcfoundation.org/UA/Vision/`. Defaults to `urn:opcfoundation:UA:Vision:Instances`. |
-| `SpecificationVersion` | The value the Server reports on `Vision.SpecificationVersion`. Defaults to `"0.1.0"`. |
-| `AdditionalFacets` | The facets the Server declares beyond those the facet calculator derives structurally — the escape hatch for facets whose requirements are behavioural (an interop facet that the host meets by contract). |
+
+
 | `MachineVisionParts` | Opt-in `Control`, `Assets`, or `All` for the released OPC 40100 models. Defaults to `None`, selecting the Perception model without released-model instances. |
 
 ## Build context
@@ -1096,41 +1097,40 @@ walkable, even when the process has no way to produce pixels. The
 when the frame is unavailable rather than falsely reporting a rendering
 bug.
 
-## Facets supported
+## Facet discovery
 
-`VisionServerOptions.AdditionalFacets` is additive on top of the facets
-the address-space calculator derives structurally. **Supported** means the
-stock builder and calculator can claim the facet from the materialised address
-space. **Partial** means the model surface exists, but the host must attest the
-facet through `AdditionalFacets` because the calculator cannot verify the
-behaviour or provider-owned result nodes. **Not supported** means the stock
-server does not currently claim that facet.
+The shared conformance catalog publishes the standalone manager's claims in
+`Server.ServerCapabilities.ServerProfileArray` as
+`http://opcfoundation.org/UA/Vision/Facet/VIS-*`. It advertises `VIS-Base`,
+`VIS-Media-Rtsp` and `VIS-Media-Jpeg` together or none of them. Every published
+sensor must have a distinct nonempty `SensorId`, the required sensor members,
+and its own registered, serving RTSP/1.0 and JPEG endpoints with callable media
+methods. Set each endpoint's initial service state to match the provider;
+inactive and faulted endpoints do not qualify.
+Endpoint identifiers must be unique within the sensor.
+Endpoints on different sensors cannot complete each other's requirements.
+An empty `ProtocolVersion` means RTSP/1.0; an RTSP/2.0-only endpoint does not qualify.
 
-| Facet | Support | Structural requirement or limitation |
-|---|---|---|
-| `VIS-Base` | Supported | A registered sensor contributes the base Vision server shape. |
-| `VIS-Sensor-Params` | Supported | A sensor includes manufacturer, model or serial-number parameters. |
-| `VIS-Optics` | Supported | A sensor has an `Optics` child. |
-| `VIS-Media-Rtsp` | Supported | A stream endpoint uses `VisionStreamProtocolEnum.Rtsp`. |
-| `VIS-Media-Jpeg` | Supported | A clip endpoint uses `VisionClipFormatEnum.Jpeg`. |
-| `VIS-Media-Inline` | Supported | A clip endpoint has `InlineDeliveryEnabled = true`. |
-| `VIS-Media-DataChannel` | Not supported | There is no stock data-channel endpoint builder or calculator rule. |
-| `VIS-Endpoint-Config` | Supported | At least one stream endpoint is materialised. |
-| `VIS-Calibration` | Supported | An intrinsic or extrinsic calibration is materialised. |
-| `VIS-Result-Detection` | Partial | Providers and sinks can publish detection results, but result ownership is provider-side and not structurally derived. |
-| `VIS-Result-Inspection` | Partial | The result model exists, but the calculator does not infer inspection-result publication. |
-| `VIS-Result-Segmentation` | Not supported | The stock conformance URI list and feedback surface do not claim a segmentation-result facet. |
-| `VIS-Feedback` | Supported | A pipeline has a `Feedback` object bound to a sink. |
-| `VIS-Inference-OnServer` | Supported | A pipeline was registered with `onServer: true`. |
-| `VIS-Inference-OffServer` | Supported | A pipeline was registered with `onServer: false`. |
-| `VIS-Simulation` | Supported | A sensor has `RealityKind = Simulated` or `Hybrid`. |
-| `VIS-Learning` | Partial | A `LearningJob` NodeId binding does not advertise this facet. A host that implements the required job behavior and `SamplesCollected` accounting can attest it through `VisionServerOptions.AdditionalFacets`. |
-| `VIS-Interop-Scene` | Supported | A sensor carries a `HasScenePrim` reference. |
-| `VIS-Interop-40100` | Opt-in, application-specific | The released models are implemented separately; a host explicitly binds shared behavior and attests its draft interop facet through `AdditionalFacets`. See [Machine Vision](Vision.md). |
-| `VIS-Interop-RobotIntent` | Partial | The host must attest cross-model behaviour through `AdditionalFacets`. |
+The bound provider must implement `IVisionBaselineMediaProvider` and report
+the qualified, available endpoints by sensor and endpoint identifier. An ordinary
+`IVisionMediaProvider` can serve media but does not publish a conformance claim.
+Wire and media qualification belongs to the provider and its deployment; the SDK
+does not probe external endpoints or issue leases to evaluate discovery.
+Bind the provider directly with `UseMediaProvider` or by sensor browse name with
+`AddVisionMediaProvider`. `ConfigureVisionAsync` reevaluates registered sensors and
+republishes the shared catalog, including withdrawals.
 
-The Server publishes the composed set on
-`Server.ServerCapabilities.ServerProfileArray`.
+The SDK does not advertise optional Vision facets based on nodes, provider
+bindings or caller-supplied names alone. In particular, inference requires
+qualified AI Base and learning requires qualified AI Learning Capture and
+Promotion, in addition to the Vision behavior. A deployment or learning job
+NodeId does not prove those dependencies. OPC 40100 claims remain separate.
+
+| CTT case | Executable scope |
+|---|---|
+| `CTT-VIS-Base-05` | `VisionFacetDiscoveryTests.HostedFluentAndNamedDiExposeIdenticalFacetsAndCallableMedia` reads the three profile URIs over an OPC UA Session. It does not qualify the actual media endpoints. |
+| `CTT-VIS-Base-03`, `CTT-VIS-Base-04`, `CTT-VIS-Base-06`, `CTT-VIS-Media-Rtsp-02` | `VisionFacetDiscoveryTests.IneligibleSensorsSuppressEveryVisionClaim` checks the advertisement gate for duplicate IDs, RTSP/2.0, unavailable or incomplete per-sensor media, and unqualified providers. `DirectCompositionPublishesAndWithdrawsOnlyTheQualifiedBaseline` checks republishing and preservation of unrelated profiles, not aggregate facet conformance. |
+| `CTT-VIS-Media-Rtsp-02`, `CTT-VIS-Media-Jpeg-02` | The hosted test checks that UA calls reach the bound provider without proving an actual RTSP exchange or JPEG fetch. Those trials and the remaining behavioral CTT cases still require qualified deployment fixtures. |
 
 ## Using the client libraries
 
@@ -1450,9 +1450,8 @@ responsibility for learning counters.
 - **Learning jobs are modelled but not driven, and `SamplesCollected` is
   not counted here.** `InferencePipelineType` carries an optional
   `LearningJob` property containing a `NodeId`. Binding it does not
-  automatically advertise `VIS-Learning`. A host that implements the
-  required learning-job behavior, including `SamplesCollected` accounting,
-  can declare the facet through `VisionServerOptions.AdditionalFacets`.
+  advertise `VIS-Learning`. Qualified learning requires the job behavior,
+  including `SamplesCollected` accounting, and the AI learning facets.
   The standalone `VisionNodeManager` does not itself run training; a host
   provides a learning-job provider through the extension pattern.
   This has one named conformance consequence: §9.4

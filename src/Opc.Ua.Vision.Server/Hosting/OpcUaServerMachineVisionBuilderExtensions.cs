@@ -94,7 +94,7 @@ namespace Microsoft.Extensions.DependencyInjection
                 {
                     MachineVisionParts = selected.MachineVisionParts,
                     SpecificationVersion = selected.SpecificationVersion,
-                    AdditionalFacets = selected.AdditionalFacets,
+
                     InstanceNamespaceUri =
                         machinery.Context.NamespaceUris.GetString(machinery.InstanceNamespaceIndex) ??
                         throw new InvalidOperationException("The Machinery instance namespace is not registered.")

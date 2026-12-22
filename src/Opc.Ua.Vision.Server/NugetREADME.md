@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Opc.Ua.Vision.Server
 
 Server hosting for **OPC 40100-1** and the **Perception model**.
@@ -34,10 +39,10 @@ particular camera, scene or model.
 - `IVisionBuildContext` and its `IVisionNodeBuilder` — the fluent surface
   for adding coordinate frames, calibrations, sensors, media endpoints,
   inference pipelines and feedback objects to the address space.
-- Facet derivation from the materialised address space, published in
-  `Server.ServerCapabilities.ServerProfileArray` (VIS-Base, VIS-Media-*,
-  VIS-Calibration, VIS-Result-*, VIS-Feedback, VIS-Inference-OnServer /
-  VIS-Inference-OffServer, VIS-Simulation, VIS-Learning).
+- The baseline Vision facet URIs in `Server.ServerCapabilities.ServerProfileArray`
+  when every sensor has qualified RTSP/1.0 and JPEG endpoints backed by an
+  `IVisionBaselineMediaProvider`. Nodes and provider bindings alone do not claim
+  optional facets.
 
 ## Example
 

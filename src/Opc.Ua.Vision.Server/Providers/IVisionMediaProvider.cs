@@ -75,6 +75,29 @@ namespace Opc.Ua.Vision.Server
     }
 
     /// <summary>
+    /// Supplies qualified, credential-free baseline media for a composed Vision sensor.
+    /// </summary>
+    /// <remarks>
+    /// Implement this only after qualifying the bound endpoint and its UA media methods
+    /// together against the applicable VIS-Media requirements. The provider must not
+    /// return credential-bearing URIs. These checks report actual service availability
+    /// for the named sensor and endpoint and must not perform I/O or start media.
+    /// An ordinary media provider does not advertise any facet.
+    /// </remarks>
+    public interface IVisionBaselineMediaProvider : IVisionMediaProvider
+    {
+        /// <summary>
+        /// Reports whether the named stream endpoint serves qualified RTSP/1.0.
+        /// </summary>
+        bool IsRtsp10Available(string sensorId, string endpointId);
+
+        /// <summary>
+        /// Reports whether the named clip endpoint serves qualified JPEG clips.
+        /// </summary>
+        bool IsJpegAvailable(string sensorId, string endpointId);
+    }
+
+    /// <summary>
     /// Input to <see cref="IVisionMediaProvider.GetStreamAsync"/>.
     /// </summary>
     public readonly record struct VisionStreamRequest(

@@ -94,7 +94,7 @@ namespace Opc.Ua.Vision.Server
         public ArrayOf<QualifiedName> ConformanceUnits => m_registry.ConformanceUnits;
 
         /// <inheritdoc/>
-        public ArrayOf<string> ServerProfiles => ComputeServerProfileArrayEntries();
+        public ArrayOf<string> ServerProfiles => Volatile.Read(ref m_serverProfiles);
 
         /// <summary>
         /// Creates a direct build context for non-DI configuration.
@@ -135,6 +135,12 @@ namespace Opc.Ua.Vision.Server
             VisionBuildContext context = CreateBuildContextCore(cancellationToken);
             configure(context);
             await context.FlushPendingRegistrationsAsync(cancellationToken).ConfigureAwait(false);
+            RefreshServerProfiles();
+            if (Server is IConformanceUnitsManagerProvider { ConformanceUnitsManager: { } catalog } &&
+                Server.CurrentState != ServerState.Shutdown)
+            {
+                await catalog.PublishAsync(cancellationToken).ConfigureAwait(false);
+            }
         }
 
         /// <summary>
@@ -238,7 +244,8 @@ namespace Opc.Ua.Vision.Server
             {
                 await m_runner.RunAsync(this, m_root, m_options, cancellationToken).ConfigureAwait(false);
             }
-            PublishServerProfiles();
+
+            RefreshServerProfiles();
             m_dispatcherLogger.NodeManagerReady();
         }
 
@@ -337,37 +344,6 @@ namespace Opc.Ua.Vision.Server
             return [.. uris];
         }
 
-        internal void PublishServerProfiles()
-        {
-            ServerObjectState? serverObject = Server?.ServerObject;
-            BaseVariableState? profileArray = serverObject?.ServerCapabilities?.ServerProfileArray;
-            if (profileArray == null)
-            {
-                return;
-            }
-            ArrayOf<string> profiles = ServerProfiles;
-            var merged = new List<string>();
-            if (profileArray.Value.TryGetValue(out ArrayOf<string> existing))
-            {
-                for (int ii = 0; ii < existing.Count; ii++)
-                {
-                    if (!string.IsNullOrEmpty(existing[ii]) && !merged.Contains(existing[ii]))
-                    {
-                        merged.Add(existing[ii]);
-                    }
-                }
-            }
-            for (int ii = 0; ii < profiles.Count; ii++)
-            {
-                if (!string.IsNullOrEmpty(profiles[ii]) && !merged.Contains(profiles[ii]))
-                {
-                    merged.Add(profiles[ii]);
-                }
-            }
-            profileArray.Value = Variant.From(merged.ToArrayOf());
-            profileArray.ClearChangeMasks(SystemContext, false);
-        }
-
         private void RegisterEncodeables(ServerSystemContext context)
         {
             var probe = new VisionPose3DDataType();
@@ -438,40 +414,12 @@ namespace Opc.Ua.Vision.Server
             return (ushort)context.NamespaceUris.GetIndex(Perception.Namespaces.Vision);
         }
 
-        private ArrayOf<string> ComputeServerProfileArrayEntries()
+        private void RefreshServerProfiles()
         {
-            ArrayOf<string> facets = VisionFacetCalculator.Compute(m_registry);
-            var entries = new List<string>();
-            var facetNames = new HashSet<string>(StringComparer.Ordinal);
-            for (int ii = 0; ii < facets.Count; ii++)
-            {
-                facetNames.Add(facets[ii]);
-            }
-            ArrayOf<string> additional = m_options.AdditionalFacets;
-            for (int ii = 0; ii < additional.Count; ii++)
-            {
-                if (!string.IsNullOrEmpty(additional[ii]))
-                {
-                    facetNames.Add(additional[ii]);
-                }
-            }
-            ArrayOf<string> profiles = VisionFacetCalculator.ComputeProfiles(facetNames.ToArrayOf());
-            for (int ii = 0; ii < profiles.Count; ii++)
-            {
-                if (!entries.Contains(profiles[ii]))
-                {
-                    entries.Add(profiles[ii]);
-                }
-            }
-            foreach (string facetName in facetNames)
-            {
-                if (VisionConformanceUris.TryGetFacetUri(facetName, out string facetUri) &&
-                    !entries.Contains(facetUri))
-                {
-                    entries.Add(facetUri);
-                }
-            }
-            return entries.ToArrayOf();
+            ArrayOf<string> profiles = VisionFacetCalculator.Compute(
+                m_root, SystemContext, m_registry,
+                node => ReferenceEquals(FindPredefinedNode<NodeState>(node.NodeId), node));
+            Volatile.Write(ref m_serverProfiles, profiles.ToArray() ?? []);
         }
 
         private readonly ArrayOf<IVisionModelProvider> m_providers;
@@ -482,5 +430,6 @@ namespace Opc.Ua.Vision.Server
         private readonly VisionMethodDispatcher m_dispatcher;
         private readonly ILogger<VisionMethodDispatcher> m_dispatcherLogger;
         private VisionRootState? m_root;
+        private string[] m_serverProfiles = [];
     }
 }

@@ -108,29 +108,6 @@ namespace Opc.Ua.Vision.Server
 
         public IReadOnlyDictionary<string, FrameRegistration> FramesByFrameId => m_framesByFrameId;
 
-        public bool AnySensorHasFacet(string facetName)
-        {
-            foreach (KeyValuePair<string, SensorRegistration> pair in m_sensorsByBrowseName)
-            {
-                if (pair.Value.Facets.Contains(facetName))
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        public bool AnyPipelineHasFacet(string facetName)
-        {
-            foreach (KeyValuePair<string, PipelineRegistration> pair in m_pipelinesByBrowseName)
-            {
-                if (pair.Value.Facets.Contains(facetName))
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
 
         public void AddSensor(SensorRegistration registration)
         {
@@ -292,7 +269,6 @@ namespace Opc.Ua.Vision.Server
             VisionSensorState sensor,
             VisionSensorModalityEnum modality,
             VisionRealityKindEnum realityKind,
-            HashSet<string> facets,
             IVisionMediaProvider? mediaProvider)
         {
             BrowseName = browseName;
@@ -300,7 +276,6 @@ namespace Opc.Ua.Vision.Server
             Sensor = sensor;
             Modality = modality;
             RealityKind = realityKind;
-            Facets = facets;
             MediaProvider = mediaProvider;
         }
 
@@ -314,21 +289,11 @@ namespace Opc.Ua.Vision.Server
 
         public VisionRealityKindEnum RealityKind { get; set; }
 
-        public HashSet<string> Facets { get; }
-
         public IVisionMediaProvider? MediaProvider { get; set; }
 
         public List<StreamEndpointState> StreamEndpoints { get; } = [];
 
         public List<ClipEndpointState> ClipEndpoints { get; } = [];
-
-        public bool HasIntrinsicCalibration { get; set; }
-
-        public bool HasExtrinsicCalibration { get; set; }
-
-        public bool HasOptics { get; set; }
-
-        public bool HasIllumination { get; set; }
     }
 
     /// <summary>
@@ -339,13 +304,11 @@ namespace Opc.Ua.Vision.Server
         public PipelineRegistration(
             string browseName,
             NodeId nodeId,
-            InferencePipelineState pipeline,
-            HashSet<string> facets)
+            InferencePipelineState pipeline)
         {
             BrowseName = browseName;
             NodeId = nodeId;
             Pipeline = pipeline;
-            Facets = facets;
         }
 
         public string BrowseName { get; }
@@ -354,9 +317,12 @@ namespace Opc.Ua.Vision.Server
 
         public InferencePipelineState Pipeline { get; }
 
-        public HashSet<string> Facets { get; }
-
         public IVisionInferenceProvider? InferenceProvider { get; set; }
+
+        /// <summary>
+        /// Indicates the configured location of the provider, not an advertised inference facet.
+        /// </summary>
+        public bool IsOnServer { get; init; } = true;
 
         public IVisionFeedbackSink? FeedbackSink { get; set; }
     }
