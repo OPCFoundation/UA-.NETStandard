@@ -131,6 +131,30 @@ namespace Opc.Ua.Wot
         public string? Id => GetRootString("id");
 
         /// <summary>
+        /// Checks whether an ordinary Thing Description's version object declares its instance version.
+        /// </summary>
+        /// <param name="defaultKind">The admitted document kind when no root role was declared.</param>
+        /// <returns>The version diagnostic, or null when the rule is satisfied or does not apply.</returns>
+        public WotDiagnostic? GetOrdinaryVersionDiagnostic(WotDocumentKind defaultKind = WotDocumentKind.Unknown)
+        {
+            WotDocumentKind kind = Kind;
+            if (kind == WotDocumentKind.Unknown && TypeTokens.Count == 0)
+            {
+                kind = defaultKind;
+            }
+            if (kind != WotDocumentKind.ThingDescription || WotProjection.IsProjection(this) ||
+                !TryGetRootProperty("version", out JsonElement version) ||
+                version.ValueKind != JsonValueKind.Object || version.TryGetProperty("instance", out _))
+            {
+                return null;
+            }
+            return new WotDiagnostic(
+                WotDiagnosticSeverity.Error, WotDiagnosticCode.MissingThingDescriptionInstanceVersion,
+                "An ordinary Thing Description with a version object must declare version.instance.",
+                WotLocation.FromPointer("/version/instance"));
+        }
+
+        /// <summary>
         /// Attempts to get the <c>@context</c> element.
         /// </summary>
         /// <param name="context">The context element on success.</param>

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using Opc.Ua.Wot;
 
 namespace Opc.Ua.WotCon
 {
@@ -32,6 +33,19 @@ namespace Opc.Ua.WotCon
                     parameterName, kind, "A document kind must be ThingDescription or ThingModel, not a selector.");
             }
             return kind;
+        }
+
+        /// <summary>
+        /// Maps a registry document kind to the ordinary WoT document role.
+        /// </summary>
+        internal static WotDocumentKind ToDocumentRole(WoTDocumentKindEnum kind)
+        {
+            return kind switch
+            {
+                WoTDocumentKindEnum.ThingDescription => WotDocumentKind.ThingDescription,
+                WoTDocumentKindEnum.ThingModel => WotDocumentKind.ThingModel,
+                _ => WotDocumentKind.Unknown
+            };
         }
     }
 }
