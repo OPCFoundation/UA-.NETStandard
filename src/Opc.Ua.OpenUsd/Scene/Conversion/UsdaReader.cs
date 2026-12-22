@@ -40,7 +40,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         private const string PrimPattern = "^\\s*(def|over|class)\\s+(?:(\\w+)\\s+)?\"([^\"]+)\"\\s*(\\(?)";
         private const string AttrPattern = "^\\s*(custom\\s+)?(uniform\\s+)?([\\w:\\[\\]]+)\\s+([\\w:]+)(\\.connect|\\.timeSamples)?\\s*(?:=\\s*(.*))?$";
         private const string RelPattern = "^\\s*(custom\\s+)?rel\\s+([\\w:]+)\\s*=\\s*(.*)$";
-        private const string HeaderPattern = "#usda\\s+1\\.0\\s*\\(";
+        private const string HeaderPattern = "\\A\\uFEFF?#usda[ \\t]+1\\.0(?=\\s|\\z)";
         private const string TargetPattern = "<([^>]*)>";
         private const string JointPattern = "/J[1-6]$";
         private const string IntPattern = "^[-+]?\\d+$";
@@ -182,8 +182,10 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         /// converter's scoped composition for the published example layers (pumps, robotics). Set to
         /// <c>false</c> when parsing an already-flattened composed layer (for example a layer emitted
         /// by <see cref="UsdaWriter"/>) to avoid composing overlays twice.</param>
+        /// <param name="upAxisFallback">The source site's fallback for a layer with no up-axis opinion.</param>
         /// <returns>The composed stage.</returns>
-        public static UsdStage ParseFile(string path, string? stageName = null, bool applyExampleOverlays = true)
+        public static UsdStage ParseFile(
+            string path, string? stageName = null, bool applyExampleOverlays = true, string upAxisFallback = "Y")
         {
             if (path == null)
             {
@@ -191,7 +193,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             }
             string text = File.ReadAllText(path);
             string name = stageName ?? Path.GetFileNameWithoutExtension(path);
-            UsdStage stage = ParseCore(text, name, path, applyExampleOverlays);
+            UsdStage stage = ParseCore(text, name, path, applyExampleOverlays, upAxisFallback);
             stage.RootLayerIdentifier = Path.GetFileName(path);
             return stage;
         }
@@ -201,23 +203,25 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         /// </summary>
         /// <param name="text">The <c>.usda</c> layer text.</param>
         /// <param name="stageName">The stage name.</param>
+        /// <param name="upAxisFallback">The source site's fallback for a layer with no up-axis opinion.</param>
         /// <returns>The composed stage. Example overlays are not applied — the text is treated as an
         /// already-flattened composed layer.</returns>
-        public static UsdStage Parse(string text, string stageName)
+        public static UsdStage Parse(string text, string stageName, string upAxisFallback = "Y")
         {
             if (text == null)
             {
                 throw new ArgumentNullException(nameof(text));
             }
-            return ParseCore(text, stageName ?? string.Empty, null, applyExampleOverlays: false);
+            return ParseCore(text, stageName ?? string.Empty, null, applyExampleOverlays: false, upAxisFallback);
         }
 
-        private static UsdStage ParseCore(string rawText, string stageName, string? sourcePath, bool applyExampleOverlays)
+        private static UsdStage ParseCore(
+            string rawText, string stageName, string? sourcePath, bool applyExampleOverlays, string upAxisFallback)
         {
             // Layer metadata is read from the raw text: the '#usda 1.0 ( ... )' header is a magic
             // token, not a comment, and the paren scan is string-aware, so it survives untouched.
             // Comments are then stripped only from the prim body that follows.
-            string rawBody = ReadLayerMetadata(rawText, out LayerMeta meta);
+            string rawBody = ReadLayerMetadata(rawText, UsdStageUpAxis.Unauthored(upAxisFallback), out LayerMeta meta);
             string body = StripComments(rawBody);
 
             var stage = new UsdStage(stageName)
@@ -1338,7 +1342,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
 
         private readonly struct LayerMeta
         {
-            public LayerMeta(string documentation, string defaultPrim, string upAxis, double metersPerUnit,
+            public LayerMeta(string documentation, string defaultPrim, UsdStageUpAxis upAxis, double metersPerUnit,
                 double? kilogramsPerUnit, double? timeCodesPerSecond, double? startTimeCode, double? endTimeCode)
             {
                 Documentation = documentation;
@@ -1353,7 +1357,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
 
             public string Documentation { get; }
             public string DefaultPrim { get; }
-            public string UpAxis { get; }
+            public UsdStageUpAxis UpAxis { get; }
             public double MetersPerUnit { get; }
             public double? KilogramsPerUnit { get; }
             public double? TimeCodesPerSecond { get; }
@@ -1361,16 +1365,22 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             public double? EndTimeCode { get; }
         }
 
-        private static string ReadLayerMetadata(string text, out LayerMeta meta)
+        private static string ReadLayerMetadata(string text, UsdStageUpAxis unauthoredAxis, out LayerMeta meta)
         {
-            meta = new LayerMeta(string.Empty, string.Empty, "Z", 1.0, null, null, null, null);
+            meta = new LayerMeta(string.Empty, string.Empty, default, 1.0, null, null, null, null);
 
             Match header = HeaderRegex().Match(text);
             if (!header.Success)
             {
                 return text;
             }
-            int open = header.Index + header.Length - 1;
+            int open = header.Length;
+            SkipMetaSeparators(text, ref open, skipComments: true);
+            if (open == text.Length || text[open] != '(')
+            {
+                meta = new LayerMeta(string.Empty, string.Empty, unauthoredAxis, 1.0, null, null, null, null);
+                return text[open..];
+            }
             if (!TryFindMatchingParen(text, open, out int close))
             {
                 return text;
@@ -1379,11 +1389,10 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
 
             string doc = ExtractDoc(block);
             string defaultPrim = ExtractQuoted(block, "defaultPrim");
-            string upAxisValue = ExtractQuoted(block, "upAxis");
             meta = new LayerMeta(
                 doc,
                 defaultPrim,
-                upAxisValue.Length > 0 ? upAxisValue : "Z",
+                ReadLayerUpAxis(block, unauthoredAxis),
                 ExtractNumber(block, "metersPerUnit") ?? 1.0,
                 ExtractNumber(block, "kilogramsPerUnit"),
                 ExtractNumber(block, "timeCodesPerSecond"),
@@ -1393,16 +1402,59 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             return text[(close + 1)..];
         }
 
+        private static UsdStageUpAxis ReadLayerUpAxis(string block, UsdStageUpAxis unauthoredAxis)
+        {
+            UsdStageUpAxis axis = unauthoredAxis;
+            int position = 0;
+            SkipMetaSeparators(block, ref position, skipComments: true);
+            while (position < block.Length)
+            {
+                int start = position;
+                if (!TryReadMetaEntry(block, ref position, out string key, out _, out _, readValue: false) ||
+                    key.Length == 0)
+                {
+                    return default;
+                }
+                if (key == "upAxis")
+                {
+                    ReadOnlySpan<char> entry = block.AsSpan(start, position - start);
+                    int equals = entry.IndexOf('=');
+                    ReadOnlySpan<char> token = entry[(equals + 1)..].Trim();
+                    if (axis.AuthoredToken != null || !entry[..equals].Trim().SequenceEqual("upAxis".AsSpan()) ||
+                        (!token.SequenceEqual("\"Y\"".AsSpan()) && !token.SequenceEqual("\"Z\"".AsSpan())))
+                    {
+                        return default;
+                    }
+                    axis = UsdStageUpAxis.Authored(token[1] == 'Y' ? "Y" : "Z");
+                }
+                SkipMetaSeparators(block, ref position, skipComments: true);
+            }
+            return axis;
+        }
+
         private static bool TryFindMatchingParen(string text, int openIndex, out int closeIndex)
         {
             closeIndex = -1;
             int i = openIndex + 1;
             bool inTriple = false;
             bool inQuote = false;
+            bool inAsset = false;
+            int depth = 1;
             while (i < text.Length)
             {
                 if (inTriple)
                 {
+                    if (inAsset || text[i] == '@')
+                    {
+                        inAsset = text[i] == '@' ? !inAsset : inAsset;
+                        i++;
+                        continue;
+                    }
+                    if (text[i] == '#')
+                    {
+                        i = SkipComment(text, i);
+                        continue;
+                    }
                     if (IsTripleQuote(text, i))
                     {
                         inTriple = false;
@@ -1438,7 +1490,11 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                     i++;
                     continue;
                 }
-                if (text[i] == ')')
+                if (text[i] == '(')
+                {
+                    depth++;
+                }
+                else if (text[i] == ')' && --depth == 0)
                 {
                     closeIndex = i;
                     return true;
@@ -1648,7 +1704,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         // 'key = value' (for example leftover list-op arc text), it still advances <paramref
         // name="pos"/> and returns true with an empty key so the caller skips it and keeps scanning.
         private static bool TryReadMetaEntry(
-            string s, ref int pos, out string key, out UsdValue value, out bool qualified)
+            string s, ref int pos, out string key, out UsdValue value, out bool qualified, bool readValue = true)
         {
             key = string.Empty;
             value = UsdValue.Null;
@@ -1691,7 +1747,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 {
                     // A value token before any '=' is leftover from a preceding entry (for example a
                     // bare '<Path>' after a list-op arc). Consume and ignore it so scanning advances.
-                    ReadMetaValue(s, ref pos);
+                    ReadMetaValue(s, ref pos, readValue, out _);
                     break;
                 }
                 word.Append(c);
@@ -1718,21 +1774,26 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 }
             }
 
-            value = ReadMetaValue(s, ref pos);
+            value = ReadMetaValue(s, ref pos, readValue, out bool balanced);
+            if (!readValue && !balanced)
+            {
+                key = string.Empty;
+            }
             return true;
         }
 
         // Reads a single metadata value: a nested '{ … }' dictionary (parsed recursively into a
         // Dictionary<string, UsdValue>), or a scalar/tuple/array/asset/path token read up to the next
         // depth-0 ',' or newline and parsed by ParseValue. Honours quoted and '@…@' spans.
-        private static UsdValue ReadMetaValue(string s, ref int pos)
+        private static UsdValue ReadMetaValue(string s, ref int pos, bool readValue, out bool balanced)
         {
+            balanced = false;
             SkipInlineMetaWhitespace(s, ref pos);
             if (pos >= s.Length)
             {
                 return UsdValue.Null;
             }
-            if (s[pos] == '{')
+            if (readValue && s[pos] == '{')
             {
                 int end = SkipBalanced(s, pos, '{', '}');
                 int innerStart = pos + 1;
@@ -1748,11 +1809,13 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                         dict[k] = v;
                     }
                 }
+                balanced = true;
                 return UsdValue.FromDictionary(dict);
             }
 
             int valueStart = pos;
             int depth = 0;
+            Stack<char>? expectedClosers = null;
             bool inQuote = false;
             char quote = '\0';
             bool inAsset = false;
@@ -1781,6 +1844,17 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                     pos++;
                     continue;
                 }
+                if (!readValue && IsTripleQuote(s, pos))
+                {
+                    int close = s.IndexOf("\"\"\"", pos + 3, StringComparison.Ordinal);
+                    if (close < 0)
+                    {
+                        pos = s.Length;
+                        return UsdValue.Null;
+                    }
+                    pos = close + 3;
+                    continue;
+                }
                 if (c is '"' or '\'')
                 {
                     inQuote = true;
@@ -1796,12 +1870,26 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 }
                 if (c is '(' or '[' or '{')
                 {
+                    if (!readValue)
+                    {
+                        (expectedClosers ??= new Stack<char>()).Push(c switch
+                        {
+                            '(' => ')',
+                            '[' => ']',
+                            _ => '}'
+                        });
+                    }
                     depth++;
                     pos++;
                     continue;
                 }
                 if (c is ')' or ']' or '}')
                 {
+                    if (!readValue && (expectedClosers is not { Count: > 0 } || expectedClosers.Pop() != c))
+                    {
+                        pos++;
+                        return UsdValue.Null;
+                    }
                     if (depth > 0)
                     {
                         depth--;
@@ -1809,20 +1897,35 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                     pos++;
                     continue;
                 }
-                if (depth == 0 && (c == ',' || c == '\n'))
+                if (!readValue && c == '#')
+                {
+                    if (depth == 0)
+                    {
+                        break;
+                    }
+                    pos = SkipComment(s, pos);
+                    continue;
+                }
+                if (depth == 0 && ((c is ',' or '\n') || (!readValue && c == ';')))
                 {
                     break;
                 }
                 pos++;
             }
-            return ParseValue(s[valueStart..pos].Trim());
+            balanced = depth == 0 && !inQuote && !inAsset && pos > valueStart;
+            return readValue ? ParseValue(s[valueStart..pos].Trim()) : UsdValue.Null;
         }
 
-        private static void SkipMetaSeparators(string s, ref int pos)
+        private static void SkipMetaSeparators(string s, ref int pos, bool skipComments = false)
         {
             while (pos < s.Length)
             {
                 char c = s[pos];
+                if (skipComments && c == '#')
+                {
+                    pos = SkipComment(s, pos);
+                    continue;
+                }
                 if (c is ' ' or '\t' or '\r' or '\n' or ',' or ';')
                 {
                     pos++;
@@ -1830,6 +1933,12 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 }
                 break;
             }
+        }
+
+        private static int SkipComment(string text, int start)
+        {
+            int newline = text.AsSpan(start).IndexOf('\n');
+            return newline < 0 ? text.Length : start + newline + 1;
         }
 
         private static void SkipInlineMetaWhitespace(string s, ref int pos)

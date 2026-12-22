@@ -219,7 +219,8 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             Dictionary<string, UsdAttributeState> attributesByPath,
             Dictionary<string, UsdHistoricalAccess> historicalAccessByPath,
             IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<UsdTimeSample>> samplesByNode,
-            IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<string>> connectionsByNode)
+            IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<string>> connectionsByNode,
+            UsdStageUpAxis upAxis)
         {
             Stage = stage;
             PrimsByPath = primsByPath;
@@ -227,6 +228,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             HistoricalAccessByPath = historicalAccessByPath;
             SamplesByNode = samplesByNode;
             ConnectionsByNode = connectionsByNode;
+            UpAxis = upAxis;
         }
 
         /// <summary>
@@ -281,6 +283,11 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         /// reference for the same placeholder-NodeId reason as <see cref="SamplesByNode"/>.
         /// </summary>
         internal IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<string>> ConnectionsByNode { get; }
+
+        /// <summary>
+        /// Source up-axis authorship, retained independently of the resolved UA Property.
+        /// </summary>
+        internal UsdStageUpAxis UpAxis { get; }
     }
 
     /// <summary>
@@ -329,7 +336,8 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             parent.AddChild(stageNode);
             stageNode.NodeId = context.RequireNodeIdFactory().New(context, stageNode);
 
-            ApplyStageMetadata(context, stageNode, stage);
+            UsdStageUpAxis upAxis = stage.UpAxis;
+            ApplyStageMetadata(context, stageNode, stage, upAxis);
 
             var prims = new Dictionary<string, UsdPrimState>(StringComparer.Ordinal);
             var attributes = new Dictionary<string, UsdAttributeState>(StringComparer.Ordinal);
@@ -372,19 +380,19 @@ namespace Opc.Ua.OpenUsd.Server.Scene
 
             return new UsdMaterializationResult(
                 stageNode, prims, attributes, historicalAccessByPath,
-                recorder.SamplesByNode, recorder.ConnectionsByNode);
+                recorder.SamplesByNode, recorder.ConnectionsByNode, upAxis);
         }
 
         private static void ApplyStageMetadata(
-            ISystemContext context, UsdStageState stageNode, UsdStage stage)
+            ISystemContext context, UsdStageState stageNode, UsdStage stage, UsdStageUpAxis upAxis)
         {
             if (!string.IsNullOrEmpty(stage.DefaultPrim))
             {
                 stageNode.CreateOrReplaceDefaultPrim(context, null!).Value = stage.DefaultPrim;
             }
-            if (!string.IsNullOrEmpty(stage.UpAxis))
+            if (upAxis.ResolvedToken is string resolvedAxis)
             {
-                stageNode.CreateOrReplaceUpAxis(context, null!).Value = stage.UpAxis;
+                stageNode.CreateOrReplaceUpAxis(context, null!).Value = resolvedAxis;
             }
             stageNode.CreateOrReplaceMetersPerUnit(context, null!).Value = stage.MetersPerUnit;
             if (stage.KilogramsPerUnit.HasValue)

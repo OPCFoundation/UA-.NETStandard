@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -31,11 +32,16 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         /// </summary>
         /// <param name="stage">The composed stage to serialise.</param>
         /// <returns>The <c>.usda</c> text, newline-terminated with <c>\n</c> line endings.</returns>
+        /// <exception cref="InvalidOperationException">The source up-axis opinion is unknown.</exception>
         public static string Write(UsdStage stage)
         {
             if (stage == null)
             {
-                throw new System.ArgumentNullException(nameof(stage));
+                throw new ArgumentNullException(nameof(stage));
+            }
+            if (!stage.UpAxis.IsAuthorshipKnown)
+            {
+                throw new InvalidOperationException("Cannot preserve upAxis: source authorship is unavailable.");
             }
 
             var lines = new List<string>
@@ -44,10 +50,13 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 "(",
                 "    defaultPrim = \"" + stage.DefaultPrim + "\"",
                 "    metersPerUnit = " + FormatDouble(stage.MetersPerUnit),
-                "    upAxis = \"" + stage.UpAxis + "\"",
-                ")",
-                string.Empty,
             };
+            if (stage.UpAxis.AuthoredToken is string authoredAxis)
+            {
+                lines.Add("    upAxis = \"" + authoredAxis + "\"");
+            }
+            lines.Add(")");
+            lines.Add(string.Empty);
 
             foreach (UsdPrim root in stage.RootPrims)
             {

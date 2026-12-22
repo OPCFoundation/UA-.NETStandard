@@ -43,7 +43,12 @@ namespace Opc.Ua.OpenUsd.Tests
         {
             // Annex B.4: a georeferenced scene still round-trips because the portable AddIns the
             // materializer dual-authors are deliberately not re-emitted on export.
-            var stage = new UsdStage("Geo") { DefaultPrim = "Site", UpAxis = "Z", MetersPerUnit = 1.0 };
+            var stage = new UsdStage("Geo")
+            {
+                DefaultPrim = "Site",
+                UpAxis = UsdStageUpAxis.Authored("Z"),
+                MetersPerUnit = 1.0
+            };
             var site = new UsdPrim("Site", "Xform");
             site.ApiSchemas.Add(new UsdApiSchema("CesiumGeoreferencePrim"));
             site.Attributes.Add(new UsdAttribute("cesium:anchor:latitude", "double") { Value = UsdValue.From(47.6062) });
