@@ -432,7 +432,7 @@ namespace Opc.Ua.OpenUsd.Client
                         c.ComponentRepresentation = await ReadNodeIdAsync(cp, "ComponentRepresentation", ct)
                             .ConfigureAwait(false);
                     }
-                    else if (c.Enabled)
+                    else
                     {
                         await ReadLocalComponentSelectorsAsync(c, ct).ConfigureAwait(false);
                     }
