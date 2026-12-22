@@ -19,6 +19,126 @@ namespace Opc.Ua.WotCon.Bindings.Tests
     public sealed partial class OpcUaWotBindingChannelTests
     {
         /// <summary>
+        /// An explicit Observe form creates one native item regardless of the observable hint.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        [TestCase(null)]
+        [Category("CTT-WOTB-OBSERVE-FORM-001")]
+        public async Task ExplicitObserveFormMonitorsTheSameVariableRegardlessOfHintAsync(bool? observable)
+        {
+            WotCompiledForm form = PrepareObserveHintForm(observable, explicitObserve: true);
+            Assert.That(form.Operation, Is.EqualTo(WoTBindingCapabilityEnum.ObserveProperty));
+            var server = (MonitoringRequestServer)m_serverFixture.Server;
+            int requests = server.RequestsStarted;
+            int items = server.Items.Count;
+            int subscriptions = m_session.Subscriptions.Count();
+
+            await using IWotBindingChannel channel = await m_registry.OpenChannelAsync(form).ConfigureAwait(false);
+            await using (await channel.ObserveAsync(_ => { }).ConfigureAwait(false))
+            {
+                Assert.That(server.RequestsStarted, Is.EqualTo(requests + 1));
+                Assert.That(server.Items, Has.Count.EqualTo(items + 1));
+                var (request, result) = server.Items.ToArray()[items];
+                Assert.That(request.ItemToMonitor.NodeId, Is.EqualTo(ObserveHintNodeId()));
+                Assert.That(request.ItemToMonitor.AttributeId, Is.EqualTo(Attributes.Value));
+                Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.Good.Code));
+                Assert.That(result.MonitoredItemId, Is.Not.Zero);
+            }
+            Assert.That(m_session.Subscriptions.Count(), Is.EqualTo(subscriptions));
+        }
+
+        /// <summary>
+        /// An omitted operation uses the Read default and does not authorize observation.
+        /// </summary>
+        [Test]
+        [Category("CTT-WOTB-OBSERVE-FORM-001")]
+        public async Task OmittedObserveOperationReadsTheVariableWithoutCreatingAnItemAsync()
+        {
+            WotCompiledForm form = PrepareObserveHintForm(observable: true, explicitObserve: false);
+            Assert.That(form.Operation, Is.EqualTo(WoTBindingCapabilityEnum.ReadProperty));
+            var server = (MonitoringRequestServer)m_serverFixture.Server;
+            int items = server.Items.Count;
+            int requests = server.RequestsStarted;
+            int subscriptions = server.SubscriptionRequestsStarted;
+            NodeId target = ObserveHintNodeId();
+            var reads = new ConcurrentQueue<ReadValueId>();
+            server.RecordRead = item =>
+            {
+                if (item.NodeId == target)
+                {
+                    reads.Enqueue(item);
+                }
+            };
+            try
+            {
+                await using IWotBindingChannel channel = await m_registry.OpenChannelAsync(form).ConfigureAwait(false);
+                ServiceResultException? refusal = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                {
+                    await using IWotSubscription unexpected = await channel.ObserveAsync(_ => { })
+                        .ConfigureAwait(false);
+                });
+                Assert.That(refusal!.StatusCode.Code, Is.EqualTo(StatusCodes.BadNotSupported.Code));
+                Assert.That(reads, Is.Empty);
+
+                WotReadResult result = await channel.ReadAsync().ConfigureAwait(false);
+
+                Assert.That(result.Status.Code, Is.EqualTo(StatusCodes.Good.Code));
+                Assert.That(result.Value.WrappedValue.TryGetValue(out int _), Is.True);
+                Assert.That(reads, Has.Count.EqualTo(1));
+                Assert.That(reads.Single().AttributeId, Is.EqualTo(Attributes.Value));
+                Assert.That(server.RequestsStarted, Is.EqualTo(requests));
+                Assert.That(server.Items, Has.Count.EqualTo(items));
+                Assert.That(server.SubscriptionRequestsStarted, Is.EqualTo(subscriptions));
+            }
+            finally
+            {
+                server.RecordRead = null;
+            }
+        }
+
+        private WotCompiledForm PrepareObserveHintForm(bool? observable, bool explicitObserve)
+        {
+            string href = new UriBuilder("opc.tcp", "localhost", m_serverFixture.Port).Uri.AbsoluteUri;
+            string target = Uri.EscapeDataString($"nsu={ReferenceServerNamespace};s=Scalar_Static_Int32");
+            string hint = observable switch
+            {
+                true => "\"observable\": true,",
+                false => "\"observable\": false,",
+                _ => string.Empty
+            };
+            string operation = explicitObserve ? """, "op": "observeproperty" """ : string.Empty;
+            string document = $$"""
+                {
+                  "@context": "https://www.w3.org/2022/wot/td/v1.1",
+                  "title": "Observe form hint",
+                  "base": "{{href}}",
+                  "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
+                  "security": ["nosec_sc"],
+                  "properties": {
+                    "value": {
+                      "type": "integer",
+                      "readOnly": true,
+                      {{hint}}
+                      "forms": [{ "href": "?id={{target}}" {{operation}} }]
+                    }
+                  }
+                }
+                """;
+            WotBindingPlan plan = m_registry.Prepare(WotBindingPlanRequest.FromDocument(
+                "observe-form-hint", WoTDocumentKindEnum.ThingDescription, Encoding.UTF8.GetBytes(document)));
+            Assert.That(plan.Diagnostics.Where(diagnostic => diagnostic.IsError), Is.Empty);
+            Assert.That(plan.UnsupportedForms, Is.Empty);
+            return plan.CompiledForms.Single();
+        }
+
+        private NodeId ObserveHintNodeId()
+        {
+            ushort index = checked((ushort)m_session.NamespaceUris.GetIndex(ReferenceServerNamespace));
+            return new NodeId("Scalar_Static_Int32", index);
+        }
+
+        /// <summary>
         /// Verifies the packet values and native revisions on two uses of the same compiled declaration.
         /// </summary>
         [TestCase(100d, 10, true, true, 100d, 10, true)]
@@ -358,6 +478,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
 
             public Action<uint>? AfterSubscriptionCreated { get; set; }
 
+            public Action<ReadValueId>? RecordRead { get; set; }
+
             public Func<uint, CreateMonitoredItemsResponse, ValueTask>? BeforeMonitoredItemsResponse { get; set; }
 
             public Func<ExpandedNodeId>? ResolvePercentRetarget { get; set; }
@@ -451,6 +573,13 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 ArrayOf<ReadValueId> nodesToRead,
                 RequestLifetime requestLifetime)
             {
+                if (RecordRead is { } record)
+                {
+                    foreach (ReadValueId item in nodesToRead)
+                    {
+                        record(item);
+                    }
+                }
                 ReadResponse response = await base.ReadAsync(
                     secureChannelContext, requestHeader, maxAge, timestampsToReturn, nodesToRead,
                     requestLifetime).ConfigureAwait(false);

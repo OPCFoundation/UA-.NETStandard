@@ -280,6 +280,11 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             ImmutableArray<WotCompiledForm>.Builder entries = ImmutableArray.CreateBuilder<WotCompiledForm>();
             foreach ((string op, WoTBindingCapabilityEnum capability) in ResolveOperations(form, diagnostics))
             {
+                if (capability == WoTBindingCapabilityEnum.ObserveProperty && form.UsesDefaultOperations)
+                {
+                    continue;
+                }
+
                 if (nativeReadMediaType is not null && capability != WoTBindingCapabilityEnum.ReadProperty)
                 {
                     diagnostics.Add(WotBindingDiagnostic.Warning(WotBindingDiagnosticCode.UnsupportedContentType,
