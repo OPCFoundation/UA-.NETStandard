@@ -648,9 +648,18 @@ namespace Opc.Ua.Server
             // it; a manager of another type is a configuration error, refused at startup.
             if (SubscriptionManager.Resolve(manager) is not { } subscriptionManager)
             {
-                if (owned && manager is IDisposable disposable)
+                if (owned)
                 {
-                    disposable.Dispose();
+                    // ISubscriptionManager is not IDisposable: a factory can return a manager
+                    // that is only asynchronously disposable.
+                    if (manager is IDisposable disposable)
+                    {
+                        disposable.Dispose();
+                    }
+                    else if (manager is IAsyncDisposable asyncDisposable)
+                    {
+                        asyncDisposable.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                    }
                 }
                 throw ServiceResultException.Create(
                     StatusCodes.BadConfigurationError,

@@ -521,6 +521,26 @@ namespace Opc.Ua.Server.Tests.Hosting
             created.As<IDisposable>().Verify(manager => manager.Dispose(), Times.Once);
         }
 
+        /// <summary>
+        /// A refused subscription manager that a registered factory created and that is only
+        /// asynchronously disposable is disposed asynchronously.
+        /// </summary>
+        [Test]
+        public void SubscriptionManagerOfAnotherTypeThatIsOnlyAsyncDisposableIsDisposed()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
+            using var server = new StandardServer(telemetry, TimeProvider.System);
+            var created = new Mock<ISubscriptionManager>();
+            created.As<IAsyncDisposable>().Setup(manager => manager.DisposeAsync()).Returns(default(ValueTask));
+            server.Services.AddComponent<ISubscriptionManager>((_, _) => created.Object);
+
+            ServiceResultException error = Assert.Throws<ServiceResultException>(() => server.CreateSubscriptionManager(
+                Mock.Of<IServerInternal>(), new ApplicationConfiguration(), out _))!;
+
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
+            created.As<IAsyncDisposable>().Verify(manager => manager.DisposeAsync(), Times.Once);
+        }
+
         private static SessionManager CreateTestSessionManager()
         {
             var server = new Mock<IServerInternal>();
