@@ -28,6 +28,7 @@
     <InternalsVisibleTo Include="Opc.Ua.Scales.Tests" />
     <InternalsVisibleTo Include="Opc.Ua.Types.Tests" />
     <InternalsVisibleTo Include="Opc.Ua.Core.Encoders.Tests" />
+    <InternalsVisibleTo Include="Opc.Ua.SourceGeneration.Core" />
     <InternalsVisibleTo Include="Opc.Ua.SourceGeneration.Core.Tests" />
     <!-- The 2.0.3 to 2.1 migration shim adapts the removed OnWriteValue slots the way the
          fluent builder does, which stores the status code and timestamp a handler returns. -->
