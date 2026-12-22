@@ -149,9 +149,9 @@ Notes:
 * The **W3C Binding Templates registry is a pilot and currently empty**; no binder ever reports `RegistryCurrent`. Drafts expose their Editor's Draft maturity; OPC UA exposes the OPC specification maturity.
 * BACnet, PROFINET, LoRaWAN and CoAP perform **schema / document-level planning only** and are reported as **non-executable** — the runtime materializes their nodes but marks the closure degraded so callers know they cannot be driven yet.
 * Each planner validates the href scheme and the currently-defined vocabulary terms of its pinned document, checks `op` compatibility, `contentType` and required fields, produces immutable endpoint/addressing/operation/payload metadata and returns precise errors/warnings with JSON Pointers.
-* OPC UA forms default to `application/octet-stream`. The planner advertises only media types
-  supported by its registered payload codecs; it does not advertise OPC UA Binary until a matching
-  codec is available.
+* OPC UA forms with no `contentType` default to `application/octet-stream`. For an otherwise
+  supported native `opc.tcp` Read, the client also accepts `application/opcua+uabinary` without a WoT
+  payload codec. Neither label selects the endpoint or wire encoding.
 
 ### Runtime integration
 
@@ -2224,7 +2224,7 @@ require application code, or belong to a later mapping.
 
 | Capability | Current limit and follow-up |
 | --- | --- |
-| UA Binary payload serialization | A general UA Binary payload codec is missing. The default octet-stream codec handles bytes and its documented text fallback. Accepting `application/octet-stream` or executing native UA services with typed `Variant` values does not demonstrate UA Binary payload interoperability. |
+| UA Binary payload serialization | `CTT-WOTB-PROTOCOL-014` covers ordinary Client Reads with both media types on a signed native Binary session. It does not qualify a general UA Binary payload codec. |
 | Complete TD/TM/Binding-result schema validation | No complete validator is integrated. Dependency selection remains blocked pending license, dependency, and NativeAOT compatibility review. |
 | External IssuedToken acquisition | The application must supply a provider. Tests verify acquisition-reference handoff, not an identity-provider implementation. The runtime rejects unsupported endpoint or token configurations without downgrading security. |
 | Published 1.0 event mapping | Published OPC 10101 v1.00 defines no UA event mapping. The runtime's 1.1 draft event mapping is tested separately and does not establish published 1.0 event interoperability. |
