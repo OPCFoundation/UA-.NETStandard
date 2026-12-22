@@ -3,17 +3,6 @@
 <Project>
   <Import Project="$(WotConCloudEvidence)\C01b.ModelOverride.targets" />
 
-  <Target Name="UseStagedCloudOriginType"
-          BeforeTargets="CoreCompile"
-          Condition="'$(MSBuildProjectName)' == 'Opc.Ua.XRegistry'">
-    <Error Condition="!Exists('$(C01bCandidates)\XRegistryFederationTarget.cs')"
-           Text="Stage the scoped Cloud Origin type adaptation before building the probe." />
-    <ItemGroup>
-      <Compile Remove="XRegistryFederationTarget.cs" />
-      <Compile Include="$(C01bCandidates)\XRegistryFederationTarget.cs" />
-    </ItemGroup>
-  </Target>
-
   <Target Name="ActivateWotConModel"
           BeforeTargets="GenerateMSBuildEditorConfigFileShouldRun;CoreCompile"
           Condition="'$(MSBuildProjectName)' == 'Opc.Ua.WotCon'">
