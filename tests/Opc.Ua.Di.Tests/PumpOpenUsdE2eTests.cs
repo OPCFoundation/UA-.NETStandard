@@ -37,23 +37,22 @@ namespace Opc.Ua.Di.Tests
         /// PumpDeviceIntegrationOptions default.
         /// </summary>
         private const int ExpectedPumpCount = 2;
+        private const string PumpScope = "/Plant/Pumps/";
+        private const string FirstPumpPrim = PumpScope + "Pump_5F1";
 
         private ISession? m_session;
-        private ISession? m_privilegedSession;
+        private ISession? m_authenticatedSession;
         private ApplicationConfiguration m_clientConfig = null!;
 
         /// <summary>
-        /// §9: the sample withholds the command target's write right by default, so the
-        /// positive command test must present a real (non-anonymous) credential. This
-        /// authenticator accepts a single well-known operator credential; the Part 18
-        /// role manager then maps it to the AuthenticatedUser role.
+        /// Supplies a test identity so command refusal is exercised after successful authentication.
         /// </summary>
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1812",
             Justification = "Instantiated by the server's dependency injection via AddIdentityAuthenticator.")]
-        internal sealed class OperatorAuthenticator : Opc.Ua.Identity.IUserTokenAuthenticator
+        internal sealed class TestUserAuthenticator : Opc.Ua.Identity.IUserTokenAuthenticator
         {
-            internal const string UserName = "usd-operator";
-            internal const string Password = "usd-operator-secret";
+            internal const string UserName = "pump-test-user";
+            internal static readonly string Password = Guid.NewGuid().ToString("N");
 
             public UserTokenType TokenType => UserTokenType.UserName;
 
@@ -97,6 +96,8 @@ namespace Opc.Ua.Di.Tests
 
             int port = GetFreeTcpPort();
             string serverUrl = $"opc.tcp://localhost:{port}/PumpDeviceIntegrationServer";
+            string pkiRoot = System.IO.Path.Combine(
+                System.IO.Path.GetTempPath(), "PumpOpenUsdE2e", System.IO.Path.GetRandomFileName());
 
             HostApplicationBuilder hostBuilder = Host.CreateApplicationBuilder();
             hostBuilder.Logging.ClearProviders();
@@ -107,13 +108,10 @@ namespace Opc.Ua.Di.Tests
                 {
                     o.ApplicationName = "PumpOpenUsdE2eServer";
                     o.ApplicationUri = "urn:localhost:OPCFoundation:PumpOpenUsdE2eServer";
+                    o.PkiRoot = System.IO.Path.Combine(pkiRoot, "server");
                     o.AutoAcceptUntrustedCertificates = true;
-                    // The tests drive the server through anonymous sessions.
                     o.AnonymousAccess = Opc.Ua.Server.Hosting.AnonymousAccess.Unrestricted;
                     o.EndpointUrls.Add(serverUrl);
-                    // §9: the pump withholds the command target's write right from
-                    // anonymous sessions, so the endpoint must also offer a real
-                    // credential a connector can present.
                     o.UserTokenPolicies.Add(new Opc.Ua.Server.Hosting.OpcUaUserTokenPolicy
                     {
                         TokenType = UserTokenType.Anonymous
@@ -123,13 +121,11 @@ namespace Opc.Ua.Di.Tests
                         TokenType = UserTokenType.UserName
                     });
                 })
-                .AddIdentityAuthenticator<OperatorAuthenticator>()
+                .AddIdentityAuthenticator<TestUserAuthenticator>()
                 .AddNodeManager<global::Pumps.PumpNodeManagerFactory>();
             m_host = hostBuilder.Build();
             await m_host.StartAsync().ConfigureAwait(false);
 
-            string pkiRoot = System.IO.Path.Combine(
-                System.IO.Path.GetTempPath(), "PumpOpenUsdE2e", System.IO.Path.GetRandomFileName());
             m_clientConfig = new ApplicationConfiguration(m_telemetry)
             {
                 ApplicationName = "PumpOpenUsdE2eClient",
@@ -203,15 +199,12 @@ namespace Opc.Ua.Di.Tests
                 sessionName: "PumpOpenUsdE2e", sessionTimeout: 60000,
                 identity: new UserIdentity(new AnonymousIdentityToken()),
                 preferredLocales: default, ct: CancellationToken.None).ConfigureAwait(false);
-            // A second, authenticated session: §9 requires a connector to hold the
-            // authorization the command target demands, and the sample withholds it
-            // from anonymous sessions.
-            m_privilegedSession = await sessionFactory.CreateAsync(
+            m_authenticatedSession = await sessionFactory.CreateAsync(
                 m_clientConfig, endpoint, updateBeforeConnect: false,
-                sessionName: "PumpOpenUsdE2ePrivileged", sessionTimeout: 60000,
+                sessionName: "PumpOpenUsdE2eAuthenticated", sessionTimeout: 60000,
                 identity: new UserIdentity(
-                    OperatorAuthenticator.UserName,
-                    System.Text.Encoding.UTF8.GetBytes(OperatorAuthenticator.Password)),
+                    TestUserAuthenticator.UserName,
+                    System.Text.Encoding.UTF8.GetBytes(TestUserAuthenticator.Password)),
                 preferredLocales: default, ct: CancellationToken.None).ConfigureAwait(false);
         }
 
@@ -224,11 +217,11 @@ namespace Opc.Ua.Di.Tests
                 await m_session.DisposeAsync().ConfigureAwait(false);
                 m_session = null;
             }
-            if (m_privilegedSession != null)
+            if (m_authenticatedSession != null)
             {
-                await m_privilegedSession.CloseAsync(CancellationToken.None).ConfigureAwait(false);
-                await m_privilegedSession.DisposeAsync().ConfigureAwait(false);
-                m_privilegedSession = null;
+                await m_authenticatedSession.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+                await m_authenticatedSession.DisposeAsync().ConfigureAwait(false);
+                m_authenticatedSession = null;
             }
             if (m_clientConfig?.CertificateManager is IDisposable manager)
             {
@@ -271,8 +264,8 @@ namespace Opc.Ua.Di.Tests
             {
                 NodeId = Opc.Ua.ObjectIds.Server,
                 BrowseDirection = BrowseDirection.Forward,
-                ReferenceTypeId = Opc.Ua.ReferenceTypeIds.HierarchicalReferences,
-                IncludeSubtypes = true,
+                ReferenceTypeId = Opc.Ua.ReferenceTypeIds.HasComponent,
+                IncludeSubtypes = false,
                 NodeClassMask = 0,
                 ResultMask = (uint)BrowseResultMask.All
             };
@@ -280,20 +273,17 @@ namespace Opc.Ua.Di.Tests
                 null!, null!, 0, new BrowseDescription[] { browseServer }, CancellationToken.None)
                 .ConfigureAwait(false);
 
-            ReferenceDescription? openUsd = null;
-            ArrayOf<ReferenceDescription> refs = serverChildren.Results[0].References;
-            for (int i = 0; i < refs.Count; i++)
-            {
-                if (refs[i].BrowseName.Name == "OpenUSD")
-                {
-                    openUsd = refs[i];
-                    break;
-                }
-            }
-            Assert.That(openUsd, Is.Not.Null, "OpenUSD facility is not browsable from the Server Object.");
+            int ns = m_session.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+            Assert.That(ns, Is.GreaterThan(0));
+            Assert.That(StatusCode.IsGood(serverChildren.Results[0].StatusCode), Is.True);
+            ReferenceDescription openUsd = serverChildren.Results[0].References.ToList().Single(
+                reference => reference.BrowseName == new QualifiedName("OpenUSD", (ushort)ns));
+            Assert.That(ExpandedNodeId.ToNodeId(openUsd.TypeDefinition, m_session.NamespaceUris),
+                Is.EqualTo(ExpandedNodeId.ToNodeId(
+                    Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdRootType, m_session.NamespaceUris)));
 
             // ... and Representations is reachable one hop below it.
-            NodeId openUsdId = ExpandedNodeId.ToNodeId(openUsd!.NodeId, m_session!.NamespaceUris);
+            NodeId openUsdId = ExpandedNodeId.ToNodeId(openUsd.NodeId, m_session.NamespaceUris);
             var browseRoot = new BrowseDescription
             {
                 NodeId = openUsdId,
@@ -310,7 +300,7 @@ namespace Opc.Ua.Di.Tests
             ArrayOf<ReferenceDescription> rootRefs = rootChildren.Results[0].References;
             for (int i = 0; i < rootRefs.Count; i++)
             {
-                if (rootRefs[i].BrowseName.Name == "Representations")
+                if (rootRefs[i].BrowseName == new QualifiedName("Representations", (ushort)ns))
                 {
                     hasRepresentations = true;
                     break;
@@ -319,7 +309,8 @@ namespace Opc.Ua.Di.Tests
             Assert.That(hasRepresentations, Is.True,
                 "Representations registry is not reachable from Server/OpenUSD.");
 
-            ReferenceDescription stages = rootRefs.ToList().Single(reference => reference.BrowseName.Name == "Stages");
+            ReferenceDescription stages = rootRefs.ToList().Single(
+                reference => reference.BrowseName == new QualifiedName("Stages", (ushort)ns));
             var browseStages = new BrowseDescription
             {
                 NodeId = ExpandedNodeId.ToNodeId(stages.NodeId, m_session.NamespaceUris),
@@ -344,7 +335,7 @@ namespace Opc.Ua.Di.Tests
                 "The registered stage must match the representation's Stage value.");
 
             ReferenceDescription artifacts = rootRefs.ToList().Single(
-                reference => reference.BrowseName.Name == "Artifacts");
+                reference => reference.BrowseName == new QualifiedName("Artifacts", (ushort)ns));
             Assert.That(
                 ExpandedNodeId.ToNodeId(artifacts.TypeDefinition, m_session.NamespaceUris),
                 Is.EqualTo(ExpandedNodeId.ToNodeId(
@@ -414,7 +405,7 @@ namespace Opc.Ua.Di.Tests
             OpenUsdConnector.RepresentationInfo? rep = await PumpRepAsync(connector).ConfigureAwait(false);
 
             Assert.That(rep, Is.Not.Null, "OpenUsdRepresentation not discovered on Pump_1.");
-            Assert.That(rep!.PrimPath, Is.EqualTo("/Plant/Pumps/Pump_1"));
+            Assert.That(rep!.PrimPath, Is.EqualTo(FirstPumpPrim));
             Assert.That(rep.StageNodeId.IsNull, Is.False);
             Assert.That(rep.RootLayerIdentifier, Is.EqualTo("Plant.usda"));
             // Layout (1) + telemetry (10) + supervision alarms (3) + command (1).
@@ -442,55 +433,57 @@ namespace Opc.Ua.Di.Tests
 
             foreach (OpenUsdConnector.RepresentationInfo rep in reps)
             {
-                var browseOwner = new BrowseDescription
-                {
-                    NodeId = rep.NodeId,
-                    BrowseDirection = BrowseDirection.Inverse,
-                    ReferenceTypeId = Opc.Ua.ReferenceTypeIds.HasAddIn,
-                    IncludeSubtypes = false,
-                    NodeClassMask = (uint)NodeClass.Object,
-                    ResultMask = (uint)BrowseResultMask.All
-                };
-                BrowseResponse owners = await m_session!.BrowseAsync(
-                    null!, null!, 0, new BrowseDescription[] { browseOwner }, CancellationToken.None)
-                    .ConfigureAwait(false);
-
-                Assert.That(
-                    owners.Results[0].References,
-                    Has.Count.EqualTo(1),
-                    $"{rep.PrimPath} is not mounted on its represented Object with HasAddIn.");
+                _ = await BrowseRepresentationOwnerAsync(rep).ConfigureAwait(false);
             }
         }
 
+        private async Task<ReferenceDescription> BrowseRepresentationOwnerAsync(OpenUsdConnector.RepresentationInfo rep)
+        {
+            ArrayOf<ReferenceDescription> owners = await BrowseObjectsAsync(
+                rep.NodeId, Opc.Ua.ReferenceTypeIds.HasAddIn, BrowseDirection.Inverse).ConfigureAwait(false);
+            Assert.That(owners, Has.Count.EqualTo(1),
+                $"{rep.PrimPath} is not mounted on exactly one represented Object with HasAddIn.");
+            return owners[0];
+        }
+
+        private async Task<ArrayOf<ReferenceDescription>> BrowseObjectsAsync(
+            NodeId start, NodeId referenceType, BrowseDirection direction)
+        {
+            var browse = new BrowseDescription
+            {
+                NodeId = start,
+                BrowseDirection = direction,
+                ReferenceTypeId = referenceType,
+                IncludeSubtypes = false,
+                NodeClassMask = (uint)NodeClass.Object,
+                ResultMask = (uint)BrowseResultMask.All
+            };
+            BrowseResponse response = await m_session!.BrowseAsync(
+                null, null, 0, [browse], CancellationToken.None).ConfigureAwait(false);
+            Assert.That(StatusCode.IsGood(response.Results[0].StatusCode), Is.True, start.ToString());
+            return response.Results[0].References;
+        }
+
         [Test]
-        public async Task SemanticIdAndSignalRoleAreSurfacedAsync()
+        public async Task MassFlowReadoutAndControllableCommandAreDiscoverableAsync()
         {
             var connector = new OpenUsdConnector(m_session!, new MockUsdSink());
             OpenUsdConnector.RepresentationInfo? rep = await PumpRepAsync(connector).ConfigureAwait(false);
             Assert.That(rep, Is.Not.Null);
 
-            OpenUsdConnector.BindingInfo? massFlow = null;
-            OpenUsdConnector.BindingInfo? command = null;
-            foreach (OpenUsdConnector.BindingInfo b in rep!.Bindings)
-            {
-                if (b.SourceSemanticId == "0173-1#02-AAO677#002")
-                {
-                    massFlow = b;
-                }
-                if (b.Intent == OpenUsdIntentProfile.UsdToUaCommand)
-                {
-                    command = b;
-                }
-            }
+            OpenUsdConnector.BindingInfo massFlow = rep!.Bindings.Single(b => b.PropertyName == "inputs:massFlow");
+            OpenUsdConnector.BindingInfo command = rep.Bindings.Single(
+                b => b.Intent == OpenUsdIntentProfile.UsdToUaCommand);
+            Assert.That(massFlow.SourceNodeId.IsNull, Is.False, "MassFlow must resolve to a UA Variable.");
+            string source = await connector.ReadBrowseNameAsync(massFlow.SourceNodeId, CancellationToken.None)
+                .ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
-                // Semantic-ID source: the flow binding carries a portable IRDI.
-                Assert.That(massFlow, Is.Not.Null, "MassFlow binding has no SourceSemanticId.");
-                Assert.That(massFlow!.SignalRole, Is.EqualTo(OpenUsdSignalRole.Observable));
-                // Controllable/command: a UsdToUaCommand binding is declared and marked Controllable.
-                Assert.That(command, Is.Not.Null, "No UsdToUaCommand binding discovered.");
-                Assert.That(command!.SignalRole, Is.EqualTo(OpenUsdSignalRole.Controllable));
+                Assert.That(source, Is.EqualTo("MassFlow"));
+                Assert.That(massFlow.SourceSemanticId, Is.Null.Or.Empty);
+                Assert.That(massFlow.SignalRole, Is.EqualTo(OpenUsdSignalRole.Observable));
+                Assert.That(command.SignalRole, Is.EqualTo(OpenUsdSignalRole.Controllable));
                 Assert.That(command.CommandTargetNodeId.IsNull, Is.False);
             });
         }
@@ -540,7 +533,7 @@ namespace Opc.Ua.Di.Tests
 
             // The UaAlarmToUsd binding subscribes the alarm-active aspect and authors
             // the alarm-ring visibility token (initially "invisible" until an alarm).
-            Assert.That(sink.WasWritten("/Plant/Pumps/Pump_1/AlarmRing", "visibility"), Is.True,
+            Assert.That(sink.WasWritten(FirstPumpPrim + "/AlarmRing", "visibility"), Is.True,
                 "Alarm binding did not author AlarmRing visibility.");
         }
 
@@ -554,92 +547,63 @@ namespace Opc.Ua.Di.Tests
         }
 
         [Test]
-        public async Task CommandBindingWritesServerVariableWhenEnabledAsync()
+        public async Task CommandOptInWithoutAuthorityLeavesAuthenticatedSetpointsUnchangedAsync()
         {
-            var connector = new OpenUsdConnector(
-                m_privilegedSession!, new MockUsdSink(), enableCommands: true);
-            // Every pump declares a command binding, and the connector issues the
-            // command to the first one it discovers, so the assertion has to read
-            // that same target rather than assuming a particular pump.
-            System.Collections.Generic.List<OpenUsdConnector.RepresentationInfo> reps =
-                await connector.DiscoverAllRepresentationsAsync(CancellationToken.None)
-                    .ConfigureAwait(false);
-            NodeId target = NodeId.Null;
-            foreach (OpenUsdConnector.RepresentationInfo r in reps)
-            {
-                foreach (OpenUsdConnector.BindingInfo b in r.Bindings)
-                {
-                    if (target.IsNull &&
-                        b.Intent == OpenUsdIntentProfile.UsdToUaCommand &&
-                        !b.CommandTargetNodeId.IsNull)
-                    {
-                        target = b.CommandTargetNodeId;
-                    }
-                }
-            }
-            Assert.That(target.IsNull, Is.False, "Command target NodeId missing.");
-
-            const double setpoint = 42.5;
-            bool ok = await connector.IssueCommandAsync(setpoint, CancellationToken.None)
-                .ConfigureAwait(false);
-            Assert.That(ok, Is.True, "Command write did not succeed.");
-
-            var toRead = new ReadValueId[]
-            {
-                new ReadValueId { NodeId = target, AttributeId = Attributes.Value }
-            };
-            ReadResponse rr = await m_privilegedSession!.ReadAsync(
-                null!, 0, TimestampsToReturn.Neither, toRead, CancellationToken.None)
-                .ConfigureAwait(false);
-            double actual = System.Convert.ToDouble(
-                rr.Results[0].WrappedValue.AsBoxedObject(),
-                System.Globalization.CultureInfo.InvariantCulture);
-            Assert.That(actual, Is.EqualTo(setpoint).Within(1e-9),
-                "Server SpeedSetpoint was not updated by the command binding.");
+            Assert.That(m_authenticatedSession!.Identity.TokenType, Is.EqualTo(UserTokenType.UserName));
+            await AssertCommandRefusedWithoutAuthorityAsync(m_authenticatedSession).ConfigureAwait(false);
         }
 
         [Test]
         public async Task CommandIsRefusedForUnauthorizedSessionAsync()
         {
-            // §5.10/§9: the connector shall hold the write authorization the target
-            // requires, which the Server withholds by default. The anonymous session
-            // does not hold it, so the connector refuses *before* issuing the Write —
-            // it must not rely on the Server's error, and the value must not change.
-            var connector = new OpenUsdConnector(m_session!, new MockUsdSink(), enableCommands: true);
-            OpenUsdConnector.RepresentationInfo? rep = await PumpRepAsync(connector).ConfigureAwait(false);
-            NodeId target = NodeId.Null;
-            foreach (OpenUsdConnector.BindingInfo b in rep!.Bindings)
+            Assert.That(m_session!.Identity.TokenType, Is.EqualTo(UserTokenType.Anonymous));
+            await AssertCommandRefusedWithoutAuthorityAsync(m_session).ConfigureAwait(false);
+        }
+
+        private static async Task AssertCommandRefusedWithoutAuthorityAsync(ISession session)
+        {
+            var connector = new OpenUsdConnector(session, new MockUsdSink(), enableCommands: true);
+            System.Collections.Generic.List<OpenUsdConnector.RepresentationInfo> reps =
+                await connector.DiscoverAllRepresentationsAsync(CancellationToken.None).ConfigureAwait(false);
+            NodeId[] targets = reps.SelectMany(r => r.Bindings)
+                .Where(b => b.Enabled && b.Intent == OpenUsdIntentProfile.UsdToUaCommand &&
+                    b.SignalRole == OpenUsdSignalRole.Controllable)
+                .Select(b => b.CommandTargetNodeId)
+                .ToArray();
+            Assert.That(targets, Has.Length.EqualTo(ExpectedPumpCount));
+            Assert.That(targets, Is.Unique);
+            Assert.That(targets.All(target => !target.IsNull), Is.True);
+
+            double[] before = await ReadSetpointsAsync().ConfigureAwait(false);
+            bool issued = await connector.IssueCommandAsync(before.Max() + 7.0, CancellationToken.None)
+                .ConfigureAwait(false);
+            Assert.That(issued, Is.False, "Connector opt-in must not grant command authority.");
+            Assert.That(await ReadSetpointsAsync().ConfigureAwait(false), Is.EqualTo(before),
+                "A refused command must not change any pump's setpoint.");
+
+            async Task<double[]> ReadSetpointsAsync()
             {
-                if (b.Intent == OpenUsdIntentProfile.UsdToUaCommand)
+                var reads = targets.SelectMany(target => new[]
                 {
-                    target = b.CommandTargetNodeId;
+                    new ReadValueId { NodeId = target, AttributeId = Attributes.Value },
+                    new ReadValueId { NodeId = target, AttributeId = Attributes.UserAccessLevel }
+                }).ToArray();
+                ReadResponse response = await session.ReadAsync(
+                    null, 0, TimestampsToReturn.Neither, reads, CancellationToken.None).ConfigureAwait(false);
+                var values = new double[targets.Length];
+                for (int i = 0; i < targets.Length; i++)
+                {
+                    DataValue value = response.Results[i * 2];
+                    DataValue access = response.Results[i * 2 + 1];
+                    Assert.That(StatusCode.IsGood(value.StatusCode), Is.True, targets[i].ToString());
+                    Assert.That(value.WrappedValue.TryGetValue(out values[i]), Is.True, targets[i].ToString());
+                    Assert.That(StatusCode.IsGood(access.StatusCode), Is.True, targets[i].ToString());
+                    Assert.That(access.WrappedValue.TryGetValue(out byte userAccess), Is.True, targets[i].ToString());
+                    Assert.That(userAccess & AccessLevels.CurrentWrite, Is.Zero,
+                        "The server must withhold setpoint write access even after authentication.");
                 }
+                return values;
             }
-            Assert.That(target.IsNull, Is.False, "Command target NodeId missing.");
-
-            var toRead = new ReadValueId[]
-            {
-                new ReadValueId { NodeId = target, AttributeId = Attributes.Value }
-            };
-            ReadResponse before = await m_session!.ReadAsync(
-                null!, 0, TimestampsToReturn.Neither, toRead, CancellationToken.None)
-                .ConfigureAwait(false);
-            double previous = System.Convert.ToDouble(
-                before.Results[0].WrappedValue.AsBoxedObject(),
-                System.Globalization.CultureInfo.InvariantCulture);
-
-            bool ok = await connector.IssueCommandAsync(previous + 7.0, CancellationToken.None)
-                .ConfigureAwait(false);
-            Assert.That(ok, Is.False, "Command was issued without the required authorization.");
-
-            ReadResponse after = await m_session!.ReadAsync(
-                null!, 0, TimestampsToReturn.Neither, toRead, CancellationToken.None)
-                .ConfigureAwait(false);
-            double actual = System.Convert.ToDouble(
-                after.Results[0].WrappedValue.AsBoxedObject(),
-                System.Globalization.CultureInfo.InvariantCulture);
-            Assert.That(actual, Is.EqualTo(previous).Within(1e-9),
-                "Unauthorized command changed the server value.");
         }
 
         [Test]
@@ -664,30 +628,30 @@ namespace Opc.Ua.Di.Tests
 
             await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
 
-            // Poll for the expected sink writes instead of waiting a fixed delay:
-            // on a slow/loaded CI agent the first sampled values can take longer
-            // than a fixed sleep, so StopAsync would run before any value flowed.
-            DateTime deadline = DateTime.UtcNow.AddSeconds(30);
-            while (DateTime.UtcNow < deadline &&
-                !(sink.WasWritten("/Plant/Pumps/Pump_1/Impeller", "xformOp:rotateZ") &&
-                    sink.WasWritten("/Plant/Pumps/Pump_1/Body", "primvars:displayColor") &&
-                    sink.WasWritten("/Plant/Pumps/Pump_1/Discharge/Gauge/Needle", "xformOp:rotateZ")))
+            try
             {
-                await Task.Delay(200, CancellationToken.None).ConfigureAwait(false);
+                (string PrimPath, string Property)[] expected = Enumerable.Range(1, ExpectedPumpCount)
+                    .SelectMany(i => new[]
+                    {
+                        ($"{PumpScope}Pump_5F{i}/Impeller", "xformOp:rotateZ"),
+                        ($"{PumpScope}Pump_5F{i}/Body", "primvars:displayColor"),
+                        ($"{PumpScope}Pump_5F{i}/Discharge/Gauge/Needle", "xformOp:rotateZ"),
+                        ($"{PumpScope}Pump_5F{i}/Motor/Nameplate", "inputs:massFlow")
+                    }).ToArray();
+                await PollAsync(() => expected.All(p => sink.WasWritten(p.PrimPath, p.Property)),
+                    TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                Assert.Multiple(() =>
+                {
+                    foreach ((string primPath, string property) in expected)
+                    {
+                        Assert.That(sink.WasWritten(primPath, property), Is.True, $"{primPath}.{property}");
+                    }
+                });
             }
-
-            await connector.StopAsync().ConfigureAwait(false);
-
-            Assert.Multiple(() =>
+            finally
             {
-                Assert.That(sink.WasWritten("/Plant/Pumps/Pump_1/Impeller", "xformOp:rotateZ"), Is.True,
-                    "Rotation binding produced no value.");
-                Assert.That(sink.WasWritten("/Plant/Pumps/Pump_1/Body", "primvars:displayColor"), Is.True,
-                    "DisplayColor binding produced no value.");
-                Assert.That(sink.WasWritten("/Plant/Pumps/Pump_1/Discharge/Gauge/Needle", "xformOp:rotateZ"), Is.True,
-                    "Discharge pressure gauge produced no value.");
-                Assert.That(sink.TotalWrites, Is.GreaterThan(0));
-            });
+                await connector.StopAsync().ConfigureAwait(false);
+            }
         }
 
         [Test]
@@ -702,9 +666,9 @@ namespace Opc.Ua.Di.Tests
             {
                 Assert.Multiple(() =>
                 {
-                    Assert.That(sink.WasPrimComposed("/Plant/Pumps/Pump_1/Impeller"), Is.True,
+                    Assert.That(sink.WasPrimComposed(FirstPumpPrim + "/Impeller"), Is.True,
                         "Impeller component prim not composed.");
-                    Assert.That(sink.WasPrimComposed("/Plant/Pumps/Pump_1/Bearing"), Is.True,
+                    Assert.That(sink.WasPrimComposed(FirstPumpPrim + "/Bearing"), Is.True,
                         "Bearing component prim not composed.");
                 });
             }
@@ -732,16 +696,20 @@ namespace Opc.Ua.Di.Tests
                 {
                     for (int i = 1; i <= ExpectedPumpCount; i++)
                     {
-                        string prim = $"/Plant/Pumps/Pump_{i}";
+                        string prim = $"{PumpScope}Pump_5F{i}";
                         Assert.That(sink.WasPrimComposed(prim), Is.True, prim);
                         Assert.That(sink.IsPrimActive(prim), Is.True, prim);
                     }
-                    Assert.That(sink.WasPrimComposed($"/Plant/Pumps/Pump_{ExpectedPumpCount + 1}"),
+                    Assert.That(sink.WasPrimComposed($"{PumpScope}Pump_5F{ExpectedPumpCount + 1}"),
                         Is.False, "A pump the server does not simulate was composed.");
+                    Assert.That(sink.WasPrimComposed(PumpScope + "Pump_1"), Is.False,
+                        "A raw BrowseName must not also become a USD prim name.");
                     Assert.That(sink.WasPrimComposed("/Plant/Line1/Pumps/P_201"), Is.False,
                         "An aggregated line pump was composed into the twin.");
                     Assert.That(sink.WasPrimComposed("/Plant/Line1/RemotePump"), Is.False,
                         "The cross-server pump was composed into the twin.");
+                    Assert.That(sink.ComposedPrimCount, Is.EqualTo(ExpectedPumpCount * 3),
+                        "Only pump roots and their two component prims should be composed.");
                 });
             }
             finally
@@ -757,18 +725,33 @@ namespace Opc.Ua.Di.Tests
             System.Collections.Generic.List<OpenUsdConnector.RepresentationInfo> reps =
                 await connector.DiscoverAllRepresentationsAsync(CancellationToken.None).ConfigureAwait(false);
 
-            OpenUsdConnector.RepresentationInfo? pump = reps.Find(r => r.PrimPath == "/Plant/Pumps/Pump_1");
+            OpenUsdConnector.RepresentationInfo? pump = reps.Find(r => r.PrimPath == FirstPumpPrim);
             OpenUsdConnector.RepresentationInfo? plant = reps.Find(r => r.PrimPath == "/Plant");
 
+            NodeId pumpType = ExpandedNodeId.ToNodeId(Opc.Ua.Pumps.ObjectTypeIds.PumpType, m_session!.NamespaceUris);
             Assert.Multiple(() =>
             {
                 Assert.That(reps, Has.Count.GreaterThanOrEqualTo(2), "Expected plant + pump representations.");
                 Assert.That(pump, Is.Not.Null);
                 Assert.That(pump!.Components, Has.Count.EqualTo(2), "Pump should have 2 (1:1) component bindings.");
                 Assert.That(plant, Is.Not.Null, "The plant aggregation representation was not discovered.");
-                // The plant composes one referenced pump prim per configured pump.
-                Assert.That(plant!.Components.Exists(c => c.Cardinality == OpenUsdCardinality.Many), Is.True);
+                Assert.That(plant!.Components, Has.Count.EqualTo(1));
+                OpenUsdConnector.ComponentInfo composition = plant.Components.Single();
+                Assert.That(composition.Cardinality, Is.EqualTo(OpenUsdCardinality.Many));
+                Assert.That(composition.Arc, Is.EqualTo(OpenUsdCompositionArc.Reference));
+                Assert.That(composition.ComponentAssetReference, Is.EqualTo("@pump.usda@</Pump>"));
+                Assert.That(composition.ComponentTypeDefinition, Is.EqualTo(pumpType));
             });
+
+            ReferenceDescription owner = await BrowseRepresentationOwnerAsync(plant!).ConfigureAwait(false);
+            NodeId ownerId = ExpandedNodeId.ToNodeId(owner.NodeId, m_session!.NamespaceUris);
+            ArrayOf<ReferenceDescription> members = await BrowseObjectsAsync(
+                ownerId, Opc.Ua.ReferenceTypeIds.HasComponent, BrowseDirection.Forward).ConfigureAwait(false);
+            Assert.That(members.ToList()
+                .Where(member => ExpandedNodeId.ToNodeId(member.TypeDefinition, m_session.NamespaceUris) == pumpType)
+                .Select(member => member.BrowseName.Name),
+                Is.EquivalentTo(Enumerable.Range(1, ExpectedPumpCount).Select(i => $"Pump_{i}")),
+                "The plant must aggregate the configured pumps without relying on DI navigation.");
         }
 
         /// <summary>
@@ -786,28 +769,23 @@ namespace Opc.Ua.Di.Tests
                 await connector.DiscoverAllRepresentationsAsync(CancellationToken.None)
                     .ConfigureAwait(false);
 
-            System.Collections.Generic.List<OpenUsdConnector.RepresentationInfo> pumps =
-                reps.FindAll(r => r.PrimPath != null &&
-                    r.PrimPath.StartsWith("/Plant/Pumps/", StringComparison.Ordinal) &&
-                    !r.PrimPath.EndsWith("/Impeller", StringComparison.Ordinal) &&
-                    !r.PrimPath.EndsWith("/Bearing", StringComparison.Ordinal));
+            System.Collections.Generic.List<OpenUsdConnector.RepresentationInfo> pumps = reps.FindAll(
+                r => r.PrimPath != null && r.PrimPath.StartsWith(PumpScope, StringComparison.Ordinal) &&
+                    r.PrimPath.AsSpan(PumpScope.Length).IndexOf('/') < 0);
 
             Assert.Multiple(() =>
             {
-                Assert.That(pumps, Has.Count.EqualTo(ExpectedPumpCount),
+                Assert.That(pumps.Select(r => r.PrimPath),
+                    Is.EquivalentTo(Enumerable.Range(1, ExpectedPumpCount).Select(i => $"{PumpScope}Pump_5F{i}")),
                     "Every configured pump must publish a discoverable representation.");
-                Assert.That(
-                    pumps.ConvertAll(r => r.PrimPath).Distinct().Count(),
-                    Is.EqualTo(pumps.Count),
-                    "Two pumps must never share a prim.");
                 foreach (OpenUsdConnector.RepresentationInfo pump in pumps)
                 {
                     string primPath = pump.PrimPath!;
                     Assert.That(pump.Bindings, Is.Not.Empty, primPath);
                     Assert.That(
                         pump.Bindings.TrueForAll(b =>
-                            b.PrimPath != null &&
-                            b.PrimPath.StartsWith(primPath, StringComparison.Ordinal)),
+                            b.PrimPath == primPath ||
+                            b.PrimPath?.StartsWith(primPath + "/", StringComparison.Ordinal) == true),
                         Is.True,
                         primPath + " has a binding that targets another pump's prim.");
                 }
@@ -815,16 +793,24 @@ namespace Opc.Ua.Di.Tests
 
             // The shaft angle is integrated per pump from its own phase-shifted
             // duty point, so two pumps can never report the same angle.
-            System.Collections.Generic.List<double> angles = [];
+            var pumpNodes = new System.Collections.Generic.HashSet<ExpandedNodeId>();
+            var shaftNodes = new System.Collections.Generic.HashSet<NodeId>();
+            var angles = new System.Collections.Generic.List<double>();
             foreach (OpenUsdConnector.RepresentationInfo pump in pumps)
             {
-                OpenUsdConnector.BindingInfo? shaft = pump.Bindings.Find(
-                    b => b.PropertyName == "xformOp:rotateZ" &&
-                        b.PrimPath != null &&
-                        b.PrimPath.EndsWith("/Impeller", StringComparison.Ordinal));
-                Assert.That(shaft, Is.Not.Null, pump.PrimPath + " has no shaft binding.");
+                ReferenceDescription owner = await BrowseRepresentationOwnerAsync(pump).ConfigureAwait(false);
+                Assert.That(pumpNodes.Add(owner.NodeId), Is.True, "Two representations share a pump Object.");
+                Assert.That(pump.PrimPath, Is.EqualTo(PumpScope +
+                    owner.BrowseName.Name!.Replace("_", "_5F", StringComparison.Ordinal)));
+                OpenUsdConnector.BindingInfo shaft = pump.Bindings.Single(
+                    b => b.Intent == OpenUsdIntentProfile.UaToUsdTelemetry &&
+                        b.PropertyName == "xformOp:rotateZ" && b.PrimPath == pump.PrimPath + "/Impeller");
+                Assert.That(shaft.SourceNodeId.IsNull, Is.False, pump.PrimPath + " did not resolve its shaft source.");
+                Assert.That(shaft.SourceSemanticId, Is.Null.Or.Empty);
+                Assert.That(shaftNodes.Add(shaft.SourceNodeId), Is.True, "Two pumps share the same shaft Variable.");
                 DataValue value = await m_session!.ReadValueAsync(
-                    shaft!.SourceNodeId, CancellationToken.None).ConfigureAwait(false);
+                    shaft.SourceNodeId, CancellationToken.None).ConfigureAwait(false);
+                Assert.That(StatusCode.IsGood(value.StatusCode), Is.True, pump.PrimPath);
                 Assert.That(value.WrappedValue.TryGetValue(out double angle), Is.True);
                 angles.Add(angle);
             }
@@ -870,7 +856,7 @@ namespace Opc.Ua.Di.Tests
                 {
                     foreach (OpenUsdConnector.BindingInfo binding in transforms)
                     {
-                        // Bindings address the composed stage (/Plant/Pumps/Pump_1/...);
+                        // Bindings address the composed stage (/Plant/Pumps/Pump_5F1/...);
                         // the asset authors the same prims under its own root (/Pump/...).
                         string assetPath = "/Pump" + binding.PrimPath![pump.PrimPath!.Length..];
                         string authored = AuthoredOpFor(binding.PropertyName!);
@@ -990,7 +976,7 @@ namespace Opc.Ua.Di.Tests
         {
             System.Collections.Generic.List<OpenUsdConnector.RepresentationInfo> all =
                 await connector.DiscoverAllRepresentationsAsync(CancellationToken.None).ConfigureAwait(false);
-            return all.Find(r => r.PrimPath == "/Plant/Pumps/Pump_1");
+            return all.Find(r => r.PrimPath == FirstPumpPrim);
         }
 
         private static async Task<bool> PollAsync(Func<bool> condition, TimeSpan timeout)

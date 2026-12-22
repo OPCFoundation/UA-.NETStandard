@@ -39,11 +39,11 @@ namespace Pumps
             (BaseObjectState _, OpenUsdRepresentationState bearingRep) = CreateRepresentedComponent(
                 pump, "Bearing", pump.BrowseName.NamespaceIndex, primPath + "/Bearing", ns);
 
-            CreateComponentBinding(pumpRep, ns, "ImpellerComponent",
+            _ = pumpRep.AddComponentBinding(SystemContext, ns, "ImpellerComponent",
                 GuidFor("ImpellerComponent"),
                 OpenUsdCardinalityEnum.One, OpenUsdCompositionArcEnum.Child,
                 primPath + "/Impeller", componentRepresentation: impellerRep.NodeId);
-            CreateComponentBinding(pumpRep, ns, "BearingComponent",
+            _ = pumpRep.AddComponentBinding(SystemContext, ns, "BearingComponent",
                 GuidFor("BearingComponent"),
                 OpenUsdCardinalityEnum.One, OpenUsdCompositionArcEnum.Child,
                 primPath + "/Bearing", componentRepresentation: bearingRep.NodeId);
@@ -54,11 +54,10 @@ namespace Pumps
         /// </summary>
         /// <remarks>
         /// <para>
-        /// The DeviceSet carries a plant-level representation anchored on
-        /// <c>/Plant</c> with a single <c>Many</c> component binding scoped to
-        /// <c>PumpType</c>. A connector resolves that binding against the
-        /// DeviceSet's children and composes
-        /// <c>/Plant/Pumps/&lt;BrowseName&gt;</c> for each pump from the served
+        /// The plant Object carries a representation anchored on
+        /// <c>/Plant</c> with a <c>Many</c> binding selecting <c>PumpType</c>
+        /// Objects through <c>HasComponent</c>. The connector composes
+        /// <c>/Plant/Pumps/&lt;encoded BrowseName&gt;</c> for each pump from the served
         /// <c>pump.usda</c> component asset, so the rendered scene follows
         /// <c>--pumps N</c> without the stage having to author anything per pump.
         /// </para>
@@ -78,27 +77,23 @@ namespace Pumps
             try
             {
                 ushort ns = (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
-                NodeState? deviceSet = PredefinedNodes.FindById(NodeId.Create(
-                    Opc.Ua.Di.Objects.DeviceSet, DiNamespaceUri, Server.NamespaceUris));
-                if (deviceSet == null)
+                BaseObjectState plant = builder.AddObject("OpenUsdPlant").Node;
+                // Keep DI's Organizes links for navigation. The Many selector follows aggregates.
+                foreach (PumpState pump in m_pumpStates)
                 {
-                    return;
+                    plant.AddReference(ReferenceTypeIds.HasComponent, false, pump.NodeId);
+                    pump.AddReference(ReferenceTypeIds.HasComponent, true, plant.NodeId);
                 }
 
                 OpenUsdRepresentationState plantRep = SystemContext.CreateRepresentation(
-                    deviceSet, m_plantStage.NodeId, PlantPrimPath, ns);
+                    plant, m_plantStage.NodeId, PlantPrimPath, ns);
 
                 NodeId pumpTypeId = NodeId.Create(
                     Opc.Ua.Pumps.ObjectTypes.PumpType,
                     Opc.Ua.Pumps.Namespaces.Pumps,
                     Server.NamespaceUris);
-                // Not dynamic: the configured pump set is fixed by --pumps N at
-                // start-up, and the dynamic add/remove path is already demonstrated
-                // by the ProductionLine. Declaring it dynamic here would also make
-                // the connector's stale-prim reconciliation sweep every prim under
-                // /Plant/Pumps — including the Impeller and Bearing component prims
-                // this scope now contains — and deactivate them.
-                CreateComponentBinding(plantRep, ns, "ConfiguredPumps",
+                // The configured pump set is fixed at startup.
+                _ = plantRep.AddComponentBinding(SystemContext, ns, "ConfiguredPumps",
                     new Guid("a1b2c3d4-0004-4000-8000-000000000001"),
                     OpenUsdCardinalityEnum.Many, OpenUsdCompositionArcEnum.Reference,
                     "Pumps",
@@ -108,7 +103,7 @@ namespace Pumps
                 // Staging assigns the whole subtree its final NodeIds - the same
                 // pass AssignInstanceChildNodeIds used to run here - and leaves
                 // the registration to CreateAddressSpaceAsync.
-                builder.Add(plantRep, deviceSet.NodeId);
+                builder.Add(plantRep, plant.NodeId);
 
                 if (m_openUsdRoot?.Representations is FolderState registry)
                 {
@@ -261,23 +256,6 @@ namespace Pumps
             OpenUsdRepresentationState rep = SystemContext.CreateRepresentation(
                 obj, m_plantStage!.NodeId, primPath, openUsdNs);
             return (obj, rep);
-        }
-
-        // Thin adapter over the reusable Opc.Ua.OpenUsd.Server authoring API: the
-        // component/composition-binding logic lives in the SDK
-        // (OpenUsdRepresentationAuthoring.AddComponentBinding), not in this sample.
-        private void CreateComponentBinding(
-            OpenUsdRepresentationState rep, ushort ns, string name, Guid bindingDefinitionId,
-            OpenUsdCardinalityEnum cardinality, OpenUsdCompositionArcEnum arc, string targetPrimPath,
-            NodeId componentRepresentation = default, string? assetReference = null,
-            bool dynamic = false, NodeId changeEventSource = default,
-            string? componentServerUri = null, string? componentEndpointUrl = null,
-            NodeId componentTypeDefinition = default)
-        {
-            _ = rep.AddComponentBinding(
-                SystemContext, ns, name, bindingDefinitionId, cardinality, arc, targetPrimPath,
-                componentRepresentation, assetReference, dynamic, changeEventSource,
-                componentServerUri, componentEndpointUrl, componentTypeDefinition);
         }
     }
 

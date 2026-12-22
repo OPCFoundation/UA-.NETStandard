@@ -18,8 +18,8 @@ namespace Pumps
     /// <summary>
     /// Wires the draft OPC UA — OpenUSD Bindings companion model onto the Pumps
     /// server: the well-known OpenUSD facility (stage + representation registries),
-    /// a PlantStage descriptor, and an OpenUsdRepresentation AddIn on Pump #1 with
-    /// three read-only live bindings (Part 2, UaToUsdTelemetry).
+    /// a PlantStage descriptor, and an OpenUsdRepresentation AddIn on each
+    /// configured pump with live telemetry, alarms and a command declaration.
     /// </summary>
     public partial class PumpNodeManager
     {
@@ -154,13 +154,13 @@ namespace Pumps
 
         /// <summary>
         /// Prim scope the configured pumps are composed into. Each pump owns
-        /// <c>&lt;PumpsScopePrimPath&gt;/&lt;BrowseName&gt;</c>, which the plant
+        /// <c>&lt;PumpsScopePrimPath&gt;/&lt;encoded BrowseName&gt;</c>, which the plant
         /// aggregation composes from the served <c>pump.usda</c> component asset.
         /// </summary>
         private const string PumpsScopePrimPath = "/Plant/Pumps";
 
         /// <summary>
-        /// Plant prim the DeviceSet-level representation anchors on.
+        /// Plant prim the plant representation anchors on.
         /// </summary>
         private const string PlantPrimPath = "/Plant";
 
@@ -175,7 +175,8 @@ namespace Pumps
         /// </summary>
         private static string PumpPrimPathFor(PumpState pump)
         {
-            return PumpsScopePrimPath + "/" + (pump.BrowseName.Name ?? "Pump");
+            // Configured pump names are Pump_N; Many prim-name encoding escapes '_' as _5F.
+            return PumpsScopePrimPath + "/" + pump.BrowseName.Name!.Replace("_", "_5F", StringComparison.Ordinal);
         }
 
         private async ValueTask MaterialiseOpenUsdFacilityAsync(
@@ -393,8 +394,7 @@ namespace Pumps
             CreateBinding(rep, ns, "ShaftSpin",
                 GuidFor("ShaftSpin"),
                 twin.ShaftAngle.NodeId, primPath + "/Impeller", "xformOp:rotateZ", "double",
-                OpenUsdRenderTargetKindEnum.Rotation, ShaftRenderScale,
-                sourceSemanticId: MassFlowSemanticId);
+                OpenUsdRenderTargetKindEnum.Rotation, ShaftRenderScale);
 
             // The motor cooling fan turns with the duty point, so a pump that is
             // barely moving fluid is visibly loafing.
@@ -470,8 +470,7 @@ namespace Pumps
             CreateBinding(rep, ns, "MassFlowReadout",
                 GuidFor("MassFlowReadout"),
                 massFlow, primPath + "/Motor/Nameplate", "inputs:massFlow", "double",
-                OpenUsdRenderTargetKindEnum.Custom, 1.0,
-                sourceSemanticId: MassFlowSemanticId);
+                OpenUsdRenderTargetKindEnum.Custom, 1.0);
             CreateBinding(rep, ns, "NumberOfStartsReadout",
                 GuidFor("NumberOfStartsReadout"),
                 numberOfStarts, primPath + "/Motor/Nameplate", "inputs:numberOfStarts", "double",
@@ -479,19 +478,10 @@ namespace Pumps
 
             AttachAlarmBindings(pump, rep, ns, primPath, twin);
 
-            // 0.2 UsdToUaCommand (opt-in): a writable speed setpoint Variable is the
-            // command target. The binding is Controllable and present, but a
-            // connector only issues the write when explicitly enabled AND authorized
-            // (single-writer, fail-closed). Enabled=true means "declared", NOT
-            // "auto-actuated" — the opt-in lives on the connector, not on Enabled.
-            // §5.10/§9 authorization posture: the command target is *capable* of being
-            // written (AccessLevel), but the write right is withheld by default and
-            // granted only to an authenticated (non-anonymous) session — a Server
-            // "withholds by default" the RolePermissions a connector must hold before
-            // issuing any command.
+            // Declare a writable target without granting any session write access.
+            // The stock sample does not configure exclusive command authority.
             twin.SpeedSetpoint = CreatePumpVariable(
                 pump, "SpeedSetpoint", Opc.Ua.DataTypeIds.Double, new Variant(0.0), writable: true);
-            twin.SpeedSetpoint.OnReadUserAccessLevel = OnReadCommandTargetUserAccessLevel;
             CreateBinding(rep, ns, "SpeedSetpointCommand",
                 GuidFor("SpeedSetpointCommand"),
                 NodeId.Null, primPath + "/Impeller", "inputs:speedSetpoint", "double",
@@ -642,43 +632,6 @@ namespace Pumps
         /// </summary>
         private const double FluidSurfaceScale = 0.2;
 
-        // ECLASS-style IRDI for "volume flow rate" — a portable semantic id a
-        // connector can use to resolve the source across vendors (0.2 SemanticSource).
-        private const string MassFlowSemanticId = "0173-1#02-AAO677#002";
-
-        /// <summary>
-        /// §5.10/§9: the write right a command target requires is <b>withheld by
-        /// default</b> — an anonymous session sees a read-only UserAccessLevel and its
-        /// write is rejected. Only a session that authenticated (and therefore holds a
-        /// Role beyond <c>Anonymous</c>) sees CurrentWrite.
-        /// </summary>
-        private static ServiceResult OnReadCommandTargetUserAccessLevel(
-            ISystemContext context, NodeState node, ref byte value)
-        {
-            value = IsAuthenticatedSession(context)
-                ? AccessLevels.CurrentReadOrWrite
-                : AccessLevels.CurrentRead;
-            return ServiceResult.Good;
-        }
-
-        private static bool IsAuthenticatedSession(ISystemContext context)
-        {
-            IUserIdentity? identity = (context as ISessionSystemContext)?.UserIdentity;
-            if (identity == null || identity.TokenType == UserTokenType.Anonymous)
-            {
-                return false;
-            }
-            ArrayOf<NodeId> roles = identity.GrantedRoleIds;
-            for (int i = 0; i < roles.Count; i++)
-            {
-                if (roles[i] != Opc.Ua.ObjectIds.WellKnownRole_Anonymous)
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
         // Creates a simple Variable child on the pump (used for the 0.2 command
         // setpoint and alarm-active demo signals), assigning a per-instance NodeId
         // immediately: the node is hand-built, so no generated helper assigns one.
@@ -698,7 +651,7 @@ namespace Pumps
                 DataType = dataType,
                 ValueRank = ValueRanks.Scalar,
                 AccessLevel = access,
-                UserAccessLevel = access,
+                UserAccessLevel = AccessLevels.CurrentRead,
                 Value = initialValue,
             };
             pump.AddChild(v);
@@ -741,7 +694,6 @@ namespace Pumps
             OpenUsdRenderTargetKindEnum? kind, double scale,
             uint bindingTypeId = Opc.Ua.OpenUsd.ObjectTypes.OpenUsdValueChangeBindingType,
             OpenUsdSignalRoleEnum signalRole = OpenUsdSignalRoleEnum.Observable,
-            string? sourceSemanticId = null,
             OpenUsdAlarmAspectEnum? alarmAspect = null,
             NodeId commandTargetNodeId = default,
             string? commandTriggerPropertyName = null,
@@ -750,8 +702,8 @@ namespace Pumps
             OpenUsdLiveBindingState binding = rep.AddLiveBinding(
                 SystemContext, ns, m_plantStage!.NodeId, name, bindingDefinitionId, sourceNodeId,
                 targetPrimPath, targetPropertyName, targetUsdTypeName, kind, scale,
-                bindingTypeId, signalRole, sourceSemanticId, alarmAspect,
-                commandTargetNodeId, commandTriggerPropertyName);
+                bindingTypeId, signalRole, alarmAspect: alarmAspect,
+                commandTargetNodeId: commandTargetNodeId, commandTriggerPropertyName: commandTriggerPropertyName);
 
             // 5.8 applies Scale then Offset. AddLiveBinding only sets Scale, so an
             // additive term (such as the Kelvin -> Celsius shift the DisplayColor
