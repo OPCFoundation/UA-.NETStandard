@@ -97,13 +97,13 @@ evidence until the discrepancy is reconciled.
 
 | Authored observation | Executable scope |
 |---|---|
-| WoT Projection [`CTT-WOTB-VALIDATION-035`][wot-c8-source-pin] expected 1-3 | `ImportedProjectionRequiresExactSourceBytes` resolves the selected property from the exact authored source bytes and rejects a whitespace-only change with a diagnostic identifying that source. It does not test the parsed-only case. |
-| WoT Projection [`CTT-WOTP-MERGE-002`][wot-c8-source-origin] expected 2 | `ImportedProjectionRequiresExactSourceBytes` checks that the local property has no invented upstream origin. It does not establish that imported relative provenance survives resolution. |
+| WoT Projection [`CTT-WOTB-VALIDATION-035`][wot-c8-source-pin] expected 1-3 | `ImportedProjectionRequiresExactBytesAndRetainsOrigin` resolves the selected property from the exact authored source bytes and rejects a whitespace-only change with a diagnostic identifying that source. It does not test the parsed-only case. |
+| WoT Projection [`CTT-WOTP-MERGE-002`][wot-c8-source-origin] expected 1-3 (resolver observations) | `ImportedProjectionRequiresExactBytesAndRetainsOrigin` checks that the imported reference keeps the original URI and pointer, using the containing source rather than the Projection location, and that the local property has no invented upstream origin. This does not publish the resolved view. |
 | Managed source schema, no CTT credit | `SourceSchemaUsesItsOwnTypedAnnotations` observes the scalar `UInt16` and source-context BrowseName; a detached schema is rejected. It does not verify declaration correspondence or author native annotations. |
 
 The remaining vectors do not by themselves prove captured Incremental or
-SemVer admission, raw/live selection, declaration correspondence, original
-imported provenance, or plan-local composition. Those need the corresponding
+SemVer admission, raw/live selection, declaration correspondence, or
+plan-local composition. Those need the corresponding
 C2, Mapping and Projection implementations. Generated publication records,
 native and AOT execution, and the OpenUSD Binding B-W7 adapter, publisher,
 application receipt, consumer and MQTT5/Stage paths are also unassessed. No

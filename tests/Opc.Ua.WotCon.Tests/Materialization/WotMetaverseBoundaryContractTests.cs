@@ -83,11 +83,11 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         }
 
         /// <summary>
-        /// The projection source pin accepts exact bytes and rejects a whitespace-only change.
+        /// Projection preserves the original origin only when the received source satisfies its pin.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
-        public async Task ImportedProjectionRequiresExactSourceBytes(bool changedBytes)
+        public async Task ImportedProjectionRequiresExactBytesAndRetainsOrigin(bool changedBytes)
         {
             JsonElement capture = Managed("capture");
             JsonElement vector = Managed("importedProjection");
@@ -118,6 +118,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
                 JsonElement imported = view!.Properties[Text(vector, "importedAffordance")];
                 Assert.That(Text(imported, "type"), Is.EqualTo("integer"));
+                Assert.That(Text(imported, "uav:resolvedFrom"), Is.EqualTo(Text(vector, "resolvedFrom")));
                 JsonElement local = view.Properties[Text(vector, "localAffordance")];
                 Assert.That(local.TryGetProperty("uav:resolvedFrom", out _), Is.False);
             }
