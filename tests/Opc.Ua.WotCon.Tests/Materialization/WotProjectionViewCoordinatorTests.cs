@@ -28,7 +28,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
     [TestFixture]
     [Category("WoT")]
     [Category("Integration")]
-    public sealed class WotProjectionViewCoordinatorTests
+    public sealed class WotProjectionViewCoordinatorTests : IAsyncDisposable
     {
         /// <summary>
         /// Starts the prepared test runtime and initializes the test registry.
@@ -65,7 +65,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             {
                 if (!initialized)
                 {
-                    await TearDownAsync().ConfigureAwait(false);
+                    await DisposeAsync().ConfigureAwait(false);
                 }
             }
         }
@@ -73,8 +73,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// <summary>
         /// Disposes the materialization coordinator and the prepared test runtime.
         /// </summary>
-        [TearDown]
-        public async Task TearDownAsync()
+        public async ValueTask DisposeAsync()
         {
             try
             {
@@ -604,8 +603,14 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         }
 
         private PreparedWotTestRuntime m_runtime = null!;
+        // CA2213: not owned here - the prepared test runtime creates this registry and disposes it.
+#pragma warning disable CA2213
         private WotRegistryService m_registry = null!;
+#pragma warning restore CA2213
+        // CA2213: not owned here - the server owns its registered node managers and disposes them.
+#pragma warning disable CA2213
         private WotRegistryNodeManager m_registryManager = null!;
+#pragma warning restore CA2213
         private FakeWotProjectionHost m_host = null!;
         private ViewSourceConverter m_converter = null!;
         private LifecycleWotViewProjectionHost m_viewHost = null!;

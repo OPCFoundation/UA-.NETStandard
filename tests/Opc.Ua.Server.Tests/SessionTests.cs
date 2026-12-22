@@ -29,7 +29,7 @@ namespace Opc.Ua.Server.Tests
                 (requestHeader, secureChannelContext) =
                     await server.CreateAndActivateSessionAsync("UpdateDiagnosticCountersTest").ConfigureAwait(false);
 
-                ISession session = server.CurrentInstance.SessionManager.GetSession(requestHeader.AuthenticationToken)!;
+                Session session = (Session)server.CurrentInstance.SessionManager.GetSession(requestHeader.AuthenticationToken)!;
                 Assert.That(session, Is.Not.Null, "Session should exist after Create/Activate.");
 
                 bool eventRaised = false;
@@ -76,7 +76,7 @@ namespace Opc.Ua.Server.Tests
                 (requestHeader, secureChannelContext) =
                     await server.CreateAndActivateSessionAsync("UpdateDiagnosticCountersIgnoredTest").ConfigureAwait(false);
 
-                ISession session = server.CurrentInstance.SessionManager.GetSession(requestHeader.AuthenticationToken)!;
+                Session session = (Session)server.CurrentInstance.SessionManager.GetSession(requestHeader.AuthenticationToken)!;
                 Assert.That(session, Is.Not.Null, "Session should exist after Create/Activate.");
 
                 bool eventRaised = false;
@@ -122,7 +122,7 @@ namespace Opc.Ua.Server.Tests
                 (requestHeader, secureChannelContext) =
                     await server.CreateAndActivateSessionAsync("StaleFresh").ConfigureAwait(false);
 
-                ISession session = server.CurrentInstance.SessionManager
+                Session session = (Session)server.CurrentInstance.SessionManager
                     .GetSession(requestHeader.AuthenticationToken)!;
 
                 Assert.That(session!.IsIdentityStale, Is.False,
@@ -149,7 +149,7 @@ namespace Opc.Ua.Server.Tests
                 (requestHeader, secureChannelContext) =
                     await server.CreateAndActivateSessionAsync("StaleFlag").ConfigureAwait(false);
 
-                ISession session = server.CurrentInstance.SessionManager
+                Session session = (Session)server.CurrentInstance.SessionManager
                     .GetSession(requestHeader.AuthenticationToken)!;
 
                 IUserIdentity original = session!.EffectiveIdentity;
@@ -189,7 +189,7 @@ namespace Opc.Ua.Server.Tests
                 (requestHeader, secureChannelContext) =
                     await server.CreateAndActivateSessionAsync("StaleArg").ConfigureAwait(false);
 
-                ISession session = server.CurrentInstance.SessionManager
+                Session session = (Session)server.CurrentInstance.SessionManager
                     .GetSession(requestHeader.AuthenticationToken)!;
 
                 Assert.Throws<System.ArgumentNullException>(
@@ -217,7 +217,7 @@ namespace Opc.Ua.Server.Tests
                 (requestHeader, secureChannelContext) =
                     await server.CreateAndActivateSessionAsync("IdentityGeneration").ConfigureAwait(false);
 
-                ISession session = server.CurrentInstance.SessionManager
+                Session session = (Session)server.CurrentInstance.SessionManager
                     .GetSession(requestHeader.AuthenticationToken)!;
                 IdentityRefreshSnapshot snapshot = session!.CaptureIdentityRefreshSnapshot();
                 session.MarkIdentityStale();
@@ -255,7 +255,7 @@ namespace Opc.Ua.Server.Tests
                 server = fixture.Server;
                 (requestHeader, secureChannelContext) =
                     await server.CreateAndActivateSessionAsync("IdentityRace").ConfigureAwait(false);
-                ISession session = server.CurrentInstance.SessionManager
+                Session session = (Session)server.CurrentInstance.SessionManager
                     .GetSession(requestHeader.AuthenticationToken)!;
 
                 const int changes = 2000;

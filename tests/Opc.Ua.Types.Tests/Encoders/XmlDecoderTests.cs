@@ -3165,6 +3165,109 @@ namespace Opc.Ua.Types.Tests.Encoders
             }
         }
 
+        [Test]
+        public void ReadStringWithInterleavedCommentsEnforcesMaxStringLengthExactBoundary()
+        {
+            ServiceMessageContext context = CreateMockContext();
+            context.MaxStringLength = 10;
+
+            string atLimitBody = string.Concat(Enumerable.Repeat(" <!--c-->", 10));
+            string atLimitXml = $"<Root><Value>{atLimitBody}</Value></Root>";
+            using (var reader = XmlReader.Create(new StringReader(atLimitXml), CoreUtils.DefaultXmlReaderSettings()))
+            using (var decoder = new XmlDecoder(null, reader, context))
+            {
+                string? result = decoder.ReadString("Value");
+                Assert.That(result, Is.EqualTo(new string(' ', 10)));
+            }
+
+            // Exact limit + 1 must trip inside the whitespace loop before reaching EndElement.
+            string overLimitBody = string.Concat(Enumerable.Repeat(" <!--c-->", 11));
+            string overLimitXml = $"<Root><Value>{overLimitBody}</Value></Root>";
+            using (var reader = XmlReader.Create(new StringReader(overLimitXml), CoreUtils.DefaultXmlReaderSettings()))
+            using (var decoder = new XmlDecoder(null, reader, context))
+            {
+                ServiceResultException? ex = Assert.Throws<ServiceResultException>(() => decoder.ReadString("Value"));
+                Assert.That(ex!.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+                Assert.That(reader.NodeType, Is.EqualTo(XmlNodeType.Whitespace));
+            }
+        }
+
+        [Test]
+        public void ReadStringWithLeadingInterleavedCommentsPreservesWhitespaceAndText()
+        {
+            ServiceMessageContext context = CreateMockContext();
+            context.MaxStringLength = 10;
+            const string xml = "<Root><Value> <!--c--> <!--c-->abc</Value></Root>";
+
+            using var reader = XmlReader.Create(new StringReader(xml), CoreUtils.DefaultXmlReaderSettings());
+            using var decoder = new XmlDecoder(null, reader, context);
+            string? result = decoder.ReadString("Value");
+
+            Assert.That(result, Is.EqualTo("  abc"));
+        }
+
+        [Test]
+        public void ReadStringWithInterleavedCommentsHandlesUnlimitedCombinedAndWhitespaceOnlyOptions()
+        {
+            // MaxStringLength = 0 (unlimited) still builds multi-node whitespace correctly.
+            ServiceMessageContext unlimitedContext = CreateMockContext();
+            unlimitedContext.MaxStringLength = 0;
+            string unlimitedXml = $"<Root><Value>{string.Concat(Enumerable.Repeat(" <!--c-->", 12))}</Value></Root>";
+            using (var reader = XmlReader.Create(new StringReader(unlimitedXml), CoreUtils.DefaultXmlReaderSettings()))
+            using (var decoder = new XmlDecoder(null, reader, unlimitedContext))
+            {
+                Assert.That(decoder.ReadString("Value"), Is.EqualTo(new string(' ', 12)));
+            }
+
+            // Leading whitespace across comments plus trailing text exceeding MaxStringLength.
+            ServiceMessageContext combinedContext = CreateMockContext();
+            combinedContext.MaxStringLength = 5;
+            const string combinedXml = "<Root><Value> <!--c--> <!--c-->abcd</Value></Root>";
+            using (var reader = XmlReader.Create(new StringReader(combinedXml), CoreUtils.DefaultXmlReaderSettings()))
+            using (var decoder = new XmlDecoder(null, reader, combinedContext))
+            {
+                ServiceResultException? ex = Assert.Throws<ServiceResultException>(() => decoder.ReadString("Value"));
+                Assert.That(ex!.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            }
+
+            // TreatWhitespaceOnlyStringsAsEmpty still rejects oversized whitespace inside the loop.
+            ServiceMessageContext emptyModeContext = CreateMockContext();
+            emptyModeContext.MaxStringLength = 5;
+            var options = new XmlDecoderOptions { TreatWhitespaceOnlyStringsAsEmpty = true };
+            string oversizedXml = $"<Root><Value>{string.Concat(Enumerable.Repeat(" <!--c-->", 6))}</Value></Root>";
+            using (var reader = XmlReader.Create(new StringReader(oversizedXml), CoreUtils.DefaultXmlReaderSettings()))
+            using (var decoder = new XmlDecoder(null, reader, emptyModeContext, options))
+            {
+                ServiceResultException? ex = Assert.Throws<ServiceResultException>(() => decoder.ReadString("Value"));
+                Assert.That(ex!.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            }
+        }
+
+        [Test]
+        public void ReadStringWithManyInterleavedWhitespaceCommentsAvoidsQuadraticAllocation()
+        {
+            ServiceMessageContext context = CreateMockContext();
+            context.MaxStringLength = 65535;
+            string payload = string.Concat(Enumerable.Repeat(" <!--c-->", 8000));
+            string xml = $"<Root><Value>{payload}</Value></Root>";
+
+            using var reader = XmlReader.Create(new StringReader(xml), CoreUtils.DefaultXmlReaderSettings());
+            using var decoder = new XmlDecoder(null, reader, context);
+#if NETCOREAPP
+            // Allocation assertion runs on .NET Core+; net48 covers functional correctness.
+            long before = GC.GetAllocatedBytesForCurrentThread();
+#endif
+            string? result = decoder.ReadString("Value");
+#if NETCOREAPP
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+#endif
+
+            Assert.That(result, Is.EqualTo(new string(' ', 8000)));
+#if NETCOREAPP
+            Assert.That(allocated, Is.LessThan(4 * 1024 * 1024));
+#endif
+        }
+
         private static ServiceMessageContext CreateMockContext()
         {
             ITelemetryContext telemetryContext = NUnitTelemetryContext.Create();

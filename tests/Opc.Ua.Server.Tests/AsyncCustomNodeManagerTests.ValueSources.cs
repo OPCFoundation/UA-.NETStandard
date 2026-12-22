@@ -328,14 +328,14 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Answers each read with its address and records the addresses of each batch.
         /// </summary>
-        private sealed class BatchRecordingProvider : IExternalValueProvider
+        private sealed class BatchRecordingProvider : IValueIo
         {
             public List<object[]> Batches { get; } = [];
 
-            public ValueTask ReadAsync(NodeCallbackContext context, Memory<ExternalValueRead> reads)
+            public ValueTask ReadAsync(NodeCallbackContext context, Memory<ValueIoRead> reads)
             {
                 var addresses = new object[reads.Length];
-                Span<ExternalValueRead> span = reads.Span;
+                Span<ValueIoRead> span = reads.Span;
                 for (int ii = 0; ii < span.Length; ii++)
                 {
                     addresses[ii] = span[ii].Address!;
@@ -345,7 +345,7 @@ namespace Opc.Ua.Server.Tests
                 return default;
             }
 
-            public ValueTask WriteAsync(NodeCallbackContext context, Memory<ExternalValueWrite> writes)
+            public ValueTask WriteAsync(NodeCallbackContext context, Memory<ValueIoWrite> writes)
             {
                 throw new NotSupportedException();
             }

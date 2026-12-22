@@ -482,13 +482,106 @@ namespace Opc.Ua.Server.Tests
             CreateSessionResult created = await harness.CreateActivatedSessionAsync().ConfigureAwait(false);
             harness.Order.Clear();
 
+            // the re-evaluation grants SecurityAdmin; the privilege decided after it reflects the grant.
             using OperationContext context = await harness.ValidateAsync(
                 created.AuthenticationToken,
-                RequestType.Read).ConfigureAwait(false);
+                RequestType.Read,
+                (uint)DiagnosticsMasks.ServiceAdditionalInfo).ConfigureAwait(false);
 
-            Assert.That(harness.Order, Has.Count.EqualTo(2));
+            Assert.That(harness.Order, Has.Count.EqualTo(1));
             Assert.That(harness.Order[0], Is.EqualTo("reevaluate"));
-            Assert.That(harness.Order[1], Is.EqualTo("diagnostics"));
+            Assert.That(
+                context.DiagnosticsMask & DiagnosticsMasks.UserPermissionAdditionalInfo,
+                Is.EqualTo(DiagnosticsMasks.UserPermissionAdditionalInfo));
+        }
+
+        [Test]
+        public async Task ConfigureNewSessionRequestsTheSessionIdAsync()
+        {
+            var requested = new NodeId(Guid.NewGuid(), 1);
+            using var harness = new Harness(createManager: (server, configuration, clock) =>
+                new ConfiguringSessionManager(server, configuration, clock, requested));
+
+            CreateSessionResult created = await harness.CreateSessionAsync().ConfigureAwait(false);
+
+            // the server diagnostics receives the requested id; this test double assigns its own.
+            Assert.That(((ServerSession)created.Session).RequestedId, Is.EqualTo(requested));
+        }
+
+        [Test]
+        public async Task ConfigureNewSessionTimeoutIsReportedToTheClientAsync()
+        {
+            using var harness = new Harness(createManager: (server, configuration, clock) =>
+                new ConfiguringSessionManager(server, configuration, clock, NodeId.Null, sessionTimeout: 12_345));
+
+            CreateSessionResult created = await harness.CreateSessionAsync().ConfigureAwait(false);
+
+            Assert.That(created.RevisedSessionTimeout, Is.EqualTo(12_345));
+        }
+
+        [Test]
+        public async Task ConfigureNewSessionCannotReplaceTheAuthenticationTokenAsync()
+        {
+            using var harness = new Harness(createManager: (server, configuration, clock) =>
+                new ConfiguringSessionManager(
+                    server, configuration, clock, NodeId.Null, authenticationToken: new NodeId(Guid.NewGuid())));
+
+            ServiceResultException? ex = await Assert.ThrowsAsync<ServiceResultException>(
+                () => harness.CreateSessionAsync()).ConfigureAwait(false);
+
+            Assert.That(ex?.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
+            Assert.That(harness.Manager.GetSessions(), Is.Empty);
+        }
+
+        [Test]
+        public async Task WrapContinuationPointsExposesTheWrapperAsync()
+        {
+            using var harness = new Harness(createManager: (server, configuration, clock) =>
+                new WrappingSessionManager(server, configuration, clock, leadsToBuiltIn: true));
+
+            CreateSessionResult created = await harness.CreateSessionAsync().ConfigureAwait(false);
+
+            var session = (ServerSession)created.Session;
+            Assert.That(session.ContinuationPoints, Is.InstanceOf<ForwardingContinuationPoints>());
+            Assert.That(
+                ((IDelegatingSessionContinuationPoints)session.ContinuationPoints).InnerContinuationPoints,
+                Is.SameAs(session.HistoryContinuationPoints));
+        }
+
+        [Test]
+        public async Task WrapContinuationPointsRefusesAStoreOfItsOwnAsync()
+        {
+            using var harness = new Harness(createManager: (server, configuration, clock) =>
+                new WrappingSessionManager(server, configuration, clock, leadsToBuiltIn: false));
+
+            await Assert.ThrowsAsync<ArgumentException>(() => harness.CreateSessionAsync()).ConfigureAwait(false);
+            Assert.That(harness.Manager.GetSessions(), Is.Empty);
+        }
+
+        [Test]
+        public async Task SessionOfAnotherTypeIsNeitherRegisteredNorAuthorizedNorClaimedAsync()
+        {
+            using var harness = new Harness();
+            CreateSessionResult created = await harness.CreateActivatedSessionAsync().ConfigureAwait(false);
+            var foreign = new Mock<ISession>();
+            foreign.SetupGet(s => s.Id).Returns(created.SessionId);
+            foreign.SetupGet(s => s.EffectiveIdentity).Returns(created.Session.EffectiveIdentity);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ServerSession.Resolve(foreign.Object), Is.Null);
+                Assert.That(NotificationAuthorization.Capture(foreign.Object), Is.Null);
+                Assert.That(
+                    NotificationAuthorization.IsCurrent(
+                        foreign.Object, NotificationAuthorization.Capture(created.Session)),
+                    Is.False);
+                Assert.That(SessionTermination.TryClaimClose(foreign.Object), Is.False);
+                Assert.That(SessionManager.TryGetRegistration(harness.Manager, foreign.Object, out bool foreignRegistered), Is.True);
+                Assert.That(foreignRegistered, Is.False);
+                Assert.That(SessionManager.TryGetRegistration(harness.Manager, created.Session, out bool registered), Is.True);
+                Assert.That(registered, Is.True);
+                Assert.That(NotificationAuthorization.Capture(created.Session), Is.Not.Null);
+            });
         }
 
         /// <summary>
@@ -658,7 +751,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(((ServerSession)sessions[1]).MarkClosing(), Is.True);
                 await serverInternal.TerminateSessionAsync(sessions[1].Id, false, logger).ConfigureAwait(false);
                 Assert.That(serverInternal.ServerDiagnostics.SessionAbortCount, Is.EqualTo(abortsBefore + 1));
-                await serverInternal.SessionManager.CloseSessionAsync(sessions[1].Id).ConfigureAwait(false);
+                await Opc.Ua.Server.SessionManager.Require(serverInternal.SessionManager).CloseSessionAsync(sessions[1].Id).ConfigureAwait(false);
                 Assert.That(serverInternal.SessionManager.GetSessions(), Is.Empty);
             }
             finally
@@ -837,36 +930,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// PR review 4168294838: a custom <see cref="ISession"/> has no closing mark the
-        /// server can set, so a close that claimed it is recorded beside it. Request
-        /// admission still rejects it with Bad_SessionClosed, like a closing Session.
-        /// </summary>
-        [Test]
-        public async Task RequestOnClaimedCustomSessionIsRejectedAsync()
-        {
-            using var harness = new Harness();
-            var custom = new Mock<ISession>();
-            custom.SetupGet(s => s.Id).Returns(new NodeId(4242u, 1));
-            custom.SetupGet(s => s.Activated).Returns(true);
-            var token = new NodeId(Nonce.CreateRandomNonceData(32).ToByteString());
-            harness.AddSession(token, custom.Object);
-
-            using (OperationContext admitted = await harness.ValidateAsync(token, RequestType.Read).ConfigureAwait(false))
-            {
-                Assert.That(admitted.Session, Is.SameAs(custom.Object));
-            }
-            Assert.That(SessionTermination.IsClosingOrClaimed(custom.Object), Is.False);
-
-            Assert.That(SessionTermination.TryClaimClose(custom.Object), Is.True);
-
-            Assert.That(custom.Object.IsClosing, Is.False);
-            Assert.That(SessionTermination.IsClosingOrClaimed(custom.Object), Is.True);
-            ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(
-                async () => await harness.ValidateAsync(token, RequestType.Read).ConfigureAwait(false)))!;
-            Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadSessionClosed));
-        }
-
-        /// <summary>
         /// Accepts anonymous tokens like <see cref="AnonymousAuthenticator"/>, optionally
         /// holding the authentication until the test opens the gate.
         /// </summary>
@@ -927,7 +990,8 @@ namespace Opc.Ua.Server.Tests
                 bool recordOrder = false,
                 int maxSessionCount = 10,
                 bool auditing = false,
-                MessageSecurityMode securityMode = MessageSecurityMode.None)
+                MessageSecurityMode securityMode = MessageSecurityMode.None,
+                Func<IServerInternal, ApplicationConfiguration, TimeProvider, SessionManager>? createManager = null)
             {
                 ITelemetryContext telemetry = NUnitTelemetryContext.Create();
                 Server.Setup(s => s.Telemetry).Returns(telemetry);
@@ -1001,9 +1065,10 @@ namespace Opc.Ua.Server.Tests
                         ["localhost"])
                     .SetRSAKeySize(2048)
                     .CreateForRSA();
-                Manager = recordOrder
-                    ? new OrderRecordingSessionManager(Server.Object, configuration, Clock, Order)
-                    : new SessionManager(Server.Object, configuration, Clock);
+                Manager = createManager?.Invoke(Server.Object, configuration, Clock) ??
+                    (recordOrder
+                        ? new OrderRecordingSessionManager(Server.Object, configuration, Clock, Order)
+                        : new SessionManager(Server.Object, configuration, Clock));
                 Server.Setup(s => s.SessionManager).Returns(Manager);
 
                 // The timeout and termination paths close through the server; route them to
@@ -1110,10 +1175,13 @@ namespace Opc.Ua.Server.Tests
                     CancellationToken.None).ConfigureAwait(false);
             }
 
-            public async Task<OperationContext> ValidateAsync(NodeId authenticationToken, RequestType requestType)
+            public async Task<OperationContext> ValidateAsync(
+                NodeId authenticationToken,
+                RequestType requestType,
+                uint returnDiagnostics = 0)
             {
                 return await Manager.ValidateRequestAsync(
-                    new RequestHeader { AuthenticationToken = authenticationToken },
+                    new RequestHeader { AuthenticationToken = authenticationToken, ReturnDiagnostics = returnDiagnostics },
                     new SecureChannelContext(kChannelId, Endpoint, RequestEncoding.Binary),
                     requestType,
                     RequestLifetime.None).ConfigureAwait(false);
@@ -1146,8 +1214,95 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Records the order of identity re-evaluation and the diagnostics privilege check.
+        /// Requests a SessionId, and optionally a session timeout, for every new session.
         /// </summary>
+        private sealed class ConfiguringSessionManager(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            TimeProvider clock,
+            NodeId requestedId,
+            double? sessionTimeout = null,
+            NodeId? authenticationToken = null)
+            : SessionManager(server, configuration, clock)
+        {
+            protected override SessionCreationParameters ConfigureNewSession(SessionCreationParameters parameters)
+            {
+                return parameters with
+                {
+                    RequestedId = requestedId,
+                    SessionTimeout = sessionTimeout ?? parameters.SessionTimeout,
+                    AuthenticationToken = authenticationToken ?? parameters.AuthenticationToken
+                };
+            }
+        }
+
+        private sealed class WrappingSessionManager(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            TimeProvider clock,
+            bool leadsToBuiltIn)
+            : SessionManager(server, configuration, clock)
+        {
+            protected override ISessionContinuationPoints WrapContinuationPoints(
+                ISession session,
+                ISessionContinuationPoints continuationPoints)
+            {
+                return leadsToBuiltIn
+                    ? new ForwardingContinuationPoints(continuationPoints)
+                    : new Mock<ISessionContinuationPoints>().Object;
+            }
+        }
+
+        private sealed class ForwardingContinuationPoints(ISessionContinuationPoints inner)
+            : IDelegatingSessionContinuationPoints
+        {
+            public ISessionContinuationPoints InnerContinuationPoints => inner;
+
+            public int MaxBrowse => inner.MaxBrowse;
+
+
+            public void SaveBrowse(ContinuationPoint continuationPoint)
+            {
+                inner.SaveBrowse(continuationPoint);
+            }
+
+            public ContinuationPoint? RestoreBrowse(ByteString continuationPoint)
+            {
+                return inner.RestoreBrowse(continuationPoint);
+            }
+
+            public void SaveHistory(OperationContext context, IHistoryContinuationPoint continuationPoint)
+            {
+                inner.SaveHistory(context, continuationPoint);
+            }
+
+            public ValueTask SaveHistoryAsync(
+                OperationContext context,
+                IHistoryContinuationPoint continuationPoint,
+                CancellationToken cancellationToken = default)
+            {
+                return inner.SaveHistoryAsync(context, continuationPoint, cancellationToken);
+            }
+
+            public IHistoryContinuationPoint? RestoreHistory(OperationContext context, ByteString continuationPoint)
+            {
+                return inner.RestoreHistory(context, continuationPoint);
+            }
+
+            public bool ReleaseHistory(ByteString continuationPoint)
+            {
+                return inner.ReleaseHistory(continuationPoint);
+            }
+
+            public ValueTask<IHistoryContinuationPoint?> RestoreHistoryAsync(
+                OperationContext context,
+                ByteString continuationPoint,
+                CancellationToken cancellationToken = default)
+            {
+                return inner.RestoreHistoryAsync(context, continuationPoint, cancellationToken);
+            }
+        }
+
         private sealed class OrderRecordingSessionManager : SessionManager
         {
             public OrderRecordingSessionManager(
@@ -1166,83 +1321,8 @@ namespace Opc.Ua.Server.Tests
             {
                 m_order.Add("reevaluate");
                 base.ReevaluateIdentityIfStale(session, secureChannelContext);
-            }
-
-            protected override ISession CreateSession(
-                OperationContext context,
-                IServerInternal server,
-                Certificate serverCertificate,
-                NodeId sessionCookie,
-                ByteString clientNonce,
-                Nonce serverNonce,
-                string sessionName,
-                ApplicationDescription clientDescription,
-                string endpointUrl,
-                Certificate clientCertificate,
-                CertificateCollection clientCertificateChain,
-                double sessionTimeout,
-                uint maxResponseMessageSize,
-                int maxRequestAge,
-                int maxContinuationPoints)
-            {
-                return new OrderRecordingSession(
-                    context,
-                    server,
-                    serverCertificate,
-                    sessionCookie,
-                    clientNonce,
-                    serverNonce,
-                    sessionName,
-                    clientDescription,
-                    endpointUrl,
-                    clientCertificate,
-                    clientCertificateChain,
-                    sessionTimeout,
-                    m_order);
-            }
-
-            private readonly List<string> m_order;
-        }
-
-        private sealed class OrderRecordingSession : ServerSession
-        {
-            public OrderRecordingSession(
-                OperationContext context,
-                IServerInternal server,
-                Certificate serverCertificate,
-                NodeId authenticationToken,
-                ByteString clientNonce,
-                Nonce serverNonce,
-                string sessionName,
-                ApplicationDescription clientDescription,
-                string endpointUrl,
-                Certificate clientCertificate,
-                CertificateCollection clientCertificateChain,
-                double sessionTimeout,
-                List<string> order)
-                : base(
-                    context,
-                    server,
-                    serverCertificate,
-                    authenticationToken,
-                    clientNonce,
-                    serverNonce,
-                    sessionName,
-                    clientDescription,
-                    endpointUrl,
-                    clientCertificate,
-                    clientCertificateChain,
-                    sessionTimeout,
-                    10,
-                    10)
-            {
-                m_order = order;
-            }
-
-            public override void ValidateDiagnosticInfo(RequestHeader requestHeader)
-            {
-                m_order.Add("diagnostics");
-                base.ValidateDiagnosticInfo(requestHeader);
+                Opc.Ua.Server.Session.Resolve(session)!.RefreshEffectiveIdentity(
+                    new RoleBasedIdentity(session.EffectiveIdentity, [Role.SecurityAdmin], new NamespaceTable()));
             }
 
             private readonly List<string> m_order;

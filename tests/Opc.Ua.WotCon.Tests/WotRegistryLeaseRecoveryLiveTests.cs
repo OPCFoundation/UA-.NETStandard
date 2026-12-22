@@ -35,7 +35,7 @@ namespace Opc.Ua.WotCon.Tests
     [SetCulture("en-us")]
     [SetUICulture("en-us")]
     [Platform("Win")]
-    public sealed class WotRegistryLeaseRecoveryLiveTests
+    public sealed class WotRegistryLeaseRecoveryLiveTests : IAsyncDisposable
     {
         /// <summary>
         /// Starts the test server and initializes the session and registry fixtures used by the tests.
@@ -87,8 +87,7 @@ namespace Opc.Ua.WotCon.Tests
         /// <summary>
         /// Closes client sessions, stops the test server, and releases the registry fixtures and files.
         /// </summary>
-        [TearDown]
-        public async Task TearDownAsync()
+        public async ValueTask DisposeAsync()
         {
             try
             {

@@ -570,14 +570,18 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             //enumerate Crls
             X509CRL crl = (await x509Store.EnumerateCRLsAsync().ConfigureAwait(false))[0];
 
+            using Certificate issuedCert = s_factory.CreateCertificate(X509StoreSubject2)
+                .SetIssuer(GetTestCert())
+                .CreateForRSA();
+
             //Test Revocation before adding cert
-            StatusCode statusCode = await x509Store.IsRevokedAsync(GetTestCert(), GetTestCert2())
+            StatusCode statusCode = await x509Store.IsRevokedAsync(GetTestCert(), issuedCert)
                 .ConfigureAwait(false);
             Assert.That(statusCode, Is.EqualTo(StatusCodes.Good));
 
             var crlBuilder = CrlBuilder.Create(crl);
 
-            crlBuilder.AddRevokedCertificate(GetTestCert2());
+            crlBuilder.AddRevokedCertificate(issuedCert);
             var updatedCrl = new X509CRL(crlBuilder.CreateForRSA(GetTestCert()));
             await x509Store.AddCRLAsync(updatedCrl).ConfigureAwait(false);
 
@@ -588,7 +592,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             Assert.That(crls[0].RevokedCertificates, Has.Count.EqualTo(2));
             //Test Revocation after adding cert
             StatusCode statusCode2 = await x509Store
-                .IsRevokedAsync(GetTestCert(), GetTestCert2())
+                .IsRevokedAsync(GetTestCert(), issuedCert)
                 .ConfigureAwait(false);
             Assert.That(statusCode2, Is.EqualTo(StatusCodes.BadCertificateRevoked));
         }

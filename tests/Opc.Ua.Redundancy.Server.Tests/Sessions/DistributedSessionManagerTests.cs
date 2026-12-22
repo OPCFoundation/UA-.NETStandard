@@ -981,7 +981,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             };
             await sessionStore.PutAsync(entry).ConfigureAwait(false);
 
-            ISession? session = await InvokeRestoreSessionAsync(
+            Opc.Ua.Server.Session? session = await InvokeRestoreSessionAsync(
                 manager,
                 authenticationToken,
                 CreateContext()).ConfigureAwait(false);
@@ -1009,7 +1009,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 SessionTimeout = 60_000
             };
 
-            ISession? session = InvokeReconstructSession(
+            Opc.Ua.Server.Session? session = InvokeReconstructSession(
                 manager,
                 entry,
                 entry.AuthenticationToken,
@@ -1043,7 +1043,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 ClientCertificateValidated = validated
             };
 
-            ISession? session = InvokeReconstructSession(
+            Opc.Ua.Server.Session? session = InvokeReconstructSession(
                 manager,
                 entry,
                 entry.AuthenticationToken,
@@ -1147,7 +1147,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 SessionTimeout = 60_000
             };
 
-            ISession? session = InvokeReconstructSession(
+            Opc.Ua.Server.Session? session = InvokeReconstructSession(
                 manager,
                 entry,
                 entry.AuthenticationToken,
@@ -1357,9 +1357,9 @@ namespace Opc.Ua.Server.Tests.Redundancy
             SharedSessionEntry entry = CreateSecureEntry(clientCertificate);
             await sessionStore.PutAsync(entry).ConfigureAwait(false);
 
-            ISession? first = await InvokeRestoreSessionAsync(
+            Opc.Ua.Server.Session? first = await InvokeRestoreSessionAsync(
                 manager, entry.AuthenticationToken, CreateContext(clientCertificate.RawData)).ConfigureAwait(false);
-            ISession? second = await InvokeRestoreSessionAsync(
+            Opc.Ua.Server.Session? second = await InvokeRestoreSessionAsync(
                 manager, entry.AuthenticationToken, CreateContext(clientCertificate.RawData)).ConfigureAwait(false);
 
             try
@@ -1403,7 +1403,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             };
             await sessionStore.PutAsync(entry).ConfigureAwait(false);
 
-            ISession? session = await InvokeRestoreSessionAsync(
+            Opc.Ua.Server.Session? session = await InvokeRestoreSessionAsync(
                 manager, entry.AuthenticationToken, CreateContext(clientCertificate.RawData)).ConfigureAwait(false);
             session?.Dispose();
 
@@ -1735,7 +1735,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             return serverMock;
         }
 
-        private static ISession? InvokeReconstructSession(
+        private static Opc.Ua.Server.Session? InvokeReconstructSession(
             DistributedSessionManager manager,
             SharedSessionEntry entry,
             NodeId authenticationToken,
@@ -1744,10 +1744,10 @@ namespace Opc.Ua.Server.Tests.Redundancy
             MethodInfo method = typeof(DistributedSessionManager).GetMethod(
                 "ReconstructSession",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
-            return (ISession?)method.Invoke(manager, [entry, authenticationToken, context]);
+            return (Opc.Ua.Server.Session?)method.Invoke(manager, [entry, authenticationToken, context]);
         }
 
-        private static async Task<ISession?> InvokeRestoreSessionAsync(
+        private static async Task<Opc.Ua.Server.Session?> InvokeRestoreSessionAsync(
             DistributedSessionManager manager,
             NodeId authenticationToken,
             OperationContext context)
@@ -1755,8 +1755,22 @@ namespace Opc.Ua.Server.Tests.Redundancy
             MethodInfo method = typeof(DistributedSessionManager).GetMethod(
                 "RestoreSessionAsync",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var task = (ValueTask<ISession?>)method.Invoke(manager, [authenticationToken, context, default(CancellationToken)])!;
-            return await task.ConfigureAwait(false);
+            var task = (ValueTask<Opc.Ua.Server.Session?>)method.Invoke(manager, [authenticationToken, context, default(CancellationToken)])!;
+            Opc.Ua.Server.Session? session = await task.ConfigureAwait(false);
+            if (session != null)
+            {
+                // The base manager initializes a restored session before admitting it.
+                try
+                {
+                    await session.InitializeAsync(context).ConfigureAwait(false);
+                }
+                catch
+                {
+                    session.Dispose();
+                    throw;
+                }
+            }
+            return session;
         }
 
         private static bool IsClientCertificateValidated(ISession session)

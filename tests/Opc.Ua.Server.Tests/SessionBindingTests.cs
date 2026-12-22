@@ -1171,7 +1171,7 @@ namespace Opc.Ua.Server.Tests
 
             public Exception? CallbackException { get; set; }
 
-            protected override async ValueTask<ISession?> RestoreSessionAsync(
+            protected override async ValueTask<Opc.Ua.Server.Session?> RestoreSessionAsync(
                 NodeId authenticationToken, OperationContext context, CancellationToken cancellationToken = default)
             {
                 if (DelayRestore)
@@ -1179,11 +1179,20 @@ namespace Opc.Ua.Server.Tests
                     RestoreEntered.SetResult(true);
                     await ReleaseRestore.Task.ConfigureAwait(false);
                 }
-                ISession session = CreateSession(
-                    context, m_server, m_certificate, authenticationToken, default, Nonce.CreateNonce(32),
-                    "restored", new ApplicationDescription(), context.ChannelContext!.EndpointDescription!.EndpointUrl!,
-                    null!, [], 60_000, 64 * 1024, 0, 0);
-                await session.InitializeAsync(context, cancellationToken).ConfigureAwait(false);
+                Opc.Ua.Server.Session session = CreateSession(new SessionCreationParameters
+                {
+                    Context = context,
+                    ServerCertificate = m_certificate,
+                    AuthenticationToken = authenticationToken,
+                    ClientNonce = default,
+                    ServerNonce = Nonce.CreateNonce(32),
+                    SessionName = "restored",
+                    ClientDescription = new ApplicationDescription(),
+                    EndpointUrl = context.ChannelContext!.EndpointDescription!.EndpointUrl!,
+                    ClientCertificate = null,
+                    ClientCertificateChain = [],
+                    SessionTimeout = 60_000
+                });
                 SetRestoredSessionTransferSecurityState(
                     session, default, SecurityPolicies.None, MessageSecurityMode.None, UserTokenType.Anonymous, null);
                 return session;
@@ -1212,18 +1221,6 @@ namespace Opc.Ua.Server.Tests
                 return admitted;
             }
 
-            protected override ISession CreateSession(
-                OperationContext context, IServerInternal server, Certificate serverCertificate,
-                NodeId sessionCookie, ByteString clientNonce, Nonce serverNonce, string sessionName,
-                ApplicationDescription clientDescription, string endpointUrl, Certificate clientCertificate,
-                CertificateCollection clientCertificateChain, double sessionTimeout,
-                uint maxResponseMessageSize, int maxRequestAge, int maxContinuationPoints)
-            {
-                return new Opc.Ua.Server.Session(
-                    context, server, serverCertificate, sessionCookie, clientNonce, serverNonce,
-                    sessionName, clientDescription, endpointUrl, clientCertificate, clientCertificateChain,
-                    sessionTimeout, 10, 10, m_clock);
-            }
 
             private readonly IServerInternal m_server;
             private readonly Certificate m_certificate;
