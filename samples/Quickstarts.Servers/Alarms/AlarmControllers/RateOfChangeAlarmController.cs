@@ -99,9 +99,11 @@ namespace Alarms
             m_lastSample = now;
             m_hasSample = true;
 
-            m_variable.Value = value;
-            m_variable.StatusCode = statusCode;
-            m_variable.Timestamp = now;
+            // Stored in one step, so that no client reads the value with the time of another sample.
+            m_variable.CompleteValueWrite(
+                new ValueWriteRequest(new Variant(value), default, statusCode, now),
+                new AttributeWriteResult(ServiceResult.Good),
+                null);
             m_variable.ClearChangeMasks(systemContext, false);
         }
 
