@@ -231,17 +231,23 @@ namespace Opc.Ua.SourceGeneration
                 /// <summary>
                 /// The typed handler of the method. Setting it binds the
                 /// untyped <see cref="global::Opc.Ua.MethodState.OnCall"/>
-                /// slot, so the method has exactly one call binding.
+                /// slot, so the method has exactly one call binding. It reads
+                /// through to that slot: once the untyped binding is replaced,
+                /// the typed handler is null.
                 /// </summary>
                 public new {{Tokens.ClassName}}MethodCallHandler? OnCall
                 {
-                    get => m_typedCallHandler;
+                    get => IsOnCallBoundTo(m_typedCallAdapter) ? m_typedCallHandler : null;
                     set
                     {
                         m_typedCallHandler = value;
-                        base.OnCall = value == null
-                            ? null
-                            : (global::Opc.Ua.MethodCallHandler)InvokeTypedCallHandlerAsync;
+                        if (value == null)
+                        {
+                            base.OnCall = null;
+                            return;
+                        }
+                        m_typedCallAdapter ??= InvokeTypedCallHandlerAsync;
+                        base.OnCall = m_typedCallAdapter;
                     }
                 }
 
@@ -336,6 +342,7 @@ namespace Opc.Ua.SourceGeneration
                 }
 
                 private {{Tokens.ClassName}}MethodCallHandler? m_typedCallHandler;
+                private global::Opc.Ua.MethodCallHandler? m_typedCallAdapter;
 
                 {{Tokens.ListOfFields}}
             }
