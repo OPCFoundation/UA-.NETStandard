@@ -84,6 +84,13 @@ namespace Opc.Ua.Server
                     authorization = await MonitoredReadAuthorization.ValidateAsync(
                         this, handle.Node!, context, Attributes.Value, cancellationToken).ConfigureAwait(false);
                 }
+                if (!ServiceResult.IsBad(authorization) && handle.Node is BaseVariableState variable)
+                {
+                    // the access levels a sample is read with, which the validation above leaves to the read.
+                    authorization = (variable.AccessLevel & AccessLevels.CurrentRead) == 0
+                        ? StatusCodes.BadNotReadable
+                        : HistorianDispatcher.ValidateUserAccessLevel(context, variable, AccessLevels.CurrentRead);
+                }
                 if (readsHistory && !ServiceResult.IsBad(authorization))
                 {
                     authorization = await ValidateHistoryAccessAsync(context, handle, cancellationToken)

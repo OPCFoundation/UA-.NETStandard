@@ -148,11 +148,59 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A node whose Value is no longer readable is denied, with and without annotation history.
+        /// </summary>
+        [Test]
+        public async Task NodeWithoutCurrentReadIsDeniedAsync([Values] bool historizing)
+        {
+            m_historizing = historizing;
+            m_node.AccessLevel = AccessLevels.HistoryRead;
+
+            ServiceResultException? denied = await Assert.ThrowsAsync<ServiceResultException>(ReadAsync)
+                .ConfigureAwait(false);
+
+            Assert.That(denied!.StatusCode, Is.EqualTo(StatusCodes.BadNotReadable));
+            Assert.That(m_reads, Is.Zero);
+        }
+
+        /// <summary>
+        /// A user who may read the history only is denied, with and without annotation history.
+        /// </summary>
+        [Test]
+        public async Task UserWithoutCurrentReadIsDeniedAsync([Values] bool historizing)
+        {
+            m_historizing = historizing;
+            m_node.UserAccessLevel = AccessLevels.HistoryRead;
+
+            ServiceResultException? denied = await Assert.ThrowsAsync<ServiceResultException>(ReadAsync)
+                .ConfigureAwait(false);
+
+            Assert.That(denied!.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(m_reads, Is.Zero);
+        }
+
+        /// <summary>
+        /// Read access that is revoked while the historian reads applies to the result.
+        /// </summary>
+        [Test]
+        public async Task CurrentReadRevokedDuringReadDeniesResultAsync()
+        {
+            m_duringRead = () => m_node.UserAccessLevel = AccessLevels.HistoryRead;
+
+            ServiceResultException? denied = await Assert.ThrowsAsync<ServiceResultException>(ReadAsync)
+                .ConfigureAwait(false);
+
+            Assert.That(denied!.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(m_reads, Is.EqualTo(1));
+        }
+
+        /// <summary>
         /// A callback that fails denies access, also when it leaves the access level unchanged.
         /// </summary>
         [Test]
-        public async Task FailedUserAccessLevelCallbackIsDeniedAsync()
+        public async Task FailedUserAccessLevelCallbackIsDeniedAsync([Values] bool historizing)
         {
+            m_historizing = historizing;
             m_node.OnReadUserAccessLevel =
                 (ISystemContext _, NodeState _, ref byte _) => StatusCodes.BadUserAccessDenied;
 

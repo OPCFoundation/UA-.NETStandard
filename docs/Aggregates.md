@@ -93,7 +93,8 @@ Annotations written after the read do not change a reported count:
 
 - A node without annotation history reports 0 for each interval with data.
 - If the user may not read the history of the node, each interval is reported with `Bad_UserAccessDenied`.
-- The user must be allowed to read the Value, also of a node without annotation history. The access
+- The user must be allowed to read the Value, also of a node without annotation history. An interval is
+  reported with `Bad_UserAccessDenied` or `Bad_NotReadable` once the access is revoked. The access
   restrictions of the node and its namespace apply: a channel without the required security gets
   `Bad_SecurityModeInsufficient`.
 - If the historian fails, the interval has its StatusCode; a read that takes more than 30 seconds is
