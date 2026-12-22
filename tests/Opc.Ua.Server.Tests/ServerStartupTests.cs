@@ -156,14 +156,12 @@ namespace Opc.Ua.Server.Tests
             var startupFailure = new InvalidOperationException("Controlled session startup failure.");
             var shutdownFailure = new InvalidOperationException("Controlled session shutdown failure.");
             var disposalFailure = new InvalidOperationException("Controlled session disposal failure.");
-            var sessions = new Mock<ISessionManager>();
-            sessions.Setup(value => value.StartupAsync(It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask(Task.FromException(startupFailure)));
-            sessions.Setup(value => value.ShutdownAsync(It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask(Task.FromException(shutdownFailure)));
-            sessions.Setup(value => value.Dispose()).Throws(disposalFailure);
+            FailingSessionManager? sessions = null;
             var fixture = new ServerFixture<FailingSessionStartupServer>(
-                telemetry => new FailingSessionStartupServer(telemetry, sessions.Object));
+                telemetry => new FailingSessionStartupServer(
+                    telemetry,
+                    (server, configuration) => sessions = new FailingSessionManager(
+                        server, configuration, startupFailure, shutdownFailure, disposalFailure)));
             try
             {
                 ServiceResultException failure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
@@ -176,8 +174,8 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(aggregate.Flatten().InnerExceptions,
                         Is.EquivalentTo(new[] { startupFailure, shutdownFailure, disposalFailure }));
                 }
-                sessions.Verify(value => value.ShutdownAsync(It.IsAny<CancellationToken>()), Times.Once);
-                sessions.Verify(value => value.Dispose(), Times.Once);
+                Assert.That(sessions!.ShutdownCount, Is.EqualTo(1));
+                Assert.That(sessions.DisposeCount, Is.EqualTo(1));
             }
             finally
             {
@@ -299,15 +297,52 @@ namespace Opc.Ua.Server.Tests
             /// <summary>
             /// Creates a server with the supplied fault-injection session manager.
             /// </summary>
-            public FailingSessionStartupServer(ITelemetryContext telemetry, ISessionManager sessions)
+            public FailingSessionStartupServer(
+                ITelemetryContext telemetry,
+                Func<IServerInternal, ApplicationConfiguration, SessionManager> createSessions)
                 : base(telemetry)
             {
-                m_sessions = sessions;
-                Services.AddComponent<ISessionManager>((_, _) => m_sessions);
+                Services.AddComponent<ISessionManager>((server, configuration) => createSessions(server, configuration));
+            }
+        }
+
+        /// <summary>
+        /// A session manager whose startup, shutdown and disposal fail.
+        /// </summary>
+        private sealed class FailingSessionManager(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            Exception startupFailure,
+            Exception shutdownFailure,
+            Exception disposalFailure)
+            : SessionManager(server, configuration)
+        {
+            public int ShutdownCount => Volatile.Read(ref m_shutdownCount);
+
+            public int DisposeCount => Volatile.Read(ref m_disposeCount);
+
+            public override ValueTask StartupAsync(CancellationToken cancellationToken = default)
+            {
+                return new ValueTask(Task.FromException(startupFailure));
             }
 
-            /// <summary>The session manager whose independent failure stages are observed.</summary>
-            private readonly ISessionManager m_sessions;
+            public override ValueTask ShutdownAsync(CancellationToken cancellationToken = default)
+            {
+                Interlocked.Increment(ref m_shutdownCount);
+                return new ValueTask(Task.FromException(shutdownFailure));
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing && Interlocked.Increment(ref m_disposeCount) == 1)
+                {
+                    base.Dispose(disposing);
+                    throw disposalFailure;
+                }
+            }
+
+            private int m_shutdownCount;
+            private int m_disposeCount;
         }
     }
 }

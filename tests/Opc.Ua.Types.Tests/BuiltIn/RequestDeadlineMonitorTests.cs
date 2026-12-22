@@ -249,6 +249,95 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             Assert.That(lifetime.StatusCode, Is.EqualTo(StatusCodes.Good));
         }
 
+        /// <summary>
+        /// An explicit cancellation (a client Cancel or a Session close) takes the lifetime out
+        /// of its monitor shard at once, without the lifetime holding a reference to the
+        /// monitor; a later sweep past the deadline does not report it again.
+        /// </summary>
+        [Test]
+        public void ExplicitCancellationLeavesTheMonitorBeforeTheSweep()
+        {
+            var clock = new FakeClock();
+            using var monitor = new RequestDeadlineMonitor(TimeSpan.FromMilliseconds(20), clock.Read, automatic: false);
+            using var lifetime = new RequestLifetime(monitor, TimeSpan.FromMilliseconds(100), default, default);
+            Assert.That(monitor.Count, Is.EqualTo(1));
+
+            Assert.That(lifetime.TryCancel(StatusCodes.BadUnexpectedError), Is.True);
+            Assert.That(monitor.Count, Is.Zero);
+
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.That(monitor.Sweep(), Is.Zero);
+            Assert.That(lifetime.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+            Assert.That(lifetime.CancellationToken.IsCancellationRequested, Is.True);
+        }
+
+        /// <summary>
+        /// A request that completes before its timeout leaves the monitor and is never
+        /// cancelled by a later sweep.
+        /// </summary>
+        [Test]
+        public void CompletedLifetimeIsNotCancelledByALaterSweep()
+        {
+            var clock = new FakeClock();
+            using var monitor = new RequestDeadlineMonitor(TimeSpan.FromMilliseconds(20), clock.Read, automatic: false);
+            var lifetime = new RequestLifetime(monitor, TimeSpan.FromMilliseconds(100), default, default);
+            CancellationToken token = lifetime.CancellationToken;
+
+            lifetime.Dispose();
+            Assert.That(monitor.Count, Is.Zero);
+            lifetime.Dispose();
+
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.That(monitor.Sweep(), Is.Zero);
+            Assert.That(token.IsCancellationRequested, Is.False);
+            Assert.That(lifetime.TryCancel(StatusCodes.BadUnexpectedError), Is.False);
+            Assert.That(lifetime.StatusCode, Is.EqualTo(StatusCodes.Good));
+        }
+
+        /// <summary>
+        /// Removing a lifetime that was never monitored, or was already removed, is a no-op.
+        /// </summary>
+        [Test]
+        public void RemovingAnUnmonitoredLifetimeIsIgnored()
+        {
+            using var monitor = new RequestDeadlineMonitor(TimeSpan.FromMilliseconds(20), new FakeClock().Read, automatic: false);
+            using var unmonitored = new RequestLifetime(monitor, Timeout.InfiniteTimeSpan, default, default);
+            using var monitored = new RequestLifetime(monitor, TimeSpan.FromMinutes(1), default, default);
+
+            RequestDeadlineMonitor.Remove(unmonitored);
+            Assert.That(monitor.Count, Is.EqualTo(1));
+            RequestDeadlineMonitor.Remove(monitored);
+            RequestDeadlineMonitor.Remove(monitored);
+            Assert.That(monitor.Count, Is.Zero);
+            Assert.That(monitored.TryCancel(StatusCodes.BadUnexpectedError), Is.True);
+        }
+
+#if NET
+        /// <summary>
+        /// A server request lifetime is the lifetime and one token source: no registrations,
+        /// no timer, no monitor reference.
+        /// </summary>
+        [Test]
+        public void ServerRequestLifetimeAllocatesTheLifetimeAndOneTokenSource()
+        {
+            using var monitor = new RequestDeadlineMonitor(TimeSpan.FromMilliseconds(20), new FakeClock().Read, automatic: false);
+            using var server = new CancellationTokenSource();
+            using var transport = new CancellationTokenSource();
+            for (int ii = 0; ii < 3; ii++)
+            {
+                using var warm = new RequestLifetime(monitor, TimeSpan.FromMinutes(1), server.Token, transport.Token);
+            }
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            var lifetime = new RequestLifetime(monitor, TimeSpan.FromMinutes(1), server.Token, transport.Token);
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            lifetime.Dispose();
+
+            TestContext.Out.WriteLine($"RequestLifetime with its token source: {allocated} B");
+            Assert.That(allocated, Is.LessThanOrEqualTo(152));
+        }
+#endif
+
         private sealed class FakeClock
         {
             public long Read()

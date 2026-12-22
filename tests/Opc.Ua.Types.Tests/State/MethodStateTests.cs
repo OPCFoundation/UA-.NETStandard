@@ -82,10 +82,10 @@ namespace Opc.Ua.Types.Tests.State
                 invoked++;
                 return new ValueTask<ServiceResult>(ServiceResult.Good);
             };
-            method.OnCallValidationFailedAsync = async (context, called, objectId, inputs, error, _) =>
+            method.OnCallValidationFailedAsync = async (context, called, objectId, inputs, error) =>
             {
                 await Task.Yield();
-                Assert.That(context, Is.SameAs(m_callContext));
+                Assert.That(context.SystemContext, Is.SameAs(m_callContext));
                 Assert.That(called, Is.SameAs(method));
                 Assert.That(objectId, Is.EqualTo(parentId));
                 Assert.That(inputs, Is.EqualTo(arguments));
@@ -109,7 +109,7 @@ namespace Opc.Ua.Types.Tests.State
         public async Task ValidationObserverFailureDoesNotReplaceTheOriginalResultAsync(bool asynchronous)
         {
             var method = new MethodState(null) { Executable = false };
-            method.OnCallValidationFailedAsync = (_, _, _, _, _, _) => asynchronous
+            method.OnCallValidationFailedAsync = (_, _, _, _, _) => asynchronous
                 ? new ValueTask(Task.FromException(new InvalidOperationException("report failed")))
                 : throw new InvalidOperationException("report failed");
             ServiceResult result = await method.CallAsync(m_callContext, new NodeId(123u), [], [], [])
@@ -122,10 +122,10 @@ namespace Opc.Ua.Types.Tests.State
         {
             var method = new MethodState(null) { Executable = false };
             using var cancellation = new CancellationTokenSource();
-            method.OnCallValidationFailedAsync = async (_, _, _, _, _, ct) =>
+            method.OnCallValidationFailedAsync = async (context, _, _, _, _) =>
             {
                 await cancellation.CancelAsync().ConfigureAwait(false);
-                ct.ThrowIfCancellationRequested();
+                context.CancellationToken.ThrowIfCancellationRequested();
             };
             OperationCanceledException? failure = await Assert.CatchAsync<OperationCanceledException>(async () =>
                 await method.CallAsync(m_callContext, new NodeId(123u), [], [], [], cancellation.Token)
@@ -139,7 +139,7 @@ namespace Opc.Ua.Types.Tests.State
             var method = new MethodState(null);
             int reported = 0;
             int invoked = 0;
-            method.OnCallValidationFailedAsync = (_, _, _, _, _, _) =>
+            method.OnCallValidationFailedAsync = (_, _, _, _, _) =>
             {
                 reported++;
                 return default;

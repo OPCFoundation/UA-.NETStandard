@@ -124,7 +124,7 @@ namespace Opc.Ua.Tools.Tests.McpAuthentication
         [SetUp]
         public void ClearAuthenticationLockouts()
         {
-            m_fixture.Server.CurrentInstance!.SessionManager.ClearAuthenticationLockouts();
+            ((Opc.Ua.Server.SessionManager)m_fixture.Server.CurrentInstance!.SessionManager).ClearAuthenticationLockouts();
         }
 
         /// <summary>

@@ -342,16 +342,15 @@ namespace Opc.Ua.Server.UserManagement
         /// arguments were not validated and may hold a password, so none is copied.
         /// </summary>
         private ValueTask OnUserManagementCallRejectedAsync(
-            ISystemContext context,
+            NodeCallbackContext context,
             MethodState method,
             NodeId objectId,
             ArrayOf<Variant> inputArguments,
-            ServiceResult error,
-            CancellationToken cancellationToken)
+            ServiceResult error)
         {
             if (m_server.Auditing)
             {
-                ReportAudit(context, method, objectId, error, DateTime.UtcNow);
+                ReportAudit(context.SystemContext, method, objectId, error, DateTime.UtcNow);
             }
             return default;
         }

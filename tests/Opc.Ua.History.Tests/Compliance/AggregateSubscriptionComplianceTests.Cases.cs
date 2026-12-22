@@ -117,8 +117,12 @@ namespace Opc.Ua.History.Tests.Compliance
             return AssertAggregateListedAsync("DeltaBounds");
         }
 
-        // Aggregate Subscription – DeltaBounds | 001 is open: the time-weighted and bound-based aggregates
-        // of a subscription differ from the calculator applied to the control subscription's raw values.
+        [Test]
+        [Property("Compliance", "Aggregate Subscription – DeltaBounds | 001")]
+        public Task DeltaBoundsAggregateSubscriptionMatchesRawValuesAsync()
+        {
+            return AssertAggregateSubscriptionAsync("DeltaBounds");
+        }
 
         [Test]
         [Property("Compliance", "Aggregate Subscription – DurationBad | 000")]
@@ -143,8 +147,12 @@ namespace Opc.Ua.History.Tests.Compliance
             return AssertAggregateListedAsync("DurationGood");
         }
 
-        // Aggregate Subscription – DurationGood | 001 is open: the time-weighted and bound-based aggregates
-        // of a subscription differ from the calculator applied to the control subscription's raw values.
+        [Test]
+        [Property("Compliance", "Aggregate Subscription – DurationGood | 001")]
+        public Task DurationGoodAggregateSubscriptionMatchesRawValuesAsync()
+        {
+            return AssertAggregateSubscriptionAsync("DurationGood");
+        }
 
         [Test]
         [Property("Compliance", "Aggregate Subscription – DurationInStateNonZero | 000")]
@@ -154,8 +162,12 @@ namespace Opc.Ua.History.Tests.Compliance
             return AssertAggregateListedAsync("DurationInStateNonZero");
         }
 
-        // Aggregate Subscription – DurationInStateNonZero | 001 is open: the time-weighted and bound-based aggregates
-        // of a subscription differ from the calculator applied to the control subscription's raw values.
+        [Test]
+        [Property("Compliance", "Aggregate Subscription – DurationInStateNonZero | 001")]
+        public Task DurationInStateNonZeroAggregateSubscriptionMatchesRawValuesAsync()
+        {
+            return AssertAggregateSubscriptionAsync("DurationInStateNonZero");
+        }
 
         [Test]
         [Property("Compliance", "Aggregate Subscription – DurationInStateZero | 000")]
@@ -165,8 +177,12 @@ namespace Opc.Ua.History.Tests.Compliance
             return AssertAggregateListedAsync("DurationInStateZero");
         }
 
-        // Aggregate Subscription – DurationInStateZero | 001 is open: the time-weighted and bound-based aggregates
-        // of a subscription differ from the calculator applied to the control subscription's raw values.
+        [Test]
+        [Property("Compliance", "Aggregate Subscription – DurationInStateZero | 001")]
+        public Task DurationInStateZeroAggregateSubscriptionMatchesRawValuesAsync()
+        {
+            return AssertAggregateSubscriptionAsync("DurationInStateZero");
+        }
 
         [Test]
         [Property("Compliance", "Aggregate Subscription – End | 000")]
@@ -191,8 +207,12 @@ namespace Opc.Ua.History.Tests.Compliance
             return AssertAggregateListedAsync("EndBound");
         }
 
-        // Aggregate Subscription – EndBound | 001 is open: the time-weighted and bound-based aggregates
-        // of a subscription differ from the calculator applied to the control subscription's raw values.
+        [Test]
+        [Property("Compliance", "Aggregate Subscription – EndBound | 001")]
+        public Task EndBoundAggregateSubscriptionMatchesRawValuesAsync()
+        {
+            return AssertAggregateSubscriptionAsync("EndBound");
+        }
 
         [Test]
         [Property("Compliance", "Aggregate Subscription – Interpolative | 000")]
@@ -232,8 +252,12 @@ namespace Opc.Ua.History.Tests.Compliance
             return AssertAggregateListedAsync("Maximum2");
         }
 
-        // Aggregate Subscription – Maximum2 | 001 is open: the time-weighted and bound-based aggregates
-        // of a subscription differ from the calculator applied to the control subscription's raw values.
+        [Test]
+        [Property("Compliance", "Aggregate Subscription – Maximum2 | 001")]
+        public Task Maximum2AggregateSubscriptionMatchesRawValuesAsync()
+        {
+            return AssertAggregateSubscriptionAsync("Maximum2");
+        }
 
         [Test]
         [Property("Compliance", "Aggregate Subscription – MaximumActualTime | 000")]
@@ -258,8 +282,12 @@ namespace Opc.Ua.History.Tests.Compliance
             return AssertAggregateListedAsync("MaximumActualTime2");
         }
 
-        // Aggregate Subscription – MaximumActualTime2 | 001 is open: the time-weighted and bound-based aggregates
-        // of a subscription differ from the calculator applied to the control subscription's raw values.
+        [Test]
+        [Property("Compliance", "Aggregate Subscription – MaximumActualTime2 | 001")]
+        public Task MaximumActualTime2AggregateSubscriptionMatchesRawValuesAsync()
+        {
+            return AssertAggregateSubscriptionAsync("MaximumActualTime2");
+        }
 
         [Test]
         [Property("Compliance", "Aggregate Subscription – Minimum | 000")]
@@ -284,8 +312,12 @@ namespace Opc.Ua.History.Tests.Compliance
             return AssertAggregateListedAsync("Minimum2");
         }
 
-        // Aggregate Subscription – Minimum2 | 001 is open: the time-weighted and bound-based aggregates
-        // of a subscription differ from the calculator applied to the control subscription's raw values.
+        [Test]
+        [Property("Compliance", "Aggregate Subscription – Minimum2 | 001")]
+        public Task Minimum2AggregateSubscriptionMatchesRawValuesAsync()
+        {
+            return AssertAggregateSubscriptionAsync("Minimum2");
+        }
 
         [Test]
         [Property("Compliance", "Aggregate Subscription – MinimumActualTime | 000")]
@@ -310,8 +342,12 @@ namespace Opc.Ua.History.Tests.Compliance
             return AssertAggregateListedAsync("MinimumActualTime2");
         }
 
-        // Aggregate Subscription – MinimumActualTime2 | 001 is open: the time-weighted and bound-based aggregates
-        // of a subscription differ from the calculator applied to the control subscription's raw values.
+        [Test]
+        [Property("Compliance", "Aggregate Subscription – MinimumActualTime2 | 001")]
+        public Task MinimumActualTime2AggregateSubscriptionMatchesRawValuesAsync()
+        {
+            return AssertAggregateSubscriptionAsync("MinimumActualTime2");
+        }
 
         [Test]
         [Property("Compliance", "Aggregate Subscription – NumberOfTransitions | 000")]
@@ -351,8 +387,12 @@ namespace Opc.Ua.History.Tests.Compliance
             return AssertAggregateListedAsync("PercentGood");
         }
 
-        // Aggregate Subscription – PercentGood | 001 is open: the time-weighted and bound-based aggregates
-        // of a subscription differ from the calculator applied to the control subscription's raw values.
+        [Test]
+        [Property("Compliance", "Aggregate Subscription – PercentGood | 001")]
+        public Task PercentGoodAggregateSubscriptionMatchesRawValuesAsync()
+        {
+            return AssertAggregateSubscriptionAsync("PercentGood");
+        }
 
         [Test]
         [Property("Compliance", "Aggregate Subscription – Range | 000")]
@@ -377,8 +417,12 @@ namespace Opc.Ua.History.Tests.Compliance
             return AssertAggregateListedAsync("Range2");
         }
 
-        // Aggregate Subscription – Range2 | 001 is open: the time-weighted and bound-based aggregates
-        // of a subscription differ from the calculator applied to the control subscription's raw values.
+        [Test]
+        [Property("Compliance", "Aggregate Subscription – Range2 | 001")]
+        public Task Range2AggregateSubscriptionMatchesRawValuesAsync()
+        {
+            return AssertAggregateSubscriptionAsync("Range2");
+        }
 
         [Test]
         [Property("Compliance", "Aggregate Subscription – StandardDeviationPopulation | 000")]
@@ -448,8 +492,12 @@ namespace Opc.Ua.History.Tests.Compliance
             return AssertAggregateListedAsync("TimeAverage");
         }
 
-        // Aggregate Subscription – TimeAverage | 001 is open: the time-weighted and bound-based aggregates
-        // of a subscription differ from the calculator applied to the control subscription's raw values.
+        [Test]
+        [Property("Compliance", "Aggregate Subscription – TimeAverage | 001")]
+        public Task TimeAverageAggregateSubscriptionMatchesRawValuesAsync()
+        {
+            return AssertAggregateSubscriptionAsync("TimeAverage");
+        }
 
         [Test]
         [Property("Compliance", "Aggregate Subscription – TimeAverage2 | 000")]
@@ -459,8 +507,12 @@ namespace Opc.Ua.History.Tests.Compliance
             return AssertAggregateListedAsync("TimeAverage2");
         }
 
-        // Aggregate Subscription – TimeAverage2 | 001 is open: the time-weighted and bound-based aggregates
-        // of a subscription differ from the calculator applied to the control subscription's raw values.
+        [Test]
+        [Property("Compliance", "Aggregate Subscription – TimeAverage2 | 001")]
+        public Task TimeAverage2AggregateSubscriptionMatchesRawValuesAsync()
+        {
+            return AssertAggregateSubscriptionAsync("TimeAverage2");
+        }
 
         [Test]
         [Property("Compliance", "Aggregate Subscription – Total | 000")]
@@ -470,8 +522,12 @@ namespace Opc.Ua.History.Tests.Compliance
             return AssertAggregateListedAsync("Total");
         }
 
-        // Aggregate Subscription – Total | 001 is open: the time-weighted and bound-based aggregates
-        // of a subscription differ from the calculator applied to the control subscription's raw values.
+        [Test]
+        [Property("Compliance", "Aggregate Subscription – Total | 001")]
+        public Task TotalAggregateSubscriptionMatchesRawValuesAsync()
+        {
+            return AssertAggregateSubscriptionAsync("Total");
+        }
 
         [Test]
         [Property("Compliance", "Aggregate Subscription – Total2 | 000")]
@@ -481,8 +537,12 @@ namespace Opc.Ua.History.Tests.Compliance
             return AssertAggregateListedAsync("Total2");
         }
 
-        // Aggregate Subscription – Total2 | 001 is open: the time-weighted and bound-based aggregates
-        // of a subscription differ from the calculator applied to the control subscription's raw values.
+        [Test]
+        [Property("Compliance", "Aggregate Subscription – Total2 | 001")]
+        public Task Total2AggregateSubscriptionMatchesRawValuesAsync()
+        {
+            return AssertAggregateSubscriptionAsync("Total2");
+        }
 
         [Test]
         [Property("Compliance", "Aggregate Subscription – VariancePopulation | 000")]

@@ -522,7 +522,7 @@ namespace Opc.Ua.Server
                 server.Telemetry);
         }
 
-        internal ISessionManager CreateSessionManager(
+        internal SessionManager CreateSessionManager(
             IServerInternal server,
             ApplicationConfiguration configuration)
         {
@@ -537,7 +537,7 @@ namespace Opc.Ua.Server
         /// <param name="owned"><c>false</c> for a registered instance, which the
         /// caller keeps and the server never disposes; <c>true</c> for one a
         /// factory or the default created.</param>
-        internal ISessionManager CreateSessionManager(
+        internal SessionManager CreateSessionManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
             out bool owned)
@@ -560,18 +560,42 @@ namespace Opc.Ua.Server
                     break;
                 }
             }
-            manager ??= SessionManagerFactory is { } factory
-                ? factory.Create(server, configuration, TimeProvider, GetInstanceCertificateForPolicy)
-                : new SessionManager(server, configuration, TimeProvider);
+            if (manager is null)
+            {
+                return SessionManagerFactory is { } factory
+                    ? ConfigureSessionManager(factory.Create(
+                        server, configuration, TimeProvider, GetInstanceCertificateForPolicy))
+                    : ConfigureSessionManager(new SessionManager(server, configuration, TimeProvider));
+            }
 
-            // AddSessionlessInvocation(...) enables OPC 10000-4 §6.3 on whichever session
-            // manager is in use, unless it was configured already.
-            if (manager is SessionManager sessionManager &&
-                m_services.GetService<SessionlessInvocationOptions>() is { } sessionless)
+            // The runtime runs every session through the SessionManager that created it;
+            // a manager of another type is a configuration error, refused at startup.
+            if (manager is not SessionManager sessionManager)
+            {
+                if (owned && manager is IDisposable disposable)
+                {
+                    disposable.Dispose();
+                }
+                throw ServiceResultException.Create(
+                    StatusCodes.BadConfigurationError,
+                    "The session manager {0} does not derive from SessionManager; custom ISessionManager implementations are not supported.",
+                    manager.GetType().FullName ?? manager.GetType().Name);
+            }
+            return ConfigureSessionManager(sessionManager);
+        }
+
+        /// <summary>
+        /// Applies the server-wide session manager options to the session manager in use.
+        /// </summary>
+        private SessionManager ConfigureSessionManager(SessionManager sessionManager)
+        {
+            // AddSessionlessInvocation(...) enables OPC 10000-4 §6.3 on the session
+            // manager, unless it was configured already.
+            if (m_services.GetService<SessionlessInvocationOptions>() is { } sessionless)
             {
                 sessionManager.SessionlessInvocation ??= sessionless;
             }
-            return manager;
+            return sessionManager;
         }
 
         /// <summary>

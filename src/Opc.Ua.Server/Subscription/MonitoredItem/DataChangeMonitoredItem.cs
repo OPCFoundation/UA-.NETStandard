@@ -940,7 +940,14 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            if (initialValue && ServiceResult.IsBad(error))
+            // a sample whose StatusCode is Bad is data for the aggregate calculator (it counts for
+            // PercentBad, DurationBad and the status of the interval, Part 13 §3.1.7); a sampling
+            // error (unknown node, access denied, a failed read) is reported as it is.
+            bool aggregateBadSample = ServiceResult.IsBad(error) &&
+                AggregateFilter != null &&
+                AggregationFilterHandler.IsBadSample(value, error);
+
+            if (initialValue && ServiceResult.IsBad(error) && !aggregateBadSample)
             {
                 ServerUtils.ReportQueuedValue(NodeId, Id, current);
                 AddRequiredValueToQueue(
@@ -951,7 +958,7 @@ namespace Opc.Ua.Server
             }
 
             // apply aggregate filter.
-            if (!ServiceResult.IsBad(error) &&
+            if ((aggregateBadSample || !ServiceResult.IsBad(error)) &&
                 AggregateFilter is { } aggregateFilter &&
                 aggregateFilter.TryQueueValue(current, initialValue, out bool accepted))
             {

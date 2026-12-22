@@ -3,19 +3,24 @@
 
 using System;
 using System.Collections.Generic;
-using System.Threading;
-using System.Threading.Tasks;
-using Opc.Ua.Security.Certificates;
 
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Allows application components to receive notifications when changes to sessions occur.
+    /// The view of the server's sessions that node managers and hosts use: the sessions it
+    /// holds and notifications when they change.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// <see cref="SessionManager"/> is the only implementation the server runs; the
+    /// session services (create, activate, close and request validation) are members of
+    /// <see cref="SessionManager"/> itself.
+    /// </para>
+    /// <para>
     /// Sinks that receive these events must not block the thread.
+    /// </para>
     /// </remarks>
-    public interface ISessionManager : IDisposable
+    public interface ISessionManager
     {
         /// <summary>
         /// Raised after a new session is created.
@@ -43,23 +48,6 @@ namespace Opc.Ua.Server
         event SessionEventHandler SessionChannelKeepAlive;
 
         /// <summary>
-        /// Starts the session manager.
-        /// </summary>
-        ValueTask StartupAsync(CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// Stops the session manager and closes all sessions, waiting for the session
-        /// monitor loop to exit before returning.
-        /// </summary>
-        ValueTask ShutdownAsync(CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// Clears all tracked failed authentication attempts and lockouts.
-        /// Intended for diagnostic and test scenarios.
-        /// </summary>
-        void ClearAuthenticationLockouts();
-
-        /// <summary>
         /// Returns all of the sessions known to the session manager.
         /// </summary>
         /// <returns>A list of the sessions.</returns>
@@ -72,70 +60,20 @@ namespace Opc.Ua.Server
         ISession? GetSession(NodeId authenticationToken);
 
         /// <summary>
-        /// Creates a new session.
-        /// </summary>
-        ValueTask<CreateSessionResult> CreateSessionAsync(
-            OperationContext context,
-            Certificate serverCertificate,
-            string? sessionName,
-            ByteString clientNonce,
-            ApplicationDescription? clientDescription,
-            string? endpointUrl,
-            Certificate? clientCertificate,
-            CertificateCollection? clientCertificateChain,
-            double requestedSessionTimeout,
-            uint maxResponseMessageSize,
-            CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// Activates an existing session
-        /// </summary>
-        ValueTask<(bool IdentityContextChanged, ByteString ServerNonce, ServiceResult ActivationStatus)> ActivateSessionAsync(
-            OperationContext context,
-            NodeId authenticationToken,
-            SignatureData? clientSignature,
-            ExtensionObject userIdentityToken,
-            SignatureData? userTokenSignature,
-            ArrayOf<string> localeIds,
-            CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// Closes the specified session.
-        /// </summary>
-        /// <remarks>
-        /// This method should not throw an exception if the session no longer exists.
-        /// </remarks>
-        ValueTask CloseSessionAsync(NodeId sessionId, CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// Validates request header and returns a request context.
-        /// </summary>
-        /// <remarks>
-        /// This method verifies that the session id is valid and that it uses secure channel id
-        /// associated with current thread. It also verifies that the timestamp is not too
-        /// and that the sequence number is not out of order (update requests only).
-        /// </remarks>
-        ValueTask<OperationContext> ValidateRequestAsync(
-            RequestHeader? requestHeader,
-            SecureChannelContext secureChannelContext,
-            RequestType requestType,
-            RequestLifetime requestLifetime);
-
-        /// <summary>
         /// Triggers the <see cref="SessionDiagnosticsChanged"/> event so subscribers can react.
         /// </summary>
         void RaiseSessionDiagnosticsChangedEvent(ISession session);
     }
 
     /// <summary>
-    /// The result of a call to <see cref="ISessionManager.CreateSessionAsync"/>.
+    /// The result of a call to <see cref="SessionManager.CreateSessionAsync"/>.
     /// </summary>
     public class CreateSessionResult
     {
         /// <summary>
         /// The created Session.
         /// </summary>
-        public required ISession Session { get; init; }
+        public required Session Session { get; init; }
 
         /// <summary>
         /// The SessionID assigned to the session.

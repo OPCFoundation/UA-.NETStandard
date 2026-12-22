@@ -4935,6 +4935,48 @@ namespace Opc.Ua
             (IReadOnlyList<AttributeMiddleware>?)Volatile.Read(ref m_middleware) ?? [];
 
         /// <summary>
+        /// Runs the read middleware of this node around a value the node did not read, such
+        /// as a value its source reported: <c>OnReading</c> may reject it, and <c>OnRead</c>
+        /// sees and may change the value, as for a read of the whole attribute.
+        /// </summary>
+        /// <param name="context">The context of the read.</param>
+        /// <param name="attributeId">The attribute.</param>
+        /// <param name="value">The value; replaced by what the middleware returns.</param>
+        internal void ApplyReadMiddleware(ISystemContext context, uint attributeId, ref DataValue value)
+        {
+            AttributeMiddleware[]? middleware = Volatile.Read(ref m_middleware);
+            if (middleware == null)
+            {
+                return;
+            }
+
+            var access = new AttributeAccess(
+                new NodeCallbackContext(context, CancellationToken.None),
+                this,
+                attributeId,
+                default,
+                default);
+            ServiceResult result;
+            try
+            {
+                result = AttributeMiddlewarePipeline.OnReading(middleware, access) ?? ServiceResult.Good;
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                result = ServiceResult.Create(e, StatusCodes.BadUnexpectedError, "Failed to read attribute.");
+            }
+            if (ServiceResult.IsBad(result))
+            {
+                value = DataValue.FromStatusCode(result.StatusCode);
+            }
+            AttributeMiddlewarePipeline.OnRead(middleware, access, ref value, ref result);
+            if (ServiceResult.IsBad(result) && !StatusCode.IsBad(value.StatusCode))
+            {
+                value = DataValue.FromStatusCode(result.StatusCode);
+            }
+        }
+
+        /// <summary>
         /// Reads the value for any non-value attribute.
         /// </summary>
         /// <param name="context">The context.</param>

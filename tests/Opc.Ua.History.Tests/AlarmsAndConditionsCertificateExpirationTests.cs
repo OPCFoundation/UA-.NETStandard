@@ -31,6 +31,7 @@ namespace Opc.Ua.History.Tests
         }
 
         [Test]
+        [Property("Compliance", "A & C CertificateExpiration | 000")]
         public async Task CertificateExpirationIsSubtypeOfSystemOffNormalAsync()
         {
             await VerifySubtypeOfAsync(
@@ -73,6 +74,7 @@ namespace Opc.Ua.History.Tests
         }
 
         [Test]
+        [Property("Compliance", "A & C CertificateExpiration | 000")]
         public async Task CertificateGroupExposesDynamicAlarmInstancesAsync()
         {
             BrowseResponse response = await Session.BrowseAsync(
