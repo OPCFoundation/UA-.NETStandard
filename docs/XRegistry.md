@@ -82,6 +82,22 @@ formats the registry does not handle. This key is an implementation fast path, n
 It is tracked per Version and reference-counted, so equal bytes in different Versions share one
 Opaque node while replacing or deleting one Version releases only that Version's reference.
 
+The collection-aware contracts in `Opc.Ua.XRegistry` are independent of the live browse
+projection. `XRegistryEntityKey` uses a stable, host-supplied Registry scope;
+`XRegistryCollectionKey` adds the exact effective Model plural key under that Registry or Group.
+A collection's `BrowseName` may differ from its `CollectionName`. For example, a folder named
+`Schemas` can hold the model key `schemas`. The entity path uses `schemas`, not the folder name.
+Exact keys do not fold case, include type or instance `NodeId` values, or identify content.
+
+`XRegistryCollectionSelection` selects an implicit collection from the effective Model, never
+from the caller's visible subset. `XRegistryVersionSelection` keeps an exact Version key
+separate from a request for the logical Resource's usable default. The caller checks authority,
+retention, and default eligibility in the same committed revision before passing a candidate.
+`XRegistryResourcePlacement` supplies the domain-selected types without affecting key equality.
+A metadata-only Resource is not the `/meta` view of a payload Resource, and an exact metadata
+Version need not have a separate OPC UA Object. The contracts do not establish runtime
+ownership, ancestry, or browse visibility.
+
 ### Opaque-NodeId fast path
 
 A registered resource is reachable at an **Opaque `NodeId`** in the registry namespace whose
