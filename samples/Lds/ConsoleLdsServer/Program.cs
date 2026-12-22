@@ -22,6 +22,8 @@ namespace Opc.Ua.Lds.Server.Console
     {
         private const string ApplicationName = "ConsoleLdsServer";
         private const string ConfigSectionName = "Lds.Server";
+        private const string RegistrationStorePath =
+            "%LocalApplicationData%/OPC Foundation/" + ApplicationName + "/registrations.json";
 
         public static Task<int> Main(string[] args)
         {
@@ -110,7 +112,13 @@ namespace Opc.Ua.Lds.Server.Console
                             .AutoAcceptUntrustedCertificates = true;
                     }
 
-                    var server = new LdsServer(telemetry);
+                    // keeps the registrations that have a semaphore file across a restart.
+                    using var store = new RegisteredServerStore(
+                        telemetry.LoggerFactory.CreateLogger<RegisteredServerStore>(),
+                        TimeProvider.System,
+                        LocalFileSystem.Instance,
+                        Utils.ReplaceSpecialFolderNames(RegistrationStorePath)!);
+                    var server = new LdsServer(telemetry, store);
                     if (!noMdns)
                     {
                         server.MulticastFactory = lds => new MulticastDiscovery(
