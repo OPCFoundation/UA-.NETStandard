@@ -87,7 +87,9 @@ If the resolved provider does not expose annotation history, an `AnnotationCount
 `Bad_AggregateNotSupported`.
 
 A monitored item with an `AnnotationCount` aggregate filter counts the same annotations. The server reads
-the annotation history when an interval is complete, so annotations written later are not counted:
+the annotation history after an interval is complete. The count has the annotations that exist at the time
+of the read, which can be later than the end of the interval, for example when the historian is slow.
+Annotations written after the read do not change a reported count:
 
 - A node without annotation history reports 0 for each interval with data.
 - If the user may not read the history of the node, each interval is reported with `Bad_UserAccessDenied`.
