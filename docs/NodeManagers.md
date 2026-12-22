@@ -1374,15 +1374,15 @@ The contract, for every operation:
   so a replacement published under the same NodeId meanwhile survives. Code
   that holds a node and must not remove a later replacement passes the
   instance: `RemoveNodeAsync(node)`.
-- **Re-entrancy.** Calling the editor of the same manager from an instance
-  hook, a node hook, `OnPredefinedNodeAdded`, a Fluent `OnNodeAdded` handler or
-  an `OnReplaced` callback is a re-entrant edit and throws
-  `InvalidOperationException` instead of deadlocking. Change the node passed to
-  the hook instead. This also holds through other managers: a hook of B that
-  runs because a hook of A edits B cannot edit A either. Work a hook starts in
-  the background may edit once the hook returned. Code of another manager that
-  an edit calls (a reference callback, for example) is not marked: an edit it
-  starts on this manager waits for the running one, so it must not be awaited
+- **Re-entrancy.** An instance hook, a node hook, `OnPredefinedNodeAdded`, a
+  Fluent `OnNodeAdded` handler and an `OnReplaced` callback run inside an edit
+  of their manager. An edit they make, on this or on any other manager, throws
+  `InvalidOperationException` instead of deadlocking: two hooks that edit each
+  other's manager would wait for each other. Change the node passed to the hook
+  instead, or edit the other manager after the add completed. Work a hook starts
+  in the background may edit once the hook returned. Code of another manager
+  that an edit calls (a reference callback, for example) is not marked: an edit
+  it starts on this manager waits for the running one, so it must not be awaited
   there.
 - **Failed adds.** An add under a `ParentId` no manager serves fails with
   `Bad_NodeIdUnknown` and changes nothing. When the manager that owns the parent

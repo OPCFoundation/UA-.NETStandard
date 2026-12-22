@@ -2051,7 +2051,7 @@ namespace Opc.Ua.Server
 
             if (onReplaced != null)
             {
-                using var callbackScope = new EditCallbackScope(this);
+                using var callbackScope = new EditCallbackScope(s_editCallback.Value);
                 onReplaced(newInstance);
             }
 
@@ -3824,7 +3824,7 @@ namespace Opc.Ua.Server
             {
                 m_localAddressSpace?.NotifyAdded(activeNode);
             }
-            using (new EditCallbackScope(this))
+            using (new EditCallbackScope(s_editCallback.Value))
             {
                 OnPredefinedNodeAdded(context, activeNode);
             }
@@ -4028,7 +4028,7 @@ namespace Opc.Ua.Server
                 RegisterSubtree(context, children[ii]);
             }
 
-            using (new EditCallbackScope(this))
+            using (new EditCallbackScope(s_editCallback.Value))
             {
                 OnPredefinedNodeAdded(context, activeNode);
             }

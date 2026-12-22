@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Immutable;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -49,6 +50,18 @@ namespace Opc.Ua.MigrationAnalyzer.Analyzers
                 case MemberAccessExpressionSyntax memberAccess:
                     name = memberAccess.Name;
                     receiver = memberAccess.Expression;
+                    break;
+                case MemberBindingExpressionSyntax memberBinding:
+                    // receiver?.Helper(...): the receiver is on the enclosing conditional access.
+                    name = memberBinding.Name;
+                    receiver = invocation.Ancestors()
+                        .OfType<ConditionalAccessExpressionSyntax>()
+                        .FirstOrDefault(access => access.WhenNotNull.Span.Contains(invocation.Span))
+                        ?.Expression;
+                    if (receiver is null)
+                    {
+                        return;
+                    }
                     break;
                 default:
                     return;

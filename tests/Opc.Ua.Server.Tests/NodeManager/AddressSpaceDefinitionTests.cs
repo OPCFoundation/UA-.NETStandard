@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Threading.Tasks.Sources;
 using Microsoft.Extensions.Logging;
 using Moq;
 using NUnit.Framework;
@@ -368,34 +369,97 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         [Test]
-        public async Task EditThroughTheHookOfAnotherManagerIsRejectedAsync()
+        public async Task HooksThatEditEachOthersManagerAreRejectedAsync()
         {
-            Harness? first = null;
-            using Harness second = CreateHarness(definition => definition
-                .OnInstanceOf<BaseObjectState>(
-                    ObjectTypeIds.FolderType,
-                    async (_, _) => await first!.Manager.AddressSpace
-                        .AddNodeAsync(CreateObject(
-                            first.Context, "Nested", first.Namespace, ObjectTypeIds.BaseObjectType))
-                        .ConfigureAwait(false),
-                    includeSubtypes: false));
-            using Harness h = first = CreateHarness(definition => definition
-                .OnInstanceOf<BaseObjectState>(
-                    ObjectTypeIds.FolderType,
-                    async (_, _) => await second.Manager.AddressSpace
-                        .AddNodeAsync(CreateObject(
-                            second.Context, "Second", second.Namespace, ObjectTypeIds.FolderType))
-                        .ConfigureAwait(false),
-                    includeSubtypes: false));
+            Harness[] harnesses = new Harness[2];
+            var entered = new[]
+            {
+                new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously),
+                new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
+            };
+            using Harness first = harnesses[0] = CreateHarness(Define(0));
+            using Harness second = harnesses[1] = CreateHarness(Define(1));
+            await first.ActivateAsync().ConfigureAwait(false);
             await second.ActivateAsync().ConfigureAwait(false);
+
+            // both hooks hold the gate of their own manager when they edit the other one.
+            Task[] adds = [Add(first, "First"), Add(second, "Second")];
+            Task all = Task.WhenAll(adds);
+            Task finished = await Task.WhenAny(all, Task.Delay(TimeSpan.FromSeconds(30))).ConfigureAwait(false);
+
+            Assert.That(finished, Is.SameAs(all), "The nested edits waited on each other.");
+            foreach (Task add in adds)
+            {
+                Assert.That(async () => await add.ConfigureAwait(false), Throws.InvalidOperationException);
+            }
+            Assert.That(first.Manager.PredefinedNodes, Is.Empty);
+            Assert.That(second.Manager.PredefinedNodes, Is.Empty);
+
+            static Task Add(Harness harness, string id)
+            {
+                return harness.Manager.AddressSpace
+                    .AddNodeAsync(CreateObject(harness.Context, id, harness.Namespace, ObjectTypeIds.FolderType))
+                    .AsTask();
+            }
+
+            Action<AddressSpaceDefinitionBuilder> Define(int index)
+            {
+                return definition => definition.OnInstanceOf<BaseObjectState>(
+                    ObjectTypeIds.FolderType,
+                    async (_, _) =>
+                    {
+                        entered[index].TrySetResult(true);
+                        await entered[1 - index].Task.ConfigureAwait(false);
+                        Harness other = harnesses[1 - index];
+                        await other.Manager.AddressSpace
+                            .AddNodeAsync(CreateObject(
+                                other.Context, "Nested", other.Namespace, ObjectTypeIds.BaseObjectType))
+                            .ConfigureAwait(false);
+                    },
+                    includeSubtypes: false);
+            }
+        }
+
+        [Test]
+        public async Task CompletedHookResultIsConsumedAsync()
+        {
+            var source = new CompletedSource();
+            using Harness h = CreateHarness(definition => definition
+                .OnInstanceOf<BaseObjectState>(
+                    ObjectTypeIds.FolderType,
+                    (_, _) => new ValueTask(source, 0),
+                    includeSubtypes: false));
             await h.ActivateAsync().ConfigureAwait(false);
 
-            Task add = h.Manager.AddressSpace
-                .AddNodeAsync(CreateObject(h.Context, "First", h.Namespace, ObjectTypeIds.FolderType)).AsTask();
-            Task finished = await Task.WhenAny(add, Task.Delay(TimeSpan.FromSeconds(30))).ConfigureAwait(false);
+            await h.Manager.AddressSpace
+                .AddNodeAsync(CreateObject(h.Context, "Folder", h.Namespace, ObjectTypeIds.FolderType))
+                .ConfigureAwait(false);
 
-            Assert.That(finished, Is.SameAs(add), "The nested edit waited on the edit gate.");
-            Assert.That(async () => await add.ConfigureAwait(false), Throws.InvalidOperationException);
+            Assert.That(source.Consumed, Is.EqualTo(1), "a pooled source would never be released");
+        }
+
+        private sealed class CompletedSource : IValueTaskSource
+        {
+            public int Consumed { get; private set; }
+
+            public void GetResult(short token)
+            {
+                Consumed++;
+            }
+
+            public ValueTaskSourceStatus GetStatus(short token)
+            {
+                return ValueTaskSourceStatus.Succeeded;
+            }
+
+            public void OnCompleted(
+                Action<object?> continuation,
+                object? state,
+                short token,
+                ValueTaskSourceOnCompletedFlags flags)
+            {
+                continuation(state);
+            }
         }
 
         [Test]

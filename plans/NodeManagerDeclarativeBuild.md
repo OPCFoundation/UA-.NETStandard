@@ -243,8 +243,9 @@ Contract, for every operation:
   the same parent or an add racing a remove of its parent are ordered. The gate
   is independent of the manager's node lock and of service reads (reads see a
   node once it is indexed; the dictionary is concurrent). Calling the editor
-  from inside an instance hook or `OnPredefinedNodeAdded` is a re-entrant edit
-  and throws instead of deadlocking. Operations on different managers do not
+  of any manager from inside an instance hook or `OnPredefinedNodeAdded` throws
+  instead of deadlocking (two hooks that edit each other's manager would wait on
+  each other). Operations on different managers do not
   share a gate. The AddNodes service takes the same gate around its NodeId and
   BrowseName checks and reservations, and leaves it before registration
   (instance hooks and the owning manager of a remote parent may await, also

@@ -455,7 +455,7 @@ namespace Opc.Ua.Server
                 IsActivatingAddressSpace,
                 cancellationToken);
             EditCallback? previous = s_editCallback.Value;
-            var callback = new EditCallback(this, previous);
+            var callback = new EditCallback(previous);
             s_editCallback.Value = callback;
             try
             {
@@ -499,7 +499,7 @@ namespace Opc.Ua.Server
                 IsActivatingAddressSpace,
                 CancellationToken.None);
             EditCallback? previous = s_editCallback.Value;
-            var callback = new EditCallback(this, previous);
+            var callback = new EditCallback(previous);
             s_editCallback.Value = callback;
             try
             {
@@ -578,7 +578,7 @@ namespace Opc.Ua.Server
 
             var hookContext = new InstanceHookContext(this, SystemContext, true, cancellationToken);
             EditCallback? previous = s_editCallback.Value;
-            var callback = new EditCallback(this, previous);
+            var callback = new EditCallback(previous);
             s_editCallback.Value = callback;
             try
             {
@@ -630,16 +630,17 @@ namespace Opc.Ua.Server
 
         private void ThrowIfReentrantEdit()
         {
-            // the whole chain: a hook of another manager that a hook of this one edits
-            // runs inside this manager's edit, too.
+            // also for another manager: the callback runs inside an edit of its own manager,
+            // so two callbacks that edit each other's manager would wait on each other. The
+            // rule does not depend on timing: such an edit fails even when nothing competes.
             for (EditCallback? callback = s_editCallback.Value; callback != null; callback = callback.Outer)
             {
-                if (callback.IsRunningFor(this))
+                if (callback.IsRunning)
                 {
                     throw new InvalidOperationException(
-                        "The address space of a node manager cannot be edited from an instance hook, " +
-                        "a node hook, OnPredefinedNodeAdded or an OnReplaced callback; " +
-                        "change the node passed to the hook instead.");
+                        "The address space of this or another node manager cannot be edited from an " +
+                        "instance hook, a node hook, OnPredefinedNodeAdded or an OnReplaced callback; " +
+                        "change the node passed to the hook, or edit after the add completed.");
                 }
             }
         }
@@ -679,9 +680,9 @@ namespace Opc.Ua.Server
         /// </summary>
         private readonly struct EditCallbackScope : IDisposable
         {
-            public EditCallbackScope(AsyncCustomNodeManager manager)
+            public EditCallbackScope(EditCallback? outer)
             {
-                m_callback = new EditCallback(manager, s_editCallback.Value);
+                m_callback = new EditCallback(outer);
                 s_editCallback.Value = m_callback;
             }
 
@@ -704,25 +705,21 @@ namespace Opc.Ua.Server
         /// </remarks>
         private sealed class EditCallback
         {
-            public EditCallback(AsyncCustomNodeManager manager, EditCallback? outer)
+            public EditCallback(EditCallback? outer)
             {
-                m_manager = manager;
                 Outer = outer;
             }
 
             public EditCallback? Outer { get; }
 
-            public bool IsRunningFor(AsyncCustomNodeManager manager)
-            {
-                return ReferenceEquals(Volatile.Read(ref m_manager), manager);
-            }
+            public bool IsRunning => !Volatile.Read(ref m_left);
 
             public void Leave()
             {
-                Volatile.Write(ref m_manager, null);
+                Volatile.Write(ref m_left, true);
             }
 
-            private AsyncCustomNodeManager? m_manager;
+            private bool m_left;
         }
 
         /// <summary>
@@ -1204,7 +1201,7 @@ namespace Opc.Ua.Server
             parent?.AddChild(instance);
             try
             {
-                using var callbackScope = new EditCallbackScope(this);
+                using var callbackScope = new EditCallbackScope(s_editCallback.Value);
                 instance.Create(createContext ?? SystemContext, default, browseName, default, true);
             }
             catch

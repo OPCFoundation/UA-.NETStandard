@@ -51,6 +51,7 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Analyzers
         [TestCase("AddExternalReference(node.NodeId, node.NodeId, false, node.NodeId, ext);", "AddReferenceAsync")]
         [TestCase("await this.RemovePredefinedNodeAsync(SystemContext, node, null);", "RemoveNodeAsync")]
         [TestCase("await SealConfigurationAsync(default);", "seals")]
+        [TestCase("this?.AddReverseReferencesAsync(ext);", "Remove the call")]
         public async Task ReportsCallOfRemovedHelperAsync(string statement, string replacement)
         {
             string source = Source($$"""
@@ -68,15 +69,19 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Analyzers
                 Does.Contain(replacement));
         }
 
-        [Test]
-        public async Task ReportsRemovedInterfaceAddNodeAsync()
+        [TestCase("manager.AddNode(node)")]
+        [TestCase("manager?.AddNode(node)")]
+        [TestCase("holder?.Manager?.AddNode(node)")]
+        [TestCase("holder?.Manager.AddNode(node)")]
+        public async Task ReportsRemovedInterfaceAddNodeAsync(string call)
         {
-            const string source = """
+            string source = $$"""
                 using Opc.Ua;
                 using Opc.Ua.Server;
+                class Holder { public IAsyncNodeManager Manager { get; set; } }
                 static class C
                 {
-                    static void M(IAsyncNodeManager manager, NodeState node) => manager.AddNode(node);
+                    static void M(IAsyncNodeManager manager, Holder holder, NodeState node) => {{call}};
                 }
                 """;
 
@@ -108,6 +113,7 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Analyzers
                         await AddPredefinedNodeAsync(node);
                         AddNode(node);
                         other.LoadPredefinedNodesAsync();
+                        other?.LoadPredefinedNodesAsync();
                     }
                 """) + """
 

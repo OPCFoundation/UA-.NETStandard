@@ -145,6 +145,8 @@ namespace Opc.Ua.Server
             ValueTask pending = hook(context, typed);
             if (pending.IsCompletedSuccessfully)
             {
+                // a pooled source is released only once its result is read.
+                pending.GetAwaiter().GetResult();
                 return new ValueTask<NodeState>(typed);
             }
             return AwaitAsync(pending, typed);
