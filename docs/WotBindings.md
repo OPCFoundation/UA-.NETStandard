@@ -2229,7 +2229,7 @@ require application code, or belong to a later mapping.
 
 | Capability | Current limit and follow-up |
 | --- | --- |
-| UA Binary payload serialization | `CTT-WOTB-PROTOCOL-014` covers ordinary Client Reads with both media types on a signed native Binary session. It does not qualify a general UA Binary payload codec. |
+| UA Binary payload serialization | `CTT-WOTB-PROTOCOL-014` covers ordinary Client Reads with both media types on a signed native Binary session. The pump sample generator also qualifies the Document role: SerialNumber uses the configured server default (`application/octet-stream`), and Manufacturer explicitly describes UA Binary (`application/opcua+uabinary`). This does not qualify a general UA Binary payload codec or generic host form authoring. |
 | Complete TD/TM/Binding-result schema validation | No complete validator is integrated. Dependency selection remains blocked pending license, dependency, and NativeAOT compatibility review. |
 | External IssuedToken acquisition | The application must supply a provider. Tests verify acquisition-reference handoff, not an identity-provider implementation. The runtime rejects unsupported endpoint or token configurations without downgrading security. |
 | Published 1.0 event mapping | Published OPC 10101 v1.00 defines no UA event mapping. The runtime's 1.1 draft event mapping is tested separately and does not establish published 1.0 event interoperability. |
