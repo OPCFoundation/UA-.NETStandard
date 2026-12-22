@@ -217,7 +217,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         /// hooks.
         /// </summary>
         [Test]
-        public void AddSessionAndSubscriptionManagersFeedStandardServerHooks()
+        public async Task AddSessionAndSubscriptionManagersFeedStandardServerHooksAsync()
         {
             var sessionServer = new Mock<IServerInternal>();
             sessionServer.SetupGet(s => s.Telemetry).Returns(NUnitTelemetryContext.Create(isServer: true));
@@ -236,10 +236,10 @@ namespace Opc.Ua.Server.Tests.Hosting
             using StandardServer server = CreateServer(sp);
 
             Assert.That(InvokeProtected(server, "CreateSessionManager"), Is.SameAs(sessionManager));
-            Assert.That(
-                server.CreateSubscriptionManagerAsync(Mock.Of<IServerInternal>(), new ApplicationConfiguration())
-                    .AsTask().GetAwaiter().GetResult().Manager,
-                Is.SameAs(subscriptionManager));
+            (SubscriptionManager created, _) = await server.CreateSubscriptionManagerAsync(
+                Mock.Of<IServerInternal>(),
+                new ApplicationConfiguration()).ConfigureAwait(false);
+            Assert.That(created, Is.SameAs(subscriptionManager));
         }
 
         /// <summary>
