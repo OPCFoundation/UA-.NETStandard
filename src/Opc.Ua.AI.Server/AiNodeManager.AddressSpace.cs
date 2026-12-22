@@ -36,6 +36,7 @@ namespace Opc.Ua.AI.Server
                 }
                 catch (Exception ex)
                 {
+                    EndLocalDatasetBinding();
                     // The Server reports a start-up failure as a bare status code, so
                     // without this the one piece of information needed to fix it -
                     // where it happened - is discarded before anyone sees it.
@@ -78,6 +79,8 @@ namespace Opc.Ua.AI.Server
             {
                 BuildCatalogue();
             }
+
+            BuildLocalDataset();
 
             // One call: AddPredefinedNode walks the children, so the tree has to be
             // finished before it is registered, not registered as it is built.

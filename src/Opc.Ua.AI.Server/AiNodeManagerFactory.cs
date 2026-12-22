@@ -28,9 +28,21 @@ namespace Opc.Ua.AI.Server
         public AINodeManagerFactory(
             AIServiceDefinition definition,
             ILogger<AINodeManager>? logger = null)
+            : this(definition, logger, null)
+        {
+        }
+
+        /// <summary>
+        /// Creates the factory with the optional publication registered by the application.
+        /// </summary>
+        public AINodeManagerFactory(
+            AIServiceDefinition definition,
+            ILogger<AINodeManager>? logger,
+            AILocalDatasetPublication? localDataset = null)
         {
             m_definition = definition ?? throw new ArgumentNullException(nameof(definition));
             m_logger = logger;
+            m_localDataset = localDataset;
         }
 
         /// <inheritdoc/>
@@ -51,7 +63,8 @@ namespace Opc.Ua.AI.Server
                 server,
                 configuration,
                 m_definition,
-                m_logger);
+                m_logger,
+                m_localDataset);
 #pragma warning restore CA2000
 
             return new ValueTask<IAsyncNodeManager>(manager);
@@ -59,5 +72,6 @@ namespace Opc.Ua.AI.Server
 
         private readonly AIServiceDefinition m_definition;
         private readonly ILogger<AINodeManager>? m_logger;
+        private readonly AILocalDatasetPublication? m_localDataset;
     }
 }

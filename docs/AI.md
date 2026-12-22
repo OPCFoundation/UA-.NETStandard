@@ -52,8 +52,34 @@ The Server publishes one AI root below the Server object. The root contains:
 - Model sources
 - Deployments
 - Models
-- Datasets
+- Datasets (when an application provides a local publication)
 - Jobs
+
+### Local Dataset publication
+
+An application can register one `AILocalDatasetPublication` singleton alongside
+`AddAI`, or pass it directly to `AINodeManager`. With no registration, the
+server publishes no Dataset instance. The application supplies the immutable
+identity and version, provenance, sample count, exact owner username, artifact
+bytes (up to 1 MiB), and expected SHA-256. The node manager checks the digest
+against its owned copy before publishing the real `DatasetType` instance under
+`AiModelManagement/Datasets`. Only the identity, version, source kind, sample
+count and verified digest are published; no bytes or locator are served.
+
+Native Browse and Read require a current SignAndEncrypt username session for
+that owner and must also pass the server's ordinary permissions. The
+application must revoke the publication before withdrawing the Dataset or
+reassigning its owner account. `Revoke` takes effect at the next authorization
+check, including on direct reads of known NodeIds. Operations already
+authorized may be in flight. Manager shutdown also ends the binding. A
+publication cannot be reactivated, moved to another manager, or replaced in a
+running manager. Start a fresh manager with a new publication for a new
+generation; previous instance NodeIds are not reused.
+
+Publication neither creates learning jobs nor adds `TrainedOn` references.
+It does not enable collection, training, promotion or catalog retrieval.
+
+### Deployments
 
 Each deployment describes where inference runs and identifies its model
 source. It also records egress permission, input-retention status, and the
