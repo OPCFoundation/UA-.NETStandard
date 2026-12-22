@@ -322,7 +322,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 .Returns((ISystemContext _, IFilterTarget occurrence, CancellationToken ct) =>
                 {
                     reported = occurrence;
-                    return EventManager.ReportEventAsync(occurrence, manager, receivers, ct);
+                    return DeliverToAuthorizedReceiversAsync(occurrence, manager, receivers, ct);
                 });
             var reporter = new DeviceRegistrarAuditReporter(server.Object, context, nodes);
             NodeId expectedType;
@@ -528,6 +528,29 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// <summary>
         /// Creates a monitored session whose already-granted effective role is used by native permission checks.
         /// </summary>
+        /// <summary>
+        /// Queues the event on every receiver the node manager grants ReceiveEvents on its
+        /// EventType and SourceNode. This is the role check of the server's event delivery
+        /// engine; the engine's session and channel checks need sessions created by a
+        /// SessionManager, which these receivers do not have.
+        /// </summary>
+        private static async ValueTask DeliverToAuthorizedReceiversAsync(
+            IFilterTarget occurrence,
+            IAsyncNodeManager manager,
+            IList<IEventMonitoredItem> receivers,
+            CancellationToken ct)
+        {
+            foreach (IEventMonitoredItem receiver in receivers)
+            {
+                ServiceResult result = await manager.ValidateEventRolePermissionsAsync(receiver, occurrence, ct)
+                    .ConfigureAwait(false);
+                if (!ServiceResult.IsBad(result))
+                {
+                    receiver.QueueEvent(occurrence);
+                }
+            }
+        }
+
         private static Mock<IEventMonitoredItem> CreateReceiver(uint id, NodeId role)
         {
             var identity = new Mock<IUserIdentity>();

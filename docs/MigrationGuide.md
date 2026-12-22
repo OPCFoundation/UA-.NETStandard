@@ -410,6 +410,15 @@ uses the replacements:
   `IAsyncNodeManager` that wraps another manager no longer shares that
   manager's generation, cleanup or monitored-item ownership through
   `SyncNodeManager`; it is a separate manager.
+- **Event delivery.** `EventManager.ReportEventAsync` and
+  `AsyncCustomNodeManager.ConditionRefreshAsync` deliver through the same
+  engine as an event reported on a notifier, so they apply the same checks.
+  An audit event needs auditing on and a confidential channel (SignAndEncrypt,
+  HTTPS or WSS). A session that no `SessionManager` created gets no event.
+  The notifier's `AccessRestrictions` apply, as does `ReceiveEvents` on the
+  EventType and the SourceNode. For an item bound to a notifier, that
+  notifier's node manager checks the role permissions. The `nodeManager`
+  argument of `ReportEventAsync` checks only items that monitor no notifier.
 - **Nonce length.** The process-wide minimum nonce length is fixed at 32
   bytes; set `SecurityConfiguration.NonceLength` per application instead.
 - **CRL issuer checks.** Before calling `X509CRL.IsRevoked(certificate)`,

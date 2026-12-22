@@ -9900,24 +9900,16 @@ namespace Opc.Ua.Server
                     nodesToRefresh[jj].ConditionRefresh(systemContext, events, true);
                 }
 
-                // queue the events.
+                // queue the events through the event delivery engine, with the checks of an
+                // event reported on the notifier the item monitors.
                 for (int jj = 0; jj < events.Count; jj++)
                 {
-                    // verify if the event can be received by the current monitored item
-                    ServiceResult result = await ValidateEventRolePermissionsAsync(monitoredItem, events[jj], cancellationToken).ConfigureAwait(false);
-                    if (ServiceResult.IsBad(result))
-                    {
-                        continue;
-                    }
-                    if (MonitoredItemFastPath.TryGetNative(monitoredItem, out EventMonitoredItem? concreteItem))
-                    {
-                        concreteItem.QueueEventIfCurrent(
-                            context.Session, context.NotificationAuthorization, events[jj], null, null);
-                    }
-                    else
-                    {
-                        monitoredItem.QueueEvent(events[jj]);
-                    }
+                    await EventDeliveryEngine.DeliverAsync(
+                        Server,
+                        this,
+                        events[jj],
+                        monitoredItem,
+                        cancellationToken).ConfigureAwait(false);
                 }
             }
 

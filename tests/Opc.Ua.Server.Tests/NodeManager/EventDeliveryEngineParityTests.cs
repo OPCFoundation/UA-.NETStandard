@@ -1,0 +1,611 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using NUnit.Framework;
+using Opc.Ua.Identity;
+using Opc.Ua.Security.Certificates;
+using Opc.Ua.Tests;
+
+namespace Opc.Ua.Server.Tests.NodeManager
+{
+    /// <summary>
+    /// Verifies that every event entry point delivers through the one event delivery engine
+    /// with the same permission semantics: an event reported on the notifier, the public
+    /// <see cref="EventManager.ReportEventAsync"/> helper (for items bound to a notifier and
+    /// for items that monitor none) and condition refresh.
+    /// </summary>
+    [TestFixture]
+    [Category("NodeManager")]
+    [Category("SecurityRegression")]
+    public sealed class EventDeliveryEngineParityTests
+    {
+        /// <summary>
+        /// The entry points of event delivery.
+        /// </summary>
+        public enum EntryPoint
+        {
+            /// <summary>An event reported on the notifier's MonitoredNode2 channel.</summary>
+            Notifier,
+
+            /// <summary><see cref="EventManager.ReportEventAsync"/> for items bound to the notifier.</summary>
+            EventManager,
+
+            /// <summary><see cref="EventManager.ReportEventAsync"/> for items that monitor no notifier.</summary>
+            EventManagerUnbound,
+
+            /// <summary>Condition refresh of a retained condition.</summary>
+            ConditionRefresh
+        }
+
+        private static readonly EntryPoint[] s_allEntryPoints =
+            [EntryPoint.Notifier, EntryPoint.EventManager, EntryPoint.EventManagerUnbound, EntryPoint.ConditionRefresh];
+
+        private static readonly EntryPoint[] s_eventEntryPoints =
+            [EntryPoint.Notifier, EntryPoint.EventManager, EntryPoint.EventManagerUnbound];
+
+        private static readonly EntryPoint[] s_notifierEntryPoints =
+            [EntryPoint.Notifier, EntryPoint.EventManager, EntryPoint.ConditionRefresh];
+
+        /// <summary>
+        /// With every grant in place, each entry point delivers the event to both subscribers.
+        /// </summary>
+        [Test]
+        public async Task GrantedEventReachesEverySubscriberOnEveryEntryPointAsync(
+            [ValueSource(nameof(s_allEntryPoints))] EntryPoint entryPoint)
+        {
+            await using var harness = new EventHarness(entryPoint);
+            await harness.InitializeAsync().ConfigureAwait(false);
+
+            await harness.DeliverAsync("granted").ConfigureAwait(false);
+
+            Assert.That(harness.AliceEvents.ToArray(), Is.EqualTo(s_granted));
+            Assert.That(harness.BobEvents.ToArray(), Is.EqualTo(s_granted));
+        }
+
+        /// <summary>
+        /// A revoked ReceiveEvents role stops only the revoked subscriber, on every entry point.
+        /// </summary>
+        [Test]
+        public async Task RevokedRoleIsDeniedOnEveryEntryPointAsync(
+            [ValueSource(nameof(s_allEntryPoints))] EntryPoint entryPoint)
+        {
+            await using var harness = new EventHarness(entryPoint);
+            await harness.InitializeAsync().ConfigureAwait(false);
+            harness.SetAliceRole(false);
+            await harness.PublishAsync().ConfigureAwait(false);
+
+            await harness.DeliverAsync("after-revocation").ConfigureAwait(false);
+
+            Assert.That(harness.AliceEvents, Is.Empty);
+            Assert.That(harness.BobEvents.ToArray(), Is.EqualTo(s_afterRevocation));
+        }
+
+        /// <summary>
+        /// A session that no SessionManager created gets no event on any entry point, even when
+        /// its identity claims a role that holds ReceiveEvents. The EventManager helper and
+        /// condition refresh used to deliver to such a session.
+        /// </summary>
+        [Test]
+        public async Task UnknownSessionIsDeniedOnEveryEntryPointAsync(
+            [ValueSource(nameof(s_allEntryPoints))] EntryPoint entryPoint)
+        {
+            await using var harness = new EventHarness(entryPoint);
+            await harness.InitializeAsync().ConfigureAwait(false);
+            ConcurrentQueue<string> forged = harness.AddForgedSessionReceiver(3);
+
+            await harness.DeliverAsync("forged").ConfigureAwait(false);
+
+            Assert.That(forged, Is.Empty, "A session no SessionManager created must get no grants.");
+            Assert.That(harness.BobEvents.ToArray(), Is.EqualTo(s_forged));
+        }
+
+        /// <summary>
+        /// An audit event is dropped on every entry point while auditing is off, and over a
+        /// channel that is not confidential. The EventManager helper used to deliver it.
+        /// </summary>
+        [Test]
+        public async Task AuditEventNeedsAuditingAndConfidentialChannelOnEveryEntryPointAsync(
+            [ValueSource(nameof(s_eventEntryPoints))] EntryPoint entryPoint,
+            [Values] bool auditing,
+            [Values] bool confidential)
+        {
+            await using var harness = new EventHarness(entryPoint);
+            harness.Auditing = auditing;
+            if (confidential)
+            {
+                harness.UseConfidentialTransport();
+            }
+            await harness.InitializeAsync().ConfigureAwait(false);
+
+            await harness.DeliverAsync("audit", audit: true).ConfigureAwait(false);
+
+            string[] expected = auditing && confidential ? s_audit : [];
+            Assert.That(harness.AliceEvents.ToArray(), Is.EqualTo(expected));
+            Assert.That(harness.BobEvents.ToArray(), Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// An audit event over a confidential channel with auditing on still needs
+        /// ReceiveEvents on its EventType (SecurityAdmin-only for the audit types, #4675), on
+        /// every entry point.
+        /// </summary>
+        [Test]
+        public async Task AuditEventStillChecksEventTypePermissionsOnEveryEntryPointAsync(
+            [ValueSource(nameof(s_eventEntryPoints))] EntryPoint entryPoint)
+        {
+            await using var harness = new EventHarness(entryPoint);
+            harness.Auditing = true;
+            harness.UseConfidentialTransport();
+            await harness.InitializeAsync().ConfigureAwait(false);
+            harness.SetAliceRole(false);
+            await harness.PublishAsync().ConfigureAwait(false);
+
+            await harness.DeliverAsync("audit", audit: true).ConfigureAwait(false);
+
+            Assert.That(harness.AliceEvents, Is.Empty);
+            Assert.That(harness.BobEvents.ToArray(), Is.EqualTo(s_audit));
+        }
+
+        /// <summary>
+        /// The notifier's access restrictions apply on every entry point that knows the
+        /// notifier: an EncryptionRequired notifier delivers nothing over an unencrypted
+        /// channel. The EventManager helper and condition refresh used to ignore them.
+        /// </summary>
+        [Test]
+        public async Task NotifierAccessRestrictionsApplyOnEveryEntryPointAsync(
+            [ValueSource(nameof(s_notifierEntryPoints))] EntryPoint entryPoint)
+        {
+            await using var harness = new EventHarness(entryPoint);
+            harness.Notifier.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
+            await harness.InitializeAsync().ConfigureAwait(false);
+
+            await harness.DeliverAsync("restricted").ConfigureAwait(false);
+
+            Assert.That(harness.AliceEvents, Is.Empty);
+            Assert.That(harness.BobEvents, Is.Empty);
+        }
+
+        /// <summary>
+        /// Repeated delivery through the EventManager helper reuses the notifier's cached
+        /// verdicts instead of validating each event again, as the notifier channel does.
+        /// </summary>
+        [Test]
+        public async Task EventManagerHelperSharesTheNotifierPermissionCacheAsync()
+        {
+            await using var harness = new EventHarness(EntryPoint.EventManager);
+            await harness.InitializeAsync().ConfigureAwait(false);
+
+            await harness.DeliverAsync("first").ConfigureAwait(false);
+            await harness.DeliverAsync("second").ConfigureAwait(false);
+            harness.SetEntryPoint(EntryPoint.Notifier);
+            await harness.DeliverAsync("third").ConfigureAwait(false);
+
+            Assert.That(harness.AliceEvents.ToArray(), Is.EqualTo(s_cached));
+            harness.AssertPermissionValidationCount(1);
+        }
+
+        private static readonly string[] s_granted = ["granted"];
+        private static readonly string[] s_afterRevocation = ["after-revocation"];
+        private static readonly string[] s_forged = ["forged"];
+        private static readonly string[] s_audit = ["audit"];
+        private static readonly string[] s_cached = ["first", "second", "third"];
+
+        /// <summary>
+        /// Exposes the root notifiers condition refresh walks.
+        /// </summary>
+        private sealed class RefreshNodeManager : TestableAsyncCustomNodeManager
+        {
+            public RefreshNodeManager(
+                IServerInternal server,
+                ApplicationConfiguration configuration,
+                ILogger logger,
+                params string[] namespaceUris)
+                : base(server, configuration, false, logger, namespaceUris)
+            {
+            }
+
+            public void AddRefreshRoot(NodeState notifier)
+            {
+                RootNotifiers[notifier.NodeId] = notifier;
+            }
+        }
+
+        /// <summary>
+        /// Real sessions, roles and permission checks over a Server-object notifier, with two
+        /// subscribers that are granted ReceiveEvents through independent roles.
+        /// </summary>
+        private sealed class EventHarness : IAsyncDisposable
+        {
+            public EventHarness(EntryPoint entryPoint)
+            {
+                m_entryPoint = entryPoint;
+                ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+                m_server = DeterministicServerMock.Create(out m_queues);
+                m_server.SetupGet(value => value.Telemetry).Returns(telemetry);
+                m_server.SetupGet(value => value.MessageContext).Returns(ServiceMessageContext.CreateEmpty(telemetry));
+                m_server.SetupGet(value => value.Auditing).Returns(() => Auditing);
+                m_server.SetupGet(value => value.IdentityRegistry).Returns(new ServerIdentityRegistry(
+                    new UserNamePasswordAuthenticator((handler, _) =>
+                        new ValueTask<IUserIdentity>(new UserIdentity(handler)))));
+                m_roles = new RoleManager();
+                m_server.SetupGet(value => value.RoleManager).Returns(m_roles);
+                SetAliceRole(true);
+                Assert.That(m_roles.AddIdentity(ObjectIds.WellKnownRole_Operator, new IdentityMappingRuleType
+                {
+                    CriteriaType = IdentityCriteriaType.UserName,
+                    Criteria = "bob"
+                }).StatusCode, Is.EqualTo(StatusCodes.Good));
+                var configuration = new ApplicationConfiguration
+                {
+                    ServerConfiguration = new ServerConfiguration
+                    {
+                        MinSessionTimeout = 1_000,
+                        MaxSessionTimeout = 60_000,
+                        MaxSessionCount = 10
+                    }
+                };
+                var diagnostics = new Mock<IServerDiagnostics>();
+                int nextSession = 0;
+                diagnostics.Setup(value => value.CreateSessionDiagnosticsAsync(
+                        It.IsAny<ServerSystemContext>(),
+                        It.IsAny<SessionDiagnosticsDataType>(),
+                        It.IsAny<DiagnosticsUpdateHandler>(),
+                        It.IsAny<SessionSecurityDiagnosticsDataType>(),
+                        It.IsAny<DiagnosticsUpdateHandler>(),
+                        It.IsAny<CancellationToken>()))
+                    .Returns(() => new ValueTask<NodeId>(new NodeId((uint)Interlocked.Increment(ref nextSession), 1)));
+                m_server.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
+                m_sessions = new SessionManager(m_server.Object, configuration);
+                m_server.SetupGet(value => value.SessionManager).Returns(m_sessions);
+                m_nodes = new RefreshNodeManager(
+                    m_server.Object, configuration, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri);
+                Mock.Get(m_server.Object.NodeManager)
+                    .Setup(value => value.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                    .Returns<NodeId, CancellationToken>((id, _) =>
+                    {
+                        NodeState? node = m_nodes.Find(id);
+                        return new ValueTask<(NodeHandle? Handle, IAsyncNodeManager? Manager)>(
+                            node == null ? (null, null) : (new NodeHandle(id, node), m_nodes));
+                    });
+                Mock.Get(m_server.Object.NodeManager)
+                    .Setup(value => value.FindNodeInAddressSpaceAsync(
+                        It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                    .Returns<NodeId, CancellationToken>((id, _) => new ValueTask<NodeState?>(m_nodes.Find(id)));
+                ArrayOf<RolePermissionType> permissions =
+                [
+                    new RolePermissionType
+                    {
+                        RoleId = ObjectIds.WellKnownRole_Observer,
+                        Permissions = (uint)PermissionType.ReceiveEvents
+                    },
+                    new RolePermissionType
+                    {
+                        RoleId = ObjectIds.WellKnownRole_Operator,
+                        Permissions = (uint)PermissionType.ReceiveEvents
+                    }
+                ];
+                m_eventType = new BaseObjectTypeState
+                {
+                    NodeId = new NodeId("RestrictedEventType", m_nodes.NamespaceIndex),
+                    BrowseName = new QualifiedName("RestrictedEventType", m_nodes.NamespaceIndex),
+                    RolePermissions = permissions
+                };
+                m_source = new BaseObjectState(null)
+                {
+                    NodeId = new NodeId("RestrictedSource", m_nodes.NamespaceIndex),
+                    BrowseName = new QualifiedName("RestrictedSource", m_nodes.NamespaceIndex),
+                    RolePermissions = permissions,
+                    EventNotifier = EventNotifiers.SubscribeToEvents
+                };
+                Notifier = new BaseObjectState(null) { NodeId = ObjectIds.Server };
+                m_deliveryManager = new Mock<IAsyncNodeManager>();
+                m_deliveryManager.Setup(value => value.ValidateEventRolePermissionsAsync(
+                        It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
+                    .Returns((IEventMonitoredItem item, IFilterTarget target, CancellationToken ct) =>
+                        m_nodes.ValidateEventRolePermissionsAsync(item, target, ct));
+                m_monitored = new MonitoredNode2(m_deliveryManager.Object, m_server.Object, Notifier);
+                m_certificate = CertificateBuilder.Create("CN=Event Delivery Parity").SetRSAKeySize(2048).CreateForRSA();
+                var endpoint = new EndpointDescription
+                {
+                    EndpointUrl = "opc.tcp://localhost/event-parity",
+                    SecurityMode = MessageSecurityMode.None,
+                    SecurityPolicyUri = SecurityPolicies.None,
+                    UserIdentityTokens =
+                    [
+                        new UserTokenPolicy
+                        {
+                            PolicyId = "username",
+                            TokenType = UserTokenType.UserName,
+                            SecurityPolicyUri = SecurityPolicies.None
+                        }
+                    ]
+                };
+                m_channel = new SecureChannelContext("event-parity", endpoint, RequestEncoding.Binary);
+            }
+
+            /// <summary>Gets or sets whether the server audits.</summary>
+            public bool Auditing { get; set; }
+
+            /// <summary>Gets the notifier the bound items monitor.</summary>
+            public BaseObjectState Notifier { get; }
+
+            /// <summary>Gets the events delivered to the subscriber whose role can be revoked.</summary>
+            public ConcurrentQueue<string> AliceEvents { get; } = new();
+
+            /// <summary>Gets the events delivered to the independently granted subscriber.</summary>
+            public ConcurrentQueue<string> BobEvents { get; } = new();
+
+            /// <summary>
+            /// Registers the nodes, creates and activates the two sessions and their receivers.
+            /// </summary>
+            public async ValueTask InitializeAsync()
+            {
+                await m_nodes.AddPredefinedNodePublicAsync(m_nodes.SystemContext, m_eventType).ConfigureAwait(false);
+                await m_nodes.AddNodeAsync(m_nodes.SystemContext, NodeId.Null, m_source).ConfigureAwait(false);
+                m_condition = new ConditionState(null);
+                m_condition.Create(
+                    m_nodes.SystemContext,
+                    new NodeId("RetainedCondition", m_nodes.NamespaceIndex),
+                    new QualifiedName("RetainedCondition", m_nodes.NamespaceIndex),
+                    new LocalizedText("RetainedCondition"),
+                    true);
+                m_condition.Retain!.Value = true;
+                m_condition.EventType!.Value = m_eventType.NodeId;
+                m_condition.SourceNode!.Value = m_source.NodeId;
+                m_nodes.AddRefreshRoot(m_condition);
+                m_alice = await CreateSessionAsync("alice").ConfigureAwait(false);
+                m_bob = await CreateSessionAsync("bob").ConfigureAwait(false);
+                AddReceiver(CreateReceiver(1, m_alice.Session, AliceEvents));
+                AddReceiver(CreateReceiver(2, m_bob.Session, BobEvents));
+                await PublishAsync().ConfigureAwait(false);
+            }
+
+            /// <summary>
+            /// Gives the modeled channel TLS confidentiality.
+            /// </summary>
+            public void UseConfidentialTransport()
+            {
+                m_channel.EndpointDescription!.EndpointUrl = "https://localhost/event-parity";
+                m_channel.EndpointDescription.TransportProfileUri = Profiles.HttpsBinaryTransport;
+            }
+
+            /// <summary>
+            /// Switches the entry point the next deliveries use.
+            /// </summary>
+            public void SetEntryPoint(EntryPoint entryPoint)
+            {
+                m_entryPoint = entryPoint;
+            }
+
+            /// <summary>
+            /// Grants or revokes the Observer role of the first subscriber.
+            /// </summary>
+            public void SetAliceRole(bool grant)
+            {
+                var rule = new IdentityMappingRuleType
+                {
+                    CriteriaType = IdentityCriteriaType.UserName,
+                    Criteria = "alice"
+                };
+                ServiceResult result = grant
+                    ? m_roles.AddIdentity(ObjectIds.WellKnownRole_Observer, rule)
+                    : m_roles.RemoveIdentity(ObjectIds.WellKnownRole_Observer, rule);
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+            }
+
+            /// <summary>
+            /// Runs Publish request admission so the live roles of both sessions are reconciled.
+            /// </summary>
+            public async ValueTask PublishAsync()
+            {
+                foreach (CreateSessionResult created in new[] { m_alice, m_bob })
+                {
+                    using OperationContext context = await m_sessions.ValidateRequestAsync(
+                        new RequestHeader
+                        {
+                            AuthenticationToken = created.AuthenticationToken,
+                            Timestamp = DateTimeUtc.Now
+                        }, m_channel, RequestType.Publish, RequestLifetime.None).ConfigureAwait(false);
+                }
+            }
+
+            /// <summary>
+            /// Adds a receiver whose session was not created by the SessionManager but whose
+            /// identity claims the Observer role.
+            /// </summary>
+            public ConcurrentQueue<string> AddForgedSessionReceiver(uint id)
+            {
+                var events = new ConcurrentQueue<string>();
+                var identity = new Mock<IUserIdentity>();
+                identity.SetupGet(value => value.GrantedRoleIds).Returns([ObjectIds.WellKnownRole_Observer]);
+                var session = new Mock<ISession>();
+                session.SetupGet(value => value.Id).Returns(new NodeId(id + 100));
+                session.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
+                session.SetupGet(value => value.PreferredLocales).Returns([]);
+                session.SetupGet(value => value.EndpointDescription).Returns(m_channel.EndpointDescription!);
+                AddReceiver(CreateReceiver(id, session.Object, events));
+                return events;
+            }
+
+            /// <summary>
+            /// Delivers one event through the current entry point and waits until it is delivered.
+            /// </summary>
+            public async ValueTask DeliverAsync(string message, bool audit = false)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                switch (m_entryPoint)
+                {
+                    case EntryPoint.Notifier:
+                        await m_monitored.OnReportEventAsync(
+                            m_server.Object.DefaultSystemContext, Notifier, CreateEvent(message, audit),
+                            timeout.Token).ConfigureAwait(false);
+                        await m_monitored.WaitForPendingNotificationsAsync(timeout.Token).ConfigureAwait(false);
+                        break;
+                    case EntryPoint.EventManager:
+                        await EventManager.ReportEventAsync(
+                            CreateEvent(message, audit), m_nodes, Receivers(bound: true), timeout.Token)
+                            .ConfigureAwait(false);
+                        break;
+                    case EntryPoint.EventManagerUnbound:
+                        await EventManager.ReportEventAsync(
+                            CreateEvent(message, audit), m_nodes, Receivers(bound: false), timeout.Token)
+                            .ConfigureAwait(false);
+                        break;
+                    case EntryPoint.ConditionRefresh:
+                        Assert.That(audit, Is.False, "Condition refresh reports conditions.");
+                        m_condition!.Message!.Value = new LocalizedText(message);
+                        using (var context = new OperationContext(
+                            new RequestHeader(), m_channel, RequestType.Call, RequestLifetime.None))
+                        {
+                            ServiceResult result = await m_nodes.ConditionRefreshAsync(
+                                context, Receivers(bound: true), timeout.Token).ConfigureAwait(false);
+                            Assert.That(ServiceResult.IsGood(result), Is.True);
+                        }
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(m_entryPoint));
+                }
+            }
+
+            /// <summary>
+            /// Asserts how often the notifier validated the role permissions of each subscriber.
+            /// </summary>
+            public void AssertPermissionValidationCount(int count)
+            {
+                foreach (uint id in new uint[] { 1, 2 })
+                {
+                    m_deliveryManager.Verify(value => value.ValidateEventRolePermissionsAsync(
+                        It.Is<IEventMonitoredItem>(item => item.Id == id),
+                        It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()), Times.Exactly(count));
+                }
+            }
+
+            public async ValueTask DisposeAsync()
+            {
+                await m_monitored.DisposeAsync().ConfigureAwait(false);
+                foreach (ISession session in m_sessions.GetSessions())
+                {
+                    await m_sessions.CloseSessionAsync(session.Id).ConfigureAwait(false);
+                }
+                await m_nodes.DisposeAsync().ConfigureAwait(false);
+                m_sessions.Dispose();
+                m_roles.Dispose();
+                m_certificate.Dispose();
+                m_queues.Dispose();
+            }
+
+            private List<IEventMonitoredItem> Receivers(bool bound)
+            {
+                var receivers = new List<IEventMonitoredItem>();
+                foreach ((Mock<IEventMonitoredItem> boundItem, Mock<IEventMonitoredItem> unboundItem) in m_receivers)
+                {
+                    receivers.Add(bound ? boundItem.Object : unboundItem.Object);
+                }
+                return receivers;
+            }
+
+            private void AddReceiver((Mock<IEventMonitoredItem> Bound, Mock<IEventMonitoredItem> Unbound) receiver)
+            {
+                m_receivers.Add(receiver);
+                m_monitored.Add(receiver.Bound.Object);
+            }
+
+            private BaseEventState CreateEvent(string message, bool audit)
+            {
+                BaseEventState evt = audit ? new AuditEventState(null) : new BaseEventState(null);
+                evt.EventType = new PropertyState<NodeId>.Implementation<VariantBuilder>(evt)
+                {
+                    Value = m_eventType.NodeId
+                };
+                evt.SourceNode = new PropertyState<NodeId>.Implementation<VariantBuilder>(evt)
+                {
+                    Value = m_source.NodeId
+                };
+                evt.Message = new PropertyState<LocalizedText>.Implementation<VariantBuilder>(evt)
+                {
+                    Value = new LocalizedText(message)
+                };
+                return evt;
+            }
+
+            /// <summary>
+            /// Creates the bound and the unbound receiver of one subscriber, recording the
+            /// messages queued on either.
+            /// </summary>
+            private (Mock<IEventMonitoredItem> Bound, Mock<IEventMonitoredItem> Unbound) CreateReceiver(
+                uint id, ISession session, ConcurrentQueue<string> events)
+            {
+                return (Create(true), Create(false));
+
+                Mock<IEventMonitoredItem> Create(bool bound)
+                {
+                    var item = new Mock<IEventMonitoredItem>();
+                    item.SetupGet(value => value.Id).Returns(id);
+                    item.SetupGet(value => value.NodeId).Returns(Notifier.NodeId);
+                    item.SetupGet(value => value.Session).Returns(session);
+                    item.SetupGet(value => value.EffectiveIdentity).Returns(() => session.EffectiveIdentity);
+                    if (bound)
+                    {
+                        item.SetupGet(value => value.ManagerHandle).Returns(
+                            new NodeHandle(Notifier.NodeId, Notifier) { MonitoredNode = m_monitored });
+                    }
+                    item.Setup(value => value.QueueEvent(It.IsAny<IFilterTarget>()))
+                        .Callback<IFilterTarget>(target => events.Enqueue(MessageOf(target)));
+                    return item;
+                }
+            }
+
+            private static string MessageOf(IFilterTarget target)
+            {
+                BaseEventState? evt = target as BaseEventState ?? (target as InstanceStateSnapshot)?.Handle as BaseEventState;
+                return evt?.Message?.Value.Text ?? "<unknown>";
+            }
+
+            private async ValueTask<CreateSessionResult> CreateSessionAsync(string userName)
+            {
+                using var context = new OperationContext(
+                    new RequestHeader(), m_channel, RequestType.CreateSession, RequestLifetime.None);
+                CreateSessionResult created = await m_sessions.CreateSessionAsync(
+                    context, m_certificate, userName, default, new ApplicationDescription(),
+                    m_channel.EndpointDescription!.EndpointUrl, null, [], 60_000, 65_536).ConfigureAwait(false);
+                using var activation = new OperationContext(
+                    new RequestHeader(), m_channel, RequestType.ActivateSession, RequestLifetime.None);
+                var token = new UserNameIdentityToken
+                {
+                    PolicyId = "username",
+                    UserName = userName,
+                    Password = new ByteString(new byte[] { 1 })
+                };
+                await m_sessions.ActivateSessionAsync(
+                    activation, created.AuthenticationToken, new SignatureData(), new ExtensionObject(token),
+                    new SignatureData(), []).ConfigureAwait(false);
+                return created;
+            }
+
+            private readonly Mock<IServerInternal> m_server;
+            private readonly MonitoredItemQueueFactory m_queues;
+            private readonly RoleManager m_roles;
+            private readonly SessionManager m_sessions;
+            private readonly RefreshNodeManager m_nodes;
+            private readonly BaseObjectTypeState m_eventType;
+            private readonly BaseObjectState m_source;
+            private readonly Mock<IAsyncNodeManager> m_deliveryManager;
+            private readonly MonitoredNode2 m_monitored;
+            private readonly Certificate m_certificate;
+            private readonly SecureChannelContext m_channel;
+            private readonly List<(Mock<IEventMonitoredItem> Bound, Mock<IEventMonitoredItem> Unbound)> m_receivers = [];
+            private EntryPoint m_entryPoint;
+            private ConditionState? m_condition;
+            private CreateSessionResult m_alice = null!;
+            private CreateSessionResult m_bob = null!;
+        }
+    }
+}
