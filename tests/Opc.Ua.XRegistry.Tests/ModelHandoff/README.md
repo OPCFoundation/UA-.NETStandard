@@ -35,6 +35,9 @@ roles, and the normative-to-target dependency closures from the actual consumer
 NodeSets. WoT reaches 299 to 310 Cloud declarations from its `cc508739` vendor.
 AI and Binding separately reach 292 to 310 from their respective `9597b741`
 vendors. Both Metaverse vendors have the same bytes, but stay independently pinned.
+The retained IDs whose reachable declarations change are `2`, `10`, `99`, and
+`128` for WoT; `1`, `2`, `3`, `10`, `80`, `86`, `90`, `99`, `108`, `128`, and
+`269` for each Metaverse vendor.
 The `XREG-CTT-182` check verifies the abstract types and interface declarations
 against the authored procedure in source only. It is not a live Browse or Read.
 

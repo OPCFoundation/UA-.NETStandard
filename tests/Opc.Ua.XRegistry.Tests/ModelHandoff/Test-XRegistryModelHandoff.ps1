@@ -85,6 +85,41 @@ function Get-Closure($Model, [int[]] $Roots) {
     return @($visited | ForEach-Object { [int] $_.Substring($Model.Prefix.Length) } | Sort-Object)
 }
 
+function Get-DeclarationSignature($Model, [Xml.XmlElement] $Node) {
+    $attributes = @(foreach ($attribute in $Node.Attributes) {
+        if ($attribute.NamespaceURI -eq 'http://www.w3.org/2000/xmlns/' -or
+            ($attribute.Name -eq 'IsForward' -and $attribute.Value -eq 'true')) {
+            continue
+        }
+        $value = $Model.Aliases[$attribute.Value] ?? $attribute.Value
+        "$($attribute.Name)=$value"
+    })
+    $text = (@($Node.ChildNodes | Where-Object NodeType -eq 'Text' | ForEach-Object Value) -join '').Trim()
+    if ($Node.LocalName -eq 'Reference') {
+        $text = $Model.Aliases[$text] ?? $text
+    }
+    $children = @(foreach ($child in $Node.SelectNodes('*')) {
+        if ($child.LocalName -notin 'Description', 'DisplayName') {
+            Get-DeclarationSignature $Model $child
+        }
+    })
+    if ($Node.LocalName -eq 'References') {
+        $children = @($children | Sort-Object -CaseSensitive)
+    }
+    $attributes = @($attributes | Sort-Object -CaseSensitive)
+    return "$($Node.Name)[$($attributes -join '|')]($text)[$($children -join '|')]"
+}
+
+function Get-ChangedDeclarationIds($Before, $After, [int[]] $Ids) {
+    foreach ($id in $Ids) {
+        $left = $Before.Nodes[$Before.Prefix + $id]
+        $right = $After.Nodes[$After.Prefix + $id]
+        if ((Get-DeclarationSignature $Before $left) -cne (Get-DeclarationSignature $After $right)) {
+            $id
+        }
+    }
+}
+
 $target = Read-NodeSet "cloud\model\$file"
 $previous = Read-NodeSet "previous\model\$file"
 $tested = Read-NodeSet "tested\model\$file"
@@ -134,10 +169,14 @@ foreach ($id in $retired) {
     }
 }
 
+$metaverseChanges = @(1, 2, 3, 10, 80, 86, 90, 99, 108, 128, 269)
 $consumers = @(
-    @{ Directory = 'wot'; Model = 'Opc.Ua.WoTCon'; Roots = @(1, 2, 3, 115, 118, 132, 388); Count = 299; Removed = @() }
-    @{ Directory = 'ai'; Model = 'Opc.Ua.AiModelManagement'; Roots = @(1, 2, 3, 115, 132, 388); Count = 292; Removed = $retired }
-    @{ Directory = 'binding'; Model = 'Opc.Ua.OpenUsd'; Roots = @(1, 2, 3, 115, 132, 388); Count = 292; Removed = $retired }
+    @{ Directory = 'wot'; Model = 'Opc.Ua.WoTCon'; Roots = @(1, 2, 3, 115, 118, 132, 388); Count = 299
+        Removed = @(); Changed = @(2, 10, 99, 128) }
+    @{ Directory = 'ai'; Model = 'Opc.Ua.AiModelManagement'; Roots = @(1, 2, 3, 115, 132, 388); Count = 292
+        Removed = $retired; Changed = $metaverseChanges }
+    @{ Directory = 'binding'; Model = 'Opc.Ua.OpenUsd'; Roots = @(1, 2, 3, 115, 132, 388); Count = 292
+        Removed = $retired; Changed = $metaverseChanges }
 )
 foreach ($consumer in $consumers) {
     $directory = $consumer.Directory
@@ -153,6 +192,9 @@ foreach ($consumer in $consumers) {
     Assert-Sequence @($old | Where-Object { $_ -notin $new }) $consumer.Removed "$directory removed referents"
     $added = if ($directory -eq 'wot') { 439..449 } else { (393..404) + (439..449) }
     Assert-Sequence @($new | Where-Object { $_ -notin $old }) $added "$directory newly reachable declarations"
+    $retained = @($old | Where-Object { $_ -in $new })
+    Assert-Sequence @(Get-ChangedDeclarationIds $vendor $target $retained) $consumer.Changed `
+        "$directory changed declarations retaining their NodeIds"
 }
 
 $procedure = @(Select-String -LiteralPath (Join-Path $Root 'cloud\source\xregistry\ctt-tests.md') `
