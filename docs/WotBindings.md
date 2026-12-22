@@ -618,7 +618,9 @@ does not disable TLS certificate validation or revocation checking.
 For ordinary property items already admitted on one selected Session, the internal native Read
 adapter can issue one batch within that Session's Read operation limit. Returned items keep
 their request positions and independent statuses; a failed service request has no item results.
-This does not add a WoT multi-property operation.
+An ordinary browse-path Read uses the same adapter for one item, with the decode context
+captured during target resolution. It does not publish an item if the admitted Session
+generation has changed. This does not add a WoT multi-property operation.
 
 Both subscription kinds share one code path: a dedicated `Subscription` is created per channel subscription, its `MonitoredItem` is disposed and the subscription removed from the session (`ISession.RemoveSubscriptionAsync`) when the returned `IWotSubscription` is disposed, so no session or subscription is leaked — including when creation fails partway through.
 

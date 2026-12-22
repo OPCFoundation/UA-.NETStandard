@@ -298,6 +298,18 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                     }
                 ];
                 ValidatePathSessionState(target.State);
+                if (Form.TargetMapping.FieldPath is null && target.State is { } admittedState)
+                {
+                    NativeReadOutcome outcome = await ReadNativeAsync(
+                        m_session, requests, diagnosticsMask, admittedState.CreateContext(), cancellationToken)
+                        .ConfigureAwait(false);
+                    if (outcome.RequestFailure is { } failure)
+                    {
+                        return WotReadResult.FromRequestFailure(failure);
+                    }
+                    ValidatePathSessionState(admittedState);
+                    return outcome.OperationResults[0];
+                }
                 RequestHeader? header = diagnosticsMask == DiagnosticsMasks.None
                     ? null : new RequestHeader { ReturnDiagnostics = (uint)diagnosticsMask };
                 ReadResponse response;
