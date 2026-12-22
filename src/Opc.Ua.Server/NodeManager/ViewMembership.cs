@@ -75,7 +75,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             var membership = new ViewMembership(server, viewId);
-            (NodeState? view, _) = await membership.ResolveAsync(context, viewId, cancellationToken)
+            (NodeState? view, _) = await membership.ResolveAsync(context, viewId, null, cancellationToken)
                 .ConfigureAwait(false);
             return view == null ? null : membership;
         }
@@ -220,13 +220,8 @@ namespace Opc.Ua.Server
                 (NodeId currentId, NodeState? current, ServerSystemContext currentContext) = pending.Dequeue();
                 if (!isResolved)
                 {
-                    (NodeState? owned, ServerSystemContext ownerContext) = await TryResolveAsync(
-                        currentContext, currentId, cancellationToken).ConfigureAwait(false);
-                    if (owned != null)
-                    {
-                        current = owned;
-                        currentContext = ownerContext;
-                    }
+                    (current, currentContext) = await TryResolveAsync(
+                        currentContext, currentId, current, cancellationToken).ConfigureAwait(false);
                 }
                 isResolved = false;
                 if (current == null)
@@ -283,7 +278,7 @@ namespace Opc.Ua.Server
             var organizers = new Queue<(NodeState Node, ServerSystemContext Context)>();
             var children = new List<BaseInstanceState>();
             (NodeState? view, ServerSystemContext viewContext) = await TryResolveAsync(
-                context, m_viewId, cancellationToken).ConfigureAwait(false);
+                context, m_viewId, null, cancellationToken).ConfigureAwait(false);
             if (view != null)
             {
                 organizers.Enqueue((view, viewContext));
@@ -294,7 +289,14 @@ namespace Opc.Ua.Server
                 (NodeState organizer, ServerSystemContext organizerContext) = organizers.Dequeue();
                 await AddTargetsAsync(organizerContext, organizer, cancellationToken).ConfigureAwait(false);
                 children.Clear();
-                organizer.GetChildren(organizerContext, children);
+                try
+                {
+                    organizer.GetChildren(organizerContext, children);
+                }
+                catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+                {
+                    m_failure ??= exception;
+                }
                 foreach (BaseInstanceState child in children)
                 {
                     // a condition, for example, is a child that is not in the View.
@@ -309,7 +311,8 @@ namespace Opc.Ua.Server
                     // another node manager may have replaced the child.
                     (NodeState? current, ServerSystemContext currentContext) =
                         ((INodeStateReferenceView)context).IsOverridden(child.NodeId)
-                            ? await TryResolveAsync(context, child.NodeId, cancellationToken).ConfigureAwait(false)
+                            ? await TryResolveAsync(context, child.NodeId, null, cancellationToken)
+                                .ConfigureAwait(false)
                             : (child, organizerContext);
                     if (current != null)
                     {
@@ -393,11 +396,12 @@ namespace Opc.Ua.Server
         private async ValueTask<(NodeState? Node, ServerSystemContext Context)> TryResolveAsync(
             ServerSystemContext context,
             NodeId nodeId,
+            NodeState? unowned,
             CancellationToken cancellationToken)
         {
             try
             {
-                return await ResolveAsync(context, nodeId, cancellationToken).ConfigureAwait(false);
+                return await ResolveAsync(context, nodeId, unowned, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
             {
@@ -410,18 +414,23 @@ namespace Opc.Ua.Server
         /// Finds a Node through the routes of the request. A node manager that creates its Nodes
         /// on demand creates the Node.
         /// </summary>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="nodeId">The NodeId of the Node.</param>
+        /// <param name="unowned">The Node to return when no node manager owns the NodeId.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>The Node, if found, and the context of its node manager, which a Node may
         /// need to provide its References.</returns>
         private async ValueTask<(NodeState? Node, ServerSystemContext Context)> ResolveAsync(
             ServerSystemContext context,
             NodeId nodeId,
+            NodeState? unowned,
             CancellationToken cancellationToken)
         {
             (NodeHandle? handle, IAsyncNodeManager? nodeManager) = await m_server.NodeManager
                 .ResolveManagerHandleAsync(context.OperationContext, nodeId, cancellationToken).ConfigureAwait(false);
             if (handle == null)
             {
-                return (null, context);
+                return (unowned, context);
             }
             return nodeManager is AsyncCustomNodeManager owner
                 ? await owner.ResolveHandleAsync(context.OperationContext, handle, cancellationToken)

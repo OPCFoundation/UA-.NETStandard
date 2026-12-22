@@ -288,6 +288,79 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A parent that its node manager does not provide is not followed through the state that
+        /// the child still holds.
+        /// </summary>
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        public async Task HeldStateOfAParentThatIsNotProvidedIsNotFollowedAsync(bool fails, bool hasOtherParent)
+        {
+            await using var harness = new Harness();
+            BaseObjectState parent = harness.AddLazy(harness.Second, "Parent", harness.View.NodeId);
+            if (fails)
+            {
+                harness.Second.Failures[parent.NodeId] = new ServiceResultException(StatusCodes.BadDeviceFailure);
+            }
+            else
+            {
+                harness.Second.Lazy[parent.NodeId] = null!;
+            }
+            var node = new BaseObjectState(parent)
+            {
+                NodeId = Harness.Id("Node", 1),
+                BrowseName = new QualifiedName("Node", 1),
+                ReferenceTypeId = ReferenceTypeIds.Organizes
+            };
+            if (hasOtherParent)
+            {
+                BaseObjectState folder = harness.AddLazy(harness.Second, "Folder", harness.View.NodeId);
+                node.AddReference(ReferenceTypeIds.Organizes, true, folder.NodeId);
+            }
+
+            StatusCode expected = hasOtherParent
+                ? StatusCodes.Good
+                : fails ? StatusCodes.BadDeviceFailure : StatusCodes.BadNodeNotInView;
+            Assert.That(await harness.BrowseAsync(harness.First, node).ConfigureAwait(false), Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// A child of the View that cannot provide its own children does not matter for a Node
+        /// that the View or another child references; otherwise its failure is reported.
+        /// </summary>
+        [TestCase("view")]
+        [TestCase("sibling")]
+        [TestCase("none")]
+        public async Task ChildThatCannotProvideItsChildrenDoesNotHideTheViewAsync(string organizer)
+        {
+            await using var harness = new Harness();
+            var broken = new BrokenChildrenNode(harness.View)
+            {
+                NodeId = Harness.Id("Broken", 1),
+                BrowseName = new QualifiedName("Broken", 1),
+                ReferenceTypeId = ReferenceTypeIds.Organizes
+            };
+            harness.View.AddChild(broken);
+            var sibling = new BaseObjectState(harness.View)
+            {
+                NodeId = Harness.Id("Sibling", 1),
+                BrowseName = new QualifiedName("Sibling", 1),
+                ReferenceTypeId = ReferenceTypeIds.Organizes
+            };
+            harness.View.AddChild(sibling);
+            BaseObjectState node = await harness.AddAsync(harness.Second, "Node").ConfigureAwait(false);
+            if (organizer != "none")
+            {
+                (organizer == "view" ? harness.View : (NodeState)sibling)
+                    .AddReference(ReferenceTypeIds.Organizes, false, node.NodeId);
+            }
+
+            Assert.That(await harness.BrowseAsync(harness.Second, node).ConfigureAwait(false),
+                Is.EqualTo(organizer == "none" ? StatusCodes.BadUnexpectedError : StatusCodes.Good));
+        }
+
+        /// <summary>
         /// A Reference whose target cannot be checked is left out and does not end the Browse.
         /// </summary>
         [Test]
@@ -370,6 +443,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     browser.Add(ReferenceTypeIds.Organizes, true, parentId);
                 }
+            }
+        }
+
+        private sealed class BrokenChildrenNode(NodeState parent) : BaseObjectState(parent)
+        {
+            public override void GetChildren(ISystemContext context, IList<BaseInstanceState> children)
+            {
+                throw new InvalidOperationException("broken");
             }
         }
 
