@@ -469,6 +469,48 @@ namespace Opc.Ua.History.Tests
         }
 
         /// <summary>
+        /// A disabled alarm is not retained (Part 9 §5.5.2), whatever its source does. The alarm that
+        /// latched meanwhile is retained as soon as it is enabled.
+        /// </summary>
+        [Test]
+        public async Task DisabledAlarmIsNotRetainedWhenItsSourceChangesAsync()
+        {
+            NodeId alarm = await RequireNormalAlarmAsync().ConfigureAwait(false);
+
+            // Enable gives the alarm a new EventId, needed to acknowledge it, only while events are monitored.
+            await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync().ConfigureAwait(false);
+            CallMethodResult result = await CallMethodOnAlarmAsync(alarm, MethodIds.ConditionType_Disable)
+                .ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good), "Disable");
+            try
+            {
+                foreach (int value in new[] { 95, Normal })
+                {
+                    await WriteSourceAsync(AnalogSource, new Variant(value)).ConfigureAwait(false);
+                    Assert.That(
+                        await ReadRetainAsync(alarm).ConfigureAwait(false), Is.False, $"Disabled, source at {value}");
+                }
+            }
+            finally
+            {
+                result = await CallMethodOnAlarmAsync(alarm, MethodIds.ConditionType_Enable).ConfigureAwait(false);
+            }
+            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good), "Enable");
+            Assert.That(await ReadRetainAsync(alarm).ConfigureAwait(false), Is.True, "Enabled again");
+
+            await AcknowledgeAndConfirmAsync(alarm).ConfigureAwait(false);
+            await ResetAsync(alarm).ConfigureAwait(false);
+            Assert.That(await ReadRetainAsync(alarm).ConfigureAwait(false), Is.False, "Released");
+        }
+
+        private async Task<bool> ReadRetainAsync(NodeId alarm)
+        {
+            DataValue value = await ReadChildValueAsync(alarm, BrowseNames.Retain).ConfigureAwait(false);
+            Assert.That(value.WrappedValue.TryGetValue(out bool retain), Is.True, "Retain");
+            return retain;
+        }
+
+        /// <summary>
         /// ConditionRefresh reports the alarm while it is retained: active, and inactive but not yet
         /// acknowledged. It does not report the alarm once it is acknowledged, confirmed and reset.
         /// </summary>

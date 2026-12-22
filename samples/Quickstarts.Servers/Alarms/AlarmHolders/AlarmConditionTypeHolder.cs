@@ -147,6 +147,11 @@ namespace Alarms
         {
             AlarmConditionState alarm = GetAlarm();
 
+            if (!alarm.EnabledState!.Id!.Value)
+            {
+                return false;
+            }
+
             if (alarm.LatchedState?.Id?.Value == true)
             {
                 // Only Reset releases a latched alarm.
