@@ -64,7 +64,11 @@ namespace Opc.Ua.Server
             NodeHandle handle,
             CancellationToken cancellationToken)
         {
-            _ = MonitoredReadAuthorization.TryRefreshIdentity(Server, monitoredItem.Session);
+            // a session whose roles cannot be evaluated again keeps grants that are no longer valid.
+            if (!MonitoredReadAuthorization.TryRefreshIdentity(Server, monitoredItem.Session))
+            {
+                throw new ServiceResultException(StatusCodes.BadUserAccessDenied);
+            }
             OperationContext operationContext = MonitoredReadAuthorization.CreateContext(monitoredItem);
             try
             {

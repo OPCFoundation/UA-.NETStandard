@@ -379,6 +379,40 @@ namespace Opc.Ua.Server.Tests
             }));
         }
 
+        /// <summary>
+        /// After a handoff to a source without annotations, new intervals follow the ones that
+        /// still wait for the read of the previous source.
+        /// </summary>
+        [Test]
+        public async Task HandoffToSourceWithoutAnnotationsKeepsIntervalOrderAsync()
+        {
+            var reading = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<List<DateTimeUtc>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using DataChangeMonitoredItem item = CreateItem(Source(_ =>
+            {
+                reading.TrySetResult(true);
+                return new(release.Task);
+            }));
+            QueueRawValues(item);
+            await reading.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+            var binding = (IMonitoredItemGenerationBinding)item;
+            Assert.That(binding.TryClearSource(binding.SourceRevision), Is.True);
+            Assert.That(binding.TryBindSource(
+                binding.SourceRevision,
+                new Mock<IAsyncNodeManager>().Object,
+                new NodeHandle(new NodeId(1, 1), new BaseDataVariableState(null)),
+                out _), Is.True);
+            item.QueueValue(Raw(4500), ServiceResult.Good);
+            release.SetResult([s_start]);
+            List<DataValue> values = await PublishAsync(item, 4).ConfigureAwait(false);
+
+            Assert.That(values.Select(Count), Is.EqualTo(new int?[] { 0, 0, 0, 0 }));
+            Assert.That(
+                values.Select(v => v.SourceTimestamp),
+                Is.EqualTo(Enumerable.Range(0, 4).Select(i => s_start.AddMilliseconds(i * 1000))));
+        }
+
         private static IAsyncNodeManager Source(Func<DateTimeUtc, ValueTask<List<DateTimeUtc>>> read)
         {
             var nodeManager = new Mock<IAsyncNodeManager>();

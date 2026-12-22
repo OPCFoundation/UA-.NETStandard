@@ -26,6 +26,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private BaseDataVariableState m_node = null!;
         private EndpointDescription m_endpoint = null!;
         private IMonitoredItem m_item = null!;
+        private Opc.Ua.Server.Session m_session = null!;
         private Action m_duringRead = null!;
         private int m_reads;
 
@@ -72,9 +73,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             m_endpoint = new EndpointDescription { SecurityMode = MessageSecurityMode.Sign };
             var identity = new Mock<IUserIdentity>();
             identity.SetupGet(value => value.GrantedRoleIds).Returns([ObjectIds.WellKnownRole_Anonymous]);
-            Opc.Ua.Server.Session session = RuntimeSessions.Create(identity.Object, new NodeId(1, 1), m_endpoint);
+            m_session = RuntimeSessions.Create(identity.Object, new NodeId(1, 1), m_endpoint);
             var item = new Mock<IMonitoredItem>();
-            item.SetupGet(value => value.Session).Returns(session);
+            item.SetupGet(value => value.Session).Returns(m_session);
             item.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
             m_item = item.Object;
         }
@@ -83,6 +84,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public async Task TearDownAsync()
         {
             await m_manager.DisposeAsync().ConfigureAwait(false);
+            m_session.Dispose();
             m_queues.Dispose();
         }
 
@@ -151,6 +153,21 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             m_node.OnReadUserAccessLevel =
                 (ISystemContext _, NodeState _, ref byte _) => StatusCodes.BadUserAccessDenied;
+
+            ServiceResultException? denied = await Assert.ThrowsAsync<ServiceResultException>(ReadAsync)
+                .ConfigureAwait(false);
+
+            Assert.That(denied!.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(m_reads, Is.Zero);
+        }
+
+        /// <summary>
+        /// Grants that a role change invalidated are not used when they cannot be refreshed.
+        /// </summary>
+        [Test]
+        public async Task StaleIdentityThatCannotBeRefreshedIsDeniedAsync()
+        {
+            m_session.MarkIdentityStale();
 
             ServiceResultException? denied = await Assert.ThrowsAsync<ServiceResultException>(ReadAsync)
                 .ConfigureAwait(false);

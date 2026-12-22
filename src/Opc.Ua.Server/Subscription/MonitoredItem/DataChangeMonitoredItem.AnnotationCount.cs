@@ -28,8 +28,16 @@ namespace Opc.Ua.Server
         {
             if (FilterToUse is not ServerAggregateFilter filter ||
                 filter.AggregateType != ObjectIds.AggregateFunction_AnnotationCount ||
-                (NodeManager != null && NodeManager is not IAnnotationTimestampSource) ||
                 AggregateFilter?.Calculator is not CountAggregateCalculator calculator)
+            {
+                return false;
+            }
+
+            // Without annotations the value is final. Intervals that waited for a previous source
+            // are queued first, so later ones follow them.
+            if (m_pendingAnnotationCounts == null &&
+                NodeManager != null &&
+                NodeManager is not IAnnotationTimestampSource)
             {
                 return false;
             }
