@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Sockets;
@@ -35,6 +36,7 @@ namespace Opc.Ua.Server.Tests.Compliance
         private const string kReferenceServerNamespace = "http://opcfoundation.org/Quickstarts/ReferenceServer";
         private const int kMaxArrayLength = 1000;
         private const int kMaxStringLength = 1000;
+        private const int kTransportErrorDelay = 500;
 
         private static readonly TimeSpan s_timeout = TimeSpan.FromSeconds(15);
 
@@ -58,6 +60,9 @@ namespace Opc.Ua.Server.Tests.Compliance
             await m_server.LoadConfigurationAsync(m_pkiRoot).ConfigureAwait(false);
             m_server.Config.TransportQuotas!.MaxArrayLength = kMaxArrayLength;
             m_server.Config.TransportQuotas.MaxStringLength = kMaxStringLength;
+            // A fixed delay, so that its lower bound can be observed.
+            m_server.Config.ServerConfiguration!.MinTransportErrorDelay = kTransportErrorDelay;
+            m_server.Config.ServerConfiguration.MaxTransportErrorDelay = kTransportErrorDelay;
             await m_server.StartAsync(m_pkiRoot).ConfigureAwait(false);
             m_url = new Uri($"opc.tcp://localhost:{m_server.Port}/{nameof(ReferenceServer)}");
             m_client = new ClientFixture(m_telemetry);
@@ -198,6 +203,36 @@ namespace Opc.Ua.Server.Tests.Compliance
         }
 
         /// <summary>
+        /// 006: the server waits before it answers an invalid message with an
+        /// Error message or closes the socket (OPC 10000-2 6.3), whichever
+        /// check failed.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "Best Practice – Strict Message Handling | 006")]
+        public async Task ConnectionIsClosedAfterDelayAsync()
+        {
+            using var cts = new CancellationTokenSource(s_timeout);
+            byte[] garbage = new byte[64];
+            garbage[0] = (byte)'X';
+            await AssertAnswerIsDelayedAsync(
+                "bytes that are not a UA-TCP message",
+                hello: false,
+                peer => peer.SendAsync(garbage, cts.Token),
+                cts.Token).ConfigureAwait(false);
+            await AssertAnswerIsDelayedAsync(
+                "a service message before Hello",
+                hello: false,
+                peer => peer.SendMessageAsync(1, 1, cts.Token),
+                cts.Token).ConfigureAwait(false);
+            await AssertAnswerIsDelayedAsync(
+                "a service message before OpenSecureChannel",
+                hello: true,
+                peer => peer.SendMessageAsync(1, 1, cts.Token),
+                cts.Token).ConfigureAwait(false);
+            await AssertServerServesClientsAsync().ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// 007: messages in the wrong order are rejected: OpenSecureChannel
         /// before Hello, and a service message before OpenSecureChannel, both
         /// end with an Error message or a closed socket.
@@ -244,6 +279,29 @@ namespace Opc.Ua.Server.Tests.Compliance
                     "a second Hello on the same connection is rejected");
             }
             await AssertServerServesClientsAsync().ConfigureAwait(false);
+        }
+
+        private async Task AssertAnswerIsDelayedAsync(
+            string message,
+            bool hello,
+            Func<RawUaTcpPeer, Task> sendAsync,
+            CancellationToken ct)
+        {
+            using var peer = new RawUaTcpPeer(m_url);
+            await peer.ConnectAsync().ConfigureAwait(false);
+            if (hello)
+            {
+                Assert.That(await peer.HelloAsync(ct).ConfigureAwait(false), Is.EqualTo(TcpMessageType.Acknowledge));
+            }
+            var stopwatch = Stopwatch.StartNew();
+            await sendAsync(peer).ConfigureAwait(false);
+            await peer.ReadUntilErrorOrCloseAsync(ct).ConfigureAwait(false);
+            TimeSpan answered = stopwatch.Elapsed;
+            Assert.That(await peer.IsClosedByServerAsync(ct).ConfigureAwait(false), Is.True,
+                "the server closes the connection after " + message);
+            // Only the lower bound is asserted, with slack for the timer resolution.
+            Assert.That(answered.TotalMilliseconds, Is.GreaterThan(kTransportErrorDelay - 100),
+                "the server waits before it answers " + message);
         }
 
         private async Task AssertOversizedWriteIsNotProcessedAsync(string name, Variant value)

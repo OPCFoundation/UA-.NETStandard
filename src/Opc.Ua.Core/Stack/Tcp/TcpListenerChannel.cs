@@ -1065,6 +1065,15 @@ namespace Opc.Ua.Bindings
                 close = true;
             }
 
+            // Do not reveal by the response time which check the message failed
+            // (OPC 10000-2 §6.3). Nothing waits here: the send and the close do.
+            if (Transport is { } delayedTransport &&
+                !resourceLimitReached &&
+                (m_responseRequired || (close && IsInvalidFrame(reason.StatusCode))))
+            {
+                SetErrorDelay(Quotas.TransportErrorDelay?.TryBegin(delayedTransport, close));
+            }
+
             // send error and close response.
             if (Transport != null && m_responseRequired && !resourceLimitReached)
             {
@@ -1075,6 +1084,7 @@ namespace Opc.Ua.Bindings
                 catch (ServiceResultException e) when (e.StatusCode == StatusCodes.BadTcpNotEnoughResources)
                 {
                     HandleMessageProcessingError(e.Result);
+                    SetErrorDelay(null);
                     close = true;
                     resourceLimitReached = true;
                 }
@@ -1108,6 +1118,16 @@ namespace Opc.Ua.Bindings
 
             // notify any monitors.
             NotifyMonitors(reason, close);
+        }
+
+        /// <summary>
+        /// Whether the transport rejected the bytes the peer sent, as opposed to a
+        /// connection that was closed or failed.
+        /// </summary>
+        private static bool IsInvalidFrame(StatusCode statusCode)
+        {
+            return statusCode == StatusCodes.BadTcpMessageTypeInvalid ||
+                statusCode == StatusCodes.BadTcpMessageTooLarge;
         }
 
         /// <summary>

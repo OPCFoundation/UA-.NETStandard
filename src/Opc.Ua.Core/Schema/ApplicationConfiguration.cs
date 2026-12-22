@@ -1508,6 +1508,31 @@ namespace Opc.Ua
         /// </summary>
         public const int DefaultMaxHistoryContinuationPointValues = 100_000;
 
+        /// <summary>
+        /// The shortest time (in milliseconds) an <c>opc.tcp</c> listener waits before it answers
+        /// an invalid message with an Error message and closes the connection. It must not
+        /// exceed <see cref="MaxTransportErrorDelay"/>.
+        /// </summary>
+        /// <value>The minimum transport error delay.</value>
+        [DataTypeField(Order = 47)]
+        public int MinTransportErrorDelay { get; set; }
+
+        /// <summary>
+        /// The longest time (in milliseconds) an <c>opc.tcp</c> listener waits before it answers
+        /// an invalid message with an Error message and closes the connection. The server waits
+        /// a random time between <see cref="MinTransportErrorDelay"/> and this value, so that the
+        /// response time does not reveal which check failed (OPC 10000-2 §6.3).
+        /// A value of zero turns the delay off; the largest value is 10000.
+        /// </summary>
+        /// <value>The maximum transport error delay.</value>
+        [DataTypeField(Order = 48)]
+        public int MaxTransportErrorDelay { get; set; } = DefaultMaxTransportErrorDelay;
+
+        /// <summary>
+        /// The default of <see cref="MaxTransportErrorDelay"/>.
+        /// </summary>
+        public const int DefaultMaxTransportErrorDelay = 500;
+
         private ArrayOf<UserTokenPolicy> m_userTokenPolicies;
         private ArrayOf<string> m_serverProfileArray;
         private ArrayOf<string> m_serverCapabilities;

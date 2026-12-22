@@ -2389,7 +2389,27 @@ namespace Opc.Ua.Bindings
 
             ReadOnlyMemory<byte> chunk = new(buffer.GetArray(), buffer.Offset, buffer.Count);
 
-            Volatile.Write(ref m_terminalWrite, SendInlineAsync(transport, chunk, buffer.GetArray()));
+            Volatile.Write(
+                ref m_terminalWrite,
+                SendInlineAsync(transport, chunk, buffer.GetArray(), GetErrorDelay(transport)));
+        }
+
+        /// <summary>
+        /// Holds back the terminal error message and the close of a transport until the delay
+        /// elapsed, or stops holding them back when <paramref name="delay"/> is <c>null</c>.
+        /// Neither waits on the caller's stack.
+        /// </summary>
+        private protected void SetErrorDelay(TransportErrorDelay.Pending? delay)
+        {
+            Volatile.Write(ref m_errorDelay, delay);
+        }
+
+        private Task<bool>? GetErrorDelay(IUaSCByteTransport transport)
+        {
+            // a delay of an earlier transport does not concern the one of a reconnect.
+            return Volatile.Read(ref m_errorDelay) is { } delay && ReferenceEquals(delay.Transport, transport)
+                ? delay.Elapsed
+                : null;
         }
 
         /// <summary>
@@ -2403,7 +2423,7 @@ namespace Opc.Ua.Bindings
         /// the error is sent, then the connection closed). If no terminal send
         /// is pending the transport closes at once; otherwise it closes when the
         /// send completes, after <see cref="s_terminalWriteTimeout"/> at the
-        /// latest.
+        /// latest. A delay set with <see cref="SetErrorDelay"/> elapses first.
         /// </remarks>
         protected void CloseTransport(IUaSCByteTransport? transport)
         {
@@ -2412,22 +2432,45 @@ namespace Opc.Ua.Bindings
                 return;
             }
 
+            if (Volatile.Read(ref m_errorDelay) is { Closes: false } kept &&
+                !kept.Elapsed.IsCompleted &&
+                ReferenceEquals(kept.Transport, transport))
+            {
+                // The channel was kept for a reconnect and is now reclaimed or disposed.
+                // Its delayed close would not be counted, so the socket is released at once.
+                kept.Abort();
+                transport.Close();
+                return;
+            }
+
+            Task<bool>? delay = GetErrorDelay(transport);
             Task? pending = Volatile.Read(ref m_terminalWrite);
-            if (pending == null || pending.IsCompleted)
+            if (delay is null or { IsCompleted: true } && pending is null or { IsCompleted: true })
             {
                 transport.Close();
                 return;
             }
 
-            _ = CloseAfterTerminalWriteAsync(transport, pending);
+            _ = CloseAfterTerminalWriteAsync(transport, pending, delay);
         }
 
-        private async Task CloseAfterTerminalWriteAsync(IUaSCByteTransport transport, Task pending)
+        private async Task CloseAfterTerminalWriteAsync(
+            IUaSCByteTransport transport,
+            Task? pending,
+            Task<bool>? delay)
         {
             try
             {
-                // SendInlineAsync never faults; WhenAny never throws.
-                await Task.WhenAny(pending, TimeProvider.Delay(s_terminalWriteTimeout)).ConfigureAwait(false);
+                if (delay != null)
+                {
+                    // never faults, see TransportErrorDelay.Pending.Elapsed.
+                    await delay.ConfigureAwait(false);
+                }
+                if (pending is { IsCompleted: false })
+                {
+                    // SendInlineAsync never faults; WhenAny never throws.
+                    await Task.WhenAny(pending, TimeProvider.Delay(s_terminalWriteTimeout)).ConfigureAwait(false);
+                }
             }
             finally
             {
@@ -2438,10 +2481,16 @@ namespace Opc.Ua.Bindings
         private async Task SendInlineAsync(
             IUaSCByteTransport transport,
             ReadOnlyMemory<byte> chunk,
-            byte[] backingBuffer)
+            byte[] backingBuffer,
+            Task<bool>? delay)
         {
             try
             {
+                if (delay != null && !await delay.ConfigureAwait(false))
+                {
+                    // the connection was closed before the delay elapsed.
+                    return;
+                }
                 await transport.SendChunkAsync(chunk, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -3402,6 +3451,11 @@ namespace Opc.Ua.Bindings
         /// The terminal error message send of <see cref="WriteMessageInline"/>.
         /// </summary>
         private Task? m_terminalWrite;
+
+        /// <summary>
+        /// The delay set with <see cref="SetErrorDelay"/>.
+        /// </summary>
+        private TransportErrorDelay.Pending? m_errorDelay;
 
         /// <summary>
         /// How long <see cref="CloseTransport"/> waits for the terminal error
