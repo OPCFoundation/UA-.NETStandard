@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -203,7 +204,7 @@ namespace Opc.Ua.Server.Tests.Compliance
                 .ConfigureAwait(false);
             try
             {
-                // ServerCapabilitiesType has nested objects (OperationLimits, ModellingRules) and variables.
+                // ServerType has mandatory objects and variables that have mandatory components themselves.
                 AddNodesResponse added = await m_server.AddNodesAsync(
                     admin.Channel, admin.H(),
                     [
@@ -213,7 +214,7 @@ namespace Opc.Ua.Server.Tests.Compliance
                             ReferenceTypeId = ReferenceTypeIds.Organizes,
                             BrowseName = new QualifiedName("ComplianceNested", m_ns),
                             NodeClass = NodeClass.Object,
-                            TypeDefinition = ObjectTypeIds.ServerCapabilitiesType,
+                            TypeDefinition = ObjectTypeIds.ServerType,
                             NodeAttributes = new ExtensionObject(new ObjectAttributes
                             {
                                 DisplayName = new LocalizedText("ComplianceNested"),
@@ -229,7 +230,24 @@ namespace Opc.Ua.Server.Tests.Compliance
                     .ConfigureAwait(false);
                 Assert.That(browse.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(browse.Results[0].References.ToArray()!
-                    .Any(r => r.ReferenceTypeId == ReferenceTypeIds.HasTypeDefinition), Is.True);
+                    .Any(r => r.ReferenceTypeId == ReferenceTypeIds.HasTypeDefinition &&
+                        r.NodeId == new ExpandedNodeId(ObjectTypeIds.ServerType)), Is.True);
+
+                // the mandatory components of the type, and the mandatory components of those.
+                Dictionary<string, NodeId> children = await ChildrenAsync(admin, nodeId).ConfigureAwait(false);
+                Assert.That(children.Keys, Is.SupersetOf(new[]
+                {
+                    BrowseNames.ServerCapabilities, BrowseNames.ServerDiagnostics, BrowseNames.ServerStatus
+                }));
+                Dictionary<string, NodeId> capabilities = await ChildrenAsync(
+                    admin, children[BrowseNames.ServerCapabilities]).ConfigureAwait(false);
+                Assert.That(capabilities.Keys, Is.SupersetOf(new[]
+                {
+                    BrowseNames.LocaleIdArray, BrowseNames.MaxBrowseContinuationPoints, BrowseNames.ModellingRules
+                }));
+                Dictionary<string, NodeId> status = await ChildrenAsync(
+                    admin, children[BrowseNames.ServerStatus]).ConfigureAwait(false);
+                Assert.That(status.Keys, Is.SupersetOf(new[] { BrowseNames.CurrentTime, BrowseNames.State }));
 
                 DeleteNodesResponse deleted = await m_server.DeleteNodesAsync(
                     admin.Channel, admin.H(),
@@ -239,11 +257,36 @@ namespace Opc.Ua.Server.Tests.Compliance
 
                 DataValue read = await admin.ReadValueAsync(nodeId, Attributes.BrowseName).ConfigureAwait(false);
                 Assert.That(read.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+                foreach (NodeId component in children.Values.Concat(capabilities.Values).Concat(status.Values))
+                {
+                    read = await admin.ReadValueAsync(component, Attributes.BrowseName).ConfigureAwait(false);
+                    Assert.That(read.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown), component.ToString());
+                }
             }
             finally
             {
                 await admin.CloseAsync().ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// The components and properties of a node by the name of their BrowseName.
+        /// </summary>
+        private static async Task<Dictionary<string, NodeId>> ChildrenAsync(ComplianceSession session, NodeId nodeId)
+        {
+            BrowseResponse response = await session.BrowseAsync(0, null, new BrowseDescription
+            {
+                NodeId = nodeId,
+                BrowseDirection = BrowseDirection.Forward,
+                ReferenceTypeId = ReferenceTypeIds.Aggregates,
+                IncludeSubtypes = true,
+                ResultMask = (uint)BrowseResultMask.All
+            }).ConfigureAwait(false);
+            Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(response.Results[0].ContinuationPoint.IsEmpty, Is.True);
+            return response.Results[0].References.ToArray()!.ToDictionary(
+                r => r.BrowseName.Name!,
+                r => ExpandedNodeId.ToNodeId(r.NodeId, session.Server.CurrentInstance.NamespaceUris));
         }
 
         private static void ServerFixtureUtilsValidate(ResponseHeader header)

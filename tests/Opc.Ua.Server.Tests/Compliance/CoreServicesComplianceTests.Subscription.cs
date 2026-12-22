@@ -134,7 +134,8 @@ namespace Opc.Ua.Server.Tests.Compliance
         {
             uint max = await ReadUIntAsync(VariableIds.Server_ServerCapabilities_MaxSubscriptionsPerSession).ConfigureAwait(false);
             Assert.That(max, Is.GreaterThanOrEqualTo(5u), "a Publish Min 05 server supports at least 5 per session");
-            int count = (int)Math.Min(max, 50u);
+            Assert.That(max, Is.EqualTo((uint)MaxSubscriptions), "the limit the fixture configures");
+            int count = (int)max;
             string message = UniqueMessage("PerSession");
             ComplianceSession session = await OpenAsync("PerSession").ConfigureAwait(false);
             try
@@ -149,12 +150,9 @@ namespace Opc.Ua.Server.Tests.Compliance
                         .ConfigureAwait(false);
                     Assert.That(created.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
                 }
-                if (max <= 50)
-                {
-                    ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                        await session.CreateSubscriptionAsync().ConfigureAwait(false));
-                    Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadTooManySubscriptions));
-                }
+                ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await session.CreateSubscriptionAsync().ConfigureAwait(false));
+                Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadTooManySubscriptions));
                 RaiseSystemEvent(message);
                 PublishResult result = await session
                     .PublishUntilAsync(r => r.Events.Count >= 1 && r.DataChanges.Count >= count - 1, 20000)

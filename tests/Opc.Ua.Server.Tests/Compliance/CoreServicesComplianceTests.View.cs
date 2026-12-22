@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -136,26 +137,83 @@ namespace Opc.Ua.Server.Tests.Compliance
         [Property("Compliance", "View Basic | 029")]
         public async Task BrowseAFolderWithThousandsOfNodesAsync()
         {
-            var browse = new BrowseDescription
+            const int kChildren = 3000;
+            ComplianceSession admin = await OpenAsync("MassFolderAdmin", UserToken(AdminUser, AdminPassword))
+                .ConfigureAwait(false);
+            NodeId folder = NodeId.Null;
+            var children = new List<NodeId>();
+            uint limit = await ReadUIntAsync(
+                VariableIds.Server_ServerCapabilities_OperationLimits_MaxNodesPerNodeManagement).ConfigureAwait(false);
+            int batch = limit == 0 ? 500 : (int)Math.Min(limit, 500u);
+            try
             {
-                NodeId = N("Scalar_Static_Mass_Boolean"),
-                BrowseDirection = BrowseDirection.Forward,
-                ReferenceTypeId = ReferenceTypeIds.HierarchicalReferences,
-                IncludeSubtypes = true,
-                ResultMask = (uint)BrowseResultMask.All
-            };
-            BrowseResponse response = await m_session.BrowseAsync(0, null, browse).ConfigureAwait(false);
-            Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
-            int count = response.Results[0].References.Count;
-            ByteString cp = response.Results[0].ContinuationPoint;
-            while (!cp.IsEmpty)
-            {
-                BrowseNextResponse next = await m_session.BrowseNextAsync(false, cp).ConfigureAwait(false);
-                Assert.That(next.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
-                count += next.Results[0].References.Count;
-                cp = next.Results[0].ContinuationPoint;
+                folder = await AddFolderAsync(admin, N("CTT"), "MassFolder").ConfigureAwait(false);
+                while (children.Count < kChildren)
+                {
+                    AddNodesItem[] items = Enumerable.Range(children.Count, Math.Min(batch, kChildren - children.Count))
+                        .Select(ii => new AddNodesItem
+                        {
+                            ParentNodeId = folder,
+                            ReferenceTypeId = ReferenceTypeIds.Organizes,
+                            BrowseName = new QualifiedName("Child" + ii.ToString(CultureInfo.InvariantCulture), m_ns),
+                            NodeClass = NodeClass.Object,
+                            TypeDefinition = ObjectTypeIds.FolderType,
+                            NodeAttributes = new ExtensionObject(new ObjectAttributes())
+                        })
+                        .ToArray();
+                    AddNodesResponse added = await m_server.AddNodesAsync(
+                        admin.Channel, admin.H(), items.ToArrayOf(), RequestLifetime.None).ConfigureAwait(false);
+                    Assert.That(added.Results.ToArray()!.Select(r => r.StatusCode), Is.All.EqualTo(StatusCodes.Good));
+                    children.AddRange(added.Results.ToArray()!.Select(r => r.AddedNodeId));
+                }
+
+                var browse = new BrowseDescription
+                {
+                    NodeId = folder,
+                    BrowseDirection = BrowseDirection.Forward,
+                    ReferenceTypeId = ReferenceTypeIds.HierarchicalReferences,
+                    IncludeSubtypes = true,
+                    ResultMask = (uint)BrowseResultMask.All
+                };
+                foreach (uint maxReferences in new uint[] { 0, 700 })
+                {
+                    var browsed = new List<NodeId>();
+                    BrowseResponse response = await m_session.BrowseAsync(maxReferences, null, browse).ConfigureAwait(false);
+                    BrowseResult result = response.Results[0];
+                    while (true)
+                    {
+                        Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+                        browsed.AddRange(result.References.ToArray()!.Select(r =>
+                            ExpandedNodeId.ToNodeId(r.NodeId, m_server.CurrentInstance.NamespaceUris)));
+                        if (result.ContinuationPoint.IsEmpty)
+                        {
+                            break;
+                        }
+                        BrowseNextResponse next = await m_session.BrowseNextAsync(false, result.ContinuationPoint)
+                            .ConfigureAwait(false);
+                        result = next.Results[0];
+                    }
+                    Assert.That(browsed, Has.Count.EqualTo(kChildren));
+                    Assert.That(new HashSet<NodeId>(browsed).SetEquals(children), Is.True, "every child once");
+                }
             }
-            Assert.That(count, Is.GreaterThanOrEqualTo(100));
+            finally
+            {
+                for (int ii = 0; ii < children.Count; ii += batch)
+                {
+                    await m_server.DeleteNodesAsync(
+                        admin.Channel, admin.H(),
+                        children.Skip(ii).Take(batch)
+                            .Select(c => new DeleteNodesItem { NodeId = c, DeleteTargetReferences = true })
+                            .ToArray().ToArrayOf(),
+                        RequestLifetime.None).ConfigureAwait(false);
+                }
+                if (!folder.IsNull)
+                {
+                    await DeleteNodeAsync(admin, folder).ConfigureAwait(false);
+                }
+                await admin.CloseAsync().ConfigureAwait(false);
+            }
         }
 
         /// <summary>
