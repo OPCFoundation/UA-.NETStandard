@@ -2444,6 +2444,12 @@ namespace Opc.Ua.Bindings
                     return;
                 }
                 transport = detached.Transport;
+                if (Volatile.Read(ref m_terminalWrite) == null)
+                {
+                    // No Error message waits for the delay.
+                    CloseDelayedTransport(transport, detached);
+                    return;
+                }
             }
 
             TransportErrorDelay.Pending? delay = GetErrorDelay(transport);

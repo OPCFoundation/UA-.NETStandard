@@ -415,6 +415,32 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             Assert.That(transport.SendStarted.IsCompleted, Is.False);
         }
 
+        /// <summary>
+        /// A concurrent dispose closes the transport after the fault read it and before the
+        /// delay is set. The delay must end, or the listener counts a closed connection.
+        /// </summary>
+        [Test]
+        public async Task DelayEndsWhenTheChannelIsDisposedBeforeItIsSetAsync()
+        {
+            TestServerChannel? faulted = null;
+            var time = new TimerCallbackTimeProvider(() => faulted!.Dispose());
+            var delay = new TransportErrorDelay(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), time);
+            m_quotas.TransportErrorDelay = delay;
+            var transport = new GatedSendByteTransport();
+            using TestServerChannel channel = BuildChannel(CreateListenerMock());
+            faulted = channel;
+            channel.SetTransport(transport);
+            channel.CurrentState = TcpChannelState.Opening;
+
+            await channel.FeedIncomingMessageAsync(
+                TcpMessageType.Hello, new ArraySegment<byte>([])).ConfigureAwait(false);
+
+            Assert.That(time.TimerCreated, Is.True, "the delay started");
+            Assert.That(transport.Closed.IsCompleted, Is.True);
+            Assert.That(delay.PendingCloses, Is.Zero, "a closed connection is not counted");
+            Assert.That(transport.SendStarted.IsCompleted, Is.False);
+        }
+
         private static async Task WaitForNoPendingCloseAsync(TransportErrorDelay delay)
         {
             while (delay.PendingCloses != 0)
@@ -892,6 +918,32 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             X509Certificate2 x509 = request.CreateSelfSigned(
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
             return Certificate.From(x509);
+        }
+
+        /// <summary>
+        /// Runs a callback when a timer is created.
+        /// </summary>
+        private sealed class TimerCallbackTimeProvider : FakeTimeProvider
+        {
+            public TimerCallbackTimeProvider(Action onCreateTimer)
+            {
+                m_onCreateTimer = onCreateTimer;
+            }
+
+            public bool TimerCreated { get; private set; }
+
+            public override ITimer CreateTimer(
+                TimerCallback callback,
+                object? state,
+                TimeSpan dueTime,
+                TimeSpan period)
+            {
+                TimerCreated = true;
+                m_onCreateTimer();
+                return base.CreateTimer(callback, state, dueTime, period);
+            }
+
+            private readonly Action m_onCreateTimer;
         }
 
         private sealed class TestServerChannel : TcpServerChannel
