@@ -66,6 +66,10 @@ namespace Opc.Ua.AI.Server
                 Timeout = TimeSpan.FromMilliseconds(timeoutMilliseconds)
             };
 
+            if (ServiceResult.IsBad(CheckPayloadDispatch(deployment, binding)))
+            {
+                return RefusedCloudDispatch();
+            }
             InferenceResult result = await binding.Provider
                 .InvokeAsync(request, ct)
                 .ConfigureAwait(false);
@@ -90,6 +94,10 @@ namespace Opc.Ua.AI.Server
                 result.Message ?? "no detail");
 
             NodeId substituteModelId = m_fallbackModel!.NodeId;
+            if (ServiceResult.IsBad(CheckPayloadDispatch(substitute, fallback)))
+            {
+                return RefusedCloudDispatch();
+            }
             InferenceResult fallbackResult = await fallback.Provider
                 .InvokeAsync(
                     request with { Model = fallback.Model.Name },
@@ -104,6 +112,31 @@ namespace Opc.Ua.AI.Server
             // correct while attributing answers to a model that never ran.
             return new InferenceOutcome(fallbackResult, substituteModelId);
         }
+
+        /// <summary>
+        /// Refuses to give input to a Cloud provider unless the admitted binding,
+        /// current provider, and live deployment agree and both policies permit egress.
+        /// </summary>
+        private static ServiceResult CheckPayloadDispatch(DeploymentState deployment, AIInferenceBinding binding)
+        {
+            InferenceSite admittedSite = binding.Options.Site;
+            InferenceSite providerSite = binding.Provider.Site;
+            InferenceLocationEnum? location = deployment.InferenceLocation?.Value;
+            if (admittedSite != InferenceSite.Cloud && providerSite != InferenceSite.Cloud &&
+                location != InferenceLocationEnum.Cloud)
+            {
+                return ServiceResult.Good;
+            }
+
+            return admittedSite == InferenceSite.Cloud && providerSite == InferenceSite.Cloud &&
+                location == InferenceLocationEnum.Cloud && binding.Options.EgressPermitted &&
+                deployment.EgressPermitted?.Value == true
+                    ? ServiceResult.Good
+                    : ServiceResult.Create(StatusCodes.BadSecurityChecksFailed, k_cloudDispatchRefused);
+        }
+
+        private static InferenceOutcome RefusedCloudDispatch() =>
+            new(new InferenceResult { Finish = InferenceFinish.Error, Message = k_cloudDispatchRefused }, NodeId.Null);
 
         /// <summary>
         /// Whether a failed call may be retried on the fallback.
@@ -204,5 +237,7 @@ namespace Opc.Ua.AI.Server
             state.Value = reachable ? ReachabilityEnum.Reachable : ReachabilityEnum.Unreachable;
             state.ClearChangeMasks(SystemContext, false);
         }
+
+        private const string k_cloudDispatchRefused = "Cloud inference egress is not permitted by the current binding.";
     }
 }

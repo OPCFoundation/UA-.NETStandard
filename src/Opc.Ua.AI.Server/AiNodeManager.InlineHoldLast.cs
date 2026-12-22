@@ -72,6 +72,11 @@ namespace Opc.Ua.AI.Server
                 return FailInlineHoldLast(deployment, clock);
             }
 
+            ServiceResult dispatch = CheckPayloadDispatch(deployment, binding);
+            if (ServiceResult.IsBad(dispatch))
+            {
+                return new InvokeMethodStateResult { ServiceResult = dispatch };
+            }
             InlineHoldLastOutcome outcome = await provider.InvokeWithHoldLastAsync(request, ct).ConfigureAwait(false);
             CheckInlineOperation(operation, ct);
             if (clock.GetElapsedTime(started).TotalMilliseconds >= timeout)

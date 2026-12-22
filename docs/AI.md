@@ -173,6 +173,13 @@ as positive examples count.
 | `MaxInlinePayloadSize` | UInt32 inline `Invoke` payload limit; zero permits only an explicitly chosen transfer |
 | `Models` | Configured model catalogue entries |
 
+Cloud deployments require an explicit `EgressPermitted = true` at admission.
+Encryption does not replace that opt-in. Before sending input, the server
+checks the selected deployment's current location and egress declaration
+against the admitted provider binding. A refusal sends no payload and
+does not identify a model as having answered. This check does not change
+the provider's separate `RetainsInput` declaration.
+
 ## Client surface
 
 `AddAIClient()` mirrors the other companion-family client extensions. It
