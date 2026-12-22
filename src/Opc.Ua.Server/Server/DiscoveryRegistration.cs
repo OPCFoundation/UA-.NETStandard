@@ -383,14 +383,14 @@ namespace Opc.Ua.Server
             var failures = new List<Exception>();
             try
             {
-                await StandardServer.RunShutdownStageAsync(failures, () =>
+                await ServerBootstrapper.RunShutdownStageAsync(failures, () =>
                 {
                     cancellation?.Cancel();
                     return default;
                 }).ConfigureAwait(false);
                 if (registration != null)
                 {
-                    await StandardServer.RunShutdownStageAsync(failures, () => new ValueTask(registration)).ConfigureAwait(false);
+                    await ServerBootstrapper.RunShutdownStageAsync(failures, () => new ValueTask(registration)).ConfigureAwait(false);
                 }
             }
             finally

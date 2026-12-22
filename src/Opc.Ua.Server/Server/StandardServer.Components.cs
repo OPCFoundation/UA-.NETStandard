@@ -104,7 +104,7 @@ namespace Opc.Ua.Server
         /// <see cref="ServerConfiguration.ReverseConnect"/> section. A server that uses
         /// neither has no reverse connect component.
         /// </remarks>
-        public IReverseConnectService ReverseConnect => GetOrCreateReverseConnect();
+        public IReverseConnectService ReverseConnect => m_bootstrapper.ReverseConnect.GetOrCreate();
 
         /// <summary>
         /// Resolves the components of the server when it starts.
@@ -246,99 +246,10 @@ namespace Opc.Ua.Server
             return entry?.Certificate?.AddRef();
         }
 
-        private ReverseConnectService GetOrCreateReverseConnect()
-        {
-            ReverseConnectService? reverseConnect = Volatile.Read(ref m_reverseConnect);
-            if (reverseConnect is not null)
-            {
-                return reverseConnect;
-            }
-            // Start, stop and disposal change the state under the same lock, so a
-            // component created while the server is stopped is stopped, and one created
-            // during or after disposal is disposed: neither starts a timer.
-            lock (m_reverseConnectLock)
-            {
-                reverseConnect = m_reverseConnect;
-                if (reverseConnect is not null)
-                {
-                    return reverseConnect;
-                }
-                // the component is complete before it is published; the lock release
-                // orders the publication after its construction.
-                m_reverseConnect = new ReverseConnectService(
-                    () => IsAcceptingConnections,
-                    CreateConnection,
-                    TimeProvider,
-                    m_logger);
-                if (m_reverseConnectClosed)
-                {
-                    m_reverseConnect.Dispose();
-                }
-                else if (m_reverseConnectStopped)
-                {
-                    m_reverseConnect.Stop();
-                }
-                return m_reverseConnect;
-            }
-        }
-
-        /// <summary>
-        /// Starts reverse connect when the server is started: when the component exists
-        /// or the configuration has a reverse connect section.
-        /// </summary>
-        private void StartReverseConnect(ApplicationConfiguration configuration)
-        {
-            lock (m_reverseConnectLock)
-            {
-                m_reverseConnectStopped = false;
-                ReverseConnectService? reverseConnect = configuration.ServerConfiguration?.ReverseConnect != null
-                    ? GetOrCreateReverseConnect()
-                    : m_reverseConnect;
-                reverseConnect?.Start(configuration);
-            }
-        }
-
-        /// <summary>
-        /// Stops reverse connect when the server stops; a component created later
-        /// starts stopped, until the server starts again.
-        /// </summary>
-        private void StopReverseConnect()
-        {
-            lock (m_reverseConnectLock)
-            {
-                m_reverseConnectStopped = true;
-                m_reverseConnect?.Stop();
-            }
-        }
-
-        /// <summary>
-        /// Disposes reverse connect when the server is disposed; a component created
-        /// later is disposed too.
-        /// </summary>
-        private void CloseReverseConnect()
-        {
-            lock (m_reverseConnectLock)
-            {
-                m_reverseConnectClosed = true;
-                m_reverseConnect?.Dispose();
-            }
-        }
-
-        /// <summary>
-        /// Applies a reloaded configuration to reverse connect.
-        /// </summary>
-        private void ReloadReverseConnect(ApplicationConfiguration configuration)
-        {
-            ReverseConnectService? reverseConnect = configuration.ServerConfiguration?.ReverseConnect != null
-                ? GetOrCreateReverseConnect()
-                : Volatile.Read(ref m_reverseConnect);
-            reverseConnect?.Reload(configuration);
-        }
-
         /// <inheritdoc/>
         protected override void OnConnectionStatusChanged(object? sender, ConnectionStatusEventArgs e)
         {
-            if (Volatile.Read(ref m_reverseConnect) is { } reverseConnect &&
+            if (m_bootstrapper.ReverseConnect.Current is { } reverseConnect &&
                 !reverseConnect.OnConnectionStatusChanged(e))
             {
                 return;
@@ -347,10 +258,6 @@ namespace Opc.Ua.Server
         }
 
         private readonly ServerComponentResolver m_components;
-        private ReverseConnectService? m_reverseConnect;
-        private readonly Lock m_reverseConnectLock = new();
-        private bool m_reverseConnectStopped;
-        private bool m_reverseConnectClosed;
         private readonly ServerServices m_services = new();
     }
 }

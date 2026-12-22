@@ -32,7 +32,7 @@ namespace Opc.Ua.Server
     /// </remarks>
     public partial class StandardServer : SessionServerBase, IStandardServer, IAsyncDisposable, IServerSessionBindingProvider,
         IRequestParkingPolicySource, IServerApplicationCertificateActivator, INodeManagerLifecycleHost,
-        ISessionEstablishmentHost
+        ISessionEstablishmentHost, IServerBootstrapHost
     {
         /// <inheritdoc/>
         public StandardServer(ITelemetryContext telemetry)
@@ -92,13 +92,20 @@ namespace Opc.Ua.Server
             m_admission = new SessionAdmission(this, TimeProvider);
             m_components = new ServerComponentResolver(this, m_services, TimeProvider, GetInstanceCertificateForPolicy);
             m_discoveryServices = new DiscoveryServices(this);
-            m_configurationReload = new ConfigurationReload(this);
             m_sessionEstablishment = new SessionEstablishment(
                 this,
                 m_admission,
                 m_logger);
-            m_lifecycle = new ServerLifecycle(this);
             m_nodeManagerLifecycle = new NodeManagerLifecycle(this, TimeProvider, lifecycleWriterFactory);
+            m_bootstrapper = new ServerBootstrapper(
+                this,
+                m_components,
+                m_nodeManagerLifecycle,
+                m_discoveryRegistration,
+                m_admission,
+                new ServerReverseConnect(() => IsAcceptingConnections, CreateConnection, TimeProvider, m_logger),
+                m_semaphoreSlim,
+                m_logger);
             m_eventLogger = telemetry.CreateLogger(
                 ServerCompatibilityEventIds.CategoryName);
         }
@@ -363,71 +370,11 @@ namespace Opc.Ua.Server
             {
                 if (m_disposeTask is null || m_disposeTask.IsFaulted || m_disposeTask.IsCanceled)
                 {
-                    m_disposeTask = DisposeCoreAsync();
+                    m_disposeTask = m_bootstrapper.DisposeAsync();
                 }
                 dispose = m_disposeTask;
             }
             return new ValueTask(dispose);
-        }
-
-        /// <summary>
-        /// Performs orderly shutdown before releasing registration, configuration and owned server resources.
-        /// </summary>
-        private async Task DisposeCoreAsync()
-        {
-            CloseReverseConnect();
-            var failures = new List<Exception>();
-            await RunShutdownStageAsync(failures, () => new ValueTask(LifecycleWaitDiagnostics.WaitAsync(
-                StopAsync(CancellationToken.None).AsTask(),
-                TimeProvider,
-                LifecycleWaitDiagnostics.WarningThreshold,
-                elapsed => m_logger.LifecycleWaitExceeded(
-                    "server StopAsync during disposal",
-                    elapsed,
-                    "Server resources remain owned until orderly shutdown completes."))))
-                .ConfigureAwait(false);
-
-            ServerInternalData? serverInternal = m_serverInternal;
-            bool internalsDisposed = serverInternal is null;
-
-            m_discoveryRegistration.RequestShutdown();
-            await RunShutdownStageAsync(failures, m_discoveryRegistration.StopAsync).ConfigureAwait(false);
-            await RunShutdownStageAsync(failures, m_configurationReload.StopAsync).ConfigureAwait(false);
-            RunShutdownStage(failures, DisposeCertificateManagerSubscription);
-
-            if (internalsDisposed)
-            {
-                RunShutdownStage(failures, () => m_nodeManagerLifecycle.Dispose());
-                RunShutdownStage(failures, DisposeOwnedRateLimiterProvider);
-                RunShutdownStage(failures, DisposeBaseResources);
-                try
-                {
-                    m_admission.ResetOwnedResourceIsolation();
-                    ResourceIsolationProvider = null;
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    failures.Add(ex);
-                }
-                RunShutdownStage(failures, m_semaphoreSlim.Dispose);
-            }
-
-            ThrowShutdownFailures(failures);
-        }
-
-        private void DisposeCertificateManagerSubscription()
-        {
-            m_configurationReload.DisposeCertificateManagerSubscription();
-        }
-
-        private void DisposeOwnedRateLimiterProvider()
-        {
-            m_admission.DisposeOwnedRateLimiterProvider();
-        }
-
-        private void DisposeBaseResources()
-        {
-            base.Dispose(true);
         }
 
         /// <summary>
@@ -2808,7 +2755,7 @@ namespace Opc.Ua.Server
             ConfigurationWatcherEventArgs args,
             CancellationToken cancellationToken)
         {
-            return m_configurationReload.ReloadAsync(args, cancellationToken);
+            return m_bootstrapper.ConfigurationReload.ReloadAsync(args, cancellationToken);
         }
 
         /// <summary>
@@ -2818,16 +2765,15 @@ namespace Opc.Ua.Server
         /// <param name="args">The change of the configuration file.</param>
         internal void QueueConfigurationReload(ConfigurationWatcherEventArgs args)
         {
-            m_configurationReload.QueueReload(args);
+            m_bootstrapper.ConfigurationReload.QueueReload(args);
         }
 
         /// <inheritdoc/>
-        protected override async ValueTask OnUpdateConfigurationAsync(
+        protected override ValueTask OnUpdateConfigurationAsync(
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
-            await m_configurationReload.ApplyAsync(configuration, cancellationToken).ConfigureAwait(false);
-            ReloadReverseConnect(configuration);
+            return m_bootstrapper.ApplyConfigurationAsync(configuration, cancellationToken);
         }
 
         /// <summary>
@@ -3059,7 +3005,7 @@ namespace Opc.Ua.Server
         {
             await base.StartApplicationAsync(configuration, cancellationToken)
                 .ConfigureAwait(false);
-            await m_lifecycle.StartAsync(configuration, cancellationToken).ConfigureAwait(false);
+            await m_bootstrapper.StartAsync(configuration, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -3114,46 +3060,7 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         protected override ValueTask OnServerStoppingAsync(CancellationToken cancellationToken = default)
         {
-            StopReverseConnect();
-            return m_lifecycle.StopAsync(cancellationToken);
-        }
-
-        internal static async Task RunShutdownStageAsync(
-            List<Exception> failures,
-            Func<ValueTask> stage)
-        {
-            try
-            {
-                await stage().ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                failures.Add(ex);
-            }
-        }
-
-        private static void RunShutdownStage(List<Exception> failures, Action stage)
-        {
-            try
-            {
-                stage();
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                failures.Add(ex);
-            }
-        }
-
-        private static void ThrowShutdownFailures(List<Exception> failures)
-        {
-            if (failures.Count == 1)
-            {
-                ExceptionDispatchInfo.Capture(failures[0]).Throw();
-            }
-            if (failures.Count > 1)
-            {
-                throw new AggregateException("One or more server disposal stages failed.", failures);
-            }
+            return m_bootstrapper.OnServerStoppingAsync(cancellationToken);
         }
 
         /// <summary>
@@ -3177,73 +3084,6 @@ namespace Opc.Ua.Server
             }
 
             return uint.TryParse(session.SecureChannelId, out channelId);
-        }
-
-        /// <summary>
-        /// Lets connected clients observe shutdown without blocking the server's asynchronous stop operation.
-        /// </summary>
-        /// <param name="cancellationToken">The token used to cancel the countdown.</param>
-        /// <returns>A task completed when the countdown expires or all clients disconnect.</returns>
-        private async ValueTask WaitForShutdownDelayAsync(CancellationToken cancellationToken)
-        {
-            if (m_serverInternal is not { } server || !BeginShutdownCountdown(server))
-            {
-                return;
-            }
-            for (int remaining = Configuration!.ServerConfiguration!.ShutdownDelay; remaining > 0; remaining--)
-            {
-                if (!UpdateShutdownCountdown(server, remaining))
-                {
-                    break;
-                }
-                await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
-            }
-        }
-
-        /// <summary>
-        /// Announces shutdown to connected clients before their sessions are terminated.
-        /// </summary>
-        /// <param name="server">The server whose connected clients should observe shutdown.</param>
-        /// <returns>True when connected clients need the configured countdown.</returns>
-        private static bool BeginShutdownCountdown(IServerInternal server)
-        {
-            if (server.SessionManager.GetSessions().Count == 0)
-            {
-                return false;
-            }
-            server.UpdateServerStatus(status =>
-            {
-                status.Value.ShutdownReason = new LocalizedText("en-US", "Application is shutting down.");
-                ServerStatusState variable = status!.Variable!;
-                variable.ShutdownReason!.Value = new LocalizedText("en-US", "Application is shutting down.");
-                status.Value.State = ServerState.Shutdown;
-                variable.State!.Value = ServerState.Shutdown;
-                variable.ClearChangeMasks(server.DefaultSystemContext, true);
-            });
-            return true;
-        }
-
-        /// <summary>
-        /// Publishes the countdown while clients remain connected.
-        /// </summary>
-        /// <param name="server">The server being stopped.</param>
-        /// <param name="remaining">The seconds remaining before session termination.</param>
-        /// <returns>True when at least one session is still connected.</returns>
-        private bool UpdateShutdownCountdown(IServerInternal server, int remaining)
-        {
-            server.UpdateServerStatus(status =>
-            {
-                status.Value.SecondsTillShutdown = (uint)remaining;
-                status!.Variable!.SecondsTillShutdown!.Value = (uint)remaining;
-                status.Variable.ClearChangeMasks(server.DefaultSystemContext, true);
-            });
-            int sessionCount = server.SessionManager.GetSessions().Count;
-            if (sessionCount == 0)
-            {
-                return false;
-            }
-            m_logger.SessionCountActiveSessionsSecondsUntilShutdown(sessionCount, remaining);
-            return true;
         }
 
         /// <summary>
@@ -3533,6 +3373,10 @@ namespace Opc.Ua.Server
         private IDynamicNodeManagerHost? m_nodeManagerHost;
 
         /// <summary>The canonical lifecycle owned by this server and exposed through its public provider.</summary>
+        [SuppressMessage(
+            "Usage",
+            "CA2213:Disposable fields should be disposed",
+            Justification = "Disposed by ServerBootstrapper.DisposeAsync once the server internals are released.")]
         private readonly NodeManagerLifecycle m_nodeManagerLifecycle;
 
         private Task? m_disposeTask;
@@ -3551,9 +3395,8 @@ namespace Opc.Ua.Server
             }
         }
 
-        private readonly ConfigurationReload m_configurationReload;
         private readonly SessionEstablishment m_sessionEstablishment;
-        private readonly ServerLifecycle m_lifecycle;
+        private readonly ServerBootstrapper m_bootstrapper;
         private readonly DiscoveryRegistration m_discoveryRegistration;
 
         /// <summary>
@@ -3575,61 +3418,8 @@ namespace Opc.Ua.Server
         private readonly DiscoveryServices m_discoveryServices;
         private readonly ILogger m_eventLogger;
 
-        private readonly record struct HistorianProviderRegistration(
+        internal readonly record struct HistorianProviderRegistration(
             Historian.IHistorianProvider Provider,
             bool OwnsProvider);
-
-        /// <summary>
-        /// The interval at which the <see cref="ServerConfigurationService"/>
-        /// re-evaluates the certificate-expiration and TrustList-staleness
-        /// alarms (OPC 10000-12 §7.8.3) once the server is running.
-        /// </summary>
-        private static readonly TimeSpan kCertificateAlarmMonitoringInterval = TimeSpan.FromSeconds(60);
-
-        private sealed class CertificateManagerChangeObserver : IObserver<CertificateChangeEvent>
-        {
-            private readonly StandardServer _server;
-            private readonly ILogger _logger;
-
-            public CertificateManagerChangeObserver(StandardServer server, ILogger logger)
-            {
-                _server = server;
-                _logger = logger;
-            }
-
-            public void OnNext(CertificateChangeEvent value)
-            {
-                if (value.Kind == CertificateChangeKind.ApplicationCertificateUpdated)
-                {
-                    _logger.CertificateManagerApplicationCertificateUpdated(value.CertificateType);
-
-                    // Fan-out the cert update to endpoint descriptions and
-                    // transport listeners. The reload itself was performed by
-                    // CertificateManager.UpdateAsync /
-                    // ReloadApplicationCertificatesAsync before this notification
-                    // fired, so we only need to refresh downstream consumers.
-                    try
-                    {
-                        ICertificateValidatorEx validator = _server.CertificateManager!;
-                        var args = new CertificateUpdateEventArgs(
-                            _server.Configuration?.SecurityConfiguration!,
-                            validator);
-                        _server.OnCertificateUpdateAsync(_server, args);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.CertificateManagerChangeObserverFailedToFanOut(ex);
-                    }
-                }
-            }
-
-            public void OnError(Exception error)
-            {
-            }
-
-            public void OnCompleted()
-            {
-            }
-        }
     }
 }
