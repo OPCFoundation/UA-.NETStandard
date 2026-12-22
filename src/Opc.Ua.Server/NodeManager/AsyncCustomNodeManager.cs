@@ -6601,8 +6601,14 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             ServerSystemContext systemContext = GetOperationSystemContext(context!);
-            NodeState? node = handle.Node ?? await ValidateNodeAsync(
-                systemContext, handle, null!, cancellationToken).ConfigureAwait(false);
+            NodeState? node = handle.Node;
+            if (node == null)
+            {
+                var cache = new Dictionary<NodeId, NodeState>();
+                TakeLookupCache(handle, cache);
+                node = await ValidateNodeAsync(systemContext, handle, cache, cancellationToken)
+                    .ConfigureAwait(false);
+            }
             return (node, systemContext);
         }
 

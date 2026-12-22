@@ -254,6 +254,110 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A parent that cannot be read does not matter when another parent leads to the View or
+        /// the View references the Node; otherwise its failure is reported.
+        /// </summary>
+        [TestCase("inverse", true)]
+        [TestCase("inverse", false)]
+        [TestCase("forward", true)]
+        [TestCase("none", true)]
+        [TestCase("none", false)]
+        public async Task ParentThatCannotBeReadDoesNotHideTheViewAsync(string path, bool isServiceResult)
+        {
+            await using var harness = new Harness();
+            BaseObjectState broken = harness.AddLazy(harness.Second, "Broken", default);
+            harness.Second.Failures[broken.NodeId] = isServiceResult
+                ? new ServiceResultException(StatusCodes.BadDeviceFailure)
+                : new InvalidOperationException("broken");
+            BaseObjectState folder = harness.AddLazy(harness.Second, "Folder", harness.View.NodeId);
+            BaseObjectState node = await harness.AddAsync(harness.First, "Node").ConfigureAwait(false);
+            node.AddReference(ReferenceTypeIds.Organizes, true, broken.NodeId);
+            if (path == "inverse")
+            {
+                node.AddReference(ReferenceTypeIds.Organizes, true, folder.NodeId);
+            }
+            else if (path == "forward")
+            {
+                harness.View.AddReference(ReferenceTypeIds.Organizes, false, node.NodeId);
+            }
+
+            StatusCode expected = path != "none"
+                ? StatusCodes.Good
+                : isServiceResult ? StatusCodes.BadDeviceFailure : StatusCodes.BadUnexpectedError;
+            Assert.That(await harness.BrowseAsync(harness.First, node).ConfigureAwait(false), Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// A Reference whose target cannot be checked is left out and does not end the Browse.
+        /// </summary>
+        [Test]
+        public async Task ReferenceThatCannotBeCheckedDoesNotEndTheBrowseAsync()
+        {
+            await using var harness = new Harness();
+            BaseObjectState broken = harness.AddLazy(harness.Second, "Broken", default);
+            harness.Second.Failures[broken.NodeId] = new InvalidOperationException("broken");
+            BaseObjectState node = await harness.AddAsync(harness.First, "Node").ConfigureAwait(false);
+            node.AddReference(ReferenceTypeIds.Organizes, true, broken.NodeId);
+            node.AddReference(ReferenceTypeIds.Organizes, true, harness.View.NodeId);
+
+            using ContinuationPoint point = harness.CreatePoint(node, 0);
+            var references = new List<ReferenceDescription>();
+            await harness.BrowsePageAsync(harness.First, point, references).ConfigureAwait(false);
+
+            Assert.That(references.ConvertAll(r => r.NodeId),
+                Is.EqualTo(new[] { (ExpandedNodeId)harness.View.NodeId }));
+        }
+
+        /// <summary>
+        /// A Node of another server is in the View for every Reference to it when the View or the
+        /// browsed Node organizes it.
+        /// </summary>
+        [TestCase("view", 1)]
+        [TestCase("source", 2)]
+        [TestCase("none", 0)]
+        public async Task RemoteMemberIsInTheViewForAllReferencesAsync(string organizer, int expected)
+        {
+            await using var harness = new Harness();
+            var remote = new ExpandedNodeId(Harness.Id("Remote", 1), "urn:remote", 1);
+            var other = new ExpandedNodeId(Harness.Id("Remote", 1), "urn:remote", 2);
+            BaseObjectState node = await harness.AddAsync(harness.First, "Node").ConfigureAwait(false);
+            node.AddReference(ReferenceTypeIds.Organizes, true, harness.View.NodeId);
+            node.AddReference(ReferenceTypeIds.HasCondition, false, remote);
+            node.AddReference(ReferenceTypeIds.HasCondition, false, other);
+            if (organizer != "none")
+            {
+                (organizer == "view" ? harness.View : (NodeState)node)
+                    .AddReference(ReferenceTypeIds.Organizes, false, remote);
+            }
+
+            using ContinuationPoint point = harness.CreatePoint(node, 0);
+            point.ReferenceTypeId = ReferenceTypeIds.References;
+            point.BrowseDirection = BrowseDirection.Forward;
+            var references = new List<ReferenceDescription>();
+            await harness.BrowsePageAsync(harness.First, point, references).ConfigureAwait(false);
+
+            Assert.That(references, Has.Count.EqualTo(expected));
+            Assert.That(references.ConvertAll(r => r.NodeId), Has.All.EqualTo(remote));
+        }
+
+        /// <summary>
+        /// An ancestor that its node manager holds only in the cache of the handle lookup leads
+        /// to the View.
+        /// </summary>
+        [Test]
+        public async Task AncestorInTheLookupCacheLeadsToTheViewAsync()
+        {
+            await using var harness = new Harness();
+            BaseObjectState folder = harness.AddLazy(harness.Second, "Folder", harness.View.NodeId);
+            harness.Second.CacheOnly.Add(folder.NodeId);
+            BaseObjectState node = await harness.AddAsync(harness.First, "Node").ConfigureAwait(false);
+            node.AddReference(ReferenceTypeIds.Organizes, true, folder.NodeId);
+
+            Assert.That(await harness.BrowseAsync(harness.First, node).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.Good));
+        }
+
+        /// <summary>
         /// Knows its parent only with the system handle of its node manager.
         /// </summary>
         private sealed class HostedNode(object handle, NodeId parentId) : BaseObjectState(null)
@@ -391,7 +495,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Provides the Nodes in <see cref="Lazy"/> only when their handle is validated.
+        /// Provides the Nodes in <see cref="Lazy"/> only when their handle is validated, and those
+        /// in <see cref="CacheOnly"/> only with the cache of the handle lookup.
         /// </summary>
         private sealed class ViewNodeManager(
             IServerInternal server,
@@ -402,14 +507,27 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             public Dictionary<NodeId, NodeState> Lazy { get; } = [];
 
+            public Dictionary<NodeId, Exception> Failures { get; } = [];
+
+            public HashSet<NodeId> CacheOnly { get; } = [];
+
             public ArrayOf<NodeId> OverriddenNodeIds { get; } = overridden.IsNull ? [] : [overridden];
 
-            public override ValueTask<NodeHandle?> GetManagerHandleAsync(
-                NodeId nodeId, CancellationToken cancellationToken = default)
+            protected override ValueTask<NodeHandle> GetManagerHandleAsync(
+                ServerSystemContext context,
+                NodeId nodeId,
+                IDictionary<NodeId, NodeState> cache,
+                CancellationToken cancellationToken = default)
             {
-                return Lazy.ContainsKey(nodeId)
-                    ? new ValueTask<NodeHandle?>(new NodeHandle { NodeId = nodeId })
-                    : base.GetManagerHandleAsync(nodeId, cancellationToken);
+                if (!Lazy.TryGetValue(nodeId, out NodeState? node))
+                {
+                    return base.GetManagerHandleAsync(context, nodeId, cache, cancellationToken);
+                }
+                if (CacheOnly.Contains(nodeId))
+                {
+                    cache[nodeId] = node;
+                }
+                return new ValueTask<NodeHandle>(new NodeHandle { NodeId = nodeId });
             }
 
             protected override ValueTask<NodeState> ValidateNodeAsync(
@@ -418,6 +536,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 IDictionary<NodeId, NodeState> cache,
                 CancellationToken cancellationToken = default)
             {
+                if (Failures.TryGetValue(handle.NodeId, out Exception? failure))
+                {
+                    throw failure;
+                }
+                if (CacheOnly.Contains(handle.NodeId))
+                {
+                    return new ValueTask<NodeState>(
+                        cache != null && cache.TryGetValue(handle.NodeId, out NodeState? cached) ? cached : null!);
+                }
                 return Lazy.TryGetValue(handle.NodeId, out NodeState? node)
                     ? new ValueTask<NodeState>(node)
                     : base.ValidateNodeAsync(context, handle, cache, cancellationToken);
