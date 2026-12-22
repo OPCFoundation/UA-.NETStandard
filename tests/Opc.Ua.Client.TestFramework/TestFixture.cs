@@ -157,7 +157,8 @@ namespace Opc.Ua.Client.TestFramework
             // identities are usable again.
             try
             {
-                ReferenceServer?.CurrentInstance?.SessionManager?.ClearAuthenticationLockouts();
+                Opc.Ua.Server.SessionManager.Resolve(ReferenceServer?.CurrentInstance?.SessionManager)?
+                    .ClearAuthenticationLockouts();
             }
             catch (Exception ex)
             {

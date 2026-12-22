@@ -55,6 +55,7 @@ namespace Opc.Ua.Gds.Tests
                             Role.SecurityAdmin,
                             Role.AuthenticatedUser
                         ]);
+                    ConfigureUsers(server);
                     server.AddNodeManager(new GdsNodeManagerFactory(gdsConfig));
                     return server;
                 })
@@ -184,6 +185,13 @@ namespace Opc.Ua.Gds.Tests
         /// Lets a fixture adjust the GDS configuration before the server starts.
         /// </summary>
         protected virtual void ConfigureGds(GlobalDiscoveryServerConfiguration configuration)
+        {
+        }
+
+        /// <summary>
+        /// Lets a fixture add users to the server before it starts.
+        /// </summary>
+        protected virtual void ConfigureUsers(ReferenceServer server)
         {
         }
 

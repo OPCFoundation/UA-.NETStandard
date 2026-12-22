@@ -251,6 +251,23 @@ namespace Opc.Ua.Server.Tests
             return InjectedSessions ?? base.GetSessions();
         }
 
+        /// <summary>
+        /// When set, <see cref="AddMandatoryRoles"/> throws it, as a failing role mapping does.
+        /// </summary>
+        public System.Exception? AddMandatoryRolesFailure { get; set; }
+
+        protected override IUserIdentity AddMandatoryRoles(
+            ISession session,
+            OperationContext context,
+            IUserIdentity effectiveIdentity)
+        {
+            if (AddMandatoryRolesFailure != null)
+            {
+                throw AddMandatoryRolesFailure;
+            }
+            return base.AddMandatoryRoles(session, context, effectiveIdentity);
+        }
+
         public IUserIdentity PublicAddMandatoryRoles(
             ISession session,
             OperationContext context,

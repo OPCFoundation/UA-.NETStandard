@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -239,22 +240,30 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// A large group whose reads take a fraction of the interval stays in one partition:
         /// splitting it would only cost CPU.
         /// </summary>
+        /// <remarks>
+        /// The group measures its cycles on a clock that only the reads advance, so each cycle
+        /// takes 30 ms of the 100 ms interval however slow the runner is. On the real clock a
+        /// loaded runner made the harness overhead or one stall look like an overrun, and the
+        /// group was split.
+        /// </remarks>
         [Test]
         public async Task GroupThatFitsItsIntervalIsNotSplitAsync()
         {
             const int kItems = 1024;
             int reads = 0;
             var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var clock = new CycleClock();
 
             // 100 ms interval: the 1 s window of 10 cycles is evaluated at least twice.
             using var harness = new Harness(kItems, 100, count =>
             {
+                clock.Advance(TimeSpan.FromMilliseconds(30));
                 if (Interlocked.Increment(ref reads) >= 25)
                 {
                     done.TrySetResult(true);
                 }
                 return Task.CompletedTask;
-            }, group => { group.MinPartitionSize = 16; group.MaxPartitions = 8; });
+            }, group => { group.MinPartitionSize = 16; group.MaxPartitions = 8; }, clock);
             await harness.StartAsync(() => done.Task.WaitAsync(TimeSpan.FromSeconds(30))).ConfigureAwait(false);
 
             Assert.That(harness.ReadSizes, Has.All.EqualTo(kItems));
@@ -298,7 +307,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             const int kItems = 1024;
             var split = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            var stopwatch = Stopwatch.StartNew();
 
             // a read of all items takes 200 ms of a 20 ms interval: 50 cycles would take 10 s.
             using var harness = new Harness(kItems, 20, async count =>
@@ -325,14 +334,23 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 int itemCount,
                 double interval,
                 Func<int, Task> onRead,
-                Action<SamplingGroup> configure)
+                Action<SamplingGroup> configure,
+                CycleClock? clock = null)
             {
                 m_server = DeterministicServerMock.Create(out m_queueFactory);
+                if (clock != null)
+                {
+                    // the sampling loop checks IsRunning once per iteration, before it waits
+                    // for the next sample: the clock catches up with the real time there.
+                    m_server.SetupGet(s => s.IsRunning).Returns(() =>
+                    {
+                        clock.Synchronize();
+                        return true;
+                    });
+                }
                 m_onRead = onRead;
-                var session = new Mock<ISession>();
-                session.SetupGet(s => s.Id).Returns(new NodeId(1));
-                session.SetupGet(s => s.EffectiveIdentity).Returns(new UserIdentity());
-                session.SetupGet(s => s.PreferredLocales).Returns([]);
+                m_session = TestSessions.Create(m_server.Object, new UserIdentity());
+                Opc.Ua.Server.Session session = m_session;
 
                 m_readCounters = new int[itemCount];
                 m_queued = new List<int>[itemCount];
@@ -357,13 +375,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
 
                 m_context = new OperationContext(
-                    new RequestHeader(), null!, RequestType.CreateMonitoredItems, RequestLifetime.None, session.Object);
+                    new RequestHeader(), null!, RequestType.CreateMonitoredItems, RequestLifetime.None, session);
                 m_group = new SamplingGroup(
                     m_server.Object,
                     nodeManager.Object,
                     [new SamplingRateGroup((int)interval, (int)interval, 4)],
                     m_context,
-                    interval);
+                    interval,
+                    savedOwnerIdentity: null,
+                    timeProvider: clock);
                 configure(m_group);
 
                 for (int ii = 0; ii < itemCount; ii++)
@@ -374,7 +394,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     item.SetupGet(m => m.MonitoredItemType).Returns(MonitoredItemTypeMask.DataChange);
                     item.SetupGet(m => m.MonitoringMode).Returns(MonitoringMode.Reporting);
                     item.SetupGet(m => m.SamplingInterval).Returns(interval);
-                    item.SetupGet(m => m.Session).Returns(session.Object);
+                    item.SetupGet(m => m.Session).Returns(session);
                     item.SetupGet(m => m.ManagerHandle).Returns(new NodeHandle { NodeId = new NodeId((uint)index, 1), Index = index });
                     item.Setup(m => m.GetReadValueId()).Returns(() => new ReadValueId
                     {
@@ -453,6 +473,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_group.Dispose();
                 m_context.Dispose();
                 m_queueFactory.Dispose();
+                m_session.Dispose();
             }
 
             private async Task ReadAsync(ReadOnlyMemory<ReadOperation> operations)
@@ -475,6 +496,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private delegate void QueueValueCallback(in DataValue value, ServiceResult error);
 
             private readonly Mock<IServerInternal> m_server;
+            private readonly Opc.Ua.Server.Session m_session;
             private readonly MonitoredItemQueueFactory m_queueFactory;
             private readonly Func<int, Task> m_onRead;
             private readonly OperationContext m_context;
@@ -485,6 +507,49 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private readonly List<int> m_readSizes = [];
             private readonly Lock m_readSizesLock = new();
             private readonly Lock m_queuedLock = new();
+        }
+
+        /// <summary>
+        /// A clock for the sampling loop that runs in real time between the cycles, so the loop
+        /// keeps its schedule, but stands still during a cycle except for the time the reads
+        /// advance it by. The duration a cycle measures is then the simulated read cost only.
+        /// </summary>
+        private sealed class CycleClock : TimeProvider
+        {
+            public override long TimestampFrequency => Stopwatch.Frequency;
+
+            public override long GetTimestamp()
+            {
+                lock (m_lock)
+                {
+                    return m_now;
+                }
+            }
+
+            /// <summary>
+            /// Moves the clock to the real time, unless the reads already moved it past it.
+            /// </summary>
+            public void Synchronize()
+            {
+                lock (m_lock)
+                {
+                    m_now = Math.Max(m_now, Stopwatch.GetTimestamp());
+                }
+            }
+
+            /// <summary>
+            /// Advances the clock by the simulated duration of a read.
+            /// </summary>
+            public void Advance(TimeSpan duration)
+            {
+                lock (m_lock)
+                {
+                    m_now += (long)(duration.TotalSeconds * Stopwatch.Frequency);
+                }
+            }
+
+            private readonly Lock m_lock = new();
+            private long m_now = Stopwatch.GetTimestamp();
         }
     }
 }

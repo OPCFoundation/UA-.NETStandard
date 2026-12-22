@@ -473,15 +473,15 @@ namespace Opc.Ua.Server
             NodeId sessionId,
             ref Dictionary<NodeId, ISession>? customSessions)
         {
-            if (SessionManager.TryGetStockRegistration(sessions, recorded, out bool registered))
+            if (SessionManager.TryGetRegistration(sessions, recorded, out bool registered))
             {
                 return registered && recorded.Activated && !SessionTermination.IsClosingOrClaimed(recorded)
                     ? recorded
                     : null;
             }
 
-            // A custom manager may override GetSessions or register its sessions differently, and may replace a
-            // session object under the same identifier.
+            // A session manager view that is not a SessionManager answers through its session list, and may list
+            // another session object under the same identifier.
             if (customSessions is null)
             {
                 customSessions = [];

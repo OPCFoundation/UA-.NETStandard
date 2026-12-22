@@ -321,7 +321,7 @@ namespace Opc.Ua.Server
             {
                 if (m_ownsSessionManager)
                 {
-                    m_sessionManager?.Dispose();
+                    (m_sessionManager as IDisposable)?.Dispose();
                 }
             }
             catch (Exception exception)
@@ -1612,7 +1612,9 @@ namespace Opc.Ua.Server
                 // The Session is marked closing for good, so it must not be left registered and
                 // serving when a NodeManager or the SubscriptionManager fails to tear its state
                 // down. The original failure still propagates to the caller.
-                await SessionManager.CloseSessionAsync(sessionId, closeCancellationToken).ConfigureAwait(false);
+                await Opc.Ua.Server.SessionManager.Require(SessionManager)
+                    .CloseSessionAsync(sessionId, closeCancellationToken)
+                    .ConfigureAwait(false);
             }
 
             return true;

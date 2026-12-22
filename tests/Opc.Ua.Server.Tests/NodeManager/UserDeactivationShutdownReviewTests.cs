@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Server.UserManagement;
 using Opc.Ua.Tests;
 
@@ -42,7 +43,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             };
             using var data = new ServerInternalData(
                 new ServerProperties(), configuration, ServiceMessageContext.Create(telemetry));
-            var sessions = new Mock<ISessionManager>();
+            var sessions = new Mock<SessionManager>(data, configuration);
             var subscriptions = new Mock<ISubscriptionManager>();
             data.SetSessionManager(sessions.Object, subscriptions.Object);
             data.SetMonitoredItemQueueFactory(new MonitoredItemQueueFactory(telemetry));
@@ -63,22 +64,28 @@ namespace Opc.Ua.Server.Tests.NodeManager
             data.SetNodeManager(master);
             using var allowClose = new ManualResetEventSlim();
             var closeReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            // the deactivation blocks while it reads the user of the session, once armed.
+            bool armed = false;
             var identity = new Mock<IUserIdentity>();
-            identity.SetupGet(value => value.DisplayName).Returns("bob");
+            identity.SetupGet(value => value.DisplayName).Returns(() =>
+            {
+                if (Volatile.Read(ref armed))
+                {
+                    closeReady.TrySetResult(true);
+                    if (!allowClose.Wait(TimeSpan.FromSeconds(10)))
+                    {
+                        throw new TimeoutException("The test did not release the deactivation callback.");
+                    }
+                }
+                return "bob";
+            });
             // Only sessions that logged in as the UserManagement user are revoked (S6-6).
             identity.SetupGet(value => value.TokenType).Returns(UserTokenType.UserName);
-            var session = new Mock<ISession>();
+            // matched by the identity's user name, which the deactivation reads while it blocks.
+            identity.SetupGet(value => value.TokenHandler).Returns(new AnonymousIdentityTokenHandler());
             var sessionId = new NodeId("revoked-session", 1);
-            session.SetupGet(value => value.Id).Returns(sessionId);
-            session.SetupGet(value => value.Identity).Returns(() =>
-            {
-                closeReady.TrySetResult(true);
-                if (!allowClose.Wait(TimeSpan.FromSeconds(10)))
-                {
-                    throw new TimeoutException("The test did not release the deactivation callback.");
-                }
-                return identity.Object;
-            });
+            using Opc.Ua.Server.Session session = TestSessions.Create(data, identity.Object, sessionId: sessionId);
+            Volatile.Write(ref armed, true);
             Task shutdown = Task.CompletedTask;
             Task repeatedShutdown = Task.CompletedTask;
             Task<ServiceResult> change = Task.FromResult(ServiceResult.Good);
@@ -92,7 +99,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(state, Is.Not.Null);
                 int snapshots = 0;
                 sessions.Setup(value => value.GetSessions())
-                    .Returns(() => Interlocked.Increment(ref snapshots) == 1 ? [session.Object] : []);
+                    .Returns(() => Interlocked.Increment(ref snapshots) == 1 ? [session] : []);
                 if (removeUser)
                 {
                     change = RemoveUserAsync(state, telemetry);
@@ -131,7 +138,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 subscriptions.Verify(value => value.SessionClosingAsync(
                     It.IsAny<OperationContext>(), sessionId, true, CancellationToken.None), Times.Once);
                 sessions.Verify(value => value.CloseSessionAsync(sessionId, CancellationToken.None), Times.Once);
-                session.Verify(value => value.Dispose(), Times.Never);
+                Assert.That(session.IsDisposed, Is.False);
             }
             finally
             {

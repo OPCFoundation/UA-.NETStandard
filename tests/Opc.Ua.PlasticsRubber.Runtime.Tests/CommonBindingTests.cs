@@ -248,6 +248,62 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
         }
 
         /// <summary>
+        /// A queued request is cancelled by disposal even when the active request releases the gate
+        /// before the cancelled gate wait is observed.
+        /// </summary>
+        /// <remarks>
+        /// SemaphoreSlim observes a cancelled wait on a thread pool hop and still grants the gate
+        /// when it was released first. Disposing on a thread without a synchronization context lets
+        /// the active request finish inline inside the cancellation, so it often releases the gate
+        /// before that hop runs. Before the fix the queued request then reported BadInvalidState.
+        /// </remarks>
+        [Test]
+        public async Task QueuedRequestGrantedTheGateAfterDisposalIsCancelledAsync()
+        {
+            StartDeviceState node = CreateStartDevice();
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var provider = new Mock<IStartDeviceProvider>(MockBehavior.Strict);
+            provider.Setup(value => value.StartAsync(
+                It.IsAny<PlasticsRubberRequestContext>(), It.IsAny<CancellationToken>()))
+                .Returns(async (PlasticsRubberRequestContext _, CancellationToken ct) =>
+                {
+                    entered.TrySetResult(true);
+                    // completes inline in the cancellation callback.
+                    var stopped = new TaskCompletionSource<bool>();
+                    using (ct.Register(() => stopped.TrySetCanceled(ct)))
+                    {
+                        await stopped.Task.ConfigureAwait(false);
+                    }
+                });
+            await using var binding = new StartDeviceBinding(node, m_context, provider.Object, AllowAccess());
+            MethodState start = node.StartRequest!;
+            MethodCallHandler handler = start.OnCall!;
+            Task<ServiceResult> active = handler(
+                new NodeCallbackContext(m_context), new MethodCall(start, node.NodeId, [], [])).AsTask();
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            Task<ServiceResult> queued = handler(
+                new NodeCallbackContext(m_context), new MethodCall(start, node.NodeId, [], [])).AsTask();
+
+            SynchronizationContext? testContext = SynchronizationContext.Current;
+            Task disposal;
+            SynchronizationContext.SetSynchronizationContext(null);
+            try
+            {
+                disposal = binding.DisposeAsync().AsTask();
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(testContext);
+            }
+            await disposal.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+            await Assert.CatchAsync<OperationCanceledException>(async () => await active.ConfigureAwait(false));
+            await Assert.CatchAsync<OperationCanceledException>(async () => await queued.ConfigureAwait(false));
+            provider.Verify(value => value.StartAsync(
+                It.IsAny<PlasticsRubberRequestContext>(), It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
         /// A handler may not be called against a different instance that happens to expose the same method.
         /// </summary>
         [Test]
