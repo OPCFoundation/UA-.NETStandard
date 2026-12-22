@@ -900,7 +900,8 @@ namespace Opc.Ua.RobotIntent.Server
             NodeId? sessionId,
             string missionId,
             uint missionUpdateId,
-            ArrayOf<MissionStepDataType> steps)
+            ArrayOf<MissionStepDataType> steps,
+            ArrayOf<MissionTransitionDataType> transitions = default)
         {
             if (context == null)
             {
@@ -948,6 +949,13 @@ namespace Opc.Ua.RobotIntent.Server
                 {
                     return new MissionUpdateOutcome(MissionUpdateResultEnum.Rejected,
                         ordering.Message ?? "The replacement steps are not valid.");
+                }
+                if (m_options.MissionBranchingSupported &&
+                    !transitions.Equals(entry.Mission.Transitions))
+                {
+                    return new MissionUpdateOutcome(
+                        MissionUpdateResultEnum.Rejected,
+                        "Changing the mission transition graph during a horizon update is not supported.");
                 }
                 Check graph = MissionRules.ValidateTransitions(steps, entry.Mission.Transitions);
                 if (!graph.Ok)
@@ -2783,6 +2791,7 @@ namespace Opc.Ua.RobotIntent.Server
             DriveProgramState(context, node, previous, state);
             UpdateProgramDiagnosticTransition(context, node, DateTime.UtcNow);
             node.ClearChangeMasks(context, true);
+            PublishActiveMissions(context);
         }
 
         private void CompleteLocked(ISystemContext context, IntentEntry entry, IntentOutcome outcome)
@@ -2974,8 +2983,12 @@ namespace Opc.Ua.RobotIntent.Server
             SetValue(Controller.Ready, IsReadyLocked());
             SetValue(Controller.ControlOwner, ControlOwner ?? global::Opc.Ua.NodeId.Null);
             SetValue(Controller.MaxQueueDepth, m_options.MaxQueueDepth);
-            SetValue(Controller.ActiveIntent, m_current?.Node?.NodeId ?? NodeId.Null);
-            SetActiveMission(context, ActiveMissionNodeId());
+            NodeId activeIntent = m_current is { State: ExecutionStateEnum.Executing or ExecutionStateEnum.Cancelling }
+                ? m_current.Node?.NodeId ?? NodeId.Null
+                : NodeId.Null;
+            SetValue(Controller.ActiveIntent, activeIntent);
+            SetValue(Controller.ActiveIntents, activeIntent.IsNull ? ArrayOf.Empty<NodeId>() : [activeIntent]);
+            PublishActiveMissions(context);
             Controller.ClearChangeMasks(context, true);
         }
 
@@ -2999,37 +3012,22 @@ namespace Opc.Ua.RobotIntent.Server
             UpdateSafetyState(context, status);
         }
 
-        private NodeId ActiveMissionNodeId()
+        private void PublishActiveMissions(ISystemContext context)
         {
-            if (m_current == null ||
-                string.IsNullOrEmpty(m_current.MissionId) ||
-                !m_missions.TryGetValue(m_current.MissionId, out MissionEntry? mission))
+            var active = new List<NodeId>();
+            foreach (MissionEntry mission in m_missions.Values)
             {
-                return NodeId.Null;
+                if (mission.Node is { } node &&
+                    (MapToProgramState(mission.State) == StateRunning ||
+                     mission.State == ExecutionStateEnum.WaitingForRelease))
+                {
+                    active.Add(node.NodeId);
+                }
             }
-            return mission.Node?.NodeId ?? NodeId.Null;
-        }
-
-        private void SetActiveMission(ISystemContext context, NodeId value)
-        {
-            var browseName = new QualifiedName("ActiveMission", Controller.BrowseName.NamespaceIndex);
-            if (Controller.FindChild(context, browseName) is BaseDataVariableState<NodeId> typed)
-            {
-                SetValue(typed, value);
-                typed.ClearChangeMasks(context, false);
-                return;
-            }
-            if (Controller.FindChild(context, browseName) is PropertyState<NodeId> property)
-            {
-                SetValue(property, value);
-                property.ClearChangeMasks(context, false);
-                return;
-            }
-            if (Controller.FindChild(context, browseName) is BaseDataVariableState variable)
-            {
-                variable.Value = value;
-                variable.ClearChangeMasks(context, false);
-            }
+            SetValue(Controller.ActiveMissions, [.. active]);
+            SetValue(Controller.ActiveMission, active.Count == 1 ? active[0] : NodeId.Null);
+            Controller.ActiveMissions?.ClearChangeMasks(context, false);
+            Controller.ActiveMission?.ClearChangeMasks(context, false);
         }
 
         /// <summary>
@@ -3218,6 +3216,7 @@ namespace Opc.Ua.RobotIntent.Server
                     {
                         ServiceResult = ServiceResult.Good,
                         Accepted = admission.Accepted,
+                        NewIntentId = admission.IntentId,
                         Operation = admission.Operation,
                         Failure = admission.Failure,
                         Message = new LocalizedText(admission.Message ?? string.Empty)
@@ -3248,10 +3247,16 @@ namespace Opc.Ua.RobotIntent.Server
             }
             if (Controller.UpdateMission is { } updateMission)
             {
-                updateMission.OnCall = (callContext, method, objectId, missionId, updateId, steps) =>
+                updateMission.OnCall = (callContext, method, objectId, missionId, updateId, steps, transitions) =>
                 {
                     ISystemContext ctx = callContext.SystemContext;
-                    MissionUpdateOutcome outcome = UpdateMission(context, SessionOf(ctx), missionId, updateId, steps);
+                    MissionUpdateOutcome outcome = UpdateMission(
+                        context,
+                        SessionOf(ctx),
+                        missionId,
+                        updateId,
+                        steps,
+                        transitions);
                     return new ValueTask<UpdateMissionMethodStateResult>(new UpdateMissionMethodStateResult
                     {
                         ServiceResult = ServiceResult.Good,

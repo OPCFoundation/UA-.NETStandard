@@ -231,12 +231,19 @@ namespace Opc.Ua.Robotics.Intent.Tests
             {
                 Assert.That(secondResult.Accepted, Is.False);
                 Assert.That(secondResult.Failure, Is.EqualTo(IntentFailureEnum.ControlNotOwned));
+                Assert.That(secondResult.IntentId, Is.Empty);
+                Assert.That(secondResult.Operation.IsNull, Is.True);
+                Assert.That(secondResult.Message.Text, Is.Not.Null.And.Not.Empty);
                 Assert.That(readWhileRefused.Lookups.Axes, Has.Count.EqualTo(6));
                 Assert.That(accepted.Accepted, Is.True);
                 Assert.That(modeRefusal.Accepted, Is.False);
                 Assert.That(modeRefusal.Failure, Is.EqualTo(IntentFailureEnum.NotPermittedInMode));
+                Assert.That(modeRefusal.IntentId, Is.Empty);
+                Assert.That(modeRefusal.Operation.IsNull, Is.True);
                 Assert.That(invalid.Accepted, Is.False);
                 Assert.That(invalid.Failure, Is.EqualTo(IntentFailureEnum.ParameterInvalid));
+                Assert.That(invalid.IntentId, Is.Empty);
+                Assert.That(invalid.Operation.IsNull, Is.True);
                 Assert.That(invalid.Message.Text, Is.Not.Empty);
             });
         }
