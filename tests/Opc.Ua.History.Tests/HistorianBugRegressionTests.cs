@@ -59,7 +59,8 @@ namespace Opc.Ua.History.Tests
             DateTime seededAt = m_retentionClock.GetUtcNow().UtcDateTime;
             StatusCode deleted = await client.DeleteRawAsync(
                 nodeId, seededAt.AddDays(-1), seededAt.AddDays(1)).ConfigureAwait(false);
-            Assert.That(StatusCode.IsGood(deleted), Is.True);
+            // BadNoData: the first case starts with an empty archive.
+            Assert.That(deleted, Is.EqualTo(StatusCodes.Good).Or.EqualTo(StatusCodes.BadNoData));
             ArrayOf<StatusCode> inserted = await client.InsertAsync(
                 nodeId,
                 [

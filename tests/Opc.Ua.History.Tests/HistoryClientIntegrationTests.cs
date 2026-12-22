@@ -703,6 +703,44 @@ namespace Opc.Ua.History.Tests
         }
 
         /// <summary>
+        /// Verifies that a raw or modified deletion returns Good while the range
+        /// holds entries and BadNoData once it is empty (Part 11 6.9.5.2 and 6.9.5.3).
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DeleteRawOfEmptyRangeReturnsBadNoDataAsync(bool isDeleteModified)
+        {
+            var client = new HistoryClient(Session);
+            DateTime timestamp = DateTime.UtcNow.AddYears(-10).AddSeconds(isDeleteModified ? 361 : 351);
+            DateTime endTime = timestamp.AddMilliseconds(1);
+
+            // The insert is logged as a modification, so both kinds of history hold an entry.
+            ArrayOf<StatusCode> inserted = await client.InsertAsync(
+                m_doubleNodeId,
+                [
+                    new DataValue(
+                        new Variant(42.0),
+                        StatusCodes.Good,
+                        sourceTimestamp: timestamp,
+                        serverTimestamp: timestamp)
+                ]).ConfigureAwait(false);
+            Assert.That(inserted.ToArray(), Is.EqualTo(new StatusCode[] { StatusCodes.GoodEntryInserted }));
+
+            StatusCode first = await client.DeleteRawAsync(
+                m_doubleNodeId, timestamp, endTime, isDeleteModified).ConfigureAwait(false);
+            StatusCode second = await client.DeleteRawAsync(
+                m_doubleNodeId, timestamp, endTime, isDeleteModified).ConfigureAwait(false);
+
+            if (isDeleteModified)
+            {
+                await client.DeleteRawAsync(m_doubleNodeId, timestamp, endTime).ConfigureAwait(false);
+            }
+
+            Assert.That(first, Is.EqualTo(StatusCodes.Good));
+            Assert.That(second, Is.EqualTo(StatusCodes.BadNoData));
+        }
+
+        /// <summary>
         /// Verifies that at-time history deletion removes values at the requested timestamps.
         /// </summary>
         [Test]

@@ -64,10 +64,10 @@ namespace Opc.Ua.Server.Tests.Historian
         // ─── DeleteRawAsync – no archive ────────────────────────────────────
 
         /// <summary>
-        /// Verifies that raw deletion on an unregistered node returns GoodNoData.
+        /// Verifies that raw deletion on an unregistered node returns BadNoData (Part 11 6.9.5.2).
         /// </summary>
         [Test]
-        public async Task DeleteRawAsyncReturnsGoodNoDataWhenNodeNotRegisteredAsync()
+        public async Task DeleteRawAsyncReturnsBadNoDataWhenNodeNotRegisteredAsync()
         {
             using var provider = new InMemoryHistorianProvider(
                 new InMemoryHistorianOptions(),
@@ -82,7 +82,7 @@ namespace Opc.Ua.Server.Tests.Historian
                 isDeleteModified: false,
                 CancellationToken.None).ConfigureAwait(false);
 
-            Assert.That(outcome.OperationResults[0], Is.EqualTo(StatusCodes.GoodNoData));
+            Assert.That(outcome.OperationResults[0], Is.EqualTo(StatusCodes.BadNoData));
         }
 
         // ─── DeleteRawAsync – isDeleteModified=true ──────────────────────────
@@ -123,10 +123,10 @@ namespace Opc.Ua.Server.Tests.Historian
         }
 
         /// <summary>
-        /// Verifies that deleting from an empty modification log returns GoodNoData.
+        /// Verifies that deleting from an empty modification log returns BadNoData (Part 11 6.9.5.3).
         /// </summary>
         [Test]
-        public async Task DeleteRawAsyncWithIsDeleteModifiedTrueReturnsGoodNoDataWhenModifiedLogIsEmptyAsync()
+        public async Task DeleteRawAsyncWithIsDeleteModifiedTrueReturnsBadNoDataWhenModifiedLogIsEmptyAsync()
         {
             using var provider = new InMemoryHistorianProvider(
                 new InMemoryHistorianOptions(),
@@ -144,7 +144,7 @@ namespace Opc.Ua.Server.Tests.Historian
                 (DateTimeUtc)BaseTime.AddMinutes(-2), (DateTimeUtc)BaseTime.AddMinutes(-1),
                 isDeleteModified: true, CancellationToken.None).ConfigureAwait(false);
 
-            Assert.That(outcome.OperationResults[0], Is.EqualTo(StatusCodes.GoodNoData));
+            Assert.That(outcome.OperationResults[0], Is.EqualTo(StatusCodes.BadNoData));
         }
 
         // ─── DeleteRawAsync – start > end swap ──────────────────────────────
