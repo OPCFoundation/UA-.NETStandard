@@ -2391,7 +2391,17 @@ namespace Opc.Ua.Bindings
 
             Volatile.Write(
                 ref m_terminalWrite,
-                SendInlineAsync(transport, chunk, buffer.GetArray(), GetErrorDelay(transport)?.Elapsed));
+                new TerminalWrite(
+                    transport,
+                    SendInlineAsync(transport, chunk, buffer.GetArray(), GetErrorDelay(transport)?.Elapsed)));
+        }
+
+        private Task? GetTerminalWrite(IUaSCByteTransport transport)
+        {
+            // the send on an earlier transport does not concern the one of a reconnect.
+            return Volatile.Read(ref m_terminalWrite) is { } write && ReferenceEquals(write.Transport, transport)
+                ? write.Completion
+                : null;
         }
 
         /// <summary>
@@ -2444,7 +2454,7 @@ namespace Opc.Ua.Bindings
                     return;
                 }
                 transport = detached.Transport;
-                if (Volatile.Read(ref m_terminalWrite) == null)
+                if (GetTerminalWrite(transport) == null)
                 {
                     // No Error message waits for the delay.
                     CloseDelayedTransport(transport, detached);
@@ -2463,7 +2473,7 @@ namespace Opc.Ua.Bindings
                 return;
             }
 
-            Task? pending = Volatile.Read(ref m_terminalWrite);
+            Task? pending = GetTerminalWrite(transport);
             if (delay is null or { Elapsed.IsCompleted: true } && pending is null or { IsCompleted: true })
             {
                 CloseDelayedTransport(transport, delay);
@@ -3484,7 +3494,12 @@ namespace Opc.Ua.Bindings
         /// <summary>
         /// The terminal error message send of <see cref="WriteMessageInline"/>.
         /// </summary>
-        private Task? m_terminalWrite;
+        private TerminalWrite? m_terminalWrite;
+
+        /// <summary>
+        /// A terminal error message send and the transport it was started on.
+        /// </summary>
+        private sealed record TerminalWrite(IUaSCByteTransport Transport, Task Completion);
 
         /// <summary>
         /// The delay set with <see cref="SetErrorDelay"/>.
