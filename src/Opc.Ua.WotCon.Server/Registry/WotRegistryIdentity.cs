@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using Opc.Ua.XRegistry;
 
 namespace Opc.Ua.WotCon.Server.Registry
 {
@@ -96,7 +97,7 @@ namespace Opc.Ua.WotCon.Server.Registry
         /// <param name="snapshot">The WoT registry snapshot.</param>
         public static void ValidateSnapshot(WotRegistrySnapshot snapshot)
         {
-            var groupIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var groupIds = new HashSet<string>(RegistryTextFolding.AsciiTokenComparer);
             var catalogues = new HashSet<(WoTDocumentKindEnum, string)>();
             foreach (KeyValuePair<string, WotResourceGroup> entry in snapshot.Groups)
             {
@@ -116,7 +117,7 @@ namespace Opc.Ua.WotCon.Server.Registry
                 {
                     throw new InvalidDataException("The registry catalogue authority map is invalid or contradictory.");
                 }
-                var resourceIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var resourceIds = new HashSet<string>(RegistryTextFolding.AsciiTokenComparer);
                 var sources = new HashSet<string>(StringComparer.Ordinal);
                 foreach (KeyValuePair<string, WotResource> resourceEntry in group.Resources)
                 {
@@ -133,7 +134,7 @@ namespace Opc.Ua.WotCon.Server.Registry
                     {
                         throw new InvalidDataException("The registry resource authority map is missing or duplicated.");
                     }
-                    var versionIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var versionIds = new HashSet<string>(RegistryTextFolding.AsciiTokenComparer);
                     foreach (WotResourceVersion version in resource.Versions)
                     {
                         if (!versionIds.Add(version.VersionId) ||
