@@ -179,14 +179,9 @@ namespace Opc.Ua.History.Tests.Compliance
                     continue;
                 }
 
-                // the Partial bit depends on whether the late bound arrived before the interval was
-                // published; the count does not.
                 Assert.That((DateTime)delivered[0].ServerTimestamp, Is.EqualTo(to), at);
                 Assert.That(StatusCode.IsGood(delivered[0].StatusCode), Is.True, $"{at}: {delivered[0].StatusCode}");
-                Assert.That(
-                    delivered[0].StatusCode.AggregateBits & ~AggregateBits.Partial,
-                    Is.EqualTo(AggregateBits.Calculated),
-                    at);
+                Assert.That(delivered[0].StatusCode.AggregateBits, Is.EqualTo(AggregateBits.Calculated), at);
                 Assert.That(delivered[0].WrappedValue.TryGetValue(out int count), Is.True, $"{at}: not an Int32");
                 Assert.That(count, Is.EqualTo(annotations.Count(a => a >= from && a < to)), at);
             }
