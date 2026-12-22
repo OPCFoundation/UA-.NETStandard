@@ -241,37 +241,6 @@ namespace Opc.Ua.OpenUsd.Client
         }
 
         /// <summary>
-        /// Preflights the complete set of encoded paths using the default BrowseName source.
-        /// </summary>
-        private async Task<List<string>> ResolveStaticManyPrimPathsAsync(
-            ComponentInfo component, string scope, List<ReferenceDescription> members, CancellationToken ct)
-        {
-            if (!component.TargetPrimNameSourceProperty.IsNull)
-            {
-                Variant value = await ReadGoodComponentPropertyValueAsync(component.TargetPrimNameSourceProperty, ct)
-                    .ConfigureAwait(false);
-                if (!value.TryGetValue(out string source) ||
-                    !string.Equals(source, "BrowseName", StringComparison.Ordinal))
-                {
-                    throw new ServiceResultException(StatusCodes.BadNotSupported);
-                }
-            }
-            var paths = new List<string>(members.Count);
-            var used = new HashSet<string>(StringComparer.Ordinal);
-            int maxLength = UsdFileSink.MaxPrimPathLength - scope.Length - 1;
-            foreach (ReferenceDescription member in members)
-            {
-                string name = EncodeComponentPrimName(member.BrowseName.Name ?? string.Empty, maxLength);
-                if (!used.Add(name))
-                {
-                    throw new ServiceResultException(StatusCodes.BadTooManyMatches);
-                }
-                paths.Add(scope + "/" + name);
-            }
-            return paths;
-        }
-
-        /// <summary>
         /// Encodes the frozen portable prim name without dropping punctuation or namespace-independent bytes.
         /// </summary>
         private static string EncodeComponentPrimName(string name, int maxLength)
