@@ -227,7 +227,10 @@ namespace Opc.Ua.Vision.Server.Builders
             {
                 throw new ArgumentNullException(nameof(transform));
             }
-            m_frame.CreateOrReplaceTransform(m_context.Context, null);
+            var variable = m_frame.CreateOrReplaceTransform(m_context.Context, null);
+            variable.DataType = ExpandedNodeId.ToNodeId(
+                Perception.DataTypeIds.VisionPose3DDataType, m_context.Context.NamespaceUris);
+            variable.ValueRank = ValueRanks.Scalar;
             var pose = new VisionPose3DDataType
             {
                 FrameId = string.IsNullOrEmpty(transform.FrameId) ? m_parentFrameId : transform.FrameId,
@@ -235,7 +238,7 @@ namespace Opc.Ua.Vision.Server.Builders
                 Orientation = transform.Orientation,
                 Covariance = transform.Covariance
             };
-            m_frame.Transform!.Value = pose;
+            variable.Value = pose;
             m_transform = pose;
             return this;
         }
@@ -387,9 +390,7 @@ namespace Opc.Ua.Vision.Server.Builders
         {
             if (!mountNodeId.IsNull)
             {
-                Sensor.AddReference(
-                    VisionSensorBuilderBase<TSelf, TSensor>.VisionReferenceTypeIds(BuildContext, "MountedOn"),
-                    false, mountNodeId);
+                m_mountNodeId = mountNodeId;
             }
             return Self;
         }
@@ -562,13 +563,17 @@ namespace Opc.Ua.Vision.Server.Builders
             }
 
             Registry.AddSensor(registration);
-            if (!string.IsNullOrEmpty(m_frameId) &&
+            NodeId mountNodeId = m_mountNodeId;
+            if (mountNodeId.IsNull && !string.IsNullOrEmpty(m_frameId) &&
                 Registry.TryGetFrameByFrameId(m_frameId, out FrameRegistration? mountFrame) &&
                 mountFrame != null)
             {
-                Sensor.AddReference(
-                    VisionSensorBuilderBase<TSelf, TSensor>.VisionReferenceTypeIds(BuildContext, "MountedOn"),
-                    false, mountFrame.NodeId);
+                mountNodeId = mountFrame.NodeId;
+            }
+            if (!mountNodeId.IsNull)
+            {
+                BuildContext.EnqueueMount(Sensor, mountNodeId,
+                    VisionSensorBuilderBase<TSelf, TSensor>.VisionReferenceTypeIds(BuildContext, "MountedOn"));
             }
             if (Sensor.Media is VisionMediaManagementState media)
             {
@@ -629,6 +634,7 @@ namespace Opc.Ua.Vision.Server.Builders
         private VisionSensorModalityEnum m_modality;
         private VisionRealityKindEnum m_realityKind = VisionRealityKindEnum.Physical;
         private string m_frameId = string.Empty;
+        private NodeId m_mountNodeId;
         private IVisionMediaProvider? m_mediaProvider;
     }
 

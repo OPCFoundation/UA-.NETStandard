@@ -914,11 +914,11 @@ leaves them unset, the builders publish these defaults:
 - For calibrations, an unknown `PerformedAt` (the null `DateTime`) and `Valid` `true`.
 - The null `NodeId` for the `SourceFrame`, `TargetFrame`, `Sensor` and `Deployment` references.
 
-`WithFrameId(frameId)` also adds a `MountedOn` reference to the
-`CoordinateFrameType` instance with the matching `FrameId` when one has
-been registered under `Vision/Frames`. This is the recommended way to
-attach a sensor to a frame; `MountedOn(NodeId)` and `HasScenePrim(NodeId)`
-are the fallbacks for mounts that are not vision frames.
+`WithFrameId(frameId)` infers a `MountedOn` reference to the matching
+`CoordinateFrameType` under `Vision/Frames`. An explicit `MountedOn(NodeId)`
+replaces that inferred mount. A mount between nodes registered in the same
+manager is browsable in both directions. `HasScenePrim(NodeId)` identifies
+the corresponding OpenUSD prim; it does not set the sensor's mount.
 
 ### Pipelines
 
