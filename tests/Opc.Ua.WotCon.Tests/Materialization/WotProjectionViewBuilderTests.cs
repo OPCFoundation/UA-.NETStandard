@@ -98,20 +98,26 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         }
 
         /// <summary>
-        /// Verifies that projection of a projection organizes the nodes the ultimate sources materialized.
+        /// Verifies that published provenance cannot redirect native View membership.
         /// </summary>
         [Test]
-        public async Task ProjectionOfAProjectionOrganizesTheNodesTheUltimateSourcesMaterialized()
+        public async Task ProjectionOfAProjectionOrganizesAdmittedSourcesNotPublishedProvenance()
         {
             // The index knows only the real source: an intermediate projection
             // materializes a View, never Nodes, so it is absent by construction.
             var index = new MapNodeIndex(new Dictionary<string, NodeId>(StringComparer.Ordinal)
             {
                 ["urn:sourceA#alpha"] = s_alphaNode,
-                ["urn:sourceA#beta"] = s_betaNode
+                ["urn:sourceA#beta"] = s_betaNode,
+                ["urn:archive#alpha"] = s_gammaNode
             });
+            string source = SourceA.Replace(
+                "\"alpha\": {",
+                "\"alpha\": { \"uav:resolvedFrom\": \"urn:archive#/properties/alpha\",",
+                StringComparison.Ordinal);
+            Assert.That(source, Is.Not.EqualTo(SourceA));
             WotProjectionViewBuilder builder = Builder(index,
-                ("urn:sourceA", SourceA),
+                ("urn:sourceA", source),
                 ("urn:view:simple", SimpleProjection));
 
             WotViewProjectionResult result = await Build(builder, ProjectionOverProjection).ConfigureAwait(false);

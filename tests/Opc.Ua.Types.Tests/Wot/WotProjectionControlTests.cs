@@ -299,10 +299,17 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         /// <summary>
-        /// Verifies that prefix capitalizes the first unicode scalar without changing the remainder.
+        /// Verifies frozen Unicode 15 first-code-point mapping on actual bulk selections.
         /// </summary>
-        [Test]
-        public async Task PrefixCapitalizesTheFirstUnicodeScalarWithoutChangingTheRemainder()
+        [TestCase("\U00010428MixedCase", "\U00010400MixedCase")]
+        [TestCase("\u00DFeta", "SSeta")]
+        [TestCase("\u019Btail", "\u019Btail")]
+        [TestCase("\u1C8Apump", "\u1C8Apump")]
+        [TestCase("e\u0301CO", "E\u0301CO")]
+        [TestCase("istanbul", "Istanbul")]
+        [SetCulture("tr-TR")]
+        public async Task PrefixAppliesFrozenUnicodeUppercaseWithoutChangingTheRemainder(
+            string sourceName, string expectedName)
         {
             JsonObject projection = Projection();
             projection["uav:projects"]![0]!["uav:selectAll"] = true;
@@ -312,7 +319,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 ["@type"] = "Thing",
                 ["properties"] = new JsonObject
                 {
-                    ["\U00010428MixedCase"] = new JsonObject { ["type"] = "integer" }
+                    [sourceName] = new JsonObject { ["type"] = "integer" }
                 }
             };
             var source = new Mock<IWotThingResolver>();
@@ -326,8 +333,7 @@ namespace Opc.Ua.Types.Tests.Wot
             using WotDocument? resolved = result.Value;
 
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
-            Assert.That(resolved.Required().Properties.Keys, Is.EqualTo(s_expectedPrefixedNames));
-            Assert.That(sourceDocument["properties"]!["\U00010428MixedCase"], Is.Not.Null);
+            Assert.That(resolved.Required().Properties.Keys.Single(), Is.EqualTo("selected" + expectedName));
         }
 
         private static JsonObject Projection()
@@ -351,6 +357,5 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         private static readonly string[] s_expectedTypes = ["urn:Sensor", "urn:Calibrated"];
-        private static readonly string[] s_expectedPrefixedNames = ["selected\U00010400MixedCase"];
     }
 }

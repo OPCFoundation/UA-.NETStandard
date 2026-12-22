@@ -23,6 +23,7 @@
     <InternalsVisibleTo Include="Opc.Ua.Machinery.Server" />
     <InternalsVisibleTo Include="Opc.Ua.Redundancy.Server" />
     <InternalsVisibleTo Include="Opc.Ua.Server" />
+    <InternalsVisibleTo Include="Opc.Ua.WotCon.Server" />
     <InternalsVisibleTo Include="Opc.Ua.Scales.Server" />
     <InternalsVisibleTo Include="Opc.Ua.Scales.Tests" />
     <InternalsVisibleTo Include="Opc.Ua.Types.Tests" />
@@ -58,5 +59,6 @@
   <Target Name="GetPackagingOutputs" />
   <ItemGroup>
     <None Include="NugetREADME.md" Pack="true" PackagePath="\" />
+    <None Update="Wot\Unicode15-NOTICE.md" Pack="true" PackagePath="licenses\Unicode15-NOTICE.md" />
   </ItemGroup>
 </Project>
