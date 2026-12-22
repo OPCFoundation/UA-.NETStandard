@@ -227,6 +227,42 @@ namespace Opc.Ua.Server
             return [.. m_subscriptions.Values];
         }
 
+        /// <summary>
+        /// The subscription manager that runs the publish pipeline for a subscription
+        /// manager view.
+        /// </summary>
+        /// <remarks>
+        /// The only place the server tells a <see cref="SubscriptionManager"/> from another
+        /// <see cref="ISubscriptionManager"/>.
+        /// </remarks>
+        /// <param name="manager">The subscription manager view.</param>
+        /// <returns>
+        /// The subscription manager, or <c>null</c> for an <see cref="ISubscriptionManager"/>
+        /// that does not derive from <see cref="SubscriptionManager"/> (a test double).
+        /// </returns>
+        internal static SubscriptionManager? Resolve(ISubscriptionManager? manager)
+        {
+            return manager as SubscriptionManager;
+        }
+
+        /// <summary>
+        /// The subscription manager that runs the publish pipeline for a subscription
+        /// manager view.
+        /// </summary>
+        /// <param name="manager">The subscription manager view the server is bound to.</param>
+        /// <returns>The subscription manager.</returns>
+        /// <exception cref="ServiceResultException">
+        /// <see cref="StatusCodes.BadInternalError"/> when the view does not derive from
+        /// <see cref="SubscriptionManager"/>.
+        /// </exception>
+        internal static SubscriptionManager Require(ISubscriptionManager? manager)
+        {
+            return Resolve(manager) ?? throw ServiceResultException.Create(
+                StatusCodes.BadInternalError,
+                "The subscription manager {0} does not derive from SubscriptionManager.",
+                manager?.GetType().Name ?? "null");
+        }
+
         /// <inheritdoc/>
         public bool TryGetSubscription(uint id, [NotNullWhen(true)] out ISubscription? subscription)
         {
@@ -410,7 +446,7 @@ namespace Opc.Ua.Server
             }
             var subscriptionsToStore = new List<IStoredSubscription>();
 
-            foreach (ISubscription subscription in m_subscriptions.Values)
+            foreach (ISubscriptionPublishPipeline subscription in m_subscriptions.Values)
             {
                 // only store durable subscriptions
                 if (!subscription.IsDurable)
@@ -420,7 +456,7 @@ namespace Opc.Ua.Server
 
                 // an expired subscription whose cleanup did not run before the
                 // shutdown is closed (Part 4 5.14.1.1) and must not be resurrected.
-                if (subscription is ISubscriptionPublishPipeline { IsExpirationClaimed: true })
+                if (subscription.IsExpirationClaimed)
                 {
                     continue;
                 }
@@ -525,7 +561,7 @@ namespace Opc.Ua.Server
             }
 
             var createdSubscriptions = new Dictionary<uint, ArrayOf<uint>>();
-            var restoredSubscriptions = new List<ISubscription>();
+            var restoredSubscriptions = new List<ISubscriptionPublishPipeline>();
             List<Exception>? failures = null;
             uint lastSubscriptionId = m_lastSubscriptionId;
             var storedState = StoredRestoreState.Capture(storedSubscriptions);
@@ -536,12 +572,13 @@ namespace Opc.Ua.Server
             {
                 foreach (IStoredSubscription storedSubscription in storedSubscriptions)
                 {
-                    ISubscription subscription;
+                    ISubscriptionPublishPipeline subscription;
 
                     try
                     {
-                        subscription = await RestoreSubscriptionAsync(storedSubscription, cancellationToken)
+                        ISubscription restored = await RestoreSubscriptionAsync(storedSubscription, cancellationToken)
                             .ConfigureAwait(false);
+                        subscription = ResolveRestoredSubscription(storedSubscription, restored);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException || ContinueOnRestoreFailure)
                     {
@@ -587,10 +624,47 @@ namespace Opc.Ua.Server
             // was told that the restore completed, so it cannot be rolled back anymore:
             // every queue is committed, and a queue that fails to is logged.
             staging.Dispose();
-            foreach (ISubscription subscription in restoredSubscriptions)
+            foreach (ISubscriptionPublishPipeline subscription in restoredSubscriptions)
             {
-                (subscription as Subscription)?.CommitRestoredQueues();
+                subscription.CommitRestoredQueues();
             }
+        }
+
+        /// <summary>
+        /// The subscription the publish pipeline runs for the result of
+        /// <see cref="RestoreSubscriptionAsync"/>.
+        /// </summary>
+        /// <remarks>
+        /// The base implementation registers and returns a <see cref="Subscription"/>. An
+        /// override that returns another <see cref="ISubscription"/> after calling the base
+        /// gets the subscription the base registered; one that never called the base
+        /// restored nothing the pipeline can publish, and its result is refused.
+        /// </remarks>
+        /// <exception cref="ServiceResultException">
+        /// <see cref="StatusCodes.BadInternalError"/> when no <see cref="Subscription"/> was
+        /// registered for the stored subscription.
+        /// </exception>
+        private ISubscriptionPublishPipeline ResolveRestoredSubscription(
+            IStoredSubscription storedSubscription,
+            ISubscription? restored)
+        {
+            if (Subscription.Resolve(restored) is { } subscription)
+            {
+                return subscription;
+            }
+
+            if (restored != null &&
+                m_subscriptions.TryGetValue(storedSubscription.Id, out ISubscriptionPublishPipeline? registered))
+            {
+                return registered;
+            }
+
+            restored?.Dispose();
+            throw new ServiceResultException(
+                StatusCodes.BadInternalError,
+                $"RestoreSubscriptionAsync returned '{restored?.GetType().ToString() ?? "null"}', which does not " +
+                "derive from Opc.Ua.Server.Subscription. Custom subscription implementations must derive from " +
+                "Subscription (see docs/MigrationGuide.md).");
         }
 
         /// <summary>
@@ -598,9 +672,10 @@ namespace Opc.Ua.Server
         /// monitored items and diagnostics, without storing them. The stored
         /// contents of their monitored item queues are kept for a retry.
         /// </summary>
-        private async ValueTask RollBackRestoredSubscriptionsAsync(List<ISubscription> restoredSubscriptions)
+        private async ValueTask RollBackRestoredSubscriptionsAsync(
+            List<ISubscriptionPublishPipeline> restoredSubscriptions)
         {
-            foreach (ISubscription subscription in restoredSubscriptions)
+            foreach (ISubscriptionPublishPipeline subscription in restoredSubscriptions)
             {
                 m_subscriptions.TryRemove(subscription.Id, out _);
                 m_abandonedSubscriptions.TryRemove(subscription.Id, out _);
@@ -609,15 +684,7 @@ namespace Opc.Ua.Server
 
                 try
                 {
-                    if (subscription is Subscription restored)
-                    {
-                        await restored.ReleaseAbortedRestoreAsync().ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        // Other implementations have no restore-abort release.
-                        await subscription.DeleteAsync(null!, CancellationToken.None).ConfigureAwait(false);
-                    }
+                    await subscription.ReleaseAbortedRestoreAsync().ConfigureAwait(false);
                 }
                 catch (Exception e)
                 {
@@ -1123,7 +1190,7 @@ namespace Opc.Ua.Server
                 priority,
                 publishingEnabled);
 
-            if (created is not ISubscriptionPublishPipeline subscription)
+            if (Subscription.Resolve(created) is not ISubscriptionPublishPipeline subscription)
             {
                 // The publish pipeline drives subscriptions through an internal contract
                 // that only Subscription implements, so a custom ISubscription that does
@@ -1227,7 +1294,8 @@ namespace Opc.Ua.Server
                         m_server,
                         session,
                         m_maxPublishRequestCount,
-                        m_timeProvider);
+                        m_timeProvider,
+                        this);
 
                     queue.Add(subscription);
                     return queue;
@@ -1654,10 +1722,7 @@ namespace Opc.Ua.Server
                                 Results = acknowledgeResults,
                                 DiagnosticInfos = acknowledgeDiagnosticInfos
                             };
-                            if (subscription is Subscription valuePublicationSubscription)
-                            {
-                                valuePublicationSubscription.CompleteValuePublications(message);
-                            }
+                            subscription.CompleteValuePublications(message);
                             return response;
                         }
 
@@ -2005,7 +2070,7 @@ namespace Opc.Ua.Server
                         }
 
                         // the owner is replaced by the transfer, so capture the source client now.
-                        sourceApplicationUri = (subscription as Subscription)?.OwnerClientApplicationUri
+                        sourceApplicationUri = subscription.OwnerClientApplicationUri
                             ?? ownerSession?.ClientApplicationUri;
 
                         // Claim the exact current source before any fallible monitored-item
@@ -2149,7 +2214,8 @@ namespace Opc.Ua.Server
                                         m_server,
                                         context.Session,
                                         m_maxPublishRequestCount,
-                                        m_timeProvider);
+                                        m_timeProvider,
+                                        this);
                                 }
                                 destinationPublishQueue.Add(subscription);
                                 destinationAdded = true;

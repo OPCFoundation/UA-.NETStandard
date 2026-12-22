@@ -181,6 +181,29 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken);
 
         /// <summary>
+        /// The ApplicationUri of the client that owns the subscription, also known
+        /// while the subscription is abandoned or restored without a session.
+        /// </summary>
+        string? OwnerClientApplicationUri { get; }
+
+        /// <summary>
+        /// Completes the final-value observations whose values the sent message carries.
+        /// </summary>
+        void CompleteValuePublications(NotificationMessage message);
+
+        /// <summary>
+        /// Writes the queues the restore of the monitored items staged to their
+        /// storage. Called once every stored subscription was restored.
+        /// </summary>
+        void CommitRestoredQueues();
+
+        /// <summary>
+        /// Releases a subscription whose restore was rolled back, keeping the stored
+        /// contents of its monitored item queues for a retry.
+        /// </summary>
+        ValueTask ReleaseAbortedRestoreAsync();
+
+        /// <summary>
         /// Restores ownership if a transfer failed after assigning its destination.
         /// </summary>
         bool TryRestoreSessionAfterFailedTransfer(

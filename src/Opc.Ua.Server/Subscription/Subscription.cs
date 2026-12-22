@@ -696,6 +696,45 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The subscription that runs the publish pipeline for a subscription view.
+        /// </summary>
+        /// <remarks>
+        /// The only place the server tells a <see cref="Subscription"/> from another
+        /// <see cref="ISubscription"/>. The publish pipeline drives subscriptions through an
+        /// internal contract that only <see cref="Subscription"/> implements, so an
+        /// <see cref="ISubscription"/> of another type (a test double, or the result of an
+        /// override that did not create a <see cref="Subscription"/>) is never published:
+        /// the subscription manager refuses it, and monitored items skip the pipeline calls.
+        /// </remarks>
+        /// <param name="subscription">The subscription view.</param>
+        /// <returns>The subscription, or <c>null</c> for an <see cref="ISubscription"/> of another type.</returns>
+        internal static Subscription? Resolve(ISubscription? subscription)
+        {
+            return subscription as Subscription;
+        }
+
+        /// <inheritdoc/>
+        string? ISubscriptionPublishPipeline.OwnerClientApplicationUri => OwnerClientApplicationUri;
+
+        /// <inheritdoc/>
+        void ISubscriptionPublishPipeline.CompleteValuePublications(NotificationMessage message)
+        {
+            CompleteValuePublications(message);
+        }
+
+        /// <inheritdoc/>
+        void ISubscriptionPublishPipeline.CommitRestoredQueues()
+        {
+            CommitRestoredQueues();
+        }
+
+        /// <inheritdoc/>
+        ValueTask ISubscriptionPublishPipeline.ReleaseAbortedRestoreAsync()
+        {
+            return ReleaseAbortedRestoreAsync();
+        }
+
+        /// <summary>
         /// Writes the queues the restore of the monitored items staged to their
         /// storage. Called once every stored subscription was restored.
         /// </summary>
