@@ -59,5 +59,20 @@ namespace Opc.Ua.OpenUsd.Client
                 "{SourceNodeId} is not one the {Kind} profile accepts, so the prim will not follow it.")]
         public static partial void LiveUpdateUnresolved(
             this ILogger logger, string primPath, string propertyName, string sourceNodeId, string kind);
+
+        /// <summary>
+        /// Reports an invalid or unsupported local component selector.
+        /// </summary>
+        [LoggerMessage(EventId = OpenUsdEventIds.Connector + 15, Level = LogLevel.Error,
+            Message = "OpenUSD component descriptor {DescriptorId} was not composed ({StatusCode}): {Reason}")]
+        public static partial void ComponentSelectorRejected(
+            this ILogger logger, NodeId descriptorId, StatusCode statusCode, string reason);
+
+        /// <summary>
+        /// Reports a static Many descriptor whose local container cannot be resolved.
+        /// </summary>
+        [LoggerMessage(EventId = OpenUsdEventIds.Connector + 18, Level = LogLevel.Warning,
+            Message = "OpenUSD component descriptor {DescriptorId} is unresolved: no local component container.")]
+        public static partial void ComponentContainerUnresolved(this ILogger logger, NodeId descriptorId);
     }
 }

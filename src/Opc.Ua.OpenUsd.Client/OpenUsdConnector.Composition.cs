@@ -33,15 +33,25 @@ namespace Opc.Ua.OpenUsd.Client
             {
                 return;
             }
+            bool remote = !string.IsNullOrEmpty(c.ComponentServerUri) || !string.IsNullOrEmpty(c.ComponentEndpointUrl);
+            if (!remote && !ValidateLocalComponentSelectors(c))
+            {
+                return;
+            }
             if (string.IsNullOrEmpty(c.TargetPrimPath))
             {
                 return;
             }
             // Cross-server component (§5.14): author the reference prim, and federate to
             // the remote server to drive its bindings when a session factory is available.
-            if (!string.IsNullOrEmpty(c.ComponentServerUri) || !string.IsNullOrEmpty(c.ComponentEndpointUrl))
+            if (remote)
             {
                 await ComposeCrossServerAsync(rep, c, ct).ConfigureAwait(false);
+                return;
+            }
+            if (c.Cardinality == OpenUsdCardinality.Many && !c.Dynamic)
+            {
+                await ComposeStaticManyAsync(rep, c, ct).ConfigureAwait(false);
                 return;
             }
 

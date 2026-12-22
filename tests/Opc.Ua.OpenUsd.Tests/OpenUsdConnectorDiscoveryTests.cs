@@ -135,7 +135,8 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             NodeId rep = m_space.AddObject(registry, "Line", RepresentationTypeId);
             m_space.AddVariable(rep, "PrimPath", new Variant("/World/Line"));
             NodeId component = m_space.AddObject(rep, "Cells", ComponentBindingTypeId);
-            m_space.AddVariable(component, "Cardinality", new Variant(1));
+            m_space.AddVariable(component, "Cardinality", new Variant(1),
+                ReferenceTypeIds.HasProperty, m_space.OpenUsdNamespaceIndex);
             m_space.AddVariable(component, "CompositionArc", new Variant(2));
             m_space.AddVariable(component, "TargetPrimPath", new Variant("/World/Line/Cells"));
             m_space.AddVariable(component, "ComponentAssetReference", new Variant("cell.usda"));

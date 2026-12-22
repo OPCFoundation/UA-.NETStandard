@@ -176,6 +176,26 @@ namespace Opc.Ua.OpenUsd.Client
             /// §5.12 declaration identity — half of the effective binding key.
             /// </summary>
             public Guid BindingDefinitionId { get; set; }
+
+            /// <summary>
+            /// Gets the declared local RelativePath, or null when it is absent or unpopulated.
+            /// </summary>
+            internal RelativePath? ComponentBrowsePath { get; set; }
+
+            /// <summary>
+            /// Gets whether the representation Property was present, independently of its NodeId value.
+            /// </summary>
+            internal bool HasComponentRepresentation { get; set; }
+
+            /// <summary>
+            /// Gets the status of the local selector declarations read during discovery.
+            /// </summary>
+            internal StatusCode LocalSelectorStatus { get; set; }
+
+            /// <summary>
+            /// Gets the qualified name-source Property NodeId, or null when the Property is absent.
+            /// </summary>
+            internal NodeId TargetPrimNameSourceProperty { get; set; }
         }
 
         public sealed class RepresentationInfo
@@ -378,36 +398,44 @@ namespace Opc.Ua.OpenUsd.Client
                 {
                     Dictionary<string, NodeId> cp = await ChildrenByNameAsync(childId, ct)
                         .ConfigureAwait(false);
+                    string? serverUri = await ReadStringAsync(cp, "ComponentServerUri", ct).ConfigureAwait(false);
+                    string? endpointUrl = await ReadStringAsync(cp, "ComponentEndpointUrl", ct).ConfigureAwait(false);
+                    bool remote = !string.IsNullOrEmpty(serverUri) || !string.IsNullOrEmpty(endpointUrl);
                     var c = new ComponentInfo
                     {
                         NodeId = childId,
-                        Cardinality = (OpenUsdCardinality)await ReadInt32Async(cp, "Cardinality", ct)
-                            .ConfigureAwait(false),
+                        Cardinality = remote ? (OpenUsdCardinality)await ReadInt32Async(cp, "Cardinality", ct)
+                            .ConfigureAwait(false) : OpenUsdCardinality.One,
                         Arc = (OpenUsdCompositionArc)await ReadInt32Async(cp, "CompositionArc", ct)
-                            .ConfigureAwait(false),
-                        ComponentReferenceType = await ReadNodeIdAsync(cp, "ComponentReferenceType", ct)
-                            .ConfigureAwait(false),
-                        ComponentTypeDefinition = await ReadNodeIdAsync(cp, "ComponentTypeDefinition", ct)
                             .ConfigureAwait(false),
                         TargetPrimPath = await ReadStringAsync(cp, "TargetPrimPath", ct).ConfigureAwait(false),
                         TargetPrimNameSource = await ReadStringAsync(cp, "TargetPrimNameSource", ct)
                             .ConfigureAwait(false),
                         ComponentAssetReference = await ReadStringAsync(cp, "ComponentAssetReference", ct)
                             .ConfigureAwait(false),
-                        ComponentRepresentation = await ReadNodeIdAsync(cp, "ComponentRepresentation", ct)
-                            .ConfigureAwait(false),
                         Dynamic = await ReadBoolAsync(cp, "Dynamic", ct).ConfigureAwait(false),
                         ChangeEventSource = await ReadNodeIdAsync(cp, "ChangeEventSource", ct)
                             .ConfigureAwait(false),
-                        ComponentServerUri = await ReadStringAsync(cp, "ComponentServerUri", ct)
-                            .ConfigureAwait(false),
-                        ComponentEndpointUrl = await ReadStringAsync(cp, "ComponentEndpointUrl", ct)
-                            .ConfigureAwait(false),
+                        ComponentServerUri = serverUri,
+                        ComponentEndpointUrl = endpointUrl,
                         // §5.4/§5.12: Enabled = false is a tombstone; absent means enabled.
                         Enabled = await ReadBoolAsync(cp, "Enabled", true, ct).ConfigureAwait(false),
                         BindingDefinitionId = await ReadGuidAsync(cp, "BindingDefinitionId", ct)
                             .ConfigureAwait(false)
                     };
+                    if (remote)
+                    {
+                        c.ComponentReferenceType = await ReadNodeIdAsync(cp, "ComponentReferenceType", ct)
+                            .ConfigureAwait(false);
+                        c.ComponentTypeDefinition = await ReadNodeIdAsync(cp, "ComponentTypeDefinition", ct)
+                            .ConfigureAwait(false);
+                        c.ComponentRepresentation = await ReadNodeIdAsync(cp, "ComponentRepresentation", ct)
+                            .ConfigureAwait(false);
+                    }
+                    else if (c.Enabled)
+                    {
+                        await ReadLocalComponentSelectorsAsync(c, ct).ConfigureAwait(false);
+                    }
                     info.Components.Add(c);
                 }
             }

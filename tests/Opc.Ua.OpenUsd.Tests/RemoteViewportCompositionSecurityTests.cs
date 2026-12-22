@@ -248,10 +248,12 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             NodeId component = space.AddObject(representation, "Component",
                 new NodeId(OpenUsdModel.ComponentBindingTypeId, space.OpenUsdNamespaceIndex));
             space.AddVariable(component, "Enabled", Variant.From(true));
-            space.AddVariable(component, "Cardinality", Variant.From((int)OpenUsdCardinality.One));
+            space.AddVariable(component, "Cardinality", Variant.From((int)OpenUsdCardinality.One),
+                ReferenceTypeIds.HasProperty, space.OpenUsdNamespaceIndex);
             space.AddVariable(component, "TargetPrimPath", Variant.From("/World/Target/Component"));
             space.AddVariable(component, "CompositionArc", Variant.From((int)arc));
-            space.AddVariable(component, "ComponentRepresentation", Variant.From(space.NewNodeId()));
+            space.AddVariable(component, "ComponentRepresentation", Variant.From(space.NewNodeId()),
+                ReferenceTypeIds.HasProperty, space.OpenUsdNamespaceIndex);
             space.AddVariable(component, "ComponentAssetReference", Variant.From(asset));
             NodeId source = space.AddVariable(Opc.Ua.ObjectIds.Server, "Speed", Variant.From(42.0));
             AddBinding(space, representation, source, OpenUsdModel.ValueChangeBindingTypeId, "speed");

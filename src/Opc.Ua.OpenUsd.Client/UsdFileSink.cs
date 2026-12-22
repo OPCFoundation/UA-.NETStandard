@@ -208,7 +208,7 @@ namespace Opc.Ua.OpenUsd.Client
         /// </summary>
         internal const int MaxPrimPathLength = 4096;
 
-        private static bool IsValidPrimPath(string primPath)
+        internal static bool IsValidPrimPath(string primPath)
         {
             if (string.IsNullOrEmpty(primPath) || primPath.Length > MaxPrimPathLength)
             {
