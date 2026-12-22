@@ -83,7 +83,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         /// A populated path cannot be ignored in favor of a separately named representation.
         /// </summary>
         [Test]
-        public async Task StaticOneWithUnimplementedPathDoesNotAuthorTheNamedRepresentationAsync()
+        public async Task StaticOneWithUnresolvedPathDoesNotAuthorTheNamedRepresentationAsync()
         {
             await using var fixture = new Fixture(OpenUsdCardinality.One);
             fixture.AddProperty("ComponentRepresentation", Variant.From(fixture.ChildRepresentation));
@@ -94,9 +94,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
 
             await fixture.StartAsync();
 
-            Assert.That(fixture.Sink.ComposedPrimCount, Is.Zero);
-            Assert.That(fixture.Errors.Single().Properties["StatusCode"]?.ToString(),
-                Does.StartWith(nameof(StatusCodes.BadNotSupported)));
+            fixture.AssertOneUnresolved();
         }
 
         /// <summary>
@@ -175,7 +173,8 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         /// </summary>
         private sealed partial class Fixture : IAsyncDisposable
         {
-            public Fixture(OpenUsdCardinality cardinality, int? rawCardinality = null)
+            public Fixture(OpenUsdCardinality cardinality, int? rawCardinality = null, string? layerPath = null,
+                NodeId childType = default)
             {
                 ushort ns = Space.OpenUsdNamespaceIndex;
                 var representationType = new NodeId(OpenUsdModel.RepresentationTypeId, ns);
@@ -187,10 +186,10 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 NodeId representation = Space.AddObject(Owner, "Representation", representationType,
                     ReferenceTypeIds.HasAddIn);
                 Space.AddObject(registry, "Parent", representationType, nodeId: representation);
-                Child = Space.AddObject(Owner, "Pump_1", Opc.Ua.ObjectTypeIds.BaseObjectType,
-                    ReferenceTypeIds.HasComponent);
-                ChildRepresentation = Space.AddObject(Child, "Representation", representationType,
-                    ReferenceTypeIds.HasAddIn);
+                NodeId type = childType.IsNull ? Opc.Ua.ObjectTypeIds.BaseObjectType : childType;
+                Child = Space.AddObject(Owner, "Pump_1", type, ReferenceTypeIds.HasComponent);
+                Space.SetObjectTypeDefinition(Child, type);
+                ChildRepresentation = AddOneRepresentation(Child, "SecondRepresentation");
                 m_descriptor = Space.AddObject(representation, "Components",
                     new NodeId(OpenUsdModel.ComponentBindingTypeId, ns), ReferenceTypeIds.HasComponent);
                 AddProperty("Cardinality", Variant.From(rawCardinality ?? (int)cardinality));
@@ -205,7 +204,11 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 telemetry.SetupGet(t => t.LoggerFactory).Returns(loggerFactory.Object);
                 Mock<ISession> session = FakeSession.Create(Space);
                 m_session = session;
-                session.SetupGet(s => s.NodeCache).Returns(Mock.Of<INodeCache>());
+                var cache = new Mock<INodeCache>();
+                cache.Setup(c => c.IsTypeOfAsync(It.IsAny<NodeId>(), It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                    .Returns((NodeId actual, NodeId expected, CancellationToken _) =>
+                        new ValueTask<bool>(IsFixtureSubtypeOf(actual, expected)));
+                session.SetupGet(s => s.NodeCache).Returns(cache.Object);
                 session.Setup(s => s.AddSubscription(It.IsAny<Subscription>()))
                     .Returns((Subscription subscription) =>
                     {
@@ -228,7 +231,8 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 session.Setup(s => s.DeleteSubscriptionsAsync(
                     It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<uint>>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(new DeleteSubscriptionsResponse { Results = [StatusCodes.Good] });
-                m_connector = new OpenUsdConnector(session.Object, Sink, new OpenUsdConnectorOptions(),
+                IUsdSink sink = layerPath is null ? Sink : new CompositeUsdSink(new UsdFileSink(layerPath), Sink);
+                m_connector = new OpenUsdConnector(session.Object, sink, new OpenUsdConnectorOptions(),
                     telemetry.Object);
             }
 
@@ -237,7 +241,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             public NodeId Owner { get; }
             public NodeId Child { get; }
             public NodeId ChildRepresentation { get; }
-            public IReadOnlyList<RecordedLogRecord> Errors => m_logs.Records;
+            public RecordedLogRecord[] Errors => m_logs.Records.Where(r => r.LogLevel == LogLevel.Error).ToArray();
 
             public void AddProperty(string name, Variant value) => Space.AddVariable(
                 m_descriptor, name, value, ReferenceTypeIds.HasProperty, Space.OpenUsdNamespaceIndex);
@@ -287,7 +291,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 m_logs.Dispose();
             }
 
-            private readonly RecordingLoggerProvider m_logs = new(LogLevel.Error);
+            private readonly RecordingLoggerProvider m_logs = new(LogLevel.Debug);
             private readonly NodeId m_descriptor;
             private readonly OpenUsdConnector m_connector;
             private readonly Mock<ISession> m_session;

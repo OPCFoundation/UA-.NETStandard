@@ -468,6 +468,22 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             { ReferenceTypeIds.HasTypeDefinition, ReferenceTypeIds.NonHierarchicalReferences }
         };
 
+        /// <summary>
+        /// Adds the actual ObjectType definition used by a direct component selector.
+        /// </summary>
+        public void SetObjectTypeDefinition(NodeId nodeId, NodeId type)
+        {
+            Add(nodeId, "ObjectType", NodeClass.ObjectType, NodeId.Null, ReferenceTypeIds.HasTypeDefinition, 0, type);
+        }
+
+        /// <summary>
+        /// Resolves the reference ancestry available to the fake session's type cache.
+        /// </summary>
+        public static bool IsReferenceSubtypeOf(NodeId actual, NodeId expected)
+        {
+            return Matches(actual, expected, includeSubtypes: true);
+        }
+
         private static bool Matches(NodeId actual, NodeId requested, bool includeSubtypes)
         {
             if (requested.IsNull || requested == ReferenceTypeIds.References)

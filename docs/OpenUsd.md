@@ -172,6 +172,13 @@ An enabled local `One` component must supply a nonempty `ComponentBrowsePath` or
 `ComponentRepresentation`. An enabled local `Many` component requires a non-null `ComponentTypeDefinition`
 and must omit the `ComponentRepresentation` Property entirely. A present null `NodeId` is not absence.
 Invalid selector declarations are diagnosed before the connector writes to the target scope.
+
+Static local `One` resolves a directly selected representation through inverse `HasAddIn` and checks the
+component's actual type when specified. `ComponentReferenceType` (default `HasComponent`) constrains only the
+final edge of a populated path, not direct selection. Intermediate steps require a BrowseName; the final step
+can leave it empty to match any BrowseName on an otherwise eligible edge. Both selectors must identify the
+same Object when supplied together. Unresolved or ambiguous selections write no component prim.
+
 Static local `Many` resolves the declared container path, or uses the represented Object when the path is
 unpopulated. It selects distinct Objects by reference and type, checks representation ambiguity, and preflights
 all prim paths before writing. `TargetPrimNameSource` accepts `BrowseName` (the default), `template:<text>`, or
@@ -181,7 +188,7 @@ the selection container. It must identify one distinct local Property with a Goo
 String or integer value. The connector uses the String unchanged and formats integers as invariant ASCII
 decimal. Names encode each non-portable UTF-8 byte as `_HH`, including underscore (`Pump_1` becomes `Pump_5F1`).
 Invalid, unverifiable, oversized, or colliding names leave the descriptor's prim opinions unchanged.
-Property naming does not enable Dynamic, federated, or `One` path execution.
+Property and template naming apply only to static local `Many`, not to `One`, Dynamic, or federated components.
 
 ### History replay and commands
 
