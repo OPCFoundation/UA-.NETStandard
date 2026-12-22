@@ -194,6 +194,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 m_descriptor = Space.AddObject(representation, "Components",
                     new NodeId(OpenUsdModel.ComponentBindingTypeId, ns), ReferenceTypeIds.HasComponent);
                 AddProperty("Cardinality", Variant.From(rawCardinality ?? (int)cardinality));
+                AddProperty("Enabled", Variant.From(true));
                 AddProperty("TargetPrimPath", Variant.From("/World/Components"));
                 AddProperty("CompositionArc", Variant.From((int)OpenUsdCompositionArc.Child));
 
@@ -202,13 +203,9 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                     .Returns((string category) => m_logs.CreateLogger(category));
                 var telemetry = new Mock<ITelemetryContext>();
                 telemetry.SetupGet(t => t.LoggerFactory).Returns(loggerFactory.Object);
-                m_subscriptionTemplate = new Subscription(telemetry.Object);
                 Mock<ISession> session = FakeSession.Create(Space);
                 m_session = session;
                 session.SetupGet(s => s.NodeCache).Returns(Mock.Of<INodeCache>());
-#pragma warning disable CS0618 // TODO: Remove when Connector startup migrates to managed subscriptions.
-                session.SetupGet(s => s.DefaultSubscription).Returns(m_subscriptionTemplate);
-#pragma warning restore CS0618
                 session.Setup(s => s.AddSubscription(It.IsAny<Subscription>()))
                     .Returns((Subscription subscription) =>
                     {
@@ -222,7 +219,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                     {
                         SubscriptionId = 1,
                         RevisedPublishingInterval = 1000,
-                        RevisedKeepAliveCount = 10,
+                        RevisedMaxKeepAliveCount = 10,
                         RevisedLifetimeCount = 100
                     });
                 session.Setup(s => s.SetPublishingModeAsync(
@@ -287,13 +284,11 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             public async ValueTask DisposeAsync()
             {
                 await m_connector.DisposeAsync();
-                m_subscriptionTemplate.Dispose();
                 m_logs.Dispose();
             }
 
             private readonly RecordingLoggerProvider m_logs = new(LogLevel.Error);
             private readonly NodeId m_descriptor;
-            private readonly Subscription m_subscriptionTemplate;
             private readonly OpenUsdConnector m_connector;
             private readonly Mock<ISession> m_session;
         }
