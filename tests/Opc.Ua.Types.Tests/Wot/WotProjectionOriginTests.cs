@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,6 +22,77 @@ namespace Opc.Ua.Types.Tests.Wot
     [Category("WoT")]
     public sealed class WotProjectionOriginTests
     {
+        /// <summary>
+        /// Exercises frozen CTT-WOTP-MERGE-002 when the view is read at a third location.
+        /// </summary>
+        [Test]
+        public async Task ResolvesFrozenProjectionProvenanceAtDistinctOutputLocation()
+        {
+            const string planLocation = "https://fixture.invalid/plans/inspection/wiring/projection.td.json";
+            const string sourceLocation = "https://fixture.invalid/catalog/snapshots/line/device.td.json";
+            const string outputLocation = "https://fixture.invalid/published/region/r42/view.td.json";
+            const string originalLocation =
+                "https://fixture.invalid/catalog/archive/equipment/origin.td.json?edition=2";
+            const string originalPointer = "/properties/line~1unit~0#%";
+            const string relativeOrigin = "../../archive/./equipment/origin.td.json?edition=2"
+                + "#/properties/line~1unit~0%23%25";
+            const string provenance = "uav:resolvedFrom";
+
+            JsonObject source = Source("https://runtime.invalid/live/");
+            JsonNode sourceProperty = source["properties"]!["value"]!;
+            sourceProperty[provenance] = relativeOrigin;
+            sourceProperty["minimum"] = 17;
+            sourceProperty["unit"] = "rpm";
+            JsonObject projection = Projection("../../../catalog/snapshots/line/device.td.json");
+            projection["id"] = planLocation;
+            projection["base"] = planLocation;
+            projection["uav:projects"]![0]!.AsObject().Remove("uav:selectAll");
+            projection["properties"] = new JsonObject
+            {
+                ["imported"] = new JsonObject { ["tm:ref"] = sourceLocation + "#/properties/value" },
+                ["local"] = new JsonObject { ["type"] = "string", ["const"] = "local" }
+            };
+            byte[] sourceBytes = Encoding.UTF8.GetBytes(source.ToJsonString());
+            var sources = new Mock<IWotThingResolver>(MockBehavior.Strict);
+            sources.Setup(resolver => resolver.ResolveThingAsync(
+                    sourceLocation, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(WotResolverResult.FromBytes(sourceBytes));
+            using var plan = WotDocument.Parse(Encoding.UTF8.GetBytes(projection.ToJsonString()));
+
+            WotConversionResult<WotDocument> result = await new WotProjectionResolver(sources.Object)
+                .ResolveAsync(plan).ConfigureAwait(false);
+            using WotDocument? resolved = result.Value;
+
+            Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+            using var published = WotDocument.Parse(resolved.Required().ToCanonicalUtf8());
+            JsonElement imported = published.Properties["imported"];
+            string emitted = imported.GetProperty(provenance).GetString()!;
+            var identified = new Uri(new Uri(outputLocation), emitted);
+            string pointer = Uri.UnescapeDataString(identified.Fragment[1..]);
+            Assert.That(identified.GetLeftPart(UriPartial.Query), Is.EqualTo(originalLocation));
+            Assert.That(pointer, Is.EqualTo(originalPointer));
+            Assert.That(identified, Is.EqualTo(new Uri(new Uri(sourceLocation), relativeOrigin)));
+            Assert.That(identified, Is.Not.EqualTo(new Uri(new Uri(planLocation), relativeOrigin)));
+            Assert.That(identified, Is.Not.EqualTo(new Uri(new Uri(outputLocation), relativeOrigin)));
+            using var original = WotDocument.Parse(Encoding.UTF8.GetBytes("""
+                { "properties": { "line/unit~#%": { "type": "integer", "minimum": 17, "unit": "rpm" } } }
+                """));
+            Assert.That(original.TryEvaluatePointer(pointer, out JsonElement definition), Is.True);
+            Assert.That(imported.GetProperty("type").GetString(),
+                Is.EqualTo(definition.GetProperty("type").GetString()));
+            Assert.That(imported.GetProperty("minimum").GetInt32(),
+                Is.EqualTo(definition.GetProperty("minimum").GetInt32()));
+            Assert.That(imported.GetProperty("unit").GetString(),
+                Is.EqualTo(definition.GetProperty("unit").GetString()));
+            Assert.That(imported.TryGetProperty("tm:ref", out _), Is.False);
+            JsonElement local = published.Properties["local"];
+            Assert.That(local.GetProperty("const").GetString(), Is.EqualTo("local"));
+            Assert.That(local.TryGetProperty(provenance, out _), Is.False);
+            sources.Verify(resolver => resolver.ResolveThingAsync(
+                sourceLocation, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()), Times.Once);
+            sources.VerifyNoOtherCalls();
+        }
+
         /// <summary>
         /// Verifies that reviewed carried forms follow rfc 3986 reference examples.
         /// </summary>

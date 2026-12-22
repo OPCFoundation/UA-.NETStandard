@@ -3,8 +3,10 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
@@ -336,6 +338,204 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(resolved.Required().Properties.Keys.Single(), Is.EqualTo("selected" + expectedName));
         }
 
+        /// <summary>
+        /// Exercises the frozen source, selection-mode, and local precedence controls of ORDER-001.
+        /// </summary>
+        [Test]
+        public async Task FrozenProjectionOrderKeepsTheWinningDefinitionAndReportsDrops()
+        {
+            const string firstUri = "urn:source:controls";
+            const string secondUri = "urn:source:second";
+            const string alternate = firstUri + "#/properties/alternate";
+            const string laterReading = secondUri + "#/properties/reading";
+            JsonObject first = BulkSource("reading", "alternate");
+            first["properties"]!["alternate"]!["type"] = "boolean";
+            JsonObject later = BulkSource("reading");
+            later["properties"]!["reading"]!["type"] = "string";
+
+            foreach ((string? selector, bool includeLater, bool laterBulk, string? winner, string type,
+                string[] drops) in new (string?, bool, bool, string?, string, string[])[]
+            {
+                (null, true, true, null, "number", [firstUri, secondUri]),
+                (alternate, true, true, alternate, "boolean", [firstUri, secondUri]),
+                (alternate, false, false, alternate, "boolean", [firstUri]),
+                (laterReading, true, false, firstUri + "#/properties/reading", "integer", [laterReading])
+            })
+            {
+                JsonObject plan = BulkProjection("p");
+                if (includeLater)
+                {
+                    ((JsonArray)plan["uav:projects"]!).Add(new JsonObject
+                    {
+                        ["uav:sourceName"] = "second",
+                        ["href"] = secondUri,
+                        ["type"] = "application/td+json",
+                        ["uav:namePrefix"] = "p",
+                        ["uav:selectAll"] = laterBulk
+                    });
+                }
+                plan["properties"] = new JsonObject
+                {
+                    ["pReading"] = selector is null
+                        ? new JsonObject { ["type"] = "number", ["const"] = 0 }
+                        : new JsonObject { ["tm:ref"] = selector }
+                };
+                if (selector is null)
+                {
+                    plan["actions"] = new JsonObject
+                    {
+                        ["pReading"] = new JsonObject { ["title"] = "Local action", ["forms"] = Forms("invokeaction") }
+                    };
+                }
+
+                WotConversionResult<WotDocument> result = await ResolveBulkAsync(
+                    plan, first, includeLater ? later : null)
+                    .ConfigureAwait(false);
+                using WotDocument? resolved = result.Value;
+                Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+                WotDocument view = resolved.Required();
+                JsonElement reading = view.Properties["pReading"];
+                Assert.That(reading.GetProperty("type").GetString(), Is.EqualTo(type));
+                Assert.That(reading.TryGetProperty("uav:resolvedFrom", out JsonElement origin),
+                    Is.EqualTo(winner is not null));
+                if (winner is not null)
+                {
+                    Assert.That(origin.GetString(), Is.EqualTo(winner));
+                }
+                if (selector is null)
+                {
+                    JsonElement action = view.Actions["pReading"];
+                    Assert.That(action.GetProperty("title").GetString(), Is.EqualTo("Local action"));
+                    Assert.That(action.TryGetProperty("uav:resolvedFrom", out _), Is.False);
+                }
+                Assert.That(result.Diagnostics.All(IsDroppedSelection), Is.True);
+                Assert.That(result.Diagnostics.Select(d => d.Location?.Reference), Is.EqualTo(drops));
+            }
+        }
+
+        /// <summary>
+        /// Observes Unicode scalar candidate order through collision diagnostics, not map enumeration.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FrozenProjectionOrderComparesScalarsAndBreaksCasingTies(bool reverse)
+        {
+            const string sourceUri = "urn:source:controls";
+            WotConversionResult<WotDocument> casing = await ResolveBulkAsync(
+                BulkProjection("p"), reverse ? BulkSource("Serial", "serial") : BulkSource("serial", "Serial"))
+                .ConfigureAwait(false);
+            using WotDocument? serial = casing.Value;
+            Assert.That(casing.Success, Is.True, string.Join("; ", casing.Diagnostics));
+            Assert.That(serial.Required().Properties.Keys.Single(), Is.EqualTo("pSerial"));
+            Assert.That(serial.Properties["pSerial"].GetProperty("uav:resolvedFrom").GetString(),
+                Is.EqualTo(sourceUri + "#/properties/Serial"));
+            Assert.That(IsDroppedSelection(casing.Diagnostics.Single()), Is.True);
+
+            JsonObject source = reverse ? BulkSource("\uE000", "\U00010000") : BulkSource("\U00010000", "\uE000");
+            JsonObject plan = BulkProjection("p");
+            WotConversionResult<WotDocument> ordinary = await ResolveBulkAsync(plan, source).ConfigureAwait(false);
+            using WotDocument? view = ordinary.Value;
+            Assert.That(ordinary.Success, Is.True, string.Join("; ", ordinary.Diagnostics));
+            Assert.That(ordinary.Diagnostics, Is.Empty);
+            Assert.That(view.Required().Properties.Keys, Is.EquivalentTo(s_scalarOrderNames));
+            Assert.That(view.Properties["p\uE000"].GetProperty("uav:resolvedFrom").GetString(),
+                Is.EqualTo(sourceUri + "#/properties/%EE%80%80"));
+            Assert.That(view.Properties["p\U00010000"].GetProperty("uav:resolvedFrom").GetString(),
+                Is.EqualTo(sourceUri + "#/properties/%F0%90%80%80"));
+
+            var locals = new JsonObject();
+            foreach (string key in s_scalarOrderNames)
+            {
+                locals[key] = new JsonObject { ["type"] = "number", ["const"] = 0 };
+            }
+            plan["properties"] = locals;
+            WotConversionResult<WotDocument> traced = await ResolveBulkAsync(plan, source).ConfigureAwait(false);
+            using WotDocument? tracedView = traced.Value;
+            Assert.That(traced.Success, Is.True, string.Join("; ", traced.Diagnostics));
+            Assert.That(traced.Diagnostics.All(IsDroppedSelection), Is.True);
+            Assert.That(traced.Diagnostics.Select(d => d.Message), Is.EqualTo(s_scalarOrderNames.Select(key =>
+                $"The name '{key}' was already selected; the later bulk candidate is dropped.")));
+        }
+
+        /// <summary>
+        /// Verifies the exact frozen source keys with and without a prefix in both authored locales.
+        /// </summary>
+        [TestCase("en-US", false)]
+        [TestCase("en-US", true)]
+        [TestCase("tr-TR", false)]
+        [TestCase("tr-TR", true)]
+        public async Task FrozenProjectionPrefixUsesTheSameExactKeysInBothLocales(string culture, bool prefixed)
+        {
+            CultureInfo previous = CultureInfo.CurrentCulture;
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+            try
+            {
+                WotConversionResult<WotDocument> result = await ResolveBulkAsync(
+                    BulkProjection(prefixed ? "p" : null), BulkSource(s_frozenTitleKeys)).ConfigureAwait(false);
+                using WotDocument? view = result.Value;
+                Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+                Assert.That(view.Required().Properties.Keys,
+                    Is.EquivalentTo(prefixed ? s_frozenPrefixedTitleKeys : s_frozenTitleKeys));
+                Assert.That(result.Diagnostics, Is.Empty);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = previous;
+            }
+        }
+
+        private static bool IsDroppedSelection(WotDiagnostic diagnostic)
+        {
+            return diagnostic.Severity == WotDiagnosticSeverity.Warning &&
+                diagnostic.Code == WotDiagnosticCode.ProjectionSelectionDropped;
+        }
+
+        private static JsonObject BulkProjection(string? prefix)
+        {
+            JsonObject projection = Projection();
+            JsonNode source = projection["uav:projects"]![0]!;
+            source["uav:selectAll"] = true;
+            if (prefix is not null)
+            {
+                source["uav:namePrefix"] = prefix;
+            }
+            return projection;
+        }
+
+        private static JsonObject BulkSource(params string[] names)
+        {
+            var properties = new JsonObject();
+            foreach (string name in names)
+            {
+                properties.Add(name, new JsonObject { ["type"] = "integer", ["forms"] = Forms("readproperty") });
+            }
+            return new JsonObject { ["@type"] = "Thing", ["properties"] = properties };
+        }
+
+        private static JsonArray Forms(string operation)
+        {
+            return new JsonArray(new JsonObject { ["href"] = "https://sources.invalid/read", ["op"] = operation });
+        }
+
+        private static async Task<WotConversionResult<WotDocument>> ResolveBulkAsync(
+            JsonObject projection,
+            JsonObject first,
+            JsonObject? second = null)
+        {
+            var source = new Mock<IWotThingResolver>(MockBehavior.Strict);
+            source.Setup(resolver => resolver.ResolveThingAsync(
+                    "urn:source:controls", It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(WotResolverResult.FromBytes(Encoding.UTF8.GetBytes(first.ToJsonString())));
+            if (second is not null)
+            {
+                source.Setup(resolver => resolver.ResolveThingAsync(
+                        "urn:source:second", It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(WotResolverResult.FromBytes(Encoding.UTF8.GetBytes(second.ToJsonString())));
+            }
+            using WotDocument document = Parse(projection);
+            return await new WotProjectionResolver(source.Object).ResolveAsync(document).ConfigureAwait(false);
+        }
+
         private static JsonObject Projection()
         {
             return new JsonObject
@@ -357,5 +557,9 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         private static readonly string[] s_expectedTypes = ["urn:Sensor", "urn:Calibrated"];
+        private static readonly string[] s_scalarOrderNames = ["p\uE000", "p\U00010000"];
+        private static readonly string[] s_frozenTitleKeys = ["\u019Btail", "\u00DFeta", "e\u0301tat", "istanbul"];
+        private static readonly string[] s_frozenPrefixedTitleKeys =
+            ["p\u019Btail", "pSSeta", "pE\u0301tat", "pIstanbul"];
     }
 }

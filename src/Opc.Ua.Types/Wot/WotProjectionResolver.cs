@@ -378,6 +378,10 @@ namespace Opc.Ua.Wot
                 {
                     return null;
                 }
+                if (!TryRetainVerifiedManifestPins(root, selection, diagnostics))
+                {
+                    return null;
+                }
                 if (supportOnly is not null)
                 {
                     foreach (ResolvedAffordance member in selection.Members)
@@ -1602,6 +1606,73 @@ namespace Opc.Ua.Wot
             AddAffordanceMap(root, "events", selection.Events);
             QualifyProjectionSecurity(root);
             return root;
+        }
+
+        private static bool TryRetainVerifiedManifestPins(
+            JsonObject root, Selection selection, List<WotDiagnostic> diagnostics)
+        {
+            var pins = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (ResolvedAffordance member in selection.Members)
+            {
+                if (member.Source.Source.SourceDigest is not string digest)
+                {
+                    continue;
+                }
+                string href = member.Source.DocumentHref;
+                if (!HasScheme(href) || !Uri.TryCreate(href, UriKind.Absolute, out Uri? uri) ||
+                    !uri.IsWellFormedOriginalString() || uri.Fragment.Length != 0)
+                {
+                    AddError(diagnostics, WotDiagnosticCode.ProjectionSourceUnresolved,
+                        "A retained manifest pin requires an absolute document URI without a fragment.", href);
+                    return false;
+                }
+                if (!pins.TryAdd(href, digest) &&
+                    !string.Equals(pins[href], digest, StringComparison.OrdinalIgnoreCase))
+                {
+                    AddError(diagnostics, WotDiagnosticCode.ProjectionDigestMismatch,
+                        "Contributing manifest entries declare different verified pins for one source.", href);
+                    return false;
+                }
+            }
+            if (pins.Count == 0)
+            {
+                return true;
+            }
+
+            var links = root["links"] as JsonArray;
+            if (links is null)
+            {
+                if (root.ContainsKey("links"))
+                {
+                    AddError(diagnostics, WotDiagnosticCode.ProjectionManifestInvalid,
+                        "The plan's links must be an array to carry verified source pins.", "/links");
+                    return false;
+                }
+                links = new JsonArray();
+                root["links"] = links;
+            }
+            foreach (JsonNode? link in links)
+            {
+                if (link is JsonObject entry && entry["rel"] is JsonValue relationship &&
+                    relationship.TryGetValue(out string? rel) && rel == "uav:resolvedSource")
+                {
+                    AddError(diagnostics, WotDiagnosticCode.ProjectionManifestInvalid,
+                        "Authored resolved-source links cannot establish verified manifest pins.", "/links");
+                    return false;
+                }
+            }
+            var orderedUris = new List<string>(pins.Keys);
+            orderedUris.Sort(WotCodePointComparer.Instance);
+            foreach (string href in orderedUris)
+            {
+                links.Add(new JsonObject
+                {
+                    ["rel"] = "uav:resolvedSource",
+                    ["href"] = href,
+                    ["uav:sourceDigest"] = pins[href]
+                });
+            }
+            return true;
         }
 
         private static void AddAffordanceMap(
