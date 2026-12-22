@@ -21,8 +21,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
     public sealed partial class OpcUaWotBindingChannelTests
     {
         /// <summary>
-        /// Follows one ordered procedure across a trusted peer, its namespace-reordering restart and a distinct
-        /// trusted peer, translating the portable path against each native NamespaceArray in turn.
+        /// Follows one ordered procedure: a trusted peer, its unchanged-metadata reconnect, its namespace-reordering
+        /// restart, a distinct trusted peer, and a live model change on that peer's still-open Session.
         /// </summary>
         [Test]
         [Category("Integration")]
@@ -146,7 +146,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     ushort firstIndex = await ReadNativeReferenceIndexAsync(firstSession, referenceFirst: true)
                         .ConfigureAwait(false);
                     string[] firstNamespaces = firstSession.NamespaceUris.ToArray();
-                    AssertOrderedApplicationNamespaces(first, firstNamespaces, firstUri, OrderedSecondPeerApplicationUri);
+                    AssertOrderedApplicationNamespaces(
+                        first, firstNamespaces, firstUri, OrderedSecondPeerApplicationUri);
                     var firstNode = new NodeId(PercentAnalogNodeIdentifier, firstIndex);
                     await WritePercentFixtureAsync(firstNode, Variant.From(31f), session: firstSession, ct: ct)
                         .ConfigureAwait(false);
@@ -154,7 +155,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                         .ConfigureAwait(false);
                     var beforeRestart = Channel.CreateUnbounded<WotNotification>();
                     uint retiredId = await ObserveOnceAsync(
-                        firstChannel, beforeRestart, first, firstSession, firstIndex, 31f).ConfigureAwait(false);
+                        firstChannel, beforeRestart, first, firstSession, firstIndex, 31f, ReconnectUnchangedAsync)
+                        .ConfigureAwait(false);
 
                     await firstFixture.StopAsync().ConfigureAwait(false);
                     restarted = true;
@@ -204,16 +206,103 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     await using IWotBindingChannel secondChannel = await registry.OpenChannelAsync(secondForm, ct)
                         .ConfigureAwait(false);
                     var onSecond = Channel.CreateUnbounded<WotNotification>();
-                    await ObserveOnceAsync(secondChannel, onSecond, second, secondSession, secondIndex, 73f)
+                    await ObserveOnceAsync(
+                        secondChannel, onSecond, second, secondSession, secondIndex, 73f, ChangeSecondModelAsync)
                         .ConfigureAwait(false);
                     Assert.That(afterRestart.Reader.TryRead(out _), Is.False);
                     Assert.That(restartedServer.Items, Has.Count.EqualTo(1));
                     Assert.That(restartedServer.NativeAnalogPaths, Has.Count.EqualTo(1));
+
+                    async Task ReconnectUnchangedAsync()
+                    {
+                        int paths = first.NativeAnalogPaths.Count;
+                        int items = first.Items.Count;
+                        var original = first.NativeAnalogPaths.Last();
+                        MonitoredItem old = firstSession.Subscriptions.Single(s => s.DisplayName == "wot-path")
+                            .MonitoredItems.Single();
+                        uint oldId = old.Status.Id;
+                        ITransportChannel oldTransport = firstSession.TransportChannel;
+                        ITransportChannel replacement = await client.CreateChannelAsync(
+                            firstSession.ConfiguredEndpoint, updateBeforeConnect: false).ConfigureAwait(false);
+                        try
+                        {
+                            await firstSession.ReconnectAsync(null, replacement, ct).ConfigureAwait(false);
+                            Assert.That(firstSession.TransportChannel,
+                                Is.SameAs(replacement).And.Not.SameAs(oldTransport));
+                        }
+                        finally
+                        {
+                            if (!ReferenceEquals(firstSession.TransportChannel, replacement))
+                            {
+                                replacement.Dispose();
+                            }
+                        }
+                        Assert.That(firstSession.SessionId, Is.EqualTo(firstSessionId));
+                        Assert.That(firstSession.NamespaceUris.ToArray(), Is.EqualTo(firstNamespaces));
+                        AssertEndpoint(firstPeer, firstSession.ConfiguredEndpoint.Description);
+                        WotNotification sample = await beforeRestart.Reader.ReadAsync(ct).ConfigureAwait(false);
+                        Assert.That(sample.Value.StatusCode.Code, Is.EqualTo(StatusCodes.Good.Code));
+                        Assert.That(sample.Value.WrappedValue, Is.EqualTo(Variant.From(31f)));
+                        Assert.That(first.NativeAnalogPaths, Has.Count.EqualTo(paths + 1));
+                        var fresh = first.NativeAnalogPaths.Last();
+                        Assert.That(fresh.Authenticated, Is.True);
+                        Assert.That(fresh.Path.StartingNode, Is.EqualTo(original.Path.StartingNode));
+                        Assert.That(fresh.Path.RelativePath.Elements[0].TargetName,
+                            Is.EqualTo(new QualifiedName(PercentAnalogNodeIdentifier, firstIndex)));
+                        Assert.That(
+                            ExpandedNodeId.ToNodeId(fresh.Result.Targets[0].TargetId, firstSession.NamespaceUris),
+                            Is.EqualTo(firstNode));
+                        Assert.That(first.Items, Has.Count.EqualTo(items + 1));
+                        var item = first.Items.Last();
+                        Assert.That(item.Request.ItemToMonitor.NodeId, Is.EqualTo(firstNode));
+                        Assert.That(item.Result.MonitoredItemId, Is.Not.Zero.And.Not.EqualTo(oldId));
+                        Assert.That(await ReadNativeReferenceIndexAsync(firstSession, referenceFirst: true)
+                            .ConfigureAwait(false), Is.EqualTo(firstIndex));
+                    }
+
+                    async Task ChangeSecondModelAsync()
+                    {
+                        const string nextIdentifier = "DataAccess_AnalogType_Double";
+                        const string nextRangeIdentifier =
+                            "DataAccess_AnalogType_DataAccess_AnalogType_Double_EURange";
+                        var nextNode = new NodeId(nextIdentifier, secondIndex);
+                        ManagedSession peerSession = secondSession
+                            ?? throw new InvalidOperationException("The second peer has no Session.");
+                        NodeId sessionId = peerSession.SessionId;
+                        ITransportChannel transport = peerSession.TransportChannel;
+                        await WritePercentFixtureAsync(nextNode, Variant.From(84d), session: peerSession, ct: ct)
+                            .ConfigureAwait(false);
+                        int paths = second.NativeAnalogPaths.Count;
+                        int items = second.Items.Count;
+                        var original = second.NativeAnalogPaths.Last();
+                        SwapReferenceServerBrowseNames(second, secondNode, nextNode);
+                        Assert.That(second.NativeAnalogPaths, Has.Count.EqualTo(paths));
+                        clock.Tick();
+                        WotNotification sample = await onSecond.Reader.ReadAsync(ct).ConfigureAwait(false);
+                        Assert.That(sample.Value.StatusCode.Code, Is.EqualTo(StatusCodes.Good.Code));
+                        Assert.That(sample.Value.WrappedValue, Is.EqualTo(Variant.From(84d)));
+                        Assert.That(peerSession.SessionId, Is.EqualTo(sessionId));
+                        Assert.That(peerSession.TransportChannel, Is.SameAs(transport));
+                        Assert.That(second.NativeAnalogPaths, Has.Count.EqualTo(paths + 1));
+                        var fresh = second.NativeAnalogPaths.Last();
+                        Assert.That(fresh.Authenticated, Is.True);
+                        Assert.That(fresh.Path.StartingNode, Is.EqualTo(original.Path.StartingNode));
+                        Assert.That(fresh.Path.RelativePath.Elements[0].TargetName,
+                            Is.EqualTo(original.Path.RelativePath.Elements[0].TargetName));
+                        Assert.That(
+                            ExpandedNodeId.ToNodeId(fresh.Result.Targets[0].TargetId, peerSession.NamespaceUris),
+                            Is.EqualTo(nextNode).And.Not.EqualTo(secondNode));
+                        Assert.That(second.PercentRangeReads.Last().Range,
+                            Is.EqualTo(new NodeId(nextRangeIdentifier, secondIndex)));
+                        Assert.That(second.Items, Has.Count.EqualTo(items + 1));
+                        Assert.That(second.Items.Last().Request.ItemToMonitor.NodeId, Is.EqualTo(nextNode));
+                        Assert.That(second.Items.Last().Result.StatusCode.Code, Is.EqualTo(StatusCodes.Good.Code));
+                    }
                 }
 
                 async Task<uint> ObserveOnceAsync(
                     IWotBindingChannel channel, Channel<WotNotification> delivered, MonitoringRequestServer server,
-                    ManagedSession session, ushort ns, float expected)
+                    ManagedSession session, ushort ns, float expected, Func<Task>? whileObserving = null)
                 {
                     var node = new NodeId(PercentAnalogNodeIdentifier, ns);
                     int items = server.Items.Count;
@@ -242,6 +331,10 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                         Assert.That(item.Request.ItemToMonitor.NodeId, Is.EqualTo(node));
                         Assert.That(item.Result.StatusCode.Code, Is.EqualTo(StatusCodes.Good.Code));
                         AssertPercentFilter(item.Request);
+                        if (whileObserving is not null)
+                        {
+                            await whileObserving().ConfigureAwait(false);
+                        }
                         subscriptionId = session.Subscriptions.Single(s => s.DisplayName == "wot-path").Id;
                     }
                     Assert.That(session.Subscriptions, Is.Empty);

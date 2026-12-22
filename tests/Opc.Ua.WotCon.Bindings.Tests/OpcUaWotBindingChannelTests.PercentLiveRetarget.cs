@@ -97,7 +97,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 Assert.That(server.NativeAnalogPaths, Has.Count.EqualTo(1));
                 var firstReceipt = server.NativeAnalogPaths.Single();
                 AssertNativeTarget(firstReceipt.Result, firstNode);
-                Assert.That(server.PercentRangeReads.Select(receipt => receipt.Range), Is.EqualTo(new[] { firstRange }));
+                Assert.That(server.PercentRangeReads.Select(receipt => receipt.Range),
+                    Is.EqualTo(new[] { firstRange }));
                 string firstChannel = server.PercentRangeReads.Single().ChannelId;
                 Assert.That(firstChannel, Is.Not.Empty);
                 MonitoredItem previous = session.Subscriptions.Single(s => s.DisplayName == "wot-path")
