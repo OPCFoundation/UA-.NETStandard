@@ -582,6 +582,16 @@ namespace Opc.Ua.History.Tests.Compliance
                         nodes.ToArrayOf(),
                         CancellationToken.None).ConfigureAwait(false);
                     Assert.That(response.Results, Has.Count.EqualTo(count));
+                    foreach (HistoryReadResult result in response.Results)
+                    {
+                        // a node may run out of time or of continuation points, but not fail.
+                        Assert.That(
+                            StatusCode.IsNotBad(result.StatusCode) ||
+                                result.StatusCode.CodeBits == StatusCodes.BadTimeout.CodeBits ||
+                                result.StatusCode.CodeBits == StatusCodes.BadNoContinuationPoints.CodeBits,
+                            Is.True,
+                            $"{details.GetType().Name}: {result.StatusCode}");
+                    }
                     HistoryReadValueId[] pending = [.. response.Results.ToArray()!
                         .Select((r, i) => new HistoryReadValueId { NodeId = nodes[i].NodeId, ContinuationPoint = r.ContinuationPoint })
                         .Where(n => !n.ContinuationPoint.IsEmpty)];
