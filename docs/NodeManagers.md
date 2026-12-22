@@ -1237,9 +1237,10 @@ its definition. The steps run in this order:
 
 A failure in any step propagates out of `CreateAddressSpaceAsync`; the
 lifecycle's abort path disposes the candidate manager. A failure or
-cancellation before the seal removes every node the activation indexed and
-hands none of its staged references to the host, so no other manager is left
-with a reference to a rolled-back node.
+cancellation before the seal removes every node the activation indexed, undoes
+the type registrations made ahead of the nodes, and hands none of its staged
+references to the host, so no other manager is left with a reference to a
+rolled-back node.
 
 ### Instance hooks
 
@@ -1346,7 +1347,8 @@ The contract, for every operation:
 - **Consistency.** Added subtrees run the registration pipeline, instance hooks
   included. The parent's forward reference is added locally, or through the
   owning manager when the parent belongs to another manager (staged into
-  `externalReferences` during activation). Removal releases monitored items
+  `externalReferences` during activation; removing the reference during
+  activation drops the staged entry again). Removal releases monitored items
   (final values first), root notifiers, NodeId reservations and the references
   other managers hold, exactly as the DeleteNodes service does, and raises
   `OnPredefinedNodeRemoved` for every removed node. Fluent managers see

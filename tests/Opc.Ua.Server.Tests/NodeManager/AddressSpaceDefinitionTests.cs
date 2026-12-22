@@ -459,6 +459,113 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 "a node removed during activation leaves no staged reference for the host");
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ActivationPublishesNoReferenceAConfigureStepRemovedAgainAsync(bool localIsSource)
+        {
+            bool removed = false;
+            using Harness h = CreateHarness(definition => definition
+                .AddNodes(context => [CreateObject(context, "Local", 0, ObjectTypeIds.BaseObjectType)])
+                .Configure(async (activation, ct) =>
+                {
+                    var localId = new NodeId("Local", activation.NamespaceIndexes[0]);
+                    NodeId sourceId = localIsSource ? localId : ObjectIds.ObjectsFolder;
+                    NodeId targetId = localIsSource ? ObjectIds.ObjectsFolder : localId;
+                    await activation.Editor
+                        .AddReferenceAsync(sourceId, ReferenceTypeIds.Organizes, localIsSource, targetId, ct)
+                        .ConfigureAwait(false);
+                    await activation.Editor
+                        .AddReferenceAsync(sourceId, ReferenceTypeIds.HasComponent, localIsSource, targetId, ct)
+                        .ConfigureAwait(false);
+                    removed = await activation.Editor
+                        .RemoveReferenceAsync(sourceId, ReferenceTypeIds.Organizes, localIsSource, targetId, ct)
+                        .ConfigureAwait(false);
+                }));
+            var host = new Dictionary<NodeId, IList<IReference>>();
+
+            await h.Manager.CreateAddressSpaceAsync(host).ConfigureAwait(false);
+
+            Assert.That(removed, Is.True);
+            Assert.That(
+                host[ObjectIds.ObjectsFolder].Select(r => r.ReferenceTypeId),
+                Is.EqualTo(new[] { ReferenceTypeIds.HasComponent }),
+                "only the reference that was not removed is handed to the host");
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FailedActivationUndoesTheTypesItRegisteredAheadAsync(bool alreadyRegistered)
+        {
+            using Harness h = CreateHarness(definition => definition
+                .AddNodes(context =>
+                [
+                    CreateObject(context, "Failing", 0, ObjectTypeIds.FolderType),
+                    CreateType(context, "SubType", "BaseType"),
+                    CreateType(context, "BaseType", null)
+                ])
+                .OnInstanceOf<BaseObjectState>(
+                    ObjectTypeIds.FolderType,
+                    (_, _) => throw new InvalidOperationException("The instance hook failed."),
+                    includeSubtypes: false));
+            var baseTypeId = new NodeId("BaseType", h.Namespace);
+            var subTypeId = new NodeId("SubType", h.Namespace);
+            if (alreadyRegistered)
+            {
+                h.Types.AddSubtype(baseTypeId, ObjectTypeIds.BaseObjectType);
+            }
+
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                async () => await h.ActivateAsync().ConfigureAwait(false));
+
+            Assert.That(h.Manager.PredefinedNodes, Is.Empty);
+            Assert.That(h.Types.IsKnown(subTypeId), Is.False, "a type that was never indexed stayed registered");
+            Assert.That(
+                h.Types.IsKnown(baseTypeId),
+                Is.EqualTo(alreadyRegistered),
+                "only a registration that existed before the activation is kept");
+        }
+
+        [Test]
+        public async Task RejectedCreateInstanceLeavesTheParentUnchangedAsync()
+        {
+            NodeState? parent = null;
+            using Harness h = CreateHarness(definition => definition
+                .OnInstanceOf<BaseObjectState>(
+                    ObjectTypeIds.FolderType,
+                    async (context, _) => await context.NodeManager.AddressSpace
+                        .CreateInstanceAsync(
+                            parent!.NodeId,
+                            ReferenceTypeIds.HasComponent,
+                            new QualifiedName("Nested", parent.NodeId.NamespaceIndex),
+                            new BaseObjectState(null))
+                        .ConfigureAwait(false),
+                    includeSubtypes: false));
+            await h.ActivateAsync().ConfigureAwait(false);
+            parent = await h.Manager.AddressSpace
+                .AddNodeAsync(CreateObject(h.Context, "Parent", h.Namespace, ObjectTypeIds.BaseObjectType))
+                .ConfigureAwait(false);
+            var children = new List<BaseInstanceState>();
+
+            await Assert.ThrowsAsync<InvalidOperationException>(async () => await h.Manager.AddressSpace
+                .AddNodeAsync(CreateObject(h.Context, "Folder", h.Namespace, ObjectTypeIds.FolderType))
+                .ConfigureAwait(false));
+            parent.GetChildren(h.Context, children);
+            Assert.That(children, Is.Empty, "a re-entrant call links nothing");
+
+            Assert.That(
+                async () => await h.Manager.AddressSpace
+                    .CreateInstanceAsync(
+                        parent.NodeId,
+                        ReferenceTypeIds.HasComponent,
+                        new QualifiedName("Cancelled", h.Namespace),
+                        new BaseObjectState(null),
+                        new CancellationToken(true))
+                    .ConfigureAwait(false),
+                Throws.InstanceOf<OperationCanceledException>());
+            parent.GetChildren(h.Context, children);
+            Assert.That(children, Is.Empty, "a cancelled call links nothing");
+        }
+
         [Test]
         public async Task RemoveByInstanceKeepsASameIdReplacementAsync()
         {
@@ -502,6 +609,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
             root.AddChild(b);
             a.AddChild(leaf);
             return root;
+        }
+
+        private static BaseObjectTypeState CreateType(ISystemContext context, string id, string? superType)
+        {
+            ushort ns = (ushort)context.NamespaceUris!.GetIndex(TestNamespaceUri);
+            return new BaseObjectTypeState
+            {
+                NodeId = new NodeId(id, ns),
+                BrowseName = new QualifiedName(id, ns),
+                DisplayName = new LocalizedText(id),
+                SuperTypeId = superType == null ? ObjectTypeIds.BaseObjectType : new NodeId(superType, ns)
+            };
         }
 
         private static BaseObjectState CreateObject(
