@@ -1421,13 +1421,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             /// <inheritdoc/>
             public override async ValueTask AddReferencesAsync(
-                IDictionary<NodeId, IList<IReference>> references,
+                ExternalReferences references,
                 CancellationToken cancellationToken = default)
             {
                 await base.AddReferencesAsync(references, cancellationToken).ConfigureAwait(false);
                 if (AfterReferenceAddAsync is { } callback)
                 {
-                    await callback(references, cancellationToken).ConfigureAwait(false);
+                    await callback(references.Map, cancellationToken).ConfigureAwait(false);
                 }
             }
 
@@ -1558,9 +1558,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 base.DefineAddressSpace(definition);
                 definition.Configure((activation, _) =>
                 {
-                    MasterNodeManager.CreateExternalReference(
-                        activation.ExternalReferences,
-                        ObjectIds.ObjectsFolder,
+                    ExternalReferences.FromDictionary(activation.ExternalReferences).Add(ObjectIds.ObjectsFolder,
                         ReferenceTypeIds.HasComponent,
                         false,
                         target);

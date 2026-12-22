@@ -4733,9 +4733,17 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// The additional references are optional, however, the NodeManager should support them.
         /// </remarks>
-        public virtual async ValueTask AddReferencesAsync(IDictionary<NodeId, IList<IReference>> references, CancellationToken cancellationToken = default)
+        /// <exception cref="ArgumentNullException"><paramref name="references"/> is <c>null</c>.</exception>
+        public virtual async ValueTask AddReferencesAsync(
+            ExternalReferences references,
+            CancellationToken cancellationToken = default)
         {
-            foreach (KeyValuePair<NodeId, IList<IReference>> current in references)
+            if (references == null)
+            {
+                throw new ArgumentNullException(nameof(references));
+            }
+
+            foreach (KeyValuePair<NodeId, IList<IReference>> current in references.Map)
             {
                 // get the handle.
                 NodeHandle source = await GetManagerHandleAsync(SystemContext, current.Key, null!, cancellationToken).ConfigureAwait(false);

@@ -289,7 +289,7 @@ namespace Opc.Ua.Server.RuntimeNodeSet
 
         /// <inheritdoc/>
         public override async ValueTask AddReferencesAsync(
-            IDictionary<NodeId, IList<IReference>> references,
+            ExternalReferences references,
             CancellationToken cancellationToken = default)
         {
             await m_referenceMutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -298,7 +298,7 @@ namespace Opc.Ua.Server.RuntimeNodeSet
                 await base.AddReferencesAsync(references, cancellationToken)
                     .ConfigureAwait(false);
 
-                foreach (KeyValuePair<NodeId, IList<IReference>> entry in references)
+                foreach (KeyValuePair<NodeId, IList<IReference>> entry in references.Map)
                 {
                     if (!PredefinedNodes.ContainsKey(entry.Key))
                     {
