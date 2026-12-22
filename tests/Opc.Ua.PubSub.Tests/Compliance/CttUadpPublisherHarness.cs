@@ -61,6 +61,15 @@ namespace Opc.Ua.PubSub.Tests.Compliance
         /// </summary>
         public bool UnassignedNetworkMessageNumbers { get; init; }
 
+        /// <summary>
+        /// Added to the NetworkMessageNumbers configured for
+        /// <see cref="DataSetOrderingType.AscendingWriterIdSingle"/>.
+        /// </summary>
+        public int NetworkMessageNumberOffset { get; init; }
+
+        /// <summary>Leaves the NetworkMessageNumber out of the GroupHeader.</summary>
+        public bool OmitNetworkMessageNumber { get; init; }
+
         /// <summary>MaxStringLength of the String fields (0 = the CTT default of 20); RawData pads to it.</summary>
         public uint MaxStringLength { get; init; }
 
@@ -194,7 +203,9 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                 else if (options.DataSetOrdering == DataSetOrderingType.AscendingWriterIdSingle)
                 {
                     dataSetOffset = headerSize;
-                    networkMessageNumber = options.UnassignedNetworkMessageNumbers ? (ushort)0 : (ushort)(index + 1);
+                    networkMessageNumber = options.UnassignedNetworkMessageNumbers
+                        ? (ushort)0
+                        : unchecked((ushort)(options.NetworkMessageNumberOffset + index + 1));
                 }
                 if (options.UnassignedNetworkMessageNumbers)
                 {
@@ -255,7 +266,9 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                         UadpNetworkMessageContentMask.GroupHeader |
                         UadpNetworkMessageContentMask.WriterGroupId |
                         UadpNetworkMessageContentMask.GroupVersion |
-                        UadpNetworkMessageContentMask.NetworkMessageNumber |
+                        (options.OmitNetworkMessageNumber
+                            ? UadpNetworkMessageContentMask.None
+                            : UadpNetworkMessageContentMask.NetworkMessageNumber) |
                         UadpNetworkMessageContentMask.SequenceNumber |
                         (options.UnassignedNetworkMessageNumbers
                             ? UadpNetworkMessageContentMask.PayloadHeader

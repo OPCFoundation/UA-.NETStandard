@@ -194,9 +194,12 @@ namespace Opc.Ua.PubSub.Groups
         /// </summary>
         /// <param name="count">Number of NetworkMessageNumbers to reserve.</param>
         /// <returns>The first reserved NetworkMessageNumber.</returns>
+        /// <exception cref="ServiceResultException">The PublishingInterval has
+        /// no NetworkMessageNumbers left.</exception>
         internal ushort ReserveNetworkMessageNumbers(int count)
         {
             int last = Interlocked.Add(ref m_networkMessageNumber, count);
+            CheckNetworkMessageNumber(last);
             return unchecked((ushort)(last - count + 1));
         }
 
@@ -209,7 +212,24 @@ namespace Opc.Ua.PubSub.Groups
         {
             int number = Math.Max(Volatile.Read(ref m_networkMessageNumber) + 1, requested);
             Volatile.Write(ref m_networkMessageNumber, number);
+            CheckNetworkMessageNumber(number);
             return unchecked((ushort)number);
+        }
+
+        /// <summary>
+        /// Rejects a NetworkMessage whose NetworkMessageNumber does not fit the
+        /// UInt16 field: a wrapped number would be the invalid 0 or repeat a
+        /// number of the same PublishingInterval. A group that does not send the
+        /// NetworkMessageNumber has no such limit.
+        /// </summary>
+        private void CheckNetworkMessageNumber(int number)
+        {
+            if (number > ushort.MaxValue && m_sendsNetworkMessageNumber)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadEncodingLimitsExceeded,
+                    "The WriterGroup exceeds the NetworkMessageNumber range of 65535 in one PublishingInterval.");
+            }
         }
 
         /// <summary>
@@ -848,6 +868,8 @@ namespace Opc.Ua.PubSub.Groups
             UadpNetworkMessageContentMask uadpMask = uadp is null
                 ? UadpNetworkMessageContentMask.None
                 : (UadpNetworkMessageContentMask)uadp.NetworkMessageContentMask;
+            m_sendsNetworkMessageNumber =
+                (uadpMask & UadpNetworkMessageContentMask.NetworkMessageNumber) != 0;
             return new UadpNetworkMessageV2
             {
                 ContentMask = uadpMask,
@@ -1049,6 +1071,7 @@ namespace Opc.Ua.PubSub.Groups
 
         private int m_networkSequenceNumber;
         private int m_networkMessageNumber;
+        private volatile bool m_sendsNetworkMessageNumber;
         private static readonly JsonDataSetMessageV2 s_jsonDataSetDefaults = new();
         private static readonly JsonNetworkMessageV2 s_jsonNetworkDefaults = new();
 

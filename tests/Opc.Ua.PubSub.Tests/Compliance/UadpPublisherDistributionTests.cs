@@ -270,6 +270,67 @@ namespace Opc.Ua.PubSub.Tests.Compliance
             }
         }
 
+        [TestCase(4096u, TestName = "NetworkMessageNumbersOfNetworkMessagesNeverWrapAsync")]
+        [TestCase(64u, TestName = "NetworkMessageNumbersOfChunksNeverWrapAsync")]
+        public async Task NetworkMessageNumbersNeverWrapAsync(uint maxNetworkMessageSize)
+        {
+            var options = new CttUadpPublisherOptions
+            {
+                DataSetOrdering = DataSetOrderingType.AscendingWriterIdSingle,
+                DataSetNames = s_chunkedDataSets,
+                MaxNetworkMessageSize = maxNetworkMessageSize
+            };
+            int total = (await CollectCycleAsync(options).ConfigureAwait(false)).Count;
+
+            // The last NetworkMessage of the interval gets the last number.
+            IReadOnlyList<byte[]> frames = await CollectCycleAsync(
+                options with { NetworkMessageNumberOffset = ushort.MaxValue - total }).ConfigureAwait(false);
+            Assert.That(frames, Has.Count.EqualTo(total));
+            Assert.That(
+                NetworkMessageNumber(frames[^1], ReadPrefix(frames[^1])),
+                Is.EqualTo(ushort.MaxValue));
+
+            // One number is missing: the second DataSetMessage is not sent, not
+            // even in part, instead of reusing 0 and 1.
+            int offset = ushort.MaxValue - total + 1;
+            await using (CttUadpPublisherHarness harness = await CttUadpPublisherHarness.StartAsync(
+                options with { NetworkMessageNumberOffset = offset }).ConfigureAwait(false))
+            {
+                for (int cycle = 0; cycle < 2; cycle++)
+                {
+                    frames = await harness.CollectAsync(1).ConfigureAwait(false);
+                    Assert.That(frames, Is.Not.Empty.And.Count.LessThan(total));
+                    Assert.That(
+                        frames.Select(f => (int)NetworkMessageNumber(f, ReadPrefix(f))),
+                        Is.EqualTo(Enumerable.Range(offset + 1, frames.Count)));
+                    if (maxNetworkMessageSize == 64)
+                    {
+                        Assert.That(
+                            frames.Select(f => ReadPrefix(f).ChunkDataSetWriterId),
+                            Is.All.EqualTo((ushort?)1));
+                    }
+                }
+            }
+
+            // Without the field there is nothing that could wrap.
+            frames = await CollectCycleAsync(options with
+            {
+                NetworkMessageNumberOffset = offset,
+                OmitNetworkMessageNumber = true
+            }).ConfigureAwait(false);
+            IReadOnlyList<byte[]> unlimited = await CollectCycleAsync(
+                options with { OmitNetworkMessageNumber = true }).ConfigureAwait(false);
+            Assert.That(frames, Is.Not.Empty);
+            Assert.That(frames, Has.Count.EqualTo(unlimited.Count));
+        }
+
+        private static async Task<IReadOnlyList<byte[]>> CollectCycleAsync(CttUadpPublisherOptions options)
+        {
+            await using CttUadpPublisherHarness harness = await CttUadpPublisherHarness.StartAsync(options)
+                .ConfigureAwait(false);
+            return await harness.CollectAsync(1).ConfigureAwait(false);
+        }
+
         [Test]
         public async Task SeparateNetworkMessagesMayCarryDifferentDataSetClassIdsAsync()
         {

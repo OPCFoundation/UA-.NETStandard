@@ -1126,6 +1126,10 @@ in full:
   starts at 1 in every PublishingInterval and stays unique within it.
   The split and chunk NetworkMessages take the next free numbers, and
   a configured number is used while it is still free.
+  A group that sends the field can send 65535 NetworkMessages, chunks
+  included, per PublishingInterval; the DataSetMessages beyond that are
+  not sent and the publish error is logged, because a repeated number
+  would be ambiguous.
 - **RawData padding**
   ([§7.2.4.5.11](https://reference.opcfoundation.org/specs/OPC-10000-14/v1.05.06/7.2.4.5.11))
   pads strings, byte-strings, XML elements and arrays to the
