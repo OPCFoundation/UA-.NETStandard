@@ -41,15 +41,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary><see cref="EventManager.ReportEventAsync"/> for items that monitor no notifier.</summary>
             EventManagerUnbound,
 
+            /// <summary><see cref="EventManager.ReportEventAsync"/> for a mix of bound, unbound and null items.</summary>
+            EventManagerMixed,
+
             /// <summary>Condition refresh of a retained condition.</summary>
             ConditionRefresh
         }
 
         private static readonly EntryPoint[] s_allEntryPoints =
-            [EntryPoint.Notifier, EntryPoint.EventManager, EntryPoint.EventManagerUnbound, EntryPoint.ConditionRefresh];
+            [EntryPoint.Notifier, EntryPoint.EventManager, EntryPoint.EventManagerUnbound, EntryPoint.EventManagerMixed, EntryPoint.ConditionRefresh];
 
         private static readonly EntryPoint[] s_eventEntryPoints =
-            [EntryPoint.Notifier, EntryPoint.EventManager, EntryPoint.EventManagerUnbound];
+            [EntryPoint.Notifier, EntryPoint.EventManager, EntryPoint.EventManagerUnbound, EntryPoint.EventManagerMixed];
 
         private static readonly EntryPoint[] s_notifierEntryPoints =
             [EntryPoint.Notifier, EntryPoint.EventManager, EntryPoint.ConditionRefresh];
@@ -190,6 +193,56 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             Assert.That(harness.AliceEvents.ToArray(), Is.EqualTo(s_cached));
             harness.AssertPermissionValidationCount(1);
+        }
+
+        /// <summary>
+        /// A disposed notifier delivers nothing, on the list and the single-item path.
+        /// </summary>
+        [Test]
+        public async Task DisposedNotifierDeliversNothingAsync(
+            [Values(EntryPoint.EventManager, EntryPoint.ConditionRefresh)] EntryPoint entryPoint)
+        {
+            await using var harness = new EventHarness(entryPoint);
+            await harness.InitializeAsync().ConfigureAwait(false);
+            await harness.DisposeNotifierAsync().ConfigureAwait(false);
+
+            await harness.DeliverAsync("disposed").ConfigureAwait(false);
+
+            Assert.That(harness.AliceEvents, Is.Empty);
+            Assert.That(harness.BobEvents, Is.Empty);
+        }
+
+        /// <summary>
+        /// An item that monitors no notifier and has no node manager to check its permissions
+        /// gets no event (fail closed), and an empty or all-null list is a no-op.
+        /// </summary>
+        [Test]
+        public async Task UnboundItemWithoutNodeManagerGetsNoEventAsync()
+        {
+            await using var harness = new EventHarness(EntryPoint.EventManagerUnbound);
+            await harness.InitializeAsync().ConfigureAwait(false);
+
+            await harness.DeliverWithoutNodeManagerAsync("no-owner").ConfigureAwait(false);
+
+            Assert.That(harness.AliceEvents, Is.Empty);
+            Assert.That(harness.BobEvents, Is.Empty);
+        }
+
+        /// <summary>
+        /// A cancelled delivery throws on every entry point that runs on the caller.
+        /// </summary>
+        [Test]
+        public async Task CancelledDeliveryThrowsAsync(
+            [Values(EntryPoint.EventManager, EntryPoint.EventManagerUnbound, EntryPoint.EventManagerMixed)]
+            EntryPoint entryPoint)
+        {
+            await using var harness = new EventHarness(entryPoint);
+            await harness.InitializeAsync().ConfigureAwait(false);
+
+            Assert.That(
+                async () => await harness.DeliverCancelledAsync("cancelled").ConfigureAwait(false),
+                Throws.InstanceOf<OperationCanceledException>());
+            Assert.That(harness.AliceEvents, Is.Empty);
         }
 
         private static readonly string[] s_granted = ["granted"];
@@ -459,6 +512,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             CreateEvent(message, audit), m_nodes, Receivers(bound: false), timeout.Token)
                             .ConfigureAwait(false);
                         break;
+                    case EntryPoint.EventManagerMixed:
+                        await EventManager.ReportEventAsync(
+                            CreateEvent(message, audit), m_nodes, MixedReceivers(), timeout.Token)
+                            .ConfigureAwait(false);
+                        break;
                     case EntryPoint.ConditionRefresh:
                         Assert.That(audit, Is.False, "Condition refresh reports conditions.");
                         m_condition!.Message!.Value = new LocalizedText(message);
@@ -476,8 +534,45 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <summary>
-            /// Asserts how often the notifier validated the role permissions of each subscriber.
+            /// Disposes the notifier's MonitoredNode2 before a delivery.
             /// </summary>
+            public async ValueTask DisposeNotifierAsync()
+            {
+                await m_monitored.DisposeAsync().ConfigureAwait(false);
+            }
+
+            /// <summary>
+            /// Delivers to the unbound receivers without a node manager, then to an empty and an
+            /// all-null list.
+            /// </summary>
+            public async ValueTask DeliverWithoutNodeManagerAsync(string message)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await EventDeliveryEngine.DeliverAsync(
+                    m_server.Object, null, CreateEvent(message, false), Receivers(bound: false), timeout.Token)
+                    .ConfigureAwait(false);
+                await EventDeliveryEngine.DeliverAsync(
+                    m_server.Object, m_nodes, CreateEvent(message, false), [], timeout.Token)
+                    .ConfigureAwait(false);
+                await EventDeliveryEngine.DeliverAsync(
+                    m_server.Object, m_nodes, CreateEvent(message, false), [null!, null!], timeout.Token)
+                    .ConfigureAwait(false);
+            }
+
+            /// <summary>
+            /// Delivers through the current entry point with a cancelled token.
+            /// </summary>
+            public async ValueTask DeliverCancelledAsync(string message)
+            {
+                using var cancelled = new CancellationTokenSource();
+                await cancelled.CancelAsync().ConfigureAwait(false);
+                await EventManager.ReportEventAsync(
+                    CreateEvent(message, false), m_nodes, CurrentReceivers(), cancelled.Token)
+                    .ConfigureAwait(false);
+            }
+
+            /// <summary>
+            /// Asserts how often the notifier validated the role permissions of each subscriber.            /// </summary>
             public void AssertPermissionValidationCount(int count)
             {
                 foreach (uint id in new uint[] { 1, 2 })
@@ -500,6 +595,29 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_roles.Dispose();
                 m_certificate.Dispose();
                 m_queues.Dispose();
+            }
+
+            /// <summary>
+            /// Alternates bound and unbound receivers and adds a null entry.
+            /// </summary>
+            private List<IEventMonitoredItem> MixedReceivers()
+            {
+                var receivers = new List<IEventMonitoredItem> { null! };
+                for (int ii = 0; ii < m_receivers.Count; ii++)
+                {
+                    receivers.Add(ii % 2 == 0 ? m_receivers[ii].Bound.Object : m_receivers[ii].Unbound.Object);
+                }
+                return receivers;
+            }
+
+            private List<IEventMonitoredItem> CurrentReceivers()
+            {
+                return m_entryPoint switch
+                {
+                    EntryPoint.EventManagerUnbound => Receivers(bound: false),
+                    EntryPoint.EventManagerMixed => MixedReceivers(),
+                    _ => Receivers(bound: true)
+                };
             }
 
             private List<IEventMonitoredItem> Receivers(bool bound)
