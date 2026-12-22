@@ -1378,9 +1378,15 @@ The contract, for every operation:
   hook, a node hook, `OnPredefinedNodeAdded`, a Fluent `OnNodeAdded` handler or
   an `OnReplaced` callback is a re-entrant edit and throws
   `InvalidOperationException` instead of deadlocking. Change the node passed to
-  the hook instead. Code of another manager that an edit calls (a reference
-  callback, for example) is not marked: an edit it starts on this manager waits
-  for the running one, so it must not be awaited there.
+  the hook instead. This also holds through other managers: a hook of B that
+  runs because a hook of A edits B cannot edit A either. Work a hook starts in
+  the background may edit once the hook returned. Code of another manager that
+  an edit calls (a reference callback, for example) is not marked: an edit it
+  starts on this manager waits for the running one, so it must not be awaited
+  there.
+- **Failed adds.** An add under a `ParentId` no manager serves fails with
+  `Bad_NodeIdUnknown` and changes nothing. When the manager that owns the parent
+  refuses the reference, the added subtree is removed again.
 
 `AsyncCustomNodeManager` implements `IAddressSpaceEditorProvider`, so code
 outside a manager finds the editor by capability:
@@ -1665,7 +1671,7 @@ This state is passed explicitly instead of through an ambient slot:
 
 | State | Explicit carrier |
 | --- | --- |
-| HistoryRead request, manager callback and resumed read | the `OperationContext` history flow; `SaveHistoryContinuationPoint[Async]`, `RestoreHistoryContinuationPoint[Async]` |
+| HistoryRead request, manager callback and resumed read | the `OperationContext` history flow; `SaveHistoryContinuationPointAsync`, `RestoreHistoryContinuationPointAsync` |
 | Registration scope, AddNodes NodeId, driving address-space operation | the `PredefinedNodeRegistration` the registration pipeline passes down a subtree (activation, the address space editor and the AddNodes service) |
 | All-events root change and dispatch binding | the `SubscribeToEventsAsync` overload with `AllEventsRootChange`; `IAllEventsSubscriptionAsyncNodeManager` with `AllEventsBinding` |
 | Custom lookup context | `INodeManagerHandleLookup.GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)` |
@@ -1679,8 +1685,8 @@ request: the request pins the point, holds the continuation-slot reservation
 this request, the manager callback and the resumed read to the
 `OperationContext` it passes to `HistoryReadAsync`, as
 `SessionContinuationPoints.HistoryFlow`. Calls through
-`SaveHistoryContinuationPoint`, `RestoreHistoryContinuationPoint` and their
-asynchronous variants use that explicit flow. So do the historian and every
+`SaveHistoryContinuationPointAsync` and `RestoreHistoryContinuationPointAsync`
+use that explicit flow. So do the historian and every
 other in-tree caller. The `ISessionContinuationPoints` history members take
 the `OperationContext` too, so a custom store passes the request on. The
 dispatcher opens the request scope on the built-in store, also when the session

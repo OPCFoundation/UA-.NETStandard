@@ -454,8 +454,9 @@ namespace Opc.Ua.Server
                 context,
                 IsActivatingAddressSpace,
                 cancellationToken);
-            AsyncCustomNodeManager? previous = s_editingManager.Value;
-            s_editingManager.Value = this;
+            EditCallback? previous = s_editCallback.Value;
+            var callback = new EditCallback(this, previous);
+            s_editCallback.Value = callback;
             try
             {
                 NodeState current = node;
@@ -472,7 +473,8 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                s_editingManager.Value = previous;
+                callback.Leave();
+                s_editCallback.Value = previous;
             }
         }
 
@@ -496,8 +498,9 @@ namespace Opc.Ua.Server
                 context,
                 IsActivatingAddressSpace,
                 CancellationToken.None);
-            AsyncCustomNodeManager? previous = s_editingManager.Value;
-            s_editingManager.Value = this;
+            EditCallback? previous = s_editCallback.Value;
+            var callback = new EditCallback(this, previous);
+            s_editCallback.Value = callback;
             try
             {
                 NodeState current = node;
@@ -523,7 +526,8 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                s_editingManager.Value = previous;
+                callback.Leave();
+                s_editCallback.Value = previous;
             }
         }
 
@@ -573,8 +577,9 @@ namespace Opc.Ua.Server
             }
 
             var hookContext = new InstanceHookContext(this, SystemContext, true, cancellationToken);
-            AsyncCustomNodeManager? previous = s_editingManager.Value;
-            s_editingManager.Value = this;
+            EditCallback? previous = s_editCallback.Value;
+            var callback = new EditCallback(this, previous);
+            s_editCallback.Value = callback;
             try
             {
                 for (int ii = 0; ii < definition.NodeHooks.Count; ii++)
@@ -599,7 +604,8 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                s_editingManager.Value = previous;
+                callback.Leave();
+                s_editCallback.Value = previous;
             }
         }
 
@@ -624,12 +630,17 @@ namespace Opc.Ua.Server
 
         private void ThrowIfReentrantEdit()
         {
-            if (ReferenceEquals(s_editingManager.Value, this))
+            // the whole chain: a hook of another manager that a hook of this one edits
+            // runs inside this manager's edit, too.
+            for (EditCallback? callback = s_editCallback.Value; callback != null; callback = callback.Outer)
             {
-                throw new InvalidOperationException(
-                    "The address space of a node manager cannot be edited from an instance hook, " +
-                    "a node hook, OnPredefinedNodeAdded or an OnReplaced callback; " +
-                    "change the node passed to the hook instead.");
+                if (callback.IsRunningFor(this))
+                {
+                    throw new InvalidOperationException(
+                        "The address space of a node manager cannot be edited from an instance hook, " +
+                        "a node hook, OnPredefinedNodeAdded or an OnReplaced callback; " +
+                        "change the node passed to the hook instead.");
+                }
             }
         }
 
@@ -670,16 +681,48 @@ namespace Opc.Ua.Server
         {
             public EditCallbackScope(AsyncCustomNodeManager manager)
             {
-                m_previous = s_editingManager.Value;
-                s_editingManager.Value = manager;
+                m_callback = new EditCallback(manager, s_editCallback.Value);
+                s_editCallback.Value = m_callback;
             }
 
             public void Dispose()
             {
-                s_editingManager.Value = m_previous;
+                m_callback.Leave();
+                s_editCallback.Value = m_callback.Outer;
             }
 
-            private readonly AsyncCustomNodeManager? m_previous;
+            private readonly EditCallback m_callback;
+        }
+
+        /// <summary>
+        /// A callback a manager runs inside an edit, linked to the callback of the same
+        /// or another manager it was started from.
+        /// </summary>
+        /// <remarks>
+        /// Work a callback starts in the background inherits the flow: once the callback
+        /// returned it no longer counts, and that work may edit the address space.
+        /// </remarks>
+        private sealed class EditCallback
+        {
+            public EditCallback(AsyncCustomNodeManager manager, EditCallback? outer)
+            {
+                m_manager = manager;
+                Outer = outer;
+            }
+
+            public EditCallback? Outer { get; }
+
+            public bool IsRunningFor(AsyncCustomNodeManager manager)
+            {
+                return ReferenceEquals(Volatile.Read(ref m_manager), manager);
+            }
+
+            public void Leave()
+            {
+                Volatile.Write(ref m_manager, null);
+            }
+
+            private AsyncCustomNodeManager? m_manager;
         }
 
         /// <summary>
@@ -775,29 +818,50 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(node));
             }
 
-            using EditScope scope = await EnterEditAsync(cancellationToken).ConfigureAwait(false);
-            return await EditorAddNodeCoreAsync(node, options, cancellationToken).ConfigureAwait(false);
+            using var lease = new EditLease(await EnterEditAsync(cancellationToken).ConfigureAwait(false));
+            return await EditorAddNodeCoreAsync(node, options, lease, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
-        /// Adds a subtree while the caller holds the edit gate.
+        /// Adds a subtree while the caller holds the edit gate through
+        /// <paramref name="lease"/>, which a rollback leaves early.
         /// </summary>
+        /// <exception cref="ServiceResultException">No node manager serves the parent.</exception>
         private async ValueTask<NodeState> EditorAddNodeCoreAsync(
             NodeState node,
             AddNodeOptions options,
+            EditLease lease,
             CancellationToken cancellationToken)
         {
             ServerSystemContext context = SystemContext;
+            if (!options.ParentId.IsNull &&
+                !IsActivatingAddressSpace &&
+                Find(options.ParentId) == null &&
+                ChangePreparer.GetServer(this)?.IsStaging != true &&
+                (await Server.NodeManager.GetManagerHandleAsync(options.ParentId, cancellationToken)
+                    .ConfigureAwait(false)).handle is null)
+            {
+                // checked before anything is linked or indexed.
+                throw ServiceResultException.Create(
+                    StatusCodes.BadNodeIdUnknown,
+                    "Cannot find parent with id: {0}",
+                    options.ParentId);
+            }
+
+            if (node is not BaseInstanceState)
+            {
+                // the parent references such a node explicitly, by its final NodeId.
+                AssignNodeIds(context, node, options);
+            }
             (NodeState? localParent, NodeId externalParentId, NodeId referenceTypeId) =
                 AttachToParent(context, node, options);
 
-            if (options.NodeIds == NodeIdAssignment.Assign)
+            if (node is BaseInstanceState)
             {
-                var mappingTable = new Dictionary<NodeId, NodeId>();
-                node.AssignNodeIds(context, mappingTable);
-                node.UpdateReferenceTargets(context, mappingTable);
+                AssignNodeIds(context, node, options);
             }
 
+            bool wasIndexed = !node.NodeId.IsNull && ReferenceEquals(Find(node.NodeId), node);
             NodeState active = await RegisterSubtreeAsync(
                 context,
                 node,
@@ -817,11 +881,22 @@ namespace Opc.Ua.Server
 
             if (!externalParentId.IsNull)
             {
-                await PublishParentReferenceAsync(
-                    externalParentId,
-                    referenceTypeId,
-                    active.NodeId,
-                    cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await PublishParentReferenceAsync(
+                        externalParentId,
+                        referenceTypeId,
+                        active.NodeId,
+                        cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception publishError) when (!wasIndexed)
+                {
+                    // removal is not gated: its callbacks may edit this manager.
+                    lease.Dispose();
+                    await RollBackAddedSubtreeAsync(context, active, publishError).ConfigureAwait(false);
+                    DetachFromParent(active, localParent, externalParentId, referenceTypeId);
+                    throw;
+                }
             }
 
             NodeId parentId = localParent?.NodeId ?? externalParentId;
@@ -832,6 +907,30 @@ namespace Opc.Ua.Server
 
             RecordAddedForModelChange(context, active, parentId, options.EmitModelChange);
             return active;
+        }
+
+        /// <summary>
+        /// Removes a subtree whose add failed after it was indexed. A failing rollback
+        /// must not hide the error of the add.
+        /// </summary>
+        private async ValueTask RollBackAddedSubtreeAsync(
+            ServerSystemContext context,
+            NodeState active,
+            Exception addError)
+        {
+            try
+            {
+                await DeleteSubtreeAsync(
+                    context,
+                    active.NodeId,
+                    emitModelChange: false,
+                    CancellationToken.None,
+                    active).ConfigureAwait(false);
+            }
+            catch (Exception rollbackError)
+            {
+                m_logger.AddRollbackFailed(rollbackError, active.NodeId, addError.Message);
+            }
         }
 
         /// <summary>
@@ -848,6 +947,11 @@ namespace Opc.Ua.Server
 
             using EditScope scope = EnterEdit();
             ServerSystemContext context = SystemContext;
+            if (node is not BaseInstanceState)
+            {
+                // the parent references such a node explicitly, by its final NodeId.
+                AssignNodeIds(context, node, options);
+            }
             (NodeState? localParent, NodeId externalParentId, NodeId referenceTypeId) =
                 AttachToParent(context, node, options);
 
@@ -865,11 +969,9 @@ namespace Opc.Ua.Server
                     "A node under a parent of another node manager must be added with AddNodeAsync.");
             }
 
-            if (options.NodeIds == NodeIdAssignment.Assign)
+            if (node is BaseInstanceState)
             {
-                var mappingTable = new Dictionary<NodeId, NodeId>();
-                node.AssignNodeIds(context, mappingTable);
-                node.UpdateReferenceTargets(context, mappingTable);
+                AssignNodeIds(context, node, options);
             }
 
             NodeState active = RegisterSubtree(context, node);
@@ -888,6 +990,20 @@ namespace Opc.Ua.Server
             RefreshComponentCache(active.NodeId, active);
             RecordAddedForModelChange(context, active, localParent?.NodeId ?? externalParentId, options.EmitModelChange);
             return active;
+        }
+
+        /// <summary>
+        /// Assigns the NodeIds of a subtree when the options ask for it. An instance is
+        /// linked first: its identifier may derive from the parent.
+        /// </summary>
+        private static void AssignNodeIds(ISystemContext context, NodeState node, AddNodeOptions options)
+        {
+            if (options.NodeIds == NodeIdAssignment.Assign)
+            {
+                var mappingTable = new Dictionary<NodeId, NodeId>();
+                node.AssignNodeIds(context, mappingTable);
+                node.UpdateReferenceTargets(context, mappingTable);
+            }
         }
 
         /// <summary>
@@ -1073,7 +1189,7 @@ namespace Opc.Ua.Server
 
             // the gate is taken before the parent changes: a rejected or cancelled call
             // links nothing, and no other edit sees the unregistered child.
-            using EditScope scope = await EnterEditAsync(cancellationToken).ConfigureAwait(false);
+            using var lease = new EditLease(await EnterEditAsync(cancellationToken).ConfigureAwait(false));
             NodeState? parent = null;
             if (!parentId.IsNull)
             {
@@ -1100,6 +1216,7 @@ namespace Opc.Ua.Server
             NodeState active = await EditorAddNodeCoreAsync(
                 instance,
                 AddNodeOptions.Default,
+                lease,
                 cancellationToken).ConfigureAwait(false);
             return active.NodeId;
         }
@@ -1237,40 +1354,25 @@ namespace Opc.Ua.Server
             NodeState? source = Find(sourceId);
             NodeState? target = Find(targetId);
             bool removed = false;
+
+            // other managers may serve either end, also when this one holds a copy of
+            // both. They come first, so a failure leaves the local ends for a retry.
+            if (target != null)
+            {
+                removed |= await RemoveServedReferenceAsync(
+                    new LocalReference(sourceId, referenceTypeId, isInverse, targetId),
+                    cancellationToken).ConfigureAwait(false);
+            }
             if (source != null)
             {
+                removed |= await RemoveServedReferenceAsync(
+                    new LocalReference(targetId, referenceTypeId, !isInverse, sourceId),
+                    cancellationToken).ConfigureAwait(false);
                 removed |= source.RemoveReference(referenceTypeId, isInverse, targetId);
             }
             if (target != null)
             {
                 removed |= target.RemoveReference(referenceTypeId, !isInverse, sourceId);
-            }
-
-            if (source == null || target == null)
-            {
-                // the other end belongs to another manager.
-                NodeId localId = source != null ? sourceId : targetId;
-                NodeId remoteId = source != null ? targetId : sourceId;
-                bool remoteIsInverse = source != null ? !isInverse : isInverse;
-                if (source == null && target == null)
-                {
-                    return false;
-                }
-                if (m_activationExternalReferences is { } staged)
-                {
-                    // the other end is only staged for the host: nothing is published yet.
-                    return removed |
-                        RemoveStagedReference(staged, remoteId, referenceTypeId, remoteIsInverse, localId);
-                }
-                await Server.NodeManager.DeleteReferencesAsync(
-                    localId,
-                    [new ReferenceNode
-                    {
-                        ReferenceTypeId = referenceTypeId,
-                        IsInverse = !remoteIsInverse,
-                        TargetId = remoteId
-                    }],
-                    cancellationToken).ConfigureAwait(false);
             }
 
             if (removed && !IsActivatingAddressSpace && ModelChangeEmissionEnabled)
@@ -1279,6 +1381,46 @@ namespace Opc.Ua.Server
                 EmitModelChange(SystemContext);
             }
             return removed;
+        }
+
+        /// <summary>
+        /// Removes a reference from the managers that serve its source, or drops it when
+        /// it is only staged for publication.
+        /// </summary>
+        /// <returns>Whether a staged or served reference is known to have been removed.</returns>
+        private async ValueTask<bool> RemoveServedReferenceAsync(
+            LocalReference reference,
+            CancellationToken cancellationToken)
+        {
+            bool unstaged = m_activationExternalReferences is { } staged &&
+                RemoveStagedReference(
+                    staged, reference.SourceId, reference.ReferenceTypeId, reference.IsInverse, reference.TargetId);
+            ChangePreparer.StagingServer? stagingServer = ChangePreparer.GetServer(this);
+            if (stagingServer?.TryDiscardStagedReference(this, reference, out bool discarded) == true)
+            {
+                return unstaged || discarded;
+            }
+            if (unstaged)
+            {
+                return true;
+            }
+            if (stagingServer?.IsDetached != true &&
+                Server.TryGetManagedNodeHost() is { } managedNodes &&
+                await managedNodes.TryRemoveManagedNodeReferenceAsync(this, reference, cancellationToken)
+                    .ConfigureAwait(false) is { } removed)
+            {
+                return removed;
+            }
+            await Server.NodeManager.DeleteReferencesAsync(
+                reference.TargetId,
+                [new ReferenceNode
+                {
+                    ReferenceTypeId = reference.ReferenceTypeId,
+                    IsInverse = !reference.IsInverse,
+                    TargetId = reference.SourceId
+                }],
+                cancellationToken).ConfigureAwait(false);
+            return false;
         }
 
         /// <summary>
@@ -1419,7 +1561,7 @@ namespace Opc.Ua.Server
             private readonly AsyncCustomNodeManager m_manager;
         }
 
-        private static readonly AsyncLocal<AsyncCustomNodeManager?> s_editingManager = new();
+        private static readonly AsyncLocal<EditCallback?> s_editCallback = new();
         [System.Diagnostics.CodeAnalysis.SuppressMessage(
             "Usage",
             "CA2213:Disposable fields should be disposed",

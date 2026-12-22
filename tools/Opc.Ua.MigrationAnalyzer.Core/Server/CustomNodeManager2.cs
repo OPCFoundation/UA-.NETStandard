@@ -197,7 +197,15 @@ namespace Opc.Ua.Server
             ServerSystemContext createContext = context != null ? SystemContext.Copy(context) : SystemContext;
             instance.ReferenceTypeId = referenceTypeId;
             parent?.AddChild(instance);
-            instance.Create(createContext, default, browseName, default, true);
+            try
+            {
+                instance.Create(createContext, default, browseName, default, true);
+            }
+            catch
+            {
+                parent?.RemoveChild(instance);
+                throw;
+            }
 
             AddNodeOptions? previous = t_registrationOptions;
             t_registrationOptions = AddNodeOptions.Default;
@@ -336,8 +344,8 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Registers a predefined node and its children. As in 2.0.3 it runs for
         /// every node of the subtree, parents first: the default replaces the node
-        /// with the one <see cref="AddBehaviourToPredefinedNode"/> returns and
-        /// calls this method for each child; the subtree is registered through
+        /// with the one <see cref="AddBehaviourToPredefinedNode"/> returns, indexes it
+        /// and calls this method for each child; the subtree is registered through
         /// <see cref="AsyncCustomNodeManager.AddressSpace"/> once its root returns.
         /// </summary>
         /// <param name="context">The system context.</param>
@@ -374,8 +382,9 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Runs <see cref="AddBehaviourToPredefinedNode"/> for a node, puts the
-        /// replacement in the place of the node under its parent and dispatches
-        /// <see cref="AddPredefinedNode"/> for each of its children.
+        /// replacement in the place of the node under its parent, indexes it, so that the
+        /// hooks of its children and an override that called the base find it, and
+        /// dispatches <see cref="AddPredefinedNode"/> for each of its children.
         /// </summary>
         private NodeState AddBehaviour(ISystemContext context, NodeState node)
         {
@@ -386,10 +395,17 @@ namespace Opc.Ua.Server
             {
                 parent.ReplaceChild(context, activeInstance);
             }
+            IndexNodeAhead(context, activeNode);
             var children = new List<BaseInstanceState>();
             activeNode.GetChildren(context, children);
             for (int ii = 0; ii < children.Count; ii++)
             {
+                // as the registration does: a type's declarations keep their NodeIds.
+                if (activeNode.IsPartOfTypeHierarchy)
+                {
+                    children[ii].IsPartOfTypeHierarchy = true;
+                }
+
                 // marks the child, so that only this call, and not an independent
                 // add a hook makes, joins the subtree being registered.
                 t_pendingChild = children[ii];

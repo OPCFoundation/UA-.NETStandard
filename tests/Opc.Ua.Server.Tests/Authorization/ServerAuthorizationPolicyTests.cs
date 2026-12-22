@@ -51,6 +51,48 @@ namespace Opc.Ua.Server.Tests.Authorization
                 Is.EqualTo(StatusCodes.Good));
         }
 
+        [TestCase(MessageSecurityMode.SignAndEncrypt, true)]
+        [TestCase(MessageSecurityMode.Sign, false)]
+        [TestCase(MessageSecurityMode.None, false)]
+        public void NotificationContextIsDecidedByTheSessionEndpoint(MessageSecurityMode securityMode, bool granted)
+        {
+            using OperationContext operation = CreateNotificationContext(
+                securityMode, ObjectIds.WellKnownRole_SecurityAdmin);
+            var context = new SessionSystemContext(operation, s_telemetry);
+
+            Assert.That(
+                ServerAuthorizationPolicy.Default.Authorize(context, ServerAuthorizationDecision.DiagnosticsRead).StatusCode,
+                Is.EqualTo(granted ? StatusCodes.Good : StatusCodes.BadSecurityModeInsufficient));
+        }
+
+        [Test]
+        public void NotificationContextWithoutSecurityAdminIsDeniedDiagnosticsRead()
+        {
+            using OperationContext operation = CreateNotificationContext(
+                MessageSecurityMode.SignAndEncrypt, ObjectIds.WellKnownRole_Observer);
+            var context = new SessionSystemContext(operation, s_telemetry);
+
+            Assert.That(
+                ServerAuthorizationPolicy.Default.Authorize(context, ServerAuthorizationDecision.DiagnosticsRead).StatusCode,
+                Is.EqualTo(StatusCodes.BadUserAccessDenied));
+        }
+
+        private static IEnumerable<ServerAuthorizationDecision> AllDecisionsButDiagnosticsRead()
+        {
+            return s_serverDecisions.Where(d => d != ServerAuthorizationDecision.DiagnosticsRead);
+        }
+
+        [TestCaseSource(nameof(AllDecisionsButDiagnosticsRead))]
+        public void NotificationContextIsDeniedEveryDecisionButDiagnosticsRead(ServerAuthorizationDecision decision)
+        {
+            using OperationContext operation = CreateNotificationContext(
+                MessageSecurityMode.SignAndEncrypt, ObjectIds.WellKnownRole_SecurityAdmin);
+            var context = new SessionSystemContext(operation, s_telemetry);
+
+            Assert.That(ServerAuthorizationPolicy.Default.Authorize(context, decision).StatusCode,
+                Is.EqualTo(StatusCodes.BadSecurityModeInsufficient));
+        }
+
         [TestCaseSource(nameof(AllDecisions))]
         public void AnonymousSecurityAdminIsDeniedEveryDecision(ServerAuthorizationDecision decision)
         {
@@ -478,6 +520,22 @@ namespace Opc.Ua.Server.Tests.Authorization
                 RequestType.Call,
                 RequestLifetime.None,
                 identity);
+        }
+
+        /// <summary>
+        /// The context of a notification: a session, but no request channel.
+        /// </summary>
+        private static OperationContext CreateNotificationContext(
+            MessageSecurityMode securityMode,
+            params NodeId[] grantedRoles)
+        {
+            IUserIdentity identity = CreateIdentity(UserTokenType.UserName, grantedRoles);
+            var session = new Mock<ISession>();
+            session.Setup(s => s.Id).Returns(new NodeId(1234u, 1));
+            session.Setup(s => s.Identity).Returns(identity);
+            session.Setup(s => s.EffectiveIdentity).Returns(identity);
+            session.Setup(s => s.EndpointDescription).Returns(new EndpointDescription { SecurityMode = securityMode });
+            return new OperationContext(session.Object, DiagnosticsMasks.None);
         }
 
         private static SessionSystemContext CreateContext(

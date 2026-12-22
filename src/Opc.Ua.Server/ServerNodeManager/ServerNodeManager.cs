@@ -13,7 +13,8 @@ namespace Opc.Ua.Server
     /// <summary>
     /// The server node manager: the single owner of namespace 0 and of the server's diagnostics
     /// namespace. It loads namespace 0, binds the ns0 methods it implements (LockServer,
-    /// SetSubscriptionDurable, GetMonitoredItems, ResendData, ConditionRefresh) and hosts the
+    /// SetSubscriptionDurable, GetMonitoredItems, ResendData, RequestServerStateChange,
+    /// ConditionRefresh) and hosts the
     /// server features as typed services: the diagnostics (<see cref="ServerDiagnosticsService"/>),
     /// the capabilities (<see cref="ServerCapabilitiesService"/>), the server configuration
     /// (<see cref="ServerConfigurationService"/>) and the namespace metadata
@@ -236,6 +237,10 @@ namespace Opc.Ua.Server
                 MethodIds.Server_ResendData,
                 (_, method) => method.OnCall = OnResendData,
                 optional: true);
+            definition.OnNode<RequestServerStateChangeMethodState>(
+                MethodIds.Server_RequestServerStateChange,
+                (_, method) => method.OnCall = OnRequestServerStateChange,
+                optional: true);
 
             definition.Configure(ConfigureServerAsync);
         }
@@ -347,6 +352,73 @@ namespace Opc.Ua.Server
             subscription.ResendData(session.OperationContext!);
 
             return new ValueTask<ResendDataMethodStateResult>(ServiceResult.Good);
+        }
+
+        /// <summary>
+        /// The default handler of <c>Server.RequestServerStateChange</c> (OPC 10000-5 §9.4).
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The caller needs administrator access (<see cref="RoleAuthorizationGate.CheckAdmin"/>).
+        /// The core server cannot move itself into a state that stops request processing (every
+        /// state other than Running and NoConfiguration halts the service gate, so the server could
+        /// not be brought back by a later call), it cannot restart itself, and it does not enter
+        /// or leave NoConfiguration on request because that state belongs to application setup
+        /// (OPC 10000-12 Annex G.2). It therefore accepts only a request for the state it is in
+        /// when that state serves requests and rejects everything else with
+        /// <c>Bad_InvalidState</c>, which §9.4 defines for a state the server does not accept.
+        /// An accepted Running request publishes <c>EstimatedReturnTime</c> as null; an accepted
+        /// NoConfiguration request publishes the supplied time.
+        /// </para>
+        /// <para>
+        /// Hosts that support further states replace this handler, for example with the
+        /// <c>AddRequestServerStateChange</c> wiring of the redundancy package, which assigns
+        /// <see cref="RequestServerStateChangeMethodState.OnCall"/> once the server has started.
+        /// </para>
+        /// </remarks>
+        protected ValueTask<RequestServerStateChangeMethodStateResult> OnRequestServerStateChange(
+            NodeCallbackContext context,
+            RequestServerStateChangeMethodState method,
+            NodeId objectId,
+            ServerState state,
+            DateTimeUtc estimatedReturnTime,
+            uint secondsTillShutdown,
+            LocalizedText reason,
+            bool restart)
+        {
+            ServiceResult access = RoleAuthorizationGate.CheckAdmin(context.SystemContext);
+            if (ServiceResult.IsBad(access))
+            {
+                return new ValueTask<RequestServerStateChangeMethodStateResult>(access);
+            }
+
+            if (restart)
+            {
+                return new ValueTask<RequestServerStateChangeMethodStateResult>(ServiceResult.Create(
+                    StatusCodes.BadInvalidState,
+                    "The server cannot restart itself."));
+            }
+
+            ServerState currentState = Server.CurrentState;
+            if (state != currentState || state is not (ServerState.Running or ServerState.NoConfiguration))
+            {
+                return new ValueTask<RequestServerStateChangeMethodStateResult>(ServiceResult.Create(
+                    StatusCodes.BadInvalidState,
+                    "The server does not accept a change to the requested state."));
+            }
+
+            // OPC 10000-5 §9.4: estimatedReturnTime is ignored and published as null for Running.
+            DateTimeUtc publishedReturnTime = state == ServerState.Running
+                ? DateTimeUtc.MinValue
+                : estimatedReturnTime;
+            if (Server.ServerObject?.EstimatedReturnTime is { } estimatedReturnTimeNode &&
+                estimatedReturnTimeNode.Value != publishedReturnTime)
+            {
+                estimatedReturnTimeNode.Value = publishedReturnTime;
+                estimatedReturnTimeNode.ClearChangeMasks(SystemContext, false);
+            }
+
+            return new ValueTask<RequestServerStateChangeMethodStateResult>(ServiceResult.Good);
         }
 
         /// <summary>

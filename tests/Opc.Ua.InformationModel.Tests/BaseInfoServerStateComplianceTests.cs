@@ -57,7 +57,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Base Info RequestServerStateChange Method | 002a")]
-        [Ignore("Server defect: RequestServerStateChange returns Bad_NotImplemented for every state")]
         public Task RequestRunningStateAsync()
         {
             return RequestStateAsync(ServerState.Running);
@@ -65,7 +64,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Base Info RequestServerStateChange Method | 002b")]
-        [Ignore("Server defect: RequestServerStateChange returns Bad_NotImplemented for every state")]
         public Task RequestNoConfigurationStateAsync()
         {
             return RequestStateAsync(ServerState.NoConfiguration);
@@ -73,7 +71,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Base Info RequestServerStateChange Method | 002c")]
-        [Ignore("Server defect: RequestServerStateChange returns Bad_NotImplemented for every state")]
         public Task RequestSuspendedStateAsync()
         {
             return RequestStateAsync(ServerState.Suspended);
@@ -81,7 +78,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Base Info RequestServerStateChange Method | 002d")]
-        [Ignore("Server defect: RequestServerStateChange returns Bad_NotImplemented for every state")]
         public Task RequestTestStateAsync()
         {
             return RequestStateAsync(ServerState.Test);
@@ -89,7 +85,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Base Info RequestServerStateChange Method | 005")]
-        [Ignore("Server defect: RequestServerStateChange returns Bad_NotImplemented for every state")]
         public async Task ToggleTestStateRaisesSystemStatusChangeEventAsync()
         {
             ISession admin = await ConnectAdminAsync().ConfigureAwait(false);
