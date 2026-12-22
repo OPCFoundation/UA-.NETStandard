@@ -138,10 +138,11 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         }
 
         /// <summary>
-        /// Verifies that published URI target vectors match OPC UA planning.
+        /// Verifies URI target vectors in both grammars; only the published mode retains extra query parameters.
         /// </summary>
-        [Test]
-        public void PublishedUriTargetVectorsMatchOpcUaPlanning()
+        [TestCase(WotBindingProcessingMode.Current)]
+        [TestCase(WotBindingProcessingMode.PublishedOneZero)]
+        public void UriTargetVectorsMatchSelectedOpcUaGrammar(WotBindingProcessingMode mode)
         {
             foreach (JsonElement test in WotSpecVectors.Cases("uriTargets"))
             {
@@ -159,8 +160,15 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 WotBindingCompilation result = new OpcUaBindingPlanner().Compile(
                     MakePropertyForm(form.ToJsonString(), affordanceJson: affordance.ToJsonString(),
                         ops: ["readproperty"]),
-                    new WotBindingPlanContext(baseUri: test.GetProperty("base").GetString()));
+                    new WotBindingPlanContext(baseUri: test.GetProperty("base").GetString(), processingMode: mode));
 
+                if (mode == WotBindingProcessingMode.Current &&
+                    test.GetProperty("id").GetString() == "id-is-one-query-component")
+                {
+                    Assert.That(result.IsSupported, Is.False);
+                    Assert.That(result.Diagnostics.Single().Code, Is.EqualTo(WotBindingDiagnosticCode.InvalidFieldValue));
+                    continue;
+                }
                 Assert.That(result.IsSupported, Is.True,
                     test.GetProperty("id").GetString() + ": " + string.Join("; ", result.Diagnostics));
                 Assert.That(result.Entries, Has.Length.EqualTo(1));

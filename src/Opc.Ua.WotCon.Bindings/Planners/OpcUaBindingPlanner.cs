@@ -82,33 +82,33 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             }
             form = resolved;
 
+            bool legacy = context.ProcessingMode == WotBindingProcessingMode.PublishedOneZero;
             string? nodeId;
+            string? capturedHrefTarget;
             bool nodeIdInPath;
             WotBrowsePathTarget? pathTarget;
             WotEndpointDescriptor endpoint;
             string? authority;
             try
             {
-                if (context.ProcessingMode == WotBindingProcessingMode.PublishedOneZero &&
-                    form.HasPublishedTargetCapture)
+                if (form.TargetCaptureMode == context.ProcessingMode)
                 {
-                    if (form.PublishedTargetError is { } targetError)
+                    if (form.TargetCaptureError is { } targetError)
                     {
-                        diagnostics.Add(WotBindingDiagnostic.Error(
-                            WotBindingDiagnosticCode.InvalidFieldValue,
-                            targetError,
-                            form.Pointer("uav:id"),
-                            "uav:id"));
-                        return WotBindingCompilation.Unsupported([.. diagnostics]);
+                        return WotBindingCompilation.Unsupported([targetError]);
                     }
-                    nodeId = form.PublishedNodeId ?? form.PublishedHrefNodeId;
-                    nodeIdInPath = form.PublishedHrefNodeIdInPath;
+                    capturedHrefTarget = form.CapturedHrefNodeId;
+                    nodeId = form.CapturedFormNodeId ?? capturedHrefTarget;
+                    nodeIdInPath = form.CapturedHrefNodeIdInPath;
                 }
                 else
                 {
-                    nodeId = ResolveNodeId(form, out nodeIdInPath);
-                    if (context.ProcessingMode == WotBindingProcessingMode.PublishedOneZero &&
-                        WotPortableIdentity.IsSessionLocalNodeId(nodeId))
+                    capturedHrefTarget = ResolveHrefNodeId(form.Href, legacy, out nodeIdInPath);
+                    nodeId = form.TryGetString("uav:id", out string id) && !string.IsNullOrEmpty(id)
+                        ? id : capturedHrefTarget;
+                    if ((legacy || form.TargetCaptureMode is not null) &&
+                        (WotPortableIdentity.IsSessionLocalNodeId(nodeId) ||
+                            WotPortableIdentity.IsSessionLocalNodeId(capturedHrefTarget)))
                     {
                         diagnostics.Add(WotBindingDiagnostic.Error(
                             WotBindingDiagnosticCode.InvalidFieldValue,
@@ -154,14 +154,14 @@ namespace Opc.Ua.WotCon.Bindings.Planners
                             $"'{uri.Scheme}' is not an OPC UA transport scheme.", form.Pointer("href")));
                         return WotBindingCompilation.Unsupported([.. diagnostics]);
                     }
-                    endpoint = MakeOpcUaEndpoint(uri, nodeIdInPath);
+                    endpoint = MakeOpcUaEndpoint(uri, nodeIdInPath, legacy);
                     authority = ToTransmittedAuthority(uri);
                 }
                 else if (!string.IsNullOrEmpty(context.BaseUri) &&
                     TryParseUri(context.BaseUri!, out Uri baseUri) &&
                     IsOpcScheme(baseUri.Scheme))
                 {
-                    endpoint = MakeOpcUaEndpoint(baseUri, nodeIdInPath: false);
+                    endpoint = MakeOpcUaEndpoint(baseUri, nodeIdInPath: false, legacy);
                     authority = ToTransmittedAuthority(baseUri);
                 }
                 else
@@ -194,11 +194,6 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             {
                 metadata = metadata.Add("nodeId", nodeId!);
             }
-            string? capturedHrefTarget =
-                context.ProcessingMode == WotBindingProcessingMode.PublishedOneZero &&
-                form.HasPublishedTargetCapture
-                    ? form.PublishedHrefNodeId
-                    : ResolveHrefNodeId(form.Href, out _);
             if (pathTarget is not null && capturedHrefTarget is { } hrefTarget)
             {
                 if (string.IsNullOrWhiteSpace(hrefTarget))
@@ -862,14 +857,14 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             return false;
         }
 
-        private static WotEndpointDescriptor MakeOpcUaEndpoint(Uri uri, bool nodeIdInPath)
+        private static WotEndpointDescriptor MakeOpcUaEndpoint(Uri uri, bool nodeIdInPath, bool legacy)
         {
             WotEndpointDescriptor endpoint = MakeEndpoint(uri);
             if (nodeIdInPath)
             {
                 return endpoint;
             }
-            WotPortableIdentity.ReadUriTargetNodeId(ToTransmittedUri(uri), out string address);
+            WotAffordanceForm.ReadOpcUaTargetQuery(ToTransmittedUri(uri), legacy, out string address);
             if (uri.AbsolutePath is "" or "/" && !address.Contains('?', StringComparison.Ordinal))
             {
                 return endpoint;
@@ -878,18 +873,12 @@ namespace Opc.Ua.WotCon.Bindings.Planners
                 endpoint.Scheme, endpoint.Host, endpoint.Port, address, endpoint.Metadata);
         }
 
-        private static string? ResolveNodeId(WotAffordanceForm form, out bool nodeIdInPath)
-        {
-            string? hrefTarget = ResolveHrefNodeId(form.Href, out nodeIdInPath);
-            return form.TryGetString("uav:id", out string id) && !string.IsNullOrEmpty(id) ? id : hrefTarget;
-        }
-
-        private static string? ResolveHrefNodeId(string? href, out bool nodeIdInPath)
+        private static string? ResolveHrefNodeId(string? href, bool legacy, out bool nodeIdInPath)
         {
             nodeIdInPath = false;
-            if (!string.IsNullOrEmpty(href) && TryParseUri(href!, out Uri uri))
+            if (!string.IsNullOrEmpty(href) && TryParseUri(href!, out Uri uri) && IsOpcScheme(uri.Scheme))
             {
-                string? target = WotPortableIdentity.ReadUriTargetNodeId(ToTransmittedUri(uri), out _);
+                string? target = WotAffordanceForm.ReadOpcUaTargetQuery(ToTransmittedUri(uri), legacy, out _);
                 if (target is not null)
                 {
                     return target;

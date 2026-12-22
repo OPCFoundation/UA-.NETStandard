@@ -117,6 +117,11 @@ namespace Opc.Ua.WotCon.Bindings
         /// </summary>
         public bool IsDeclarationContext { get; private init; }
 
+        /// <summary>
+        /// Gets the planning warning for a well-formed but unknown Binding revision, if present.
+        /// </summary>
+        internal WotBindingDiagnostic? RevisionDiagnostic { get; private init; }
+
         private ImmutableHashSet<ExpandedNodeId> LocalVariables { get; init; } = [];
 
         /// <summary>
@@ -129,6 +134,7 @@ namespace Opc.Ua.WotCon.Bindings
             {
                 ProjectedAffordances = affordances,
                 IsDeclarationContext = IsDeclarationContext,
+                RevisionDiagnostic = RevisionDiagnostic,
                 LocalVariables = LocalVariables
             };
         }
@@ -144,6 +150,7 @@ namespace Opc.Ua.WotCon.Bindings
             {
                 ProjectedAffordances = ProjectedAffordances,
                 IsDeclarationContext = isDeclaration,
+                RevisionDiagnostic = RevisionDiagnostic,
                 LocalVariables = LocalVariables
             };
         }
@@ -401,6 +408,7 @@ namespace Opc.Ua.WotCon.Bindings
             ImmutableDictionary<string, string> prefixes = ImmutableDictionary<string, string>.Empty;
             ArrayOf<WotProjectedAffordance> projectedAffordances = [];
             ImmutableHashSet<ExpandedNodeId> localVariables = [];
+            WotBindingDiagnostic? revisionDiagnostic = null;
             string? baseUri = null;
             if (document is not null && document.RootElement.ValueKind == JsonValueKind.Object)
             {
@@ -412,6 +420,7 @@ namespace Opc.Ua.WotCon.Bindings
                 baseUri = ReadBase(root);
                 prefixes = ReadNamespacePrefixes(root);
                 localVariables = ReadNativeVariableIds(root);
+                revisionDiagnostic = ReadRevisionDiagnostic(root);
                 if (kind == WoTDocumentKindEnum.ThingDescription)
                 {
                     projectedAffordances = WotProjectedAffordance.Extract(document);
@@ -422,8 +431,24 @@ namespace Opc.Ua.WotCon.Bindings
                 eventSelections)
             {
                 ProjectedAffordances = projectedAffordances,
+                RevisionDiagnostic = revisionDiagnostic,
                 LocalVariables = localVariables
             };
+        }
+
+        private static WotBindingDiagnostic? ReadRevisionDiagnostic(JsonElement root)
+        {
+            const string term = WotBindingConformance.BindingVersionTerm;
+            if (root.TryGetProperty(term, out JsonElement value) &&
+                value.ValueKind == JsonValueKind.String &&
+                value.GetString() is { } revision &&
+                WotBindingConformance.IsWellFormedRevision(revision) &&
+                !WotBindingConformance.IsSupportedRevision(revision))
+            {
+                return WotBindingDiagnostic.Warning(WotBindingDiagnosticCode.UnsupportedBindingRevision,
+                    $"The declared Binding revision '{revision}' is unsupported.", "/" + term, term);
+            }
+            return null;
         }
 
         private static ImmutableHashSet<ExpandedNodeId> ReadNativeVariableIds(JsonElement root)
