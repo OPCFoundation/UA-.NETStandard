@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using Opc.Ua.PubSub.Diagnostics;
 using Opc.Ua.PubSub.Encoding;
+using Opc.Ua.PubSub.Encoding.Uadp;
 using Opc.Ua.PubSub.MetaData;
 
 namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
@@ -14,6 +17,30 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
     /// </summary>
     internal static class UadpTestUtilities
     {
+        /// <summary>
+        /// Splits a message with the standard encoder.
+        /// </summary>
+        public static ValueTask<IReadOnlyList<UadpChunkFrame>> EncodeChunksAsync(
+            UadpNetworkMessage message,
+            PubSubNetworkMessageContext context,
+            int maxNetworkMessageSize,
+            int securityOverhead,
+            bool securityEnabled,
+            ushort fallbackSequenceNumber,
+            Func<int, ushort>? reserveNetworkSequenceNumbers = null,
+            Func<int, ushort>? reserveNetworkMessageNumbers = null)
+        {
+            return UadpEncoder.EncodeChunksAsync(
+                message,
+                single => new ValueTask<ReadOnlyMemory<byte>>(UadpEncoder.EncodeData(single, context)),
+                maxNetworkMessageSize,
+                securityOverhead,
+                securityEnabled,
+                fallbackSequenceNumber,
+                reserveNetworkSequenceNumbers,
+                reserveNetworkMessageNumbers);
+        }
+
         public static PubSubNetworkMessageContext NewContext(
             IDataSetMetaDataRegistry? registry = null,
             IPubSubDiagnostics? diagnostics = null,
