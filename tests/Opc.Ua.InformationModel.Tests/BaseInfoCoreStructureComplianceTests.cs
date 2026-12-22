@@ -192,6 +192,39 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
+        public void LocalTimeIsSampledForMonitoredItems()
+        {
+            // No one reports a daylight saving change, so subscribers only see it when
+            // the server samples the property.
+            PropertyState<TimeZoneDataType>? localTime = ReferenceServer.CurrentInstance.ServerObject.LocalTime;
+            Assert.That(localTime, Is.Not.Null);
+            Assert.That(localTime!.ValueSource.ReportsChanges, Is.False);
+        }
+
+        [Test]
+        public async Task DecimalVariableAcceptsItsOwnValueAsync()
+        {
+            NodeId node = ToNodeId(new ExpandedNodeId("Scalar_Static_Decimal", Quickstarts.ReferenceServer.Namespaces.ReferenceServer));
+            DataValue before = await ReadAsync(node).ConfigureAwait(false);
+            Assert.That(StatusCode.IsGood(before.StatusCode), Is.True, $"Read: {before.StatusCode}");
+
+            WriteResponse response = await Session.WriteAsync(null,
+                new WriteValue[]
+                {
+                    new()
+                    {
+                        NodeId = node,
+                        AttributeId = Attributes.Value,
+                        Value = new DataValue(before.WrappedValue)
+                    }
+                }.ToArrayOf(), CancellationToken.None).ConfigureAwait(false);
+            Assert.That(response.Results[0], Is.EqualTo(StatusCodes.Good));
+
+            DataValue after = await ReadAsync(node).ConfigureAwait(false);
+            Assert.That(after.WrappedValue, Is.EqualTo(before.WrappedValue));
+        }
+
+        [Test]
         [Property("Compliance", "Base Info Core Structure | 005")]
         public async Task ServerHasNamespacesObjectAsync()
         {

@@ -1329,6 +1329,9 @@ namespace Opc.Ua
                             case BuiltInType.Double:
                             case BuiltInType.Float:
                                 return typeInfo;
+                            case BuiltInType.ExtensionObject:
+                                // may hold a Decimal, which is checked below.
+                                break;
                             case BuiltInType.Variant:
                                 if (typeInfo.ValueRank == ValueRanks.Scalar)
                                 {
@@ -1443,8 +1446,13 @@ namespace Opc.Ua
             // handle scalar.
             if (typeInfo.IsScalar)
             {
-                // check extension objects vs. expected type.
-                if (typeInfo.BuiltInType == BuiltInType.ExtensionObject)
+                NodeId actualDataTypeId = typeInfo.GetDataTypeId(value, namespaceUris, typeTree);
+
+                // check extension objects vs. expected type. A Decimal is a subtype of Number
+                // that is encoded in an ExtensionObject (Part 6 5.1.10), so only the type tree
+                // tells whether it matches.
+                if (typeInfo.BuiltInType == BuiltInType.ExtensionObject &&
+                    actualDataTypeId != new NodeId(DataTypes.Decimal))
                 {
                     expectedType = GetBuiltInType(expectedDataTypeId, typeTree);
 
@@ -1459,9 +1467,7 @@ namespace Opc.Ua
                     }
                 }
 
-                // expected type is extension object so compare type tree.
-                NodeId actualDataTypeId = typeInfo.GetDataTypeId(value, namespaceUris, typeTree);
-
+                // compare the type tree.
                 if (typeTree.IsTypeOf(actualDataTypeId, expectedDataTypeId))
                 {
                     return typeInfo;

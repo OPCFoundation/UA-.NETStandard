@@ -2135,7 +2135,12 @@ namespace Opc.Ua.Server
             if (serverObject.LocalTime is { } localTime)
             {
                 localTime.Value = GetLocalTimeZone();
-                localTime.ValueSource = VariableValueSource.Callback(OnReadLocalTime);
+                // nothing reports a daylight saving change, so monitored items sample the value.
+                localTime.ValueSource = new CallbackValueSource(
+                    CallbackValueSource.FromHandlers(OnReadLocalTime).Read)
+                {
+                    ReportsChanges = false
+                };
                 localTime.MinimumSamplingInterval = 1000;
             }
 
