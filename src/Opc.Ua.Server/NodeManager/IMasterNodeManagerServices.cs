@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,6 +15,11 @@ namespace Opc.Ua.Server
     /// </summary>
     internal interface IManagedNodeHost
     {
+        /// <summary>
+        /// Reserves an owner's node set against retained-model acquisition during asynchronous mutation.
+        /// </summary>
+        IDisposable? BeginManagedNodeMutation(IAsyncNodeManager owner, ArrayOf<NodeId> nodeIds);
+
         /// <summary>
         /// Reserves a materialized instance's identifiers before its owner initializes external state.
         /// </summary>

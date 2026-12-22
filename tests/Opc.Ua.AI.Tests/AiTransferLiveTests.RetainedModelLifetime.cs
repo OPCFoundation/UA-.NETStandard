@@ -1,0 +1,481 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using NUnit.Framework;
+using Opc.Ua.AI.Client;
+using Opc.Ua.AI.Server;
+using Opc.Ua.Client;
+using Opc.Ua.Server;
+using Opc.Ua.Server.Hosting;
+using ISession = Opc.Ua.Client.ISession;
+
+namespace Opc.Ua.AI.Tests
+{
+    public sealed partial class AiTransferLiveTests
+    {
+        /// <summary>
+        /// An exact C5 invocation hold survives replacement refusal and route withdrawals until release.
+        /// </summary>
+        [Test]
+        [Category("Integration")]
+        public Task InlineFallbackRetainedModelHoldsExactRegisteredRouteUntilReleaseAsync()
+        {
+            var consumer = new RecordingRetainedModelConsumer();
+            return ExerciseHostedInlineFallbackAsync(consumer,
+                async (session, host, fixture, _, alternate, ct) =>
+            {
+                INodeManagerLifecycle lifecycle = host.Lifecycle;
+                NodeManagerSlot slot = FindProducerSlot(lifecycle, fixture.Manager);
+                long originalRevision = lifecycle.Revision;
+                AIInvokeResult answer = await fixture.PrimaryClient.InvokeAsync(s_holdLastBody, k_holdLastMedia,
+                    HoldLastParameters(), 9_000, cancellationToken: ct).ConfigureAwait(false);
+                Assert.That(answer.FinishReason, Is.EqualTo(FinishReasonEnum.Stop));
+                NodeId modelId = answer.ModelUsed;
+                Assert.That(modelId.IsNull, Is.False);
+                Assert.That(fixture.Manager.TryGetRetainedInferenceModel(modelId, out RetainedInferenceModel? model),
+                    Is.True);
+                Assert.That(model!.CopyIdentity(), Is.EqualTo(alternate.Target.CopyIdentity()));
+
+                await AssertModelTypeAsync(session, modelId, ct).ConfigureAwait(false);
+                CallMethodResult otherAnswer = await fixture.CallAsync(host.Foreign, ct).ConfigureAwait(false);
+                Assert.That(otherAnswer.OutputArguments[2].GetNodeId(), Is.EqualTo(modelId));
+                Assert.That(fixture.Manager.TryGetRetainedInferenceModel(otherAnswer.OutputArguments[2].GetNodeId(),
+                    out RetainedInferenceModel? other), Is.True);
+                Assert.That(other, Is.SameAs(model));
+                IRetainedInferenceModelHold? hold = consumer.Hold;
+                Assert.That(hold, Is.Not.Null);
+                Assert.That(consumer.Invocation, Is.Not.Null);
+                foreach (RetainedInferenceModelInvocation invocation in consumer.Invocations)
+                {
+                    Assert.That(invocation.TryAcquireHold(
+                        out IRetainedInferenceModelHold? replayedHold), Is.False);
+                    Assert.That(replayedHold, Is.Null);
+                }
+                Assert.That(consumer.Calls, Is.EqualTo(2));
+
+                try
+                {
+                    await Assert.ThatAsync(async () =>
+                    {
+                        await using IPreparedChanges replacement = await lifecycle.PrepareAsync(
+                            [LifecycleChange.Replace(slot, host.Factory)], ct).ConfigureAwait(false);
+                    }, Throws.TypeOf<NotSupportedException>().With.Message.EqualTo(
+                        "A replacement does not support safe reload.")).ConfigureAwait(false);
+                    Assert.That(lifecycle.Revision, Is.EqualTo(originalRevision));
+                    await AssertModelTypeAsync(session, modelId, ct).ConfigureAwait(false);
+
+                    var master = (MasterNodeManager)((IServerInternal)host.Server).NodeManager;
+                    await Assert.ThatAsync(async () =>
+                        await master.UnregisterNamespaceManagerAsync(Namespaces.AI, fixture.Manager, ct),
+                        Throws.TypeOf<ServiceResultException>().With.Property(
+                            nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadResourceUnavailable));
+                    Assert.That(lifecycle.Revision, Is.EqualTo(originalRevision));
+                    await AssertModelTypeAsync(session, modelId, ct).ConfigureAwait(false);
+
+                    await using (IPreparedChanges removal = await lifecycle.PrepareAsync(
+                        [LifecycleChange.Remove(slot)], ct).ConfigureAwait(false))
+                    {
+                        AssertProducerSlot(lifecycle, slot, fixture.Manager);
+                        await Assert.ThatAsync(async () =>
+                            await removal.CommitAsync(cancellationToken: ct),
+                            Throws.TypeOf<ServiceResultException>().With.Property(
+                                nameof(ServiceResultException.StatusCode)).EqualTo(
+                                    StatusCodes.BadResourceUnavailable));
+                    }
+                    Assert.That(lifecycle.Revision, Is.EqualTo(originalRevision));
+                    AssertProducerSlot(lifecycle, slot, fixture.Manager);
+                    await AssertModelTypeAsync(session, modelId, ct).ConfigureAwait(false);
+
+                    hold!.Dispose();
+                    hold.Dispose();
+                    Assert.That(consumer.Invocation!.TryAcquireHold(
+                        out IRetainedInferenceModelHold? releasedReplay), Is.False);
+                    Assert.That(releasedReplay, Is.Null);
+                    long releasedRevision = lifecycle.Revision;
+                    await using (IPreparedChanges removal = await lifecycle.PrepareAsync(
+                        [LifecycleChange.Remove(slot)], ct).ConfigureAwait(false))
+                    {
+                        Assert.That(lifecycle.Revision, Is.EqualTo(releasedRevision));
+                        await AssertModelTypeAsync(session, modelId, ct).ConfigureAwait(false);
+                        LifecycleResult removed =
+                            await removal.CommitAsync(cancellationToken: ct).ConfigureAwait(false);
+                        Assert.That(removed.Revision, Is.GreaterThan(releasedRevision));
+                        Assert.That(lifecycle.Revision, Is.EqualTo(removed.Revision));
+                        Assert.That(lifecycle.Slots.ToArray(), Does.Not.Contain(slot));
+                        await AssertUnknownModelAsync(session, modelId, ct).ConfigureAwait(false);
+                        await removed.Retired.WaitAsync(ct).ConfigureAwait(false);
+                    }
+                    AssertIdentity(model.CopyIdentity(), answer.ModelUsedIdentity);
+                }
+                finally
+                {
+                    hold?.Dispose();
+                }
+            });
+        }
+
+        /// <summary>
+        /// Held model nodes refuse replacement and deletion until their exact dependent releases the hold.
+        /// </summary>
+        [Test]
+        [Category("Integration")]
+        public Task InlineFallbackRetainedModelRefusesLocalNodeMutationUntilReleaseAsync()
+        {
+            var consumer = new RecordingRetainedModelConsumer();
+            return ExerciseHostedInlineFallbackAsync(consumer, async (session, host, fixture, _, _, ct) =>
+            {
+                AINodeManager producer = fixture.Manager;
+                NodeManagerSlot slot = FindProducerSlot(host.Lifecycle, producer);
+                AIInvokeResult answer = await fixture.PrimaryClient.InvokeAsync(s_holdLastBody, k_holdLastMedia,
+                    HoldLastParameters(), 9_000, cancellationToken: ct).ConfigureAwait(false);
+                Assert.That(answer.FinishReason, Is.EqualTo(FinishReasonEnum.Stop));
+                NodeId modelId = answer.ModelUsed;
+                ModelState original = producer.FindPredefinedNode<ModelState>(modelId);
+                Assert.That(original, Is.Not.Null);
+                Assert.That(producer.TryGetRetainedInferenceModel(modelId, out RetainedInferenceModel? model), Is.True);
+                await AssertModelTypeAsync(session, modelId, ct).ConfigureAwait(false);
+                long revision = host.Lifecycle.Revision;
+                IRetainedInferenceModelHold hold = consumer.Hold!;
+                try
+                {
+                    var replacement = (ModelState)original.Clone();
+                    replacement.DisplayName = new LocalizedText("LocalReplacement");
+                    await Assert.ThatAsync(async () =>
+                        await producer.ReplacePredefinedInstanceSubtypeAsync(
+                            producer.SystemContext, original, replacement, null, null, ct),
+                        Throws.TypeOf<ServiceResultException>().With.Property(
+                            nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadInvalidState));
+                    Assert.That(producer.FindPredefinedNode<NodeState>(modelId), Is.SameAs(original));
+                    await AssertModelTypeAsync(session, modelId, ct).ConfigureAwait(false);
+                    Assert.That(host.Lifecycle.Revision, Is.EqualTo(revision));
+                    AssertProducerSlot(host.Lifecycle, slot, fixture.Manager);
+
+                    await Assert.ThatAsync(async () =>
+                        await producer.DeleteNodeAsync(producer.SystemContext, modelId, ct),
+                        Throws.TypeOf<ServiceResultException>().With.Property(
+                            nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadInvalidState));
+                    await AssertModelTypeAsync(session, modelId, ct).ConfigureAwait(false);
+                    NodeId modelsFolder = await fixture.Client.Operations.ResolveChildAsync(
+                        producer.RootId, BrowseNames.Models, ct).ConfigureAwait(false);
+                    await Assert.ThatAsync(async () =>
+                        await producer.DeleteNodeAsync(producer.SystemContext, modelsFolder, ct),
+                        Throws.TypeOf<ServiceResultException>().With.Property(
+                            nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadInvalidState));
+                    await AssertModelTypeAsync(session, modelId, ct).ConfigureAwait(false);
+                    Assert.That(host.Lifecycle.Revision, Is.EqualTo(revision));
+                    AssertProducerSlot(host.Lifecycle, slot, fixture.Manager);
+                    Assert.That(producer.TryGetRetainedInferenceModel(
+                        modelId, out RetainedInferenceModel? after), Is.True);
+                    Assert.That(after, Is.SameAs(model));
+                    AssertIdentity(after!.CopyIdentity(), answer.ModelUsedIdentity);
+
+                    hold.Dispose();
+                    await producer.ReplacePredefinedInstanceSubtypeAsync(
+                        producer.SystemContext, original, replacement, null, null, ct).ConfigureAwait(false);
+                    Assert.That(producer.FindPredefinedNode<ModelState>(modelId), Is.SameAs(replacement));
+                    await AssertModelTypeAsync(session, modelId, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    hold.Dispose();
+                }
+            });
+        }
+
+        /// <summary>
+        /// A dependent that fails after acquisition cannot leak the route hold into a failed invocation.
+        /// </summary>
+        [Test]
+        [Category("Integration")]
+        public Task InlineFallbackRetainedModelAbortReleasesExactRouteHoldAsync()
+        {
+            var consumer = new AbortingRetainedModelConsumer();
+            return ExerciseHostedInlineFallbackAsync(consumer, async (session, host, fixture, _, _, ct) =>
+            {
+                await Assert.ThatAsync(async () =>
+                    await fixture.PrimaryClient.InvokeAsync(
+                        s_holdLastBody, k_holdLastMedia, HoldLastParameters(), 9_000, cancellationToken: ct),
+                    Throws.InstanceOf<ServiceResultException>()).ConfigureAwait(false);
+                Assert.That(consumer.Calls, Is.EqualTo(1));
+                Assert.That(consumer.Hold, Is.Not.Null);
+
+                NodeManagerSlot slot = FindProducerSlot(host.Lifecycle, fixture.Manager);
+                await using IPreparedChanges removal = await host.Lifecycle.PrepareAsync(
+                    [LifecycleChange.Remove(slot)], ct).ConfigureAwait(false);
+                LifecycleResult result = await removal.CommitAsync(cancellationToken: ct).ConfigureAwait(false);
+                await result.Retired.WaitAsync(ct).ConfigureAwait(false);
+                Assert.That(host.Lifecycle.Slots.ToArray(), Does.Not.Contain(slot));
+            });
+        }
+
+        /// <summary>
+        /// A retirement reservation excludes a dependency admission racing the exact invocation's callback.
+        /// </summary>
+        [Test]
+        [Category("Integration")]
+        public Task InlineFallbackRetainedModelRetirementReservationWinsAcquisitionRaceAsync()
+        {
+            var consumer = new RacingRetainedModelConsumer();
+            return ExerciseHostedInlineFallbackAsync(consumer, async (session, host, fixture, _, _, ct) =>
+            {
+                Task<AIInvokeResult> invocation = fixture.PrimaryClient
+                    .InvokeAsync(s_holdLastBody, k_holdLastMedia, HoldLastParameters(), 9_000,
+                        cancellationToken: ct)
+                    .AsTask();
+                await consumer.Entered.Task.WaitAsync(ct).ConfigureAwait(false);
+
+                NodeManagerSlot slot = FindProducerSlot(host.Lifecycle, fixture.Manager);
+                await using IPreparedChanges removal = await host.Lifecycle.PrepareAsync(
+                    [LifecycleChange.Remove(slot)], ct).ConfigureAwait(false);
+                TaskCompletionSource<bool> decisionEntered =
+                    new(TaskCreationOptions.RunContinuationsAsynchronously);
+                TaskCompletionSource<bool> continueDecision =
+                    new(TaskCreationOptions.RunContinuationsAsynchronously);
+                Task<LifecycleResult> publication = removal.CommitAsync(async token =>
+                {
+                    decisionEntered.TrySetResult(true);
+                    await continueDecision.Task.WaitAsync(token).ConfigureAwait(false);
+                }, ct).AsTask();
+                await decisionEntered.Task.WaitAsync(ct).ConfigureAwait(false);
+                consumer.Continue.TrySetResult(true);
+                try
+                {
+                    Assert.That(await consumer.Acquired.Task.WaitAsync(ct).ConfigureAwait(false), Is.False);
+                    await Assert.ThatAsync(() => invocation,
+                        Throws.InstanceOf<ServiceResultException>()).ConfigureAwait(false);
+                }
+                finally
+                {
+                    continueDecision.TrySetResult(true);
+                }
+
+                LifecycleResult removed = await publication.ConfigureAwait(false);
+                await removed.Retired.WaitAsync(ct).ConfigureAwait(false);
+                Assert.That(host.Lifecycle.Slots.ToArray(), Does.Not.Contain(slot));
+            });
+        }
+
+        /// <summary>
+        /// Server shutdown retires the current dependent before withdrawing the selected producer.
+        /// </summary>
+        [Test]
+        [Category("Integration")]
+        public async Task InlineFallbackRetainedModelShutdownRetiresDependentBeforeProducerAsync()
+        {
+            var consumer = new RecordingRetainedModelConsumer();
+            await ExerciseHostedInlineFallbackAsync(consumer, async (_, _, fixture, _, _, ct) =>
+            {
+                AIInvokeResult answer = await fixture.PrimaryClient.InvokeAsync(s_holdLastBody, k_holdLastMedia,
+                    HoldLastParameters(), 9_000, cancellationToken: ct).ConfigureAwait(false);
+                Assert.That(answer.ModelUsed.IsNull, Is.False);
+                Assert.That(consumer.Hold, Is.Not.Null);
+            }).ConfigureAwait(false);
+            Assert.That(consumer.RetireCalls, Is.EqualTo(1));
+        }
+
+        private static async Task AssertModelTypeAsync(ISession session, NodeId modelId, CancellationToken ct)
+        {
+            await AssertNativeTypeDefinitionAsync(
+                session, modelId, new NodeId(ObjectTypes.ModelType, modelId.NamespaceIndex), ct).ConfigureAwait(false);
+        }
+
+        private static async Task AssertNativeTypeDefinitionAsync(
+            ISession session, NodeId modelId, NodeId expected, CancellationToken ct)
+        {
+            (ArrayOf<ArrayOf<ReferenceDescription>> references, ArrayOf<ServiceResult> errors) =
+                await session.ManagedBrowseAsync(null, null, [modelId], 0, BrowseDirection.Forward,
+                    Ua.ReferenceTypeIds.HasTypeDefinition, false, 0, ct).ConfigureAwait(false);
+            Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(references[0].Count, Is.EqualTo(1));
+            Assert.That(ExpandedNodeId.ToNodeId(references[0][0].NodeId, session.NamespaceUris),
+                Is.EqualTo(expected));
+        }
+
+        private static async Task AssertUnknownModelAsync(ISession session, NodeId modelId, CancellationToken ct)
+        {
+            ReadResponse read = await session.ReadAsync(null, 0, TimestampsToReturn.Neither,
+                [new ReadValueId { NodeId = modelId, AttributeId = Attributes.NodeClass }], ct).ConfigureAwait(false);
+            Assert.That(read.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+        }
+
+        private sealed record InlineFallbackHost(
+            IServerContext Server, ISession Foreign, INodeManagerLifecycle Lifecycle, AINodeManagerFactory Factory);
+
+        /// <summary>
+        /// Runs the exact opt-in fallback fixture with a registered dependent and the hosted lifecycle services.
+        /// </summary>
+        private static Task ExerciseHostedInlineFallbackAsync(
+            IRetainedInferenceModelConsumer retainedModelConsumer,
+            Func<ISession, InlineFallbackHost, FallbackFixture, FallbackPrimaryActor, FallbackTargetActor,
+                CancellationToken, Task> verify)
+        {
+            var capture = new LifetimeHostCapture();
+            return WithFallbackAsync(
+                (session, foreign, server, fixture, source, alternate, ct) =>
+                {
+                    Assert.That(capture.Lifecycle, Is.Not.Null);
+                    var host = new InlineFallbackHost(server, foreign, capture.Lifecycle!, capture.Factory!);
+                    return verify(session, host, fixture, source, alternate, ct);
+                },
+                optIn: true,
+                services =>
+                {
+                    services.AddSingleton(retainedModelConsumer);
+                    services.AddSingleton<IServerStartupTask>(provider =>
+                        capture.Bind(
+                            provider.GetRequiredService<INodeManagerLifecycle>(),
+                            provider.GetRequiredService<AINodeManagerFactory>()));
+                });
+        }
+
+        private static NodeManagerSlot FindProducerSlot(INodeManagerLifecycle lifecycle, AINodeManager producer)
+        {
+            NodeManagerSlot[] slots = lifecycle.Slots.ToArray()!;
+            return slots.Single(slot =>
+                slot.TryGetCurrent(out NodeManagerSlotSnapshot current) &&
+                ReferenceEquals(current.NodeManager, producer));
+        }
+
+        private static void AssertProducerSlot(
+            INodeManagerLifecycle lifecycle, NodeManagerSlot slot, AINodeManager producer)
+        {
+            Assert.That(lifecycle.Slots.ToArray(), Does.Contain(slot));
+            Assert.That(slot.TryGetCurrent(out NodeManagerSlotSnapshot current), Is.True);
+            Assert.That(current.NodeManager, Is.SameAs(producer));
+        }
+
+        private static void AssertIdentity(InferenceModelIdentity actual, ModelIdentitySnapshotDataType? expected)
+        {
+            Assert.That(expected, Is.Not.Null);
+            Assert.That(actual.ModelId, Is.EqualTo(expected!.ModelId));
+            Assert.That(actual.Version, Is.EqualTo(expected.Version));
+            Assert.That(actual.Digest, Is.EqualTo(expected.Digest));
+            Assert.That(actual.DigestAlgorithm, Is.EqualTo(expected.DigestAlgorithm));
+            Assert.That(actual.DigestProvenance, Is.EqualTo(expected.DigestProvenance));
+        }
+
+        /// <summary>
+        /// Captures the hosted lifecycle services that the shared signed fixture does not surface.
+        /// </summary>
+        private sealed class LifetimeHostCapture : IServerStartupTask
+        {
+            public INodeManagerLifecycle? Lifecycle { get; private set; }
+
+            public AINodeManagerFactory? Factory { get; private set; }
+
+            public LifetimeHostCapture Bind(INodeManagerLifecycle lifecycle, AINodeManagerFactory factory)
+            {
+                Lifecycle = lifecycle;
+                Factory = factory;
+                return this;
+            }
+
+            public ValueTask OnServerStartedAsync(IServerContext server, CancellationToken cancellationToken = default)
+            {
+                return default;
+            }
+        }
+
+        private sealed class RecordingRetainedModelConsumer : IRetainedInferenceModelConsumer
+        {
+            public ValueTask OnRetainedInferenceModelAsync(
+                RetainedInferenceModelInvocation invocation,
+                CancellationToken cancellationToken = default)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                Calls++;
+                Invocation ??= invocation;
+                Invocations.Add(invocation);
+                if (Hold is not null)
+                {
+                    return default;
+                }
+                if (!invocation.TryAcquireHold(out IRetainedInferenceModelHold? hold))
+                {
+                    throw new InvalidOperationException("The exact invocation could not retain its ModelType.");
+                }
+                Hold = hold;
+                return default;
+            }
+
+            public int Calls { get; private set; }
+
+            public RetainedInferenceModelInvocation? Invocation { get; private set; }
+
+            public IRetainedInferenceModelHold? Hold { get; private set; }
+
+            public List<RetainedInferenceModelInvocation> Invocations { get; } = [];
+
+            public ValueTask RetireRetainedInferenceModelsAsync()
+            {
+                RetireCalls++;
+                Hold?.Dispose();
+                return default;
+            }
+
+            public int RetireCalls { get; private set; }
+        }
+
+        private sealed class AbortingRetainedModelConsumer : IRetainedInferenceModelConsumer
+        {
+            public ValueTask OnRetainedInferenceModelAsync(
+                RetainedInferenceModelInvocation invocation,
+                CancellationToken cancellationToken = default)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                Calls++;
+                Assert.That(invocation.TryAcquireHold(out IRetainedInferenceModelHold? hold), Is.True);
+                Hold = hold;
+                throw new InvalidOperationException("The dependent did not adopt the accepted result.");
+            }
+
+            public int Calls { get; private set; }
+
+            public IRetainedInferenceModelHold? Hold { get; private set; }
+
+            public ValueTask RetireRetainedInferenceModelsAsync()
+            {
+                Hold?.Dispose();
+                return default;
+            }
+        }
+
+        private sealed class RacingRetainedModelConsumer : IRetainedInferenceModelConsumer
+        {
+            public async ValueTask OnRetainedInferenceModelAsync(
+                RetainedInferenceModelInvocation invocation,
+                CancellationToken cancellationToken = default)
+            {
+                Entered.TrySetResult(true);
+                await Continue.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                bool acquired = invocation.TryAcquireHold(out IRetainedInferenceModelHold? hold);
+                Acquired.TrySetResult(acquired);
+                hold?.Dispose();
+                if (!acquired)
+                {
+                    throw new InvalidOperationException("The reserved route withdrawal won the admission race.");
+                }
+            }
+
+            public TaskCompletionSource<bool> Entered { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public TaskCompletionSource<bool> Continue { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public TaskCompletionSource<bool> Acquired { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public ValueTask RetireRetainedInferenceModelsAsync()
+            {
+                return default;
+            }
+        }
+    }
+}

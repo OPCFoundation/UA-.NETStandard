@@ -256,10 +256,57 @@ producer. Pass the accepted result's `ModelUsed` to `TryGetRetainedInferenceMode
 handle with the consuming result, and use `CopyIdentity()` for the five captured facts. An
 unknown NodeId is not evidence; do not fall back to looking up the current `UsesModel`.
 
-The handle and referenced `ModelType` node are retained for the node manager's lifetime, not
-across restart. The exact generated `Invoke` returns `ModelUsedIdentity` from that same handle and
+The handle is a metadata snapshot, not evidence that a specific caller owns a result. The producer
+can return the same handle for multiple calls that used the same target. Keeping the handle does
+not keep its `ModelType` published: the host must retire dependent results before removing or
+replacing that node or withdrawing the producer's route. There is no lifetime guarantee across
+restart. The exact generated `Invoke` returns `ModelUsedIdentity` from that same handle and
 preserves the provider's finalization `ResultTimestamp`. This path does not activate a target,
 change `UsesModel`, or apply to legacy, fallback, transfer, or job inference.
+
+#### Hold a retained model for a dependent result
+
+An in-process consumer that must outlive one accepted synchronous call registers one
+`IRetainedInferenceModelConsumer` with the hosted AI services. The local inline, exact
+`FallBackTo` and `HoldLast` producers invoke it only after the exact operation is authorized
+and its immutable answering target has been published. Inside that callback the consumer may
+call `TryAcquireHold` once and attach the returned `IRetainedInferenceModelHold` to its
+dependent result:
+
+```csharp
+public ValueTask OnRetainedInferenceModelAsync(
+    RetainedInferenceModelInvocation invocation,
+    CancellationToken cancellationToken)
+{
+    if (!invocation.TryAcquireHold(out IRetainedInferenceModelHold? hold))
+    {
+        throw new InvalidOperationException("The exact model route is no longer available.");
+    }
+
+    m_dependentResult.ModelHold = hold;
+    return ValueTask.CompletedTask;
+}
+
+public ValueTask RetireRetainedInferenceModelsAsync()
+{
+    m_dependentResult.Retire();
+    return ValueTask.CompletedTask;
+}
+```
+
+The capability is one-shot and sealed when the producer accepts the invocation. Raw `ModelUsed`
+NodeIds, copied metadata, stale callbacks and the public source interface cannot mint it. The Core
+routing table serializes acquisition with route withdrawal and with mutation of the exact node.
+Remove, replacement, handoff, direct or merged namespace withdrawal, and local replacement or
+deletion refuse before changing the route while a hold is live. Disposing the hold permits later
+withdrawal. During ordered server shutdown the serving producer calls
+`RetireRetainedInferenceModelsAsync` before withdrawal so the consumer can retire its dependent
+results and release their holds; a staged replacement candidate never invokes that method. If
+retirement fails or a hold remains, publication still refuses withdrawal. A consumer callback that
+aborts releases acquisitions from that failed invocation automatically. A held `HoldLast` answer
+offers a hold only while its original `ModelType` node still resolves. Hosts without a registered
+consumer retain the previous metadata-only behavior; stock providers do not create holds. Async
+job inference does not offer holds.
 
 ### Opt into local FallBackTo for synchronous Invoke
 

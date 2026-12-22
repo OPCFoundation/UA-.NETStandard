@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,6 +15,11 @@ namespace Opc.Ua.Server
     /// </summary>
     public partial class MasterNodeManager : IMasterNodeManagerServices
     {
+        IDisposable? IManagedNodeHost.BeginManagedNodeMutation(IAsyncNodeManager owner, ArrayOf<NodeId> nodeIds)
+        {
+            return BeginManagedNodeMutation(owner, nodeIds);
+        }
+
         ValueTask<NodeIdReservations.Reservation> IManagedNodeHost.ReserveManagedNodeIdsAsync(
             AsyncCustomNodeManager owner,
             ArrayOf<NodeId> nodeIds,

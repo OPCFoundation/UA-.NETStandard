@@ -356,6 +356,19 @@ namespace Opc.Ua.AI.Tests
             Func<ISession, IServerContext, FallbackFixture, FallbackPrimaryActor, FallbackTargetActor,
                 CancellationToken, Task> run, bool optIn = true)
         {
+            return WithFallbackAsync(
+                (session, _, server, fixture, source, alternate, ct) =>
+                    run(session, server, fixture, source, alternate, ct),
+                optIn,
+                configureServices: null);
+        }
+
+        private static Task WithFallbackAsync(
+            Func<ISession, ISession, IServerContext, FallbackFixture, FallbackPrimaryActor, FallbackTargetActor,
+                CancellationToken, Task> run,
+            bool optIn,
+            Action<IServiceCollection>? configureServices)
+        {
             var source = new FallbackPrimaryActor();
             var alternate = new FallbackTargetActor();
             return WithOwnedAiSessionsAsync(async (session, foreign, server, telemetry, ct) =>
@@ -377,7 +390,7 @@ namespace Opc.Ua.AI.Tests
                     nodes.Add((FallbackPolicyEnum)policy.WrappedValue.GetInt32(),
                         producer.FindPredefinedNode<DeploymentState>(deployment)!);
                 }
-                await run(session, server, new FallbackFixture(
+                await run(session, foreign, server, new FallbackFixture(
                     client, producer, nodes[FallbackPolicyEnum.FallBackTo], nodes[FallbackPolicyEnum.Fail]),
                     source, alternate, ct).ConfigureAwait(false);
             }, services =>
@@ -392,6 +405,7 @@ namespace Opc.Ua.AI.Tests
                 services.Configure<InferenceBackendOptions>(options => ConfigureFallbackOptions(options, "configured"));
                 services.Configure<InferenceBackendOptions>(AINodeManagerFactory.FallbackOptionsName,
                     options => ConfigureFallbackOptions(options, "alternate-configured"));
+                configureServices?.Invoke(services);
             });
         }
 
