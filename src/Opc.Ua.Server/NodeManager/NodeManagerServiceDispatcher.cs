@@ -1890,25 +1890,8 @@ namespace Opc.Ua.Server
                 // the UserWriteMask takes the role permissions of the user into account.
                 if (readsUserWriteMask && IsClientRequest(context))
                 {
-                    for (int ii = 0; ii < count; ii++)
-                    {
-                        if (nodesToRead[ii].AttributeId == Attributes.UserWriteMask &&
-                            (errors[ii] == null || ServiceResult.IsGood(errors[ii])) &&
-                            StatusCode.IsGood(values[ii].StatusCode) &&
-                            values[ii].WrappedValue.TryGetValue(out uint userWriteMask))
-                        {
-                            NodeId nodeId = nodesToRead[ii].NodeId;
-                            uint restricted = await UserWriteMaskPermissions.RestrictAsync(
-                                    userWriteMask,
-                                    permission => ValidatePermissionsAsync(
-                                        context, nodeId, permission, null, true, cancellationToken))
-                                .ConfigureAwait(false);
-                            if (restricted != userWriteMask)
-                            {
-                                values[ii] = values[ii].WithWrappedValue(Variant.From(restricted));
-                            }
-                        }
-                    }
+                    await RestrictUserWriteMasksAsync(
+                        context, nodesToRead, values, errors, cancellationToken).ConfigureAwait(false);
                 }
 
                 // process results.
@@ -1986,6 +1969,38 @@ namespace Opc.Ua.Server
                 // every node manager call has completed: none of them writes the buffer any more.
                 buffer.Return();
                 throw;
+            }
+        }
+
+        /// <summary>
+        /// Applies the permissions of the user to the UserWriteMask values of a Read. A separate
+        /// method, so a Read of other attributes does not allocate the closure of the check.
+        /// </summary>
+        private async ValueTask RestrictUserWriteMasksAsync(
+            OperationContext context,
+            ArrayOf<ReadValueId> nodesToRead,
+            DataValue[] values,
+            ServiceResult[] errors,
+            CancellationToken cancellationToken)
+        {
+            for (int ii = 0; ii < nodesToRead.Count; ii++)
+            {
+                if (nodesToRead[ii].AttributeId == Attributes.UserWriteMask &&
+                    (errors[ii] == null || ServiceResult.IsGood(errors[ii])) &&
+                    StatusCode.IsGood(values[ii].StatusCode) &&
+                    values[ii].WrappedValue.TryGetValue(out uint userWriteMask))
+                {
+                    NodeId nodeId = nodesToRead[ii].NodeId;
+                    uint restricted = await UserWriteMaskPermissions.RestrictAsync(
+                            userWriteMask,
+                            permission => ValidatePermissionsAsync(
+                                context, nodeId, permission, null, true, cancellationToken))
+                        .ConfigureAwait(false);
+                    if (restricted != userWriteMask)
+                    {
+                        values[ii] = values[ii].WithWrappedValue(Variant.From(restricted));
+                    }
+                }
             }
         }
 
