@@ -1,0 +1,184 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Threading;
+using Opc.Ua.AI.Inference;
+
+namespace Opc.Ua.AI.Server
+{
+    /// <summary>
+    /// Admits the inference providers and deployment settings for one AI node manager definition.
+    /// </summary>
+    /// <remarks>
+    /// The first configured model of each enabled backend is its deployment target.
+    /// Options are captured at construction; a new definition is required to change a binding.
+    /// </remarks>
+    public sealed class AIServiceDefinition : IDisposable
+    {
+        /// <summary>
+        /// Creates a definition from application-supplied providers without a service container.
+        /// </summary>
+        /// <remarks>
+        /// The application retains ownership of its providers.
+        /// </remarks>
+        public AIServiceDefinition(
+            InferenceBackends backends,
+            AIOptions options,
+            InferenceBackendOptions primaryOptions,
+            InferenceBackendOptions? fallbackOptions = null)
+            : this(options, primaryOptions, fallbackOptions, GetProviderResolver(backends))
+        {
+            if (Settings.EnableFallback && backends.Fallback is not null && fallbackOptions is null)
+            {
+                throw new InvalidOperationException("The fallback provider requires its own backend options.");
+            }
+        }
+
+        /// <summary>
+        /// Creates a definition from the same frozen inputs used to construct the hosted adapters.
+        /// </summary>
+        internal AIServiceDefinition(
+            AIOptions options,
+            InferenceBackendOptions primaryOptions,
+            InferenceBackendOptions? fallbackOptions,
+            Func<bool, InferenceBackendOptions, IInferenceBackend?> resolveProvider,
+            bool ownsProviders = false)
+        {
+            ArgumentNullException.ThrowIfNull(options);
+            ArgumentNullException.ThrowIfNull(primaryOptions);
+            Settings = options.Snapshot();
+            bool useFallback = Settings.EnableFallback && fallbackOptions?.Enabled == true;
+            if (useFallback &&
+                string.Equals(Settings.PrimaryDeploymentId, Settings.FallbackDeploymentId, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    "The primary and fallback deployment identifiers must be distinct.");
+            }
+
+            m_ownsProviders = ownsProviders;
+            IInferenceBackend? primaryProvider = null;
+            IInferenceBackend? fallbackProvider = null;
+            bool admitted = false;
+            try
+            {
+                Primary = Admit(
+                    Settings.PrimaryDeploymentId,
+                    primaryOptions,
+                    settings => primaryProvider = resolveProvider(false, settings));
+                if (useFallback)
+                {
+                    Fallback = Admit(
+                        Settings.FallbackDeploymentId,
+                        fallbackOptions!,
+                        settings => fallbackProvider = resolveProvider(true, settings));
+                    if (ReferenceEquals(Primary.Provider, Fallback.Provider))
+                    {
+                        throw new InvalidOperationException(
+                            "A fallback must not reuse the primary inference provider.");
+                    }
+                }
+                admitted = true;
+            }
+            finally
+            {
+                if (!admitted && ownsProviders)
+                {
+                    DisposeProviders(primaryProvider, fallbackProvider);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Captured node manager configuration.
+        /// </summary>
+        internal AIOptions Settings { get; }
+
+        /// <summary>
+        /// Binding used for the primary deployment.
+        /// </summary>
+        internal AIInferenceBinding Primary { get; }
+
+        /// <summary>
+        /// Binding used for the fallback deployment, if configured and enabled.
+        /// </summary>
+        internal AIInferenceBinding? Fallback { get; }
+
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            if (m_ownsProviders && Interlocked.Exchange(ref m_disposed, 1) == 0)
+            {
+                DisposeProviders(Primary.Provider, Fallback?.Provider);
+            }
+        }
+
+        private static Func<bool, InferenceBackendOptions, IInferenceBackend?> GetProviderResolver(
+            InferenceBackends backends)
+        {
+            ArgumentNullException.ThrowIfNull(backends);
+            return (isFallback, _) => isFallback ? backends.Fallback : backends.Primary;
+        }
+
+        private static AIInferenceBinding Admit(
+            string deploymentId,
+            InferenceBackendOptions sourceOptions,
+            Func<InferenceBackendOptions, IInferenceBackend?> resolveProvider)
+        {
+            if (string.IsNullOrWhiteSpace(deploymentId))
+            {
+                throw new InvalidOperationException("An enabled AI deployment requires a nonempty identifier.");
+            }
+            InferenceBackendOptions options = sourceOptions.Snapshot();
+            if (!options.Enabled)
+            {
+                throw new InvalidOperationException($"The backend for AI deployment '{deploymentId}' is disabled.");
+            }
+            if (options.Models.Count == 0 ||
+                string.IsNullOrWhiteSpace(options.Models[0].Publisher) ||
+                string.IsNullOrWhiteSpace(options.Models[0].Name) ||
+                string.IsNullOrWhiteSpace(options.Models[0].Version))
+            {
+                throw new InvalidOperationException(
+                    $"AI deployment '{deploymentId}' requires a configured model publisher, name and version.");
+            }
+
+            IInferenceBackend provider = resolveProvider(options.Snapshot())
+                ?? throw new InvalidOperationException($"No inference provider is available for '{deploymentId}'.");
+            if (options.Site is not (InferenceSite.OnServer or InferenceSite.EdgeOffServer or InferenceSite.Cloud) ||
+                provider.Site != options.Site)
+            {
+                throw new InvalidOperationException(
+                    $"The inference provider site does not match AI deployment '{deploymentId}'.");
+            }
+            return new AIInferenceBinding(deploymentId, provider, options, options.Models[0]);
+        }
+
+        private static void DisposeProviders(IInferenceBackend? primary, IInferenceBackend? fallback)
+        {
+            try
+            {
+                if (!ReferenceEquals(primary, fallback))
+                {
+                    (fallback as IDisposable)?.Dispose();
+                }
+            }
+            finally
+            {
+                (primary as IDisposable)?.Dispose();
+            }
+        }
+
+        private readonly bool m_ownsProviders;
+        private int m_disposed;
+    }
+
+    /// <summary>
+    /// Startup binding between a published deployment and its admitted provider and model.
+    /// </summary>
+    internal sealed record AIInferenceBinding(
+        string DeploymentId,
+        IInferenceBackend Provider,
+        InferenceBackendOptions Options,
+        BackendModel Model);
+}

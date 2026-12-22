@@ -35,7 +35,8 @@ namespace Microsoft.Extensions.DependencyInjection
             }
             builder.Services.AddOptions<AIOptions>();
             builder.Services.AddOptions<InferenceBackendOptions>();
-            builder.Services.AddOptions<InferenceBackendOptions>(AINodeManagerFactory.FallbackOptionsName);
+            builder.Services.AddOptions<InferenceBackendOptions>(AINodeManagerFactory.FallbackOptionsName)
+                .Configure(options => options.Enabled = false);
             if (configure != null)
             {
                 builder.Services.Configure(configure);
@@ -50,30 +51,33 @@ namespace Microsoft.Extensions.DependencyInjection
                     AINodeManagerFactory.FallbackOptionsName,
                     configureFallbackBackend);
             }
-            builder.Services.TryAddSingleton(CreateBackends);
+            builder.Services.TryAddSingleton(CreateDefinition);
             builder.AddNodeManager<AINodeManagerFactory>();
             return builder;
         }
 
-        private static InferenceBackends CreateBackends(IServiceProvider services)
+        private static AIServiceDefinition CreateDefinition(IServiceProvider services)
         {
             IOptionsMonitor<InferenceBackendOptions> monitor =
                 services.GetRequiredService<IOptionsMonitor<InferenceBackendOptions>>();
 
-            InferenceBackendOptions primaryOptions = monitor.CurrentValue;
-            IInferenceBackend primary = CreateBackend(services, string.Empty, primaryOptions);
-
-            InferenceBackendOptions fallbackOptions =
-                monitor.Get(AINodeManagerFactory.FallbackOptionsName);
-            if (!fallbackOptions.Enabled)
+            AIOptions settings = services.GetRequiredService<IOptions<AIOptions>>().Value;
+            InferenceBackendOptions primary = monitor.CurrentValue;
+            InferenceBackendOptions fallback = monitor.Get(AINodeManagerFactory.FallbackOptionsName);
+            if (services.GetService<InferenceBackends>() is { } applicationProviders)
             {
-                return new InferenceBackends(primary);
+                return new AIServiceDefinition(applicationProviders, settings, primary, fallback);
             }
-            IInferenceBackend fallback = CreateBackend(
-                services,
-                AINodeManagerFactory.FallbackOptionsName,
-                fallbackOptions);
-            return new InferenceBackends(primary, fallback);
+
+            return new AIServiceDefinition(
+                settings,
+                primary,
+                fallback,
+                (isFallback, options) => CreateBackend(
+                    services,
+                    isFallback ? AINodeManagerFactory.FallbackOptionsName : string.Empty,
+                    options),
+                ownsProviders: true);
         }
 
         private static IInferenceBackend CreateBackend(
@@ -84,8 +88,9 @@ namespace Microsoft.Extensions.DependencyInjection
             return options.Kind switch
             {
                 InferenceBackendKind.ChatClient => new ChatClientInferenceBackend(
-                    services.GetRequiredService<IChatClientFactory>()
-                        .CreateChatClient(backendName, options),
+                    services.GetService<IChatClientFactory>()?.CreateChatClient(backendName, options)
+                        ?? throw new InvalidOperationException(
+                            "No chat client provider is available for AI inference."),
                     options.Site,
                     [.. options.Models]),
                 InferenceBackendKind.RestChatCompletions => new RestChatCompletionsBackend(

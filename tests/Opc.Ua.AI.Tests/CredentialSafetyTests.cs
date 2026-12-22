@@ -52,7 +52,7 @@ namespace Opc.Ua.AI.Tests
 
             using AINodeManager nm = await AIServerTestHarness
                 .CreateAsync(
-                    new InferenceBackends(new FakeInferenceBackend("primary")),
+                    new InferenceBackends(new FakeInferenceBackend("primary") { Site = InferenceSite.Cloud }),
                     new AIOptions { EnableFallback = false },
                     backendOptions)
                 .ConfigureAwait(false);

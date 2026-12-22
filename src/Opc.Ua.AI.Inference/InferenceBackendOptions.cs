@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Opc.Ua.AI.Inference
 {
@@ -158,6 +159,22 @@ namespace Opc.Ua.AI.Inference
         public uint MaxInlinePayloadSize { get; set; } = 65536;
 
         /// <summary>Models this backend offers.</summary>
-        public IList<BackendModel> Models { get; } = new List<BackendModel>();
+        public IList<BackendModel> Models => m_models;
+
+        /// <summary>
+        /// Takes an owned copy for provider admission, including mutable model metadata.
+        /// </summary>
+        internal InferenceBackendOptions Snapshot()
+        {
+            var snapshot = (InferenceBackendOptions)MemberwiseClone();
+            snapshot.m_models = Models.Select(model => model with
+            {
+                Capabilities = model.Capabilities.ToArray(),
+                Digest = model.Digest.ToArray()
+            }).ToList();
+            return snapshot;
+        }
+
+        private IList<BackendModel> m_models = new List<BackendModel>();
     }
 }
