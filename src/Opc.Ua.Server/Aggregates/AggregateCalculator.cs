@@ -1937,21 +1937,46 @@ namespace Opc.Ua.Server
                 }
             }
 
-            if (totalCount == 0 || goodCount / totalCount * 100 >= Configuration.PercentDataGood)
+            return GetPercentStatusCode(goodCount, badCount, totalCount, statusCode);
+        }
+
+        /// <summary>
+        /// Applies PercentDataGood and PercentDataBad to the Good and Bad share of an interval.
+        /// </summary>
+        /// <remarks>
+        /// Part 13 §5.4.3.2.1: Bad if the Bad share is at least PercentDataBad, Good if the Good
+        /// share is at least PercentDataGood, otherwise Uncertain_DataSubNormal. §4.2.1.2: if
+        /// PercentDataGood equals 100 - PercentDataBad (e.g. 90/10 or 50/50) only the
+        /// PercentDataGood calculation is used, so an interval below it is Uncertain and not Bad.
+        /// The Annex A examples agree (TimeAverage2, Historian3: 60 % Bad with 50/50 is
+        /// Uncertain_DataSubNormal). An interval without any Good data has nothing to derive a
+        /// value from and stays Bad.
+        /// </remarks>
+        private StatusCode GetPercentStatusCode(
+            double good,
+            double bad,
+            double total,
+            StatusCode statusCode)
+        {
+            if (total == 0)
             {
-                // good if the good count is greater than or equal to the configured threshold.
                 return statusCode.WithCodeBits(StatusCodes.Good);
             }
-            else if (badCount / totalCount * 100 >= Configuration.PercentDataBad)
+
+            bool goodDecides = good > 0 &&
+                Configuration.PercentDataGood == 100 - Configuration.PercentDataBad;
+
+            if (!goodDecides && bad > 0 && bad / total * 100 >= Configuration.PercentDataBad)
             {
-                // bad if the bad count is greater than or equal to the configured threshold.
                 return statusCode.WithCodeBits(StatusCodes.Bad);
             }
-            else
+
+            if (good / total * 100 >= Configuration.PercentDataGood)
             {
-                // uncertain if did not meet the Good or Bad requirements
-                return statusCode.WithCodeBits(StatusCodes.UncertainDataSubNormal);
+                return statusCode.WithCodeBits(StatusCodes.Good);
             }
+
+            return statusCode.WithCodeBits(StatusCodes.UncertainDataSubNormal);
         }
 
         /// <summary>
@@ -2007,28 +2032,7 @@ namespace Opc.Ua.Server
                 }
             }
 
-            if (totalDuration == 0)
-            {
-                return statusCode.WithCodeBits(StatusCodes.Good);
-            }
-            else if (badDuration > 0 &&
-                badDuration / totalDuration * 100 >= Configuration.PercentDataBad)
-            {
-                // bad if the bad duration is greater than or equal to the configured threshold.
-                // Part 13 §5.4.3.2.1 evaluates the Bad ratio (when Bad regions exist) before
-                // the Good ratio. Keep the aggregate bits like the Good and Uncertain results.
-                return statusCode.WithCodeBits(StatusCodes.Bad);
-            }
-            else if (goodDuration / totalDuration * 100 >= Configuration.PercentDataGood)
-            {
-                // good if the good duration is greater than or equal to the configured threshold.
-                return statusCode.WithCodeBits(StatusCodes.Good);
-            }
-            else
-            {
-                // uncertain if did not meet the Good or Bad requirements
-                return statusCode.WithCodeBits(StatusCodes.UncertainDataSubNormal);
-            }
+            return GetPercentStatusCode(goodDuration, badDuration, totalDuration, statusCode);
         }
 
         private static int FindFirstValueAtOrAfter(
