@@ -383,13 +383,13 @@ namespace Opc.Ua.WotCon.Bindings
                     SourceCallEndpoint = SourceCallEndpoint,
                     SourceCallError = SourceCallError,
                     SourceComponentOf = SourceComponentOf,
-                    HasPublishedTargetCapture = HasPublishedTargetCapture,
+                    TargetCaptureMode = TargetCaptureMode,
                     PublishedCallObjectId = PublishedCallObjectId,
                     PublishedCallObjectIdError = PublishedCallObjectIdError,
-                    PublishedNodeId = PublishedNodeId,
-                    PublishedHrefNodeId = PublishedHrefNodeId,
-                    PublishedHrefNodeIdInPath = PublishedHrefNodeIdInPath,
-                    PublishedTargetError = PublishedTargetError
+                    CapturedFormNodeId = CapturedFormNodeId,
+                    CapturedHrefNodeId = CapturedHrefNodeId,
+                    CapturedHrefNodeIdInPath = CapturedHrefNodeIdInPath,
+                    TargetCaptureError = TargetCaptureError
                 };
             }
             return true;

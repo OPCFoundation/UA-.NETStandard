@@ -381,11 +381,14 @@ Select `PublishedOneZero` to consume a TD using published OPC 10101 v1.00 rules.
 The default, `Current`, uses this runtime's 1.1 draft behavior. The caller selects
 the mode because the same vocabulary appears in both revisions; neither
 `bindingVersion` nor the terms present in a TD change that selection. A published
-TD can therefore be consumed without adding a revision annotation.
+TD can therefore be consumed without adding a revision annotation. An unsupported
+well-formed revision produces a planning warning and is preserved unchanged.
+Numeric form targets require a mapping in the document in either mode; the
+connected Session's namespace table never supplies missing document authority.
 
 | Consumer behavior | Published 1.0 (`PublishedOneZero`) | 1.1 draft behavior (`Current`, default) |
 | --- | --- | --- |
-| Numeric namespace identities | Resolves `ns=<index>` target NodeIds and entirely numeric browse-path prefixes through the original document context. The Session's namespace ordering is not document authority; a missing mapping fails planning. | Does not remap target NodeIds through the document context; use portable `nsu=` identities. Rejects entirely numeric browse-path prefixes. |
+| Numeric namespace identities | Resolves `ns=<index>` form targets and entirely numeric browse-path prefixes through the original document context. | Resolves `ns=<index>` form targets through the original document context. Rejects entirely numeric browse-path prefixes. |
 | Call receiver | Requires the action-level `uav:componentOf` array from §7.1.3. Checks each candidate against the endpoint and Method and requires one valid Object receiver. | Uses form-level `uav:callObjectId` when present; otherwise captures the original source Thing Object. Local projection containment cannot identify the receiver. |
 | Explicit receiver selection | Accepts form-level `uav:callObjectId` as an implementation extension. The value must name an owner-array candidate and can select one of several valid owners. | Uses form-level `uav:callObjectId` to select the receiver explicitly. |
 | Object-shaped action inputs and outputs | Reads ordered `InputArguments` and `OutputArguments` from the Server. JSON member order and 1.1 layout annotations do not supply argument order. Missing or inconsistent native metadata fails before `Call`. | Uses the action payload contracts described above, including `argumentLayout` and `fieldOrder`. |
