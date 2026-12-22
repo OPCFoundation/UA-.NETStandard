@@ -49,5 +49,10 @@ namespace Opc.Ua.Wot
         /// Gets a value indicating whether the caller rejects a captured SemVer prerelease.
         /// </summary>
         public bool RejectSemVerPrerelease { get; init; }
+
+        /// <summary>
+        /// Gets the caller's separate authorization for replaying this exact retained revision.
+        /// </summary>
+        public bool AuthorizeRetainedPinVerification { get; init; }
     }
 }
