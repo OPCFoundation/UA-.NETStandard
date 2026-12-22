@@ -178,15 +178,17 @@ namespace Opc.Ua.AI.Tests
         [Test]
         public async Task RootSpecificationVersionUsesTheGeneratedModelVersionAsync()
         {
+            string expectedVersion = TestContext.Parameters["PhysicalAiC1ExactModel"] == "true" ? "0.7.0" : "0.4.1";
             using AINodeManager nm = await CreateAsync(new FakeInferenceBackend("primary"))
                 .ConfigureAwait(false);
             AiRootState root = nm.FindPredefinedNode<AiRootState>(nm.RootId);
+            string publishedVersion = root.SpecificationVersion!.Value;
 
             Assert.Multiple(() =>
             {
-                Assert.That(AINodeManager.SpecificationVersion, Is.EqualTo(ModelVersions.Target));
-                Assert.That(root.SpecificationVersion!.Value, Is.EqualTo(ModelVersions.Target));
-                Assert.That(ModelVersions.Target, Is.EqualTo("0.4.1"));
+                Assert.That(publishedVersion, Is.EqualTo(expectedVersion));
+                Assert.That(publishedVersion, Is.EqualTo(ModelVersions.Target));
+                Assert.That(publishedVersion, Is.EqualTo(AINodeManager.SpecificationVersion));
             });
         }
 

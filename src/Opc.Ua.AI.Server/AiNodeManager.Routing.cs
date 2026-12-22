@@ -9,10 +9,7 @@ using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.AI;
 using Opc.Ua.AI.Inference;
-using AIRefs = Opc.Ua.AI.ReferenceTypeIds;
 using BrowseNames = Opc.Ua.AI.BrowseNames;
-using ObjectIds = Opc.Ua.ObjectIds;
-using ReferenceTypeIds = Opc.Ua.ReferenceTypeIds;
 
 namespace Opc.Ua.AI.Server
 {
@@ -55,19 +52,21 @@ namespace Opc.Ua.AI.Server
             double timeoutMilliseconds,
             CancellationToken ct)
         {
-            IInferenceBackend backend = BackendFor(deployment);
-            ModelState? model = ModelFor(deployment);
+            AIInferenceBinding binding = BindingFor(deployment);
+            NodeId modelId = ReferenceEquals(deployment, m_primary)
+                ? m_primaryModel!.NodeId
+                : m_fallbackModel!.NodeId;
 
             var request = new InferenceRequest
             {
-                Model = ModelNameFor(model),
+                Model = binding.Model.Name,
                 Payload = payload,
                 ContentType = contentType,
                 Parameters = parameters,
                 Timeout = TimeSpan.FromMilliseconds(timeoutMilliseconds)
             };
 
-            InferenceResult result = await backend
+            InferenceResult result = await binding.Provider
                 .InvokeAsync(request, ct)
                 .ConfigureAwait(false);
 
@@ -75,28 +74,25 @@ namespace Opc.Ua.AI.Server
 
             if (result.Ok || !ShouldFallBack(deployment, result))
             {
-                return new InferenceOutcome(result, ModelIdOf(model));
+                return new InferenceOutcome(result, modelId);
             }
 
             DeploymentState? substitute = m_fallback;
-            IInferenceBackend? fallbackBackend = m_backends.Fallback;
-
             if (substitute is null ||
-                fallbackBackend is null ||
+                m_definition.Fallback is not { } fallback ||
                 ReferenceEquals(substitute, deployment))
             {
-                return new InferenceOutcome(result, ModelIdOf(model));
+                return new InferenceOutcome(result, modelId);
             }
 
             m_logger.LogWarning(
                 "Primary deployment failed ({Reason}); falling back.",
                 result.Message ?? "no detail");
 
-            ModelState? substituteModel = ModelFor(substitute);
-
-            InferenceResult fallbackResult = await fallbackBackend
+            NodeId substituteModelId = m_fallbackModel!.NodeId;
+            InferenceResult fallbackResult = await fallback.Provider
                 .InvokeAsync(
-                    request with { Model = ModelNameFor(substituteModel) },
+                    request with { Model = fallback.Model.Name },
                     ct)
                 .ConfigureAwait(false);
 
@@ -106,7 +102,7 @@ namespace Opc.Ua.AI.Server
             // requested model here would be the single most damaging thing this
             // sample could get wrong, because everything downstream would look
             // correct while attributing answers to a model that never ran.
-            return new InferenceOutcome(fallbackResult, ModelIdOf(substituteModel));
+            return new InferenceOutcome(fallbackResult, substituteModelId);
         }
 
         /// <summary>
@@ -129,79 +125,19 @@ namespace Opc.Ua.AI.Server
         }
 
         /// <summary>
-        /// Which backend sits behind a deployment.
+        /// Resolves the frozen binding; an unadmitted deployment cannot use the primary provider.
         /// </summary>
-        private IInferenceBackend BackendFor(DeploymentState deployment)
+        private AIInferenceBinding BindingFor(DeploymentState deployment)
         {
-            return ReferenceEquals(deployment, m_fallback) && m_backends.Fallback is not null
-                ? m_backends.Fallback
-                : m_backends.Primary;
-        }
-
-        /// <summary>
-        /// Which model a deployment runs, followed through <c>UsesModel</c> rather
-        /// than remembered separately.
-        /// </summary>
-        /// <remarks>
-        /// The reference is the specification's answer to the provenance question,
-        /// so following it here means the sample's own routing is exercising the
-        /// same path an auditing client walks. A private lookup table beside it
-        /// could disagree with the address space, and would eventually.
-        /// </remarks>
-        private ModelState? ModelFor(DeploymentState deployment)
-        {
-            var references = new List<IReference>();
-            deployment.GetReferences(SystemContext, references);
-
-            NodeId usesModel = RefType(AIRefs.UsesModel);
-
-            foreach (IReference reference in references)
+            if (ReferenceEquals(deployment, m_primary))
             {
-                if (reference.IsInverse || reference.ReferenceTypeId != usesModel)
-                {
-                    continue;
-                }
-
-                NodeId targetId = ExpandedNodeId.ToNodeId(
-                    reference.TargetId,
-                    Server.NamespaceUris);
-
-                if (PredefinedNodes.TryGetValue(targetId, out NodeState? node) &&
-                    node is ModelState model)
-                {
-                    return model;
-                }
+                return m_definition.Primary;
             }
-
-            return null;
-        }
-
-        private NodeId ModelIdOf(ModelState? model)
-        {
-            return model?.NodeId ?? NodeId.Null;
-        }
-
-        /// <summary>
-        /// The name the backend knows a model by.
-        /// </summary>
-        /// <remarks>
-        /// The address space identifies a model as publisher/name:version, which is
-        /// the durable identity. An endpoint usually wants the bare name, so the
-        /// translation happens here rather than by publishing the endpoint's name as
-        /// though it were the identity.
-        /// </remarks>
-        private string ModelNameFor(ModelState? model)
-        {
-            if (model is null)
+            if (ReferenceEquals(deployment, m_fallback) && m_definition.Fallback is { } fallback)
             {
-                return string.Empty;
+                return fallback;
             }
-
-            var name = model.FindChild(
-                SystemContext,
-                new QualifiedName(BrowseNames.Name, NamespaceIndex)) as PropertyState<LocalizedText>;
-
-            return name is null ? string.Empty : name.Value.Text ?? string.Empty;
+            throw new ServiceResultException(StatusCodes.BadNotSupported, "The deployment has no inference binding.");
         }
 
         /// <summary>
@@ -209,8 +145,12 @@ namespace Opc.Ua.AI.Server
         /// </summary>
         private DeploymentState? FindDeployment(NodeId objectId)
         {
-            return PredefinedNodes.TryGetValue(objectId, out NodeState? node)
-                ? node as DeploymentState
+            if (!PredefinedNodes.TryGetValue(objectId, out NodeState? node) || node is not DeploymentState deployment)
+            {
+                return null;
+            }
+            return ReferenceEquals(deployment, m_primary) || ReferenceEquals(deployment, m_fallback)
+                ? deployment
                 : null;
         }
 

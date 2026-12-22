@@ -116,43 +116,12 @@ namespace Opc.Ua.AI.Server
         /// </remarks>
         private void BuildModels()
         {
-            IList<BackendModel> declared = m_backendOptions.Models;
-
-            BackendModel primary = declared.Count > 0 ? declared[0] : DefaultModel;
-            m_primaryModel = CreateModel(primary, "PrimaryModel");
-
-            if (!m_options.EnableFallback)
+            m_primaryModel = CreateModel(m_definition.Primary.Model, "PrimaryModel");
+            if (m_definition.Fallback is { } fallback)
             {
-                return;
+                m_fallbackModel = CreateModel(fallback.Model, "FallbackModel");
             }
-
-            BackendModel secondary = declared.Count > 1
-                ? declared[1]
-                : primary with
-                {
-                    Name = primary.Name + "-compact",
-                    // A synthesised stand-in is a DIFFERENT artefact, so it cannot
-                    // inherit the primary's digest. A provenance walk from a fallback
-                    // answer would otherwise terminate at the primary's digest and
-                    // attribute the answer to weights that never ran - which is
-                    // precisely the comparison a digest exists to support.
-                    Digest = default,
-                    DigestAlgorithm = string.Empty,
-                    Version = primary.Version,
-                    Quantization = "unspecified"
-                };
-
-            m_fallbackModel = CreateModel(secondary, "FallbackModel");
         }
-
-        private static BackendModel DefaultModel { get; } = new()
-        {
-            Publisher = "sample",
-            Name = "primary-model",
-            Version = "1.0.0",
-            TaskKind = "chat",
-            Framework = "rest-chat-completions"
-        };
 
         private ModelState CreateModel(BackendModel source, string browseName)
         {
@@ -215,12 +184,11 @@ namespace Opc.Ua.AI.Server
         private void BuildDeployments()
         {
             m_primary = CreateDeployment(
-                m_options.PrimaryDeploymentId,
                 "PrimaryDeployment",
                 m_primaryModel!,
-                m_backendOptions);
+                m_definition.Primary);
 
-            if (!m_options.EnableFallback || m_fallbackModel is null)
+            if (m_definition.Fallback is not { } fallback)
             {
                 return;
             }
@@ -231,10 +199,9 @@ namespace Opc.Ua.AI.Server
             // get a Server routing payloads off the machine while telling every
             // client InferenceLocation=OnServer and EgressPermitted=false.
             m_fallback = CreateDeployment(
-                m_options.FallbackDeploymentId,
                 "FallbackDeployment",
-                m_fallbackModel,
-                m_fallbackBackendOptions);
+                m_fallbackModel!,
+                fallback);
 
             Child<PropertyState<FallbackPolicyEnum>>(m_primary, BrowseNames.FallbackPolicy)
                 .Value = FallbackPolicyEnum.FallBackTo;
@@ -258,20 +225,20 @@ namespace Opc.Ua.AI.Server
         }
 
         private DeploymentState CreateDeployment(
-            string deploymentId,
             string browseName,
             ModelState model,
-            InferenceBackendOptions backend)
+            AIInferenceBinding binding)
         {
+            InferenceBackendOptions backend = binding.Options;
             InferenceLocationEnum site = MapSite(backend.Site);
             var deployment = new DeploymentState(null);
             SystemContext.CreateInstance(
                 deployment,
                 new QualifiedName(browseName, NamespaceIndex),
-                new LocalizedText(deploymentId));
+                new LocalizedText(binding.DeploymentId));
 
             Child<PropertyState<string>>(deployment, BrowseNames.DeploymentId).Value =
-                deploymentId;
+                binding.DeploymentId;
             Child<PropertyState<InferenceLocationEnum>>(
                 deployment, BrowseNames.InferenceLocation).Value = site;
             Child<PropertyState<DeploymentStateEnum>>(deployment, BrowseNames.State).Value =
@@ -318,7 +285,7 @@ namespace Opc.Ua.AI.Server
             model.AddReference(RefType(AIRefs.UsesModel), true, deployment.NodeId);
 
             Child<FolderState>(m_root!, BrowseNames.Deployments).AddChild(deployment);
-            WireDeploymentMethods(deployment);
+            WireDeploymentMethods(deployment, binding);
             return deployment;
         }
 

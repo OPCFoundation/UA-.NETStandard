@@ -3,7 +3,6 @@
 
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Options;
 using Moq;
 using Opc.Ua;
 using Opc.Ua.AI.Inference;
@@ -26,20 +25,34 @@ namespace Opc.Ua.AI.Tests
         /// <summary>
         /// Creates a node manager with its address space already built.
         /// </summary>
-        public static async Task<AINodeManager> CreateAsync(
+        public static Task<AINodeManager> CreateAsync(
             InferenceBackends backends,
             AIOptions? options = null,
             InferenceBackendOptions? backendOptions = null)
         {
-            Mock<IServerInternal> server = CreateServer();
+            backendOptions = backendOptions?.Snapshot() ?? new InferenceBackendOptions { Site = backends.Primary.Site };
+            if (backendOptions.Models.Count == 0)
+            {
+                AddTestModel(backendOptions, "primary-model");
+            }
+            InferenceBackendOptions? fallbackOptions = null;
+            if (backends.Fallback is { } fallback)
+            {
+                fallbackOptions = new InferenceBackendOptions { Site = fallback.Site };
+                AddTestModel(fallbackOptions, "fallback-model");
+            }
 
+            return CreateAsync(new AIServiceDefinition(
+                backends, options ?? new AIOptions(), backendOptions, fallbackOptions));
+        }
+
+        /// <summary>
+        /// Creates the actual node manager using a pre-admitted definition.
+        /// </summary>
+        public static async Task<AINodeManager> CreateAsync(AIServiceDefinition definition)
+        {
 #pragma warning disable CA2000 // the caller disposes the node manager
-            var manager = new AINodeManager(
-                server.Object,
-                null!,
-                backends,
-                Options.Create(options ?? new AIOptions()),
-                Options.Create(backendOptions ?? new InferenceBackendOptions()));
+            var manager = new AINodeManager(CreateServer().Object, null!, definition);
 #pragma warning restore CA2000
 
             await manager
@@ -47,6 +60,14 @@ namespace Opc.Ua.AI.Tests
                 .ConfigureAwait(false);
 
             return manager;
+        }
+
+        /// <summary>
+        /// Configures an explicit local test model target without discovering an external provider.
+        /// </summary>
+        public static void AddTestModel(InferenceBackendOptions options, string name = "test-model")
+        {
+            options.Models.Add(new BackendModel { Publisher = "test", Name = name, Version = "1" });
         }
 
         /// <summary>

@@ -2,9 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Generic;
-using System.Threading;
-using Opc.Ua.AI.Inference;
 
 namespace Opc.Ua.AI.Server
 {
@@ -104,5 +101,13 @@ namespace Opc.Ua.AI.Server
         /// Identifier of the model source this Server consumes from.
         /// </summary>
         public string SourceId { get; set; } = "model-source";
+
+        /// <summary>
+        /// Captures the scalar settings for a server definition.
+        /// </summary>
+        internal AIOptions Snapshot()
+        {
+            return (AIOptions)MemberwiseClone();
+        }
     }
 }

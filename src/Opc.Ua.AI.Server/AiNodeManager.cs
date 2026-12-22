@@ -7,7 +7,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using Opc.Ua.AI.Inference;
 using Opc.Ua.Server;
 using Opc.Ua.XRegistry;
@@ -36,9 +35,7 @@ namespace Opc.Ua.AI.Server
     public sealed partial class AINodeManager : AsyncCustomNodeManager
     {
         private readonly AIOptions m_options;
-        private readonly InferenceBackendOptions m_backendOptions;
-        private readonly InferenceBackendOptions m_fallbackBackendOptions;
-        private readonly InferenceBackends m_backends;
+        private readonly AIServiceDefinition m_definition;
         private readonly ILogger m_logger;
         private readonly Lock m_sync = new();
         private readonly Dictionary<NodeId, TransferEntry> m_transfers = [];
@@ -59,22 +56,12 @@ namespace Opc.Ua.AI.Server
         /// </summary>
         /// <param name="server">The server hosting this node manager.</param>
         /// <param name="configuration">The application configuration.</param>
-        /// <param name="backends">Reaches the models this Server publishes.</param>
-        /// <param name="options">What this Server publishes.</param>
-        /// <param name="backendOptions">What the primary deployment reaches.</param>
-        /// <param name="fallbackBackendOptions">
-        /// What the fallback deployment reaches. Separate from the primary's on
-        /// purpose: the fallback has its own site, jurisdiction and egress, and
-        /// publishing the primary's would describe a deployment that does not exist.
-        /// </param>
+        /// <param name="definition">Admitted provider and deployment bindings.</param>
         /// <param name="logger">Where diagnostics go.</param>
         public AINodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
-            InferenceBackends backends,
-            IOptions<AIOptions>? options = null,
-            IOptions<InferenceBackendOptions>? backendOptions = null,
-            InferenceBackendOptions? fallbackBackendOptions = null,
+            AIServiceDefinition definition,
             ILogger<AINodeManager>? logger = null)
             : base(
                 server,
@@ -82,10 +69,8 @@ namespace Opc.Ua.AI.Server
                 Namespaces.AI,
                 Namespaces.xRegistry)
         {
-            m_backends = backends ?? throw new ArgumentNullException(nameof(backends));
-            m_options = options?.Value ?? new AIOptions();
-            m_backendOptions = backendOptions?.Value ?? new InferenceBackendOptions();
-            m_fallbackBackendOptions = fallbackBackendOptions ?? m_backendOptions;
+            m_definition = definition ?? throw new ArgumentNullException(nameof(definition));
+            m_options = m_definition.Settings;
             m_logger = logger ?? (ILogger)NullLogger<AINodeManager>.Instance;
             m_files = new StreamFileManager(m_options.MaxTransferSize);
 

@@ -40,21 +40,22 @@ namespace Opc.Ua.AI.Server
         /// </remarks>
         private void BuildCatalogue()
         {
+            InferenceBackendOptions options = m_definition.Primary.Options;
             m_source = new ModelSourceState(null);
             SystemContext.CreateInstance(
                 m_source,
                 new QualifiedName("ModelSource", NamespaceIndex),
-                new LocalizedText(m_backendOptions.EndpointUri));
+                new LocalizedText(options.EndpointUri));
 
             Child<PropertyState<string>>(m_source, BrowseNames.SourceId).Value =
                 m_options.SourceId;
             Child<PropertyState<string>>(m_source, BrowseNames.EndpointUri).Value =
-                m_backendOptions.EndpointUri;
+                options.EndpointUri;
             Child<PropertyState<ApiDialectEnum>>(m_source, BrowseNames.ApiDialect).Value =
                 ApiDialectEnum.RestChatCompletions;
             Child<PropertyState<AuthenticationKindEnum>>(
                 m_source, BrowseNames.AuthenticationKind).Value =
-                ToAuthenticationKind(m_backendOptions.Authentication);
+                ToAuthenticationKind(options.Authentication);
             Child<PropertyState<ReachabilityEnum>>(m_source, BrowseNames.Reachability).Value =
                 ReachabilityEnum.Unknown;
 
@@ -62,10 +63,10 @@ namespace Opc.Ua.AI.Server
             // credential a Server uses so it can tell whether the right one is
             // configured; it is not entitled to the credential, and an address space
             // that carried one would hand it to everyone who could browse.
-            if (!string.IsNullOrEmpty(m_backendOptions.CredentialReference))
+            if (!string.IsNullOrEmpty(options.CredentialReference))
             {
                 Child<PropertyState<string>>(m_source, BrowseNames.CredentialReference).Value =
-                    m_backendOptions.CredentialReference;
+                    options.CredentialReference;
             }
 
             Child<TestConnectionMethodState>(m_source, BrowseNames.TestConnection).OnCall =
@@ -98,7 +99,7 @@ namespace Opc.Ua.AI.Server
         private async ValueTask<TestConnectionMethodStateResult> TestConnectionAsync(
             CancellationToken ct)
         {
-            BackendProbe probe = await m_backends.Primary.ProbeAsync(ct).ConfigureAwait(false);
+            BackendProbe probe = await m_definition.Primary.Provider.ProbeAsync(ct).ConfigureAwait(false);
 
             lock (m_sync)
             {
@@ -149,7 +150,7 @@ namespace Opc.Ua.AI.Server
             ByteString continuationPoint,
             CancellationToken ct)
         {
-            IReadOnlyList<BackendModel> models = await m_backends.Primary
+            IReadOnlyList<BackendModel> models = await m_definition.Primary.Provider
                 .ListModelsAsync(
                     string.IsNullOrEmpty(filter) ? null : filter,
                     0,
