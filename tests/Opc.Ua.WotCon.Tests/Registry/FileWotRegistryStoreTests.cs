@@ -28,6 +28,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
     public sealed class FileWotRegistryStoreTests
     {
         private static readonly string[] s_expectedProtectedVersionIds = ["v1", "v2", "v4"];
+        private static readonly TimeSpan s_concurrentCommitHangGuard = TimeSpan.FromMinutes(2);
 
         private string m_root = null!;
 
@@ -1691,7 +1692,12 @@ namespace Opc.Ua.WotCon.Tests.Registry
         {
             WotRegistryMutationResult baseline =
                 await PersistResourceAsync("base", "urn:base").ConfigureAwait(false);
-            using var firstEnteredSync = new ManualResetEventSlim();
+            // A durable commit flushes several files and directories; on a loaded CI
+            // runner a single commit has taken more than 10 s. The test proves an
+            // ordering, not a latency, so it waits for the first commit to reach its
+            // blob sync point (or to fail) and bounds that wait only as a hang guard.
+            var firstEnteredSync = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
             using var releaseFirst = new ManualResetEventSlim();
             var firstStore = new FileWotRegistryStore(
                 m_root,
@@ -1699,8 +1705,8 @@ namespace Opc.Ua.WotCon.Tests.Registry
                 {
                     if (phase == FileWotRegistryStore.DirectorySyncPhase.BlobsBeforeManifest)
                     {
-                        firstEnteredSync.Set();
-                        if (!releaseFirst.Wait(TimeSpan.FromSeconds(10)))
+                        firstEnteredSync.TrySetResult(true);
+                        if (!releaseFirst.Wait(s_concurrentCommitHangGuard))
                         {
                             throw new TimeoutException("Timed out waiting to release commit.");
                         }
@@ -1715,14 +1721,35 @@ namespace Opc.Ua.WotCon.Tests.Registry
             Task<WotRegistryMutationResult> firstCommit = Task.Run(
                 async () => await firstService.UpsertResourceAsync(
                     TdRequest("a", "urn:a")).ConfigureAwait(false));
-            Assert.That(firstEnteredSync.Wait(TimeSpan.FromSeconds(10)), Is.True);
-            Task<WotRegistryMutationResult> staleCommit = Task.Run(
-                async () => await secondService.UpsertResourceAsync(
-                    TdRequest("b", "urn:b")).ConfigureAwait(false));
-            await Task.Delay(150).ConfigureAwait(false);
-            Assert.That(staleCommit.IsCompleted, Is.False);
+            Task<WotRegistryMutationResult> staleCommit;
+            try
+            {
+                Task reached = await Task.WhenAny(
+                    firstEnteredSync.Task,
+                    firstCommit,
+                    Task.Delay(s_concurrentCommitHangGuard)).ConfigureAwait(false);
+                if (reached == firstCommit)
+                {
+                    // Surfaces the first commit's own failure instead of a bare timeout.
+                    await firstCommit.ConfigureAwait(false);
+                }
+                Assert.That(
+                    reached,
+                    Is.SameAs(firstEnteredSync.Task),
+                    "The first commit did not reach its blob directory sync point.");
 
-            releaseFirst.Set();
+                staleCommit = Task.Run(
+                    async () => await secondService.UpsertResourceAsync(
+                        TdRequest("b", "urn:b")).ConfigureAwait(false));
+                await Task.Delay(150).ConfigureAwait(false);
+                Assert.That(staleCommit.IsCompleted, Is.False);
+            }
+            finally
+            {
+                // Never leave the first commit parked in its sync hook.
+                releaseFirst.Set();
+            }
+
             WotRegistryMutationResult committed = await firstCommit.ConfigureAwait(false);
             InvalidOperationException staleError =
                 await Assert.ThrowsAsync<InvalidOperationException>(

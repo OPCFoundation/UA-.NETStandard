@@ -175,11 +175,39 @@ namespace Opc.Ua.Lds.Tests
             store.Prune(store.Snapshot()[0].LastSeenUtc);
             Assert.That(store.Snapshot(), Has.Count.EqualTo(1));
             registration.IsOnline = false;
-            registration.SemaphoreFilePath = Path.GetFullPath("ordinary.sem");
 
             Assert.That(await store.RegisterAsync(registration, null).ConfigureAwait(false), Is.Null);
             Assert.That(store.Snapshot(), Is.Empty);
             fileSystem.VerifyNoOtherCalls();
+        }
+
+        /// <summary>
+        /// Part 4 §7.31: with a semaphore file the isOnline flag is ignored, and
+        /// FindServers checks that the file exists before it returns the server.
+        /// </summary>
+        [Test]
+        public async Task SemaphoreOverridesIsOnlineAndFindChecksFileAsync()
+        {
+            string path = Path.GetFullPath("override.sem");
+            bool exists = true;
+            var fileSystem = new Mock<IFileSystem>(MockBehavior.Strict);
+            fileSystem.Setup(f => f.Exists(path, false)).Returns(() => exists);
+            using var store = new RegisteredServerStore(null, null, fileSystem.Object);
+
+            RegistrationEntry? entry = await store.RegisterAsync(new RegisteredServer
+            {
+                ServerUri = "urn:test:semaphore",
+                SemaphoreFilePath = path,
+                IsOnline = false
+            }, null).ConfigureAwait(false);
+
+            Assert.That(entry, Is.Not.Null);
+            Assert.That(store.Find(Array.Empty<string>(), Array.Empty<string>()), Has.Count.EqualTo(1));
+
+            exists = false;
+            Assert.That(store.Find(Array.Empty<string>(), Array.Empty<string>()), Is.Empty);
+            store.Prune(DateTime.UtcNow);
+            Assert.That(store.Snapshot(), Is.Empty);
         }
 
         /// <summary>
