@@ -1,0 +1,24 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project>
+  <Import Project="$(AiC1CloudOverride)"
+          Condition="'$(AiC1CloudOverride)' != '' And Exists('$(AiC1CloudOverride)')" />
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Opc.Ua.AI' And '$(AiC1NodeSet)' != ''">
+    <_AiC1Original
+      Include="@(AdditionalFiles->WithMetadataValue('ModelSourceGeneratorModelUri', 'http://opcfoundation.org/UA/AI/')->WithMetadataValue('Filename', 'Opc.Ua.AI.NodeSet2')->WithMetadataValue('Extension', '.xml'))" />
+    <AdditionalFiles Remove="@(_AiC1Original)" />
+    <AdditionalFiles Include="@(_AiC1Original->'$(AiC1NodeSet)')" />
+  </ItemGroup>
+  <Target Name="VerifyAiC1ModelOverride" BeforeTargets="PrepareForBuild"
+          Condition="'$(MSBuildProjectName)' == 'Opc.Ua.AI'">
+    <Error Condition="'$(ArtifactsPath)' == '' Or '@(_AiC1Original->Count())' != '1'"
+           Text="AI C1 requires an isolated output directory and exactly one SDK AI model input." />
+    <Error Condition="'$(XRegistryC01bRoot)' == '' Or !Exists('$(AiC1CloudOverride)')"
+           Text="AI C1 requires the independent Cloud C01b override." />
+    <GetFileHash Files="$(AiC1NodeSet)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_AiC1Hash" />
+    </GetFileHash>
+    <Error Condition="'$(_AiC1Hash)' != 'BEF02D5ED158E10D03D92E9F27961169A2DC08E2C0314918D17ED0DC9393E6A4'"
+           Text="AI C1 requires the exact Metaverse ae2cf440 AI NodeSet." />
+  </Target>
+</Project>
