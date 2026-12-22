@@ -1,0 +1,200 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Threading;
+using System.Threading.Tasks;
+using Opc.Ua.AI.Inference;
+
+namespace Opc.Ua.AI.Server
+{
+    public sealed partial class AINodeManager
+    {
+        /// <inheritdoc/>
+        public bool TryGetRetainedInferenceModel(
+            NodeId modelUsed, [NotNullWhen(true)] out RetainedInferenceModel? model)
+        {
+            lock (m_sync)
+            {
+                return m_retainedModels.TryGetValue(modelUsed, out model);
+            }
+        }
+
+        private async ValueTask<InvokeMethodStateResult> InvokeWithAnsweringTargetAsync(
+            ISystemContext context,
+            MethodState method,
+            DeploymentState deployment,
+            AIInferenceBinding binding,
+            IInlineInferenceBackend provider,
+            ByteString payload,
+            string contentType,
+            ArrayOf<KeyValuePair> parameters,
+            double timeout,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (provider.Site != InferenceSite.OnServer ||
+                binding.Options.Site != InferenceSite.OnServer ||
+                deployment.FallbackPolicy?.Value != FallbackPolicyEnum.Fail)
+            {
+                return new InvokeMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
+            }
+
+            ServiceResult authorization = await AuthorizeDeploymentAsync(context, deployment, method.NodeId, ct)
+                .ConfigureAwait(false);
+            if (ServiceResult.IsBad(authorization))
+            {
+                return new InvokeMethodStateResult { ServiceResult = authorization };
+            }
+
+            uint limit = binding.Options.MaxInlinePayloadSize;
+            if (limit == 0 || payload.Length > limit || !double.IsFinite(timeout) || timeout < 0 ||
+                !HasUniqueInlineParameterNames(parameters))
+            {
+                return new InvokeMethodStateResult { ServiceResult = StatusCodes.BadInvalidArgument };
+            }
+
+            NodeId configuredModelId = ReferenceEquals(deployment, m_primary)
+                ? m_primaryModel!.NodeId
+                : m_fallbackModel!.NodeId;
+            var request = new InlineInferenceRequest(deployment.NodeId, configuredModelId, binding.Model.Name,
+                (context as ISessionSystemContext)?.SessionId ?? NodeId.Null, payload, contentType, parameters,
+                timeout, limit);
+            ServiceResult validation = provider.ValidateInlineRequest(request);
+            if (validation is null || StatusCode.IsUncertain(validation.StatusCode))
+            {
+                return InvalidAnsweringEvidence();
+            }
+            if (ServiceResult.IsBad(validation))
+            {
+                return new InvokeMethodStateResult { ServiceResult = validation };
+            }
+
+            ct.ThrowIfCancellationRequested();
+            InlineInferenceExecution execution = await provider.InvokeInlineAsync(request, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (execution?.Result is not { } result ||
+                !IsCompleteInlineResult(result, execution.Target, binding.DeploymentId, limit))
+            {
+                return InvalidAnsweringEvidence();
+            }
+
+            authorization = await AuthorizeDeploymentAsync(context, deployment, method.NodeId, ct)
+                .ConfigureAwait(false);
+            if (ServiceResult.IsBad(authorization))
+            {
+                return new InvokeMethodStateResult { ServiceResult = authorization };
+            }
+
+            RetainedInferenceModel? model;
+            lock (m_sync)
+            {
+                ct.ThrowIfCancellationRequested();
+                model = execution.Target is { } target
+                    ? RetainAnsweringModel(deployment.NodeId, target)
+                    : null;
+            }
+            RecordAttempt(
+                deployment, result.FinishReason is not (FinishReasonEnum.Error or FinishReasonEnum.Cancelled));
+            return ProjectInlineResult(result, model);
+        }
+
+        private static InvokeMethodStateResult ProjectInlineResult(
+            InvokeMethodStateResult result, RetainedInferenceModel? model)
+        {
+            InferenceModelIdentity? identity = model?.CopyIdentity();
+            return new InvokeMethodStateResult
+            {
+                ServiceResult = result.ServiceResult,
+                ResponsePayload = result.ResponsePayload,
+                ResponseContentType = result.ResponseContentType,
+                ModelUsed = model is null ? NodeId.Null : model.ModelNodeId,
+                ModelUsedIdentity = new ModelIdentitySnapshotDataType
+                {
+                    ModelId = identity?.ModelId ?? string.Empty,
+                    Version = identity?.Version ?? string.Empty,
+                    Digest = identity is null ? ByteString.Empty : identity.Digest,
+                    DigestAlgorithm = identity?.DigestAlgorithm ?? string.Empty,
+                    DigestProvenance = identity?.DigestProvenance ?? DigestProvenanceEnum.NotAvailable
+                },
+                ResultIsHeld = false,
+                ResultTimestamp = result.ResultTimestamp,
+                Usage = result.Usage,
+                FinishReason = result.FinishReason,
+                SafetyAssessment = result.SafetyAssessment,
+                RetryAfter = result.RetryAfter,
+                TransferRequired = result.TransferRequired,
+                Transfer = result.Transfer
+            };
+        }
+
+        private RetainedInferenceModel RetainAnsweringModel(NodeId deploymentNodeId, InferenceAnsweringTarget target)
+        {
+            lock (m_sync)
+            {
+                var key = (deploymentNodeId, target);
+                if (m_answeringModels.TryGetValue(key, out RetainedInferenceModel? model))
+                {
+                    return model;
+                }
+
+                InferenceModelIdentity identity = target.CopyIdentity();
+                string browseName = FormattableString.Invariant($"AnsweringModel_{m_answeringModels.Count + 1}");
+                ModelState node = CreateModel(target.Model, browseName, identity);
+                AddPredefinedNodeSynchronously(node);
+
+                model = new RetainedInferenceModel(deploymentNodeId, target.DeploymentId, node.NodeId, identity);
+                m_answeringModels.Add(key, model);
+                m_retainedModels.Add(node.NodeId, model);
+                return model;
+            }
+        }
+
+        private static bool IsCompleteInlineResult(
+            InvokeMethodStateResult result, InferenceAnsweringTarget? target, string deploymentId, uint limit)
+        {
+            if (result.ServiceResult is not { } operation || !StatusCode.IsGood(operation.StatusCode) ||
+                result.ResultTimestamp.IsNull || result.ResultIsHeld ||
+                result.Usage is null || result.SafetyAssessment.IsNull ||
+                result.ResponsePayload.IsNull || result.ResponseContentType is null ||
+                result.ResponsePayload.Length > limit || result.TransferRequired || !result.Transfer.IsNull ||
+                !double.IsFinite(result.RetryAfter) || result.RetryAfter < 0 ||
+                (result.FinishReason == FinishReasonEnum.Error &&
+                    (result.ResponsePayload.Length != 0 || result.ResponseContentType.Length != 0)))
+            {
+                return false;
+            }
+
+            return target is null
+                ? result.FinishReason is (FinishReasonEnum.Error or FinishReasonEnum.Cancelled or FinishReasonEnum.Filtered)
+                : string.Equals(target.DeploymentId, deploymentId, StringComparison.Ordinal);
+        }
+
+        private static bool HasUniqueInlineParameterNames(ArrayOf<KeyValuePair> parameters)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (KeyValuePair parameter in parameters)
+            {
+                if (parameter?.Key.Name is not { Length: > 0 } name || !names.Add(name))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static InvokeMethodStateResult InvalidAnsweringEvidence()
+        {
+            return new InvokeMethodStateResult
+            {
+                ServiceResult = ServiceResult.Create(
+                    StatusCodes.BadUnexpectedError, "The inline provider did not return valid answering evidence.")
+            };
+        }
+
+        private readonly Dictionary<(NodeId, InferenceAnsweringTarget), RetainedInferenceModel> m_answeringModels = [];
+        private readonly Dictionary<NodeId, RetainedInferenceModel> m_retainedModels = [];
+    }
+}

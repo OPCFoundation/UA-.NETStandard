@@ -128,6 +128,9 @@ namespace Opc.Ua.AI.Tests
             typeTable.AddSubtype(Opc.Ua.DataTypeIds.BaseDataType, NodeId.Null);
             typeTable.AddSubtype(Opc.Ua.DataTypeIds.Structure, Opc.Ua.DataTypeIds.BaseDataType);
             typeTable.AddSubtype(Opc.Ua.DataTypeIds.Enumeration, Opc.Ua.DataTypeIds.BaseDataType);
+            typeTable.AddSubtype(Opc.Ua.DataTypeIds.Number, Opc.Ua.DataTypeIds.BaseDataType);
+            typeTable.AddSubtype(Opc.Ua.DataTypeIds.Double, Opc.Ua.DataTypeIds.Number);
+            typeTable.AddSubtype(Opc.Ua.DataTypeIds.Duration, Opc.Ua.DataTypeIds.Double);
 
             typeTable.AddSubtype(Opc.Ua.ReferenceTypeIds.References, NodeId.Null);
             typeTable.AddSubtype(

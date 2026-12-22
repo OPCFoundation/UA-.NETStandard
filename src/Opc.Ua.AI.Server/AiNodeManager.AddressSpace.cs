@@ -123,7 +123,7 @@ namespace Opc.Ua.AI.Server
             }
         }
 
-        private ModelState CreateModel(BackendModel source, string browseName)
+        private ModelState CreateModel(BackendModel source, string browseName, InferenceModelIdentity? identity = null)
         {
             // Constructed without a parent on purpose. AddChild assigns the parent
             // AND the reference type that makes the child browsable, but it only
@@ -141,7 +141,7 @@ namespace Opc.Ua.AI.Server
                 new LocalizedText(source.Name));
 
             Child<PropertyState<string>>(model, BrowseNames.ModelId).Value =
-                FormattableString.Invariant(
+                identity?.ModelId ?? FormattableString.Invariant(
                     $"{source.Publisher}/{source.Name}:{source.Version}");
             Child<PropertyState<LocalizedText>>(model, BrowseNames.Name).Value =
                 new LocalizedText(source.Name);
@@ -166,6 +166,12 @@ namespace Opc.Ua.AI.Server
                     : ByteString.Empty;
             Child<PropertyState<string>>(model, BrowseNames.DigestAlgorithm).Value =
                 source.DigestAlgorithm;
+
+            if (identity is not null)
+            {
+                Child<PropertyState<DigestProvenanceEnum>>(model, BrowseNames.DigestProvenance).Value =
+                    identity.DigestProvenance;
+            }
 
             Child<FolderState>(m_root!, BrowseNames.Models).AddChild(model);
             return model;

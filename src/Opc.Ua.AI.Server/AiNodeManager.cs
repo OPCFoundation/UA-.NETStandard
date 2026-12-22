@@ -32,7 +32,7 @@ namespace Opc.Ua.AI.Server
     /// not be able to tell where it ran.
     /// </para>
     /// </remarks>
-    public sealed partial class AINodeManager : AsyncCustomNodeManager
+    public sealed partial class AINodeManager : AsyncCustomNodeManager, IRetainedInferenceModelSource
     {
         private readonly AIOptions m_options;
         private readonly AIServiceDefinition m_definition;
