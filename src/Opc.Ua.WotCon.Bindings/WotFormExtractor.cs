@@ -136,6 +136,14 @@ namespace Opc.Ua.WotCon.Bindings
                     }, affordance.Value);
                 JsonElement affordanceElement = affordance.Value.Clone();
                 string affordanceName = affordance.Name;
+                (double? Minimum, double? Maximum)? engineeringRange = null;
+                if (kind == WotAffordanceKind.Property &&
+                    affordanceElement.TryGetProperty("uav:percentDeadband", out _) &&
+                    !WotNodeSetConverter.TryReadPropertyEngineeringRange(
+                        document, affordanceName, out engineeringRange))
+                {
+                    engineeringRange = null;
+                }
                 string affordancePointer = "/" +
                     collection +
                     "/" +
@@ -152,7 +160,8 @@ namespace Opc.Ua.WotCon.Bindings
                         null, null, null, thingSecurity, affordancePointer + "/forms",
                         default, affordanceElement)
                     {
-                        PayloadSchema = payloadSchema
+                        PayloadSchema = payloadSchema,
+                        AdvertisedEngineeringRange = engineeringRange
                     });
                     continue;
                 }
@@ -187,7 +196,8 @@ namespace Opc.Ua.WotCon.Bindings
                         formElement,
                         affordanceElement)
                     {
-                        PayloadSchema = payloadSchema
+                        PayloadSchema = payloadSchema,
+                        AdvertisedEngineeringRange = engineeringRange
                     }.WithBrowsePathCapture(document, allowNumericBrowsePathPrefixes));
                 }
             }

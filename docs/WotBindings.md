@@ -611,7 +611,7 @@ does not disable TLS certificate validation or revocation checking.
 | --- | --- |
 | `readproperty` | Native `Read` of the Value attribute for whole, ranged, and data-encoding requests. `WotReadResult.OperationResult` gives the item status and resolved diagnostics; `RequestFailure` reports a failed request without an item result. |
 | `writeproperty` | `Write` service; the mapped `StatusCode` is preserved. |
-| `observeproperty` | A native data-change `MonitoredItem` (`AttributeId = Value`, queue size 1) on a dedicated `Subscription`; no client-side polling. |
+| `observeproperty` | A native data-change `MonitoredItem` (`AttributeId = Value`) on a dedicated `Subscription`; no client-side polling. |
 | `invokeaction` | `Call` service; the selected form identifies the Method by `uav:id`, encoded `?id=`, or `uav:browsePath`. Receiver selection follows the [processing-mode table](#published-opc-10101-v100-consumer-mode). |
 | `subscribeevent` | The current runtime uses a native event `MonitoredItem` (`AttributeId = EventNotifier`) with the compiled `WotEventSelection` as its `EventFilter` selection. When no selection is stated, it selects the eight mandatory `BaseEventType` fields. Otherwise it uses the linked EventType and `uav:eventSelectClauses`. `WotNotification.EventFields` contains each selected value keyed by browse path; an empty path supplies `ConditionId`. The event's `Time` / `ReceiveTime` supply the source / server timestamps. |
 
@@ -623,6 +623,21 @@ captured during target resolution. It does not publish an item if the admitted S
 generation has changed. This does not add a WoT multi-property operation.
 
 Both subscription kinds share one code path: a dedicated `Subscription` is created per channel subscription, its `MonitoredItem` is disposed and the subscription removed from the session (`ISession.RemoveSubscriptionAsync`) when the returned `IWotSubscription` is disposed, so no session or subscription is leaked — including when creation fails partway through.
+
+Native Read and Observe preserve the server's status, source and server timestamps,
+and their picoseconds. An omitted timestamp stays absent. A Bad item retains its
+status and timestamps but withholds its usable value, and a Bad notification does
+not end the subscription. Pass `WotReadRequest.DiagnosticsMask` to request Read
+diagnostics.
+
+An Observe property can author its sampling interval, queue size, and discard
+policy; omitted values use `OpcUaWotBindingOptions`. The sampling interval is
+sent as a native Double, separate from the server's revised interval. A numeric
+property can request an Absolute deadband or, with `EnablePercentDeadband`, a
+Percent deadband. Percent sends the authored percentage unchanged for the server
+to apply against the live `EURange`. Set `RequirePercentDeadbandRangeWitness`
+to check the live range on the admitted Session before creating or replacing
+the item.
 
 A compiled form's NodeId (`uav:id`, and `uav:callObjectId` for action receivers) is resolved with `NodeId.Parse` for the plain `ns=` / `i=` / `s=` / `g=` / `b=` forms; a portable NodeId carrying an `nsu=` namespace URI is parsed as an `ExpandedNodeId` and resolved against the connected session's namespace table, since `NodeId.Parse` alone cannot resolve a namespace URI without one.
 

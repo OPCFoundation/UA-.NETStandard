@@ -270,6 +270,13 @@ namespace Opc.Ua.WotCon.Bindings.Planners
                 return WotBindingCompilation.Unsupported([.. diagnostics]);
             }
 
+            OpcUa.WotOpcUaMonitoringRequest? monitoring = null;
+            if (form.Kind == WotAffordanceKind.Property &&
+                !OpcUa.WotOpcUaMonitoringRequest.TryCompile(form, diagnostics, out monitoring))
+            {
+                return WotBindingCompilation.Unsupported([.. diagnostics]);
+            }
+
             ImmutableArray<WotCompiledForm>.Builder entries = ImmutableArray.CreateBuilder<WotCompiledForm>();
             foreach ((string op, WoTBindingCapabilityEnum capability) in ResolveOperations(form, diagnostics))
             {
@@ -280,7 +287,11 @@ namespace Opc.Ua.WotCon.Bindings.Planners
                         form.Pointer("contentType"), op));
                     continue;
                 }
-                var operation = new WotOperationDescriptor(capability, op, OpcUaService(capability));
+
+                var operation = new WotOperationDescriptor(capability, op, OpcUaService(capability))
+                {
+                    OpcUaMonitoring = capability == WoTBindingCapabilityEnum.ObserveProperty ? monitoring : null
+                };
                 entries.Add(new WotCompiledForm(
                     Identity, form.Kind, form.AffordanceName, form.JsonPointer, capability, op,
                     endpoint, addressing, operation, payload, security, Capability.IsExecutable,

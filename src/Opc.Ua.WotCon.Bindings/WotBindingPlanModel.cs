@@ -272,6 +272,11 @@ namespace Opc.Ua.WotCon.Bindings
         public TimeSpan? PollInterval { get; }
 
         /// <summary>
+        /// Gets the authored property monitoring parameters for a native Observe operation.
+        /// </summary>
+        internal OpcUa.WotOpcUaMonitoringRequest? OpcUaMonitoring { get; init; }
+
+        /// <summary>
         /// Gets the resolved capability operation.
         /// </summary>
         public WoTBindingCapabilityEnum Operation { get; }
