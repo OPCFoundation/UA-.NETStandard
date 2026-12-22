@@ -328,6 +328,45 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 await CompletesWithinAsync(WaitForNoPendingCloseAsync(delay), 30).ConfigureAwait(false), Is.True);
         }
 
+        /// <summary>
+        /// A channel kept for a reconnect leaves the channel table when it is reclaimed, and its
+        /// socket is not a pending close. It must close at once, also when the delay elapsed
+        /// and the peer does not read the Error message.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ReclaimedKeptChannelClosesItsTransportAtOnceAsync(bool delayElapsed)
+        {
+            var time = new FakeTimeProvider();
+            var second = TimeSpan.FromSeconds(1);
+            var delay = new TransportErrorDelay(second, second, time);
+            m_quotas.TransportErrorDelay = delay;
+            var transport = new GatedSendByteTransport();
+            using TestServerChannel channel = BuildChannel(CreateListenerMock(), time);
+            channel.SetTransport(transport);
+            channel.CurrentState = TcpChannelState.Open;
+
+            await channel.FeedIncomingMessageAsync(
+                TcpMessageType.Hello, new ArraySegment<byte>([])).ConfigureAwait(false);
+            Assert.That(channel.CurrentState, Is.EqualTo(TcpChannelState.Faulted));
+            Assert.That(delay.PendingCloses, Is.Zero, "the channel is kept for a reconnect");
+
+            if (delayElapsed)
+            {
+                time.Advance(second);
+                Assert.That(
+                    await CompletesWithinAsync(transport.SendStarted, 30).ConfigureAwait(false),
+                    Is.True,
+                    "the Error message is being sent");
+            }
+            Assert.That(transport.Closed.IsCompleted, Is.False);
+
+            channel.IdleCleanup();
+
+            Assert.That(transport.Closed.IsCompleted, Is.True, "the reclaimed socket is closed at once");
+            transport.ReleaseSend();
+        }
+
         [TestCase(true)]
         [TestCase(false)]
         public async Task DelayEndsWhenTheErrorMessageCannotBeSentAsync(bool allocationFails)

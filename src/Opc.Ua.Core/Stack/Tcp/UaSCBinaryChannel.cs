@@ -2447,10 +2447,11 @@ namespace Opc.Ua.Bindings
             }
 
             TransportErrorDelay.Pending? delay = GetErrorDelay(transport);
-            if (delay is { Closes: false, Elapsed.IsCompleted: false })
+            if (delay is { Closes: false })
             {
                 // The channel was kept for a reconnect and is now reclaimed or disposed.
-                // Its delayed close would not be counted, so the socket is released at once.
+                // Nothing would count its socket while the Error message waits for the delay
+                // or is still being sent, so the socket is released at once.
                 delay.End();
                 transport.Close();
                 return;
