@@ -324,6 +324,46 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The events of a refresh do not use up the event identities of the server, also when
+        /// they stay queued, so the events of other sources are still admitted.
+        /// </summary>
+        [Test]
+        public async Task QueuedRefreshEventsDoNotUseUpEventIdentitiesAsync([Values] bool required)
+        {
+            const int capacity = 16;
+            var eventManager = new EventManager(
+                m_serverMock.Object, 10_000, 10_000, new EventIdentityAdmissionOptions { MaxEventIdentities = capacity });
+            m_disposables.Add(eventManager);
+            m_serverMock.Setup(server => server.EventManager).Returns(eventManager);
+            if (required)
+            {
+                eventManager.ReserveEventIdentity(
+                    Uuid.NewUuid().ToByteString(), new Mock<IEventIdentitySource>().Object).Dispose();
+            }
+
+            Subscription subscription = await CreateSubscriptionAsync(CreateManager(new ServerConfiguration()))
+                .ConfigureAwait(false);
+            EventMonitoredItem item = AddItem(subscription, 1, 10_000, true);
+            for (int ii = 0; ii < capacity; ii++)
+            {
+                await subscription.ConditionRefreshAsync().ConfigureAwait(false);
+            }
+            Assert.That(item.ItemsInQueue, Is.EqualTo(2 * capacity));
+
+            var other = new BaseEventState(null);
+            ISystemContext context = m_serverMock.Object.DefaultSystemContext;
+            other.Initialize(context, null, EventSeverity.Low, new LocalizedText("event"));
+            Assert.DoesNotThrow(() => eventManager.AdmitEvent(context, other));
+            Assert.That(eventManager.EventIdentityAdmissionStatus, Is.EqualTo(StatusCodes.Good));
+
+            using var operation = new OperationContext(m_session, DiagnosticsMasks.None);
+            var published = new Queue<QueuedEvent>();
+            item.Publish(operation, published, 100);
+            Assert.That(published, Has.Count.EqualTo(2 * capacity));
+            Assert.That(published.Select(queued => queued.AdmissionStamp), Is.All.Not.Null);
+        }
+
+        /// <summary>
         /// Concurrent reservations never exceed the limits, and everything is returned.
         /// </summary>
         [Test]

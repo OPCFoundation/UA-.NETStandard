@@ -124,6 +124,11 @@ namespace Opc.Ua.Server
         /// </remarks>
         private IdentityStamp? AdmitEventCore(ISystemContext context, IFilterTarget occurrence)
         {
+            if (Volatile.Read(ref m_identityUntracked))
+            {
+                ThrowIfIdentityDisposed();
+                return null;
+            }
             if (TryGetSealedStamp(occurrence, out IdentityStamp? sealedStamp))
             {
                 ThrowIfIdentityDisposed();
@@ -151,6 +156,10 @@ namespace Opc.Ua.Server
             lock (m_identityLock)
             {
                 ThrowIfIdentityDisposed();
+                if (m_identityUntracked)
+                {
+                    return null;
+                }
                 try
                 {
                     if (TryGetIdentityStamp(occurrence, snapshot, out IdentityStamp? stamp))
@@ -205,9 +214,35 @@ namespace Opc.Ua.Server
             }
             lock (m_identityLock)
             {
-                if (!m_identityDisposed)
+                if (!m_identityDisposed && !m_identityUntracked)
                 {
                     SetIdentityStamp(snapshot, stamp with { Sealed = true });
+                }
+            }
+        }
+
+        /// <summary>
+        /// Admits a RefreshStartEvent or RefreshEndEvent without using capacity.
+        /// </summary>
+        /// <remarks>
+        /// The server creates these events with a random EventId for one subscription, reports
+        /// them once and never again, so no other occurrence can have the same EventId. They
+        /// are not listed: clients cause them, and an event that stays queued would keep its
+        /// entry from the events of all other sources. The caller must not change the event
+        /// afterwards.
+        /// </remarks>
+        /// <param name="occurrence">The event that is queued to the items.</param>
+        /// <param name="eventId">The EventId of the event.</param>
+        internal void AdmitRefreshEvent(IFilterTarget occurrence, ByteString eventId)
+        {
+            lock (m_identityLock)
+            {
+                ThrowIfIdentityDisposed();
+                if (!m_identityUntracked)
+                {
+                    var snapshot = new IdentitySnapshot(eventId, []);
+                    var claim = new IdentityClaim(eventId, new NativeIdentitySource(snapshot));
+                    SetIdentityStamp(occurrence, new IdentityStamp(claim, snapshot) { Sealed = true });
                 }
             }
         }
@@ -227,6 +262,10 @@ namespace Opc.Ua.Server
                     throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed,
                         "Queued event fields changed after occurrence admission.");
                 }
+                return;
+            }
+            if (Volatile.Read(ref m_identityUntracked))
+            {
                 return;
             }
             lock (m_identityLock)
@@ -404,13 +443,7 @@ namespace Opc.Ua.Server
             }
             if (m_eventIdentities.Count >= m_maxEventIdentities)
             {
-                ByteString[] drained = m_eventIdentities
-                    .Where(static pair => !pair.Value.Claim.TryGetTarget(out _))
-                    .Select(static pair => pair.Key).ToArray();
-                foreach (ByteString key in drained)
-                {
-                    m_eventIdentities.Remove(key);
-                }
+                ReclaimIdentities();
                 if (m_eventIdentities.Count >= m_maxEventIdentities)
                 {
                     throw new ServiceResultException(StatusCodes.BadTooManyOperations,
@@ -420,6 +453,31 @@ namespace Opc.Ua.Server
             var claim = new IdentityClaim(eventId, source);
             m_eventIdentities.Add(eventId, new IdentityEntry(claim));
             return claim;
+        }
+
+        /// <summary>
+        /// Removes the entries whose occurrence was collected. All entries are searched, so
+        /// this is only repeated after a garbage collection, which alone can drain entries, or
+        /// after a second, because a background collection drains them after it was counted.
+        /// </summary>
+        private void ReclaimIdentities()
+        {
+            int collections = GC.CollectionCount(0);
+            int now = Environment.TickCount;
+            if (collections == m_reclaimCollections && unchecked(now - m_reclaimTicks) is >= 0 and < 1000)
+            {
+                return;
+            }
+            m_reclaimCollections = collections;
+            m_reclaimTicks = now;
+
+            ByteString[] drained = m_eventIdentities
+                .Where(static pair => !pair.Value.Claim.TryGetTarget(out _))
+                .Select(static pair => pair.Key).ToArray();
+            foreach (ByteString key in drained)
+            {
+                m_eventIdentities.Remove(key);
+            }
         }
 
         private static IdentitySnapshot CaptureIdentity(ISystemContext context, IFilterTarget occurrence)
@@ -481,11 +539,19 @@ namespace Opc.Ua.Server
             return occurrence.GetAttributeValue(context, NodeId.Null, path, Attributes.Value, default);
         }
 
+        /// <summary>
+        /// Records that optional admission lost its evidence. Admission can never be required
+        /// after that, so nothing needs to be tracked any more. Never called once admission is
+        /// required.
+        /// </summary>
         private void MarkIdentityContinuityLost(StatusCode reason)
         {
             if (StatusCode.IsGood(m_identityContinuityStatus))
             {
                 m_identityContinuityStatus = StatusCodes.BadNotSupported;
+                Volatile.Write(ref m_identityUntracked, true);
+                m_eventIdentities.Clear();
+                Volatile.Write(ref m_eventIdentityTargets, new());
                 m_server.Telemetry.CreateLogger<EventManager>().EventIdentityContinuityUnavailable(reason);
             }
         }
@@ -612,6 +678,9 @@ namespace Opc.Ua.Server
         private ConditionalWeakTable<IFilterTarget, IdentityStamp> m_eventIdentityTargets = new();
         private StatusCode m_identityContinuityStatus = StatusCodes.Good;
         private bool m_identityRequired;
+        private bool m_identityUntracked;
+        private int m_reclaimCollections = -1;
+        private int m_reclaimTicks;
         private bool m_identityDisposed;
         private static readonly ArrayOf<QualifiedName> s_eventIdPath = [QualifiedName.From(Ua.BrowseNames.EventId)];
         private static readonly ArrayOf<QualifiedName> s_timePath = [QualifiedName.From(Ua.BrowseNames.Time)];

@@ -171,7 +171,7 @@ namespace Opc.Ua.Server
         /// the event instance and of the values it refers to. It covers the measured memory of
         /// the events of a refresh of a single item.
         /// </summary>
-        internal const int kEventOverhead = 2048;
+        internal const int kEventOverhead = 2560;
 
         /// <summary>
         /// The smallest reservation, which an empty queue keeps.

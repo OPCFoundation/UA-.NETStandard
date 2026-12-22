@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Generic;
 
 namespace Opc.Ua.Server
 {
@@ -31,16 +30,14 @@ namespace Opc.Ua.Server
             m_eventType = e.TypeDefinitionId;
 
             // looked up by name: the children that Initialize creates have no browse name.
-            var fields = new List<KeyValuePair<QualifiedName, Variant>>(s_fieldNames.Length);
-            foreach (string name in s_fieldNames)
+            m_fields = new Variant[s_fieldNames.Length];
+            for (int ii = 0; ii < m_fields.Length; ii++)
             {
-                var browseName = new QualifiedName(name);
-                if (e.FindChild(context, browseName) is BaseVariableState variable)
+                if (e.FindChild(context, new QualifiedName(s_fieldNames[ii])) is BaseVariableState variable)
                 {
-                    fields.Add(new KeyValuePair<QualifiedName, Variant>(browseName, variable.WrappedValue));
+                    m_fields[ii] = variable.WrappedValue;
                 }
             }
-            m_fields = [.. fields];
         }
 
         /// <summary>
@@ -88,9 +85,12 @@ namespace Opc.Ua.Server
 
             e = m_createEvent();
             e.Initialize(m_context, null, EventSeverity.Low, default);
-            foreach (KeyValuePair<QualifiedName, Variant> field in m_fields)
+            for (int ii = 0; ii < m_fields.Length; ii++)
             {
-                e.SetChildValue(m_context, field.Key, field.Value, false);
+                if (!m_fields[ii].IsNull)
+                {
+                    e.SetChildValue(m_context, s_fieldNames[ii], m_fields[ii], false);
+                }
             }
             m_recreated = new WeakReference<BaseEventState>(e);
             return e;
@@ -115,7 +115,7 @@ namespace Opc.Ua.Server
         private readonly ISystemContext m_context;
         private readonly Func<BaseEventState> m_createEvent;
         private readonly NodeId m_eventType;
-        private readonly KeyValuePair<QualifiedName, Variant>[] m_fields;
+        private readonly Variant[] m_fields;
         private volatile BaseEventState? m_event;
         private volatile WeakReference<BaseEventState>? m_recreated;
     }

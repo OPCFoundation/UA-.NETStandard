@@ -47,6 +47,8 @@ namespace Opc.Ua.Server.Tests
             server.Setup(s => s.TypeTree).Returns(new TypeTable(namespaceUris));
             server.Setup(s => s.Factory).Returns(new Mock<IEncodeableFactory>().Object);
             server.Setup(s => s.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
+            m_eventManager = new EventManager(server.Object, 1000, 1000, new EventIdentityAdmissionOptions());
+            server.Setup(s => s.EventManager).Returns(m_eventManager);
 
             m_session = TestSessions.Create(
                 server.Object,
@@ -80,8 +82,11 @@ namespace Opc.Ua.Server.Tests
             m_context = new OperationContext(m_session, DiagnosticsMasks.None);
 
             m_events = [.. Enumerable.Range(0, EventsPerPublish).Select(_ => new AuditUrlMismatchEventState(null))];
-            m_fields = [.. m_events.Select(e => new QueuedEvent(
-                new EventFieldList { ClientHandle = 1, EventFields = new Variant[10] }, e))];
+            foreach (AuditUrlMismatchEventState e in m_events)
+            {
+                e.Initialize(server.Object.DefaultSystemContext, null, EventSeverity.Low, new LocalizedText("event"));
+            }
+            m_fields = [.. m_events.Select(e => NewFields(e))];
 
             // queues and publishes once, so the queue of the item is in its steady state.
             QueueAndPublishItem();
@@ -96,6 +101,7 @@ namespace Opc.Ua.Server.Tests
             m_item.Dispose();
             m_context.Dispose();
             m_manager.Dispose();
+            m_eventManager.Dispose();
             m_session.Dispose();
             m_queueFactory.Dispose();
         }
@@ -128,6 +134,15 @@ namespace Opc.Ua.Server.Tests
             return Drain();
         }
 
+        private QueuedEvent NewFields(AuditUrlMismatchEventState e)
+        {
+            ArrayOf<Variant> fields = new Variant[10];
+            return new QueuedEvent(
+                new EventFieldList { ClientHandle = 1, EventFields = fields },
+                e,
+                m_eventManager.RegisterEventFields(fields, e));
+        }
+
         private int Drain()
         {
             int count = m_published.Count;
@@ -139,6 +154,7 @@ namespace Opc.Ua.Server.Tests
         private MonitoredItemQueueFactory m_queueFactory = null!;
         private Session m_session = null!;
         private SubscriptionManager m_manager = null!;
+        private EventManager m_eventManager = null!;
         private EventMonitoredItem m_item = null!;
         private EventQueueHandler m_handler = null!;
         private OperationContext m_context = null!;

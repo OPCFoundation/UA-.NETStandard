@@ -4194,6 +4194,7 @@ namespace Opc.Ua.Server
             Func<BaseEventState> createEvent)
         {
             var target = new RefreshEventTarget(m_server.DefaultSystemContext, e, createEvent);
+            m_server.TryGetEventManager()?.AdmitRefreshEvent(target, e.EventId!.Value);
             Dictionary<EventMonitoredItem.SharedEventFilterKey, EventMonitoredItem.SharedEventEvaluation>?
                 evaluations = null;
 
