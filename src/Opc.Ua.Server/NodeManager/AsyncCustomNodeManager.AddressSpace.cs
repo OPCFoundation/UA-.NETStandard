@@ -674,9 +674,11 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Marks the flow as editing while this manager runs a callback inside an
         /// edit (<see cref="OnPredefinedNodeAdded"/>, a Fluent <c>OnNodeAdded</c>
-        /// handler, an <see cref="ReplaceInstanceOptions.OnReplaced"/> callback), so
+        /// handler, the removal callbacks of an instance replacement and its
+        /// <see cref="ReplaceInstanceOptions.OnReplaced"/> callback), so
         /// an edit the callback makes throws instead of waiting on the gate the
-        /// outer edit holds. Create and dispose it in the same synchronous code.
+        /// outer edit holds. Create and dispose it in the same method: a value set inside
+        /// an async method does not reach its caller.
         /// </summary>
         private readonly struct EditCallbackScope : IDisposable
         {
@@ -1286,11 +1288,22 @@ namespace Opc.Ua.Server
             }
 
             IDictionary<NodeId, IList<IReference>>? externalReferences = m_activationExternalReferences;
+            bool staging = ChangePreparer.GetServer(this)?.IsStaging == true;
             if (source != null && target != null &&
-                (ChangePreparer.GetServer(this)?.IsStaging == true ||
+                (staging ||
                  (await Server.NodeManager.GetManagerHandleAsync(sourceId, cancellationToken)
                     .ConfigureAwait(false)).handle is not null))
             {
+                if (externalReferences != null && !staging)
+                {
+                    // peer managers get it from the host once the activation is sealed: a
+                    // failed activation must not leave a reference to a node it rolled back.
+                    source.AddReferenceIfMissing(referenceTypeId, isInverse, targetId);
+                    target.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId);
+                    AddExternalReference(sourceId, referenceTypeId, isInverse, targetId, externalReferences);
+                    return;
+                }
+
                 // a shared source NodeId may also be served by peer managers (a local
                 // copy of a folder another manager serves): the core links the local
                 // ends and publishes the reference through the serving owners.

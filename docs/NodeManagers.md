@@ -1375,8 +1375,9 @@ The contract, for every operation:
   that holds a node and must not remove a later replacement passes the
   instance: `RemoveNodeAsync(node)`.
 - **Re-entrancy.** An instance hook, a node hook, `OnPredefinedNodeAdded`, a
-  Fluent `OnNodeAdded` handler and an `OnReplaced` callback run inside an edit
-  of their manager. An edit they make, on this or on any other manager, throws
+  Fluent `OnNodeAdded` handler, an `OnReplaced` callback and the removal
+  callbacks of the instance that `ReplaceInstanceAsync` replaces run inside an
+  edit of their manager. An edit they make, on this or on any other manager, throws
   `InvalidOperationException` instead of deadlocking: two hooks that edit each
   other's manager would wait for each other. Change the node passed to the hook
   instead, or edit the other manager after the add completed. Work a hook starts

@@ -2038,8 +2038,13 @@ namespace Opc.Ua.Server
 
             // swap the subtree in the address-space index.
             var referencesToRemove = new List<LocalReference>();
-            await RemovePredefinedNodeAsync(context, existingNode, referencesToRemove, cancellationToken)
-                .ConfigureAwait(false);
+            using (new EditCallbackScope(s_editCallback.Value))
+            {
+                // unlike a plain removal, this one runs its callbacks while the edit gate
+                // is held: an edit they make must fail instead of waiting for the gate.
+                await RemovePredefinedNodeAsync(context, existingNode, referencesToRemove, cancellationToken)
+                    .ConfigureAwait(false);
+            }
 
             parent?.AddChild(newInstance);
 

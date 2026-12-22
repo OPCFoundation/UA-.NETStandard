@@ -369,6 +369,97 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         [Test]
+        public async Task RemovalCallbackOfAReplacementCannotEditAsync()
+        {
+            using Harness h = CreateHarness();
+            await h.ActivateAsync().ConfigureAwait(false);
+            BaseObjectState existing = CreateObject(h.Context, "Existing", h.Namespace, ObjectTypeIds.BaseObjectType);
+            await h.Manager.AddressSpace.AddNodeAsync(existing).ConfigureAwait(false);
+            Exception? rejected = null;
+            h.Manager.NodeRemoved = async _ =>
+            {
+                try
+                {
+                    await h.Manager.AddressSpace
+                        .AddNodeAsync(CreateObject(h.Context, "Nested", h.Namespace, ObjectTypeIds.BaseObjectType))
+                        .ConfigureAwait(false);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    rejected = ex;
+                }
+            };
+            BaseObjectState replacement = CreateObject(h.Context, "Existing", h.Namespace, ObjectTypeIds.FolderType);
+
+            Task replace = h.Manager.AddressSpace.ReplaceInstanceAsync(existing, replacement).AsTask();
+            Task finished = await Task.WhenAny(replace, Task.Delay(TimeSpan.FromSeconds(30))).ConfigureAwait(false);
+
+            Assert.That(finished, Is.SameAs(replace), "The nested edit waited on the edit gate.");
+            await replace.ConfigureAwait(false);
+            Assert.That(rejected, Is.Not.Null);
+            Assert.That(h.Manager.AddressSpace.Find(existing.NodeId), Is.SameAs(replacement));
+
+            // a plain removal does not hold the gate: its callback may edit.
+            rejected = null;
+            await h.Manager.AddressSpace.RemoveNodeAsync(replacement).ConfigureAwait(false);
+            Assert.That(rejected, Is.Null);
+            Assert.That(h.Manager.AddressSpace.Find(new NodeId("Nested", h.Namespace)), Is.Not.Null);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ActivationStagesAReferenceOfASharedSourceAsync(bool fails)
+        {
+            using Harness h = CreateHarness(definition => definition
+                .AddNodes(context =>
+                [
+                    CreateObject(context, "Shared", 0, ObjectTypeIds.FolderType),
+                    CreateObject(context, "Target", 0, ObjectTypeIds.BaseObjectType)
+                ])
+                .Configure(async (activation, ct) =>
+                {
+                    ushort ns = activation.NamespaceIndexes[0];
+                    await activation.Editor
+                        .AddReferenceAsync(
+                            new NodeId("Shared", ns), ReferenceTypeIds.Organizes, false, new NodeId("Target", ns), ct)
+                        .ConfigureAwait(false);
+                    if (fails)
+                    {
+                        throw new InvalidOperationException("A later configure step fails.");
+                    }
+                }));
+            // another manager serves a copy of the source.
+            h.Master
+                .Setup(m => m.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns((NodeId id, CancellationToken _) => new ValueTask<(NodeHandle?, IAsyncNodeManager?)>(
+                    (new NodeHandle { NodeId = id }, new Mock<IAsyncNodeManager>().Object)));
+            var host = new Dictionary<NodeId, IList<IReference>>();
+
+            async Task ActivateAsync() => await h.Manager.CreateAddressSpaceAsync(host).ConfigureAwait(false);
+            if (fails)
+            {
+                Assert.That(ActivateAsync, Throws.InvalidOperationException);
+                Assert.That(host, Is.Empty);
+            }
+            else
+            {
+                await ActivateAsync().ConfigureAwait(false);
+                var sharedId = new NodeId("Shared", h.Namespace);
+                var targetId = new NodeId("Target", h.Namespace);
+                Assert.That(host[sharedId].Single().TargetId, Is.EqualTo(new ExpandedNodeId(targetId)));
+                Assert.That(
+                    h.Manager.AddressSpace.Find(sharedId)!
+                        .ReferenceExists(ReferenceTypeIds.Organizes, false, targetId),
+                    Is.True);
+            }
+            h.Master.Verify(
+                m => m.AddReferencesAsync(
+                    It.IsAny<NodeId>(), It.IsAny<IList<IReference>>(), It.IsAny<CancellationToken>()),
+                Times.Never,
+                "nothing is published before the activation is sealed");
+        }
+
+        [Test]
         public async Task HooksThatEditEachOthersManagerAreRejectedAsync()
         {
             Harness[] harnesses = new Harness[2];
@@ -958,6 +1049,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public new PredefinedNodeDictionary PredefinedNodes => base.PredefinedNodes;
 
             public List<NodeId> Removed { get; } = [];
+
+            public Func<NodeState, ValueTask>? NodeRemoved { get; set; }
+
+            protected override async ValueTask OnNodeRemovedAsync(
+                NodeState node,
+                CancellationToken cancellationToken = default)
+            {
+                if (NodeRemoved is { } nodeRemoved)
+                {
+                    await nodeRemoved(node).ConfigureAwait(false);
+                }
+                await base.OnNodeRemovedAsync(node, cancellationToken).ConfigureAwait(false);
+            }
 
             protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
