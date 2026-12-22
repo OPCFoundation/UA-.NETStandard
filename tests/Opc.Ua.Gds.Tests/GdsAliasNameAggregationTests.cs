@@ -5,6 +5,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Client;
@@ -35,6 +36,16 @@ namespace Opc.Ua.Gds.Tests
         protected override void ConfigureGds(GlobalDiscoveryServerConfiguration configuration)
         {
             configuration.EnableAliasNameAggregation = true;
+            m_importRoot = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+            configuration.LdsImport = new LdsImportConfiguration
+            {
+                // The test replaces the reader; nothing listens here.
+                DiscoveryServerUrls = [ImportedFrom],
+                AutoApprove = true,
+                PollingInterval = 3600,
+                QueryTimeout = 1000,
+                StateStorePath = Path.Combine(m_importRoot, "ldsimport.json")
+            };
         }
 
         [OneTimeSetUp]
@@ -67,6 +78,10 @@ namespace Opc.Ua.Gds.Tests
                 if (m_sourcePkiRoot != null && Directory.Exists(m_sourcePkiRoot))
                 {
                     Directory.Delete(m_sourcePkiRoot, true);
+                }
+                if (m_importRoot != null && Directory.Exists(m_importRoot))
+                {
+                    Directory.Delete(m_importRoot, true);
                 }
             }
             catch
@@ -138,6 +153,58 @@ namespace Opc.Ua.Gds.Tests
             AliasNameDataType[] remaining = await FindAliasAsync(Ua.ObjectIds.TagVariables, "Heater_Power")
                 .ConfigureAwait(false);
             Assert.That(remaining.SelectMany(a => a.ReferencedNodes.ToArray()!).All(n => n.ServerIndex == 0), Is.True);
+        }
+
+        /// <summary>
+        /// The GDS must not connect to a DiscoveryUrl that only a
+        /// LocalDiscoveryServer vouches for.
+        /// </summary>
+        [Test]
+        public async Task ServerImportedWithoutApprovalIsNotReadUntilAnAdministratorUpdatesItAsync()
+        {
+            ApplicationsNodeManager manager = ReferenceServer.CurrentInstance.NodeManager.AsyncNodeManagers
+                .OfType<ApplicationsNodeManager>().Single();
+            LdsRegistrationImporter importer = manager.LdsRegistrationImporter!;
+            Assert.That(
+                LdsRegistration.TryCreate(
+                    new ApplicationDescription
+                    {
+                        ApplicationUri = m_sourceUri,
+                        ApplicationName = new LocalizedText("en-US", "AliasName source"),
+                        ApplicationType = ApplicationType.Server,
+                        ProductUri = "urn:opcfoundation.org:tests:alias-source",
+                        DiscoveryUrls = [m_sourceUrl]
+                    },
+                    ["ALIAS"],
+                    out LdsRegistration? registration),
+                Is.True);
+            var reader = new SingleServerReader { Registration = registration };
+            importer.Reader = reader;
+            NodeId applicationId = NodeId.Null;
+            try
+            {
+                await importer.RefreshAsync().ConfigureAwait(false);
+                ApplicationRecordDataType record = await FindApplicationAsync().ConfigureAwait(false);
+                applicationId = record.ApplicationId;
+                Assert.That(await manager.RefreshAliasNameSourceAsync(applicationId).ConfigureAwait(false), Is.True);
+                Assert.That(manager.AliasNameAggregator!.Sources.Contains(applicationId), Is.False);
+
+                await CallDirectoryAsync(
+                    MethodIds.Directory_UpdateApplication, new Variant(new ExtensionObject(record)))
+                    .ConfigureAwait(false);
+                Assert.That(
+                    () => manager.AliasNameAggregator.Sources.Contains(applicationId),
+                    Is.True.After(30_000, 200));
+            }
+            finally
+            {
+                reader.Registration = null;
+                await importer.RefreshAsync().ConfigureAwait(false);
+                if (!applicationId.IsNull)
+                {
+                    await UnregisterAsync(applicationId).ConfigureAwait(false);
+                }
+            }
         }
 
         [Test]
@@ -279,6 +346,44 @@ namespace Opc.Ua.Gds.Tests
                 $"UnregisterApplication failed: {response.Results[0].StatusCode}");
         }
 
+        private async Task<ApplicationRecordDataType> FindApplicationAsync()
+        {
+            CallMethodResult result = await CallDirectoryAsync(
+                MethodIds.Directory_FindApplications, new Variant(m_sourceUri)).ConfigureAwait(false);
+            return result.OutputArguments[0].GetStructureArray<ApplicationRecordDataType>().ToArray()!.Single();
+        }
+
+        private async Task<CallMethodResult> CallDirectoryAsync(ExpandedNodeId methodId, Variant argument)
+        {
+            CallResponse response = await Session.CallAsync(
+                null,
+                new CallMethodRequest[] {
+                    new() {
+                        ObjectId = ToNodeId(ObjectIds.Directory),
+                        MethodId = ToNodeId(methodId),
+                        InputArguments = [argument]
+                    }
+                }.ToArrayOf(),
+                default).ConfigureAwait(false);
+            Assert.That(StatusCode.IsGood(response.Results[0].StatusCode), Is.True,
+                $"{methodId} failed: {response.Results[0].StatusCode}");
+            return response.Results[0];
+        }
+
+        private sealed class SingleServerReader : ILdsRegistrationReader
+        {
+            public LdsRegistration? Registration { get; set; }
+
+            public ValueTask<LdsRegistrationSnapshot> ReadAsync(
+                string discoveryUrl, int maxRecords, CancellationToken ct)
+            {
+                return new ValueTask<LdsRegistrationSnapshot>(
+                    new LdsRegistrationSnapshot(Registration == null ? [] : [Registration], 0));
+            }
+        }
+
+        private const string ImportedFrom = "opc.tcp://127.0.0.1:1";
+        private string? m_importRoot;
         private static readonly string[] s_deviceAliases = ["Pump1_Status", "Heater_Power"];
         private ServerFixture<AliasSourceServer> m_source;
         private string m_sourcePkiRoot;

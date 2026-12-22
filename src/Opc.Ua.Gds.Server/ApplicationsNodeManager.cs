@@ -259,6 +259,8 @@ namespace Opc.Ua.Gds.Server
         public ValueTask OnServerReadyAsync(CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            // First, because it knows which records must not be read for AliasNames.
+            InitializeLdsImport();
             TaskCompletionSource<bool> operation = BeginAliasNameOperation();
             try
             {
@@ -268,7 +270,6 @@ namespace Opc.Ua.Gds.Server
             {
                 CompleteAliasNameOperation(operation);
             }
-            InitializeLdsImport();
             return default;
         }
 
@@ -1204,7 +1205,10 @@ namespace Opc.Ua.Gds.Server
 
             try
             {
-                applicationId = m_database.RegisterApplication(application);
+                applicationId = LdsRegistrationImporter.Maintain(
+                    m_database,
+                    application.ApplicationUri,
+                    () => m_database.RegisterApplication(application));
             }
             catch (ArgumentException ex)
             {
@@ -1220,7 +1224,6 @@ namespace Opc.Ua.Gds.Server
                     method,
                     inputArguments,
                     m_logger);
-                LdsRegistrationImporter?.OnRecordMaintained(applicationId, application.ApplicationUri);
 
                 // GDS AliasName Server facet (OPC 10000-17 Annex C.2): merge
                 // the AliasNames of the registering Server before returning.
@@ -1260,7 +1263,10 @@ namespace Opc.Ua.Gds.Server
 
             try
             {
-                m_database.UpdateApplication(application);
+                LdsRegistrationImporter.Maintain(
+                    m_database,
+                    application.ApplicationUri,
+                    () => m_database.UpdateApplication(application));
             }
             catch (ArgumentException ex)
             {
@@ -1274,8 +1280,6 @@ namespace Opc.Ua.Gds.Server
                 method,
                 inputArguments,
                 m_logger);
-
-            LdsRegistrationImporter?.OnRecordMaintained(application.ApplicationId, application.ApplicationUri);
 
             // The record may have gained or lost the ALIAS capability or
             // changed its DiscoveryUrls; read it again in the background.
@@ -1339,14 +1343,19 @@ namespace Opc.Ua.Gds.Server
                     }
                 }
 
-                m_database.UnregisterApplication(applicationId);
+                LdsRegistrationImporter.Maintain(
+                    m_database,
+                    application.ApplicationUri,
+                    () =>
+                    {
+                        m_database.UnregisterApplication(applicationId);
+                        return true;
+                    });
             }
             finally
             {
                 m_publicationLock.Release();
             }
-
-            LdsRegistrationImporter?.OnRecordMaintained(applicationId, application.ApplicationUri);
 
             // OPC 10000-17 Annex C.3. The record is gone, so the cleanup must
             // not be cancelled with the request.

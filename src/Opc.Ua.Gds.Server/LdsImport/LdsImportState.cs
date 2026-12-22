@@ -15,7 +15,8 @@ namespace Opc.Ua.Gds.Server
     internal sealed class LdsImportState
     {
         /// <summary>
-        /// The records that were imported and are not maintained by anybody else.
+        /// The records that were imported and not registered or updated by
+        /// anybody else since.
         /// </summary>
         public List<ImportedRecord> Imported { get; set; } = [];
 
@@ -45,7 +46,13 @@ namespace Opc.Ua.Gds.Server
                     JsonSerializer.Deserialize(json, LdsImportStateJsonContext.Default.LdsImportState)
                     ?? new LdsImportState();
                 state.Imported ??= [];
+                state.Imported.RemoveAll(i => i == null);
                 state.Rejected ??= [];
+                state.Rejected.RemoveAll(r => r == null);
+                foreach (RejectedRegistration rejected in state.Rejected)
+                {
+                    rejected.DiscoveryServers ??= [];
+                }
                 return state;
             }
             catch (JsonException ex)
@@ -88,14 +95,27 @@ namespace Opc.Ua.Gds.Server
         internal sealed class ImportedRecord
         {
             /// <summary>
-            /// The ApplicationId in the string format of a NodeId.
+            /// The ApplicationUri of the record.
             /// </summary>
-            public string ApplicationId { get; set; } = string.Empty;
+            public string ApplicationUri { get; set; } = string.Empty;
 
             /// <summary>
             /// The LocalDiscoveryServer the record came from.
             /// </summary>
             public string DiscoveryServer { get; set; } = string.Empty;
+
+            /// <summary>
+            /// Whether an administrator approved the content. The GDS never
+            /// connects to the DiscoveryUrls of a record nobody approved.
+            /// </summary>
+            public bool Reviewed { get; set; }
+
+            /// <summary>
+            /// The <see cref="LdsRegistration.ComputeFingerprint(ApplicationRecordDataType)"/>
+            /// of the record the import wrote. A record with other content was
+            /// changed by somebody else, even if that could not be saved here.
+            /// </summary>
+            public string RecordFingerprint { get; set; } = string.Empty;
         }
 
         /// <summary>
@@ -112,6 +132,12 @@ namespace Opc.Ua.Gds.Server
             /// The <see cref="LdsRegistration.Fingerprint"/> that was rejected.
             /// </summary>
             public string Fingerprint { get; set; } = string.Empty;
+
+            /// <summary>
+            /// The LocalDiscoveryServers that report the registration, as far
+            /// as they could be read. The rejection ends when none is left.
+            /// </summary>
+            public List<string> DiscoveryServers { get; set; } = [];
         }
     }
 

@@ -11,13 +11,15 @@ namespace Opc.Ua.Gds.Server
         internal PendingLdsRegistration(
             LdsRegistration registration,
             ArrayOf<string> discoveryServerUrls,
-            NodeId applicationId,
+            ApplicationRecordDataType? existing,
             bool hasConflict)
         {
             Registration = registration;
             DiscoveryServerUrls = discoveryServerUrls;
-            ApplicationId = applicationId;
+            ApplicationId = existing?.ApplicationId ?? NodeId.Null;
             HasConflict = hasConflict;
+            m_record = registration.ToRecord(ApplicationId, existing);
+            RecordFingerprint = LdsRegistration.ComputeFingerprint(m_record);
         }
 
         /// <summary>
@@ -26,9 +28,9 @@ namespace Opc.Ua.Gds.Server
         public string ApplicationUri => Registration.ApplicationUri;
 
         /// <summary>
-        /// A copy of the record the approval adds to the GDS.
+        /// A copy of the record as the approval writes it to the GDS.
         /// </summary>
-        public ApplicationRecordDataType Application => Registration.ToRecord(ApplicationId);
+        public ApplicationRecordDataType Application => CoreUtils.Clone(m_record)!;
 
         /// <summary>
         /// The LocalDiscoveryServers that report the Server with this content.
@@ -48,8 +50,15 @@ namespace Opc.Ua.Gds.Server
         public bool HasConflict { get; }
 
         /// <summary>
-        /// The immutable content that is approved.
+        /// The registration on the LocalDiscoveryServer.
         /// </summary>
         internal LdsRegistration Registration { get; }
+
+        /// <summary>
+        /// Identifies the content of <see cref="Application"/>.
+        /// </summary>
+        internal string RecordFingerprint { get; }
+
+        private readonly ApplicationRecordDataType m_record;
     }
 }

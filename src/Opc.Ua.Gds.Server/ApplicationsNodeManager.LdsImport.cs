@@ -24,7 +24,8 @@ namespace Opc.Ua.Gds.Server
         /// <summary>
         /// Imports Servers from LocalDiscoveryServers and holds those that wait
         /// for approval; <c>null</c> while the import is not configured. An
-        /// importer assigned before the server is ready stays owned by the caller.
+        /// importer assigned before the server is ready stays owned by the caller
+        /// and must use the applications database of the GDS.
         /// </summary>
         public LdsRegistrationImporter? LdsRegistrationImporter { get; set; }
 

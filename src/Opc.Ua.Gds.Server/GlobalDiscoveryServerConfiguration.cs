@@ -105,7 +105,7 @@ namespace Opc.Ua.Gds.Server
         /// <summary>
         /// Also reads the LocalDiscoveryServers registered with the GDS,
         /// i.e. the applications with the ServerCapability <c>LDS</c> or
-        /// <c>LDS-ME</c>. Records that were themselves imported are not read.
+        /// <c>LDS-ME</c>. Records imported without approval are not read.
         /// </summary>
         [DataTypeField(Order = 1)]
         public bool IncludeRegisteredDiscoveryServers { get; set; }
@@ -120,7 +120,9 @@ namespace Opc.Ua.Gds.Server
         /// <summary>
         /// Registers imported Servers without an administrator's approval.
         /// Off by default. A Server that several LocalDiscoveryServers report
-        /// always needs approval.
+        /// always needs approval. Ignored without a <see cref="StateStorePath"/>:
+        /// the GDS must remember which records nobody approved, because it does
+        /// not connect to their DiscoveryUrls.
         /// </summary>
         [DataTypeField(Order = 3)]
         public bool AutoApprove { get; set; }
@@ -144,7 +146,8 @@ namespace Opc.Ua.Gds.Server
         /// The file that keeps which records were imported and which were
         /// rejected. When empty this is kept in memory only: after a restart
         /// the GDS treats earlier imports like records registered directly and
-        /// offers rejected Servers for approval again.
+        /// offers rejected Servers for approval again. If the file cannot be
+        /// read, the import does not start.
         /// </summary>
         [DataTypeField(Order = 6)]
         public string? StateStorePath { get; set; }

@@ -586,13 +586,20 @@ namespace Opc.Ua.Gds.Tests.Hosting
         /// <summary>
         /// The hosted GDS starts and stops with an import whose LocalDiscoveryServer is unreachable.
         /// </summary>
-        [Test]
-        public async Task AddLdsImportRunsInTheHostedGdsAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task AddLdsImportRunsInTheHostedGdsAsync(bool damagedStateFile)
         {
             string testRoot = Path.Combine(
                 Path.GetTempPath(),
                 "gds-host-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(testRoot);
+
+            string statePath = Path.Combine(testRoot, "ldsimport.json");
+            if (damagedStateFile)
+            {
+                File.WriteAllText(statePath, "{ not json");
+            }
 
             var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var services = new ServiceCollection();
@@ -618,6 +625,7 @@ namespace Opc.Ua.Gds.Tests.Hosting
                 })
                 .AddLdsImport(import =>
                 {
+                    import.StateStorePath = statePath;
                     import.DiscoveryServerUrls =
                     [
                         "opc.tcp://localhost:" + GetAvailablePort().ToString(CultureInfo.InvariantCulture)
@@ -641,6 +649,13 @@ namespace Opc.Ua.Gds.Tests.Hosting
                     .OfType<ApplicationsNodeManager>().Single();
                 ILdsRegistrationImporter importer = provider.GetRequiredService<ILdsRegistrationImporter>();
                 Assert.That(gds.LdsRegistrationImporter, Is.SameAs(importer));
+                if (damagedStateFile)
+                {
+                    // The GDS runs, only the import does not.
+                    await Assert.ThrowsAsync<ServiceResultException>(
+                        async () => await importer.RefreshAsync().ConfigureAwait(false)).ConfigureAwait(false);
+                    return;
+                }
                 await importer.RefreshAsync().ConfigureAwait(false);
                 Assert.That(importer.PendingRegistrations.Count, Is.Zero);
             }

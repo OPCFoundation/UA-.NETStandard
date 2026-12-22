@@ -195,6 +195,15 @@ namespace Opc.Ua.Gds.Server
                 value.All(c => c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-' or '_');
         }
 
+        /// <summary>
+        /// Identifies the content of a record of the GDS, whatever the order
+        /// its lists are returned in.
+        /// </summary>
+        internal static string ComputeFingerprint(ApplicationRecordDataType record)
+        {
+            return ComputeFingerprint(record, true);
+        }
+
         private static string ComputeFingerprint(ApplicationRecordDataType record, bool capabilitiesKnown)
         {
             // Every field is preceded by its length, so different records
@@ -203,16 +212,23 @@ namespace Opc.Ua.Gds.Server
             Append(record.ApplicationUri);
             Append(record.ProductUri);
             Append(((int)record.ApplicationType).ToString(System.Globalization.CultureInfo.InvariantCulture));
-            Append(record.ApplicationNames[0].Locale);
-            Append(record.ApplicationNames[0].Text);
-            foreach (string url in record.DiscoveryUrls.ToArray()!.OrderBy(u => u, StringComparer.Ordinal))
+            foreach (LocalizedText name in (record.ApplicationNames.ToArray() ?? [])
+                .OrderBy(n => n.Locale ?? string.Empty, StringComparer.Ordinal)
+                .ThenBy(n => n.Text ?? string.Empty, StringComparer.Ordinal))
+            {
+                Append(name.Locale ?? string.Empty);
+                Append(name.Text ?? string.Empty);
+            }
+            Append(null);
+            foreach (string url in (record.DiscoveryUrls.ToArray() ?? []).OrderBy(u => u, StringComparer.Ordinal))
             {
                 Append(url);
             }
             Append(null);
             if (capabilitiesKnown)
             {
-                foreach (string capability in record.ServerCapabilities)
+                foreach (string capability in (record.ServerCapabilities.ToArray() ?? [])
+                    .OrderBy(c => c, StringComparer.Ordinal))
                 {
                     Append(capability);
                 }

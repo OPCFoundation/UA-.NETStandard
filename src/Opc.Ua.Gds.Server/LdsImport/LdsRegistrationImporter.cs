@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -21,7 +22,15 @@ namespace Opc.Ua.Gds.Server
     /// A Server that is new to the GDS becomes a pending entry; the approval
     /// adds it to the <see cref="IApplicationsDatabase"/>. When an imported
     /// Server changes its registration, the change is a pending entry as well.
-    /// Records registered or updated with the GDS Methods are never changed.
+    /// Records registered or updated with the GDS Methods or by the device
+    /// registrar are never changed.
+    /// </para>
+    /// <para>
+    /// The GDS connects to the DiscoveryUrls of an imported record only after an
+    /// administrator approved it. What was imported without approval is saved
+    /// before the record is written, so that a restart cannot turn it into a
+    /// trusted record; <see cref="LdsImportConfiguration.AutoApprove"/> therefore
+    /// needs a <see cref="LdsImportConfiguration.StateStorePath"/>.
     /// </para>
     /// <para>
     /// A Server that disappears from its LocalDiscoveryServer is no longer
@@ -42,7 +51,6 @@ namespace Opc.Ua.Gds.Server
         /// <param name="database">The database approved Servers are registered with.</param>
         /// <param name="telemetry">The telemetry context.</param>
         /// <exception cref="ArgumentNullException">A parameter is <c>null</c>.</exception>
-        /// <exception cref="System.IO.InvalidDataException">The state file is not valid.</exception>
         public LdsRegistrationImporter(
             LdsImportConfiguration configuration,
             IApplicationsDatabase database,
@@ -52,8 +60,23 @@ namespace Opc.Ua.Gds.Server
             m_database = database ?? throw new ArgumentNullException(nameof(database));
             m_logger = (telemetry ?? throw new ArgumentNullException(nameof(telemetry)))
                 .CreateLogger<LdsRegistrationImporter>();
-            m_statePath = Utils.ReplaceSpecialFolderNames(configuration.StateStorePath);
-            m_state = LdsImportState.Load(m_statePath);
+            try
+            {
+                m_statePath = Utils.ReplaceSpecialFolderNames(configuration.StateStorePath);
+                m_state = LdsImportState.Load(m_statePath);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // The GDS runs without the import, but still has to know that
+                // it cannot tell which records nobody approved.
+                m_state = new LdsImportState();
+                m_stateError = ex;
+            }
+            m_autoApprove = configuration.AutoApprove && !string.IsNullOrEmpty(m_statePath);
+            if (configuration.AutoApprove && !m_autoApprove && m_stateError == null)
+            {
+                m_logger.AutoApproveNeedsStateStore();
+            }
             m_maxRecords = configuration.MaxRecordsPerDiscoveryServer > 0
                 ? configuration.MaxRecordsPerDiscoveryServer
                 : DefaultMaxRecords;
@@ -63,6 +86,7 @@ namespace Opc.Ua.Gds.Server
                 configuration.PollingInterval > 0
                     ? Math.Min(configuration.PollingInterval, MaxPollingInterval)
                     : DefaultPollingInterval);
+            s_importers.GetOrCreateValue(database).Importer = this;
         }
 
         /// <inheritdoc/>
@@ -101,7 +125,7 @@ namespace Opc.Ua.Gds.Server
                 ApplicationRecordDataType? existing = FindRecord(registration.ApplicationUri);
                 if (pending == null ||
                     (existing?.ApplicationId ?? NodeId.Null) != pending.ApplicationId ||
-                    (existing != null && FindImported(existing.ApplicationId) == null))
+                    (existing != null && FindImported(existing) == null))
                 {
                     Evaluate(registration.ApplicationUri, null);
                     throw new ServiceResultException(
@@ -110,7 +134,7 @@ namespace Opc.Ua.Gds.Server
                 }
                 try
                 {
-                    record = Register(pending.Registration, pending.DiscoveryServerUrls[0], existing);
+                    record = Register(pending.Application, pending.DiscoveryServerUrls[0], reviewed: true);
                 }
                 catch (ArgumentException ex)
                 {
@@ -132,14 +156,16 @@ namespace Opc.Ua.Gds.Server
             }
             lock (m_lock)
             {
-                if (FindPending(registration) == null)
+                PendingLdsRegistration? pending = FindPending(registration);
+                if (pending == null)
                 {
                     return false;
                 }
                 m_state.Rejected.Add(new LdsImportState.RejectedRegistration
                 {
                     ApplicationUri = registration.ApplicationUri,
-                    Fingerprint = registration.Registration.Fingerprint
+                    Fingerprint = registration.Registration.Fingerprint,
+                    DiscoveryServers = [.. pending.DiscoveryServerUrls.ToArray() ?? []]
                 });
                 SaveState();
                 Evaluate(registration.ApplicationUri, null);
@@ -149,12 +175,21 @@ namespace Opc.Ua.Gds.Server
         }
 
         /// <inheritdoc/>
-        /// <exception cref="ServiceResultException">The GDS has not started.</exception>
+        /// <exception cref="ServiceResultException">The GDS has not started, or the
+        /// state file cannot be read.</exception>
         public async ValueTask RefreshAsync(CancellationToken cancellationToken = default)
         {
             ILdsRegistrationReader reader = Reader ?? throw new ServiceResultException(
                 StatusCodes.BadInvalidState,
                 "The GDS that reads the LocalDiscoveryServers has not started.");
+
+            if (m_stateError != null)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadInvalidState,
+                    "The state of the LDS import cannot be read.",
+                    m_stateError);
+            }
 
             await m_refreshGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
@@ -188,6 +223,51 @@ namespace Opc.Ua.Gds.Server
             m_shutdown?.Dispose();
             m_shutdown = null;
             m_refreshGate.Dispose();
+            if (s_importers.TryGetValue(m_database, out Attachment? attachment) && attachment.Importer == this)
+            {
+                attachment.Importer = null;
+            }
+        }
+
+        /// <summary>
+        /// Registers, updates or unregisters an application on behalf of
+        /// anybody but the import: the record then belongs to the caller.
+        /// </summary>
+        /// <remarks>
+        /// The change and the handover are one step for the import, so it can
+        /// neither overwrite the change nor miss it. Without an import on
+        /// <paramref name="database"/> this only calls <paramref name="change"/>.
+        /// </remarks>
+        /// <typeparam name="T">The result of the change.</typeparam>
+        /// <param name="database">The database that is changed.</param>
+        /// <param name="applicationUri">The ApplicationUri of the record.</param>
+        /// <param name="change">Changes the database.</param>
+        internal static T Maintain<T>(IApplicationsDatabase database, string? applicationUri, Func<T> change)
+        {
+            if (!s_importers.TryGetValue(database, out Attachment? attachment) ||
+                attachment.Importer is not { } importer)
+            {
+                return change();
+            }
+            lock (importer.m_lock)
+            {
+                T result = change();
+                importer.OnRecordMaintained(applicationUri);
+                return result;
+            }
+        }
+
+        /// <summary>
+        /// Returns a record if the GDS may connect to its DiscoveryUrls, or
+        /// <c>null</c> if it does not exist or was imported without approval.
+        /// </summary>
+        internal ApplicationRecordDataType? GetReviewedApplication(NodeId applicationId)
+        {
+            lock (m_lock)
+            {
+                ApplicationRecordDataType? record = m_database.GetApplication(applicationId);
+                return record == null || IsUnreviewed(record.ApplicationUri) ? null : record;
+            }
         }
 
         /// <summary>
@@ -208,6 +288,11 @@ namespace Opc.Ua.Gds.Server
         {
             if (m_polling != null)
             {
+                return;
+            }
+            if (m_stateError != null)
+            {
+                m_logger.ImportNotStarted(m_stateError);
                 return;
             }
             m_shutdown = new CancellationTokenSource();
@@ -233,31 +318,31 @@ namespace Opc.Ua.Gds.Server
         }
 
         /// <summary>
-        /// Takes note of a RegisterApplication, UpdateApplication or
-        /// UnregisterApplication call: the record now belongs to the caller.
+        /// Takes note that a record now belongs to somebody else; called under the lock.
         /// </summary>
-        internal void OnRecordMaintained(NodeId applicationId, string? applicationUri)
+        private void OnRecordMaintained(string? applicationUri)
         {
-            lock (m_lock)
+            if (string.IsNullOrEmpty(applicationUri))
             {
-                try
+                return;
+            }
+            try
+            {
+                if (m_stateError != null)
                 {
-                    LdsImportState.ImportedRecord? imported = FindImported(applicationId);
-                    if (imported != null)
-                    {
-                        m_state.Imported.Remove(imported);
-                        SaveState();
-                    }
-                    if (!string.IsNullOrEmpty(applicationUri))
-                    {
-                        Evaluate(applicationUri!, null);
-                    }
+                    m_maintained.Add(applicationUri!);
+                    return;
                 }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
+                if (SetImported(applicationUri!, null))
                 {
-                    // The Method already succeeded; the next poll evaluates again.
-                    m_logger.RefreshFailed(ex);
+                    SaveState();
                 }
+                Evaluate(applicationUri!, null);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // The change already succeeded; the next poll evaluates again.
+                m_logger.RefreshFailed(ex);
             }
         }
 
@@ -323,12 +408,12 @@ namespace Opc.Ua.Gds.Server
                         out nextRecordId) ?? [];
                     foreach (ApplicationDescription application in applications)
                     {
-                        string[] urls = [.. (application.DiscoveryUrls.ToArray() ?? [])
+                        string[] urls = [.. (FindReviewedRecord(application.ApplicationUri)
+                            ?.DiscoveryUrls.ToArray() ?? [])
                             .Where(u => !string.IsNullOrEmpty(u))
                             .Take(MaxUrlsPerDiscoveryServer)];
                         if (urls.Length == 0 ||
-                            urls.Any(u => known.Contains(LdsRegistrationReader.NormalizeUrl(u))) ||
-                            IsImported(application.ApplicationUri))
+                            urls.Any(u => known.Contains(LdsRegistrationReader.NormalizeUrl(u))))
                         {
                             continue;
                         }
@@ -348,17 +433,27 @@ namespace Opc.Ua.Gds.Server
             return sources;
         }
 
-        private bool IsImported(string? applicationUri)
+        private ApplicationRecordDataType? FindReviewedRecord(string? applicationUri)
         {
-            ApplicationRecordDataType? record = applicationUri == null ? null : FindRecord(applicationUri);
-            if (record == null)
-            {
-                return false;
-            }
             lock (m_lock)
             {
-                return FindImported(record.ApplicationId) != null;
+                return string.IsNullOrEmpty(applicationUri) || IsUnreviewed(applicationUri)
+                    ? null
+                    : FindRecord(applicationUri!);
             }
+        }
+
+        /// <summary>
+        /// Whether the content of a record came from a LocalDiscoveryServer and
+        /// nobody approved it, or this is unknown; called under the lock.
+        /// </summary>
+        private bool IsUnreviewed(string? applicationUri)
+        {
+            if (m_stateError != null)
+            {
+                return applicationUri == null || !m_maintained.Contains(applicationUri);
+            }
+            return m_state.Imported.Exists(i => !i.Reviewed && i.ApplicationUri == applicationUri);
         }
 
         /// <summary>
@@ -447,21 +542,45 @@ namespace Opc.Ua.Gds.Server
                 }
             }
 
-            bool changed = m_state.Imported.RemoveAll(i => !RecordExists(i)) > 0;
-            if (!sources.Exists(s => s.Failed))
-            {
-                changed |= m_state.Rejected.RemoveAll(r =>
-                    !m_entries.TryGetValue(r.ApplicationUri, out List<Entry>? entries) ||
-                    !entries.Exists(e => e.Registration.Fingerprint == r.Fingerprint)) > 0;
-            }
+            bool changed = m_state.Imported.RemoveAll(i => FindRecord(i.ApplicationUri) == null) > 0;
+            changed |= UpdateRejections(sources);
             foreach (string applicationUri in affected)
             {
                 Evaluate(applicationUri, registered);
             }
-            if (changed || registered.Count > 0)
+            if (changed || registered.Count > 0 || m_unsaved)
             {
                 SaveState();
             }
+        }
+
+        /// <summary>
+        /// Ends the rejections of registrations that every LocalDiscoveryServer
+        /// that reported them has removed. One that cannot be read removed
+        /// nothing, but does not keep the rejections of the others.
+        /// </summary>
+        private bool UpdateRejections(List<Source> sources)
+        {
+            var unread = new HashSet<string>(
+                sources.Where(s => s.Failed).Select(s => s.Name), StringComparer.Ordinal);
+            bool changed = false;
+            foreach (LdsImportState.RejectedRegistration rejected in m_state.Rejected)
+            {
+                var servers = new HashSet<string>(
+                    rejected.DiscoveryServers.Where(unread.Contains), StringComparer.Ordinal);
+                if (m_entries.TryGetValue(rejected.ApplicationUri, out List<Entry>? entries))
+                {
+                    servers.UnionWith(entries
+                        .Where(e => e.Registration.Fingerprint == rejected.Fingerprint)
+                        .Select(e => e.Source.Name));
+                }
+                if (!servers.SetEquals(rejected.DiscoveryServers))
+                {
+                    rejected.DiscoveryServers = [.. servers.OrderBy(s => s, StringComparer.Ordinal)];
+                    changed = true;
+                }
+            }
+            return m_state.Rejected.RemoveAll(r => r.DiscoveryServers.Count == 0) > 0 || changed;
         }
 
         /// <summary>
@@ -482,7 +601,7 @@ namespace Opc.Ua.Gds.Server
             bool conflict = entries.Count > 1;
             ApplicationRecordDataType? existing = FindRecord(applicationUri);
             LdsImportState.ImportedRecord? imported =
-                existing == null ? null : FindImported(existing.ApplicationId);
+                existing == null ? null : FindImported(existing);
             bool matches = existing != null && entries.Exists(e => e.Registration.Matches(existing));
             Report(applicationUri, entries, conflict, existing != null && imported == null && !matches);
             if (matches || (existing != null && imported == null))
@@ -492,7 +611,7 @@ namespace Opc.Ua.Gds.Server
 
             Entry first = entries[0];
             if (registered != null &&
-                m_configuration.AutoApprove &&
+                m_autoApprove &&
                 !conflict &&
                 !first.Source.Failed &&
                 !IsRejected(first.Registration) &&
@@ -502,7 +621,10 @@ namespace Opc.Ua.Gds.Server
             {
                 try
                 {
-                    registered.Add(Register(first.Registration, first.Source.Name, existing));
+                    registered.Add(Register(
+                        first.Registration.ToRecord(existing?.ApplicationId ?? NodeId.Null, existing),
+                        first.Source.Name,
+                        reviewed: false));
                     return;
                 }
                 catch (Exception ex) when (ex is ArgumentException or ServiceResultException)
@@ -517,7 +639,7 @@ namespace Opc.Ua.Gds.Server
                 .Select(g => new PendingLdsRegistration(
                     g.First().Registration,
                     g.Select(e => e.Source.Name).ToArray().ToArrayOf(),
-                    existing?.ApplicationId ?? NodeId.Null,
+                    existing,
                     conflict))
                 .ToList();
             if (pending.Count > 0)
@@ -555,34 +677,62 @@ namespace Opc.Ua.Gds.Server
         }
 
         /// <summary>
-        /// Writes a registration to the database; called under the lock.
+        /// Writes a record to the database; called under the lock.
         /// </summary>
         private ApplicationRecordDataType Register(
-            LdsRegistration registration,
+            ApplicationRecordDataType record,
             string discoveryServer,
-            ApplicationRecordDataType? existing)
+            bool reviewed)
         {
-            ApplicationRecordDataType record = registration.ToRecord(
-                existing?.ApplicationId ?? NodeId.Null, existing);
-            if (existing == null)
+            string applicationUri = record.ApplicationUri!;
+            LdsImportState.ImportedRecord? previous =
+                m_state.Imported.Find(i => i.ApplicationUri == applicationUri);
+            var imported = new LdsImportState.ImportedRecord
             {
-                record.ApplicationId = m_database.RegisterApplication(record);
+                ApplicationUri = applicationUri,
+                DiscoveryServer = discoveryServer,
+                Reviewed = reviewed,
+                RecordFingerprint = LdsRegistration.ComputeFingerprint(record)
+            };
+            SetImported(applicationUri, imported);
+
+            // Saved first: after a restart the record must not look like one
+            // that somebody registered on purpose.
+            if (!reviewed && !SaveState())
+            {
+                SetImported(applicationUri, previous);
+                throw new ServiceResultException(
+                    StatusCodes.BadResourceUnavailable,
+                    "The state of the LDS import could not be saved.");
             }
-            else
+            try
             {
-                m_database.UpdateApplication(record);
-                LdsImportState.ImportedRecord? imported = FindImported(existing.ApplicationId);
-                if (imported != null)
+                if (record.ApplicationId.IsNull)
                 {
-                    m_state.Imported.Remove(imported);
+                    record.ApplicationId = m_database.RegisterApplication(record);
+                }
+                else
+                {
+                    m_database.UpdateApplication(record);
                 }
             }
-            m_state.Imported.Add(new LdsImportState.ImportedRecord
+            catch
             {
-                ApplicationId = ToKey(record.ApplicationId),
-                DiscoveryServer = discoveryServer
-            });
-            m_logger.RegistrationImported(registration.ApplicationUri, discoveryServer);
+                // The database may have kept a part of the change. An entry
+                // without a record is dropped by the next refresh.
+                if (previous != null)
+                {
+                    previous.Reviewed &= reviewed;
+                    SetImported(applicationUri, previous);
+                }
+                m_unsaved = true;
+                throw;
+            }
+
+            // The database can store the content in another form.
+            imported.RecordFingerprint = LdsRegistration.ComputeFingerprint(
+                m_database.GetApplication(record.ApplicationId) ?? record);
+            m_logger.RegistrationImported(applicationUri, discoveryServer);
             return record;
         }
 
@@ -599,6 +749,7 @@ namespace Opc.Ua.Gds.Server
             return m_pending.TryGetValue(registration.ApplicationUri, out List<PendingLdsRegistration>? pending)
                 ? pending.Find(p =>
                     p.Registration.Fingerprint == registration.Registration.Fingerprint &&
+                    p.RecordFingerprint == registration.RecordFingerprint &&
                     p.ApplicationId == registration.ApplicationId)
                 : null;
         }
@@ -608,16 +759,30 @@ namespace Opc.Ua.Gds.Server
             return m_database.FindApplications(applicationUri)?.FirstOrDefault();
         }
 
-        private LdsImportState.ImportedRecord? FindImported(NodeId applicationId)
+        /// <summary>
+        /// Returns the entry of a record that still has the content the import wrote.
+        /// </summary>
+        private LdsImportState.ImportedRecord? FindImported(ApplicationRecordDataType record)
         {
-            string key = ToKey(applicationId);
-            return m_state.Imported.Find(i => i.ApplicationId == key);
+            LdsImportState.ImportedRecord? imported =
+                m_state.Imported.Find(i => i.ApplicationUri == record.ApplicationUri);
+            return imported != null &&
+                imported.RecordFingerprint == LdsRegistration.ComputeFingerprint(record)
+                    ? imported
+                    : null;
         }
 
-        private bool RecordExists(LdsImportState.ImportedRecord imported)
+        /// <summary>
+        /// Replaces the entry of an ApplicationUri; returns whether there was one.
+        /// </summary>
+        private bool SetImported(string applicationUri, LdsImportState.ImportedRecord? imported)
         {
-            return NodeId.TryParse(imported.ApplicationId, out NodeId id) &&
-                m_database.GetApplication(id.WithNamespaceIndex(m_database.NamespaceIndex)) != null;
+            bool removed = m_state.Imported.RemoveAll(i => i.ApplicationUri == applicationUri) > 0;
+            if (imported != null)
+            {
+                m_state.Imported.Add(imported);
+            }
+            return removed;
         }
 
         private bool IsRejected(LdsRegistration registration)
@@ -627,25 +792,23 @@ namespace Opc.Ua.Gds.Server
                 r.ApplicationUri == registration.ApplicationUri);
         }
 
-        private void SaveState()
+        /// <summary>
+        /// Saves the state. A failure is repeated with the next refresh.
+        /// </summary>
+        private bool SaveState()
         {
             try
             {
                 m_state.Save(m_statePath);
+                m_unsaved = false;
+                return true;
             }
-            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
+                m_unsaved = true;
                 m_logger.StateNotSaved(ex);
+                return false;
             }
-        }
-
-        /// <summary>
-        /// The persisted form of an ApplicationId. The NamespaceIndex of the
-        /// GDS application namespace can differ after a restart.
-        /// </summary>
-        private static string ToKey(NodeId applicationId)
-        {
-            return applicationId.WithNamespaceIndex(0).ToString();
         }
 
         /// <summary>
@@ -660,6 +823,20 @@ namespace Opc.Ua.Gds.Server
             public string Error { get; set; } = string.Empty;
         }
 
+        /// <summary>
+        /// The importer that writes to a database.
+        /// </summary>
+        private sealed class Attachment
+        {
+            public LdsRegistrationImporter? Importer
+            {
+                get => Volatile.Read(ref m_importer);
+                set => Volatile.Write(ref m_importer, value);
+            }
+
+            private LdsRegistrationImporter? m_importer;
+        }
+
         private sealed record Entry(Source Source, LdsRegistration Registration);
 
         private const int DefaultMaxRecords = 1000;
@@ -672,24 +849,31 @@ namespace Opc.Ua.Gds.Server
         private static readonly string[] s_discoveryServerCapabilities = ["LDS", "LDS-ME"];
         private static readonly LdsRegistrationSnapshot s_emptySnapshot = new([], 0);
 
+        private static readonly ConditionalWeakTable<IApplicationsDatabase, Attachment> s_importers = new();
+
         private readonly LdsImportConfiguration m_configuration;
         private readonly IApplicationsDatabase m_database;
         private readonly ILogger m_logger;
         private readonly string? m_statePath;
+        private readonly Exception? m_stateError;
+        private readonly bool m_autoApprove;
         private readonly int m_maxRecords;
         private readonly TimeSpan m_queryTimeout;
         private readonly TimeSpan m_pollingInterval;
         private readonly SemaphoreSlim m_refreshGate = new(1, 1);
 
         /// <summary>
-        /// Guards the state below; never held while a LocalDiscoveryServer is read.
+        /// Guards the state below and serializes the import with other changes
+        /// of the records; never held while a LocalDiscoveryServer is read.
         /// </summary>
         private readonly Lock m_lock = new();
         private readonly LdsImportState m_state;
         private readonly Dictionary<string, List<Entry>> m_entries = new(StringComparer.Ordinal);
         private readonly Dictionary<string, List<PendingLdsRegistration>> m_pending = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> m_reported = new(StringComparer.Ordinal);
+        private readonly HashSet<string> m_maintained = new(StringComparer.Ordinal);
         private List<Source> m_sources = [];
+        private bool m_unsaved;
         private CancellationTokenSource? m_shutdown;
         private Task? m_polling;
     }
@@ -758,5 +942,10 @@ namespace Opc.Ua.Gds.Server
         [LoggerMessage(EventId = GdsServerCommonEventIds.LdsRegistrationImporter + 11, Level = LogLevel.Error,
             Message = "LDS import: could not be started. The GDS runs without it.")]
         public static partial void ImportNotStarted(this ILogger logger, Exception exception);
+
+        [LoggerMessage(EventId = GdsServerCommonEventIds.LdsRegistrationImporter + 12, Level = LogLevel.Warning,
+            Message = "LDS import: AutoApprove is ignored because no StateStorePath is configured. " +
+                "Servers wait for approval.")]
+        public static partial void AutoApproveNeedsStateStore(this ILogger logger);
     }
 }
