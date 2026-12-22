@@ -80,5 +80,21 @@ namespace Opc.Ua.OpenUsd.Client
         [LoggerMessage(EventId = OpenUsdEventIds.Connector + 10, Level = LogLevel.Warning,
             Message = "OpenUSD remote component {ComponentId} has a configuration error.")]
         public static partial void RemoteConfigurationInvalid(this ILogger logger, NodeId componentId, Exception error);
+
+        /// <summary>
+        /// Reports a static One descriptor with no matching local component.
+        /// </summary>
+        [LoggerMessage(EventId = OpenUsdEventIds.Connector + 19, Level = LogLevel.Warning,
+            Message = "OpenUSD component descriptor {DescriptorId} is unresolved: no matching local component.")]
+        public static partial void ComponentOneUnresolved(this ILogger logger, NodeId descriptorId);
+
+        /// <summary>
+        /// Identifies the selected Object and any named AddIn after authoring a static One component.
+        /// </summary>
+        [LoggerMessage(EventId = OpenUsdEventIds.Connector + 20, Level = LogLevel.Debug,
+            Message = "OpenUSD component descriptor {DescriptorId} composed {ComponentId} " +
+                "with direct representation selector {RepresentationId}.")]
+        public static partial void ComponentOneComposed(
+            this ILogger logger, NodeId descriptorId, NodeId componentId, NodeId representationId);
     }
 }

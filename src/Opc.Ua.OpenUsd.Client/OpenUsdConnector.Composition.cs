@@ -47,6 +47,11 @@ namespace Opc.Ua.OpenUsd.Client
                 await ComposeStaticManyAsync(rep, c, ct).ConfigureAwait(false);
                 return;
             }
+            if (c.Cardinality == OpenUsdCardinality.One && !c.Dynamic)
+            {
+                await ComposeStaticOneAsync(rep, c, ct).ConfigureAwait(false);
+                return;
+            }
 
             // Precise 1:1 (§5.12): a One binding that names the specific component's own
             // representation composes exactly that prim (arc=Child nested prim).

@@ -177,10 +177,10 @@ namespace Opc.Ua.OpenUsd.Client
                 m_logger.ComponentSelectorRejected(component.NodeId, StatusCodes.BadConfigurationError, error);
                 return false;
             }
-            if (hasPath && (component.Cardinality == OpenUsdCardinality.One || component.Dynamic))
+            if (hasPath && component.Dynamic)
             {
                 m_logger.ComponentSelectorRejected(component.NodeId, StatusCodes.BadNotSupported,
-                    "ComponentBrowsePath is supported only for static local Many.");
+                    "ComponentBrowsePath is supported only for static local selection.");
                 return false;
             }
             return true;

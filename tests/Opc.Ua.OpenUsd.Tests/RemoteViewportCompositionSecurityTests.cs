@@ -242,8 +242,8 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             NodeId facility = space.AddObject(Opc.Ua.ObjectIds.Server, "OpenUSD",
                 browseNameNamespace: space.OpenUsdNamespaceIndex);
             NodeId registry = space.AddObject(facility, "Representations");
-            NodeId representation = space.AddObject(registry, "Target",
-                new NodeId(OpenUsdModel.RepresentationTypeId, space.OpenUsdNamespaceIndex));
+            var representationType = new NodeId(OpenUsdModel.RepresentationTypeId, space.OpenUsdNamespaceIndex);
+            NodeId representation = space.AddObject(registry, "Target", representationType);
             space.AddVariable(representation, "PrimPath", Variant.From("/World/Target"));
             NodeId component = space.AddObject(representation, "Component",
                 new NodeId(OpenUsdModel.ComponentBindingTypeId, space.OpenUsdNamespaceIndex));
@@ -252,7 +252,12 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 ReferenceTypeIds.HasProperty, space.OpenUsdNamespaceIndex);
             space.AddVariable(component, "TargetPrimPath", Variant.From("/World/Target/Component"));
             space.AddVariable(component, "CompositionArc", Variant.From((int)arc));
-            space.AddVariable(component, "ComponentRepresentation", Variant.From(space.NewNodeId()),
+            NodeId componentOwner = space.AddObject(Opc.Ua.ObjectIds.Server, "ComponentOwner",
+                Opc.Ua.ObjectTypeIds.BaseObjectType);
+            NodeId addIn = space.AddObject(componentOwner, "ComponentRepresentation", representationType,
+                ReferenceTypeIds.HasAddIn);
+            space.SetObjectTypeDefinition(addIn, representationType);
+            space.AddVariable(component, "ComponentRepresentation", Variant.From(addIn),
                 ReferenceTypeIds.HasProperty, space.OpenUsdNamespaceIndex);
             space.AddVariable(component, "ComponentAssetReference", Variant.From(asset));
             NodeId source = space.AddVariable(Opc.Ua.ObjectIds.Server, "Speed", Variant.From(42.0));
