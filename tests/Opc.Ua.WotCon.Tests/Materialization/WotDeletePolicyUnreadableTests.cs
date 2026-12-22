@@ -29,7 +29,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
     /// </remarks>
     [TestFixture]
     [Category("WoT")]
-    public sealed class WotDeletePolicyUnreadableTests
+    public sealed class WotDeletePolicyUnreadableTests : IDisposable
     {
         private const string ModelXid = "/groups/thingmodels/resources/tm-a";
         private const string UnrelatedXid = "/groups/thingdescriptions/resources/td-x";
@@ -45,10 +45,12 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             m_registry = new WotRegistryService(store);
         }
 
-        [TearDown]
-        public void TearDown()
+        /// <inheritdoc/>
+        public void Dispose()
         {
-            m_registry.Dispose();
+            // NUnit also disposes the fixture when SetUp failed.
+            m_registry?.Dispose();
+            m_registry = null!;
         }
 
         /// <summary>
