@@ -470,8 +470,9 @@ You enable mirroring by registering the seams below on the server builder; each 
   notifications stay on the replica that queued them. Do not rely on this
   registration to restore ordinary subscriptions after promotion.
 - The same store also implements `ISubscriptionRetransmissionStore`. Retransmission state is mirrored asynchronously through a non-blocking background drain: `NextSequenceNumber`, sent `NotificationMessage` entries, acknowledgements, and deletes are coalesced and persisted so `Republish` can continue after failover without blocking the publishing path.
-- `IContinuationPointStore` mirrors the generic Browse continuation envelope.
-- `IHistoryContinuationPointStore` separately persists versioned, protected
+- `IContinuationPointStore` mirrors only the Browse continuation envelope.
+- `IHistoryContinuationPointStore` is the only store of HistoryRead continuation
+  points. It persists versioned, protected
   HistoryRead state for providers that expose a stable
   `IHistorianProviderIdentity` and portable resume tokens. Persistence is
   awaited before the continuation point is returned, and restore atomically

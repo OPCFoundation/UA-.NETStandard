@@ -1271,22 +1271,12 @@ namespace Opc.Ua.Server.Tests
                 return inner.RestoreBrowse(continuationPoint);
             }
 
-            public void SaveHistory(OperationContext context, IHistoryContinuationPoint continuationPoint)
-            {
-                inner.SaveHistory(context, continuationPoint);
-            }
-
             public ValueTask SaveHistoryAsync(
                 OperationContext context,
                 IHistoryContinuationPoint continuationPoint,
                 CancellationToken cancellationToken = default)
             {
                 return inner.SaveHistoryAsync(context, continuationPoint, cancellationToken);
-            }
-
-            public IHistoryContinuationPoint? RestoreHistory(OperationContext context, ByteString continuationPoint)
-            {
-                return inner.RestoreHistory(context, continuationPoint);
             }
 
             public bool ReleaseHistory(ByteString continuationPoint)

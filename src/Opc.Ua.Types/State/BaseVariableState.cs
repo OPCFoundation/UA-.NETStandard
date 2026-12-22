@@ -2141,7 +2141,12 @@ namespace Opc.Ua
                 ServiceResult serviceResult = result.Result ?? ServiceResult.Good;
                 if (ServiceResult.IsBad(serviceResult))
                 {
-                    // a failed read keeps the source timestamp the source reported.
+                    // a failed read keeps the source timestamp the source reported. The result
+                    // says that it is no sample, which the timestamp alone would suggest.
+                    if (result.SourceTimestamp != DateTimeUtc.MinValue)
+                    {
+                        serviceResult = serviceResult.ToFailedRead();
+                    }
                     return (serviceResult, new DataValue(
                         Variant.Null,
                         serviceResult.StatusCode,

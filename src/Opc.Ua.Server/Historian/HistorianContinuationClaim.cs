@@ -139,9 +139,12 @@ namespace Opc.Ua.Server.Historian
                 }
                 catch (Exception persistenceFailure) when (persistenceFailure is not OutOfMemoryException)
                 {
+                    bool restoredOnlyLocally;
                     try
                     {
-                        HistoryContinuationPointExtensions.SaveHistory(continuationPoints, operationContext, state);
+                        restoredOnlyLocally = await HistoryContinuationPointExtensions
+                            .SaveHistoryLocallyAsync(continuationPoints, operationContext, state)
+                            .ConfigureAwait(false);
                     }
                     catch (Exception localFailure) when (localFailure is not OutOfMemoryException)
                     {
@@ -150,7 +153,12 @@ namespace Opc.Ua.Server.Historian
                             persistenceFailure,
                             localFailure);
                     }
-                    logger?.HistoryContinuationRestoredOnlyLocally();
+                    // A custom store took the point again and may have persisted it; only the built-in
+                    // local fallback loses durability.
+                    if (restoredOnlyLocally)
+                    {
+                        logger?.HistoryContinuationRestoredOnlyLocally();
+                    }
                     return;
                 }
                 state.Dispose();

@@ -830,10 +830,11 @@ namespace Opc.Ua.Server.Tests.Historian
             Assert.That(
                 exception.StatusCode,
                 Is.EqualTo(StatusCodes.BadCommunicationError));
-            Assert.That(continuationPoints.AsyncSaveAttempts, Is.EqualTo(1));
+            // A custom store has no local-only save: the fallback saves the original state through it again.
+            Assert.That(continuationPoints.AsyncSaveAttempts, Is.EqualTo(2));
             Assert.That(continuationPoints.LocalSaveCount, Is.EqualTo(2));
             Assert.That(continuationPoints.Contains(oldId), Is.True);
-            Assert.That(continuationPoints.AsyncSavedPoints, Has.Count.EqualTo(1));
+            Assert.That(continuationPoints.AsyncSavedPoints, Has.Count.EqualTo(2));
             Assert.That(
                 continuationPoints.AsyncSavedPoints[0].Id,
                 Is.EqualTo(oldId));
@@ -841,15 +842,82 @@ namespace Opc.Ua.Server.Tests.Historian
                 continuationPoints.AsyncSavedPoints[0],
                 Is.Not.SameAs(originalState));
             Assert.That(
+                continuationPoints.AsyncSavedPoints[1],
+                Is.SameAs(originalState));
+            Assert.That(
                 continuationPoints.Peek(oldId),
                 Is.SameAs(originalState));
         }
 
         /// <summary>
-        /// A successful local fallback retains the original state and reports the lost durable restoration.
+        /// The built-in store, used directly or through a delegating wrapper, keeps the original state
+        /// locally after the durable restoration fails and reports the lost durability.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task LocalRestorationFallbackLogsDegradedDurabilityAsync(bool wrapped)
+        {
+            var namespaceUris = new NamespaceTable();
+            namespaceUris.Append("urn:test:history-continuation");
+            var codec = new Mock<IHistoryContinuationPointCodec>();
+            codec.Setup(value => value.EncodeAsync(
+                    It.IsAny<NodeId>(), It.IsAny<IHistoryContinuationPoint>(), It.IsAny<CancellationToken>()))
+                .Throws(new IOException("Durable restoration failed."));
+            var store = new Mock<IHistoryContinuationPointStore>();
+            var points = new SessionContinuationPoints(
+                () => new NodeId(42, 1),
+                maxBrowse: 10,
+                maxHistory: 10,
+                store: null,
+                historyStore: store.Object,
+                historyCodec: codec.Object,
+                namespaceUris: namespaceUris);
+            var logger = new Mock<ILogger>();
+            logger.Setup(value => value.IsEnabled(LogLevel.Warning)).Returns(true);
+            var provider = new Mock<IHistorianProvider>();
+            HistorianContinuationState state = CreateRawState(provider.Object, new NodeId("built-in-fallback", 1));
+            ISessionContinuationPoints exposed = points;
+            if (wrapped)
+            {
+                var wrapper = new Mock<IDelegatingSessionContinuationPoints>();
+                wrapper.SetupGet(value => value.InnerContinuationPoints).Returns(points);
+                wrapper.Setup(value => value.SaveHistoryAsync(
+                        It.IsAny<OperationContext>(), It.IsAny<IHistoryContinuationPoint>(), It.IsAny<CancellationToken>()))
+                    .Returns<OperationContext, IHistoryContinuationPoint, CancellationToken>(
+                        (context, point, ct) => points.SaveHistoryAsync(context, point, ct));
+                exposed = wrapper.Object;
+            }
+            var claim = new HistorianContinuationClaim(
+                exposed, state, logger.Object, CreateOperationContext(exposed));
+
+            try
+            {
+                await claim.DisposeAsync().ConfigureAwait(false);
+
+                using IHistoryContinuationPoint? restored =
+                    points.RestoreHistory(new ByteString(state.Id.ToByteArray()));
+                Assert.That(restored, Is.SameAs(state));
+                store.Verify(value => value.StoreAsync(
+                    It.IsAny<HistoryContinuationPointEnvelope>(), It.IsAny<CancellationToken>()), Times.Never);
+                logger.Verify(value => value.Log(
+                    LogLevel.Warning,
+                    It.Is<EventId>(id => id.Name == "HistoryContinuationRestoredOnlyLocally"),
+                    It.IsAny<It.IsAnyType>(),
+                    It.IsAny<Exception?>(),
+                    It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
+            }
+            finally
+            {
+                points.Clear();
+            }
+        }
+
+        /// <summary>
+        /// A custom store that takes the original state again after the durable restoration fails may have
+        /// persisted it, so the claim does not report lost durability.
         /// </summary>
         [Test]
-        public async Task LocalRestorationFallbackLogsDegradedDurabilityAsync()
+        public async Task CustomStoreRestorationRetryDoesNotLogDegradedDurabilityAsync()
         {
             var points = new Mock<ISessionContinuationPoints>();
             var logger = new Mock<ILogger>();
@@ -858,11 +926,11 @@ namespace Opc.Ua.Server.Tests.Historian
             HistorianContinuationState state = CreateRawState(provider.Object, new NodeId("fallback", 1));
             IHistoryContinuationPoint? restored = null;
             points.Setup(value => value.SaveHistoryAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<IHistoryContinuationPoint>(), It.IsAny<CancellationToken>()))
+                    It.IsAny<OperationContext>(), It.Is<IHistoryContinuationPoint>(p => !ReferenceEquals(p, state)), It.IsAny<CancellationToken>()))
                 .Callback<OperationContext, IHistoryContinuationPoint, CancellationToken>((_, copy, _) => copy.Dispose())
                 .Throws(new IOException("Durable restoration failed."));
-            points.Setup(value => value.SaveHistory(It.IsAny<OperationContext>(), It.IsAny<IHistoryContinuationPoint>()))
-                .Callback<OperationContext, IHistoryContinuationPoint>((_, value) => restored = value);
+            points.Setup(value => value.SaveHistoryAsync(It.IsAny<OperationContext>(), state, It.IsAny<CancellationToken>()))
+                .Callback<OperationContext, IHistoryContinuationPoint, CancellationToken>((_, value, _) => restored = value);
             var claim = new HistorianContinuationClaim(
                 points.Object, state, logger.Object, CreateOperationContext(points.Object));
 
@@ -873,14 +941,15 @@ namespace Opc.Ua.Server.Tests.Historian
 
                 Assert.That(restored, Is.SameAs(state));
                 points.Verify(value => value.SaveHistoryAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<IHistoryContinuationPoint>(), It.IsAny<CancellationToken>()), Times.Once);
-                points.Verify(value => value.SaveHistory(It.IsAny<OperationContext>(), state), Times.Once);
+                    It.IsAny<OperationContext>(), It.Is<IHistoryContinuationPoint>(p => !ReferenceEquals(p, state)),
+                    It.IsAny<CancellationToken>()), Times.Once);
+                points.Verify(value => value.SaveHistoryAsync(It.IsAny<OperationContext>(), state, It.IsAny<CancellationToken>()), Times.Once);
                 logger.Verify(value => value.Log(
                     LogLevel.Warning,
                     It.Is<EventId>(id => id.Name == "HistoryContinuationRestoredOnlyLocally"),
                     It.IsAny<It.IsAnyType>(),
                     It.IsAny<Exception?>(),
-                    It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
+                    It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Never);
             }
             finally
             {
@@ -904,11 +973,11 @@ namespace Opc.Ua.Server.Tests.Historian
             cursor.Setup(value => value.Dispose()).Throws(disposalFailure);
             state.Ownership.Data = cursor.Object;
             points.Setup(value => value.SaveHistoryAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<IHistoryContinuationPoint>(), It.IsAny<CancellationToken>()))
+                    It.IsAny<OperationContext>(), It.Is<IHistoryContinuationPoint>(p => !ReferenceEquals(p, state)), It.IsAny<CancellationToken>()))
                 .Callback<OperationContext, IHistoryContinuationPoint, CancellationToken>((_, copy, _) => copy.Dispose())
                 .Throws(durableFailure);
-            points.Setup(value => value.SaveHistory(It.IsAny<OperationContext>(), It.IsAny<IHistoryContinuationPoint>()))
-                .Callback<OperationContext, IHistoryContinuationPoint>((_, point) =>
+            points.Setup(value => value.SaveHistoryAsync(It.IsAny<OperationContext>(), state, It.IsAny<CancellationToken>()))
+                .Callback<OperationContext, IHistoryContinuationPoint, CancellationToken>((_, point, _) =>
                 {
                     try
                     {
@@ -932,7 +1001,7 @@ namespace Opc.Ua.Server.Tests.Historian
             Assert.That(failures, Has.Exactly(1).SameAs(localFailure));
             Assert.That(failures, Has.Exactly(1).SameAs(disposalFailure));
             await claim.DisposeAsync().ConfigureAwait(false);
-            points.Verify(value => value.SaveHistory(It.IsAny<OperationContext>(), state), Times.Once);
+            points.Verify(value => value.SaveHistoryAsync(It.IsAny<OperationContext>(), state, It.IsAny<CancellationToken>()), Times.Once);
             cursor.Verify(value => value.Dispose(), Times.Once);
         }
 
@@ -962,7 +1031,7 @@ namespace Opc.Ua.Server.Tests.Historian
                 Assert.That(observed, Is.SameAs(releaseFailure));
                 Assert.That(restored, Is.Not.Null.And.Not.SameAs(state));
                 Assert.That(restored!.Id, Is.EqualTo(state.Id));
-                points.Verify(value => value.SaveHistory(It.IsAny<OperationContext>(), It.IsAny<IHistoryContinuationPoint>()), Times.Never);
+                points.Verify(value => value.SaveHistoryAsync(It.IsAny<OperationContext>(), state, It.IsAny<CancellationToken>()), Times.Never);
                 await claim.DisposeAsync().ConfigureAwait(false);
                 points.Verify(value => value.SaveHistoryAsync(
                     It.IsAny<OperationContext>(), It.IsAny<IHistoryContinuationPoint>(), It.IsAny<CancellationToken>()), Times.Once);
@@ -1104,11 +1173,11 @@ namespace Opc.Ua.Server.Tests.Historian
                     It.IsAny<OperationContext>(), It.IsAny<ByteString>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<IHistoryContinuationPoint?>(state));
             points.Setup(value => value.SaveHistoryAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<IHistoryContinuationPoint>(), It.IsAny<CancellationToken>()))
+                    It.IsAny<OperationContext>(), It.Is<IHistoryContinuationPoint>(p => !ReferenceEquals(p, state)), It.IsAny<CancellationToken>()))
                 .Callback<OperationContext, IHistoryContinuationPoint, CancellationToken>((_, copy, _) => copy.Dispose())
                 .Throws(durableFailure);
-            points.Setup(value => value.SaveHistory(It.IsAny<OperationContext>(), It.IsAny<IHistoryContinuationPoint>()))
-                .Callback<OperationContext, IHistoryContinuationPoint>((_, point) =>
+            points.Setup(value => value.SaveHistoryAsync(It.IsAny<OperationContext>(), state, It.IsAny<CancellationToken>()))
+                .Callback<OperationContext, IHistoryContinuationPoint, CancellationToken>((_, point, _) =>
                 {
                     point.Dispose();
                     throw localFailure;
@@ -1131,7 +1200,7 @@ namespace Opc.Ua.Server.Tests.Historian
             Assert.That(failures, Has.Exactly(1).SameAs(readFailure));
             Assert.That(failures, Has.Exactly(1).SameAs(durableFailure));
             Assert.That(failures, Has.Exactly(1).SameAs(localFailure));
-            points.Verify(value => value.SaveHistory(It.IsAny<OperationContext>(), state), Times.Once);
+            points.Verify(value => value.SaveHistoryAsync(It.IsAny<OperationContext>(), state, It.IsAny<CancellationToken>()), Times.Once);
             cursor.Verify(value => value.Dispose(), Times.Once);
         }
 
@@ -1166,7 +1235,7 @@ namespace Opc.Ua.Server.Tests.Historian
                 .Returns(new ValueTask<IHistoryContinuationPoint?>(state));
             int saveAttempts = 0;
             points.Setup(value => value.SaveHistoryAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<IHistoryContinuationPoint>(), It.IsAny<CancellationToken>()))
+                    It.IsAny<OperationContext>(), It.Is<IHistoryContinuationPoint>(p => !ReferenceEquals(p, state)), It.IsAny<CancellationToken>()))
                 .Returns<OperationContext, IHistoryContinuationPoint, CancellationToken>((_, point, _) =>
                 {
                     point.Dispose();
@@ -1176,8 +1245,8 @@ namespace Opc.Ua.Server.Tests.Historian
                     }
                     throw durableFailure;
                 });
-            points.Setup(value => value.SaveHistory(It.IsAny<OperationContext>(), It.IsAny<IHistoryContinuationPoint>()))
-                .Callback<OperationContext, IHistoryContinuationPoint>((_, point) =>
+            points.Setup(value => value.SaveHistoryAsync(It.IsAny<OperationContext>(), state, It.IsAny<CancellationToken>()))
+                .Callback<OperationContext, IHistoryContinuationPoint, CancellationToken>((_, point, _) =>
                 {
                     point.Dispose();
                     throw localFailure;
@@ -1201,7 +1270,7 @@ namespace Opc.Ua.Server.Tests.Historian
             Assert.That(failures, Has.Exactly(1).SameAs(durableFailure));
             Assert.That(failures, Has.Exactly(1).SameAs(localFailure));
             Assert.That(saveAttempts, Is.EqualTo(2));
-            points.Verify(value => value.SaveHistory(It.IsAny<OperationContext>(), state), Times.Once);
+            points.Verify(value => value.SaveHistoryAsync(It.IsAny<OperationContext>(), state, It.IsAny<CancellationToken>()), Times.Once);
             cursor.Verify(value => value.Dispose(), Times.Once);
         }
 
@@ -1252,7 +1321,7 @@ namespace Opc.Ua.Server.Tests.Historian
                 Assert.That(observed, Is.SameAs(releaseFailure));
                 Assert.That(successor, Is.Not.Null.And.Not.SameAs(state));
                 Assert.That(successor!.Id, Is.Not.EqualTo(state.Id));
-                points.Verify(value => value.SaveHistory(It.IsAny<OperationContext>(), It.IsAny<IHistoryContinuationPoint>()), Times.Never);
+                points.Verify(value => value.SaveHistoryAsync(It.IsAny<OperationContext>(), state, It.IsAny<CancellationToken>()), Times.Never);
                 points.Verify(value => value.SaveHistoryAsync(
                     It.IsAny<OperationContext>(), It.IsAny<IHistoryContinuationPoint>(), It.IsAny<CancellationToken>()), Times.Once);
             }

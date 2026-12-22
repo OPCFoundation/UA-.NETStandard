@@ -1549,7 +1549,7 @@ namespace Opc.Ua.Server.Tests.Historian
         /// Verifies that releasing an empty continuation returns BadContinuationPointInvalid.
         /// </summary>
         [Test]
-        public void ReleaseContinuationPointWithEmptyContinuationReturnsBadContinuationPointInvalid()
+        public async Task ReleaseContinuationPointWithEmptyContinuationReturnsBadContinuationPointInvalidAsync()
         {
             HarnessFixture h = CreateHarness();
             var nodeToRead = new HistoryReadValueId
@@ -1557,8 +1557,8 @@ namespace Opc.Ua.Server.Tests.Historian
                 ContinuationPoint = ByteString.Empty
             };
 
-            ServiceResult error = HistorianDispatcher.ReleaseContinuationPoint(
-                h.SystemContext, nodeToRead);
+            ServiceResult error = await HistorianDispatcher.ReleaseContinuationPointAsync(
+                h.SystemContext, nodeToRead).ConfigureAwait(false);
 
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadContinuationPointInvalid));
         }
@@ -1567,7 +1567,7 @@ namespace Opc.Ua.Server.Tests.Historian
         /// Verifies that releasing an unknown continuation returns BadContinuationPointInvalid.
         /// </summary>
         [Test]
-        public void ReleaseContinuationPointWithUnknownContinuationReturnsBadContinuationPointInvalid()
+        public async Task ReleaseContinuationPointWithUnknownContinuationReturnsBadContinuationPointInvalidAsync()
         {
             HarnessFixture h = CreateHarness();
             var randomCp = new ByteString(Guid.NewGuid().ToByteArray());
@@ -1576,8 +1576,8 @@ namespace Opc.Ua.Server.Tests.Historian
                 ContinuationPoint = randomCp
             };
 
-            ServiceResult error = HistorianDispatcher.ReleaseContinuationPoint(
-                h.SystemContext, nodeToRead);
+            ServiceResult error = await HistorianDispatcher.ReleaseContinuationPointAsync(
+                h.SystemContext, nodeToRead).ConfigureAwait(false);
 
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadContinuationPointInvalid));
         }

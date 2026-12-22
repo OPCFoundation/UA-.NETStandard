@@ -518,7 +518,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Base Info Server Capabilities | 044")]
-        [Ignore("Server defect: AddApplication accepts a blank ApplicationUri.")]
         public async Task AddApplicationWithBlankUriFailsAsync()
         {
             await AssertAddApplicationInvalidAsync(" ").ConfigureAwait(false);
@@ -535,7 +534,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Base Info Server Capabilities | 046")]
-        [Ignore("Server defect: AddApplication accepts an ApplicationUri that is not a URI.")]
         public async Task AddApplicationWithInvalidUriFailsAsync()
         {
             await AssertAddApplicationInvalidAsync("not.a.uri").ConfigureAwait(false);
@@ -600,7 +598,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Base Info Server Capabilities | 050")]
-        [Ignore("Server defect: AddApplication accepts 4096 random characters as ApplicationUri.")]
         public async Task AddApplicationWithLongRandomUriFailsAsync()
         {
             await AssertAddApplicationInvalidAsync(RandomString(4096)).ConfigureAwait(false);
@@ -750,7 +747,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Base Info Server Capabilities | 062")]
-        [Ignore("Server defect: AddEndpoint accepts EndpointUrls that are not URLs.")]
         public async Task AddEndpointWithInvalidUrlFailsAsync()
         {
             foreach (string url in new[] { "localhost", "tcp.opc://localhost:4840", "://:4840", "& ping localhost" })
@@ -821,7 +817,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Base Info Server Capabilities | 067")]
-        [Ignore("Server defect: AddEndpoint accepts 4096 random characters as EndpointUrl.")]
         public async Task AddEndpointWithLongRandomUrlFailsAsync()
         {
             await AssertAddEndpointInvalidAsync(RandomString(4096)).ConfigureAwait(false);

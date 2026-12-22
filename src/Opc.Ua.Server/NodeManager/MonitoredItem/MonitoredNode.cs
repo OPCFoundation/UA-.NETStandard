@@ -2622,7 +2622,9 @@ namespace Opc.Ua.Server
                 value,
                 cancellationToken).ConfigureAwait(false);
 
-            if (ServiceResult.IsBad(error))
+            // a failed read has no SourceTimestamp and is reported as the error alone; a value
+            // with a Bad StatusCode keeps its SourceTimestamp, so an aggregate can place it.
+            if (ServiceResult.IsBad(error) && value.SourceTimestamp == DateTimeUtc.MinValue)
             {
                 value = default;
             }

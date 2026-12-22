@@ -161,6 +161,13 @@ namespace Opc.Ua.PubSub.Encoding.Uadp
         /// further chunk NetworkMessage takes a reserved one. When
         /// <c>null</c> the chunks continue from the SequenceNumber of
         /// <paramref name="frame"/>.</param>
+        /// <param name="reserveNetworkMessageNumbers">Reserves the given
+        /// number of consecutive NetworkMessageNumbers of the current
+        /// PublishingInterval and returns the first one, so the chunk
+        /// NetworkMessages after the first one do not reuse a number the
+        /// WriterGroup gives to a later NetworkMessage. When <c>null</c> the
+        /// chunks continue from the NetworkMessageNumber of
+        /// <paramref name="frame"/>.</param>
         /// <returns>The chunk NetworkMessages, or <c>null</c> when the frame
         /// is not an unsecured DataSetMessage NetworkMessage that can be
         /// split.</returns>
@@ -173,7 +180,8 @@ namespace Opc.Ua.PubSub.Encoding.Uadp
             int securityOverhead,
             bool securityEnabled,
             ushort fallbackSequenceNumber,
-            Func<int, ushort>? reserveNetworkSequenceNumbers = null)
+            Func<int, ushort>? reserveNetworkSequenceNumbers = null,
+            Func<int, ushort>? reserveNetworkMessageNumbers = null)
         {
             if (!UadpDecoder.TryReadPrefix(frame, out UadpPrefixInfo info) ||
                 info.ChunkMessage ||
@@ -250,7 +258,8 @@ namespace Opc.Ua.PubSub.Encoding.Uadp
                     payloadOffsets.Add(prefix.Length);
                 }
             }
-            NumberChunkNetworkMessages(frames, span, info, reserveNetworkSequenceNumbers);
+            NumberChunkNetworkMessages(
+                frames, span, info, reserveNetworkSequenceNumbers, reserveNetworkMessageNumbers);
             var result = new List<UadpChunkFrame>(frames.Count);
             for (int i = 0; i < frames.Count; i++)
             {
@@ -271,7 +280,8 @@ namespace Opc.Ua.PubSub.Encoding.Uadp
             List<byte[]> chunks,
             ReadOnlySpan<byte> frame,
             in UadpPrefixInfo info,
-            Func<int, ushort>? reserveNetworkSequenceNumbers)
+            Func<int, ushort>? reserveNetworkSequenceNumbers,
+            Func<int, ushort>? reserveNetworkMessageNumbers)
         {
             if (chunks.Count < 2)
             {
@@ -296,13 +306,15 @@ namespace Opc.Ua.PubSub.Encoding.Uadp
             }
             if (info.NetworkMessageNumberOffset >= 0)
             {
-                ushort first = BinaryPrimitives.ReadUInt16LittleEndian(
-                    frame[info.NetworkMessageNumberOffset..]);
+                ushort next = reserveNetworkMessageNumbers is null
+                    ? unchecked((ushort)(BinaryPrimitives.ReadUInt16LittleEndian(
+                        frame[info.NetworkMessageNumberOffset..]) + 1))
+                    : reserveNetworkMessageNumbers(chunks.Count - 1);
                 for (int i = 1; i < chunks.Count; i++)
                 {
                     BinaryPrimitives.WriteUInt16LittleEndian(
-                        chunks[i].AsSpan(info.NetworkMessageNumberOffset + shift),
-                        unchecked((ushort)(first + i)));
+                        chunks[i].AsSpan(info.NetworkMessageNumberOffset + shift), next);
+                    next = unchecked((ushort)(next + 1));
                 }
             }
         }

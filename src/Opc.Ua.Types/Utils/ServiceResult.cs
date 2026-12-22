@@ -639,6 +639,28 @@ namespace Opc.Ua
         public ServiceResult? InnerResult { get; private set; }
 
         /// <summary>
+        /// Whether the result is the error of a failed Value read, as opposed to the Bad
+        /// StatusCode of a value that was read. Both can come with a SourceTimestamp, but only
+        /// the latter is a sample of the value.
+        /// </summary>
+        internal bool IsFailedRead { get; private set; }
+
+        /// <summary>
+        /// Returns a copy of the result with <see cref="IsFailedRead"/> set. The result itself may
+        /// be shared, so it is not changed.
+        /// </summary>
+        internal ServiceResult ToFailedRead()
+        {
+            if (IsFailedRead)
+            {
+                return this;
+            }
+            var copy = (ServiceResult)MemberwiseClone();
+            copy.IsFailedRead = true;
+            return copy;
+        }
+
+        /// <summary>
         /// Converts the value to a human readable string.
         /// </summary>
         public override string ToString()

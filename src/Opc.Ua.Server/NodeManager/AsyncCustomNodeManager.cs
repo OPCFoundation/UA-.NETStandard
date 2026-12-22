@@ -6118,7 +6118,7 @@ namespace Opc.Ua.Server
                             .ConfigureAwait(false);
                     }
 
-                    value = StampReadTimestamps(nodeToRead.AttributeId, value, readTime);
+                    value = StampReadTimestamps(nodeToRead.AttributeId, value, error, readTime);
                     if (servedFromCacheAt != DateTimeUtc.MinValue)
                     {
                         // a cached value shows when the server received it, also when the
@@ -6254,13 +6254,26 @@ namespace Opc.Ua.Server
         /// keeps ServerTimestamp aligned with SourceTimestamp (issue #2771); a
         /// stored/static value is verified now, so ServerTimestamp is stamped with the
         /// current read time to keep it within the requested MaxAge.
+        /// A failed read gets no SourceTimestamp the source did not report: it is no sample of
+        /// the value, and an aggregate monitored item that samples through this read reports it
+        /// as a sampling error instead of passing it to its calculator. A value with a Bad
+        /// StatusCode has the SourceTimestamp of the variable.
         /// </remarks>
-        private static DataValue StampReadTimestamps(uint attributeId, DataValue value, DateTimeUtc readTime)
+        private static DataValue StampReadTimestamps(
+            uint attributeId,
+            DataValue value,
+            ServiceResult? error,
+            DateTimeUtc readTime)
         {
             if (attributeId == Attributes.Value)
             {
                 if (value.SourceTimestamp == DateTimeUtc.MinValue)
                 {
+                    if (ServiceResult.IsBad(error))
+                    {
+                        return value.WithServerTimestamp(readTime);
+                    }
+
                     value = value.WithSourceTimestamp(readTime);
                 }
                 return value.WithServerTimestamp(
@@ -6345,7 +6358,7 @@ namespace Opc.Ua.Server
                 (ServiceResult error, DataValue value) = variable.CompleteValueRead(
                     systemContext, read.Request, results[ii], new DataValue());
                 AttributeMiddlewarePipeline.OnRead(middleware, read.Access, ref value, ref error);
-                value = StampReadTimestamps(Attributes.Value, value, read.ReadTime);
+                value = StampReadTimestamps(Attributes.Value, value, error, read.ReadTime);
 
                 ReadOperation operation = operations.Span[read.Index];
                 operation.SetResult(value, error);
@@ -8636,6 +8649,18 @@ namespace Opc.Ua.Server
                         }
 
                         nodesToProcess.Add((operation, handle ?? new NodeHandle(node.NodeId, node)));
+                        continue;
+                    }
+
+                    // a Variable with a history archive (collecting or paused) whose AccessLevel
+                    // does not allow history updates.
+                    if (node is BaseVariableState readOnlyHistory &&
+                        (readOnlyHistory.AccessLevel & AccessLevels.HistoryRead) != 0 &&
+                        ResolveHistorianProvider(readOnlyHistory) is IHistorianProvider archive &&
+                        await archive.IsHistorizingAsync(readOnlyHistory.NodeId, cancellationToken)
+                            .ConfigureAwait(false))
+                    {
+                        operation.SetResult(result, StatusCodes.BadNotWritable);
                         continue;
                     }
 
@@ -11202,11 +11227,9 @@ namespace Opc.Ua.Server
             ServiceResult error,
             bool failCreation = false)
         {
-            var value = new DataValue(
-                Variant.Null,
-                error.StatusCode,
-                serverTimestamp,
-                serverTimestamp);
+            // an error has no SourceTimestamp: with one, an aggregate monitored item would take
+            // it for a raw value with a Bad StatusCode and pass it to its calculator.
+            DataValue value = DataValue.FromStatusCode(error.StatusCode, serverTimestamp);
             QueueInitialValue(
                 monitoredItem,
                 value,
