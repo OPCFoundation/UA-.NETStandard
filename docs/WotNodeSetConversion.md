@@ -319,6 +319,24 @@ them.
 
 ## Portable identity and preservation semantics
 
+`WotDeclarationCorrespondence.VerifyDirectAffordance` checks an
+`uav:instanceOfDeclaration` assertion on a direct TD property, action, or
+event. Supply the admitted TD's location and occurrence pointer, plus the
+applicable parent TM's exact location, SHA-256 pin, and received bytes. The
+authority must establish the full assignment for that exact TD representation
+and occurrence, including whether an empty assignment is valid under the
+effective model. The verifier checks same-kind declaration pointers and exact
+set equality without doing retrieval or inferring an assignment from names or
+types. An omitted assertion is returned as unknown, not as an empty assignment.
+
+`VerifyForwardComponent` uses the same fact for a forward standard component
+link to an admitted Object TD. The application supplies the exact child TD
+pin and bytes; a correspondence assertion on the link must select a component
+template's `uav:declaration`, not the referenced type. The fact retains both
+document pins even when the role assertion is omitted. It verifies one
+authored edge, not an ancestor path. Custom reference types and declarations
+stored in inherited or imported models are outside this verifier's scope.
+
 The following sections describe generated NodeId identity and the distinct
 measurements used for preserved JSON values.
 
