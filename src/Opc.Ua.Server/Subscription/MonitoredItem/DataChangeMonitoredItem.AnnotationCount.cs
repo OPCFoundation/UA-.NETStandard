@@ -41,11 +41,10 @@ namespace Opc.Ua.Server
                 calculator.StartOfData,
                 calculator.EndOfData));
 
-            // Keep what the queue of the item can hold plus one value that makes it overflow, so
-            // a slow historian cannot grow the list and the client still sees the Overflow bit.
-            if (pending.Intervals.Count > (long)Math.Max(QueueSize, 1) + 1)
+            // Keep what the queue of the item can hold, so a slow historian cannot grow the list.
+            if (pending.Intervals.Count > Math.Max(QueueSize, 1))
             {
-                pending.Intervals.RemoveAt(m_discardOldest ? 0 : pending.Intervals.Count - 2);
+                DiscardPendingInterval(pending.Intervals);
             }
 
             if (!pending.IsReading)
@@ -60,6 +59,23 @@ namespace Opc.Ua.Server
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// Discards an interval like the queue of the item does: the loss is counted, and the
+        /// value next to the discarded one has the Overflow bit (Part 4 §5.13.1.5). The bit is set
+        /// here because the queue can have room again when the counts are queued. A queue with a
+        /// size of 1 reports no overflow (Part 4 §7.38.1).
+        /// </summary>
+        private void DiscardPendingInterval(List<AnnotationInterval> intervals)
+        {
+            int discarded = m_discardOldest ? 0 : intervals.Count - 2;
+            intervals.RemoveAt(discarded);
+            if (QueueSize > 1)
+            {
+                intervals[discarded] = intervals[discarded] with { Overflow = true };
+                QueueOverflowHandler();
+            }
         }
 
         /// <summary>
@@ -214,7 +230,11 @@ namespace Opc.Ua.Server
         private static List<DataValue> CreateBadIntervals(List<AnnotationInterval> intervals, StatusCode error)
         {
             return intervals.ConvertAll(
-                interval => new DataValue(Variant.Null, error, interval.Start, interval.End));
+                interval => new DataValue(
+                    Variant.Null,
+                    interval.Overflow ? error.SetOverflow(true) : error,
+                    interval.Start,
+                    interval.End));
         }
 
         /// <summary>
@@ -243,26 +263,31 @@ namespace Opc.Ua.Server
                     index++;
                 }
 
-                counts.Add(CountAggregateCalculator.CreateAnnotationCountValue(
+                DataValue count = CountAggregateCalculator.CreateAnnotationCountValue(
                     index - first,
                     interval.Start,
                     interval.End,
                     annotations.StartOfData < interval.StartOfData ? annotations.StartOfData : interval.StartOfData,
                     annotations.EndOfData > interval.EndOfData ? annotations.EndOfData : interval.EndOfData,
-                    forward: true).WithServerTimestamp(interval.End));
+                    forward: true).WithServerTimestamp(interval.End);
+                counts.Add(interval.Overflow
+                    ? count.WithStatus(count.StatusCode.SetOverflow(true))
+                    : count);
             }
 
             return counts;
         }
 
         /// <summary>
-        /// A completed interval and the extent of the raw data when it was completed.
+        /// A completed interval, the extent of the raw data when it was completed, and whether a
+        /// neighbouring interval was discarded.
         /// </summary>
         private readonly record struct AnnotationInterval(
             DateTimeUtc Start,
             DateTimeUtc End,
             DateTimeUtc StartOfData,
-            DateTimeUtc EndOfData);
+            DateTimeUtc EndOfData,
+            bool Overflow = false);
 
         /// <summary>
         /// The AnnotationCount intervals of one calculator that wait for their annotations. A

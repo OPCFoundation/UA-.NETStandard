@@ -153,8 +153,8 @@ namespace Opc.Ua.Server.Tests
             List<DataValue> values = await PublishAsync(item, 4, waitFor: s_start.AddMilliseconds(19000))
                 .ConfigureAwait(false);
 
-            // queue size 4: the 5 newest intervals (15 to 19) were kept for the second read.
-            Assert.That(ranges, Is.EqualTo(new[] { s_start, s_start.AddMilliseconds(15000) }));
+            // queue size 4: the 4 newest intervals (16 to 19) were kept for the second read.
+            Assert.That(ranges, Is.EqualTo(new[] { s_start, s_start.AddMilliseconds(16000) }));
             Assert.That(values[^1].SourceTimestamp, Is.EqualTo(s_start.AddMilliseconds(19000)));
             Assert.That(values.Exists(v => v.StatusCode.Overflow), Is.True);
         }
@@ -242,6 +242,82 @@ namespace Opc.Ua.Server.Tests
                 Is.EqualTo(partial));
         }
 
+        /// <summary>
+        /// Intervals discarded while a read is stuck are counted, and the Overflow bit is on the
+        /// value next to them, also when a larger queue has room for all that is left.
+        /// </summary>
+        [TestCase(true, new[] { 0, 16, 17, 18, 19 }, 16)]
+        [TestCase(false, new[] { 0, 1, 2, 3, 19 }, 19)]
+        public async Task DiscardedIntervalsAreReportedAfterQueueGrowsAsync(
+            bool discardOldest,
+            int[] intervals,
+            int overflow)
+        {
+            var reading = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<List<DateTimeUtc>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using DataChangeMonitoredItem item = CreateItem(
+                Source(_ =>
+                {
+                    reading.TrySetResult(true);
+                    return new(release.Task);
+                }),
+                discardOldest: discardOldest);
+            var subscription = new Mock<ISubscription>();
+            Mock<ISubscriptionPublishPipeline> pipeline = subscription.As<ISubscriptionPublishPipeline>();
+            item.SubscriptionCallback = subscription.Object;
+            item.QueueValue(Raw(500), ServiceResult.Good);
+            item.QueueValue(Raw(1500), ServiceResult.Good);
+            await reading.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            for (int i = 2; i <= 20; i++)
+            {
+                item.QueueValue(Raw((i * 1000) + 500), ServiceResult.Good);
+            }
+
+            ServerAggregateFilter filter = CreateFilter(s_start);
+            ServiceResult? modified = item.ModifyAttributes(
+                DiagnosticsMasks.None, TimestampsToReturn.Both, 3, filter, filter, null, 0, 10, discardOldest);
+            release.SetResult([]);
+            List<DataValue> values = await PublishAsync(item, intervals.Length).ConfigureAwait(false);
+
+            Assert.That(ServiceResult.IsGood(modified), Is.True);
+            Assert.That(
+                values.Select(v => v.SourceTimestamp),
+                Is.EqualTo(intervals.Select(i => s_start.AddMilliseconds(i * 1000))));
+            Assert.That(
+                values.FindAll(v => v.StatusCode.Overflow).Select(v => v.SourceTimestamp),
+                Is.EqualTo(new[] { s_start.AddMilliseconds(overflow * 1000) }));
+            pipeline.Verify(value => value.QueueOverflowHandler(), Times.Exactly(15));
+        }
+
+        /// <summary>
+        /// Without a raw value the annotations alone are the data.
+        /// </summary>
+        [Test]
+        public async Task StatusFollowsFromAnnotationsWithoutRawValueAsync()
+        {
+            // publishing ends the intervals, one at a time, as they lie in the past.
+            DateTimeUtc start = new(2024, 1, 1, 0, 0, 0);
+            using DataChangeMonitoredItem item = CreateItem(
+                Source(_ => new([start.AddMilliseconds(1500), start.AddMilliseconds(2500)])),
+                queueSize: 1000,
+                start: start);
+            item.QueueValue(new DataValue(Variant.Null, StatusCodes.BadNoData, start, start), null);
+
+            List<DataValue> values = await PublishAsync(item, 4).ConfigureAwait(false);
+
+            Assert.That(values.Take(4).Select(Count), Is.EqualTo(new int?[] { null, 1, 1, null }));
+            Assert.That(values.Take(4).Select(v => v.StatusCode.CodeBits), Is.EqualTo(new[]
+            {
+                StatusCodes.BadNoData.CodeBits,
+                StatusCodes.Good.CodeBits,
+                StatusCodes.Good.CodeBits,
+                StatusCodes.BadNoData.CodeBits
+            }));
+            Assert.That(
+                values.Skip(1).Take(2).Select(v => v.StatusCode.AggregateBits),
+                Is.All.EqualTo(AggregateBits.Calculated | AggregateBits.Partial));
+        }
+
         private static IAsyncNodeManager Source(Func<DateTimeUtc, ValueTask<List<DateTimeUtc>>> read)
         {
             var nodeManager = new Mock<IAsyncNodeManager>();
@@ -275,16 +351,26 @@ namespace Opc.Ua.Server.Tests
             return nodeManager.Object;
         }
 
-        private DataChangeMonitoredItem CreateItem(IAsyncNodeManager nodeManager, double samplingInterval = 0)
+        private static ServerAggregateFilter CreateFilter(DateTimeUtc start)
         {
-            var filter = new ServerAggregateFilter
+            return new ServerAggregateFilter
             {
                 AggregateType = ObjectIds.AggregateFunction_AnnotationCount,
-                StartTime = s_start,
+                StartTime = start,
                 ProcessingInterval = 1000,
                 AggregateConfiguration = new AggregateConfiguration(),
                 PrimeInitialValue = false
             };
+        }
+
+        private DataChangeMonitoredItem CreateItem(
+            IAsyncNodeManager nodeManager,
+            double samplingInterval = 0,
+            uint queueSize = 4,
+            bool discardOldest = true,
+            DateTimeUtc? start = null)
+        {
+            ServerAggregateFilter filter = CreateFilter(start ?? s_start);
             return new DataChangeMonitoredItem(
                 m_server.Object,
                 nodeManager,
@@ -300,8 +386,8 @@ namespace Opc.Ua.Server.Tests
                 filter,
                 null,
                 samplingInterval,
-                4,
-                true,
+                queueSize,
+                discardOldest,
                 0);
         }
 
