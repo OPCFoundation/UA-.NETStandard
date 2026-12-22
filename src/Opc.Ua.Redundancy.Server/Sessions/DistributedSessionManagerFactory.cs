@@ -44,7 +44,7 @@ namespace Opc.Ua.Redundancy.Server
         }
 
         /// <inheritdoc/>
-        public ISessionManager Create(
+        public SessionManager Create(
             IServerInternal server,
             ApplicationConfiguration configuration,
             TimeProvider timeProvider,

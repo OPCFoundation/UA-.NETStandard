@@ -209,7 +209,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(stale.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadContinuationPointInvalid));
             if (dispose)
             {
-                ISession serverSession = m_server.CurrentInstance.SessionManager.GetSessions()
+                var serverSession = (Session)m_server.CurrentInstance.SessionManager.GetSessions()
                     .Single(candidate => candidate.Id == session.SessionId);
                 serverSession.Dispose();
                 serverSession.Dispose();

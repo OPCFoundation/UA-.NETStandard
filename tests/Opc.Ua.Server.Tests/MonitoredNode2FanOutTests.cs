@@ -420,16 +420,15 @@ namespace Opc.Ua.Server.Tests
 
         private static Mock<ISampledDataChangeMonitoredItem> CreateItem(uint id, uint attributeId)
         {
-            var session = new Mock<ISession>();
             var identity = new Mock<IUserIdentity>();
-            session.Setup(s => s.EffectiveIdentity).Returns(identity.Object);
+            Opc.Ua.Server.Session session = RuntimeSessions.Create(identity.Object);
 
             var item = new Mock<ISampledDataChangeMonitoredItem>();
             item.Setup(m => m.Id).Returns(id);
             item.Setup(m => m.AttributeId).Returns(attributeId);
             item.Setup(m => m.IndexRange).Returns(NumericRange.Null);
             item.Setup(m => m.DataEncoding).Returns(QualifiedName.Null);
-            item.Setup(m => m.Session).Returns(session.Object);
+            item.Setup(m => m.Session).Returns(session);
             item.Setup(m => m.EffectiveIdentity).Returns(identity.Object);
             return item;
         }

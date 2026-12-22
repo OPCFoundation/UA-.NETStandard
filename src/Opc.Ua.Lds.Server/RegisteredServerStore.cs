@@ -188,10 +188,14 @@ namespace Opc.Ua.Lds.Server
             {
                 string uri = server.ServerUri!;
 
-                // semaphore file: if path is set but file is missing, drop the registration
-                bool semaphoreValid = !server.IsOnline || SemaphoreExists(semaphoreFilePath);
+                // Part 4 §7.31: when a semaphore file is provided the isOnline flag is
+                // ignored, the registration lasts while the file exists; a specified
+                // but missing file removes the registration.
+                bool hasSemaphore = !string.IsNullOrEmpty(semaphoreFilePath);
+                bool semaphoreValid = !hasSemaphore || SemaphoreExists(semaphoreFilePath);
+                bool online = hasSemaphore ? semaphoreValid : server.IsOnline;
 
-                if (!server.IsOnline || !semaphoreValid)
+                if (!online)
                 {
                     if (m_byUri.Remove(uri))
                     {
@@ -259,6 +263,14 @@ namespace Opc.Ua.Lds.Server
                 {
                     if (serverUriFilter is { Count: > 0 } &&
                         !serverUriFilter.Contains(e.ServerUri))
+                    {
+                        continue;
+                    }
+
+                    // Part 4 §7.31: the Discovery Server checks that the semaphore file
+                    // exists before it returns the ApplicationDescription (the prune
+                    // timer removes the registration later).
+                    if (!SemaphoreExists(e.SemaphoreFilePath))
                     {
                         continue;
                     }

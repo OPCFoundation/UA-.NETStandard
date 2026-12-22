@@ -724,6 +724,7 @@ namespace Opc.Ua.Gds.Tests
 
         [Test]
         [DependsOnTest(nameof(CreateSigningRequestRsaMinNullParmsAsync), AllowFailure = true)]
+        [Property("Compliance", "GDS Certificate Manager Push Model | 006")]
         public async Task CreateSigningRequestAllParmsAsync()
         {
             await ConnectPushClientAsync(true).ConfigureAwait(false);
@@ -774,6 +775,7 @@ namespace Opc.Ua.Gds.Tests
 
         [Test]
         [DependsOnTest(nameof(CreateSigningRequestNullParmsWithNewPrivateKeyAsync), AllowFailure = true)]
+        [Property("Compliance", "GDS Certificate Manager Push Model | 008")]
         public async Task CreateSigningRequestAllParmsWithNewPrivateKeyAsync()
         {
             await ConnectPushClientAsync(true).ConfigureAwait(false);
@@ -963,6 +965,7 @@ namespace Opc.Ua.Gds.Tests
 
         [Test]
         [DependsOnTest(nameof(UpdateCertificateSelfSignedNoPrivateKeyAsync), AllowFailure = true)]
+        [Property("Compliance", "GDS Certificate Manager Push Model | 008")]
         public async Task UpdateCertificateCASignedRegeneratePrivateKeyAsync()
         {
             await UpdateCertificateCASignedAsync(true).ConfigureAwait(false);
@@ -970,6 +973,7 @@ namespace Opc.Ua.Gds.Tests
 
         [Test]
         [DependsOnTest(nameof(UpdateCertificateCASignedRegeneratePrivateKeyAsync), AllowFailure = true)]
+        [Property("Compliance", "GDS Certificate Manager Push Model | 004")]
         public async Task UpdateCertificateCASignedAsync()
         {
             await UpdateCertificateCASignedAsync(false).ConfigureAwait(false);
@@ -1078,6 +1082,7 @@ namespace Opc.Ua.Gds.Tests
 
         [Test]
         [DependsOnTest(nameof(UpdateCertificateCASignedAsync), AllowFailure = true)]
+        [Property("Compliance", "GDS Certificate Manager Push Model | 015")]
         public async Task UpdateCertificateSelfSignedPFXAsync()
         {
             await UpdateCertificateSelfSignedAsync("PFX").ConfigureAwait(false);
@@ -1085,6 +1090,7 @@ namespace Opc.Ua.Gds.Tests
 
         [Test]
         [DependsOnTest(nameof(UpdateCertificateSelfSignedPFXAsync), AllowFailure = true)]
+        [Property("Compliance", "GDS Certificate Manager Push Model | 015")]
         public async Task UpdateCertificateSelfSignedPEMAsync()
         {
             await UpdateCertificateSelfSignedAsync("PEM").ConfigureAwait(false);
@@ -1674,6 +1680,7 @@ namespace Opc.Ua.Gds.Tests
 
         [Test]
         [DependsOnTest(nameof(PushedCrlDisconnectsRevokedClientAsync), AllowFailure = true)]
+        [Property("Compliance", "GDS Certificate Manager Push Model | 002")]
         public async Task VerifyNoUserAccessAsync()
         {
             await ConnectPushClientAsync(false).ConfigureAwait(false);

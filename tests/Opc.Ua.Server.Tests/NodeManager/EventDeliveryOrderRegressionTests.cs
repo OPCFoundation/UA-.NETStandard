@@ -319,9 +319,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 MinItemsPerEventDeliveryRange = 8
             };
 
-            var secureSession = new Mock<ISession>();
-            secureSession.SetupGet(value => value.EndpointDescription)
-                .Returns(new EndpointDescription { SecurityMode = MessageSecurityMode.SignAndEncrypt });
+            Opc.Ua.Server.Session secureSession = RuntimeSessions.Create(
+                endpoint: new EndpointDescription { SecurityMode = MessageSecurityMode.SignAndEncrypt });
             var queues = new ConcurrentQueue<int>[itemCount];
             for (int ii = 0; ii < itemCount; ii++)
             {
@@ -331,7 +330,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 item.SetupGet(value => value.Id).Returns((uint)ii + 1);
                 if (ii % 2 == 0)
                 {
-                    item.SetupGet(value => value.Session).Returns(secureSession.Object);
+                    item.SetupGet(value => value.Session).Returns(secureSession);
                 }
                 item.Setup(value => value.QueueEvent(It.IsAny<IFilterTarget>()))
                     .Callback<IFilterTarget>(target => queue.Enqueue(Array.IndexOf(events, target)));

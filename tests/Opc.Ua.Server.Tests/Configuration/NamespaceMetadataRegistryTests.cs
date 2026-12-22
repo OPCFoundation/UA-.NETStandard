@@ -1444,17 +1444,17 @@ namespace Opc.Ua.Server.Tests
         {
             var identity = new Mock<IUserIdentity>();
             identity.SetupGet(value => value.GrantedRoleIds).Returns([ObjectIds.WellKnownRole_Anonymous]);
-            var session = new Mock<ISession>();
-            session.SetupGet(value => value.Id).Returns(new NodeId(id, 1));
-            session.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
-            session.SetupGet(value => value.EndpointDescription).Returns(new EndpointDescription
-            {
-                SecurityMode = mode,
-                TransportProfileUri = Profiles.UaTcpTransport
-            });
+            Opc.Ua.Server.Session session = RuntimeSessions.Create(
+                identity.Object,
+                new NodeId(id, 1),
+                new EndpointDescription
+                {
+                    SecurityMode = mode,
+                    TransportProfileUri = Profiles.UaTcpTransport
+                });
             var item = new Mock<ISampledDataChangeMonitoredItem>();
             item.SetupGet(value => value.Id).Returns(id);
-            item.SetupGet(value => value.Session).Returns(session.Object);
+            item.SetupGet(value => value.Session).Returns(session);
             item.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
             item.SetupGet(value => value.AttributeId).Returns(Attributes.Value);
             item.SetupGet(value => value.IndexRange).Returns(NumericRange.Null);

@@ -349,10 +349,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     });
                 }
                 m_onRead = onRead;
-                var session = new Mock<ISession>();
-                session.SetupGet(s => s.Id).Returns(new NodeId(1));
-                session.SetupGet(s => s.EffectiveIdentity).Returns(new UserIdentity());
-                session.SetupGet(s => s.PreferredLocales).Returns([]);
+                m_session = TestSessions.Create(m_server.Object, new UserIdentity());
+                Opc.Ua.Server.Session session = m_session;
 
                 m_readCounters = new int[itemCount];
                 m_queued = new List<int>[itemCount];
@@ -377,7 +375,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
 
                 m_context = new OperationContext(
-                    new RequestHeader(), null!, RequestType.CreateMonitoredItems, RequestLifetime.None, session.Object);
+                    new RequestHeader(), null!, RequestType.CreateMonitoredItems, RequestLifetime.None, session);
                 m_group = new SamplingGroup(
                     m_server.Object,
                     nodeManager.Object,
@@ -396,7 +394,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     item.SetupGet(m => m.MonitoredItemType).Returns(MonitoredItemTypeMask.DataChange);
                     item.SetupGet(m => m.MonitoringMode).Returns(MonitoringMode.Reporting);
                     item.SetupGet(m => m.SamplingInterval).Returns(interval);
-                    item.SetupGet(m => m.Session).Returns(session.Object);
+                    item.SetupGet(m => m.Session).Returns(session);
                     item.SetupGet(m => m.ManagerHandle).Returns(new NodeHandle { NodeId = new NodeId((uint)index, 1), Index = index });
                     item.Setup(m => m.GetReadValueId()).Returns(() => new ReadValueId
                     {
@@ -475,6 +473,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_group.Dispose();
                 m_context.Dispose();
                 m_queueFactory.Dispose();
+                m_session.Dispose();
             }
 
             private async Task ReadAsync(ReadOnlyMemory<ReadOperation> operations)
@@ -497,6 +496,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private delegate void QueueValueCallback(in DataValue value, ServiceResult error);
 
             private readonly Mock<IServerInternal> m_server;
+            private readonly Opc.Ua.Server.Session m_session;
             private readonly MonitoredItemQueueFactory m_queueFactory;
             private readonly Func<int, Task> m_onRead;
             private readonly OperationContext m_context;
