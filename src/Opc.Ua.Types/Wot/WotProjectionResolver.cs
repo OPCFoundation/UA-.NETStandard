@@ -193,7 +193,8 @@ namespace Opc.Ua.Wot
             try
             {
                 string projectionOrigin = documentLocation ?? projectionDocument.Id ?? string.Empty;
-                if (!ValidateContexts(projectionDocument, diagnostics) ||
+                if (!RejectUncapturedMemberBindings(projection, diagnostics, cancellationToken) ||
+                    !ValidateContexts(projectionDocument, diagnostics) ||
                     !ValidatePredicateIdentities(projectionDocument, projection, projectionOrigin, diagnostics) ||
                     !ValidateSecurityDefinitions(projectionDocument, context.Options.MaxDepth, diagnostics))
                 {

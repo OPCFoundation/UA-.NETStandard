@@ -161,6 +161,15 @@ results 7, 10 and 13 as applicable) and
 [`CTT-WOTC-VERSION-103`][wot-captured-source-ctt] (expected result 4), not live
 retrieval, Refresh, or service authorization.
 
+`WotProjectionResolver.ResolveCapturedCompositionAsync` takes caller-authorized
+captured TDs with original document locations, authenticated publication facts,
+and exact bytes. It checks each manifest pin and the matching Incremental or
+SemVer requirements before resolving direct read-only HTTP(S) scalar member
+bindings. It does not retrieve sources or forms. Contributing captures retain
+their original property pointers and verified source links. Nested plans,
+inherited links, local composition and declaration repeats require separate
+support and are not admitted by this path.
+
 ### DataType declaration inputs
 
 Stored definitions can be referenced by graph identity, qualified name, or
