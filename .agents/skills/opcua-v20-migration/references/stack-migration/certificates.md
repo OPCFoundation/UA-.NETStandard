@@ -319,7 +319,7 @@ The following static factory methods remain `[Obsolete]` forwarders and emit
 | `CertificateFactory.RevokeCertificate(...)` | `DefaultCertificateIssuer.Instance.RevokeCertificates(...)` |
 | `CertificateFactory.CreateCertificateWithPEMPrivateKey(...)` | `DefaultCertificateFactory.Instance.CreateWithPEMPrivateKey(...)` |
 | `CertificateFactory.CreateCertificateWithPrivateKey(...)` | `DefaultCertificateFactory.Instance.CreateWithPrivateKey(...)` |
-| `CertificateStoreType.RegisterCertificateStoreType(...)` | Register `ICertificateStoreProvider` through dependency injection or pass it to `CertificateManager`. This obsolete registration API is not a factory forwarder. |
+| `CertificateStoreType.RegisterCertificateStoreType(...)` | Register `ICertificateStoreProvider` through dependency injection or pass it to `CertificateManager`. Without dependency injection, add it to `ApplicationInstance.CertificateStoreProviders` or `ApplicationConfiguration.CertificateStoreProviders`, or pass it to `ApplicationConfiguration.LoadWithStoreProvidersAsync` (2.0.5 and later). The registration API is removed in 2.1. |
 
 #### Removed certificate APIs
 

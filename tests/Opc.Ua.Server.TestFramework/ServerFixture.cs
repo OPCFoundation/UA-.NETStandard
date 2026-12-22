@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
@@ -58,6 +59,13 @@ namespace Opc.Ua.Server.TestFramework
             Utils.TraceMasks.Information;
 
         public bool SecurityNone { get; set; }
+
+        /// <summary>
+        /// Store providers of custom certificate store types, passed to the application instance
+        /// before the configuration is built, so the certificate manager it creates receives them.
+        /// </summary>
+        public IList<ICertificateStoreProvider> CertificateStoreProviders { get; } = [];
+
         public string UriScheme { get; set; } = Utils.UriSchemeOpcTcp;
 
         /// <summary>
@@ -115,11 +123,16 @@ namespace Opc.Ua.Server.TestFramework
 
         public async Task LoadConfigurationAsync(string? pkiRoot = null)
         {
-            Application = new ApplicationInstance(m_telemetry)
+            var application = new ApplicationInstance(m_telemetry)
             {
                 ApplicationName = typeof(T).Name,
                 ApplicationType = ApplicationType.Server
             };
+            foreach (ICertificateStoreProvider storeProvider in CertificateStoreProviders)
+            {
+                application.CertificateStoreProviders.Add(storeProvider);
+            }
+            Application = application;
 
             // create the application configuration. Use temp path for cert stores.
             pkiRoot ??= Path.GetTempPath() + Path.GetRandomFileName();

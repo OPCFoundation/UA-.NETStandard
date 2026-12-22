@@ -122,7 +122,7 @@ namespace Opc.Ua
             {
                 throw new ArgumentException("Store path must not be null or empty.", nameof(storePath));
             }
-            storeType ??= ResolveStoreType(storePath);
+            storeType = ResolveStoreType(storePath, storeType);
 
             ICertificateStore store = CertificateStoreIdentifier.CreateStore(storeType, m_telemetry, m_storeProviders);
             try
@@ -409,6 +409,29 @@ namespace Opc.Ua
             return CertificateStoreIdentifier.DetermineStoreType(
                 storePath,
                 m_storeProviders.Where(static provider => provider is not DirectoryStoreProvider));
+        }
+
+        /// <summary>
+        /// Resolves the store type to open a path with: infers it when none is given, and lets a
+        /// path-specific provider claim a path typed <see cref="CertificateStoreType.Directory"/>,
+        /// which is also the type a configuration infers for a path it does not recognize.
+        /// </summary>
+        /// <remarks>
+        /// An explicit Directory that no provider claims stays Directory, even for a path the
+        /// built-in inference would map to another type.
+        /// </remarks>
+        internal string ResolveStoreType(string storePath, string? storeType)
+        {
+            if (storeType == null)
+            {
+                return ResolveStoreType(storePath);
+            }
+            if (storeType == CertificateStoreType.Directory)
+            {
+                return CertificateStoreProviderResolver.FindClaimingStoreType(storePath, m_storeProviders) ??
+                    CertificateStoreType.Directory;
+            }
+            return storeType;
         }
 
         /// <summary>
@@ -1083,9 +1106,11 @@ namespace Opc.Ua
             }
             try
             {
-                string storeType = string.IsNullOrEmpty(identifier.StoreType)
-                    ? ResolveStoreType(identifier.StorePath!)
-                    : identifier.StoreType!;
+                // Resolve the type the way OpenCertificateStore does, so a provider that
+                // claims a path typed Directory is never served from a snapshot.
+                string storeType = ResolveStoreType(
+                    identifier.StorePath!,
+                    string.IsNullOrEmpty(identifier.StoreType) ? null : identifier.StoreType);
                 if (storeType != CertificateStoreType.Directory)
                 {
                     return null;
@@ -2163,6 +2188,12 @@ namespace Opc.Ua
         /// replacement of a key file could go unnoticed.
         /// </summary>
         private static readonly TimeSpan kLoadedKeyMaxAge = TimeSpan.FromSeconds(30);
+
+        /// <summary>
+        /// The store providers this manager opens stores through.
+        /// </summary>
+        internal IReadOnlyList<ICertificateStoreProvider> StoreProviders => m_storeProviders;
+
         private readonly List<ICertificateStoreProvider> m_storeProviders;
         private readonly CertificateChangeSubject m_changeSubject;
         private readonly ITelemetryContext m_telemetry;
