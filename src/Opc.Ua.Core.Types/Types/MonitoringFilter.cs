@@ -865,6 +865,16 @@ namespace Opc.Ua
         /// </remarks>
         public Result Validate(IFilterContext context)
         {
+            return Validate(context, retainSuccessfulSelectClauseResults: false);
+        }
+
+        /// <summary>
+        /// Validates the filter, optionally retaining one result per select clause when
+        /// every select clause is valid and the filter is valid, so that an admitted
+        /// monitored item can report one Good status per requested select clause.
+        /// </summary>
+        internal Result Validate(IFilterContext context, bool retainSuccessfulSelectClauseResults)
+        {
             var result = new Result();
 
             // check for top level error (Part 4 §7.22.3 Table 143: at least one valid
@@ -921,7 +931,7 @@ namespace Opc.Ua
 
                 // clause ok.
                 anyValid = true;
-                result.SelectClauseResults.Add(null!); // intentional null sentinel: List is cleared if no errors, otherwise non-null entries indicate failures
+                result.SelectClauseResults.Add(null!); // intentional null sentinel: a null entry represents Good
             }
 
             // Part 4 §7.22.3: errors in individual select clauses are reported per clause in
@@ -931,10 +941,6 @@ namespace Opc.Ua
             {
                 result.Status = StatusCodes.BadEventFilterInvalid;
             }
-            else if (!error)
-            {
-                result.SelectClauseResults.Clear();
-            }
 
             // validate where clause.
             result.WhereClauseResult = m_whereClause.Validate(context);
@@ -942,6 +948,14 @@ namespace Opc.Ua
             if (ServiceResult.IsBad(result.WhereClauseResult.Status))
             {
                 result.Status = StatusCodes.BadEventFilterInvalid;
+            }
+
+            // Part 4 §7.22.3 Table 144: when an EventFilterResult is returned for an admitted
+            // item it carries one status per select clause; otherwise all-Good results are
+            // omitted so callers keep the previous empty-result behavior.
+            if (!error && (!retainSuccessfulSelectClauseResults || ServiceResult.IsBad(result.Status)))
+            {
+                result.SelectClauseResults.Clear();
             }
 
             return result;

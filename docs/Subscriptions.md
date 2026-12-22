@@ -216,6 +216,12 @@ other modelled event types, or any custom
 `SimpleAttributeOperand`-based filter; see
 [Alarms and Conditions](AlarmsAndConditions.md).
 
+For an event item the SDK server creates, the `CreateMonitoredItems`
+result includes an `EventFilterResult` with one status per select clause,
+in request order, including when every clause is valid (OPC 10000-4
+§7.22.3). `ModifyMonitoredItems` still returns a filter result only when a
+select or where clause is rejected.
+
 ### Composing streams
 
 `StreamingSubscriptionExtensions` ships four LINQ-style helpers

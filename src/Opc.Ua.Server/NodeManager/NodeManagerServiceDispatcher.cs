@@ -3393,7 +3393,8 @@ namespace Opc.Ua.Server
 
                     // validate the event filter.
                     EventFilter.Result result = filter!.Validate(
-                        new FilterContext(Server.NamespaceUris, Server.TypeTree, context, Server.Telemetry));
+                        new FilterContext(Server.NamespaceUris, Server.TypeTree, context, Server.Telemetry),
+                        retainSuccessfulSelectClauseResults: true);
 
                     if (ServiceResult.IsBad(result.Status))
                     {
@@ -3489,6 +3490,13 @@ namespace Opc.Ua.Server
                     }
                     monitoredItems[ii] = monitoredItem;
                     errors[ii] = StatusCodes.Good;
+
+                    // Part 4 §7.22.3 Table 144: an admitted item reports one ordered status per
+                    // select clause, including when every clause is valid.
+                    filterResults[ii] ??= result.ToEventFilterResult(
+                        context.DiagnosticsMask,
+                        context.StringTable,
+                        m_logger);
                 }
             }
         }
