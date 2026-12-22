@@ -3004,7 +3004,8 @@ namespace Opc.Ua.PubSub.Connections
                     RefuseUnsecuredMessage();
                     return;
                 }
-                preEncoded = TryEncodeWithinLimit(uadp, context, maxNetworkMessageSize);
+                preEncoded = await TryEncodeWithinLimitAsync(
+                    uadp, encoder, context, maxNetworkMessageSize, cancellationToken).ConfigureAwait(false);
                 if (preEncoded is null)
                 {
                     await SendOversizedAsync(
@@ -3046,7 +3047,7 @@ namespace Opc.Ua.PubSub.Connections
         /// the connection. Returns <see langword="null"/>, and the message must not be
         /// sent, when the connection requires message security that the message
         /// cannot carry. <paramref name="preEncoded"/> is the encoding from
-        /// <see cref="TryEncodeWithinLimit"/> when the size was checked before.
+        /// <see cref="TryEncodeWithinLimitAsync"/> when the size was checked before.
         /// </summary>
         private async ValueTask<ReadOnlyMemory<byte>?> EncodeOutboundAsync(
             PubSubNetworkMessage networkMessage,
@@ -3070,7 +3071,7 @@ namespace Opc.Ua.PubSub.Connections
                 RefuseUnsecuredMessage();
                 return null;
             }
-            if (preEncoded is EncodedUadpFrame frame && encoder is UadpEncoder)
+            if (preEncoded is EncodedUadpFrame frame)
             {
                 CountSentUadpMessage(networkMessage, context);
                 return frame.Frame;
@@ -3095,8 +3096,8 @@ namespace Opc.Ua.PubSub.Connections
         }
 
         /// <summary>
-        /// Counts a UADP NetworkMessage that was encoded without the
-        /// <see cref="UadpEncoder"/> entry point that counts it.
+        /// Counts a UADP NetworkMessage that was encoded before its size was
+        /// checked, which does not count it.
         /// </summary>
         private static void CountSentUadpMessage(
             PubSubNetworkMessage message,
@@ -3163,10 +3164,12 @@ namespace Opc.Ua.PubSub.Connections
         /// NetworkMessage of <paramref name="maxNetworkMessageSize"/> once it
         /// is secured, or cannot be encoded as one NetworkMessage.
         /// </summary>
-        private EncodedUadpFrame? TryEncodeWithinLimit(
+        private async ValueTask<EncodedUadpFrame?> TryEncodeWithinLimitAsync(
             UadpNetworkMessage message,
+            INetworkMessageEncoder encoder,
             PubSubNetworkMessageContext context,
-            int maxNetworkMessageSize)
+            int maxNetworkMessageSize,
+            CancellationToken cancellationToken)
         {
             bool hasPayloadHeader =
                 (message.ContentMask & UadpNetworkMessageContentMask.PayloadHeader) != 0;
@@ -3176,7 +3179,8 @@ namespace Opc.Ua.PubSub.Connections
             }
             try
             {
-                EncodedUadpFrame encoded = EncodeUadpFrame(message, context);
+                EncodedUadpFrame encoded = await EncodeUadpFrameAsync(
+                    message, encoder, context, cancellationToken).ConfigureAwait(false);
                 int overhead = m_securityWrapper is null ? 0 : GetSecurityOverhead(m_securityWrapper);
                 return encoded.Frame.Length + overhead <= maxNetworkMessageSize ? encoded : null;
             }
@@ -3195,15 +3199,56 @@ namespace Opc.Ua.PubSub.Connections
         /// flags it is sent with: a secured message sets the SecurityEnabled
         /// bit, which can add the ExtendedFlags1 byte.
         /// </summary>
-        private EncodedUadpFrame EncodeUadpFrame(
+        private async ValueTask<EncodedUadpFrame> EncodeUadpFrameAsync(
             UadpNetworkMessage message,
-            PubSubNetworkMessageContext context)
+            INetworkMessageEncoder encoder,
+            PubSubNetworkMessageContext context,
+            CancellationToken cancellationToken)
         {
-            int payloadOffset;
-            ReadOnlyMemory<byte> frame = m_securityWrapper is null
-                ? UadpEncoder.EncodeData(message, context, out payloadOffset)
-                : UadpEncoder.EncodeWithSecurityBoundary(message, context, out payloadOffset);
-            return new EncodedUadpFrame(frame, payloadOffset);
+            if (m_securityWrapper is not null)
+            {
+                ReadOnlyMemory<byte> secured = UadpEncoder.EncodeWithSecurityBoundary(
+                    message, context, out int securedOffset);
+                return new EncodedUadpFrame(secured, securedOffset);
+            }
+            if (encoder is UadpEncoder)
+            {
+                byte[] frame = UadpEncoder.EncodeData(message, context, out int payloadOffset);
+                return new EncodedUadpFrame(frame, payloadOffset);
+            }
+            ReadOnlyMemory<byte> encoded = await EncodeCleartextAsync(message, encoder, context, cancellationToken)
+                .ConfigureAwait(false);
+            return new EncodedUadpFrame(
+                encoded,
+                UadpDecoder.TryReadPrefix(encoded, out UadpPrefixInfo prefix) ? prefix.PrefixLength : 0);
+        }
+
+        /// <summary>
+        /// Encodes <paramref name="message"/> in cleartext without counting it.
+        /// An unsecured connection uses the registered encoder, because an
+        /// application can register its own one, for example to supply the
+        /// namespaces and structured DataTypes of its fields. As before, message
+        /// security is only applied to the frames of <see cref="UadpEncoder"/>.
+        /// </summary>
+        private ValueTask<ReadOnlyMemory<byte>> EncodeCleartextAsync(
+            UadpNetworkMessage message,
+            INetworkMessageEncoder encoder,
+            PubSubNetworkMessageContext context,
+            CancellationToken cancellationToken)
+        {
+            if (m_securityWrapper is not null || encoder is UadpEncoder)
+            {
+                return new ValueTask<ReadOnlyMemory<byte>>(UadpEncoder.EncodeData(message, context));
+            }
+            // The encoder counts every message it encodes, also those that are
+            // only measured or split; the sender counts what it sends instead.
+            var uncounted = new PubSubNetworkMessageContext(
+                context.MessageContext,
+                context.MetaDataRegistry,
+                new PubSubDiagnostics(PubSubDiagnosticsLevel.Low, context.TimeProvider),
+                context.TimeProvider,
+                context.UadpActionFieldEncoding);
+            return encoder.EncodeAsync(message, uncounted, cancellationToken);
         }
 
         /// <summary>
@@ -3238,7 +3283,15 @@ namespace Opc.Ua.PubSub.Connections
                 (message.ContentMask & UadpNetworkMessageContentMask.PayloadHeader) == 0)
             {
                 await SendChunkedAsync(
-                    transport, message, context, topic, writerGroup, maxNetworkMessageSize, permit, cancellationToken)
+                    transport,
+                    message,
+                    encoder,
+                    context,
+                    topic,
+                    writerGroup,
+                    maxNetworkMessageSize,
+                    permit,
+                    cancellationToken)
                     .ConfigureAwait(false);
                 return;
             }
@@ -3248,8 +3301,11 @@ namespace Opc.Ua.PubSub.Connections
             int[] sizes = new int[dataSetMessages.Count];
             for (int i = 0; i < sizes.Length; i++)
             {
-                EncodedUadpFrame single = EncodeUadpFrame(
-                    message with { DataSetMessages = dataSetMessages.Slice(i, 1) }, context);
+                EncodedUadpFrame single = await EncodeUadpFrameAsync(
+                    message with { DataSetMessages = dataSetMessages.Slice(i, 1) },
+                    encoder,
+                    context,
+                    cancellationToken).ConfigureAwait(false);
                 headerSize = single.PayloadOffset;
                 sizes[i] = single.Frame.Length - single.PayloadOffset;
             }
@@ -3298,7 +3354,15 @@ namespace Opc.Ua.PubSub.Connections
                 if (!fits)
                 {
                     await SendChunkedAsync(
-                        transport, piece, context, topic, writerGroup, maxNetworkMessageSize, permit, cancellationToken)
+                        transport,
+                        piece,
+                        encoder,
+                        context,
+                        topic,
+                        writerGroup,
+                        maxNetworkMessageSize,
+                        permit,
+                        cancellationToken)
                         .ConfigureAwait(false);
                     continue;
                 }
@@ -3323,6 +3387,7 @@ namespace Opc.Ua.PubSub.Connections
         private async ValueTask SendChunkedAsync(
             IPubSubTransport transport,
             UadpNetworkMessage message,
+            INetworkMessageEncoder encoder,
             PubSubNetworkMessageContext context,
             string? topic,
             WriterGroup? writerGroup,
@@ -3339,15 +3404,15 @@ namespace Opc.Ua.PubSub.Connections
             IReadOnlyList<UadpChunkFrame> chunkFrames;
             try
             {
-                chunkFrames = UadpEncoder.EncodeChunks(
+                chunkFrames = await UadpEncoder.EncodeChunksAsync(
                     message,
-                    context,
+                    single => EncodeCleartextAsync(single, encoder, context, cancellationToken),
                     maxNetworkMessageSize,
                     wrapper is null ? 0 : GetSecurityOverhead(wrapper),
                     securityEnabled: wrapper is not null,
                     sequenceNumber,
                     writerGroup is null ? null : writerGroup.ReserveNetworkSequenceNumbers,
-                    writerGroup is null ? null : writerGroup.ReserveNetworkMessageNumbers);
+                    writerGroup is null ? null : writerGroup.ReserveNetworkMessageNumbers).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

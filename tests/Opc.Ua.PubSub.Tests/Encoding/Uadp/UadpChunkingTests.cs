@@ -459,7 +459,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
             UadpNetworkMessage message = CreateMessage(fieldBytes: 40);
             PubSubNetworkMessageContext context = UadpTestUtilities.NewContext();
 
-            IReadOnlyList<UadpChunkFrame> chunks = UadpEncoder.EncodeChunks(
+            IReadOnlyList<UadpChunkFrame> chunks = UadpTestUtilities.EncodeChunks(
                 message, context, maxNetworkMessageSize: 40, securityOverhead: 0,
                 securityEnabled: false, fallbackSequenceNumber: 99);
 
@@ -500,7 +500,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
         {
             UadpNetworkMessage message = CreateMessage(fieldBytes: 300);
             PubSubNetworkMessageContext context = UadpTestUtilities.NewContext();
-            List<UadpChunkFrame> chunks = [.. UadpEncoder.EncodeChunks(
+            List<UadpChunkFrame> chunks = [.. UadpTestUtilities.EncodeChunks(
                 message, context, maxNetworkMessageSize: 64, securityOverhead: 0,
                 securityEnabled: false, fallbackSequenceNumber: 1)];
             if (reverse)
@@ -550,7 +550,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
                     CreateDataSetMessage(22, 100)
                 ]
             };
-            IReadOnlyList<UadpChunkFrame> chunks = UadpEncoder.EncodeChunks(
+            IReadOnlyList<UadpChunkFrame> chunks = UadpTestUtilities.EncodeChunks(
                 message, UadpTestUtilities.NewContext(), maxNetworkMessageSize: 64, securityOverhead: 0,
                 securityEnabled: false, fallbackSequenceNumber: 1);
 
@@ -588,7 +588,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
             };
             int reserved = 0;
             int nextSequenceNumber = 41;
-            IReadOnlyList<UadpChunkFrame> chunks = UadpEncoder.EncodeChunks(
+            IReadOnlyList<UadpChunkFrame> chunks = UadpTestUtilities.EncodeChunks(
                 message, UadpTestUtilities.NewContext(), maxNetworkMessageSize: 64, securityOverhead: 0,
                 securityEnabled: false, fallbackSequenceNumber: 1,
                 reserveNetworkSequenceNumbers: count =>
@@ -622,7 +622,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
             // UInt16 Sizes field is only written for more than one message).
             UadpNetworkMessage message = CreateMessage(fieldBytes: 70000);
             PubSubNetworkMessageContext context = UadpTestUtilities.NewContext();
-            IReadOnlyList<UadpChunkFrame> chunks = UadpEncoder.EncodeChunks(
+            IReadOnlyList<UadpChunkFrame> chunks = UadpTestUtilities.EncodeChunks(
                 message, context, maxNetworkMessageSize: 1400, securityOverhead: 0,
                 securityEnabled: false, fallbackSequenceNumber: 1);
 
@@ -662,7 +662,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
                     CreateDataSetMessage(22, 10)
                 ]
             };
-            IReadOnlyList<UadpChunkFrame> chunks = UadpEncoder.EncodeChunks(
+            IReadOnlyList<UadpChunkFrame> chunks = UadpTestUtilities.EncodeChunks(
                 message, UadpTestUtilities.NewContext(), maxNetworkMessageSize: 1400, securityOverhead: 0,
                 securityEnabled: false, fallbackSequenceNumber: 1);
 
@@ -691,7 +691,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
             {
                 DataSetMessages = dataSetMessages
             };
-            IReadOnlyList<UadpChunkFrame> chunks = UadpEncoder.EncodeChunks(
+            IReadOnlyList<UadpChunkFrame> chunks = UadpTestUtilities.EncodeChunks(
                 message, UadpTestUtilities.NewContext(), maxNetworkMessageSize: 48, securityOverhead: 0,
                 securityEnabled: false, fallbackSequenceNumber: 1);
 
@@ -728,7 +728,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
                 ]
             };
             PubSubNetworkMessageContext context = UadpTestUtilities.NewContext();
-            IReadOnlyList<UadpChunkFrame> chunks = UadpEncoder.EncodeChunks(
+            IReadOnlyList<UadpChunkFrame> chunks = UadpTestUtilities.EncodeChunks(
                 message, context, maxNetworkMessageSize: 64, securityOverhead: 0,
                 securityEnabled: false, fallbackSequenceNumber: ushort.MaxValue);
             int half = chunks.Count / 2;
@@ -778,7 +778,7 @@ namespace Opc.Ua.PubSub.Tests.Encoding.Uadp
                 ]
             };
             int next = 4;
-            IReadOnlyList<UadpChunkFrame> chunks = UadpEncoder.EncodeChunks(
+            IReadOnlyList<UadpChunkFrame> chunks = UadpTestUtilities.EncodeChunks(
                 message, UadpTestUtilities.NewContext(), maxNetworkMessageSize: 64, securityOverhead: 0,
                 securityEnabled: false, fallbackSequenceNumber: 1,
                 reserveNetworkMessageNumbers: count =>

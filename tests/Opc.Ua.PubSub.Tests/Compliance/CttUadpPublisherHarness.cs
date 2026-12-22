@@ -11,6 +11,7 @@ using Opc.Ua.PubSub.Application;
 using Opc.Ua.PubSub.DataSets;
 using Opc.Ua.PubSub.Diagnostics;
 using Opc.Ua.PubSub.Encoding;
+using Opc.Ua.PubSub.Encoding.Uadp;
 using Opc.Ua.PubSub.Groups;
 using Opc.Ua.PubSub.Security;
 using Opc.Ua.PubSub.Transports;
@@ -68,6 +69,9 @@ namespace Opc.Ua.PubSub.Tests.Compliance
 
         /// <summary>Gives every DataSet its own DataSetClassId and sends it in the NetworkMessage header.</summary>
         public bool DistinctDataSetClassIds { get; init; }
+
+        /// <summary>Encoder the application registers instead of the standard one (null = standard).</summary>
+        public INetworkMessageEncoder? Encoder { get; init; }
 
         /// <summary>Uses a transport that builds broker topics (like MQTT) and records them.</summary>
         public bool TopicTransport { get; init; }
@@ -326,8 +330,10 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                 // every publish cycle itself.
                 .WithTimeProvider(new FakeTimeProvider(DateTimeOffset.UtcNow))
                 .UseConfiguration(configuration)
-                .AddTransportFactory(factory)
-                .UseAllStandardEncoders();
+                .AddTransportFactory(factory);
+            builder = options.Encoder is null
+                ? builder.UseAllStandardEncoders()
+                : builder.AddEncoder(options.Encoder).AddDecoder(new UadpDecoder());
             foreach (CttTestDataSet dataSet in dataSets)
             {
                 builder.AddDataSetSource("CTT_PubDS_" + dataSet.Name, dataSet);

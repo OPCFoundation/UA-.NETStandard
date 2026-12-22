@@ -42,8 +42,8 @@ namespace Opc.Ua.PubSub.Tests.Redundancy
             var store = new InMemoryPubSubLeaseStore(clock);
             var ttl = TimeSpan.FromSeconds(9);
             var interval = TimeSpan.FromSeconds(1);
-            var firstEvents = new List<PubSubRoleChangedEventArgs>();
-            var secondEvents = new List<PubSubRoleChangedEventArgs>();
+            var firstEvents = Channel.CreateUnbounded<PubSubRoleChangedEventArgs>();
+            var secondEvents = Channel.CreateUnbounded<PubSubRoleChangedEventArgs>();
 
             await using var first = new LeaseActivationCoordinator(
                 store,
@@ -61,8 +61,8 @@ namespace Opc.Ua.PubSub.Tests.Redundancy
                 renewInterval: interval,
                 retryInterval: interval,
                 timeProvider: clock);
-            first.RoleChanged += (_, e) => firstEvents.Add(e);
-            second.RoleChanged += (_, e) => secondEvents.Add(e);
+            first.RoleChanged += (_, e) => firstEvents.Writer.TryWrite(e);
+            second.RoleChanged += (_, e) => secondEvents.Writer.TryWrite(e);
 
             await first.StartAsync().ConfigureAwait(false);
             await second.StartAsync().ConfigureAwait(false);
@@ -78,9 +78,9 @@ namespace Opc.Ua.PubSub.Tests.Redundancy
             PubSubComponentRole firstRole = await first.GetRoleAsync(WriterComponentId).ConfigureAwait(false);
             LeaseActivationCoordinator active = firstRole == PubSubComponentRole.Active ? first : second;
             LeaseActivationCoordinator standby = ReferenceEquals(active, first) ? second : first;
-            List<PubSubRoleChangedEventArgs> standbyEvents = ReferenceEquals(standby, first)
-                ? firstEvents
-                : secondEvents;
+            ChannelReader<PubSubRoleChangedEventArgs> standbyEvents = ReferenceEquals(standby, first)
+                ? firstEvents.Reader
+                : secondEvents.Reader;
 
             await active.StopAsync().ConfigureAwait(false);
             clock.Advance(interval);
@@ -90,11 +90,12 @@ namespace Opc.Ua.PubSub.Tests.Redundancy
                 standby,
                 PubSubComponentRole.Active).ConfigureAwait(false);
 
-            Assert.That(
-                standbyEvents,
-                Has.Some.Matches<PubSubRoleChangedEventArgs>(e =>
-                    e is not null && string.Equals(e.ComponentId, WriterComponentId, StringComparison.Ordinal) &&
-                    e.Role == PubSubComponentRole.Active));
+            // The coordinator reports the role before it raises RoleChanged, so
+            // the event can still be on its way here. The standby was never
+            // active before, so its first event is the takeover.
+            PubSubRoleChangedEventArgs takeover = await ReadAsync(standbyEvents).ConfigureAwait(false);
+            Assert.That(takeover.ComponentId, Is.EqualTo(WriterComponentId));
+            Assert.That(takeover.Role, Is.EqualTo(PubSubComponentRole.Active));
         }
 
         [Test]

@@ -727,7 +727,8 @@ uadpFlags));
         /// every chunk on its own at <see cref="UadpChunkFrame.PayloadOffset"/>.
         /// </remarks>
         /// <param name="message">Source UADP message.</param>
-        /// <param name="context">Network message context.</param>
+        /// <param name="encode">Encodes one NetworkMessage in cleartext without
+        /// counting it, with the encoder registered for the connection.</param>
         /// <param name="maxNetworkMessageSize">Maximum size of one chunk
         /// NetworkMessage on the wire.</param>
         /// <param name="securityOverhead">Bytes reserved per chunk for the
@@ -749,9 +750,9 @@ uadpFlags));
         /// reserved value; when <c>null</c> they continue from the number of
         /// <paramref name="message"/>.</param>
         /// <exception cref="InvalidOperationException"></exception>
-        internal static IReadOnlyList<UadpChunkFrame> EncodeChunks(
+        internal static async ValueTask<IReadOnlyList<UadpChunkFrame>> EncodeChunksAsync(
             UadpNetworkMessage message,
-            PubSubNetworkMessageContext context,
+            Func<UadpNetworkMessage, ValueTask<ReadOnlyMemory<byte>>> encode,
             int maxNetworkMessageSize,
             int securityOverhead,
             bool securityEnabled,
@@ -806,7 +807,7 @@ uadpFlags));
                         NetworkMessageNumber = ReserveNetworkMessageNumbers(1)
                     };
                 }
-                byte[] encoded = EncodeData(single, context);
+                ReadOnlyMemory<byte> encoded = await encode(single).ConfigureAwait(false);
                 IReadOnlyList<UadpChunkFrame> chunks = UadpChunker.TrySplitNetworkMessage(
                         encoded,
                         maxNetworkMessageSize,

@@ -5,9 +5,11 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.PubSub.Diagnostics;
+using Opc.Ua.PubSub.Encoding;
 using Opc.Ua.PubSub.Encoding.Uadp;
 using Opc.Ua.Tests;
 
@@ -96,6 +98,69 @@ namespace Opc.Ua.PubSub.Tests.Compliance
             Assert.That(
                 harness.ReadCounter(PubSubDiagnosticsCounterKind.SentDataSetMessages) - dataSetMessages,
                 Is.EqualTo(harness.DataSets.Count));
+        }
+
+        [TestCase(4096u, true, TestName = "RegisteredEncoderIsUsedForAWholeNetworkMessageAsync")]
+        [TestCase(200u, true, TestName = "RegisteredEncoderIsUsedForPackedNetworkMessagesAsync")]
+        [TestCase(64u, true, TestName = "RegisteredEncoderIsUsedForPackedAndChunkedNetworkMessagesAsync")]
+        [TestCase(64u, false, TestName = "RegisteredEncoderIsUsedForHeaderlessChunksAsync")]
+        public async Task RegisteredEncoderIsUsedForEveryFrameAsync(uint maxNetworkMessageSize, bool unassigned)
+        {
+            var options = new CttUadpPublisherOptions
+            {
+                UnassignedNetworkMessageNumbers = unassigned,
+                MaxNetworkMessageSize = maxNetworkMessageSize
+            };
+            await using CttUadpPublisherHarness standard = await CttUadpPublisherHarness.StartAsync(options)
+                .ConfigureAwait(false);
+            await using CttUadpPublisherHarness custom = await CttUadpPublisherHarness.StartAsync(
+                options with { Encoder = new StampingEncoder() }).ConfigureAwait(false);
+            long networkMessages = custom.ReadCounter(PubSubDiagnosticsCounterKind.SentNetworkMessages);
+            long dataSetMessages = custom.ReadCounter(PubSubDiagnosticsCounterKind.SentDataSetMessages);
+
+            IReadOnlyList<byte[]> expected = await standard.CollectAsync(1).ConfigureAwait(false);
+            IReadOnlyList<byte[]> frames = await custom.CollectAsync(1).ConfigureAwait(false);
+
+            // An application encoder supplies for example the namespaces and
+            // structured DataTypes of the fields, so no frame may bypass it.
+            // The GroupVersion follows 2 flag bytes, the UInt64 PublisherId,
+            // the GroupFlags and the WriterGroupId.
+            Assert.That(frames, Is.Not.Empty);
+            Assert.That(
+                frames.Select(f => BinaryPrimitives.ReadUInt32LittleEndian(f.AsSpan(2 + 8 + 1 + 2))),
+                Is.All.EqualTo(StampingEncoder.GroupVersion));
+            Assert.That(frames.Select(f => f.Length), Is.EqualTo(expected.Select(f => f.Length)));
+            Assert.That(
+                custom.ReadCounter(PubSubDiagnosticsCounterKind.SentNetworkMessages) - networkMessages,
+                Is.EqualTo(frames.Count));
+            Assert.That(
+                custom.ReadCounter(PubSubDiagnosticsCounterKind.SentDataSetMessages) - dataSetMessages,
+                Is.EqualTo(custom.DataSets.Count));
+        }
+
+        /// <summary>Application encoder that marks every frame it encodes with its own GroupVersion.</summary>
+        private sealed class StampingEncoder : INetworkMessageEncoder
+        {
+            public const uint GroupVersion = 4711;
+
+            public string TransportProfileUri => m_inner.TransportProfileUri;
+
+            public int EstimatedHeaderOverhead => m_inner.EstimatedHeaderOverhead;
+
+            public ValueTask<ReadOnlyMemory<byte>> EncodeAsync(
+                PubSubNetworkMessage networkMessage,
+                PubSubNetworkMessageContext context,
+                CancellationToken cancellationToken = default)
+            {
+                return m_inner.EncodeAsync(
+                    networkMessage is UadpNetworkMessage uadp
+                        ? uadp with { GroupVersion = GroupVersion }
+                        : networkMessage,
+                    context,
+                    cancellationToken);
+            }
+
+            private readonly UadpEncoder m_inner = new();
         }
 
         [Test]
