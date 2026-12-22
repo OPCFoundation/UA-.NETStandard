@@ -318,10 +318,10 @@ namespace Opc.Ua.Server
 
                     // start the subscription manager.
                     m_server.m_logger.ServerCreateSubscriptionManager();
-                    SubscriptionManager subscriptionManager = m_server.CreateSubscriptionManager(
-                        m_server.m_serverInternal,
-                        configuration,
-                        out ownsSubscriptionManager);
+                    (SubscriptionManager subscriptionManager, ownsSubscriptionManager) =
+                        await m_server.CreateSubscriptionManagerAsync(
+                            m_server.m_serverInternal,
+                            configuration).ConfigureAwait(false);
                     unregisteredSubscriptionManager = subscriptionManager;
                     await subscriptionManager.StartupAsync(cancellationToken)
                         .ConfigureAwait(false);

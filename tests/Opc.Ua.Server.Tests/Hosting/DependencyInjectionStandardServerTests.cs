@@ -486,7 +486,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         /// startup; a registered instance stays with its owner.
         /// </summary>
         [Test]
-        public void SubscriptionManagerOfAnotherTypeIsRefused()
+        public async Task SubscriptionManagerOfAnotherTypeIsRefusedAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
             using var server = new StandardServer(telemetry, TimeProvider.System);
@@ -494,8 +494,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             registered.As<IDisposable>();
             server.Services.AddSingleton(registered.Object);
 
-            ServiceResultException error = Assert.Throws<ServiceResultException>(() => server.CreateSubscriptionManager(
-                Mock.Of<IServerInternal>(), new ApplicationConfiguration(), out _))!;
+            ServiceResultException error = await RefuseSubscriptionManagerAsync(server).ConfigureAwait(false);
 
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
             registered.As<IDisposable>().Verify(manager => manager.Dispose(), Times.Never);
@@ -506,7 +505,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         /// disposed when startup refuses it.
         /// </summary>
         [Test]
-        public void SubscriptionManagerOfAnotherTypeFromAFactoryIsDisposed()
+        public async Task SubscriptionManagerOfAnotherTypeFromAFactoryIsDisposedAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
             using var server = new StandardServer(telemetry, TimeProvider.System);
@@ -514,8 +513,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             created.As<IDisposable>();
             server.Services.AddComponent<ISubscriptionManager>((_, _) => created.Object);
 
-            ServiceResultException error = Assert.Throws<ServiceResultException>(() => server.CreateSubscriptionManager(
-                Mock.Of<IServerInternal>(), new ApplicationConfiguration(), out _))!;
+            ServiceResultException error = await RefuseSubscriptionManagerAsync(server).ConfigureAwait(false);
 
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
             created.As<IDisposable>().Verify(manager => manager.Dispose(), Times.Once);
@@ -526,7 +524,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         /// asynchronously disposable is disposed asynchronously.
         /// </summary>
         [Test]
-        public void SubscriptionManagerOfAnotherTypeThatIsOnlyAsyncDisposableIsDisposed()
+        public async Task SubscriptionManagerOfAnotherTypeThatIsOnlyAsyncDisposableIsDisposedAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
             using var server = new StandardServer(telemetry, TimeProvider.System);
@@ -534,11 +532,46 @@ namespace Opc.Ua.Server.Tests.Hosting
             created.As<IAsyncDisposable>().Setup(manager => manager.DisposeAsync()).Returns(default(ValueTask));
             server.Services.AddComponent<ISubscriptionManager>((_, _) => created.Object);
 
-            ServiceResultException error = Assert.Throws<ServiceResultException>(() => server.CreateSubscriptionManager(
-                Mock.Of<IServerInternal>(), new ApplicationConfiguration(), out _))!;
+            ServiceResultException error = await RefuseSubscriptionManagerAsync(server).ConfigureAwait(false);
 
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
             created.As<IAsyncDisposable>().Verify(manager => manager.DisposeAsync(), Times.Once);
+        }
+
+        /// <summary>
+        /// The asynchronous disposal of a refused subscription manager is awaited: a disposer
+        /// that suspends has finished before startup reports the configuration error.
+        /// </summary>
+        [Test]
+        public async Task SubscriptionManagerOfAnotherTypeWithASuspendingDisposerIsAwaitedAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create(isServer: true);
+            using var server = new StandardServer(telemetry, TimeProvider.System);
+            bool disposed = false;
+            var created = new Mock<ISubscriptionManager>();
+            created.As<IAsyncDisposable>().Setup(manager => manager.DisposeAsync()).Returns(() => new ValueTask(
+                SuspendThenDisposeAsync()));
+            server.Services.AddComponent<ISubscriptionManager>((_, _) => created.Object);
+
+            ServiceResultException error = await RefuseSubscriptionManagerAsync(server).ConfigureAwait(false);
+
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
+            Assert.That(disposed, Is.True);
+
+            async Task SuspendThenDisposeAsync()
+            {
+                await Task.Delay(10).ConfigureAwait(false);
+                disposed = true;
+            }
+        }
+
+        private static async Task<ServiceResultException> RefuseSubscriptionManagerAsync(StandardServer server)
+        {
+            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await server.CreateSubscriptionManagerAsync(
+                    Mock.Of<IServerInternal>(),
+                    new ApplicationConfiguration()).ConfigureAwait(false)).ConfigureAwait(false);
+            return error!;
         }
 
         private static SessionManager CreateTestSessionManager()

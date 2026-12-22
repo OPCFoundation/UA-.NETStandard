@@ -236,7 +236,10 @@ namespace Opc.Ua.Server.Tests.Hosting
             using StandardServer server = CreateServer(sp);
 
             Assert.That(InvokeProtected(server, "CreateSessionManager"), Is.SameAs(sessionManager));
-            Assert.That(InvokeProtected(server, "CreateSubscriptionManager"), Is.SameAs(subscriptionManager));
+            Assert.That(
+                server.CreateSubscriptionManagerAsync(Mock.Of<IServerInternal>(), new ApplicationConfiguration())
+                    .AsTask().GetAwaiter().GetResult().Manager,
+                Is.SameAs(subscriptionManager));
         }
 
         /// <summary>

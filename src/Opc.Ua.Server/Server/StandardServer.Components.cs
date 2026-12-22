@@ -626,22 +626,23 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="server">The server internals.</param>
         /// <param name="configuration">The configuration.</param>
-        /// <param name="owned"><c>false</c> for a registered instance, which the
-        /// caller keeps and the server never disposes.</param>
+        /// <returns>The subscription manager, and <c>false</c> as <c>Owned</c> for a
+        /// registered instance, which the caller keeps and the server never disposes.</returns>
         /// <exception cref="ServiceResultException">
         /// <see cref="StatusCodes.BadConfigurationError"/> when the registered subscription
         /// manager does not derive from <see cref="SubscriptionManager"/>.
         /// </exception>
-        internal SubscriptionManager CreateSubscriptionManager(
+        internal async ValueTask<(SubscriptionManager Manager, bool Owned)> CreateSubscriptionManagerAsync(
             IServerInternal server,
-            ApplicationConfiguration configuration,
-            out bool owned)
+            ApplicationConfiguration configuration)
         {
-            ISubscriptionManager? manager = ResolveComponent<ISubscriptionManager>(server, configuration, out owned);
+            ISubscriptionManager? manager = ResolveComponent<ISubscriptionManager>(
+                server,
+                configuration,
+                out bool owned);
             if (manager is null)
             {
-                owned = true;
-                return new SubscriptionManager(server, configuration);
+                return (new SubscriptionManager(server, configuration), true);
             }
 
             // The runtime runs every subscription through the SubscriptionManager that created
@@ -658,7 +659,7 @@ namespace Opc.Ua.Server
                     }
                     else if (manager is IAsyncDisposable asyncDisposable)
                     {
-                        asyncDisposable.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                        await asyncDisposable.DisposeAsync().ConfigureAwait(false);
                     }
                 }
                 throw ServiceResultException.Create(
@@ -667,7 +668,7 @@ namespace Opc.Ua.Server
                     "custom ISubscriptionManager implementations are not supported.",
                     manager.GetType().FullName ?? manager.GetType().Name);
             }
-            return subscriptionManager;
+            return (subscriptionManager, owned);
         }
 
         /// <summary>
