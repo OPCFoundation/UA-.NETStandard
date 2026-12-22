@@ -1245,6 +1245,12 @@ affordance kind, semantic identifier and type tokens. The predicate set is
 closed — a filter carrying any other key is rejected rather than ignored — so a
 filter stays decidable by inspection.
 
+For an ordinary manifest import, the resolver checks a declared
+`uav:sourceDigest` against the exact bytes supplied by `IWotThingResolver`.
+The view carries a `uav:resolvedSource` link with the absolute source URI and
+verified digest for each distinct pinned manifest source that contributes.
+The byte-only resolver does not accept a parsed value in lieu of those bytes.
+
 A complete affordance definition without a source-selection `tm:ref` is local
 to the projection. A `tm:ref` that does not select an affordance in a manifest
 source retains its ordinary TD/TM reference meaning and remains part of that

@@ -11,6 +11,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Wot;
 
@@ -434,6 +435,155 @@ namespace Opc.Ua.Types.Tests.Wot
                 result.Diagnostics.Any(d =>
                     d.Code == WotDiagnosticCode.ProjectionDigestMismatch),
                 Is.False);
+        }
+
+        /// <summary>
+        /// Exercises frozen CTT-WOTP-PIN-002 over original, noncanonical manifest source bytes.
+        /// </summary>
+        [Test]
+        public async Task ResolvesFrozenProjectionPinFromOriginalBytes()
+        {
+            const string location = "https://source.example/catalog/pump.td.json";
+            const string pointer = location + "#/properties/pumpSpeed";
+            const string documentation = "https://source.example/catalog/pump-manual";
+            const string mediaType = "application/td+json";
+            string originalText = MinimalPumpJson + " ";
+            byte[] originalBytes = Encoding.UTF8.GetBytes(originalText);
+            byte[] changedBytes = originalBytes.ToArray();
+            changedBytes[^1] = (byte)'\t';
+            using var original = WotDocument.Parse(originalBytes);
+            using var changed = WotDocument.Parse(changedBytes);
+            byte[] canonical = original.ToCanonicalUtf8();
+            Assert.That(canonical, Is.Not.EqualTo(originalBytes));
+            Assert.That(changed.ToCanonicalUtf8(), Is.EqualTo(canonical));
+            string pin = "sha-256:" + Sha256Hex(originalText);
+
+            var projection = (JsonObject)JsonNode.Parse(DigestProjection(pin))!;
+            var entry = (JsonObject)projection["uav:projects"]![0]!;
+            entry["href"] = location;
+            entry.Remove("uav:selectAll");
+            projection["properties"] = new JsonObject
+            {
+                ["speed"] = new JsonObject { ["tm:ref"] = pointer }
+            };
+            projection["links"] = new JsonArray(new JsonObject { ["rel"] = "describedby", ["href"] = documentation });
+            using var plan = WotDocument.Parse(Encoding.UTF8.GetBytes(projection.ToJsonString()));
+            var source = new Mock<IWotThingResolver>(MockBehavior.Strict);
+            source.SetupSequence(resolver => resolver.ResolveThingAsync(
+                    location, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(WotResolverResult.FromBytes(originalBytes, mediaType))
+                .ReturnsAsync(WotResolverResult.FromBytes(changedBytes, mediaType))
+                .ReturnsAsync(WotResolverResult.FromBytes(canonical, mediaType))
+                .ReturnsAsync(WotResolverResult.FromBytes(originalBytes, mediaType));
+            var resolver = new WotProjectionResolver(source.Object);
+
+            WotConversionResult<WotDocument> matching = await resolver.ResolveAsync(plan).ConfigureAwait(false);
+            using WotDocument? resolved = matching.Value;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                WotConversionResult<WotDocument> mismatch = await resolver.ResolveAsync(plan).ConfigureAwait(false);
+                using WotDocument? rejected = mismatch.Value;
+                Assert.That(mismatch.Success, Is.False);
+                Assert.That(rejected, Is.Null);
+                WotDiagnostic diagnostic = mismatch.Diagnostics.Single();
+                Assert.That(diagnostic.Severity, Is.EqualTo(WotDiagnosticSeverity.Error));
+                Assert.That(diagnostic.Code, Is.EqualTo(WotDiagnosticCode.ProjectionDigestMismatch));
+                Assert.That(diagnostic.Location?.Reference, Is.EqualTo(location));
+            }
+            Assert.That(matching.Success, Is.True, string.Join("; ", matching.Diagnostics));
+            WotDocument view = resolved.Required();
+            Assert.That(view.Properties.Keys.Single(), Is.EqualTo("speed"));
+            JsonElement selected = view.Properties["speed"];
+            Assert.That(selected.GetProperty("type").GetString(), Is.EqualTo("number"));
+            Assert.That(selected.GetProperty("uav:resolvedFrom").GetString(), Is.EqualTo(pointer));
+            Assert.That(selected.TryGetProperty("tm:ref", out _), Is.False);
+            Assert.That(view.RootElement.TryGetProperty("uav:projects", out _), Is.False);
+            Assert.That(view.TypeTokens, Does.Not.Contain("uav:projection"));
+            JsonElement retained = view.Links.Single(link =>
+                link.GetProperty("rel").GetString() == "uav:resolvedSource");
+            Assert.That(retained.GetProperty("href").GetString(), Is.EqualTo(location));
+            Assert.That(retained.GetProperty("uav:sourceDigest").GetString(), Is.EqualTo(pin));
+            JsonElement manual = view.Links.Single(link => link.GetProperty("rel").GetString() == "describedby");
+            Assert.That(manual.GetProperty("href").GetString(), Is.EqualTo(documentation));
+
+            ((JsonArray)projection["links"]!).Add(new JsonObject
+            {
+                ["rel"] = "uav:resolvedSource",
+                ["href"] = location,
+                ["uav:sourceDigest"] = pin
+            });
+            using var planWithAuthoredLink = WotDocument.Parse(Encoding.UTF8.GetBytes(projection.ToJsonString()));
+            WotConversionResult<WotDocument> authored = await resolver.ResolveAsync(planWithAuthoredLink)
+                .ConfigureAwait(false);
+            using WotDocument? rejectedAuthoredLink = authored.Value;
+            Assert.That(authored.Success, Is.False);
+            Assert.That(rejectedAuthoredLink, Is.Null);
+            WotDiagnostic authoredLinkDiagnostic = authored.Diagnostics.Single();
+            Assert.That(authoredLinkDiagnostic.Code, Is.EqualTo(WotDiagnosticCode.ProjectionManifestInvalid));
+            Assert.That(authoredLinkDiagnostic.Location?.Reference, Is.EqualTo("/links"));
+            source.Verify(value => value.ResolveThingAsync(
+                location, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()), Times.Exactly(4));
+            source.VerifyNoOtherCalls();
+        }
+
+        /// <summary>
+        /// Exercises PIN-005 step 2 with a contributing unpinned source and two distinct verified pins.
+        /// </summary>
+        [Test]
+        public async Task ContributingUnpinnedSourceDoesNotAcquireARetainedDigest()
+        {
+            const string mediaType = "application/td+json";
+            const string pointer = "#/properties/pumpSpeed";
+            (string Name, string Uri, bool Pinned)[] entries =
+            [
+                ("first", "https://sources.invalid/first.td.json", true),
+                ("unpinned", "https://sources.invalid/unpinned.td.json", false),
+                ("second", "https://sources.invalid/second.td.json", true)
+            ];
+            var projection = (JsonObject)JsonNode.Parse(DigestProjection(string.Empty))!;
+            var manifest = new JsonArray();
+            var properties = new JsonObject();
+            var expectedPins = new List<(string, string, string)>();
+            var source = new Mock<IWotThingResolver>(MockBehavior.Strict);
+            foreach ((string name, string uri, bool pinned) in entries)
+            {
+                string text = MinimalPumpJson.Replace("urn:pump", uri, StringComparison.Ordinal) + "\t";
+                var entry = new JsonObject { ["uav:sourceName"] = name, ["href"] = uri, ["type"] = mediaType };
+                if (pinned)
+                {
+                    string digest = "sha-256:" + Sha256Hex(text);
+                    entry["uav:sourceDigest"] = digest;
+                    expectedPins.Add(("uav:resolvedSource", uri, digest));
+                }
+                manifest.Add(entry);
+                properties.Add(name, new JsonObject { ["tm:ref"] = uri + pointer });
+                source.Setup(resolver => resolver.ResolveThingAsync(
+                        uri, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(WotResolverResult.FromBytes(Encoding.UTF8.GetBytes(text), mediaType));
+            }
+            projection["uav:projects"] = manifest;
+            projection["properties"] = properties;
+            using var plan = WotDocument.Parse(Encoding.UTF8.GetBytes(projection.ToJsonString()));
+
+            WotConversionResult<WotDocument> result = await new WotProjectionResolver(source.Object)
+                .ResolveAsync(plan).ConfigureAwait(false);
+
+            using WotDocument? resolved = result.Value;
+            Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+            WotDocument view = resolved.Required();
+            Assert.That(view.Properties, Has.Count.EqualTo(entries.Length));
+            foreach ((string name, string uri, bool _) in entries)
+            {
+                JsonElement selected = view.Properties[name];
+                Assert.That(selected.GetProperty("uav:resolvedFrom").GetString(), Is.EqualTo(uri + pointer));
+                Assert.That(selected.TryGetProperty("uav:sourceDigest", out _), Is.False);
+                source.Verify(provider => provider.ResolveThingAsync(
+                    uri, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()), Times.Once);
+            }
+            Assert.That(view.Links.Select(link =>
+                (link.GetProperty("rel").GetString(), link.GetProperty("href").GetString(),
+                    link.GetProperty("uav:sourceDigest").GetString())), Is.EquivalentTo(expectedPins));
+            source.VerifyNoOtherCalls();
         }
 
         /// <summary>
