@@ -19,8 +19,8 @@ namespace Opc.Ua.Server.Historian
     /// <para>
     /// The dispatcher is stateless apart from continuation-point storage,
     /// which lives in the session via
-    /// <see cref="ISessionContinuationPoints.SaveHistory"/> /
-    /// <see cref="ISessionContinuationPoints.RestoreHistory"/>.
+    /// <see cref="ISessionContinuationPoints.SaveHistoryAsync"/> /
+    /// <see cref="ISessionContinuationPoints.RestoreHistoryAsync"/>.
     /// </para>
     /// </remarks>
     public static class HistorianDispatcher
@@ -2992,45 +2992,8 @@ namespace Opc.Ua.Server.Historian
         }
 
         /// <summary>
-        /// Releases a continuation point that was previously saved by the
-        /// dispatcher.
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="systemContext"/> is <c>null</c>.</exception>
-        public static ServiceResult ReleaseContinuationPoint(
-            ServerSystemContext systemContext,
-            HistoryReadValueId nodeToRead)
-        {
-            if (systemContext == null)
-            {
-                throw new ArgumentNullException(nameof(systemContext));
-            }
-            if (nodeToRead == null)
-            {
-                throw new ArgumentNullException(nameof(nodeToRead));
-            }
-
-            if (nodeToRead.ContinuationPoint.IsEmpty)
-            {
-                return StatusCodes.BadContinuationPointInvalid;
-            }
-
-            ISessionContinuationPoints? points = systemContext.OperationContext?.Session?.ContinuationPoints;
-            IHistoryContinuationPoint? restored = HistoryContinuationPointExtensions.RestoreHistory(
-                points, systemContext.OperationContext, nodeToRead.ContinuationPoint);
-            if (restored != null)
-            {
-                bool matches = restored is HistorianContinuationState state &&
-                    (state.OriginNodeId.IsNull ? state.NodeId : state.OriginNodeId) == nodeToRead.NodeId;
-                restored.Dispose();
-                return matches ? ServiceResult.Good : StatusCodes.BadContinuationPointInvalid;
-            }
-            return points?.ReleaseHistory(nodeToRead.ContinuationPoint) == true
-                ? ServiceResult.Good
-                : StatusCodes.BadContinuationPointInvalid;
-        }
-
-        /// <summary>
-        /// Asynchronously releases a portable continuation point.
+        /// Releases a continuation point that was previously saved by the dispatcher, claiming a portable
+        /// point from the durable history store first.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="systemContext"/> is <c>null</c>.</exception>
         public static async ValueTask<ServiceResult> ReleaseContinuationPointAsync(
