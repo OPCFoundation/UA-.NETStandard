@@ -142,6 +142,7 @@ namespace Opc.Ua.WotCon.Bindings
                 JsonPointer, FormElement, AffordanceElement, TargetMapping)
             {
                 PayloadSchema = PayloadSchema,
+                AdvertisedEngineeringRange = AdvertisedEngineeringRange,
                 BrowsePathTarget = target,
                 BrowsePathError = error,
                 HasBrowsePathCapture = true,

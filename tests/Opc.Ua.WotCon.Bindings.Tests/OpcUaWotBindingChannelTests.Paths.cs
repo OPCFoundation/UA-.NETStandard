@@ -222,9 +222,12 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         /// Verifies that live path maintenance reports resolution failure and recovers the native route.
         /// </summary>
         /// <param name="targetName">The target name used by this test case.</param>
-        [TestCase("CurrentTime")]
-        [TestCase("StartTime")]
-        public async Task LivePathMaintenanceReportsResolutionFailureAndRecoversTheNativeRoute(string targetName)
+        /// <param name="samplingInterval">The authored native interval in milliseconds.</param>
+        [TestCase("CurrentTime", 0.5)]
+        [TestCase("StartTime", 2147483648d)]
+        [Category("CTT-WOTB-PROTOCOL-020")]
+        public async Task LivePathMaintenanceReportsResolutionFailureAndRecoversTheNativeRoute(
+            string targetName, double samplingInterval)
         {
             using var clock = new PathClock();
             int phase = 0;
@@ -237,7 +240,9 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 : m_session.TranslateBrowsePathsToNodeIdsAsync(null, requests, token));
             WotProtocolBinderRegistry registry = PathRegistry(proxy.Object, clock);
             WotBindingPlan plan = PathPlan(registry, "properties", "observeproperty",
-                "/Objects/Server/ServerStatus/" + targetName, "i=85");
+                "/Objects/Server/ServerStatus/" + targetName, "i=85", samplingInterval: samplingInterval);
+            var server = (MonitoringRequestServer)m_serverFixture.Server;
+            int baseline = server.Items.Count;
             var initial = new TaskCompletionSource<WotNotification>(TaskCreationOptions.RunContinuationsAsynchronously);
             var failed = new TaskCompletionSource<WotNotification>(TaskCreationOptions.RunContinuationsAsynchronously);
             var recovered = new TaskCompletionSource<WotNotification>(
@@ -260,6 +265,18 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 }
             }).ConfigureAwait(false);
             await initial.Task.WaitAsync(TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+            Assert.That(server.Items, Has.Count.EqualTo(baseline + 1));
+            (MonitoredItemCreateRequest firstRequest, MonitoredItemCreateResult firstResult) =
+                server.Items.ToArray()[baseline];
+            Assert.That(firstRequest.RequestedParameters.SamplingInterval, Is.EqualTo(samplingInterval));
+            Assert.That(firstResult.StatusCode.Code, Is.EqualTo(StatusCodes.Good.Code));
+            Subscription native = m_session.Subscriptions.Single(s => s.DisplayName == "wot-path");
+            MonitoredItem original = native.MonitoredItems.Single();
+            Assert.That(original.Status.SamplingInterval, Is.EqualTo(firstResult.RevisedSamplingInterval));
+            if (samplingInterval == 0.5)
+            {
+                Assert.That(firstResult.RevisedSamplingInterval, Is.GreaterThan(samplingInterval));
+            }
             Volatile.Write(ref phase, 1);
             clock.Tick();
 
@@ -272,6 +289,15 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             Assert.That(value.Value.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(value.Value.WrappedValue.TryGetValue(out DateTimeUtc timestamp), Is.True);
             Assert.That(timestamp, Is.GreaterThan(DateTimeUtc.MinValue));
+            Assert.That(server.Items, Has.Count.EqualTo(baseline + 2));
+            (MonitoredItemCreateRequest replacementRequest, MonitoredItemCreateResult replacementResult) =
+                server.Items.ToArray()[baseline + 1];
+            Assert.That(replacementRequest.RequestedParameters.SamplingInterval, Is.EqualTo(samplingInterval));
+            Assert.That(replacementResult.StatusCode.Code, Is.EqualTo(StatusCodes.Good.Code));
+            MonitoredItem replacement = native.MonitoredItems.Single();
+            Assert.That(replacement, Is.Not.SameAs(original));
+            Assert.That(replacement.Status.Id, Is.EqualTo(replacementResult.MonitoredItemId));
+            Assert.That(replacement.Status.SamplingInterval, Is.EqualTo(replacementResult.RevisedSamplingInterval));
         }
 
         /// <summary>
@@ -323,7 +349,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
 
         private WotBindingPlan PathPlan(
             WotProtocolBinderRegistry registry, string collection, string operation,
-            string path, string anchor, JsonNode? input = null, JsonNode? output = null)
+            string path, string anchor, JsonNode? input = null, JsonNode? output = null, double? samplingInterval = null)
         {
             var form = new JsonObject
             {
@@ -336,6 +362,10 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 form["uav:callObjectId"] = anchor;
             }
             var affordance = new JsonObject { ["forms"] = new JsonArray(form) };
+            if (samplingInterval is double interval)
+            {
+                affordance["uav:monitoringSamplingInterval"] = interval;
+            }
             if (input is not null)
             {
                 affordance["input"] = input;
@@ -374,26 +404,28 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         }
 
         private Mock<ISession> PathSessionProxy(
-            Func<ArrayOf<BrowsePath>, CancellationToken, ValueTask<TranslateBrowsePathsToNodeIdsResponse>> translate)
+            Func<ArrayOf<BrowsePath>, CancellationToken, ValueTask<TranslateBrowsePathsToNodeIdsResponse>> translate,
+            ISession? session = null)
         {
+            ISession source = session ?? m_session;
             var proxy = new Mock<ISession>();
-            proxy.SetupGet(value => value.NamespaceUris).Returns(m_session.NamespaceUris);
-            proxy.SetupGet(value => value.ServerUris).Returns(m_session.ServerUris);
-            proxy.SetupGet(value => value.Factory).Returns(m_session.Factory);
-            proxy.SetupGet(value => value.TypeTree).Returns(m_session.TypeTree);
-            proxy.SetupGet(value => value.SessionId).Returns(m_session.SessionId);
-            proxy.SetupGet(value => value.MessageContext).Returns(m_session.MessageContext);
+            proxy.SetupGet(value => value.NamespaceUris).Returns(source.NamespaceUris);
+            proxy.SetupGet(value => value.ServerUris).Returns(source.ServerUris);
+            proxy.SetupGet(value => value.Factory).Returns(source.Factory);
+            proxy.SetupGet(value => value.TypeTree).Returns(source.TypeTree);
+            proxy.SetupGet(value => value.SessionId).Returns(source.SessionId);
+            proxy.SetupGet(value => value.MessageContext).Returns(source.MessageContext);
             proxy.Setup(value => value.AddSubscription(It.IsAny<Subscription>()))
-                .Returns((Subscription subscription) => m_session.AddSubscription(subscription));
+                .Returns((Subscription subscription) => source.AddSubscription(subscription));
             proxy.Setup(value => value.RemoveSubscriptionAsync(It.IsAny<Subscription>(), It.IsAny<CancellationToken>()))
                 .Returns((Subscription subscription, CancellationToken token) =>
-                    m_session.RemoveSubscriptionAsync(subscription, token));
+                    source.RemoveSubscriptionAsync(subscription, token));
             proxy.Setup(value => value.ReadAsync(
                     It.IsAny<RequestHeader>(), It.IsAny<double>(), It.IsAny<TimestampsToReturn>(),
                     It.IsAny<ArrayOf<ReadValueId>>(), It.IsAny<CancellationToken>()))
                 .Returns((RequestHeader header, double maxAge, TimestampsToReturn timestamps,
                     ArrayOf<ReadValueId> requests, CancellationToken token) =>
-                    m_session.ReadAsync(header, maxAge, timestamps, requests, token));
+                    source.ReadAsync(header, maxAge, timestamps, requests, token));
             proxy.Setup(value => value.TranslateBrowsePathsToNodeIdsAsync(
                     It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<BrowsePath>>(), It.IsAny<CancellationToken>()))
                 .Returns((RequestHeader _, ArrayOf<BrowsePath> requests, CancellationToken token) =>

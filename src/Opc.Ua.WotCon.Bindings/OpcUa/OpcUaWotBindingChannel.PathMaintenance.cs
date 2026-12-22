@@ -264,20 +264,28 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                     }
                     if (replace)
                     {
+                        MonitoringFilter? filter = previous.Filter;
+                        if (previous.AttributeId == Attributes.EventNotifier)
+                        {
+                            filter = m_owner.BuildEventFilter(
+                                m_lifetime.m_captureRequirements, out _, current.NamespaceUris);
+                        }
+                        else if (m_owner.Form.OperationInfo.OpcUaMonitoring?.PercentDeadband is { } percent)
+                        {
+                            filter = await m_owner.CreatePercentDeadbandFilterAsync(
+                                target.NodeId, percent, current, token).ConfigureAwait(false);
+                        }
                         var item = new MonitoredItem(m_lifetime.m_subscription.DefaultItem)
                         {
                             StartNodeId = target.NodeId,
                             NodeClass = previous.NodeClass,
                             AttributeId = previous.AttributeId,
                             DisplayName = previous.DisplayName,
-                            SamplingInterval = previous.SamplingInterval,
+                            SamplingIntervalMilliseconds = previous.SamplingIntervalMilliseconds,
                             QueueSize = previous.QueueSize,
                             DiscardOldest = previous.DiscardOldest,
                             MonitoringMode = MonitoringMode.Disabled,
-                            Filter = previous.AttributeId == Attributes.EventNotifier
-                                ? m_owner.BuildEventFilter(
-                                    m_lifetime.m_captureRequirements, out _, current.NamespaceUris)
-                                : null
+                            Filter = filter
                         };
                         previous.Notification -= m_lifetime.m_handler;
                         m_lifetime.m_subscription.RemoveItem(previous);
@@ -287,6 +295,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                             m_lifetime.m_item = item;
                         }
                         m_lifetime.m_subscription.AddItem(item);
+                        m_owner.ValidatePathSessionState(current);
                         await m_lifetime.m_subscription.ApplyChangesAsync(token).ConfigureAwait(false);
                         if (!item.Created)
                         {

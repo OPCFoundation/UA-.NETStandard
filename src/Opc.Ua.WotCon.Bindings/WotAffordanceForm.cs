@@ -138,6 +138,11 @@ namespace Opc.Ua.WotCon.Bindings
         public Wot.WotPayloadSchema? PayloadSchema { get; internal init; }
 
         /// <summary>
+        /// Gets the advertised Percent-deadband engineering endpoints interpreted in document scope.
+        /// </summary>
+        internal (double? Minimum, double? Maximum)? AdvertisedEngineeringRange { get; init; }
+
+        /// <summary>
         /// Gets whether the form declares the supplied case-insensitive <c>op</c>.
         /// </summary>
         public bool HasOperation(string op)
@@ -364,6 +369,7 @@ namespace Opc.Ua.WotCon.Bindings
                     TargetMapping)
                 {
                     PayloadSchema = PayloadSchema,
+                    AdvertisedEngineeringRange = AdvertisedEngineeringRange,
                     BrowsePathTarget = BrowsePathTarget,
                     BrowsePathError = BrowsePathError,
                     HasBrowsePathCapture = HasBrowsePathCapture,
