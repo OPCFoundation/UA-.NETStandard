@@ -1,0 +1,55 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+<ModelHandoff>
+  <Source Directory="cloud" Repository="OPCF-Members/OPC30450-CloudIntegration"
+          Revision="880a93ac74639cb4ae04bdc24425a6c74c73b0d6">
+    <File Path="model/Opc.Ua.XRegistry.NodeSet2.xml" Blob="417bc2c49249f9446c0bb822dea66e4e6982d85f"
+          Sha256="f6d740bf5ab7153eed6c211573c097eb08fc00fbe3bb1098356a42f7d40d53eb" />
+    <File Path="model/Opc.Ua.XRegistry.NodeIds.csv" Blob="9a743e4700b9d9090f1d24baa08b726cf6149d0c"
+          Sha256="17e9f4dfbf9c1d72ac31943096f64066f57558b1d610bcac75b04f1d7c18eff2" />
+    <File Path="model/Opc.Ua.XRegistry.Types.bsd" Blob="6da6b75ea7cd958d4707610175b52d84671a85e0"
+          Sha256="9660e767ec80f22d47e31246e4936a13f3135855fc1adbda07fca41325831d2d" />
+    <File Path="model/Opc.Ua.XRegistry.Types.xsd" Blob="4eed891c1faa40b996ef93824e4ebca4232babd1"
+          Sha256="90dd4da65836af179afcb2187c3324402eaeceeb8d62100a82231ff77d2f6b87" />
+    <File Path="source/xregistry/ctt-tests.md" Blob="0998ed0484480bc2be08120fdc315673d6ac63a8" />
+    <File Path="source/xregistry/spec.md" Blob="c09b04213c065715d2bac4480b7db48c4a6e8f23" />
+  </Source>
+  <Source Directory="sdk-baseline" Repository="OPCFoundation/UA-.NETStandard"
+          Revision="3a2fb1f381fdb4f90be1f51e337aefad2758a898">
+    <File Path="src/Opc.Ua.XRegistry/Opc.Ua.XRegistry.NodeSet2.xml"
+          Blob="0b27e1a9076826658f737f7b9f953dc35a9c7818" />
+  </Source>
+  <Source Directory="tested" Repository="OPCF-Members/OPC30450-CloudIntegration"
+          Revision="7f1b4a34191179e5311a8bdb55a72983c5415e47">
+    <File Path="model/Opc.Ua.XRegistry.NodeSet2.xml" Blob="327528511f0654390ca993ea17fc0b2e66767b3f" />
+    <File Path="model/Opc.Ua.XRegistry.NodeIds.csv" Blob="08edf205ef9f4ad0f09a338b56d52a6fb42d8fd3" />
+  </Source>
+  <Source Directory="previous" Repository="OPCF-Members/OPC30450-CloudIntegration"
+          Revision="208c7d321571d93a734d8a044237d6f4f4b02543">
+    <File Path="model/Opc.Ua.XRegistry.NodeSet2.xml" Blob="8076be8a1980144f7e7cea2c713c7cd55156293e" />
+    <File Path="model/Opc.Ua.XRegistry.NodeIds.csv" Blob="2c4ddc31c7e00df432bc9ee2ac10a45943d34596" />
+  </Source>
+  <Source Directory="wot" Repository="OPCF-Members/OPC10100-WoT"
+          Revision="6d9d1af97816c60a9ddd0030afd70af4b8b42d20"
+          NormativeCloudRevision="cc50873995b298d7813a107979ab95d1849352d2">
+    <File Path="model/Opc.Ua.WoTCon.NodeSet2.xml" Blob="d34c29436b2a6d6b2f1306fba1c86fe7447a59b7" />
+    <File Path="model/dependencies/Opc.Ua.XRegistry.NodeSet2.xml" Blob="c81d2ea8e2e7cdac999d23a646b414995aa53528" />
+    <File Path="model/dependencies/Opc.Ua.XRegistry.NodeIds.csv" Blob="5f8eed9e0a5965ffa44508c3f5057ba97654260d" />
+  </Source>
+  <Source Directory="ai" Repository="OPCF-Members/OPC12000-Metaverse"
+          Revision="ae2cf440101f16209033e82c35196edb05451e6a"
+          NormativeCloudRevision="9597b7414d0ece0fd7cd7e4fe02e344b32a36e4e">
+    <File Path="model/Opc.Ua.AiModelManagement.NodeSet2.xml" Blob="f08f127ebbf7efbb334a34e03e4b201afcd21941" />
+    <File Path="model/dependencies/Opc.Ua.XRegistry.NodeSet2.xml" Blob="8076be8a1980144f7e7cea2c713c7cd55156293e" />
+    <File Path="model/dependencies/Opc.Ua.XRegistry.NodeIds.csv" Blob="2c4ddc31c7e00df432bc9ee2ac10a45943d34596" />
+  </Source>
+  <Source Directory="binding" Repository="OPCF-Members/OPC12000-Metaverse"
+          Revision="f0a7177848049d204c2b9826b04c9d9ee26aa75a"
+          NormativeCloudRevision="9597b7414d0ece0fd7cd7e4fe02e344b32a36e4e">
+    <File Path="model/Opc.Ua.OpenUsd.NodeSet2.xml" Blob="bd870bfab1b6de93880ccf355af3de4f0c08ac6b" />
+    <File Path="model/dependencies/Opc.Ua.XRegistry.NodeSet2.xml" Blob="8076be8a1980144f7e7cea2c713c7cd55156293e" />
+    <File Path="model/dependencies/Opc.Ua.XRegistry.NodeIds.csv" Blob="2c4ddc31c7e00df432bc9ee2ac10a45943d34596" />
+  </Source>
+</ModelHandoff>
