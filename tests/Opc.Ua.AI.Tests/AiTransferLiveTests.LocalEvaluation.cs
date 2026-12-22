@@ -544,33 +544,6 @@ namespace Opc.Ua.AI.Tests
             return value.WrappedValue;
         }
 
-        private static async Task<ArrayOf<ReferenceDescription>> BrowseDiscoveryReferencesAsync(
-            ISession session, NodeId node, NodeId reference, CancellationToken ct)
-        {
-            BrowseResult browse = await BrowseEvaluationAsync(session, node, reference, BrowseDirection.Forward, ct)
-                .ConfigureAwait(false);
-            Assert.That(browse.StatusCode, Is.EqualTo(StatusCodes.Good));
-            Assert.That(browse.References.ToList().All(edge => edge.IsForward && edge.ReferenceTypeId == reference),
-                Is.True);
-            return browse.References;
-        }
-
-        private static NodeId LocalDiscoveryTarget(ExpandedNodeId target, ISession session)
-        {
-            Assert.That(target.ServerIndex, Is.Zero);
-            NodeId id = ExpandedNodeId.ToNodeId(target, session.NamespaceUris);
-            Assert.That(id.IsNull, Is.False);
-            return id;
-        }
-
-        private static ReferenceDescription RequireDiscoveryChild(
-            ArrayOf<ReferenceDescription> references, QualifiedName name, NodeClass nodeClass)
-        {
-            ReferenceDescription child = references.ToList().Single(edge => edge.BrowseName == name);
-            Assert.That(child.NodeClass, Is.EqualTo(nodeClass), name.ToString());
-            return child;
-        }
-
         private static ReadValueId DeclarationAttribute(NodeId id, uint attribute) =>
             new() { NodeId = id, AttributeId = attribute };
 
