@@ -192,151 +192,6 @@ namespace Opc.Ua.AI.Tests
         }
 
         [Test]
-        public async Task InvokeAsyncWhenTypeMethodSucceedsReturnsAllOutputsAsync()
-        {
-            var harness = new AISessionHarness();
-            NodeId modelId = new(4001u, 3);
-            NodeId transferId = new(4002u, 3);
-            var usage = new UsageDataType();
-            var safety = new SafetyAssessmentDataType();
-            SetupCallResults(
-                harness,
-                CallResult(
-                    StatusCodes.Good,
-                    [
-                        Variant.From(ByteString.From([1, 2, 3])),
-                        Variant.From("application/json"),
-                        Variant.From(modelId),
-                        Variant.FromStructure(usage),
-                        Variant.From((int)FinishReasonEnum.Filtered),
-                        Variant.FromStructure(ArrayOf.Wrapped([safety])),
-                        Variant.From(0.25),
-                        Variant.From(true),
-                        Variant.From(transferId)
-                    ]));
-
-            AIInvokeResult result = await harness.Client.Deployment(harness.DeploymentNodeId)
-                .InvokeAsync(
-                    ByteString.From([9]),
-                    "application/json",
-                    [],
-                    5.0)
-                .ConfigureAwait(false);
-
-            Assert.Multiple(
-                () =>
-                {
-                    Assert.That(result.ResponsePayload.Span.ToArray(), Is.EqualTo(new byte[] { 1, 2, 3 }));
-                    Assert.That(result.ResponseContentType, Is.EqualTo("application/json"));
-                    Assert.That(result.ModelUsed, Is.EqualTo(modelId));
-                    Assert.That(result.Usage, Is.Not.Null);
-                    Assert.That(result.FinishReason, Is.EqualTo(FinishReasonEnum.Filtered));
-                    Assert.That(result.SafetyAssessment, Has.Count.EqualTo(1));
-                    Assert.That(result.RetryAfter, Is.EqualTo(0.25));
-                    Assert.That(result.TransferRequired, Is.True);
-                    Assert.That(result.TransferId, Is.EqualTo(transferId));
-                });
-        }
-
-        [Test]
-        public async Task InvokeAsyncWhenTypeMethodIsRejectedUsesResolvedInstanceMethodAsync()
-        {
-            var harness = new AISessionHarness();
-            NodeId instanceMethodId = new(4100u, 3);
-            NodeId modelId = new(4101u, 3);
-            NodeId transferId = new(4102u, 3);
-            var usage = new UsageDataType();
-            var safety = new SafetyAssessmentDataType();
-            SetupFirstResolutionMissingThenPresent(
-                harness,
-                instanceMethodId,
-                harness.DeploymentNodeId,
-                BrowseNames.Invoke,
-                harness.AINamespaceIndex);
-            List<CallMethodRequest> calls = SetupCallResults(
-                harness,
-                CallResult(StatusCodes.BadMethodInvalid),
-                CallResult(
-                    StatusCodes.Good,
-                    [
-                        Variant.From(ByteString.From([4, 5])),
-                        Variant.From("application/octet-stream"),
-                        Variant.From(modelId),
-                        Variant.FromStructure(usage),
-                        Variant.From((uint)FinishReasonEnum.ToolCall),
-                        Variant.FromStructure(ArrayOf.Wrapped([safety])),
-                        Variant.From(1.5),
-                        Variant.From(true),
-                        Variant.From(transferId)
-                    ]));
-
-            AIInvokeResult result = await harness.Client.Deployment(harness.DeploymentNodeId)
-                .InvokeAsync(
-                    ByteString.From([7]),
-                    null!,
-                    [],
-                    10.0,
-                    null!)
-                .ConfigureAwait(false);
-
-            Assert.Multiple(
-                () =>
-                {
-                    Assert.That(calls, Has.Count.EqualTo(2));
-                    Assert.That(calls[1].MethodId, Is.EqualTo(instanceMethodId));
-                    Assert.That(calls[1].InputArguments[1].GetString(), Is.EqualTo(string.Empty));
-                    Assert.That(calls[1].InputArguments[2].GetString(), Is.EqualTo(string.Empty));
-                    Assert.That(result.ResponsePayload.Span.ToArray(), Is.EqualTo(new byte[] { 4, 5 }));
-                    Assert.That(result.ResponseContentType, Is.EqualTo("application/octet-stream"));
-                    Assert.That(result.ModelUsed, Is.EqualTo(modelId));
-                    Assert.That(result.Usage, Is.Not.Null);
-                    Assert.That(result.FinishReason, Is.EqualTo(FinishReasonEnum.ToolCall));
-                    Assert.That(result.SafetyAssessment, Has.Count.EqualTo(1));
-                    Assert.That(result.RetryAfter, Is.EqualTo(1.5));
-                    Assert.That(result.TransferRequired, Is.True);
-                    Assert.That(result.TransferId, Is.EqualTo(transferId));
-                });
-        }
-
-        [Test]
-        public async Task InvokeAsyncWhenFallbackReturnsNoOutputsUsesDefaultsAsync()
-        {
-            var harness = new AISessionHarness();
-            SetupFirstResolutionMissingThenPresent(
-                harness,
-                new NodeId(4200u, 3),
-                harness.DeploymentNodeId,
-                BrowseNames.Invoke,
-                harness.AINamespaceIndex);
-            List<CallMethodRequest> calls = SetupCallResults(
-                harness,
-                CallResult(StatusCodes.BadMethodInvalid),
-                CallResult(StatusCodes.Good));
-
-            AIInvokeResult result = await harness.Client.Deployment(harness.DeploymentNodeId)
-                .InvokeAsync(
-                    ByteString.Empty,
-                    string.Empty,
-                    [],
-                    0)
-                .ConfigureAwait(false);
-
-            Assert.Multiple(
-                () =>
-                {
-                    Assert.That(result.ResponsePayload, Is.EqualTo(ByteString.Empty));
-                    Assert.That(result.ResponseContentType, Is.Null);
-                    Assert.That(result.ModelUsed, Is.EqualTo(NodeId.Null));
-                    Assert.That(result.Usage, Is.Null);
-                    Assert.That(result.SafetyAssessment, Is.Empty);
-                    Assert.That(result.RetryAfter, Is.Zero);
-                    Assert.That(result.TransferRequired, Is.False);
-                    Assert.That(result.TransferId, Is.EqualTo(NodeId.Null));
-                    Assert.That(calls, Has.Count.EqualTo(2));
-                });
-        }
-
-        [Test]
         public async Task GetCapabilitiesAsyncWhenTypeMethodIsRejectedUsesResolvedInstanceMethodAsync()
         {
             var harness = new AISessionHarness();
@@ -560,6 +415,375 @@ namespace Opc.Ua.AI.Tests
                 StatusCode = statusCode,
                 OutputArguments = outputs
             };
+        }
+
+        [Test]
+        public async Task InvokeAsyncTypeMethodReturnsC1ResultAsync()
+        {
+            var harness = new AISessionHarness();
+            NodeId modelId = new(4501u, 3);
+            NodeId transferId = new(4502u, 3);
+            var identity = new ModelIdentitySnapshotDataType
+            {
+                ModelId = "vision-inspection",
+                Version = "2.4.1",
+                Digest = ByteString.From([0x24, 0x80, 0xBE, 0x19]),
+                DigestAlgorithm = "SHA-256",
+                DigestProvenance = DigestProvenanceEnum.DeclaredBySource
+            };
+            DateTimeUtc timestamp = DateTimeUtc.From(new DateTime(2026, 10, 5, 14, 23, 46, DateTimeKind.Utc));
+            var usage = new UsageDataType { UnitKind = "tokens", InputUnits = 23, OutputUnits = 11, TotalUnits = 34 };
+            var finding = new SafetyAssessmentDataType
+            {
+                Category = "content-policy",
+                Severity = SafetySeverityEnum.High,
+                Filtered = true,
+                Detail = new LocalizedText("fr-FR", "Contenu filtré")
+            };
+            // Return the binary body so the generated proxy decodes the localized detail.
+            harness.MessageContext.Factory.Builder
+                .AddEncodeableType(finding.BinaryEncodingId, SafetyAssessmentDataTypeActivator.Instance)
+                .Commit();
+            using var encoder = new BinaryEncoder(harness.MessageContext);
+            finding.Encode(encoder);
+            var encodedFinding = new ExtensionObject(
+                finding.BinaryEncodingId,
+                ByteString.From(encoder.CloseAndReturnBuffer()!));
+            List<CallMethodRequest> calls = SetupCallResults(
+                harness,
+                CallResult(
+                    StatusCodes.Good,
+                    [
+                        Variant.From(ByteString.From([1, 2, 3])),
+                        Variant.From("application/json"),
+                        Variant.From(modelId),
+                        Variant.FromStructure(identity),
+                        Variant.From(false),
+                        Variant.From(timestamp),
+                        Variant.FromStructure(usage),
+                        Variant.From((int)FinishReasonEnum.Filtered),
+                        Variant.From(ArrayOf.Wrapped(encodedFinding)),
+                        Variant.From(0.25),
+                        Variant.From(true),
+                        Variant.From(transferId)
+                    ]));
+
+            AIInvokeResult result = await harness.Client.Deployment(harness.DeploymentNodeId)
+                .InvokeAsync(ByteString.Empty, "application/json", [], 5.0, "urn:fixture:invoke-payload")
+                .ConfigureAwait(false);
+
+            AssertInvokeRouting(harness, calls);
+            AssertInvokeIdentity(result, identity, timestamp, held: false);
+            ArrayOf<Variant> inputs = calls[0].InputArguments;
+            Assert.That(inputs, Has.Count.EqualTo(5));
+            Assert.That(result.SafetyAssessment, Has.Count.EqualTo(1));
+            SafetyAssessmentDataType safety = result.SafetyAssessment[0];
+            Assert.Multiple(
+                () =>
+                {
+                    Assert.That(inputs[0].GetByteString(), Is.EqualTo(ByteString.Empty));
+                    Assert.That(inputs[1].GetString(), Is.EqualTo("urn:fixture:invoke-payload"));
+                    Assert.That(inputs[2].GetString(), Is.EqualTo("application/json"));
+                    Assert.That(inputs[3].GetStructureArray<global::Opc.Ua.KeyValuePair>(), Is.Empty);
+                    Assert.That(inputs[4].GetDouble(), Is.EqualTo(5.0));
+                    Assert.That(result.ResponsePayload.Span.ToArray(), Is.EqualTo(new byte[] { 1, 2, 3 }));
+                    Assert.That(result.ResponseContentType, Is.EqualTo("application/json"));
+                    Assert.That(result.ModelUsed, Is.EqualTo(modelId));
+                    Assert.That(result.Usage?.UnitKind, Is.EqualTo("tokens"));
+                    Assert.That(result.Usage?.InputUnits, Is.EqualTo(23ul));
+                    Assert.That(result.Usage?.OutputUnits, Is.EqualTo(11ul));
+                    Assert.That(result.Usage?.TotalUnits, Is.EqualTo(34ul));
+                    Assert.That(result.FinishReason, Is.EqualTo(FinishReasonEnum.Filtered));
+                    Assert.That(safety.Category, Is.EqualTo("content-policy"));
+                    Assert.That(safety.Severity, Is.EqualTo(SafetySeverityEnum.High));
+                    Assert.That(safety.Filtered, Is.True);
+                    Assert.That(safety.Detail.Locale, Is.EqualTo("fr-FR"));
+                    Assert.That(safety.Detail.Text, Is.EqualTo("Contenu filtré"));
+                    Assert.That(result.RetryAfter, Is.EqualTo(0.25));
+                    Assert.That(result.TransferRequired, Is.True);
+                    Assert.That(result.TransferId, Is.EqualTo(transferId));
+                });
+        }
+
+        [Test]
+        public async Task InvokeAsyncInstanceMethodReturnsHeldC1ResultAsync()
+        {
+            var harness = new AISessionHarness();
+            NodeId instanceMethodId = new(4600u, 3);
+            NodeId modelId = new(4601u, 3);
+            harness.AddChild(harness.DeploymentNodeId, BrowseNames.Invoke, instanceMethodId);
+            var identity = new ModelIdentitySnapshotDataType
+            {
+                ModelId = "quality-classifier",
+                Version = "1.8.7",
+                Digest = ByteString.From([0x59, 0x13, 0xAF, 0x72]),
+                DigestAlgorithm = "SHA-512",
+                DigestProvenance = DigestProvenanceEnum.VerifiedOnStage
+            };
+            DateTimeUtc timestamp = DateTimeUtc.From(new DateTime(2026, 9, 3, 8, 41, 12, DateTimeKind.Utc));
+            var usage = new UsageDataType { UnitKind = "frames", InputUnits = 8, OutputUnits = 2, TotalUnits = 10 };
+            var parameter = new global::Opc.Ua.KeyValuePair
+            {
+                Key = new QualifiedName("max_results"),
+                Value = Variant.From(3)
+            };
+            ByteString payload = ByteString.From([7, 8]);
+            List<CallMethodRequest> calls = SetupCallResults(
+                harness,
+                CallResult(StatusCodes.BadMethodInvalid),
+                CallResult(
+                    StatusCodes.Good,
+                    [
+                        Variant.From(ByteString.From([4, 5])),
+                        Variant.From("application/octet-stream"),
+                        Variant.From(modelId),
+                        Variant.FromStructure(identity),
+                        Variant.From(true),
+                        Variant.From(timestamp),
+                        Variant.FromStructure(usage),
+                        Variant.From((int)FinishReasonEnum.ToolCall),
+                        Variant.FromStructure(ArrayOf<SafetyAssessmentDataType>.Empty),
+                        Variant.From(1.5),
+                        Variant.From(false),
+                        Variant.From(NodeId.Null)
+                    ]));
+
+            AIInvokeResult result = await harness.Client.Deployment(harness.DeploymentNodeId)
+                .InvokeAsync(payload, null!, [parameter], 10.0, null!)
+                .ConfigureAwait(false);
+
+            AssertInvokeRouting(harness, calls, translations: 1, instanceMethodId: instanceMethodId);
+            AssertInvokeIdentity(result, identity, timestamp, held: true);
+            foreach (CallMethodRequest call in calls)
+            {
+                ArrayOf<Variant> inputs = call.InputArguments;
+                Assert.That(inputs, Has.Count.EqualTo(5));
+                var parameters = inputs[3].GetStructureArray<global::Opc.Ua.KeyValuePair>();
+                Assert.That(parameters, Has.Count.EqualTo(1));
+                Assert.Multiple(
+                    () =>
+                    {
+                        Assert.That(inputs[0].GetByteString(), Is.EqualTo(payload));
+                        Assert.That(inputs[1].GetString(), Is.EqualTo(string.Empty));
+                        Assert.That(inputs[2].GetString(), Is.EqualTo(string.Empty));
+                        Assert.That(parameters[0].Key, Is.EqualTo(parameter.Key));
+                        Assert.That(parameters[0].Value, Is.EqualTo(parameter.Value));
+                        Assert.That(inputs[4].GetDouble(), Is.EqualTo(10.0));
+                    });
+            }
+            Assert.Multiple(
+                () =>
+                {
+                    Assert.That(result.ResponsePayload.Span.ToArray(), Is.EqualTo(new byte[] { 4, 5 }));
+                    Assert.That(result.ResponseContentType, Is.EqualTo("application/octet-stream"));
+                    Assert.That(result.ModelUsed, Is.EqualTo(modelId));
+                    Assert.That(result.Usage?.UnitKind, Is.EqualTo("frames"));
+                    Assert.That(result.Usage?.InputUnits, Is.EqualTo(8ul));
+                    Assert.That(result.Usage?.OutputUnits, Is.EqualTo(2ul));
+                    Assert.That(result.Usage?.TotalUnits, Is.EqualTo(10ul));
+                    Assert.That(result.FinishReason, Is.EqualTo(FinishReasonEnum.ToolCall));
+                    Assert.That(result.SafetyAssessment, Is.Empty);
+                    Assert.That(result.RetryAfter, Is.EqualTo(1.5));
+                    Assert.That(result.TransferRequired, Is.False);
+                    Assert.That(result.TransferId.IsNull, Is.True);
+                });
+        }
+
+        [Test]
+        public async Task InvokeAsyncEmptyInstanceOutputsThrowsBadUnexpectedErrorAsync()
+        {
+            var harness = new AISessionHarness();
+            NodeId instanceMethodId = new(4700u, 3);
+            harness.AddChild(harness.DeploymentNodeId, BrowseNames.Invoke, instanceMethodId);
+            List<CallMethodRequest> calls = SetupCallResults(
+                harness,
+                CallResult(StatusCodes.BadMethodInvalid),
+                CallResult(StatusCodes.Good, []));
+
+            await AssertInvokeFailsAsync(harness, StatusCodes.BadUnexpectedError).ConfigureAwait(false);
+
+            AssertInvokeRouting(harness, calls, translations: 1, instanceMethodId: instanceMethodId);
+        }
+
+        [Test]
+        public async Task InvokeAsyncLegacyNineOutputsThrowsBadUnexpectedErrorAsync()
+        {
+            var harness = new AISessionHarness();
+            List<CallMethodRequest> calls = SetupCallResults(
+                harness,
+                CallResult(
+                    StatusCodes.Good,
+                    [
+                        Variant.From(ByteString.From([1, 2, 3])),
+                        Variant.From("application/json"),
+                        Variant.From(new NodeId(4501u, 3)),
+                        Variant.FromStructure(new UsageDataType { InputUnits = 23, OutputUnits = 11, TotalUnits = 34 }),
+                        Variant.From((int)FinishReasonEnum.Filtered),
+                        Variant.FromStructure(ArrayOf<SafetyAssessmentDataType>.Empty),
+                        Variant.From(0.25),
+                        Variant.From(true),
+                        Variant.From(new NodeId(4502u, 3))
+                    ]));
+
+            await AssertInvokeFailsAsync(harness, StatusCodes.BadUnexpectedError).ConfigureAwait(false);
+
+            AssertInvokeRouting(harness, calls);
+        }
+
+        [Test]
+        public async Task InvokeAsyncAbsentModelUsedIdentityThrowsBadUnexpectedErrorAsync()
+        {
+            var harness = new AISessionHarness();
+            DateTimeUtc timestamp = DateTimeUtc.From(new DateTime(2026, 10, 5, 14, 23, 46, DateTimeKind.Utc));
+            List<CallMethodRequest> calls = SetupCallResults(
+                harness,
+                CreateInvokeCallResult(Variant.Null, timestamp));
+
+            await AssertInvokeFailsAsync(harness, StatusCodes.BadUnexpectedError).ConfigureAwait(false);
+
+            AssertInvokeRouting(harness, calls);
+        }
+
+        [Test]
+        public async Task InvokeAsyncNullResultTimestampThrowsBadUnexpectedErrorAsync()
+        {
+            var harness = new AISessionHarness();
+            var identity = new ModelIdentitySnapshotDataType
+            {
+                ModelId = "vision-inspection",
+                Version = "2.4.1",
+                Digest = ByteString.From([0x24, 0x80, 0xBE, 0x19]),
+                DigestAlgorithm = "SHA-256",
+                DigestProvenance = DigestProvenanceEnum.DeclaredBySource
+            };
+            List<CallMethodRequest> calls = SetupCallResults(
+                harness,
+                CreateInvokeCallResult(Variant.FromStructure(identity), DateTimeUtc.MinValue));
+
+            await AssertInvokeFailsAsync(harness, StatusCodes.BadUnexpectedError).ConfigureAwait(false);
+
+            AssertInvokeRouting(harness, calls);
+        }
+
+        [Test]
+        public async Task InvokeAsyncUnresolvedInstanceMethodPreservesBadMethodInvalidAsync()
+        {
+            var harness = new AISessionHarness();
+            List<CallMethodRequest> calls = SetupCallResults(harness, CallResult(StatusCodes.BadMethodInvalid));
+
+            await AssertInvokeFailsAsync(harness, StatusCodes.BadMethodInvalid).ConfigureAwait(false);
+
+            AssertInvokeRouting(harness, calls, translations: 1);
+        }
+
+        private static CallMethodResult CreateInvokeCallResult(Variant identity, DateTimeUtc timestamp)
+        {
+            return CallResult(
+                StatusCodes.Good,
+                [
+                    Variant.From(ByteString.From([1, 2, 3])),
+                    Variant.From("application/json"),
+                    Variant.From(new NodeId(4501u, 3)),
+                    identity,
+                    Variant.From(false),
+                    Variant.From(timestamp),
+                    Variant.FromStructure(new UsageDataType { InputUnits = 23, OutputUnits = 11, TotalUnits = 34 }),
+                    Variant.From((int)FinishReasonEnum.Filtered),
+                    Variant.FromStructure(ArrayOf<SafetyAssessmentDataType>.Empty),
+                    Variant.From(0.25),
+                    Variant.From(true),
+                    Variant.From(new NodeId(4502u, 3))
+                ]);
+        }
+
+        private static async Task AssertInvokeFailsAsync(AISessionHarness harness, StatusCode status)
+        {
+            await Assert.ThatAsync(
+                () => harness.Client.Deployment(harness.DeploymentNodeId)
+                    .InvokeAsync(ByteString.From([9]), "application/json", [], 5.0).AsTask(),
+                Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(status))
+                .ConfigureAwait(false);
+        }
+
+        private static void AssertInvokeIdentity(
+            AIInvokeResult result,
+            ModelIdentitySnapshotDataType expected,
+            DateTimeUtc timestamp,
+            bool held)
+        {
+            ModelIdentitySnapshotDataType? actual = result.ModelUsedIdentity;
+            Assert.Multiple(
+                () =>
+                {
+                    Assert.That(actual?.ModelId, Is.EqualTo(expected.ModelId));
+                    Assert.That(actual?.Version, Is.EqualTo(expected.Version));
+                    Assert.That(actual?.Digest.Span.ToArray(), Is.EqualTo(expected.Digest.Span.ToArray()));
+                    Assert.That(actual?.DigestAlgorithm, Is.EqualTo(expected.DigestAlgorithm));
+                    Assert.That(actual?.DigestProvenance, Is.EqualTo(expected.DigestProvenance));
+                    Assert.That(result.ResultIsHeld, Is.EqualTo(held));
+                    Assert.That(result.ResultTimestamp, Is.EqualTo(timestamp));
+                });
+        }
+
+        private static void AssertInvokeRouting(
+            AISessionHarness harness,
+            List<CallMethodRequest> calls,
+            int translations = 0,
+            NodeId instanceMethodId = default)
+        {
+            int callCount = instanceMethodId.IsNull ? 1 : 2;
+            Assert.That(calls, Has.Count.EqualTo(callCount));
+            NodeId typeMethodId = ExpandedNodeId.ToNodeId(
+                MethodIds.DeploymentType_Invoke,
+                harness.MessageContext.NamespaceUris);
+            Assert.Multiple(
+                () =>
+                {
+                    Assert.That(calls[0].ObjectId, Is.EqualTo(harness.DeploymentNodeId));
+                    Assert.That(calls[0].MethodId, Is.EqualTo(typeMethodId));
+                    if (!instanceMethodId.IsNull)
+                    {
+                        Assert.That(calls[1].ObjectId, Is.EqualTo(harness.DeploymentNodeId));
+                        Assert.That(calls[1].MethodId, Is.EqualTo(instanceMethodId));
+                    }
+                });
+            harness.Session.Verify(
+                session => session.CallAsync(
+                    It.IsAny<RequestHeader>(),
+                    It.Is<ArrayOf<CallMethodRequest>>(requests => requests.Count == 1),
+                    It.IsAny<CancellationToken>()),
+                Times.Exactly(callCount));
+            harness.Session.Verify(
+                session => session.TranslateBrowsePathsToNodeIdsAsync(
+                    It.IsAny<RequestHeader>(),
+                    It.IsAny<ArrayOf<BrowsePath>>(),
+                    It.IsAny<CancellationToken>()),
+                Times.Exactly(translations));
+            if (translations != 0)
+            {
+                harness.Session.Verify(
+                    session => session.TranslateBrowsePathsToNodeIdsAsync(
+                        It.IsAny<RequestHeader>(),
+                        It.Is<ArrayOf<BrowsePath>>(paths => IsInvokeBrowsePath(harness, paths)),
+                        It.IsAny<CancellationToken>()),
+                    Times.Once());
+            }
+        }
+
+        private static bool IsInvokeBrowsePath(AISessionHarness harness, ArrayOf<BrowsePath> paths)
+        {
+            if (paths.Count != 1 ||
+                paths[0].StartingNode != harness.DeploymentNodeId ||
+                paths[0].RelativePath.Elements.Count != 1)
+            {
+                return false;
+            }
+            RelativePathElement element = paths[0].RelativePath.Elements[0];
+            return element.ReferenceTypeId == global::Opc.Ua.ReferenceTypeIds.HasComponent &&
+                !element.IsInverse &&
+                element.IncludeSubtypes &&
+                element.TargetName == new QualifiedName(BrowseNames.Invoke, harness.AINamespaceIndex);
         }
     }
 }

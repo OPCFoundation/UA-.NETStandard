@@ -73,20 +73,19 @@ namespace Opc.Ua.AI.Tests
         }
 
         /// <summary>
-        /// Seeds the base types the AI model derives from.
+        /// Seeds the Core supertypes used by the AI and xRegistry models.
         /// </summary>
         /// <remarks>
         /// A real Server loads these with the core NodeSet. The type table rejects a
-        /// subtype whose supertype it does not already know, so anything the model
-        /// reaches for has to be here - including the Part 10 program state machine,
-        /// which <c>AiJobType</c> subtypes so that a long inference has a lifecycle
-        /// clients already understand.
+        /// subtype whose supertype it does not already know, so the mock supplies
+        /// the dependencies that a real server would have already registered.
         /// </remarks>
         public static TypeTable CreateTypeTable(NamespaceTable namespaceUris)
         {
             var typeTable = new TypeTable(namespaceUris);
 
             typeTable.AddSubtype(Opc.Ua.ObjectTypeIds.BaseObjectType, NodeId.Null);
+            typeTable.AddSubtype(Opc.Ua.ObjectTypeIds.BaseInterfaceType, Opc.Ua.ObjectTypeIds.BaseObjectType);
             typeTable.AddSubtype(Opc.Ua.ObjectTypeIds.FolderType, Opc.Ua.ObjectTypeIds.BaseObjectType);
             typeTable.AddSubtype(Opc.Ua.ObjectTypeIds.FileType, Opc.Ua.ObjectTypeIds.BaseObjectType);
             typeTable.AddSubtype(

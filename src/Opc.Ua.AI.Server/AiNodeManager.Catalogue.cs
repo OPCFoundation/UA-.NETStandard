@@ -168,7 +168,7 @@ namespace Opc.Ua.AI.Server
                 {
                     ServiceResult = StatusCodes.BadContinuationPointInvalid,
                     Models = ArrayOf<ModelReferenceDataType>.Empty,
-                    ContinuationPointOut = ByteString.Empty
+                    NextContinuationPoint = ByteString.Empty
                 };
             }
 
@@ -191,7 +191,7 @@ namespace Opc.Ua.AI.Server
             {
                 ServiceResult = ServiceResult.Good,
                 Models = new ArrayOf<ModelReferenceDataType>(references),
-                ContinuationPointOut = next < models.Count
+                NextContinuationPoint = next < models.Count
                     ? ByteString.From(BitConverter.GetBytes(next))
                     : ByteString.Empty
             };

@@ -342,17 +342,26 @@ namespace Opc.Ua.AI.Tests
             });
         }
 
-        [Test]
-        public async Task AbortAsyncWhenTypeMethodSucceedsCompletesAsync()
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task AbortAsyncReturnsServerAcceptanceAsync(bool accepted)
         {
             var harness = new AISessionHarness();
             List<CallMethodRequest> calls = SetupCalls(
                 harness,
-                _ => CallResult(StatusCodes.Good));
+                _ => CallResult(StatusCodes.Good, [Variant.From(accepted)]));
 
-            await harness.Client.Transfer(s_transferId).AbortAsync().ConfigureAwait(false);
+            bool result = await harness.Client.Transfer(s_transferId).AbortAsync().ConfigureAwait(false);
 
-            Assert.That(calls, Has.Count.EqualTo(1));
+            Assert.Multiple(() =>
+            {
+                Assert.That(result, Is.EqualTo(accepted));
+                Assert.That(calls, Has.Count.EqualTo(1));
+                Assert.That(calls[0].ObjectId, Is.EqualTo(s_transferId));
+                Assert.That(calls[0].MethodId, Is.EqualTo(
+                    StandardMethod(harness, MethodIds.InferenceTransferType_Abort)));
+                Assert.That(calls[0].InputArguments, Is.Empty);
+            });
         }
 
         private static NodeId StandardMethod(AISessionHarness harness, ExpandedNodeId methodId)

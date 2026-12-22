@@ -8,6 +8,7 @@ using Opc.Ua;
 using Opc.Ua.AI;
 using Opc.Ua.AI.Inference;
 using Opc.Ua.AI.Server;
+using AIObjects = Opc.Ua.AI.Objects;
 
 namespace Opc.Ua.AI.Tests
 {
@@ -31,6 +32,53 @@ namespace Opc.Ua.AI.Tests
             {
                 Assert.That(nm.LearningJobId, Is.Not.EqualTo(NodeId.Null));
                 Assert.That(node, Is.InstanceOf<LearningJobState>());
+            });
+        }
+
+        [Test]
+        public async Task SampleJobPublishesGeneratedRunningAndCollectingStatesAsync()
+        {
+            using AINodeManager nm = await CreateAsync().ConfigureAwait(false);
+            var job = nm.FindPredefinedNode<LearningJobState>(nm.LearningJobId);
+            ushort aiNamespace = job.TypeDefinitionId.NamespaceIndex;
+            FiniteStateVariableState phase = job.LearningState!.CurrentState!;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(job.CurrentState!.Value.Text, Is.EqualTo("Running"));
+                Assert.That(job.CurrentState.Id!.Value, Is.EqualTo(
+                    new NodeId(AiJobTypeIds.StateIds.Running, aiNamespace)));
+                Assert.That(job.LearningState.TypeDefinitionId, Is.EqualTo(
+                    new NodeId(Opc.Ua.AI.ObjectTypes.LearningStateMachineType, aiNamespace)));
+                Assert.That(phase.Value.Text, Is.EqualTo("Collecting"));
+                Assert.That(phase.Id!.Value, Is.EqualTo(
+                    new NodeId(LearningStateMachineTypeIds.StateIds.Collecting, aiNamespace)));
+                Assert.That(job.TriggerTraining, Is.Null);
+                Assert.That(job.PromoteModel, Is.Null);
+            });
+        }
+
+        [Test]
+        [Category("CTT-AI-Learning-Capture-01")]
+        public async Task LearningTypeExposesCollectionMethodsAndRunningSubstateMachineAsync()
+        {
+            using AINodeManager nm = await CreateAsync().ConfigureAwait(false);
+            ushort aiNamespace = nm.LearningJobId.NamespaceIndex;
+            var running = nm.FindPredefinedNode<StateMachineStateState>(
+                new NodeId(LearningJobTypeIds.StateIds.Running, aiNamespace));
+            var phase = nm.FindPredefinedNode<LearningStateMachineState>(
+                new NodeId(AIObjects.LearningJobType_LearningState, aiNamespace));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(nm.IndexedNode(new NodeId(Methods.LearningJobType_StartCollection, aiNamespace)),
+                    Is.InstanceOf<MethodState>());
+                Assert.That(nm.IndexedNode(new NodeId(Methods.LearningJobType_StopCollection, aiNamespace)),
+                    Is.InstanceOf<MethodState>());
+                Assert.That(phase.TypeDefinitionId, Is.EqualTo(
+                    new NodeId(Opc.Ua.AI.ObjectTypes.LearningStateMachineType, aiNamespace)));
+                Assert.That(running.ReferenceExists(
+                    global::Opc.Ua.ReferenceTypeIds.HasSubStateMachine, false, phase.NodeId), Is.True);
             });
         }
 
