@@ -54,7 +54,12 @@ $common = @(
     "-p:ArtifactsPath=$root\build-net11"
 )
 dotnet build '.\src\Opc.Ua.XRegistry\Opc.Ua.XRegistry.csproj' @common
+dotnet test '.\tests\Opc.Ua.XRegistry.ModelHandoff.Tests\Opc.Ua.XRegistry.ModelHandoff.Tests.csproj' @common
 ```
+
+The opt-in test project decodes fixed Binary and Compact JSON fixtures through
+the generated SDK and encodes them into the other form. It distinguishes absent
+and present-empty optional fields and uses a typed Constraints ExtensionObject.
 
 | Model structure | Binary / JSON encoding IDs | Required rewrite |
 |---|---|---|
