@@ -15,7 +15,7 @@ using Robotics;
 // (a robot cell of two 6-axis articulated robots) bound to OpenUSD via the draft
 // OPC UA - OpenUSD Bindings companion model. A generic connector renders the cell
 // live: each Axis' ActualPosition articulates one joint, the cell emergency-stop
-// drives a safety visual, a gripper tool is composed dynamically, and the robots
+// drives a safety visual, a permanent gripper is composed at each flange, and the robots
 // compose recursively (system -> devices -> axes).
 HostApplicationBuilder builder = Host.CreateApplicationBuilder(args);
 

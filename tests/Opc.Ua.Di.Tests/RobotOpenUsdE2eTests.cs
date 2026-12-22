@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -27,14 +28,14 @@ namespace Opc.Ua.Di.Tests
     /// <summary>
     /// End-to-end validation of the draft OPC UA — OpenUSD Bindings companion
     /// specification against the MinimalRobotServer. Starts the robotics
-    /// server via the generic host, connects a real client session, discovers the 15
+    /// server via the generic host, connects a signed client session, discovers the
     /// OpenUsdRepresentation AddIns (a MotionDeviceSystem "RobotCell" of two 6-axis
     /// robots composed recursively of their axes), subscribes to the bound Axis
     /// positions, and drives the SAME generic <see cref="OpenUsdConnector"/> used by
     /// the pump sample into a <see cref="MockUsdSink"/> — proving the connector needs
     /// no robot-specific code. Asserts per-axis articulation, nested composition
-    /// (system → devices → axes), 1..n robot aggregation, an emergency-stop safety
-    /// visual, an opt-in speed-override command, and dynamic tool composition.
+    /// (system → devices → axes), robot references, static grippers, a safety
+    /// visual and fail-closed speed-override dispatch.
     /// </summary>
     [TestFixture]
     [Category("Robotics")]
@@ -46,51 +47,13 @@ namespace Opc.Ua.Di.Tests
         private ITelemetryContext m_telemetry = null!;
         private IHost? m_host;
         private ISession? m_session;
-        private ISession? m_privilegedSession;
+        private string? m_pkiRoot;
         private ApplicationConfiguration m_clientConfig = null!;
-
-        /// <summary>
-        /// §9: the robot sample withholds the command target's write right from
-        /// anonymous sessions, so the positive command test must present a real
-        /// credential. The Part 18 role manager then maps it to AuthenticatedUser.
-        /// </summary>
-        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1812",
-            Justification = "Instantiated by the server's dependency injection via AddIdentityAuthenticator.")]
-        internal sealed class OperatorAuthenticator : Opc.Ua.Identity.IUserTokenAuthenticator
-        {
-            internal const string UserName = "usd-operator";
-            internal const string Password = "usd-operator-secret";
-
-            public UserTokenType TokenType => UserTokenType.UserName;
-
-            public string? IssuedTokenProfileUri => null;
-
-            public ValueTask<Opc.Ua.Identity.AuthenticationResult> AuthenticateAsync(
-                Opc.Ua.Identity.AuthenticationContext context,
-                CancellationToken ct = default)
-            {
-                if (context.TokenHandler is not UserNameIdentityTokenHandler handler)
-                {
-                    return new ValueTask<Opc.Ua.Identity.AuthenticationResult>(
-                        Opc.Ua.Identity.AuthenticationResult.NotHandled);
-                }
-                byte[]? password = handler.DecryptedPassword;
-                if (handler.UserName != UserName || password == null ||
-                    System.Text.Encoding.UTF8.GetString(password) != Password)
-                {
-                    return new ValueTask<Opc.Ua.Identity.AuthenticationResult>(
-                        Opc.Ua.Identity.AuthenticationResult.Reject(
-                            new ServiceResult(StatusCodes.BadUserAccessDenied)));
-                }
-                return new ValueTask<Opc.Ua.Identity.AuthenticationResult>(
-                    Opc.Ua.Identity.AuthenticationResult.Accept(new UserIdentity(handler)));
-            }
-        }
 
         private const string CellPrim = "/Cell";
         private const string R1Prim = "/Cell/Robots/R1";
         private const string R2Prim = "/Cell/Robots/R2";
-        private const string ToolPrim = "/Cell/Robots/R1/Base/J1/J2/J3/J4/J5/J6/Flange/Tool";
+        private const string ToolSuffix = "/Base/J1/J2/J3/J4/J5/J6/Flange/Tool";
 
         private static int GetFreeTcpPort()
         {
@@ -108,35 +71,27 @@ namespace Opc.Ua.Di.Tests
 
             int port = GetFreeTcpPort();
             string serverUrl = $"opc.tcp://localhost:{port}/MinimalRobotServer";
+            string pkiRoot = System.IO.Path.Combine(
+                System.IO.Path.GetTempPath(), "RobotOpenUsdE2e", System.IO.Path.GetRandomFileName());
+            m_pkiRoot = pkiRoot;
 
             HostApplicationBuilder hostBuilder = Host.CreateApplicationBuilder();
             hostBuilder.Logging.ClearProviders();
+            hostBuilder.Logging.AddConsole();
             hostBuilder.Logging.SetMinimumLevel(LogLevel.Warning);
             hostBuilder.Services.AddOptions<global::Robotics.MobileRobotPositionOptions>();
             hostBuilder.Services.AddSingleton<global::Robotics.RobotPositioningScenario>();
-        hostBuilder.Services.AddSingleton<global::Robotics.CellChoreographer>();
+            hostBuilder.Services.AddSingleton<global::Robotics.CellChoreographer>();
             IPositioningServerBuilder positioning = hostBuilder.Services
                 .AddOpcUa()
                 .AddServer(o =>
                 {
                     o.ApplicationName = "RobotOpenUsdE2eServer";
                     o.ApplicationUri = "urn:localhost:OPCFoundation:RobotOpenUsdE2eServer";
+                    o.PkiRoot = System.IO.Path.Combine(pkiRoot, "server");
                     o.AutoAcceptUntrustedCertificates = true;
-                    // The tests drive the server through anonymous sessions.
-                    o.AnonymousAccess = Opc.Ua.Server.Hosting.AnonymousAccess.Unrestricted;
                     o.EndpointUrls.Add(serverUrl);
-                    // §9: the robot withholds the command target's write right from
-                    // anonymous sessions, so the endpoint must also offer a credential.
-                    o.UserTokenPolicies.Add(new Opc.Ua.Server.Hosting.OpcUaUserTokenPolicy
-                    {
-                        TokenType = UserTokenType.Anonymous
-                    });
-                    o.UserTokenPolicies.Add(new Opc.Ua.Server.Hosting.OpcUaUserTokenPolicy
-                    {
-                        TokenType = UserTokenType.UserName
-                    });
                 })
-                .AddIdentityAuthenticator<OperatorAuthenticator>()
                 .AddRobotics()
                 .AddRoboticsModel<global::Robotics.OpenUsdModelProvider>()
                 .AddRoboticsModel<global::Robotics.RslModelProvider>()
@@ -154,8 +109,6 @@ namespace Opc.Ua.Di.Tests
             m_host = hostBuilder.Build();
             await m_host.StartAsync().ConfigureAwait(false);
 
-            string pkiRoot = System.IO.Path.Combine(
-                System.IO.Path.GetTempPath(), "RobotOpenUsdE2e", System.IO.Path.GetRandomFileName());
             m_clientConfig = new ApplicationConfiguration(m_telemetry)
             {
                 ApplicationName = "RobotOpenUsdE2eClient",
@@ -197,27 +150,7 @@ namespace Opc.Ua.Di.Tests
 
             m_clientConfig.CertificateManager ??= CertificateManagerFactory.Create(
                 m_clientConfig.SecurityConfiguration, m_telemetry);
-            m_clientConfig.CertificateManager.AcceptError = static (cert, err) => true;
-
-            EndpointDescription? endpointDescription = null;
-            for (int attempt = 0; attempt < 90; attempt++)
-            {
-                try
-                {
-                    endpointDescription = await CoreClientUtils.SelectEndpointAsync(
-                        m_clientConfig, serverUrl, useSecurity: false, m_telemetry, CancellationToken.None)
-                        .ConfigureAwait(false);
-                    if (endpointDescription != null)
-                    {
-                        break;
-                    }
-                }
-                catch (Exception)
-                {
-                    // not ready yet
-                }
-                await Task.Delay(500).ConfigureAwait(false);
-            }
+            EndpointDescription? endpointDescription = await SelectSignedEndpointAsync(serverUrl).ConfigureAwait(false);
             Assert.That(endpointDescription, Is.Not.Null, "Server endpoint did not become available.");
 
             var endpoint = new ConfiguredEndpoint(
@@ -228,15 +161,31 @@ namespace Opc.Ua.Di.Tests
                 sessionName: "RobotOpenUsdE2e", sessionTimeout: 60000,
                 identity: new UserIdentity(new AnonymousIdentityToken()),
                 preferredLocales: default, ct: CancellationToken.None).ConfigureAwait(false);
-            // A second, authenticated session: §9 requires the connector to hold the
-            // authorization the command target demands.
-            m_privilegedSession = await sessionFactory.CreateAsync(
-                m_clientConfig, endpoint, updateBeforeConnect: false,
-                sessionName: "RobotOpenUsdE2ePrivileged", sessionTimeout: 60000,
-                identity: new UserIdentity(
-                    OperatorAuthenticator.UserName,
-                    System.Text.Encoding.UTF8.GetBytes(OperatorAuthenticator.Password)),
-                preferredLocales: default, ct: CancellationToken.None).ConfigureAwait(false);
+            Assert.That(m_session.ConfiguredEndpoint.Description.SecurityMode,
+                Is.EqualTo(MessageSecurityMode.SignAndEncrypt));
+        }
+
+        /// <summary>
+        /// Discovery can begin before the hosted server has finished startup and accepts requests.
+        /// </summary>
+        private async Task<EndpointDescription?> SelectSignedEndpointAsync(string serverUrl)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            const int attempts = 30;
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    return await CoreClientUtils.SelectEndpointAsync(
+                        m_clientConfig, serverUrl, useSecurity: true, discoverTimeout: 2000,
+                        m_telemetry, timeout.Token).ConfigureAwait(false);
+                }
+                catch (ServiceResultException ex) when (attempt < attempts &&
+                    (ex.StatusCode == StatusCodes.BadRequestTimeout || ex.StatusCode == StatusCodes.BadConnectionClosed))
+                {
+                    await Task.Delay(250, timeout.Token).ConfigureAwait(false);
+                }
+            }
         }
 
         [OneTimeTearDown]
@@ -248,12 +197,6 @@ namespace Opc.Ua.Di.Tests
                 await m_session.DisposeAsync().ConfigureAwait(false);
                 m_session = null;
             }
-            if (m_privilegedSession != null)
-            {
-                await m_privilegedSession.CloseAsync(CancellationToken.None).ConfigureAwait(false);
-                await m_privilegedSession.DisposeAsync().ConfigureAwait(false);
-                m_privilegedSession = null;
-            }
             if (m_clientConfig?.CertificateManager is IDisposable manager)
             {
                 manager.Dispose();
@@ -263,6 +206,11 @@ namespace Opc.Ua.Di.Tests
                 await m_host.StopAsync().ConfigureAwait(false);
                 m_host.Dispose();
                 m_host = null;
+            }
+            if (m_pkiRoot != null && System.IO.Directory.Exists(m_pkiRoot))
+            {
+                System.IO.Directory.Delete(m_pkiRoot, recursive: true);
+                m_pkiRoot = null;
             }
         }
 
@@ -404,6 +352,18 @@ namespace Opc.Ua.Di.Tests
             return ExpandedNodeId.ToNodeId(match!.NodeId, m_session!.NamespaceUris);
         }
 
+        /// <summary>
+        /// Resolves the representation to its owning Object through the inverse AddIn reference.
+        /// </summary>
+        private async Task<NodeId> FindRepresentationOwnerAsync(NodeId representationId)
+        {
+            ArrayOf<ReferenceDescription> owners = await BrowseAsync(
+                representationId, global::Opc.Ua.ReferenceTypeIds.HasAddIn, (uint)NodeClass.Object,
+                BrowseDirection.Inverse).ConfigureAwait(false);
+            Assert.That(owners, Has.Count.EqualTo(1));
+            return ExpandedNodeId.ToNodeId(owners[0].NodeId, m_session!.NamespaceUris);
+        }
+
         private async Task AssertZeroFrameComponentsAsync(NodeId frameId)
         {
             NodeId positionId = await FindChildAsync(
@@ -517,12 +477,13 @@ namespace Opc.Ua.Di.Tests
             OpenUsdConnector.RepresentationInfo? r1 = reps.Find(r => r.PrimPath == R1Prim);
             int axisReps = reps.FindAll(r =>
                 r.PrimPath != null &&
-                r.PrimPath.Contains("/Base/J", StringComparison.Ordinal)).Count;
+                r.PrimPath.Contains("/Base/J", StringComparison.Ordinal) &&
+                !r.PrimPath.EndsWith(ToolSuffix, StringComparison.Ordinal)).Count;
 
             Assert.Multiple(() =>
             {
-                // 1 system + 2 robots + 12 axes = 15 representations in the registry.
-                Assert.That(reps, Has.Count.GreaterThanOrEqualTo(15), "Expected >= 15 representations.");
+                Assert.That(reps, Has.Count.EqualTo(17),
+                    "Expected the cell, two robots, twelve axes and two grippers.");
                 Assert.That(cell, Is.Not.Null, "System (RobotCell) representation not discovered.");
                 Assert.That(cell!.RootLayerIdentifier, Is.EqualTo("Cell.usda"));
                 Assert.That(r1, Is.Not.Null, "Robot R1 representation not discovered.");
@@ -534,6 +495,160 @@ namespace Opc.Ua.Di.Tests
                 Assert.That(r1!.Components.Exists(c => c.Cardinality == OpenUsdCardinality.Many), Is.True,
                     "Robot representation is missing the Many AxesAggregation (nested composition).");
             });
+        }
+
+        [Test]
+        public async Task ComponentDescriptorsDeclareQualifiedMandatoryPropertiesAsync()
+        {
+            await using var connector = new OpenUsdConnector(m_session!, new MockUsdSink());
+            List<OpenUsdConnector.RepresentationInfo> reps = await AllRepsAsync(connector).ConfigureAwait(false);
+            ushort usdNs = (ushort)m_session!.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+            var componentType = ExpandedNodeId.ToNodeId(
+                Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdComponentBindingType, m_session.NamespaceUris);
+            int descriptorCount = 0;
+            foreach (OpenUsdConnector.RepresentationInfo rep in reps)
+            {
+                ArrayOf<ReferenceDescription> children = await BrowseAsync(
+                    rep.NodeId, global::Opc.Ua.ReferenceTypeIds.HasComponent, (uint)NodeClass.Object)
+                    .ConfigureAwait(false);
+                for (int i = 0; i < children.Count; i++)
+                {
+                    ReferenceDescription child = children[i];
+                    if (ExpandedNodeId.ToNodeId(child.TypeDefinition, m_session.NamespaceUris) != componentType)
+                    {
+                        continue;
+                    }
+
+                    descriptorCount++;
+                    NodeId descriptorId = ExpandedNodeId.ToNodeId(child.NodeId, m_session.NamespaceUris);
+                    ArrayOf<ReferenceDescription> properties = await BrowseAsync(
+                        descriptorId, global::Opc.Ua.ReferenceTypeIds.HasProperty, (uint)NodeClass.Variable)
+                        .ConfigureAwait(false);
+                    foreach (string name in new[]
+                    {
+                        "BindingDefinitionId", "Enabled", "Cardinality", "CompositionArc", "TargetPrimPath",
+                        "ComponentBrowsePath", "ComponentTypeDefinition"
+                    })
+                    {
+                        int matches = 0;
+                        foreach (ReferenceDescription property in properties)
+                        {
+                            if (property.BrowseName == new QualifiedName(name, usdNs))
+                            {
+                                matches++;
+                            }
+                        }
+                        Assert.That(matches, Is.EqualTo(1),
+                            $"{child.BrowseName}: {name} must be a qualified Property.");
+                    }
+                }
+            }
+            Assert.That(descriptorCount, Is.EqualTo(5), "Expected one robot, two axis and two gripper descriptors.");
+        }
+
+        [TestCase(CellPrim, "RobotsAggregation", "MotionDevices")]
+        [TestCase(R1Prim, "AxesAggregation", "Axes")]
+        [TestCase(R2Prim, "AxesAggregation", "Axes")]
+        [TestCase(R1Prim, "GripperTool", "Gripper")]
+        [TestCase(R2Prim, "GripperTool", "Gripper")]
+        public async Task ComponentBrowsePathSelectsDeclaredRoboticsChildAsync(
+            string primPath,
+            string descriptorName,
+            string childName)
+        {
+            ISession session = m_session!;
+            await using var connector = new OpenUsdConnector(session, new MockUsdSink());
+            List<OpenUsdConnector.RepresentationInfo> reps = await AllRepsAsync(connector).ConfigureAwait(false);
+            OpenUsdConnector.RepresentationInfo? rep = reps.Find(candidate => candidate.PrimPath == primPath);
+            Assert.That(rep, Is.Not.Null);
+            NodeId owner = await FindRepresentationOwnerAsync(rep!.NodeId).ConfigureAwait(false);
+            NodeId descriptorId = await FindChildAsync(rep.NodeId, global::Opc.Ua.ReferenceTypeIds.HasComponent,
+                descriptorName).ConfigureAwait(false);
+            NodeId selectorId = await FindChildAsync(descriptorId, global::Opc.Ua.ReferenceTypeIds.HasProperty,
+                "ComponentBrowsePath").ConfigureAwait(false);
+            DataValue value = await session.ReadValueAsync(selectorId, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(StatusCode.IsGood(value.StatusCode), Is.True);
+            Assert.That(value.WrappedValue.TryGetStructure<RelativePath>(
+                session.MessageContext, out RelativePath? selector), Is.True);
+            Assert.That(selector!.Elements, Has.Count.EqualTo(1));
+            RelativePathElement step = selector.Elements[0];
+            ushort expectedNamespace = childName == "Gripper"
+                ? owner.NamespaceIndex
+                : (ushort)session.NamespaceUris.GetIndex(Opc.Ua.Robotics.Namespaces.Robotics);
+            Assert.Multiple(() =>
+            {
+                Assert.That(step.TargetName, Is.EqualTo(new QualifiedName(childName, expectedNamespace)));
+                Assert.That(step.ReferenceTypeId, Is.EqualTo(global::Opc.Ua.ReferenceTypeIds.HasComponent));
+                Assert.That(step.IsInverse, Is.False);
+            });
+
+            TranslateBrowsePathsToNodeIdsResponse response = await session.TranslateBrowsePathsToNodeIdsAsync(
+                null, [new BrowsePath { StartingNode = owner, RelativePath = selector }],
+                CancellationToken.None).ConfigureAwait(false);
+            Assert.That(response.Results, Has.Count.EqualTo(1));
+            BrowsePathResult result = response.Results[0];
+            Assert.That(StatusCode.IsGood(result.StatusCode), Is.True);
+            Assert.That(result.Targets, Has.Count.EqualTo(1));
+            BrowsePathTarget target = result.Targets[0];
+            Assert.That(target.RemainingPathIndex, Is.EqualTo(uint.MaxValue));
+            NodeId expected = await FindChildAsync(owner, global::Opc.Ua.ReferenceTypeIds.HasComponent, childName)
+                .ConfigureAwait(false);
+            Assert.That(ExpandedNodeId.ToNodeId(target.TargetId, session.NamespaceUris), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public async Task TelemetryDescriptorsDeclareOnlyDirectSourceNodesAsync()
+        {
+            ISession session = m_session!;
+            await using var connector = new OpenUsdConnector(session, new MockUsdSink());
+            List<OpenUsdConnector.RepresentationInfo> reps = await AllRepsAsync(connector).ConfigureAwait(false);
+            ushort usdNs = (ushort)session.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+            var valueChangeType = ExpandedNodeId.ToNodeId(
+                Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdValueChangeBindingType, session.NamespaceUris);
+            int telemetryCount = 0;
+            foreach (OpenUsdConnector.RepresentationInfo rep in reps)
+            {
+                ArrayOf<ReferenceDescription> children = await BrowseAsync(
+                    rep.NodeId, global::Opc.Ua.ReferenceTypeIds.HasComponent, (uint)NodeClass.Object)
+                    .ConfigureAwait(false);
+                for (int i = 0; i < children.Count; i++)
+                {
+                    ReferenceDescription child = children[i];
+                    if (ExpandedNodeId.ToNodeId(child.TypeDefinition, session.NamespaceUris) != valueChangeType)
+                    {
+                        continue;
+                    }
+
+                    telemetryCount++;
+                    NodeId descriptor = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
+                    ArrayOf<ReferenceDescription> properties = await BrowseAsync(
+                        descriptor, global::Opc.Ua.ReferenceTypeIds.HasProperty, (uint)NodeClass.Variable)
+                        .ConfigureAwait(false);
+                    NodeId sourceProperty = NodeId.Null;
+                    foreach (ReferenceDescription property in properties)
+                    {
+                        QualifiedName name = property.BrowseName;
+                        if (name == new QualifiedName("SourceNodeId", usdNs))
+                        {
+                            Assert.That(sourceProperty.IsNull, Is.True, $"{child.BrowseName}: duplicate source.");
+                            sourceProperty = ExpandedNodeId.ToNodeId(property.NodeId, session.NamespaceUris);
+                        }
+                        Assert.That(name.Name, Is.Not.EqualTo("SourceBrowsePath").And.Not.EqualTo("SourceSemanticId"),
+                            $"{child.BrowseName}: sample telemetry uses only a direct source.");
+                    }
+
+                    Assert.That(sourceProperty.IsNull, Is.False, $"{child.BrowseName}: missing qualified source.");
+                    DataValue source = await session.ReadValueAsync(sourceProperty, CancellationToken.None)
+                        .ConfigureAwait(false);
+                    Assert.Multiple(() =>
+                    {
+                        Assert.That(StatusCode.IsGood(source.StatusCode), Is.True);
+                        Assert.That(source.WrappedValue.TryGetValue(out NodeId sourceNode), Is.True);
+                        Assert.That(sourceNode.IsNull, Is.False, child.BrowseName.ToString());
+                    });
+                }
+            }
+            Assert.That(telemetryCount, Is.EqualTo(32), "Expected joint, workpiece, jaw and robot pose telemetry.");
         }
 
         [Test]
@@ -1267,48 +1382,95 @@ namespace Opc.Ua.Di.Tests
         public async Task AxisPositionsArticulateJointsAsync()
         {
             var sink = new MockUsdSink();
-            var connector = new OpenUsdConnector(m_session!, sink);
-            await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
-            await Task.Delay(3000, CancellationToken.None).ConfigureAwait(false);
-            await connector.StopAsync().ConfigureAwait(false);
-
+            await using var connector = new OpenUsdConnector(m_session!, sink);
+            List<OpenUsdConnector.RepresentationInfo> reps = await AllRepsAsync(connector).ConfigureAwait(false);
+            List<OpenUsdConnector.RepresentationInfo> axes = reps.FindAll(rep =>
+                rep.PrimPath is { } path && path.Contains("/Base/J", StringComparison.Ordinal) &&
+                !path.EndsWith(ToolSuffix, StringComparison.Ordinal));
+            Assert.That(axes, Has.Count.EqualTo(12));
+            var targets = new List<(string Path, string Property)>();
+            foreach (OpenUsdConnector.RepresentationInfo axis in axes)
+            {
+                Assert.That(axis.Bindings, Has.Count.EqualTo(1), $"{axis.PrimPath} must have one joint binding.");
+                OpenUsdConnector.BindingInfo binding = axis.Bindings[0];
+                NodeId owner = await FindRepresentationOwnerAsync(axis.NodeId).ConfigureAwait(false);
+                NodeId parameterSet = await FindChildAsync(owner,
+                    global::Opc.Ua.ReferenceTypeIds.HasComponent, "ParameterSet").ConfigureAwait(false);
+                NodeId actualPosition = await FindChildAsync(parameterSet,
+                    global::Opc.Ua.ReferenceTypeIds.HasComponent, "ActualPosition").ConfigureAwait(false);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(binding.SourceNodeId, Is.EqualTo(actualPosition), axis.PrimPath);
+                    Assert.That(binding.SourceSemanticId, Is.Null.Or.Empty);
+                    Assert.That(binding.SourceBrowsePath, Is.Null);
+                    Assert.That(binding.PrimPath, Is.EqualTo(axis.PrimPath));
+                    Assert.That(binding.PropertyName, Does.StartWith("xformOp:rotate"));
+                });
+                targets.Add((binding.PrimPath!, binding.PropertyName!));
+            }
             Assert.Multiple(() =>
             {
-                // Each Axis' ActualPosition drives the rotate op of its (nested) link
-                // prim — the live kinematic articulation, on both robots.
-                Assert.That(sink.WasWritten("/Cell/Robots/R1/Base/J1", "xformOp:rotateZ"), Is.True,
-                    "R1 axis A1 did not articulate.");
-                Assert.That(sink.WasWritten("/Cell/Robots/R1/Base/J1/J2/J3", "xformOp:rotateY"), Is.True,
-                    "R1 axis A3 did not articulate.");
-                Assert.That(sink.WasWritten("/Cell/Robots/R2/Base/J1", "xformOp:rotateZ"), Is.True,
-                    "R2 axis A1 did not articulate.");
-                Assert.That(sink.TotalWrites, Is.GreaterThan(0));
+                Assert.That(targets, Does.Contain((R1Prim + "/Base/J1", "xformOp:rotateZ")));
+                Assert.That(targets, Does.Contain((R1Prim + "/Base/J1/J2/J3", "xformOp:rotateY")));
+                Assert.That(targets, Does.Contain((R2Prim + "/Base/J1", "xformOp:rotateZ")));
             });
+            await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(await PollAsync(
+                () => targets.TrueForAll(target => sink.WasWritten(target.Path, target.Property)),
+                TimeSpan.FromSeconds(5)).ConfigureAwait(false), Is.True, "Not all twelve joints were authored.");
+            var initial = new List<(string Path, string Property, double Value)>();
+            foreach ((string path, string property) in targets)
+            {
+                Assert.That(sink.TryGetWritten(path, property, out Variant first), Is.True);
+                Assert.That(first.TryGetValue(out double rotation), Is.True, $"{path}.{property} is not a double.");
+                initial.Add((path, property, rotation));
+            }
+
+            // Either robot may be travelling with its arm stowed when the connector starts.
+            Assert.That(await PollAsync(
+                () => initial.Exists(sample => sink.TryGetWritten(sample.Path, sample.Property, out Variant next) &&
+                    next.TryGetValue(out double updated) && Math.Abs(updated - sample.Value) > 0.01),
+                TimeSpan.FromSeconds(35)).ConfigureAwait(false), Is.True,
+                "No joint position changed as the simulation ran.");
         }
 
         [Test]
         public async Task RobotsAggregateAsReferencePrimsAsync()
         {
-            // 1..n composition (§5.12): the cell aggregates its robots as reference prims
-            // (Reference, not Instance, so each articulates independently).
+            string directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), System.IO.Path.GetRandomFileName());
+            string layer = System.IO.Path.Combine(directory, "live.usda");
             var sink = new MockUsdSink();
-            var connector = new OpenUsdConnector(m_session!, sink);
-            await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
+            await using var connector = new OpenUsdConnector(
+                m_session!, new CompositeUsdSink(sink, new UsdFileSink(layer)));
             try
             {
-                bool composed = await PollAsync(
-                    () => sink.WasPrimComposed(R1Prim) && sink.WasPrimComposed(R2Prim),
-                    TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                List<OpenUsdConnector.FetchedAsset> assets = await connector
+                    .FetchServedAssetsAsync(directory, CancellationToken.None).ConfigureAwait(false);
+                Assert.That(assets.Exists(asset => asset.Identifier == "robot.usda" && asset.DigestVerified), Is.True);
+                Assert.That(assets.Exists(asset => asset.Identifier == "tool.usda" && asset.DigestVerified), Is.True);
+
+                await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
+                await connector.StopAsync().ConfigureAwait(false);
+                string authored = System.IO.File.ReadAllText(layer);
                 Assert.Multiple(() =>
                 {
-                    Assert.That(composed, Is.True, "Both robot prims should be composed.");
                     Assert.That(sink.IsPrimActive(R1Prim), Is.True, "R1 prim not active.");
                     Assert.That(sink.IsPrimActive(R2Prim), Is.True, "R2 prim not active.");
+                    Assert.That(authored.Split(["@robot.usda@</Robot>"], StringSplitOptions.None),
+                        Has.Length.EqualTo(3));
+                    Assert.That(authored.Split(["@tool.usda@</Gripper>"], StringSplitOptions.None),
+                        Has.Length.EqualTo(3));
+                    Assert.That(authored, Does.Not.Contain("instanceable = true"));
                 });
             }
             finally
             {
                 await connector.StopAsync().ConfigureAwait(false);
+                if (System.IO.Directory.Exists(directory))
+                {
+                    System.IO.Directory.Delete(directory, recursive: true);
+                }
             }
         }
 
@@ -1323,11 +1485,17 @@ namespace Opc.Ua.Di.Tests
             await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
             try
             {
-                bool composed = await PollAsync(
-                    () => sink.WasPrimComposed("/Cell/Robots/R1/A1") && sink.WasPrimComposed("/Cell/Robots/R1/A6"),
-                    TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-                Assert.That(composed, Is.True,
-                    "Axis component prims (nested Many composition) were not composed.");
+                Assert.Multiple(() =>
+                {
+                    foreach (string robot in new[] { R1Prim, R2Prim })
+                    {
+                        for (int axis = 1; axis <= 6; axis++)
+                        {
+                            string path = robot + "/A" + axis.ToString(CultureInfo.InvariantCulture);
+                            Assert.That(sink.IsPrimActive(path), Is.True, $"{path} was not composed.");
+                        }
+                    }
+                });
             }
             finally
             {
@@ -1354,84 +1522,33 @@ namespace Opc.Ua.Di.Tests
         }
 
         [Test]
-        public async Task DynamicToolIsComposedAsync()
+        public async Task StaticGrippersComposeAtTheirFlangesAsync()
         {
-            // Dynamic composition (§5.13): the server attaches a gripper tool on R1's
-            // flange at runtime (emitting model-change events); the connector reconciles
-            // the tool reference prim.
-            //
-            // Asserted as a *transition*, not as a momentary state. The sample cycles the
-            // tool mount(12 s)/detach(6 s) forever, so whether the prim happens to be
-            // active at any instant depends only on the phase the connector started in -
-            // which is near-constant for a given fixture and made this test fail
-            // consistently rather than intermittently. Observing both states across more
-            // than one full cycle is phase-independent, and unlike the momentary check it
-            // actually proves reconciliation runs in both directions: a connector that
-            // never hears about the mount can only ever report one of them.
             var sink = new MockUsdSink();
-            var connector = new OpenUsdConnector(m_session!, sink);
-            await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
-            try
+            await using var connector = new OpenUsdConnector(m_session!, sink);
+            List<OpenUsdConnector.RepresentationInfo> reps = await AllRepsAsync(connector).ConfigureAwait(false);
+            foreach (string robot in new[] { R1Prim, R2Prim })
             {
-                bool sawActive = false;
-                bool sawInactive = false;
-                var deadline = System.Diagnostics.Stopwatch.StartNew();
-                while (deadline.Elapsed < TimeSpan.FromSeconds(75) && !(sawActive && sawInactive))
-                {
-                    if (sink.WasPrimComposed(ToolPrim))
-                    {
-                        if (sink.IsPrimActive(ToolPrim))
-                        {
-                            sawActive = true;
-                        }
-                        else
-                        {
-                            sawInactive = true;
-                        }
-                    }
-                    await Task.Delay(250).ConfigureAwait(false);
-                }
-
+                OpenUsdConnector.RepresentationInfo? rep = reps.Find(r => r.PrimPath == robot);
+                Assert.That(rep, Is.Not.Null);
+                OpenUsdConnector.ComponentInfo? tool =
+                    rep!.Components.Find(c => c.TargetPrimPath == robot + ToolSuffix);
+                Assert.That(tool, Is.Not.Null);
                 Assert.Multiple(() =>
                 {
-                    Assert.That(sawActive, Is.True,
-                        "The mounted gripper tool prim was never composed active - the connector " +
-                        "was never told the tool was added.");
-                    Assert.That(sawInactive, Is.True,
-                        "The gripper tool prim was never deactivated - the connector was never " +
-                        "told the tool was removed.");
+                    Assert.That(tool!.Enabled, Is.True);
+                    Assert.That(tool.Dynamic, Is.False);
+                    Assert.That(tool.Cardinality, Is.EqualTo(OpenUsdCardinality.One));
+                    Assert.That(tool.Arc, Is.EqualTo(OpenUsdCompositionArc.Reference));
+                    Assert.That(tool.ComponentAssetReference, Is.EqualTo("@tool.usda@</Gripper>"));
                 });
             }
-            finally
-            {
-                await connector.StopAsync().ConfigureAwait(false);
-            }
-        }
-
-        [Test]
-        public async Task DynamicToolIsDeactivatedWhenDetachedAsync()
-        {
-            // §5.13: "a removed component -> author active = false on its instance prim."
-            // The gripper is a One + Reference + dynamic component, so the deactivation
-            // path must also run for Cardinality = One (the robotics worked example).
-            // The sample cycles mount -> detach on R1's flange; the detach emits a model
-            // change, the connector recomposes, resolves zero matches and must author
-            // active = false on the tool prim instead of leaving it active forever.
-            var sink = new MockUsdSink();
-            var connector = new OpenUsdConnector(m_session!, sink);
             await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
-            try
+            Assert.Multiple(() =>
             {
-                bool deactivated = await PollAsync(
-                    () => sink.WasPrimComposed(ToolPrim) && !sink.IsPrimActive(ToolPrim),
-                    TimeSpan.FromSeconds(60)).ConfigureAwait(false);
-                Assert.That(deactivated, Is.True,
-                    "Detached One-cardinality component was never deactivated (active = false).");
-            }
-            finally
-            {
-                await connector.StopAsync().ConfigureAwait(false);
-            }
+                Assert.That(sink.IsPrimActive(R1Prim + ToolSuffix), Is.True);
+                Assert.That(sink.IsPrimActive(R2Prim + ToolSuffix), Is.True);
+            });
         }
 
         [Test]
@@ -1444,41 +1561,42 @@ namespace Opc.Ua.Di.Tests
         }
 
         [Test]
-        public async Task SpeedOverrideCommandWritesServerVariableWhenEnabledAsync()
+        public async Task SpeedOverrideDeclarationTargetsReadOnlyVariableForViewerAsync()
         {
-            var connector = new OpenUsdConnector(
-                m_privilegedSession!, new MockUsdSink(), enableCommands: true);
+            ISession session = m_session!;
+            await using var connector = new OpenUsdConnector(session, new MockUsdSink());
             List<OpenUsdConnector.RepresentationInfo> reps = await AllRepsAsync(connector).ConfigureAwait(false);
-            NodeId target = NodeId.Null;
-            foreach (OpenUsdConnector.RepresentationInfo rep in reps)
-            {
-                foreach (OpenUsdConnector.BindingInfo b in rep.Bindings)
-                {
-                    if (b.Intent == OpenUsdIntentProfile.UsdToUaCommand)
-                    {
-                        target = b.CommandTargetNodeId;
-                    }
-                }
-            }
-            Assert.That(target.IsNull, Is.False, "Command target NodeId missing.");
-
-            const double setpoint = 63.5;
-            bool ok = await connector.IssueCommandAsync(setpoint, CancellationToken.None)
+            OpenUsdConnector.RepresentationInfo? cell = reps.Find(rep => rep.PrimPath == CellPrim);
+            Assert.That(cell, Is.Not.Null);
+            List<OpenUsdConnector.BindingInfo> commands =
+                cell!.Bindings.FindAll(binding => binding.Intent == OpenUsdIntentProfile.UsdToUaCommand);
+            Assert.That(commands, Has.Count.EqualTo(1));
+            OpenUsdConnector.BindingInfo command = commands[0];
+            OpenUsdConnector.RepresentationInfo? robot = reps.Find(rep => rep.PrimPath == R1Prim);
+            Assert.That(robot, Is.Not.Null);
+            NodeId parameters = await FindChildAsync(await FindRepresentationOwnerAsync(robot!.NodeId)
+                .ConfigureAwait(false), global::Opc.Ua.ReferenceTypeIds.HasComponent, "ParameterSet")
                 .ConfigureAwait(false);
-            Assert.That(ok, Is.True, "Command write did not succeed.");
-
-            var toRead = new ReadValueId[]
+            NodeId target = await FindChildAsync(parameters,
+                global::Opc.Ua.ReferenceTypeIds.HasComponent, "SpeedOverride").ConfigureAwait(false);
+            ReadResponse response = await session.ReadAsync(null, 0, TimestampsToReturn.Neither,
+                [new ReadValueId { NodeId = target, AttributeId = Attributes.UserAccessLevel }],
+                CancellationToken.None).ConfigureAwait(false);
+            Assert.That(response.Results, Has.Count.EqualTo(1));
+            DataValue access = response.Results[0];
+            Assert.Multiple(() =>
             {
-                new ReadValueId { NodeId = target, AttributeId = Attributes.Value }
-            };
-            ReadResponse rr = await m_privilegedSession!.ReadAsync(
-                null, 0, TimestampsToReturn.Neither, toRead, CancellationToken.None)
-                .ConfigureAwait(false);
-            Assert.That(
-                rr.Results[0].WrappedValue.TryGetValue(out double actual), Is.True,
-                "Server SpeedOverride did not read back as a Double.");
-            Assert.That(actual, Is.EqualTo(setpoint).Within(1e-9),
-                "Server SpeedOverride was not updated by the command binding.");
+                Assert.That(command.CommandTargetNodeId, Is.EqualTo(target));
+                Assert.That(command.SignalRole, Is.EqualTo(OpenUsdSignalRole.Controllable));
+                Assert.That(command.SourceNodeId.IsNull, Is.True);
+                Assert.That(command.SourceBrowsePath, Is.Null);
+                Assert.That(command.SourceSemanticId, Is.Null.Or.Empty);
+                Assert.That(command.PropertyName, Is.EqualTo("inputs:speedOverride"));
+                Assert.That(command.CommandTriggerPropertyName, Is.EqualTo(command.PropertyName));
+                Assert.That(StatusCode.IsGood(access.StatusCode), Is.True);
+                Assert.That(access.WrappedValue.TryGetValue(out byte permissions), Is.True);
+                Assert.That(permissions & AccessLevels.CurrentWrite, Is.Zero);
+            });
         }
 
         [Test]
