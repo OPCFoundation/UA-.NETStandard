@@ -250,15 +250,26 @@ namespace Opc.Ua.Server.Tests.Compliance
 
             for (int round = 0; round < 4; round++)
             {
+                // a publishing cycle may start between the writes; the values are then split
+                // over the next Publish responses, each of which carries data.
                 Task<PublishResponse> publish = m_session.PublishAsync(acks);
                 await WriteAllAsync(50 + round).ConfigureAwait(false);
-                PublishResponse response = await publish.ConfigureAwait(false);
-                var single = new PublishResult();
-                single.Add(response);
-                Assert.That(single.DataChanges, Has.Count.EqualTo(names.Length), round.ToString(CultureInfo.InvariantCulture));
-                Assert.That(single.DataChanges.All(d => d.Item.Value.WrappedValue.ToString() == (50 + round)
+                var answered = new PublishResult();
+                while (true)
+                {
+                    PublishResponse response = await publish.ConfigureAwait(false);
+                    answered.Add(response);
+                    acks = Ack(response).ToArrayOf();
+                    Assert.That(answered.KeepAlives, Is.Zero, $"round {round}");
+                    if (answered.DataChanges.Count >= names.Length)
+                    {
+                        break;
+                    }
+                    publish = m_session.PublishAsync(acks);
+                }
+                Assert.That(answered.DataChanges.Select(d => d.Item.ClientHandle), Is.EquivalentTo(new uint[] { 1, 2, 3 }));
+                Assert.That(answered.DataChanges.All(d => d.Item.Value.WrappedValue.ToString() == (50 + round)
                     .ToString(CultureInfo.InvariantCulture)), Is.True);
-                acks = Ack(response).ToArrayOf();
             }
         }
 
