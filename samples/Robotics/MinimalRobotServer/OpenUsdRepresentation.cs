@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.OpenUsd;
 using Opc.Ua.OpenUsd.Server;
+using Opc.Ua.Server;
 
 namespace Robotics
 {
@@ -81,7 +82,9 @@ namespace Robotics
                 // §5.15 asset content delivery (OU-AssetDelivery): serve this stage's
                 // artist-authored USD layer closure so a connector can render the twin
                 // with no external asset resolver.
-                UsdAssetDelivery.AttachStageAssets(SystemContext, m_cellStage, ns, servedAssets, "robots");
+                ArrayOf<OpenUsdAssetState> assets =
+                    UsdAssetDelivery.AttachStageAssets(SystemContext, m_cellStage, ns, servedAssets, "robots");
+                AllowReadOnlyAssetCalls(assets);
 
                 SystemContext.AssignInstanceChildNodeIds(root);
                 await Manager.AddPredefinedNodeAsync(root, cancellationToken)
@@ -96,6 +99,30 @@ namespace Robotics
                 m_cellStage = null;
                 m_openUsdRoot = null;
                 m_logger.OpenUsdFacilityFailed(ex);
+            }
+        }
+
+        /// <summary>
+        /// Allows the sample's anonymous viewers to stream its bundled layers, without
+        /// enabling anonymous Call on other Objects or changing command permissions.
+        /// </summary>
+        private static void AllowReadOnlyAssetCalls(ArrayOf<OpenUsdAssetState> assets)
+        {
+            ArrayOf<RolePermissionType> permissions = ServerDefaultRolePermissions.AnonymousReadOnly;
+            foreach (RolePermissionType permission in permissions)
+            {
+                if (permission.RoleId == Opc.Ua.ObjectIds.WellKnownRole_Anonymous)
+                {
+                    permission.Permissions |= (uint)PermissionType.Call;
+                }
+            }
+
+            foreach (OpenUsdAssetState asset in assets)
+            {
+                asset.RolePermissions = permissions;
+                asset.Open!.RolePermissions = permissions;
+                asset.Read!.RolePermissions = permissions;
+                asset.Close!.RolePermissions = permissions;
             }
         }
 
@@ -181,7 +208,7 @@ namespace Robotics
         }
 
         /// <summary>
-        /// Instantiates the OpenUsdLiveBinding <Binding> placeholder as a concrete
+        /// Instantiates the OpenUsdLiveBinding &lt;Binding&gt; placeholder as a concrete
         /// browsable child of a representation and sets its members (spec §5.4/§5.10/§5.11).
         /// Thin adapter over the reusable Opc.Ua.OpenUsd.Server authoring API: binds the
         /// cell stage and forwards. The binding-authoring logic lives in the SDK
@@ -199,7 +226,6 @@ namespace Robotics
         /// <param name="scale"></param>
         /// <param name="bindingTypeId"></param>
         /// <param name="signalRole"></param>
-        /// <param name="sourceSemanticId"></param>
         /// <param name="alarmAspect"></param>
         /// <param name="commandTargetNodeId"></param>
         /// <param name="commandTriggerPropertyName"></param>
@@ -211,7 +237,6 @@ namespace Robotics
             OpenUsdRenderTargetKindEnum? kind, double scale,
             uint bindingTypeId = Opc.Ua.OpenUsd.ObjectTypes.OpenUsdValueChangeBindingType,
             OpenUsdSignalRoleEnum signalRole = OpenUsdSignalRoleEnum.Observable,
-            string? sourceSemanticId = null,
             OpenUsdAlarmAspectEnum? alarmAspect = null,
             NodeId commandTargetNodeId = default,
             string? commandTriggerPropertyName = null)
@@ -219,18 +244,14 @@ namespace Robotics
             OpenUsdLiveBindingState binding = rep.AddLiveBinding(
                 SystemContext, ns, m_cellStage!.NodeId, name, bindingDefinitionId, sourceNodeId,
                 targetPrimPath, targetPropertyName, targetUsdTypeName, kind, scale,
-                bindingTypeId, signalRole, sourceSemanticId, alarmAspect,
-                commandTargetNodeId, commandTriggerPropertyName);
+                bindingTypeId, signalRole, alarmAspect: alarmAspect,
+                commandTargetNodeId: commandTargetNodeId, commandTriggerPropertyName: commandTriggerPropertyName);
             AssignInstanceSubtree(binding, rep);
             return binding;
         }
 
         /// <summary>
-        /// Instantiates the OpenUsdComponentBinding <Component> placeholder on a
-        /// representation and sets its members (spec §5.12–5.14).
-        /// Thin adapter over the reusable Opc.Ua.OpenUsd.Server authoring API: the
-        /// component/composition-binding logic lives in the SDK
-        /// (OpenUsdRepresentationAuthoring.AddComponentBinding), not in this sample.
+        /// Declares a static local component or collection selected by its qualified BrowseName.
         /// </summary>
         /// <param name="rep"></param>
         /// <param name="ns"></param>
@@ -239,22 +260,30 @@ namespace Robotics
         /// <param name="cardinality"></param>
         /// <param name="arc"></param>
         /// <param name="targetPrimPath"></param>
-        /// <param name="componentRepresentation"></param>
+        /// <param name="componentBrowseName">The child Object for One or the container for Many.</param>
         /// <param name="assetReference"></param>
-        /// <param name="dynamic"></param>
-        /// <param name="changeEventSource"></param>
         /// <param name="componentTypeDefinition"></param>
         private void CreateComponentBinding(
             OpenUsdRepresentationState rep, ushort ns, string name, Guid bindingDefinitionId,
             OpenUsdCardinalityEnum cardinality, OpenUsdCompositionArcEnum arc, string targetPrimPath,
-            NodeId componentRepresentation = default, string? assetReference = null,
-            bool dynamic = false, NodeId changeEventSource = default,
+            QualifiedName componentBrowseName, string? assetReference = null,
             NodeId componentTypeDefinition = default)
         {
             OpenUsdComponentBindingState binding = rep.AddComponentBinding(
                 SystemContext, ns, name, bindingDefinitionId, cardinality, arc, targetPrimPath,
-                componentRepresentation, assetReference, dynamic, changeEventSource,
-                componentTypeDefinition: componentTypeDefinition);
+                assetReference: assetReference, componentTypeDefinition: componentTypeDefinition);
+            binding.CreateOrReplaceComponentBrowsePath(
+                SystemContext,
+                SystemContext.CreateOpenUsdComponentBindingType_ComponentBrowsePath(binding, forInstance: true))
+                .Value = new RelativePath
+                {
+                    Elements = [new RelativePathElement
+                    {
+                        ReferenceTypeId = ReferenceTypeIds.HasComponent,
+                        IncludeSubtypes = true,
+                        TargetName = componentBrowseName
+                    }]
+                };
             AssignInstanceSubtree(binding, rep);
         }
     }
