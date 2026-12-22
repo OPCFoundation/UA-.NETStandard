@@ -147,22 +147,24 @@ namespace Opc.Ua.Server.Tests.Compliance
         }
 
         /// <summary>
-        /// Reads frames until the server sends an Error message or closes the
+        /// Reads the server's answer: an Error message or a closed
         /// socket. Returns the error code, or null when the socket closed
-        /// without one.
+        /// without one. Any other message means that the server processed
+        /// what it should have rejected.
         /// </summary>
+        /// <exception cref="InvalidDataException">The server sent a message
+        /// other than Error.</exception>
         public async Task<uint?> ReadUntilErrorOrCloseAsync(CancellationToken ct)
         {
             try
             {
-                while (true)
+                byte[] frame = await ReadFrameAsync(ct).ConfigureAwait(false);
+                uint type = BinaryPrimitives.ReadUInt32LittleEndian(frame);
+                if (type != TcpMessageType.Error)
                 {
-                    byte[] frame = await ReadFrameAsync(ct).ConfigureAwait(false);
-                    if (BinaryPrimitives.ReadUInt32LittleEndian(frame) == TcpMessageType.Error)
-                    {
-                        return BinaryPrimitives.ReadUInt32LittleEndian(frame.AsSpan(8));
-                    }
+                    throw new InvalidDataException($"The server answered with message type 0x{type:X8}, not with an Error.");
                 }
+                return BinaryPrimitives.ReadUInt32LittleEndian(frame.AsSpan(8));
             }
             catch (IOException)
             {
