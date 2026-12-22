@@ -46,20 +46,22 @@ namespace Opc.Ua.History.Tests
                         AlarmsAndConditionsEventProbe.Select(ObjectTypeIds.AlarmConditionType, BrowseNames.InputNode)
                     }.ToArrayOf()
                 };
-                CreateMonitoredItemsResponse items = await Session.CreateMonitoredItemsAsync(
-                    null,
-                    subscriptionId,
-                    TimestampsToReturn.Both,
-                    new[]
-                    {
-                        CreateItem(
-                            ObjectIds.Server, Attributes.EventNotifier, kEventHandle, new ExtensionObject(filter)),
-                        CreateItem(source, Attributes.Value, kValueHandle, default)
-                    }.ToArrayOf(),
-                    ct).ConfigureAwait(false);
-                foreach (MonitoredItemCreateResult result in items.Results)
+                // The value item comes first and in its own request: the server installs event items
+                // before data items, and an event of a simulation tick in between has no value.
+                foreach (MonitoredItemCreateRequest item in new[]
                 {
-                    Assert.That(StatusCode.IsGood(result.StatusCode), Is.True, result.StatusCode.ToString());
+                    CreateItem(source, Attributes.Value, kValueHandle, default),
+                    CreateItem(ObjectIds.Server, Attributes.EventNotifier, kEventHandle, new ExtensionObject(filter))
+                })
+                {
+                    CreateMonitoredItemsResponse created = await Session.CreateMonitoredItemsAsync(
+                        null,
+                        subscriptionId,
+                        TimestampsToReturn.Both,
+                        new[] { item }.ToArrayOf(),
+                        ct).ConfigureAwait(false);
+                    StatusCode status = created.Results[0].StatusCode;
+                    Assert.That(StatusCode.IsGood(status), Is.True, status.ToString());
                 }
 
                 var sourceTimestamps = new HashSet<DateTimeUtc>();

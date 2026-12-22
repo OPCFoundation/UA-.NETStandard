@@ -151,14 +151,14 @@ namespace Alarms
         /// </param>
         public void Update(bool updated, DateTimeUtc sourceTimestamp)
         {
-            m_changeTime = updated ? sourceTimestamp : null;
+            s_changeTime = updated ? sourceTimestamp : null;
             try
             {
                 Update(updated);
             }
             finally
             {
-                m_changeTime = null;
+                s_changeTime = null;
             }
         }
 
@@ -370,9 +370,12 @@ namespace Alarms
         protected List<string> m_delayedMessages = [];
 
         /// <summary>
-        /// The time of the source change being processed, or null when the alarm changes for another reason.
+        /// The time of the source change the simulation processes on this thread, or null when an alarm
+        /// changes for another reason. Per thread, because a timed unshelve reports from a timer
+        /// thread while the simulation runs; the simulation reports synchronously.
         /// </summary>
-        protected DateTimeUtc? m_changeTime;
+        [ThreadStatic]
+        protected static DateTimeUtc? s_changeTime;
     }
 
     internal static partial class AlarmHolderLog
