@@ -254,8 +254,13 @@ namespace Opc.Ua.AI.Server
 
             // Fail is the safe default: a caller told that nothing happened can
             // decide what to do, and deciding is frequently its job.
-            Child<PropertyState<FallbackPolicyEnum>>(
-                deployment, BrowseNames.FallbackPolicy).Value = FallbackPolicyEnum.Fail;
+            bool holdLast = InlineHoldLastProvider(binding) is not null;
+            Child<PropertyState<FallbackPolicyEnum>>(deployment, BrowseNames.FallbackPolicy).Value =
+                holdLast ? FallbackPolicyEnum.HoldLast : FallbackPolicyEnum.Fail;
+            if (holdLast)
+            {
+                Child<PropertyState<DateTimeUtc>>(deployment, BrowseNames.LastSuccessAt);
+            }
 
             // Where the data goes. Egress is not made false by encryption, which
             // answers who can read data in flight and not where the data went.

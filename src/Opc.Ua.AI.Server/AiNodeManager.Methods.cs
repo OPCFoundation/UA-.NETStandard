@@ -25,7 +25,8 @@ namespace Opc.Ua.AI.Server
         {
             if (binding.Options.MaxInlinePayloadSize != 0)
             {
-                Child<InvokeMethodState>(deployment, BrowseNames.Invoke).OnCall =
+                InvokeMethodState invoke = Child<InvokeMethodState>(deployment, BrowseNames.Invoke);
+                invoke.OnCall =
                     (context, method, objectId, payload, payloadUri, contentType, parameters, timeout) =>
                         InvokeAsync(
                             context.SystemContext,
@@ -37,6 +38,11 @@ namespace Opc.Ua.AI.Server
                             parameters,
                             timeout,
                             context.CancellationToken);
+
+                if (InlineHoldLastProvider(binding) is not null)
+                {
+                    WireHoldLastParameterResults(invoke);
+                }
 
                 Child<InvokeAsyncMethodState>(deployment, BrowseNames.InvokeAsync).OnCall =
                     (context, method, objectId, payload, payloadUri, contentType, parameters) =>
