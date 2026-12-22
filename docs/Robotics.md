@@ -1892,6 +1892,11 @@ submit. Authority is released automatically when the holding Session closes, so 
 not lock a robot permanently. Reading, browsing and subscribing require no authority: observation is
 always permitted.
 
+Once the server permits and decodes a `SubmitIntent` call, it checks command
+authority before reading the safety provider. A non-holder receives a Good call
+with `ControlNotOwned`, no identifier, and a null operation. The server rechecks
+authority before admitting work because the holder may change during a safety read.
+
 > Command authority arbitrates between OPC UA clients. It is **not** the single point of control that
 > ISO 10218-2 requires — that concerns mutual exclusion of remote command and local manual control and
 > is enforced by safety-rated means outside this interface. It is also **not authorisation**: a Session

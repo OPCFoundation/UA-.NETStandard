@@ -187,6 +187,10 @@ namespace Opc.Ua.RobotIntent.Server
             }
             if (m_options.SafetyStatusReader != null)
             {
+                if (CheckSubmitIntentAuthority(sessionId) is { } refusal)
+                {
+                    return refusal;
+                }
                 return IntentAdmission.Refused(
                     IntentFailureEnum.NotPermittedInMode,
                     "A current safety snapshot is required before admission.");
@@ -196,10 +200,10 @@ namespace Opc.Ua.RobotIntent.Server
         }
 
         /// <summary>
-        /// Admits one intent after refreshing the safety status, per OPC UA - Robot Intent clause 10.4.
+        /// Checks command authority before refreshing safety status and rechecks it before admission.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        public async ValueTask<IntentAdmission> SubmitIntentAsync(
+        public ValueTask<IntentAdmission> SubmitIntentAsync(
             ISystemContext context,
             NodeId? sessionId,
             IntentDataType? intent,
@@ -210,12 +214,45 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 throw new ArgumentNullException(nameof(context));
             }
+            return SubmitIntentWithSafetyAsync(
+                context, sessionId, ClientNameOf(context), intent, missionId, cancellationToken);
+        }
+
+        private async ValueTask<IntentAdmission> SubmitIntentWithSafetyAsync(
+            ISystemContext context,
+            NodeId? sessionId,
+            string clientName,
+            IntentDataType? intent,
+            string missionId,
+            CancellationToken cancellationToken)
+        {
+            if (CheckSubmitIntentAuthority(sessionId) is { } refusal)
+            {
+                return refusal;
+            }
             if (intent != null && !m_disposed)
             {
                 await RefreshSafetyStateAsync(context, cancellationToken).ConfigureAwait(false);
             }
-            return SubmitCore(
-                context, sessionId, ClientNameOf(context), intent, missionId);
+            // Authority may have changed while the provider was awaited.
+            return SubmitCore(context, sessionId, clientName, intent, missionId);
+        }
+
+        private IntentAdmission? CheckSubmitIntentAuthority(NodeId? sessionId)
+        {
+            lock (m_lock)
+            {
+                return m_options.RequireControlAuthority && !HasAuthority(sessionId)
+                    ? SubmitIntentAuthorityRefusal()
+                    : null;
+            }
+        }
+
+        private static IntentAdmission SubmitIntentAuthorityRefusal()
+        {
+            return IntentAdmission.Refused(
+                IntentFailureEnum.ControlNotOwned,
+                "The calling Session does not hold command authority.");
         }
 
         /// <summary>
@@ -1141,13 +1178,6 @@ namespace Opc.Ua.RobotIntent.Server
                 throw new ArgumentNullException(nameof(context));
             }
 
-            if (intent == null)
-            {
-                var refused = IntentAdmission.Refused(
-                    IntentFailureEnum.ParameterInvalid, "No intent was supplied.");
-                m_logger?.IntentAdmissionRefused(string.Empty, refused.Failure, refused.Message ?? string.Empty);
-                return refused;
-            }
             if (m_disposed)
             {
                 return IntentAdmission.Refused(IntentFailureEnum.NotPermittedInMode,
@@ -1164,8 +1194,14 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 if (m_options.RequireControlAuthority && !HasAuthority(sessionId))
                 {
-                    return IntentAdmission.Refused(IntentFailureEnum.ControlNotOwned,
-                        "The calling Session does not hold command authority.");
+                    return SubmitIntentAuthorityRefusal();
+                }
+                if (intent == null)
+                {
+                    var refused = IntentAdmission.Refused(
+                        IntentFailureEnum.ParameterInvalid, "No intent was supplied.");
+                    m_logger?.IntentAdmissionRefused(string.Empty, refused.Failure, refused.Message ?? string.Empty);
+                    return refused;
                 }
                 if (!IsSubmissionPermittedInMode())
                 {
@@ -3164,9 +3200,8 @@ namespace Opc.Ua.RobotIntent.Server
                 {
                     ISystemContext ctx = callContext.SystemContext;
                     CancellationToken ct = callContext.CancellationToken;
-                    await RefreshSafetyStateAsync(context, ct).ConfigureAwait(false);
-                    IntentAdmission admission = SubmitCore(
-                        context, SessionOf(ctx), ClientNameOf(ctx), intent, string.Empty);
+                    IntentAdmission admission = await SubmitIntentWithSafetyAsync(
+                        context, SessionOf(ctx), ClientNameOf(ctx), intent, string.Empty, ct).ConfigureAwait(false);
                     return ToSubmitIntentResult(admission);
                 };
             }
