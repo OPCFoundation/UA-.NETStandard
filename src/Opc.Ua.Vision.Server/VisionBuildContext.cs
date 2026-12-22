@@ -136,6 +136,15 @@ namespace Opc.Ua.Vision.Server
             }
         }
 
+        /// <summary>
+        /// Sets the forward mount and defers the local inverse until both endpoints are indexed.
+        /// </summary>
+        internal void EnqueueMount(VisionSensorState sensor, NodeId frameId, NodeId referenceTypeId)
+        {
+            sensor.AddReferenceIfMissing(referenceTypeId, false, frameId);
+            m_pendingMounts.Add((sensor, frameId, referenceTypeId));
+        }
+
         internal async ValueTask FlushPendingRegistrationsAsync(CancellationToken cancellationToken)
         {
             for (int ii = 0; ii < m_pendingRegistrations.Count; ii++)
@@ -147,6 +156,15 @@ namespace Opc.Ua.Vision.Server
                     await Manager.AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
                 }
             }
+            foreach ((VisionSensorState sensor, NodeId frameId, NodeId referenceTypeId) in m_pendingMounts)
+            {
+                if (Manager.FindPredefinedNode<CoordinateFrameState>(frameId) != null)
+                {
+                    await Manager.AddReferenceFromNodeAsync(
+                        sensor, frameId, referenceTypeId, isInverse: true, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            m_pendingMounts.Clear();
             m_pendingRegistrations.Clear();
             m_pendingRegistrationSet.Clear();
         }
@@ -169,5 +187,6 @@ namespace Opc.Ua.Vision.Server
         private readonly IServiceProvider? m_services;
         private readonly List<NodeState> m_pendingRegistrations = [];
         private readonly HashSet<NodeState> m_pendingRegistrationSet = [];
+        private readonly List<(VisionSensorState Sensor, NodeId FrameId, NodeId ReferenceTypeId)> m_pendingMounts = [];
     }
 }

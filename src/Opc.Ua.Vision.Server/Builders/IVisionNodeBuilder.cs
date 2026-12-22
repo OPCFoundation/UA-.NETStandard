@@ -180,9 +180,8 @@ namespace Opc.Ua.Vision.Server.Builders
         TSelf WithDeviceUri(string deviceUri);
 
         /// <summary>
-        /// Sets the sensor's <c>FrameId</c>. If a frame with that id has
-        /// been registered under <c>Vision/Frames</c>, the Server also
-        /// adds a <c>MountedOn</c> reference to it.
+        /// Sets the sensor's <c>FrameId</c>. If a frame with that id is registered under
+        /// <c>Vision/Frames</c> and no explicit mount was set, adds <c>MountedOn</c> to it.
         /// </summary>
         TSelf WithFrameId(string frameId);
 
@@ -192,9 +191,8 @@ namespace Opc.Ua.Vision.Server.Builders
         TSelf HasScenePrim(NodeId scenePrimNodeId);
 
         /// <summary>
-        /// Adds a <c>MountedOn</c> reference to another node — used when
-        /// the mount is not a coordinate frame with a matching
-        /// <c>FrameId</c>.
+        /// Selects the <c>MountedOn</c> coordinate frame by node identifier,
+        /// replacing any target inferred from the sensor's frame identifier.
         /// </summary>
         TSelf MountedOn(NodeId mountNodeId);
 
