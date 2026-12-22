@@ -11114,6 +11114,9 @@ namespace Opc.Ua.Server
             {
                 return (authorization, DataValue.FromStatusCode(authorization.StatusCode));
             }
+            value = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                this, subscriberContext.OperationContext!, handle.NodeId, monitoredItem.AttributeId, value,
+                cancellationToken).ConfigureAwait(false);
             return (error, value);
         }
 
