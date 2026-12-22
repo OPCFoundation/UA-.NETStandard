@@ -25,6 +25,7 @@ Thing Model documents.
   - [Registration lifecycle and auto-bootstrap](#registration-lifecycle-and-auto-bootstrap)
   - [Resource Meta and default-Version views](#resource-meta-and-default-version-views)
   - [Source-derived identifier allocation](#source-derived-identifier-allocation)
+  - [Registry text comparisons](#registry-text-comparisons)
   - [File open modes](#file-open-modes)
   - [Resource storage](#resource-storage)
   - [Transport security](#transport-security)
@@ -235,7 +236,7 @@ percent-decoded, but that lossy operation must never change the registry's exact
 authority key.
 
 A domain registry first reuses its durable exact-authority mapping. For a new
-allocation, the helper compares occupied identifiers case-insensitively. It tries
+allocation, the helper compares occupied identifiers by folding ASCII A–Z. It tries
 the readable token, then SHA-256 suffixes of 8, 16, 32 and 64 lowercase hexadecimal
 digits over the original UTF-8 identity. Each suffix reserves its space within
 the 128-character limit. Full-hash collisions use positive decimal ordinals;
@@ -255,6 +256,38 @@ existing creation transaction's cancellation token before the store's commit
 point. Complete the reservation only after commit and reconciliation; otherwise
 dispose it. Session cleanup after a completed store commit does not roll back the
 committed generation.
+
+### Registry text comparisons
+
+Use `RegistryTextFolding.AsciiTokenComparer` for defined flags, views and
+capability tokens. Use `UnicodeTextComparer` for arbitrary case-insensitive
+model text, including `ifvalues` branch selection and duplicate-key checks.
+The comparer does not change stored key spelling. Exact authority keys, entity
+selectors, Browse paths and document identity do not use either comparer.
+
+Unicode comparison uses Unicode 17.0.0 default full folding without
+normalization or locale-specific rules. For example, `Straße` matches
+`STRASSE`, but `é` does not match `e` followed by a combining acute accent.
+`MatchesWildcard` applies the same folding to Core string filters. `*`
+matches zero or more characters of a present value, and `\*` matches a literal
+asterisk. This helper does not define sort collation or enable filter and
+model operations by itself.
+
+The table is compiled into the shared library. The direct, DI and fluent
+registry paths use the same comparison, with no runtime globalization table
+or data file download. To regenerate the table, download the pinned
+[`CaseFolding.txt`](https://www.unicode.org/Public/17.0.0/ucd/CaseFolding.txt)
+and run:
+
+```powershell
+.\tests\Opc.Ua.XRegistry.Tests\ModelHandoff\New-RegistryCaseFoldTable.ps1 `
+    -CaseFoldingPath '.\CaseFolding.txt' `
+    -OutputPath '.\src\Opc.Ua.XRegistry\RegistryTextFolding.g.cs'
+```
+
+The generator rejects an input that does not match the pinned SHA-256.
+The [package README](../src/Opc.Ua.XRegistry/NugetREADME.md#unicode-data-notice)
+carries the Unicode data notice.
 
 ### File open modes
 

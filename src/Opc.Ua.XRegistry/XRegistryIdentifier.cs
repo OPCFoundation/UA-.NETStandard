@@ -248,7 +248,7 @@ namespace Opc.Ua.XRegistry
                 return;
             }
 
-            if (sourceIdentity.StartsWith("urn:", StringComparison.OrdinalIgnoreCase))
+            if (sourceIdentity.Length >= 4 && RegistryTextFolding.AsciiTokenEquals(sourceIdentity.AsSpan(0, 4), "urn:"))
             {
                 // A URN has no authority, and is split on ':' so that the
                 // leading urn survives as the first label and a URN can never
@@ -383,7 +383,7 @@ namespace Opc.Ua.XRegistry
         {
             List<string> labels = CollectLabels(sourceIdentity);
             string readable = prefix + (labels.Count == 0 ? Empty : string.Join(".", labels));
-            var occupied = new HashSet<string>(siblings, StringComparer.OrdinalIgnoreCase);
+            var occupied = new HashSet<string>(siblings, RegistryTextFolding.AsciiTokenComparer);
             if (readable.Length <= MaxLength && !occupied.Contains(readable))
             {
                 return readable;

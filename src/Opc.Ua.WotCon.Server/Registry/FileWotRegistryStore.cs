@@ -16,6 +16,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 using Opc.Ua.WotCon.Server.Materialization;
+using Opc.Ua.XRegistry;
 using Opc.Ua.XRegistry.Server;
 
 namespace Opc.Ua.WotCon.Server.Registry
@@ -792,7 +793,7 @@ namespace Opc.Ua.WotCon.Server.Registry
             var dependencyGraphs = new DependencyGraphReader(manifest.DependencyGraphs);
             ImmutableDictionary<string, WotResourceGroup>.Builder groups =
                 ImmutableDictionary.CreateBuilder<string, WotResourceGroup>();
-            var identities = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            var identities = new HashSet<string>(RegistryTextFolding.AsciiTokenComparer)
             {
                 RegistryXid,
                 RegistryNodeIdPath
@@ -947,7 +948,7 @@ namespace Opc.Ua.WotCon.Server.Registry
             }
             ImmutableArray<WotResourceVersion>.Builder versions =
                 ImmutableArray.CreateBuilder<WotResourceVersion>();
-            var versionIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var versionIds = new HashSet<string>(RegistryTextFolding.AsciiTokenComparer);
             bool hasPerVersionDocumentMetadata = dto.Versions?.Any(version =>
                 version.DocumentId is not null ||
                 version.Title is not null ||

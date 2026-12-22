@@ -12,6 +12,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Wot;
 using Opc.Ua.WotCon.Server.Materialization;
+using Opc.Ua.XRegistry;
 using Opc.Ua.XRegistry.Server;
 
 namespace Opc.Ua.WotCon.Server.Registry
@@ -459,8 +460,8 @@ namespace Opc.Ua.WotCon.Server.Registry
             string assignedVersionId = explicitVersionId is null
                 ? NextVersionId(existing)
                 : ValidateExplicitVersionId(explicitVersionId, nameof(versionId));
-            if (existing?.Versions.Any(version => string.Equals(
-                    version.VersionId, assignedVersionId, StringComparison.OrdinalIgnoreCase)) == true)
+            if (existing?.Versions.Any(version =>
+                    RegistryTextFolding.AsciiTokenComparer.Equals(version.VersionId, assignedVersionId)) == true)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadNodeIdExists,
@@ -1141,10 +1142,8 @@ namespace Opc.Ua.WotCon.Server.Registry
                     if (current is null)
                     {
                         ValidateExplicitVersionId(versionId, nameof(request.VersionId));
-                        if (existing?.Versions.Any(version => string.Equals(
-                                version.VersionId,
-                                versionId,
-                                StringComparison.OrdinalIgnoreCase)) == true)
+                        if (existing?.Versions.Any(version =>
+                                RegistryTextFolding.AsciiTokenComparer.Equals(version.VersionId, versionId)) == true)
                         {
                             throw new ServiceResultException(
                                 StatusCodes.BadNodeIdExists,
@@ -3191,7 +3190,7 @@ namespace Opc.Ua.WotCon.Server.Registry
                 {
                     return supplied;
                 }
-                if (group.Resources.Keys.Any(id => string.Equals(id, supplied, StringComparison.OrdinalIgnoreCase)))
+                if (group.Resources.Keys.Any(id => RegistryTextFolding.AsciiTokenComparer.Equals(id, supplied)))
                 {
                     throw InvalidAuthority("The supplied resource identifier collides with an existing assignment.");
                 }
@@ -3251,7 +3250,7 @@ namespace Opc.Ua.WotCon.Server.Registry
             string normalized = NormalizeSegment(groupId, nameof(groupId));
             foreach (WotResourceGroup group in m_snapshot.Groups.Values)
             {
-                if (string.Equals(group.GroupId, normalized, StringComparison.OrdinalIgnoreCase) &&
+                if (RegistryTextFolding.AsciiTokenComparer.Equals(group.GroupId, normalized) &&
                     (group.CatalogUri is not null ||
                         !string.Equals(group.GroupId, normalized, StringComparison.Ordinal)))
                 {

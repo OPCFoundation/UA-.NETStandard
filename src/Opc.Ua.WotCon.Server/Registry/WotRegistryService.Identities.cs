@@ -421,7 +421,7 @@ namespace Opc.Ua.WotCon.Server.Registry
             {
                 throw new ArgumentNullException(nameof(bindings));
             }
-            var groups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var groups = new HashSet<string>(RegistryTextFolding.AsciiTokenComparer);
             foreach (WotRegistryGroupIdentity group in bindings.Groups)
             {
                 if (group is null ||
