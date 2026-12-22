@@ -373,14 +373,14 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Throws on every read.
         /// </summary>
-        private sealed class ThrowingProvider : IExternalValueProvider
+        private sealed class ThrowingProvider : IValueIo
         {
-            public ValueTask ReadAsync(NodeCallbackContext context, Memory<ExternalValueRead> reads)
+            public ValueTask ReadAsync(NodeCallbackContext context, Memory<ValueIoRead> reads)
             {
                 throw new InvalidOperationException("The provider failed.");
             }
 
-            public ValueTask WriteAsync(NodeCallbackContext context, Memory<ExternalValueWrite> writes)
+            public ValueTask WriteAsync(NodeCallbackContext context, Memory<ValueIoWrite> writes)
             {
                 throw new NotSupportedException();
             }
