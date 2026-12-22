@@ -166,9 +166,17 @@ captured TDs with original document locations, authenticated publication facts,
 and exact bytes. It checks each manifest pin and the matching Incremental or
 SemVer requirements before resolving direct read-only HTTP(S) scalar member
 bindings. It does not retrieve sources or forms. Contributing captures retain
-their original property pointers and verified source links. Nested plans,
-inherited links, local composition and declaration repeats require separate
-support and are not admitted by this path.
+their original property pointers and verified source links. A selected nested
+TD plan may enumerate exact captured scalar properties through one plan layer.
+The resolver verifies all of that plan's selections and declared pins before
+binding the outer members, and retains the contributing nested plan's links
+even when the outer plan does not bind every selected property.
+
+A contributing scalar TD may carry simple `uav:resolvedSource` links. Relative
+links use the containing document's acquired location, not its runtime `base`.
+An independent exact retained revision and `AuthorizeRetainedPinVerification`
+are required to verify each inherited link. The bounded path does not admit
+additional link facts, deeper inherited closure, local composition or repeats.
 
 ### DataType declaration inputs
 

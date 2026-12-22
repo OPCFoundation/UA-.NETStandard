@@ -766,7 +766,10 @@ namespace Opc.Ua.Wot
             return Uri.TryCreate(value, UriKind.Absolute, out Uri? iri) && iri.IsWellFormedOriginalString();
         }
 
-        private static bool IsSha256Digest(string value)
+        /// <summary>
+        /// Checks the syntax of a projection SHA-256 pin.
+        /// </summary>
+        internal static bool IsSha256Digest(string value)
         {
             const string prefix = "sha-256:";
             if (!value.StartsWith(prefix, StringComparison.Ordinal))

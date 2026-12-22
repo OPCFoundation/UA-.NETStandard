@@ -39,12 +39,7 @@ namespace Opc.Ua.Wot
             var diagnostics = new List<WotDiagnostic>();
             JsonElement root = document.RootElement;
             if (!WotProjection.IsProjection(document) || !HasOnlyCapturedMembers(root, s_capturedPlanTerms) ||
-                !HasCapturedContext(root) || !HasCapturedSecurity(root) ||
-                !root.TryGetProperty("@type", out JsonElement types) || types.ValueKind != JsonValueKind.Array ||
-                types.GetArrayLength() != 2 || types[0].ValueKind != JsonValueKind.String ||
-                types[1].ValueKind != JsonValueKind.String ||
-                (types[0].GetString(), types[1].GetString()) is not
-                    (("Thing", "uav:projection") or ("uav:projection", "Thing")))
+                !HasCapturedContext(root) || !HasCapturedSecurity(root) || !HasCapturedPlanType(root))
             {
                 return Fail(WotDiagnosticCode.UnsupportedSchema, "Captured composition requires a canonical TD plan.");
             }
@@ -111,7 +106,9 @@ namespace Opc.Ua.Wot
                 }
             }
 
+            var closure = new CapturedScalarClosure(byUri, document.Id, m_options.MaxNodeCount);
             var sources = new Dictionary<string, CapturedScalarImage>(StringComparer.Ordinal);
+            var manifestLocations = new HashSet<string>(StringComparer.Ordinal);
             for (int index = 0; index < projection.Sources.Count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -119,28 +116,23 @@ namespace Opc.Ua.Wot
                 JsonElement entry = manifest[index];
                 if (!HasOnlyCapturedMembers(entry, s_capturedManifestTerms) ||
                     source.MediaType != "application/td+json" || source.SourceDigest is not string digest ||
+                    !manifestLocations.Add(source.Href) ||
                     !byUri.TryGetValue(source.Href, out WotCapturedProjectionSource? capture))
                 {
                     return Fail(WotDiagnosticCode.ProjectionSourceUnresolved,
                         "Each manifest entry must identify an exact captured TD and declare its pin.", source.Href);
                 }
-                byUri.Remove(source.Href);
                 if (!TryReadCapturedScalarImage(capture, entry, digest, diagnostics, out CapturedScalarImage image))
                 {
                     return new WotConversionResult<WotDocument>(null, diagnostics);
                 }
+                closure.UsedLocations.Add(source.Href);
                 sources.Add(source.SourceName, image);
-            }
-            if (byUri.Count != 0)
-            {
-                return Fail(WotDiagnosticCode.ProjectionSourceUnresolved,
-                    "A supplied capture is not pinned in the manifest.");
             }
 
             JsonObject view = CloneObject(root);
             var outputOwner = (JsonObject)view["properties"]![owner.Name]!;
             var outputFields = (JsonObject)outputOwner["properties"]!;
-            var used = new SortedDictionary<string, string>(WotCodePointComparer.Instance);
             foreach (JsonProperty field in fields.EnumerateObject())
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -156,56 +148,44 @@ namespace Opc.Ua.Wot
                 if (!HasCapturedString(binding, "uav:sourceProperty", out string pointer) ||
                     !TryReadCapturedPropertyPointer(pointer, out string name) ||
                     !HasCapturedString(aliasOwner, "uav:sourceName", out string alias) ||
-                    !sources.TryGetValue(alias, out CapturedScalarImage source) ||
-                    !source.Properties.TryGetProperty(name, out JsonElement definition))
+                    !sources.TryGetValue(alias, out CapturedScalarImage source))
                 {
                     return Fail(WotDiagnosticCode.ProjectionSourceUnresolved,
                         "A binding must select an exact captured property by alias and direct pointer.", destination);
                 }
-                if (!IsCapturedScalar(definition, out string type, out JsonElement constant) ||
-                    !HasCapturedValue(binding, "type", type) ||
+                if (!TrySelectCapturedScalar(closure, source, name, destination, diagnostics, cancellationToken,
+                    out CapturedScalar definition))
+                {
+                    return new WotConversionResult<WotDocument>(null, diagnostics);
+                }
+                if (!HasCapturedValue(binding, "type", definition.Type) ||
                     (binding.TryGetProperty("const", out JsonElement authored) &&
-                        !SameCapturedConstant(constant, authored)))
+                        !SameCapturedConstant(definition.Constant, authored)))
                 {
                     return Fail(WotDiagnosticCode.UnsupportedSchema,
                         "A binding must agree with the captured boolean or string constant.", destination);
                 }
-                string origin = source.Location + "#/properties/" + EncodeUriComponent(EscapePointer(name));
-                if (definition.TryGetProperty("uav:resolvedFrom", out JsonElement provenance))
-                {
-                    string? reference = provenance.ValueKind == JsonValueKind.String ? provenance.GetString() : null;
-                    string fragment = reference is null ? string.Empty : SplitPointer(reference);
-                    if (reference is null ||
-                        ResolveHref(source.Location, SplitDocumentPart(reference)) != source.Location ||
-                        !IsProvenancePointer(fragment) ||
-                        !TryReadCapturedPropertyPointer(Uri.UnescapeDataString(fragment), out string originalName) ||
-                        !source.Properties.TryGetProperty(originalName, out JsonElement original) ||
-                        !IsCapturedScalar(original, out _, out JsonElement originalValue) ||
-                        !SameCapturedConstant(constant, originalValue))
-                    {
-                        return Fail(WotDiagnosticCode.ProjectionSourceUnresolved,
-                            "A captured origin must identify an equivalent property in the same bytes.",
-                            source.Location);
-                    }
-                    origin = source.Location + "#/properties/" + EncodeUriComponent(EscapePointer(originalName));
-                }
                 var target = (JsonObject)outputFields[field.Name]!;
                 target.Remove("uav:sourceName");
                 target.Remove("uav:sourceProperty");
-                target["uav:resolvedFrom"] = origin;
-                used[source.Location] = source.Digest;
+                target["uav:resolvedFrom"] = definition.Origin;
             }
-            if (used.Count == 0 || !CapturedRequiredMembersExist(schema, fields))
+            if (closure.Links.Count == 0 || !CapturedRequiredMembersExist(schema, fields))
             {
                 return Fail(WotDiagnosticCode.UnsupportedSchema,
                     "Captured composition needs direct bindings for its declared required fields.");
+            }
+            if (closure.UsedLocations.Count != byUri.Count)
+            {
+                return Fail(WotDiagnosticCode.ProjectionSourceUnresolved,
+                    "A supplied capture is not in the exact selected or pinned closure.");
             }
             view["@type"] = "Thing";
             view.Remove("uav:projects");
             outputOwner.Remove("uav:sourceName");
             outputOwner["forms"]![0]!["href"] = ResolveHref(hostBase, forms[0].GetProperty("href").GetString()!);
             var links = new JsonArray();
-            foreach ((string location, string digest) in used)
+            foreach ((string location, string digest) in closure.Links)
             {
                 links.Add(new JsonObject
                 {
@@ -285,22 +265,15 @@ namespace Opc.Ua.Wot
             try
             {
                 using var document = WotDocument.Parse(result.Content, m_options);
-                JsonElement root = document.RootElement;
-                if (document.Kind != WotDocumentKind.ThingDescription || !HasCapturedValue(root, "@type", "Thing") ||
-                    !HasOnlyCapturedMembers(root, s_capturedImageTerms) || !HasCapturedContext(root) ||
-                    !HasCapturedSecurity(root) || !HasCapturedString(root, "title", out _) ||
-                    result.ContentType is not (null or "application/td+json") ||
-                    !HasCapturedValue(root, "id", capture.Captured.ThingId) ||
-                    !root.TryGetProperty("version", out JsonElement version) ||
-                    !HasOnlyCapturedMembers(version, s_capturedVersionTerms) ||
-                    !HasCapturedValue(version, "instance", capture.Captured.VersionId) ||
-                    !root.TryGetProperty("properties", out JsonElement properties) ||
-                    !HasOnlyCapturedMembers(properties))
+                bool nestedPlan = WotProjection.IsProjection(document);
+                if (!IsCapturedImage(document, capture, result, nestedPlan))
                 {
                     return Fail(WotDiagnosticCode.ProjectionSourceUnresolved,
-                        "The admitted bytes must identify the captured ordinary TD and revision.");
+                        "The admitted bytes must identify the captured TD and revision.");
                 }
-                image = new CapturedScalarImage(capture.Location, digest.ToLowerInvariant(), properties.Clone());
+                image = new CapturedScalarImage(
+                    capture.Location, digest.ToLowerInvariant(), document.RootElement.Clone(), nestedPlan,
+                    nestedPlan ? result.Content : default);
                 return true;
             }
             catch (Exception exception) when (exception is JsonException or FormatException)
@@ -477,7 +450,11 @@ namespace Opc.Ua.Wot
                 (left.ValueKind != JsonValueKind.String || left.GetString() == right.GetString());
         }
 
-        private readonly record struct CapturedScalarImage(string Location, string Digest, JsonElement Properties);
+        private readonly record struct CapturedScalarImage(
+            string Location, string Digest, JsonElement Root, bool IsPlan, ReadOnlyMemory<byte> PlanBytes)
+        {
+            public JsonElement Properties => Root.GetProperty("properties");
+        }
 
         private static readonly string[] s_capturedPlanTerms =
             ["@context", "@type", "id", "title", "description", "base", "security", "securityDefinitions", "properties",
@@ -486,7 +463,10 @@ namespace Opc.Ua.Wot
             ["uav:sourceName", "href", "type", "uav:sourceDigest", "uav:compatibilityLine", "uav:minVersion"];
         private static readonly string[] s_capturedImageTerms =
             ["@context", "@type", "id", "title", "description", "base", "version", "properties",
-                "security", "securityDefinitions"];
+                "security", "securityDefinitions", "links"];
+        private static readonly string[] s_capturedNestedTerms =
+            ["@context", "@type", "id", "title", "description", "base", "version", "properties",
+                "security", "securityDefinitions", "uav:projects", "uav:scenario"];
         private static readonly string[] s_capturedObjectTerms =
             ["type", "readOnly", "properties", "required", "forms", "uav:sourceName", "title", "description"];
         private static readonly string[] s_capturedBindingTerms =
