@@ -397,7 +397,7 @@ namespace Opc.Ua.Server.Tests
         }
 
 
-        private MasterNodeManager CreateDispatcher(ITestNodeManager manager)
+        private MasterNodeManager CreateDispatcher(ITestNodeManager manager, params IAsyncNodeManager[] others)
         {
             m_mockServer.Setup(server => server.Telemetry).Returns(NUnitTelemetryContext.Create());
             var serverNodeManager = new Mock<IServerNodeManager>();
@@ -407,7 +407,7 @@ namespace Opc.Ua.Server.Tests
             factory.Setup(value => value.CreateServerNodeManager())
                 .Returns(serverNodeManager.Object);
             m_mockServer.Setup(server => server.MainNodeManagerFactory).Returns(factory.Object);
-            var dispatcher = new MasterNodeManager(m_mockServer.Object, m_configuration, manager);
+            var dispatcher = new MasterNodeManager(m_mockServer.Object, m_configuration, [manager, .. others]);
             m_mockServer.Setup(server => server.NodeManager).Returns(dispatcher);
             return dispatcher;
         }

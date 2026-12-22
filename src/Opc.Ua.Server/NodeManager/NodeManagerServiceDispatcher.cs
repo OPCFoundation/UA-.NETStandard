@@ -1407,7 +1407,8 @@ namespace Opc.Ua.Server
                         currentCp.ShareOverrideDependencies(cp);
                     }
 
-                    var referencesToKeep = new List<ReferenceDescription>(referenceList.Count);
+                    // the references to keep move to the front of the list.
+                    int kept = 0;
                     for (int ii = 0; ii < referenceList.Count; ii++)
                     {
                         ReferenceDescription reference = referenceList[ii];
@@ -1428,9 +1429,9 @@ namespace Opc.Ua.Server
                                 continue;
                             }
                         }
-                        referencesToKeep.Add(reference);
+                        referenceList[kept++] = reference;
                     }
-                    referenceList = referencesToKeep;
+                    referenceList.RemoveRange(kept, referenceList.Count - kept);
                     if (currentCp != null && referenceList.Count >= currentCp.MaxResultsToReturn)
                     {
                         ISession? session = context.Session;
@@ -1573,9 +1574,30 @@ namespace Opc.Ua.Server
             try
             {
                 // find node manager that owns the node.
-                (NodeHandle? handle, IAsyncNodeManager? nodeManager) = await GetManagerHandleAsync(
-                    context, targetId, cancellationToken)
-                    .ConfigureAwait(false);
+                (NodeHandle? handle, IAsyncNodeManager? nodeManager, NodeState? node) =
+                    await ResolveNodeForValidationAsync(context, targetId, cancellationToken)
+                        .ConfigureAwait(false);
+
+                if (node != null)
+                {
+                    // the attributes a Browse returns are those of the in-memory node, unless the
+                    // node manager supplies the metadata itself or reading it could fail.
+                    if (await ((AsyncCustomNodeManager)nodeManager!)
+                        .IsNodeMetadataInMemoryAsync(context, node, cancellationToken)
+                        .ConfigureAwait(false))
+                    {
+                        return UpdateReferenceDescription(
+                            description,
+                            nodeClassMask,
+                            resultMask,
+                            node.NodeId,
+                            node.NodeClass,
+                            node.BrowseName,
+                            node.DisplayName,
+                            (node as BaseInstanceState)?.TypeDefinitionId ?? default);
+                    }
+                    handle = new NodeHandle(targetId, node);
+                }
 
                 // dangling reference - nothing more to do.
                 if (handle == null)
@@ -1592,26 +1614,15 @@ namespace Opc.Ua.Server
                     return false;
                 }
 
-                // check nodeclass filter.
-                if (nodeClassMask != NodeClass.Unspecified &&
-                    ((int)metadata.NodeClass & (int)nodeClassMask) == 0)
-                {
-                    return false;
-                }
-
-                // update attributes.
-                description.NodeId = metadata.NodeId;
-
-                description.SetTargetAttributes(
+                return UpdateReferenceDescription(
+                    description,
+                    nodeClassMask,
                     resultMask,
+                    metadata.NodeId,
                     metadata.NodeClass,
                     metadata.BrowseName,
                     metadata.DisplayName,
                     metadata.TypeDefinition);
-
-                description.Unfiltered = false;
-
-                return true;
             }
             catch (ServiceResultException exception)
             {
@@ -1619,6 +1630,34 @@ namespace Opc.Ua.Server
                 m_logger.BrowseReferenceTargetFailed(exception, targetId);
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Applies the node class filter and sets the target attributes of a reference description.
+        /// </summary>
+        /// <returns><c>false</c> when the filter excludes the target.</returns>
+        private static bool UpdateReferenceDescription(
+            ReferenceDescription description,
+            NodeClass nodeClassMask,
+            BrowseResultMask resultMask,
+            NodeId nodeId,
+            NodeClass nodeClass,
+            QualifiedName browseName,
+            LocalizedText displayName,
+            ExpandedNodeId typeDefinition)
+        {
+            // check nodeclass filter.
+            if (nodeClassMask != NodeClass.Unspecified &&
+                ((int)nodeClass & (int)nodeClassMask) == 0)
+            {
+                return false;
+            }
+
+            // update attributes.
+            description.NodeId = nodeId;
+            description.SetTargetAttributes(resultMask, nodeClass, browseName, displayName, typeDefinition);
+            description.Unfiltered = false;
+            return true;
         }
 
         /// <summary>
@@ -5496,7 +5535,7 @@ namespace Opc.Ua.Server
         /// returns the in-memory node of an <see cref="AsyncCustomNodeManager"/> with the default
         /// handle lookup without allocating a handle.
         /// </summary>
-        private async ValueTask<(NodeHandle? Handle, IAsyncNodeManager? NodeManager, NodeState? Node)> ResolveNodeForValidationAsync(
+        internal async ValueTask<(NodeHandle? Handle, IAsyncNodeManager? NodeManager, NodeState? Node)> ResolveNodeForValidationAsync(
             OperationContext context,
             NodeId nodeId,
             CancellationToken cancellationToken)

@@ -347,7 +347,8 @@ namespace Opc.Ua.Server
             NodeId nodeId,
             ArrayOf<RolePermissionType> serverDefault,
             PermissionType requestedPermission,
-            ILogger? logger)
+            ILogger? logger,
+            bool describeDenial)
         {
             ArrayOf<NodeId> grantedRoleIds = context?.UserIdentity?.GrantedRoleIds ?? default;
             if (grantedRoleIds.IsEmpty)
@@ -381,6 +382,11 @@ namespace Opc.Ua.Server
                 requestedPermission,
                 actualPermissions);
 
+            if (!describeDenial)
+            {
+                return s_accessDenied;
+            }
+
             return ServiceResult.Create(
                 StatusCodes.BadUserAccessDenied,
                 "The requested permission {0} is not granted for node id {1}.",
@@ -407,7 +413,8 @@ namespace Opc.Ua.Server
             OperationContext context,
             in PermissionMetadata nodeMetadata,
             PermissionType requestedPermission,
-            ILogger? logger = null)
+            ILogger? logger = null,
+            bool describeDenial = true)
         {
             if (requestedPermission == PermissionType.None)
             {
@@ -462,71 +469,8 @@ namespace Opc.Ua.Server
 
                 // this is the check of every node a server without configured permissions
                 // serves: the few entries are compared directly, without the lookups below.
-                return ValidateServerDefault(context, nodeMetadata.NodeId, serverDefault, requestedPermission, logger);
-            }
-
-            // group all permissions defined in rolePermissions by RoleId
-            var roleIdPermissions = new Dictionary<NodeId, PermissionType>();
-            if (!rolePermissions.IsEmpty)
-            {
-                foreach (RolePermissionType rolePermission in rolePermissions)
-                {
-                    if (roleIdPermissions.ContainsKey(rolePermission.RoleId))
-                    {
-                        roleIdPermissions[rolePermission.RoleId] |= (PermissionType)rolePermission
-                            .Permissions;
-                    }
-                    else
-                    {
-                        roleIdPermissions[rolePermission.RoleId] =
-                            (PermissionType)rolePermission.Permissions;
-                    }
-                }
-            }
-
-            // group all permissions defined in userRolePermissions by RoleId
-            var roleIdPermissionsDefinedForUser = new Dictionary<NodeId, PermissionType>();
-            if (!userRolePermissions.IsEmpty)
-            {
-                foreach (RolePermissionType rolePermission in userRolePermissions)
-                {
-                    if (roleIdPermissionsDefinedForUser.ContainsKey(rolePermission.RoleId))
-                    {
-                        roleIdPermissionsDefinedForUser[rolePermission.RoleId] |= (PermissionType)
-                            rolePermission.Permissions;
-                    }
-                    else
-                    {
-                        roleIdPermissionsDefinedForUser[rolePermission.RoleId] =
-                            (PermissionType)rolePermission.Permissions;
-                    }
-                }
-            }
-
-            Dictionary<NodeId, PermissionType> commonRoleIdPermissions;
-            if (rolePermissions.IsEmpty)
-            {
-                // there were no role permissions defined for this node only user role permissions
-                commonRoleIdPermissions = roleIdPermissionsDefinedForUser;
-            }
-            else if (userRolePermissions.IsEmpty)
-            {
-                // there were no user role permissions defined only role permissions for the node
-                commonRoleIdPermissions = roleIdPermissions;
-            }
-            else
-            {
-                commonRoleIdPermissions = [];
-                // intersect role permissions from node and user
-                foreach (NodeId roleId in roleIdPermissions.Keys)
-                {
-                    if (roleIdPermissionsDefinedForUser.TryGetValue(
-                        roleId,
-                        out PermissionType value))
-                    {
-                        commonRoleIdPermissions[roleId] = roleIdPermissions[roleId] & value;
-                    }
-                }
+                return ValidateServerDefault(
+                    context, nodeMetadata.NodeId, serverDefault, requestedPermission, logger, describeDenial);
             }
 
             ArrayOf<NodeId> currentRoleIds = context?.UserIdentity?.GrantedRoleIds ?? default;
@@ -540,15 +484,16 @@ namespace Opc.Ua.Server
 
             PermissionType userActualPermissions = PermissionType.None;
 
-            foreach (NodeId currentRoleId in currentRoleIds)
+            for (int ii = 0; ii < currentRoleIds.Count; ii++)
             {
-                if (commonRoleIdPermissions.TryGetValue(currentRoleId, out PermissionType value))
+                userActualPermissions |= GetRolePermissions(
+                    currentRoleIds[ii],
+                    rolePermissions,
+                    userRolePermissions,
+                    nodeMetadata.GrantsSecurityAdminBrowseAndCall);
+                if ((userActualPermissions & requestedPermission) == requestedPermission)
                 {
-                    userActualPermissions |= value;
-                    if ((userActualPermissions & requestedPermission) == requestedPermission)
-                    {
-                        return StatusCodes.Good;
-                    }
+                    return StatusCodes.Good;
                 }
             }
 
@@ -557,11 +502,66 @@ namespace Opc.Ua.Server
                 requestedPermission,
                 userActualPermissions);
 
+            if (!describeDenial)
+            {
+                return s_accessDenied;
+            }
+
             return ServiceResult.Create(
                 StatusCodes.BadUserAccessDenied,
                 "The requested permission {0} is not granted for node id {1}.",
                 requestedPermission,
                 nodeMetadata.NodeId);
         }
+
+        /// <summary>
+        /// The permissions a role has on a node: all its entries in the role permissions combined,
+        /// limited to those of its entries in the user role permissions. A list without entries does
+        /// not apply; a role that a list with entries does not name has no permissions.
+        /// </summary>
+        /// <param name="roleId">The role.</param>
+        /// <param name="rolePermissions">The role permissions.</param>
+        /// <param name="userRolePermissions">The user role permissions.</param>
+        /// <param name="grantSecurityAdmin">Whether non-empty role permissions also grant
+        /// <see cref="PermissionMetadata.SecurityAdminGrant"/> to SecurityAdmin.</param>
+        private static PermissionType GetRolePermissions(
+            NodeId roleId,
+            ArrayOf<RolePermissionType> rolePermissions,
+            ArrayOf<RolePermissionType> userRolePermissions,
+            bool grantSecurityAdmin)
+        {
+            PermissionType permissions = Combine(roleId, rolePermissions);
+            if (grantSecurityAdmin &&
+                !rolePermissions.IsEmpty &&
+                roleId == ObjectIds.WellKnownRole_SecurityAdmin)
+            {
+                permissions |= PermissionMetadata.SecurityAdminGrant;
+            }
+
+            PermissionType userPermissions = Combine(roleId, userRolePermissions);
+            if (rolePermissions.IsEmpty)
+            {
+                return userPermissions;
+            }
+            return userRolePermissions.IsEmpty ? permissions : permissions & userPermissions;
+
+            static PermissionType Combine(NodeId roleId, ArrayOf<RolePermissionType> entries)
+            {
+                PermissionType combined = PermissionType.None;
+                foreach (RolePermissionType entry in entries.Span)
+                {
+                    if (entry.RoleId == roleId)
+                    {
+                        combined |= (PermissionType)entry.Permissions;
+                    }
+                }
+                return combined;
+            }
+        }
+
+        /// <summary>
+        /// The denial for callers that only use the status code: a Browse leaves the reference out.
+        /// </summary>
+        private static readonly ServiceResult s_accessDenied = new(StatusCodes.BadUserAccessDenied);
     }
 }

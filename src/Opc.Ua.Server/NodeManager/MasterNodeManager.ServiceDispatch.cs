@@ -71,6 +71,15 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
+        ValueTask<(NodeHandle? Handle, IAsyncNodeManager? NodeManager, NodeState? Node)> IRequestRouting.ResolveNodeAsync(
+            OperationContext context,
+            NodeId nodeId,
+            CancellationToken cancellationToken)
+        {
+            return m_serviceDispatch.ResolveNodeForValidationAsync(context, nodeId, cancellationToken);
+        }
+
+        /// <inheritdoc/>
         ValueTask<NodeState?> IRequestRouting.FindNodeInAddressSpaceAsync(
             OperationContext context,
             NodeId nodeId,

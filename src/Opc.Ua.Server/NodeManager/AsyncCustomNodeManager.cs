@@ -5566,9 +5566,10 @@ namespace Opc.Ua.Server
             try
             {
                 INodeBrowser browser = browserContext.Browser;
-                // apply filters to references.
-                var cache = new Dictionary<NodeId, NodeState>();
+                ReserveReferences(references, browser, continuationPoint.MaxResultsToReturn);
+                bool defaultPermissionCheck = HasDefaultMember(DefaultMembers.RolePermissionCheck);
 
+                // apply filters to references.
                 // Iterate through the async seam so a browser that fetches its references
                 // from I/O awaits that work instead of blocking this request worker.
                 for (IReference? reference = await browser.NextAsync(cancellationToken).ConfigureAwait(false);
@@ -5583,20 +5584,27 @@ namespace Opc.Ua.Server
                     try
                     {
                         // validate Browse permission
-                        ServiceResult serviceResult = await ValidateRolePermissionsAsync(
-                            context,
-                            ExpandedNodeId.ToNodeId(reference.TargetId, Server.NamespaceUris),
-                            PermissionType.Browse,
-                            cancellationToken).ConfigureAwait(false);
+                        var targetId = ExpandedNodeId.ToNodeId(reference.TargetId, Server.NamespaceUris);
+                        ServiceResult serviceResult = defaultPermissionCheck
+                            ? await ValidateRolePermissionsCoreAsync(
+                                context,
+                                targetId,
+                                PermissionType.Browse,
+                                describeDenial: false,
+                                cancellationToken).ConfigureAwait(false)
+                            : await ValidateRolePermissionsAsync(
+                                context,
+                                targetId,
+                                PermissionType.Browse,
+                                cancellationToken).ConfigureAwait(false);
                         if (ServiceResult.IsBad(serviceResult))
                         {
                             // ignore reference
                             continue;
                         }
                         // create the type definition reference.
-                        description = await GetReferenceDescriptionAsync(
+                        description = await GetReferenceDescriptionCoreAsync(
                             systemContext,
-                            cache,
                             reference,
                             continuationPoint,
                             cancellationToken).ConfigureAwait(false);
@@ -5709,12 +5717,45 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Returns the references for the node that meets the criteria specified.
         /// </summary>
-        protected async ValueTask<ReferenceDescription> GetReferenceDescriptionAsync(
+        protected ValueTask<ReferenceDescription> GetReferenceDescriptionAsync(
             ServerSystemContext context,
             Dictionary<NodeId, NodeState> cache,
             IReference reference,
             ContinuationPoint continuationPoint,
             CancellationToken cancellationToken = default)
+        {
+            return GetReferenceDescriptionCoreAsync(context, reference, continuationPoint, cancellationToken);
+        }
+
+        /// <summary>
+        /// Makes room for the references of the default browser in the result list in one step.
+        /// </summary>
+        private static void ReserveReferences(
+            IList<ReferenceDescription> references,
+            INodeBrowser browser,
+            uint maxResultsToReturn)
+        {
+            if (references is not List<ReferenceDescription> list || browser is not NodeBrowser nodeBrowser)
+            {
+                return;
+            }
+
+            long capacity = (long)list.Count + nodeBrowser.RemainingCount;
+            if (maxResultsToReturn != 0)
+            {
+                capacity = Math.Min(capacity, maxResultsToReturn);
+            }
+            if (list.Capacity < capacity)
+            {
+                list.Capacity = (int)capacity;
+            }
+        }
+
+        private async ValueTask<ReferenceDescription> GetReferenceDescriptionCoreAsync(
+            ServerSystemContext context,
+            IReference reference,
+            ContinuationPoint continuationPoint,
+            CancellationToken cancellationToken)
         {
             // create the type definition reference.
             var description = new ReferenceDescription { NodeId = reference.TargetId };
@@ -5758,6 +5799,7 @@ namespace Opc.Ua.Server
             }
 
             // check for internal reference.
+            target ??= FindNodeWithDefaultLookup((NodeId)reference.TargetId);
             if (target == null)
             {
                 NodeHandle handle = await GetManagerHandleAsync(context, (NodeId)reference.TargetId, null!, cancellationToken).ConfigureAwait(false);
@@ -6488,6 +6530,91 @@ namespace Opc.Ua.Server
             }
             return state == 1;
         }
+
+        /// <summary>
+        /// Whether a Browse can take the attributes of a target from <paramref name="target"/>, a node
+        /// <see cref="FindNodeWithDefaultLookup"/> returned, with the same outcome as
+        /// <see cref="GetNodeMetadataAsync"/>, which reads all metadata attributes.
+        /// </summary>
+        internal async ValueTask<bool> IsNodeMetadataInMemoryAsync(
+            OperationContext context,
+            NodeState target,
+            CancellationToken cancellationToken)
+        {
+            if (!HasDefaultMember(DefaultMembers.NodeMetadata) ||
+                !target.HasDefaultAttributeReads ||
+                RequiresDynamicPermissionReads(target))
+            {
+                return false;
+            }
+
+            // unreadable namespace defaults fail the metadata read.
+            NamespaceDefaultPermissions defaults = await NamespaceDefaultPermissionReader.ReadAsync(
+                Server,
+                GetOperationSystemContext(context),
+                target.NodeId.NamespaceIndex,
+                cancellationToken).ConfigureAwait(false);
+            return StatusCode.IsGood(defaults.Status);
+        }
+
+        /// <summary>
+        /// Whether the node manager has the implementation of this class for <paramref name="member"/>.
+        /// </summary>
+        private bool HasDefaultMember(DefaultMembers member)
+        {
+            int members = Volatile.Read(ref m_defaultMembers);
+            if (members == 0)
+            {
+                // the delegates bind to the overrides of the type.
+                DefaultMembers found = DefaultMembers.Checked;
+                if (new Func<OperationContext, NodeId, PermissionType, CancellationToken, ValueTask<ServiceResult>>(
+                    ValidateRolePermissionsAsync).Method.DeclaringType == typeof(AsyncCustomNodeManager))
+                {
+                    found |= DefaultMembers.RolePermissionCheck;
+                }
+                if (new Func<OperationContext, NodeHandle, BrowseResultMask, CancellationToken, ValueTask<NodeMetadata?>>(
+                    ((IAsyncNodeManager)this).GetNodeMetadataAsync).Method.DeclaringType ==
+                    typeof(AsyncCustomNodeManager))
+                {
+                    found |= DefaultMembers.NodeMetadata;
+                }
+                members = (int)found;
+                Volatile.Write(ref m_defaultMembers, members);
+            }
+            return ((DefaultMembers)members & member) != 0;
+        }
+
+        /// <summary>
+        /// The members a derived node manager can replace that a Browse otherwise shortcuts.
+        /// </summary>
+        [Flags]
+        private enum DefaultMembers
+        {
+            /// <summary>
+            /// The type of the node manager was not checked yet.
+            /// </summary>
+            None = 0,
+
+            /// <summary>
+            /// The type of the node manager was checked.
+            /// </summary>
+            Checked = 1,
+
+            /// <summary>
+            /// <see cref="ValidateRolePermissionsAsync"/> is not overridden.
+            /// </summary>
+            RolePermissionCheck = 2,
+
+            /// <summary>
+            /// <see cref="IAsyncNodeManager.GetNodeMetadataAsync"/> is not implemented again.
+            /// </summary>
+            NodeMetadata = 4
+        }
+
+        /// <summary>
+        /// The <see cref="DefaultMembers"/> of the type, or 0 until they are checked.
+        /// </summary>
+        private int m_defaultMembers;
 
         /// <summary>
         /// Whether a member of the handle lookup is the implementation of this class or of
@@ -11236,11 +11363,26 @@ namespace Opc.Ua.Server
         /// for every client. Service requests are checked by the master node manager first,
         /// which refuses unknown nodes for client requests.
         /// </remarks>
-        public virtual async ValueTask<ServiceResult> ValidateRolePermissionsAsync(
+        public virtual ValueTask<ServiceResult> ValidateRolePermissionsAsync(
             OperationContext operationContext,
             NodeId nodeId,
             PermissionType requestedPermission,
             CancellationToken cancellationToken = default)
+        {
+            return ValidateRolePermissionsCoreAsync(
+                operationContext, nodeId, requestedPermission, describeDenial: true, cancellationToken);
+        }
+
+        /// <summary>
+        /// Same as <see cref="ValidateRolePermissionsAsync"/>. Without <paramref name="describeDenial"/>
+        /// a denial may carry the status code only.
+        /// </summary>
+        private async ValueTask<ServiceResult> ValidateRolePermissionsCoreAsync(
+            OperationContext operationContext,
+            NodeId nodeId,
+            PermissionType requestedPermission,
+            bool describeDenial,
+            CancellationToken cancellationToken)
         {
             if (requestedPermission == PermissionType.None)
             {
@@ -11248,8 +11390,26 @@ namespace Opc.Ua.Server
                 return StatusCodes.Good;
             }
 
-            (NodeHandle? nodeHandle, IAsyncNodeManager? nodeManager) = await Server.NodeManager
-                .ResolveManagerHandleAsync(operationContext, nodeId, cancellationToken).ConfigureAwait(false);
+            (NodeHandle? nodeHandle, IAsyncNodeManager? nodeManager, NodeState? node) = await Server.NodeManager
+                .ResolveNodeAsync(operationContext, nodeId, cancellationToken).ConfigureAwait(false);
+
+            if (node != null)
+            {
+                var owner = (AsyncCustomNodeManager)nodeManager!;
+                return await owner.ValidateNodePermissionsAsync(
+                    operationContext,
+                    owner.GetOperationSystemContext(operationContext),
+                    nodeId,
+                    node,
+                    requestedPermission,
+                    null,
+                    permissionsOnly: true,
+                    logger: null,
+                    validateAccessRestrictions: false,
+                    validateRolePermissions: true,
+                    cancellationToken,
+                    describeDenial).ConfigureAwait(false);
+            }
 
             if (nodeHandle == null || nodeManager == null)
             {
@@ -12707,7 +12867,7 @@ namespace Opc.Ua.Server
                 return permissions;
             }
 
-            const uint addedPermissions = (uint)(PermissionType.Browse | PermissionType.Call);
+            const uint addedPermissions = (uint)PermissionMetadata.SecurityAdminGrant;
             NodeId roleId = ObjectIds.WellKnownRole_SecurityAdmin;
             bool foundSecurityAdmin = false;
             for (int index = 0; index < permissions.Count; index++)
@@ -12766,6 +12926,11 @@ namespace Opc.Ua.Server
             /// Gets the installed callback used for both advertised and enforced permissions.
             /// </summary>
             public NodeAttributeEventHandler<ArrayOf<RolePermissionType>> ReadRolePermissions { get; }
+
+            /// <summary>
+            /// Gets whether the grant extends the result of another callback.
+            /// </summary>
+            public bool HasOriginalCallback => m_original != null;
 
             /// <summary>
             /// Returns whether this grant is still installed and owned by a live binding.
@@ -13052,7 +13217,8 @@ namespace Opc.Ua.Server
             ILogger? logger,
             bool validateAccessRestrictions,
             bool validateRolePermissions,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool describeDenial = true)
         {
             NamespaceDefaultPermissions? permissionDefaults = RequiresDynamicPermissionReads(target)
                 ? await NamespaceDefaultPermissionReader.ReadAsync(
@@ -13077,9 +13243,20 @@ namespace Opc.Ua.Server
                         permissionDefaults);
                 }
             }
+            AccessRestrictionType accessRestrictions = AccessRestrictionType.None;
+            ArrayOf<RolePermissionType> rolePermissions = default;
+            ArrayOf<RolePermissionType> userRolePermissions = default;
+            bool grantsSecurityAdmin = false;
             Variant[]? scratch = null;
             if (uniqueNodesServiceAttributesCache == null &&
-                (permissionsOnly || RequiresDynamicPermissionReads(target)))
+                (permissionsOnly || RequiresDynamicPermissionReads(target)) &&
+                !TryGetPermissionsWithoutRead(
+                    target,
+                    permissionDefaults,
+                    out accessRestrictions,
+                    out rolePermissions,
+                    out userRolePermissions,
+                    out grantsSecurityAdmin))
             {
                 // nothing keeps the values beyond this method: read them into the array of
                 // the thread.
@@ -13090,9 +13267,6 @@ namespace Opc.Ua.Server
 
             // the same conversions as SetAccessAndRolePermissions; the arrays are only read
             // for the verdict, so they are not copied.
-            AccessRestrictionType accessRestrictions = AccessRestrictionType.None;
-            ArrayOf<RolePermissionType> rolePermissions = default;
-            ArrayOf<RolePermissionType> userRolePermissions = default;
             if (values != null)
             {
                 if (values[0].TryGetValue(out ushort restrictions))
@@ -13132,14 +13306,82 @@ namespace Opc.Ua.Server
                 rolePermissions,
                 defaults.DefaultRolePermissions,
                 userRolePermissions,
-                defaults.DefaultUserRolePermissions);
+                defaults.DefaultUserRolePermissions,
+                grantsSecurityAdmin);
 
             ServiceResult result = validateRolePermissions
-                ? NodeManagerRequestValidation.ValidateRolePermissions(Server, context, permissions, requestedPermission, logger)
+                ? NodeManagerRequestValidation.ValidateRolePermissions(
+                    Server, context, permissions, requestedPermission, logger, describeDenial)
                 : ServiceResult.Good;
             return validateAccessRestrictions && ServiceResult.IsGood(result)
                 ? NodeManagerRequestValidation.ValidateAccessRestrictions(context, permissions, requestedPermission)
                 : result;
+        }
+
+        /// <summary>
+        /// Gets the permission attributes a check needs from the node, when reading them would return
+        /// exactly these values. Reading them copies every role permission more than once.
+        /// </summary>
+        /// <remarks>
+        /// The values are taken from the node for every check, so a check always sees the current
+        /// permissions. Returns <c>false</c>, and the caller reads the attributes, whenever the outcome
+        /// of the read can differ: other callbacks, middleware, overridden attribute reads, a
+        /// configuration grant that is being retired or namespace defaults that changed meanwhile.
+        /// </remarks>
+        /// <param name="target">The node.</param>
+        /// <param name="grantDefaults">The namespace defaults read for a node with a configuration grant
+        /// (see <see cref="RequiresDynamicPermissionReads"/>), or null for any other node.</param>
+        /// <param name="accessRestrictions">The access restrictions of the node.</param>
+        /// <param name="rolePermissions">The role permissions of the node.</param>
+        /// <param name="userRolePermissions">The user role permissions of the node.</param>
+        /// <param name="grantsSecurityAdmin">Whether the role permissions also grant
+        /// <see cref="PermissionMetadata.SecurityAdminGrant"/>.</param>
+        private static bool TryGetPermissionsWithoutRead(
+            NodeState target,
+            NamespaceDefaultPermissions? grantDefaults,
+            out AccessRestrictionType accessRestrictions,
+            out ArrayOf<RolePermissionType> rolePermissions,
+            out ArrayOf<RolePermissionType> userRolePermissions,
+            out bool grantsSecurityAdmin)
+        {
+            grantsSecurityAdmin = false;
+            if (!grantDefaults.HasValue)
+            {
+                bool stored = target.TryGetStoredPermissions(
+                    out AccessRestrictionType? restrictions, out rolePermissions, out userRolePermissions);
+                accessRestrictions = restrictions ?? AccessRestrictionType.None;
+                return stored;
+            }
+
+            NamespaceDefaultPermissions defaults = grantDefaults.Value;
+            if (target.OnReadRolePermissions?.Target is SecurityAdminCallPermissionGrant { HasOriginalCallback: false } grant &&
+                grant.IsCurrent(target) &&
+                defaults.NamespaceIndex == target.NodeId.NamespaceIndex &&
+                target.TryGetStoredPermissionsIgnoringRoleCallback(
+                    out AccessRestrictionType? grantedRestrictions, out rolePermissions, out userRolePermissions) &&
+                ((ushort)(grantedRestrictions ?? AccessRestrictionType.None) &
+                    ~NamespaceDefaultPermissionReader.kKnownAccessRestrictionBits) == 0)
+            {
+                // same result as the callback of the grant.
+                if (rolePermissions.IsEmpty)
+                {
+                    rolePermissions = defaults.DefaultRolePermissions;
+                }
+
+                // checked last: neither the grant nor the defaults changed while they were used.
+                if (defaults.Generation == NamespaceDefaultPermissionReader.Generation &&
+                    grant.IsCurrent(target))
+                {
+                    accessRestrictions = grantedRestrictions ?? AccessRestrictionType.None;
+                    grantsSecurityAdmin = true;
+                    return true;
+                }
+            }
+
+            accessRestrictions = AccessRestrictionType.None;
+            rolePermissions = default;
+            userRolePermissions = default;
+            return false;
         }
 
         /// <summary>

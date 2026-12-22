@@ -1,0 +1,530 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+#pragma warning disable CA2000
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Moq;
+using NUnit.Framework;
+
+namespace Opc.Ua.Server.Tests
+{
+    /// <summary>
+    /// Verifies the permission check of the references a Browse returns: every check uses the current
+    /// permissions of the target, the namespace and the user, and node managers and nodes that replace a
+    /// part of the check are still asked.
+    /// </summary>
+    public partial class AsyncCustomNodeManagerTests
+    {
+        private static readonly NodeId s_browserRoleId = new("BrowsePermissionBrowser", 0);
+        private static readonly NodeId s_otherRoleId = new("BrowsePermissionOther", 0);
+
+        [Test]
+        public async Task BrowseFollowsChangedRolePermissionsAsync()
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            BaseObjectState target = await setup.AddTargetAsync("Target").ConfigureAwait(false);
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.EqualTo(s_targetOnly));
+
+            target.RolePermissions = Roles(s_otherRoleId, PermissionType.Browse);
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.Empty);
+
+            target.RolePermissions = Roles(s_browserRoleId, PermissionType.Read);
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.Empty);
+
+            // changed in place, which no version or change mask reports.
+            target.RolePermissions[0].Permissions |= (uint)PermissionType.Browse;
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.EqualTo(s_targetOnly));
+
+            // the user role permissions only restrict.
+            target.UserRolePermissions = Roles(s_browserRoleId, PermissionType.Read);
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.Empty);
+
+            target.UserRolePermissions = Roles(s_browserRoleId, PermissionType.Browse);
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.EqualTo(s_targetOnly));
+        }
+
+        [Test]
+        public async Task BrowseFollowsChangedUserRolesAsync()
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            BaseObjectState target = await setup.AddTargetAsync("Target").ConfigureAwait(false);
+            target.RolePermissions = Roles(s_browserRoleId, PermissionType.Browse);
+
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.EqualTo(s_targetOnly));
+            setup.GrantedRoles = [s_otherRoleId];
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.Empty);
+            setup.GrantedRoles = [];
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.Empty);
+            setup.GrantedRoles = [s_otherRoleId, s_browserRoleId];
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.EqualTo(s_targetOnly));
+        }
+
+        [Test]
+        public async Task BrowseFollowsChangedNamespaceDefaultsAsync()
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            BaseObjectState target = await setup.AddTargetAsync("Target").ConfigureAwait(false);
+            // the defaults also apply to the browsed node.
+            setup.Parent.RolePermissions = Roles(s_browserRoleId, PermissionType.Browse);
+            var metadata = new NamespaceMetadataState(null);
+            metadata.AddDefaultRolePermissions(setup.Manager.SystemContext);
+            NamespaceMetadataNode? node = NamespaceMetadataNode.From(metadata);
+            var configuration = new Mock<INamespaceMetadataService>();
+            configuration.As<INamespaceMetadataSnapshot>()
+                .Setup(value => value.TryGetNamespaceMetadataState(It.IsAny<ushort>(), out node))
+                .Returns(true);
+            configuration
+                .Setup(value => value.GetNamespaceMetadataStateAsync(It.IsAny<ushort>(), It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<NamespaceMetadataState?>(metadata));
+            m_mockServer.Setup(server => server.NamespaceMetadata).Returns(configuration.Object);
+
+            metadata.DefaultRolePermissions!.Value = Roles(s_browserRoleId, PermissionType.Browse);
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.EqualTo(s_targetOnly));
+
+            metadata.DefaultRolePermissions!.Value = Roles(s_otherRoleId, PermissionType.Browse);
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.Empty);
+
+            // permissions of the node replace the defaults.
+            target.RolePermissions = Roles(s_browserRoleId, PermissionType.Browse);
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.EqualTo(s_targetOnly));
+        }
+
+        [Test]
+        public async Task BrowseUsesPermissionCallbacksOfTheTargetAsync()
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            BaseObjectState target = await setup.AddTargetAsync("Target").ConfigureAwait(false);
+            target.RolePermissions = Roles(s_browserRoleId, PermissionType.Browse);
+
+            target.OnReadRolePermissions = Deny;
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.Empty);
+            target.OnReadRolePermissions = null;
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.EqualTo(s_targetOnly));
+
+            target.OnReadUserRolePermissions = Deny;
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.Empty);
+
+            static ServiceResult Deny(
+                ISystemContext context, NodeState node, ref ArrayOf<RolePermissionType> value)
+            {
+                value = Roles(s_otherRoleId, PermissionType.Browse);
+                return ServiceResult.Good;
+            }
+        }
+
+        [Test]
+        public async Task BrowseUsesOverriddenAttributeReadsOfTheTargetAsync()
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            await setup.AddTargetAsync("Target").ConfigureAwait(false);
+            await setup.AddTargetAsync("Hidden", new RestrictedObjectState()).ConfigureAwait(false);
+
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.EqualTo(s_targetOnly));
+        }
+
+        [Test]
+        public async Task BrowseAsksNodeManagerThatOverridesTheRoleCheckAsync()
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync(
+                new DenyingNodeManager(m_mockServer.Object, m_configuration, m_mockLogger.Object, m_testNamespaceUri))
+                .ConfigureAwait(false);
+            await setup.AddTargetAsync("Target").ConfigureAwait(false);
+            BaseObjectState hidden = await setup.AddTargetAsync("Hidden").ConfigureAwait(false);
+
+            ((DenyingNodeManager)setup.Manager).DeniedNodeId = hidden.NodeId;
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.EqualTo(s_targetOnly));
+        }
+
+        [Test]
+        public async Task BrowseDescribesTargetsOfAnotherNodeManagerAsync([Values] bool suppliesMetadata)
+        {
+            const string uri = "http://opcfoundation.org/UA/BrowsePermissions/Other";
+            using TestableAsyncCustomNodeManager other = suppliesMetadata
+                ? new MetadataNodeManager(m_mockServer.Object, m_configuration, m_mockLogger.Object, uri)
+                : new TestableAsyncCustomNodeManager(m_mockServer.Object, m_configuration, m_mockLogger.Object, uri);
+            await using BrowseSetup setup = await CreateBrowseSetupAsync(others: other).ConfigureAwait(false);
+            var target = new BaseObjectState(null)
+            {
+                NodeId = new NodeId("Target", other.NamespaceIndex),
+                BrowseName = new QualifiedName("Target", other.NamespaceIndex)
+            };
+            await other.AddNodeAsync(other.SystemContext, default, target).ConfigureAwait(false);
+            setup.Parent.AddReference(ReferenceTypeIds.HasComponent, false, target.NodeId);
+
+            Assert.That(
+                await setup.BrowseAsync().ConfigureAwait(false),
+                Is.EqualTo(suppliesMetadata ? s_suppliedOnly : s_targetOnly));
+
+            target.RolePermissions = Roles(s_otherRoleId, PermissionType.Browse);
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.Empty);
+        }
+
+        [Test]
+        public async Task ConfigurationGrantVerdictsMatchTheAdvertisedPermissionsAsync(
+            [Values(PermissionType.Browse, PermissionType.Call, PermissionType.Read)] PermissionType requested,
+            [Values] bool explicitPermissions,
+            [Values] bool restrictedForUser,
+            [Values] bool originalCallback)
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            BaseObjectState target = await setup.AddTargetAsync("Target").ConfigureAwait(false);
+            if (explicitPermissions)
+            {
+                target.RolePermissions = Roles(s_browserRoleId, PermissionType.Browse | PermissionType.Read);
+            }
+            if (restrictedForUser)
+            {
+                target.UserRolePermissions = Roles(ObjectIds.WellKnownRole_SecurityAdmin, PermissionType.Browse);
+            }
+            if (originalCallback)
+            {
+                target.OnReadRolePermissions =
+                    static (ISystemContext _, NodeState _, ref ArrayOf<RolePermissionType> _) => ServiceResult.Good;
+            }
+            AsyncCustomNodeManager.RegisterSecurityAdminCallPermissions(setup.Manager, target);
+
+            foreach (NodeId role in new[] { s_browserRoleId, s_otherRoleId, ObjectIds.WellKnownRole_SecurityAdmin })
+            {
+                setup.GrantedRoles = [role];
+                await AssertVerdictAsync().ConfigureAwait(false);
+            }
+
+            setup.Manager.RevokeSecurityAdminCallPermissions();
+            await AssertVerdictAsync().ConfigureAwait(false);
+
+            // the verdict of the check and of the permissions a client reads are the same.
+            async Task AssertVerdictAsync()
+            {
+                using OperationContext context = setup.CreateContext();
+                StatusCode actual = await GetStatusAsync(
+                    () => setup.Manager.ValidateRolePermissionsAsync(context, target.NodeId, requested))
+                    .ConfigureAwait(false);
+
+                StatusCode expected = await GetStatusAsync(async () =>
+                {
+                    NodeMetadata? metadata = await setup.Manager.GetNodeMetadataAsync(
+                        context, new NodeHandle(target.NodeId, target), BrowseResultMask.All).ConfigureAwait(false);
+                    return NodeManagerRequestValidation.ValidateRolePermissions(
+                        m_mockServer.Object, context, metadata, requested);
+                }).ConfigureAwait(false);
+                Assert.That(actual, Is.EqualTo(expected));
+            }
+
+            // permissions that cannot be read refuse the access with an exception.
+            static async Task<StatusCode> GetStatusAsync(Func<ValueTask<ServiceResult>> check)
+            {
+                try
+                {
+                    return (await check().ConfigureAwait(false)).StatusCode;
+                }
+                catch (ServiceResultException exception)
+                {
+                    return exception.StatusCode;
+                }
+            }
+        }
+
+        [Test]
+        public async Task ConfigurationGrantEndsWithItsBindingAsync()
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            BaseObjectState target = await setup.AddTargetAsync("Target").ConfigureAwait(false);
+            target.RolePermissions = Roles(s_otherRoleId, PermissionType.Browse);
+            setup.GrantedRoles = [ObjectIds.WellKnownRole_SecurityAdmin];
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.Empty);
+
+            AsyncCustomNodeManager.RegisterSecurityAdminCallPermissions(setup.Manager, target);
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.EqualTo(s_targetOnly));
+            Assert.That(target.RolePermissions.Count, Is.EqualTo(1), "The check must not change the node.");
+
+            setup.Manager.RevokeSecurityAdminCallPermissions();
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.Empty);
+        }
+
+        [Test]
+        public async Task BrowseKeepsReferenceOrderAcrossContinuationPointsAsync([Values(0u, 1u, 7u, 100u)] uint pageSize)
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            var expected = new List<string>();
+            for (int ii = 0; ii < 90; ii++)
+            {
+                BaseObjectState target = await setup.AddTargetAsync(FormattableString.Invariant($"Target{ii}"))
+                    .ConfigureAwait(false);
+                if (ii % 3 == 0)
+                {
+                    target.RolePermissions = Roles(s_otherRoleId, PermissionType.Browse);
+                    continue;
+                }
+                expected.Add(target.BrowseName.Name!);
+            }
+
+            Assert.That(await setup.BrowseAsync(pageSize).ConfigureAwait(false), Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// Compares the role check with the definition it implements, for random role lists with roles
+        /// named more than once and with either list missing.
+        /// </summary>
+        [Test]
+        public void RoleCheckCombinesEntriesPerRoleAndIntersectsUserPermissions()
+        {
+            NodeId[] roles = [s_browserRoleId, s_otherRoleId, new NodeId(7), new NodeId(8)];
+            var random = new Random(4779);
+            int granted = 0;
+            const int rounds = 5000;
+            for (int round = 0; round < rounds; round++)
+            {
+                ArrayOf<RolePermissionType> rolePermissions = CreateList();
+                ArrayOf<RolePermissionType> userRolePermissions = CreateList();
+                var requested = (PermissionType)random.Next(1, 8);
+                ArrayOf<NodeId> userRoles = roles.Where(_ => random.Next(2) == 0).ToArray().ToArrayOf();
+                var identity = new Mock<IUserIdentity>();
+                identity.Setup(value => value.GrantedRoleIds).Returns(userRoles);
+                using var context = new OperationContext(
+                    new RequestHeader(), null, RequestType.Browse, RequestLifetime.None, identity.Object);
+
+                bool expected = rolePermissions.IsEmpty && userRolePermissions.IsEmpty;
+                if (!expected)
+                {
+                    uint permissions = 0;
+                    foreach (NodeId role in userRoles.ToList())
+                    {
+                        permissions |= (rolePermissions.IsEmpty ? uint.MaxValue : Combine(rolePermissions, role)) &
+                            (userRolePermissions.IsEmpty ? uint.MaxValue : Combine(userRolePermissions, role));
+                    }
+                    expected = (permissions & (uint)requested) == (uint)requested;
+                }
+
+                ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(
+                    context,
+                    new NodeMetadata(null, new NodeId(1, 1))
+                    {
+                        RolePermissions = rolePermissions,
+                        UserRolePermissions = userRolePermissions
+                    },
+                    requested);
+                Assert.That(ServiceResult.IsGood(result), Is.EqualTo(expected), "round " + round);
+                granted += expected ? 1 : 0;
+            }
+            Assert.That(granted, Is.InRange(rounds / 10, rounds * 9 / 10), "The rounds must cover both verdicts.");
+
+            ArrayOf<RolePermissionType> CreateList()
+            {
+                var list = new RolePermissionType[random.Next(5)];
+                for (int ii = 0; ii < list.Length; ii++)
+                {
+                    list[ii] = new RolePermissionType
+                    {
+                        RoleId = roles[random.Next(roles.Length)],
+                        Permissions = (uint)random.Next(8)
+                    };
+                }
+                return list;
+            }
+
+            static uint Combine(ArrayOf<RolePermissionType> list, NodeId role)
+            {
+                return list.ToList().Where(entry => entry.RoleId == role)
+                    .Aggregate(0u, (permissions, entry) => permissions | entry.Permissions);
+            }
+        }
+
+        private static readonly string[] s_targetOnly = ["Target"];
+        private static readonly string[] s_suppliedOnly = ["Supplied"];
+
+        private static ArrayOf<RolePermissionType> Roles(NodeId roleId, PermissionType permissions)
+        {
+            return [new RolePermissionType { RoleId = roleId, Permissions = (uint)permissions }];
+        }
+
+        private async Task<BrowseSetup> CreateBrowseSetupAsync(
+            TestableAsyncCustomNodeManager? manager = null, params IAsyncNodeManager[] others)
+        {
+            // the system contexts share the type table of the server.
+            TypeTable typeTree = m_mockServer.Object.TypeTree;
+            typeTree.AddSubtype(ReferenceTypeIds.References, NodeId.Null);
+            typeTree.AddSubtype(ReferenceTypeIds.HierarchicalReferences, ReferenceTypeIds.References);
+            typeTree.AddSubtype(ReferenceTypeIds.HasComponent, ReferenceTypeIds.HierarchicalReferences);
+            manager ??= new TestableAsyncCustomNodeManager(
+                m_mockServer.Object, m_configuration, m_mockLogger.Object, m_testNamespaceUri);
+            MasterNodeManager master = CreateDispatcher(manager, others);
+
+            var parent = new BaseObjectState(null)
+            {
+                NodeId = new NodeId("Parent", manager.NamespaceIndex),
+                BrowseName = new QualifiedName("Parent", manager.NamespaceIndex)
+            };
+            await manager.AddNodeAsync(manager.SystemContext, default, parent).ConfigureAwait(false);
+            return new BrowseSetup(master, manager, parent);
+        }
+
+        /// <summary>
+        /// Browses the children of one node as a client whose roles the test selects.
+        /// </summary>
+        private sealed class BrowseSetup : IAsyncDisposable
+        {
+            public BrowseSetup(
+                MasterNodeManager master, TestableAsyncCustomNodeManager manager, BaseObjectState parent)
+            {
+                m_master = master;
+                Manager = manager;
+                m_parent = parent;
+                var identity = new Mock<IUserIdentity>();
+                identity.Setup(value => value.GrantedRoleIds).Returns(() => GrantedRoles);
+                m_session.Setup(value => value.Id).Returns(new NodeId("BrowsePermissionSession", 0));
+                m_session.Setup(value => value.EffectiveIdentity).Returns(identity.Object);
+                m_session.Setup(value => value.Identity).Returns(identity.Object);
+                m_session.Setup(value => value.PreferredLocales).Returns([]);
+                m_session.Setup(value => value.ContinuationPoints).Returns(
+                    new SessionContinuationPoints(() => new NodeId(99, 1), 10, 10, null));
+            }
+
+            public TestableAsyncCustomNodeManager Manager { get; }
+
+            public BaseObjectState Parent => m_parent;
+
+            public ArrayOf<NodeId> GrantedRoles { get; set; } = [s_browserRoleId];
+
+            public OperationContext CreateContext()
+            {
+                return new OperationContext(m_session.Object, DiagnosticsMasks.None);
+            }
+
+            public async Task<BaseObjectState> AddTargetAsync(string name, BaseObjectState? node = null)
+            {
+                node ??= new BaseObjectState(m_parent);
+                node.NodeId = new NodeId(name, Manager.NamespaceIndex);
+                node.BrowseName = new QualifiedName(name, Manager.NamespaceIndex);
+                node.ReferenceTypeId = ReferenceTypeIds.HasComponent;
+                m_parent.AddChild(node);
+                await Manager.AddNodeAsync(Manager.SystemContext, default, node).ConfigureAwait(false);
+                return node;
+            }
+
+            /// <summary>
+            /// Returns the names of the children, following continuation points.
+            /// </summary>
+            public async Task<List<string>> BrowseAsync(uint pageSize = 0)
+            {
+                var names = new List<string>();
+                using OperationContext context = CreateContext();
+                (ArrayOf<BrowseResult> results, _) = await m_master.BrowseAsync(
+                    context,
+                    null!,
+                    pageSize,
+                    [
+                        new BrowseDescription
+                        {
+                            NodeId = m_parent.NodeId,
+                            BrowseDirection = BrowseDirection.Forward,
+                            ReferenceTypeId = ReferenceTypeIds.HierarchicalReferences,
+                            IncludeSubtypes = true,
+                            ResultMask = (uint)BrowseResultMask.All
+                        }
+                    ]).ConfigureAwait(false);
+                while (true)
+                {
+                    Assert.That(results.Count, Is.EqualTo(1));
+                    Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                    names.AddRange(results[0].References.ToList().Select(reference => reference.BrowseName.Name!));
+                    if (results[0].ContinuationPoint.IsEmpty)
+                    {
+                        break;
+                    }
+                    Assert.That(results[0].References.Count, Is.EqualTo((int)pageSize));
+                    using OperationContext next = CreateContext();
+                    (results, _) = await m_master.BrowseNextAsync(next, false, [results[0].ContinuationPoint])
+                        .ConfigureAwait(false);
+                }
+                return names;
+            }
+
+            public async ValueTask DisposeAsync()
+            {
+                await m_master.DisposeAsync().ConfigureAwait(false);
+                Manager.Dispose();
+            }
+
+            private readonly MasterNodeManager m_master;
+            private readonly BaseObjectState m_parent;
+            private readonly Mock<ISession> m_session = new();
+        }
+
+        /// <summary>
+        /// Overrides the role check to refuse one node.
+        /// </summary>
+        private sealed class DenyingNodeManager : TestableAsyncCustomNodeManager
+        {
+            public DenyingNodeManager(
+                IServerInternal server, ApplicationConfiguration configuration, ILogger logger, string namespaceUri)
+                : base(server, configuration, logger, namespaceUri)
+            {
+            }
+
+            public NodeId DeniedNodeId { get; set; }
+
+            public override ValueTask<ServiceResult> ValidateRolePermissionsAsync(
+                OperationContext operationContext,
+                NodeId nodeId,
+                PermissionType requestedPermission,
+                CancellationToken cancellationToken = default)
+            {
+                return !DeniedNodeId.IsNull && nodeId == DeniedNodeId
+                    ? new ValueTask<ServiceResult>(new ServiceResult(StatusCodes.BadUserAccessDenied))
+                    : base.ValidateRolePermissionsAsync(
+                        operationContext, nodeId, requestedPermission, cancellationToken);
+            }
+        }
+
+        /// <summary>
+        /// Implements the metadata of its nodes again.
+        /// </summary>
+        private sealed class MetadataNodeManager : TestableAsyncCustomNodeManager, IAsyncNodeManager
+        {
+            public MetadataNodeManager(
+                IServerInternal server, ApplicationConfiguration configuration, ILogger logger, string namespaceUri)
+                : base(server, configuration, logger, namespaceUri)
+            {
+            }
+
+            async ValueTask<NodeMetadata?> IAsyncNodeManager.GetNodeMetadataAsync(
+                OperationContext context,
+                NodeHandle targetHandle,
+                BrowseResultMask resultMask,
+                CancellationToken cancellationToken)
+            {
+                NodeMetadata? metadata = await GetNodeMetadataAsync(
+                    context, targetHandle, resultMask, cancellationToken).ConfigureAwait(false);
+                metadata!.BrowseName = new QualifiedName("Supplied", NamespaceIndex);
+                return metadata;
+            }
+        }
+
+        /// <summary>
+        /// Supplies its role permissions from an overridden attribute read.
+        /// </summary>
+        private sealed class RestrictedObjectState : BaseObjectState
+        {
+            public RestrictedObjectState()
+                : base(null)
+            {
+            }
+
+            protected override ServiceResult ReadNonValueAttribute(
+                ISystemContext context, uint attributeId, ref Variant value)
+            {
+                if (attributeId == Attributes.RolePermissions)
+                {
+                    value = Variant.FromStructure(Roles(s_otherRoleId, PermissionType.Browse));
+                    return ServiceResult.Good;
+                }
+                return base.ReadNonValueAttribute(context, attributeId, ref value);
+            }
+        }
+    }
+}
