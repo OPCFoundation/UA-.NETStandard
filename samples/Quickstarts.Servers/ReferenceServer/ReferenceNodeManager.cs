@@ -30,14 +30,17 @@ namespace Quickstarts.ReferenceServer
         /// <summary>
         /// Initializes the node manager.
         /// </summary>
+        /// <param name="server">The server.</param>
+        /// <param name="configuration">The application configuration.</param>
+        /// <param name="samplingPolicy">Which monitored items the shared sampler polls.</param>
         public ReferenceNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
-            bool useSamplingGroups = false)
+            ValueSamplingPolicy samplingPolicy = ValueSamplingPolicy.Auto)
             : base(
                   server,
                   configuration,
-                  useSamplingGroups,
+                  samplingPolicy,
                   server.Telemetry.CreateLogger<ReferenceNodeManager>(),
                   Namespaces.ReferenceServer)
         {

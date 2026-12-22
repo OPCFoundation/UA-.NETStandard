@@ -63,6 +63,7 @@ namespace Opc.Ua.Gds.Tests
         }
 
         [Test]
+        [Property("Compliance", "GDS Application Directory | 093")]
         public async Task ApplicationRegistrationAuditEventsReachSecurityAdminSubscriberAsync()
         {
             // The fixture Session is a SecurityAdmin; the Methods are called by

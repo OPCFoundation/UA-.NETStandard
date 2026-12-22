@@ -127,38 +127,17 @@ namespace Opc.Ua.Server
         /// <returns><c>true</c> for the first caller only.</returns>
         public static bool TryClaimClose(ISession session)
         {
-            if (session is Session serverSession)
-            {
-                return serverSession.MarkClosing();
-            }
-
-            // A custom ISession has no closing mark the server can set; claim on the instance.
-            if (session.IsClosing)
-            {
-                return false;
-            }
-            StrongBox<int> claim = s_closeClaims.GetValue(session, _ => new StrongBox<int>());
-            return Interlocked.Exchange(ref claim.Value, 1) == 0;
+            // An ISession that no SessionManager created is not the server's to close.
+            return Session.Resolve(session)?.MarkClosing() ?? false;
         }
 
         /// <summary>
-        /// Whether the session is closing: its own <see cref="ISession.IsClosing"/> is set,
-        /// or, for a custom <see cref="ISession"/> whose closing mark the server cannot set,
-        /// a close has claimed it through <see cref="TryClaimClose"/>. Request admission and
-        /// activation check this rather than <see cref="ISession.IsClosing"/> so that a
-        /// custom session is rejected with Bad_SessionClosed while it is being closed, like
-        /// a <see cref="Session"/>.
+        /// Whether the session is closing: a close has claimed it through
+        /// <see cref="TryClaimClose"/>, which sets <see cref="ISession.IsClosing"/>.
         /// </summary>
         public static bool IsClosingOrClaimed(ISession session)
         {
-            if (session.IsClosing)
-            {
-                return true;
-            }
-
-            return session is not Session &&
-                s_closeClaims.TryGetValue(session, out StrongBox<int>? claim) &&
-                Volatile.Read(ref claim.Value) != 0;
+            return session.IsClosing;
         }
 
         /// <summary>
@@ -188,6 +167,5 @@ namespace Opc.Ua.Server
                 .ConfigureAwait(false);
         }
 
-        private static readonly ConditionalWeakTable<ISession, StrongBox<int>> s_closeClaims = new();
     }
 }

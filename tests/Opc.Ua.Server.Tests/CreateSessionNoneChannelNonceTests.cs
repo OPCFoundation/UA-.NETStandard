@@ -60,7 +60,7 @@ namespace Opc.Ua.Server.Tests
                     channel, new RequestHeader(), null, null, null, "none-nonce",
                     clientNonce, default, 60000, 0, RequestLifetime.None).ConfigureAwait(false);
 
-                ISession session = server.CurrentInstance.SessionManager.GetSessions()[0];
+                var session = (Session)server.CurrentInstance.SessionManager.GetSessions()[0];
                 Assert.That(session.ClientNonce, Is.EqualTo(clientNonce));
 
                 using CertificateCollection serverChain = Utils.ParseCertificateChainBlob(

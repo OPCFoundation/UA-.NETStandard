@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.XRegistry.Server;
 
 namespace Opc.Ua.XRegistry.Tests
@@ -347,18 +348,15 @@ namespace Opc.Ua.XRegistry.Tests
             NodeState node = owner.Find(OpaqueNodeId(owner))!;
             var endpoint = new EndpointDescription { SecurityMode = MessageSecurityMode.SignAndEncrypt };
             var identity = new UserIdentity();
-            var session = new Mock<ISession>();
-            session.SetupGet(value => value.Id).Returns(new NodeId("opaque-subscriber", 1));
-            session.SetupGet(value => value.EffectiveIdentity).Returns(identity);
-            session.SetupGet(value => value.EndpointDescription).Returns(endpoint);
-            session.SetupGet(value => value.PreferredLocales).Returns([]);
+            Opc.Ua.Server.Session session = TestSessions.Create(
+                server.Object, identity, sessionId: new NodeId("opaque-subscriber", 1), endpoint: endpoint);
             var item = new Mock<ISampledDataChangeMonitoredItem>();
             item.SetupGet(value => value.Id).Returns(1u);
             item.SetupGet(value => value.AttributeId).Returns(Attributes.Value);
             item.SetupGet(value => value.NodeId).Returns(node.NodeId);
             item.SetupGet(value => value.IndexRange).Returns(NumericRange.Null);
             item.SetupGet(value => value.DataEncoding).Returns(QualifiedName.Null);
-            item.SetupGet(value => value.Session).Returns(session.Object);
+            item.SetupGet(value => value.Session).Returns(session);
             item.SetupGet(value => value.EffectiveIdentity).Returns(identity);
             var delivered = new TaskCompletionSource<DataValue>(TaskCreationOptions.RunContinuationsAsynchronously);
             item.Setup(value => value.QueueValue(It.Ref<DataValue>.IsAny, It.IsAny<ServiceResult>()))
@@ -810,16 +808,18 @@ namespace Opc.Ua.XRegistry.Tests
                 serverChannelCertificate: null,
                 channelThumbprint: null);
 
-            // OperationContext derives the SessionId from its session, so a mocked session is what
-            // makes two contexts look like two distinct clients.
-            var session = new Mock<ISession>();
-            session.SetupGet(s => s.Id).Returns(sessionId);
-            session.SetupGet(s => s.EffectiveIdentity).Returns(new UserIdentity());
-            session.SetupGet(s => s.PreferredLocales).Returns([]);
-            session.SetupGet(s => s.EndpointDescription).Returns(channel.EndpointDescription!);
+            // OperationContext derives the SessionId from its session, so a session per id is what
+            // makes two contexts look like two distinct clients. It is a session the server runs, so
+            // the notifications of its monitored items are authorized.
+            Opc.Ua.Server.Session session = TestSessions.Create(
+                server.Object,
+                new UserIdentity(),
+                sessionId: sessionId,
+                endpoint: channel.EndpointDescription,
+                secureChannelId: channel.SecureChannelId);
 
             var operation = new OperationContext(
-                new RequestHeader(), channel, requestType, RequestLifetime.None, session.Object);
+                new RequestHeader(), channel, requestType, RequestLifetime.None, session);
             return new ServerSystemContext(server.Object, operation);
         }
 

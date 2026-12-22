@@ -104,20 +104,20 @@ namespace Opc.Ua.MachineTool.Server
             AddUnit(units, "WMTP DeviceConfiguration Calibration Capabilities",
                 Selected(WmtpFeatures.Calibration) && authorized && m_configuration.Calibration != null &&
                 hasConfiguration && Child(configuration!, Nodes.CalibrationMode) &&
-                Method(configuration!, Nodes.SwitchCalibrationMode, Nodes.SwitchCalibrationMode?.OnCall != null,
+                Method(configuration!, Nodes.SwitchCalibrationMode, IsBound(Nodes.SwitchCalibrationMode),
                     1, 0));
             AddUnit(units, "WMTP DeviceConfiguration Time Capabilities",
                 Selected(WmtpFeatures.DeviceTime) && authorized && m_configuration.DeviceTime != null &&
                 hasConfiguration && Method(configuration!, Nodes.SetDeviceTime,
-                    Nodes.SetDeviceTime?.OnCall != null, 2, 0));
+                    IsBound(Nodes.SetDeviceTime), 2, 0));
             AddUnit(units, "WMTP Firmware Services",
                 Selected(WmtpFeatures.Firmware) && authorized && m_configuration.Transfers != null &&
                 hasConfiguration && Method(configuration!, Nodes.UpdateFirmware,
-                    Nodes.UpdateFirmware?.OnCall != null, 1, 0));
+                    IsBound(Nodes.UpdateFirmware), 1, 0));
             AddUnit(units, "WMTP License Services",
                 Selected(WmtpFeatures.License) && authorized && m_configuration.Transfers != null &&
                 hasConfiguration && Method(configuration!, Nodes.SendLicenseData,
-                    Nodes.SendLicenseData?.OnCall != null, 1, 0) &&
+                    IsBound(Nodes.SendLicenseData), 1, 0) &&
                 Child(State.DeviceInformation!, Nodes.LicenseInformation) &&
                 Child(State, State.LifetimeCounters) && BuildingBlock(State.LifetimeCounters!) &&
                 Lifetime(State.LifetimeCounters!, Nodes.LicenseValidity));
@@ -158,18 +158,18 @@ namespace Opc.Ua.MachineTool.Server
             {
                 WMTPWorkCycleDataState work = State.WMTPWorkCycleData!;
                 AddRecordsConformance(work, "WorkCycleData", m_configuration.WorkFeatures, units, profiles,
-                    Method(work, work.AbortOperation, ((MethodState?)work.AbortOperation)?.OnCall != null, 0, 0) &&
+                    Method(work, work.AbortOperation, IsBound(work.AbortOperation), 0, 0) &&
                     Method(work, work.ReportNumberOfStoredRecords,
-                        work.ReportNumberOfStoredRecords?.OnCall != null, 0, 1) &&
-                    Method(work, work.CombinedReportAll, work.CombinedReportAll?.OnCall != null, 0, 1),
+                        IsBound(work.ReportNumberOfStoredRecords), 0, 1) &&
+                    Method(work, work.CombinedReportAll, IsBound(work.CombinedReportAll), 0, 1),
                     work.DeleteAllStoredRecords, work.DeleteStoredRecordsIndex, work.DeleteStoredRecordsTime,
                     work.ReportNumberOfStoredRecordsTime,
-                    Method(work, work.CombinedReportIndex, work.CombinedReportIndex?.OnCall != null, 2, 1),
-                    Method(work, work.CombinedReportTime, work.CombinedReportTime?.OnCall != null, 2, 1),
+                    Method(work, work.CombinedReportIndex, IsBound(work.CombinedReportIndex), 2, 1),
+                    Method(work, work.CombinedReportTime, IsBound(work.CombinedReportTime), 2, 1),
                     Method(work, work.CombinedReportFirstValue,
-                        work.CombinedReportFirstValue?.OnCall != null, 0, 1),
+                        IsBound(work.CombinedReportFirstValue), 0, 1),
                     Method(work, work.CombinedReportLastValue,
-                        work.CombinedReportLastValue?.OnCall != null, 0, 1));
+                        IsBound(work.CombinedReportLastValue), 0, 1));
             }
             if (Selected(WmtpFeatures.ServiceRecords) && authorized && m_configuration.ServiceRecords != null &&
                 ServiceRecords != null && Child(State, State.WMTPServiceCycleData) &&
@@ -177,18 +177,18 @@ namespace Opc.Ua.MachineTool.Server
             {
                 WMTPServiceCycleDataState data = State.WMTPServiceCycleData!;
                 AddRecordsConformance(data, "ServiceCycleData", m_configuration.ServiceFeatures, units, profiles,
-                    Method(data, data.AbortOperation, ((MethodState?)data.AbortOperation)?.OnCall != null, 0, 0) &&
+                    Method(data, data.AbortOperation, IsBound(data.AbortOperation), 0, 0) &&
                     Method(data, data.ReportNumberOfStoredRecords,
-                        data.ReportNumberOfStoredRecords?.OnCall != null, 0, 1) &&
-                    Method(data, data.CombinedReportAll, data.CombinedReportAll?.OnCall != null, 0, 1),
+                        IsBound(data.ReportNumberOfStoredRecords), 0, 1) &&
+                    Method(data, data.CombinedReportAll, IsBound(data.CombinedReportAll), 0, 1),
                     data.DeleteAllStoredRecords, data.DeleteStoredRecordsIndex, data.DeleteStoredRecordsTime,
                     data.ReportNumberOfStoredRecordsTime,
-                    Method(data, data.CombinedReportIndex, data.CombinedReportIndex?.OnCall != null, 2, 1),
-                    Method(data, data.CombinedReportTime, data.CombinedReportTime?.OnCall != null, 2, 1),
+                    Method(data, data.CombinedReportIndex, IsBound(data.CombinedReportIndex), 2, 1),
+                    Method(data, data.CombinedReportTime, IsBound(data.CombinedReportTime), 2, 1),
                     Method(data, data.CombinedReportFirstValue,
-                        data.CombinedReportFirstValue?.OnCall != null, 0, 1),
+                        IsBound(data.CombinedReportFirstValue), 0, 1),
                     Method(data, data.CombinedReportLastValue,
-                        data.CombinedReportLastValue?.OnCall != null, 0, 1));
+                        IsBound(data.CombinedReportLastValue), 0, 1));
             }
 
             ushort ns = (ushort)Context.NamespaceUris.GetIndex(Model.Namespaces.WMTP);
@@ -222,8 +222,8 @@ namespace Opc.Ua.MachineTool.Server
                 !Child(state.TriggerSettings!, state.TriggerSettings!.EngineeringUnits) ||
                 !Child(state, state.DeltaCondition) ||
                 !Child(state.DeltaCondition!, state.DeltaCondition!.EngineeringUnits) ||
-                !Method(state, state.SetTriggerSettings, state.SetTriggerSettings?.OnCall != null, 1, 0) ||
-                !Method(state, state.SetDeltaCondition, state.SetDeltaCondition?.OnCall != null, 1, 0))
+                !Method(state, state.SetTriggerSettings, IsBound(state.SetTriggerSettings), 1, 0) ||
+                !Method(state, state.SetDeltaCondition, IsBound(state.SetDeltaCondition), 1, 0))
             {
                 return;
             }
@@ -282,16 +282,16 @@ namespace Opc.Ua.MachineTool.Server
             string prefix = "WMTP " + dataset;
             AddFacet(units, profiles, prefix, "WMTP" + dataset + "Facet", true);
             bool all = (features & WmtpRecordFeatures.DeleteAll) != 0 &&
-                Method(state, deleteAll, deleteAll?.OnCall != null, 0, 1);
+                Method(state, deleteAll, IsBound(deleteAll), 0, 1);
             AddUnit(units, prefix + " Deleting All", all);
             AddUnit(units, prefix + " Deleting Advanced",
                 all && (features & (WmtpRecordFeatures.DeleteIndex | WmtpRecordFeatures.DeleteTime)) ==
                     (WmtpRecordFeatures.DeleteIndex | WmtpRecordFeatures.DeleteTime) &&
-                Method(state, deleteIndex, deleteIndex?.OnCall != null, 2, 0) &&
-                Method(state, deleteTime, deleteTime?.OnCall != null, 2, 0));
+                Method(state, deleteIndex, IsBound(deleteIndex), 2, 0) &&
+                Method(state, deleteTime, IsBound(deleteTime), 2, 0));
             AddUnit(units, prefix + " ReportNumberOfStoredRecordsTime",
                 (features & WmtpRecordFeatures.TimeCount) != 0 &&
-                Method(state, timeCount, timeCount?.OnCall != null, 2, 1));
+                Method(state, timeCount, IsBound(timeCount), 2, 1));
             bool index = (features & WmtpRecordFeatures.ReportIndex) != 0 && indexReport;
             bool time = (features & WmtpRecordFeatures.ReportTime) != 0 && timeReport;
             AddUnit(units, prefix + " CombinedReport Index", index);
@@ -304,6 +304,15 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Checks that an advertised method is indexed, enabled, bound, and has its required generated arguments.
         /// </summary>
+        /// <summary>
+        /// Whether the method has a binding. Reads the untyped slot: a generated method's typed
+        /// OnCall is null once that slot was bound to something else.
+        /// </summary>
+        private static bool IsBound(MethodState? method)
+        {
+            return method?.OnCall != null;
+        }
+
         private bool Method(NodeState parent, MethodState? method, bool bound, int inputs, int outputs)
         {
             return bound && Child(parent, method) && method!.Executable &&

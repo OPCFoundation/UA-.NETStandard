@@ -112,10 +112,10 @@ namespace Quickstarts.ReferenceServer
         public ITokenValidator? TokenValidator { get; set; }
 
         /// <summary>
-        /// If true the ReferenceNodeManager is set to work with a sampling group mechanism
-        /// for managing monitored items instead of a Monitored Node mechanism
+        /// Which monitored items of the ReferenceNodeManager its shared sampler polls
+        /// (<see cref="ValueSamplingPolicy.Always"/> samples every data-change item).
         /// </summary>
-        public bool UseSamplingGroupsInReferenceNodeManager { get; set; }
+        public ValueSamplingPolicy ReferenceNodeManagerSamplingPolicy { get; set; }
 
         /// <summary>
         /// If true, the server starts in provisioning mode with limited namespace
@@ -208,7 +208,7 @@ namespace Quickstarts.ReferenceServer
             }
             else
             {
-                factories.Add(new ReferenceStartupFactory(UseSamplingGroupsInReferenceNodeManager));
+                factories.Add(new ReferenceStartupFactory(ReferenceNodeManagerSamplingPolicy));
             }
             if (EnableFileSystemNodeManager)
             {
@@ -929,7 +929,7 @@ namespace Quickstarts.ReferenceServer
         /// <summary>
         /// Creates the reference model against the initial transaction's private staging server.
         /// </summary>
-        private sealed class ReferenceStartupFactory(bool useSamplingGroups) : IAsyncNodeManagerFactory
+        private sealed class ReferenceStartupFactory(ValueSamplingPolicy samplingPolicy) : IAsyncNodeManagerFactory
         {
             /// <inheritdoc/>
             public ArrayOf<string> NamespacesUris => [Namespaces.ReferenceServer];
@@ -944,7 +944,7 @@ namespace Quickstarts.ReferenceServer
                 ReferenceNodeManager? manager = null;
                 try
                 {
-                    manager = new ReferenceNodeManager(server, configuration, useSamplingGroups);
+                    manager = new ReferenceNodeManager(server, configuration, samplingPolicy);
                     IAsyncNodeManager result = await new ValueTask<IAsyncNodeManager>(manager)
                         .ConfigureAwait(false);
                     manager = null;
