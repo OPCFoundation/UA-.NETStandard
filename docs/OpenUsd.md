@@ -297,6 +297,21 @@ the OpenUSD Binding's pinned WoT `7c84d94` and CloudEvents `6ac67d40` drafts.
 Encoding does not authorize or activate a publication, deliver MQTT messages,
 or provide subscriber behavior.
 
+### WoT PubSub receive prerequisites
+
+The internal receipt ledger consumes decoded JSON-Minimal facts only after a host has
+admitted one exact interpretation and generation. It keeps native sequence, cyclic
+baseline and liveness separate from CloudEvents keepalive identity and native event
+occurrence identity. It retains no field history for replay. A rejected frame does
+not advance the sequence; a failed conversion after acceptance does not roll back
+the receipt or suppress an eligible sibling.
+
+The local apply queue accepts receipts before destination lookup and rechecks the
+installed generation, qualified Stage identity, composition, target grant and
+cyclic field deadline at the host's serialized edit boundary. It does not own
+Stage lifecycle or opinion removal. These prerequisites do not activate a subscriber,
+resolve a Descriptor, or prove wire admission.
+
 ## Samples
 
 * [`MinimalRobotServer`](../samples/Robotics/MinimalRobotServer) — a self-contained server exposing an OPC 40010
