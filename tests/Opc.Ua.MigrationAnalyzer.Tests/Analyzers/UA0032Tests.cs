@@ -274,17 +274,17 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Analyzers
             AssertCompiles(actual);
         }
 
-        [Test]
-        public async Task FixReadsTheEditorPastAMemberThatHidesItAsync()
+        [TestCase("", "this")]
+        [TestCase("manager.", "manager")]
+        public async Task FixReadsTheEditorPastAMemberThatHidesItAsync(string qualifier, string receiver)
         {
-            string source = Manager("""
+            string source = Manager($$"""
                     new string AddressSpace = "";
-                    void M(MyManager manager, NodeState node) { AddNode(node); manager.AddNode(node); }
+                    void M(MyManager manager, NodeState node) { {{qualifier}}AddNode(node); }
                 """);
-            const string options = "new AddNodeOptions { EmitModelChange = false }";
             string expected = Manager($$"""
                     new string AddressSpace = "";
-                    void M(MyManager manager, NodeState node) { ((AsyncCustomNodeManager)this).AddressSpace.AddNode(node, {{options}}); ((AsyncCustomNodeManager)manager).AddressSpace.AddNode(node, {{options}}); }
+                    void M(MyManager manager, NodeState node) { ((AsyncCustomNodeManager){{receiver}}).AddressSpace.AddNode(node, new AddNodeOptions { EmitModelChange = false }); }
                 """);
 
             string actual = await FixAsync(source);
