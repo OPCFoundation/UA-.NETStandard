@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Identity;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Server.UserManagement;
 using Opc.Ua.Tests;
 
@@ -425,13 +426,12 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void OnRoleConfigurationChanged_MarksAllSessionsStale()
+        public void OnRoleConfigurationChangedMarksAllSessionsStale()
         {
             using TestableSessionManager manager = CreateManager();
-
-            var sessionA = new Mock<ISession>();
-            var sessionB = new Mock<ISession>();
-            manager.InjectedSessions = [sessionA.Object, sessionB.Object];
+            Session sessionA = TestSessions.Create(m_serverMock.Object);
+            Session sessionB = TestSessions.Create(m_serverMock.Object);
+            manager.InjectedSessions = [sessionA, sessionB];
 
             manager.PublicOnRoleConfigurationChanged(
                 this,
@@ -439,26 +439,17 @@ namespace Opc.Ua.Server.Tests
                     ObjectIds.WellKnownRole_Observer,
                     RoleConfigurationChangeKind.IdentityAdded));
 
-            sessionA.Verify(s => s.MarkIdentityStale(), Times.Once);
-            sessionB.Verify(s => s.MarkIdentityStale(), Times.Once);
+            Assert.That(sessionA.IsIdentityStale, Is.True);
+            Assert.That(sessionB.IsIdentityStale, Is.True);
         }
 
         [Test]
-        public void OnRoleConfigurationChanged_SessionThrows_OtherSessionsStillMarked()
+        public void OnRoleConfigurationChangedSkipsSessionsOfAnotherType()
         {
             using TestableSessionManager manager = CreateManager();
-
-            var sessionA = new Mock<ISession>();
-            sessionA.Setup(s => s.MarkIdentityStale()).Throws(new InvalidOperationException("boom"));
-            var sessionB = new Mock<ISession>();
-
-            // Order in the list determines walk order; the throwing session
-            // is first so we need the handler to swallow the error and still
-            // raise on the second session. The current implementation logs
-            // the error and exits the loop, so this test documents the
-            // observed behaviour. If the contract changes to per-session
-            // isolation, update this assertion.
-            manager.InjectedSessions = [sessionA.Object, sessionB.Object];
+            var foreign = new Mock<ISession>(MockBehavior.Strict);
+            Session session = TestSessions.Create(m_serverMock.Object);
+            manager.InjectedSessions = [foreign.Object, session];
 
             Assert.DoesNotThrow(() =>
                 manager.PublicOnRoleConfigurationChanged(
@@ -468,24 +459,33 @@ namespace Opc.Ua.Server.Tests
                         RoleConfigurationChangeKind.IdentityAdded)),
                 "The event handler must never throw — it would tear down the RoleManager event source.");
 
-            sessionA.Verify(s => s.MarkIdentityStale(), Times.Once);
+            Assert.That(session.IsIdentityStale, Is.True);
         }
 
         [Test]
         public void ReevaluateIdentityIfStaleNotStaleDoesNotInvokeRefresh()
         {
             using TestableSessionManager manager = CreateManager();
-
-            var session = new Mock<ISession>();
-            session.Setup(s => s.IsIdentityStale).Returns(false);
+            Session session = TestSessions.Create(m_serverMock.Object, new UserIdentity("alice", []));
+            IUserIdentity effective = session.EffectiveIdentity;
+            long generation = session.CaptureIdentityRefreshSnapshot().Generation;
+            manager.AddMandatoryRolesFailure = new InvalidOperationException("must not be called");
             SecureChannelContext channelContext = CreateSecureChannelContext(MessageSecurityMode.SignAndEncrypt);
 
-            manager.PublicReevaluateIdentityIfStale(session.Object, channelContext);
+            manager.PublicReevaluateIdentityIfStale(session, channelContext);
 
-            session.Verify(s => s.CaptureIdentityRefreshSnapshot(), Times.Never);
-            session.Verify(s => s.TryRefreshEffectiveIdentity(
-                It.IsAny<IUserIdentity>(), It.IsAny<long>(), It.IsAny<IUserIdentity>()), Times.Never,
-                "Fresh sessions must not be refreshed.");
+            Assert.That(session.EffectiveIdentity, Is.SameAs(effective), "Fresh sessions must not be refreshed.");
+            Assert.That(session.CaptureIdentityRefreshSnapshot().Generation, Is.EqualTo(generation));
+        }
+
+        [Test]
+        public void ReevaluateIdentityIfStaleIgnoresSessionsOfAnotherType()
+        {
+            using TestableSessionManager manager = CreateManager();
+            var foreign = new Mock<ISession>(MockBehavior.Strict);
+            SecureChannelContext channelContext = CreateSecureChannelContext(MessageSecurityMode.SignAndEncrypt);
+
+            Assert.DoesNotThrow(() => manager.PublicReevaluateIdentityIfStale(foreign.Object, channelContext));
         }
 
         [Test]
@@ -493,7 +493,7 @@ namespace Opc.Ua.Server.Tests
         {
             // The RoleManager grants Observer to any AuthenticatedUser; the
             // re-evaluation should apply this on top of the original Identity
-            // and commit it using the captured identity generation.
+            // and commit it, which clears the stale flag.
             using var roleManager = new RoleManager();
             Assert.That(ServiceResult.IsGood(
                 roleManager.AddIdentity(
@@ -508,66 +508,43 @@ namespace Opc.Ua.Server.Tests
             using TestableSessionManager manager = CreateManager();
 
             IUserIdentity originalIdentity = new RoleBasedIdentity(
-                CreateUserNameIdentity("alice"),
+                new UserIdentity("alice", []),
                 [Role.Operator],
                 m_serverMock.Object.NamespaceUris);
-            const long generation = 17;
-            IUserIdentity? refreshed = null;
-            var session = new Mock<ISession>();
-            session.Setup(s => s.IsIdentityStale).Returns(true);
-            session.Setup(s => s.Identity).Returns(originalIdentity);
-            session.Setup(s => s.EffectiveIdentity).Returns(originalIdentity);
-            session.Setup(s => s.CaptureIdentityRefreshSnapshot())
-                .Returns(new IdentityRefreshSnapshot(originalIdentity, generation));
-            session.Setup(s => s.ClientCertificate)
-                .Returns((Security.Certificates.Certificate)null!);
-            session.Setup(s => s.TryRefreshEffectiveIdentity(
-                originalIdentity, generation, It.IsAny<IUserIdentity>()))
-                .Callback<IUserIdentity, long, IUserIdentity>((_, _, id) => refreshed = id)
-                .Returns(true);
+            Session session = TestSessions.Create(m_serverMock.Object, originalIdentity);
+            session.MarkIdentityStale();
+            long generation = session.CaptureIdentityRefreshSnapshot().Generation;
 
             SecureChannelContext channelContext = CreateSecureChannelContext(MessageSecurityMode.SignAndEncrypt);
-            manager.PublicReevaluateIdentityIfStale(session.Object, channelContext);
+            manager.PublicReevaluateIdentityIfStale(session, channelContext);
 
-            Assert.That(refreshed, Is.Not.Null, "Stale session must be refreshed.");
-            Assert.That(refreshed!.GrantedRoleIds.Contains(ObjectIds.WellKnownRole_Observer), Is.True,
+            IUserIdentity refreshed = session.EffectiveIdentity;
+            Assert.That(session.IsIdentityStale, Is.False, "Stale session must be refreshed.");
+            Assert.That(refreshed, Is.Not.SameAs(originalIdentity));
+            Assert.That(refreshed.GrantedRoleIds.Contains(ObjectIds.WellKnownRole_Observer), Is.True,
                 "Refreshed identity must reflect the current RoleManager grants.");
             Assert.That(refreshed.GrantedRoleIds.Contains(ObjectIds.WellKnownRole_Operator), Is.True,
                 "Refreshing dynamic roles must preserve roles from the original identity.");
-            session.Verify(s => s.CaptureIdentityRefreshSnapshot(), Times.Once);
-            session.Verify(s => s.TryRefreshEffectiveIdentity(
-                originalIdentity, generation, refreshed), Times.Once);
+            Assert.That(session.CaptureIdentityRefreshSnapshot().Generation, Is.EqualTo(generation));
         }
 
         [Test]
         public void ReevaluateIdentityIfStaleRefreshThrowsDoesNotPropagate()
         {
             using TestableSessionManager manager = CreateManager();
-
-            IUserIdentity originalIdentity = CreateUserNameIdentity("alice");
-            const long generation = 23;
-            var failure = new InvalidOperationException("session disposed");
-            var session = new Mock<ISession>();
-            session.Setup(s => s.IsIdentityStale).Returns(true);
-            session.Setup(s => s.Identity).Returns(originalIdentity);
-            session.Setup(s => s.EffectiveIdentity).Returns(originalIdentity);
-            session.Setup(s => s.CaptureIdentityRefreshSnapshot())
-                .Returns(new IdentityRefreshSnapshot(originalIdentity, generation));
-            session.Setup(s => s.ClientCertificate)
-                .Returns((Security.Certificates.Certificate)null!);
-            session.Setup(s => s.TryRefreshEffectiveIdentity(
-                originalIdentity, generation, It.IsAny<IUserIdentity>()))
-                .Throws(failure);
+            IUserIdentity originalIdentity = new UserIdentity("alice", []);
+            Session session = TestSessions.Create(m_serverMock.Object, originalIdentity);
+            session.MarkIdentityStale();
+            manager.AddMandatoryRolesFailure = new InvalidOperationException("session disposed");
 
             SecureChannelContext channelContext = CreateSecureChannelContext(MessageSecurityMode.SignAndEncrypt);
 
             // The hook is on the request hot path — a per-session failure
             // (e.g. mid-disposal race) must not poison the request pipeline.
             Assert.DoesNotThrow(
-                () => manager.PublicReevaluateIdentityIfStale(session.Object, channelContext));
-            session.Verify(s => s.CaptureIdentityRefreshSnapshot(), Times.Once);
-            session.Verify(s => s.TryRefreshEffectiveIdentity(
-                originalIdentity, generation, originalIdentity), Times.Once);
+                () => manager.PublicReevaluateIdentityIfStale(session, channelContext));
+            Assert.That(session.IsIdentityStale, Is.True, "A failed refresh leaves the session stale.");
+            Assert.That(session.EffectiveIdentity, Is.SameAs(originalIdentity));
         }
 
         [Test]
@@ -594,32 +571,15 @@ namespace Opc.Ua.Server.Tests
             m_serverMock.Setup(s => s.RoleManager).Returns(roleManager);
 
             using TestableSessionManager manager = CreateManager();
-            IUserIdentity originalIdentity = CreateUserNameIdentity("alice");
-            long generation = 31;
-
-            IUserIdentity? refreshed = null;
-            var session = new Mock<ISession>();
-            session.Setup(s => s.IsIdentityStale).Returns(true);
-            session.Setup(s => s.Identity).Returns(originalIdentity);
-            session.Setup(s => s.EffectiveIdentity).Returns(() => refreshed ?? originalIdentity);
-            session.Setup(s => s.CaptureIdentityRefreshSnapshot())
-                .Returns(() => new IdentityRefreshSnapshot(originalIdentity, generation));
-            session.Setup(s => s.ClientCertificate)
-                .Returns((Security.Certificates.Certificate)null!);
-            session.Setup(s => s.TryRefreshEffectiveIdentity(
-                originalIdentity, It.Is<long>(value => value == generation), It.IsAny<IUserIdentity>()))
-                .Callback<IUserIdentity, long, IUserIdentity>((_, _, id) => refreshed = id)
-                .Returns(true);
-
+            Session session = TestSessions.Create(m_serverMock.Object, new UserIdentity("alice", []));
             SecureChannelContext channelContext = CreateSecureChannelContext(MessageSecurityMode.SignAndEncrypt);
 
             // First re-evaluation: rule is present → Observer must be granted.
-            manager.PublicReevaluateIdentityIfStale(session.Object, channelContext);
-            Assert.That(refreshed, Is.Not.Null);
-            Assert.That(refreshed!.GrantedRoleIds.Contains(ObjectIds.WellKnownRole_Observer), Is.True,
+            session.MarkIdentityStale();
+            manager.PublicReevaluateIdentityIfStale(session, channelContext);
+            Assert.That(session.IsIdentityStale, Is.False);
+            Assert.That(session.EffectiveIdentity.GrantedRoleIds.Contains(ObjectIds.WellKnownRole_Observer), Is.True,
                 "Before the rule is removed, alice must have the Observer role.");
-            session.Verify(s => s.TryRefreshEffectiveIdentity(
-                originalIdentity, 31, refreshed), Times.Once);
 
             // Admin removes the identity rule that granted Observer to alice.
             ServiceResult removeRule = roleManager.RemoveIdentity(
@@ -632,14 +592,11 @@ namespace Opc.Ua.Server.Tests
             Assert.That(ServiceResult.IsGood(removeRule), Is.True);
 
             // Second re-evaluation: rule is gone → Observer must NOT be granted.
-            generation++;
-            manager.PublicReevaluateIdentityIfStale(session.Object, channelContext);
-            Assert.That(refreshed, Is.Not.Null);
-            Assert.That(refreshed!.GrantedRoleIds.Contains(ObjectIds.WellKnownRole_Observer), Is.False,
+            session.MarkIdentityStale();
+            manager.PublicReevaluateIdentityIfStale(session, channelContext);
+            Assert.That(session.IsIdentityStale, Is.False);
+            Assert.That(session.EffectiveIdentity.GrantedRoleIds.Contains(ObjectIds.WellKnownRole_Observer), Is.False,
                 "After RemoveIdentity, the live re-evaluation must drop the previously granted Observer role.");
-            session.Verify(s => s.TryRefreshEffectiveIdentity(
-                originalIdentity, 32, refreshed), Times.Once);
-            session.Verify(s => s.CaptureIdentityRefreshSnapshot(), Times.Exactly(2));
         }
 
         [Test]
@@ -668,42 +625,21 @@ namespace Opc.Ua.Server.Tests
             m_serverMock.Setup(s => s.RoleManager).Returns(roleManager);
 
             using TestableSessionManager manager = CreateManager();
-            IUserIdentity originalIdentity = CreateUserNameIdentity("alice");
-            long generation = 41;
-
-            IUserIdentity? refreshed = null;
-            var session = new Mock<ISession>();
-            session.Setup(s => s.IsIdentityStale).Returns(true);
-            session.Setup(s => s.Identity).Returns(originalIdentity);
-            session.Setup(s => s.EffectiveIdentity).Returns(() => refreshed ?? originalIdentity);
-            session.Setup(s => s.CaptureIdentityRefreshSnapshot())
-                .Returns(() => new IdentityRefreshSnapshot(originalIdentity, generation));
-            session.Setup(s => s.ClientCertificate)
-                .Returns((Security.Certificates.Certificate)null!);
-            session.Setup(s => s.TryRefreshEffectiveIdentity(
-                originalIdentity, It.Is<long>(value => value == generation), It.IsAny<IUserIdentity>()))
-                .Callback<IUserIdentity, long, IUserIdentity>((_, _, id) => refreshed = id)
-                .Returns(true);
-
+            Session session = TestSessions.Create(m_serverMock.Object, new UserIdentity("alice", []));
             SecureChannelContext channelContext = CreateSecureChannelContext(MessageSecurityMode.SignAndEncrypt);
 
-            manager.PublicReevaluateIdentityIfStale(session.Object, channelContext);
-            Assert.That(refreshed, Is.Not.Null);
-            Assert.That(refreshed!.GrantedRoleIds.Contains(customRoleId), Is.True,
+            session.MarkIdentityStale();
+            manager.PublicReevaluateIdentityIfStale(session, channelContext);
+            Assert.That(session.EffectiveIdentity.GrantedRoleIds.Contains(customRoleId), Is.True,
                 "Before RemoveRole, alice must have the custom role.");
-            session.Verify(s => s.TryRefreshEffectiveIdentity(
-                originalIdentity, 41, refreshed), Times.Once);
 
             Assert.That(ServiceResult.IsGood(roleManager.RemoveRole(customRoleId)), Is.True);
 
-            generation++;
-            manager.PublicReevaluateIdentityIfStale(session.Object, channelContext);
-            Assert.That(refreshed, Is.Not.Null);
-            Assert.That(refreshed!.GrantedRoleIds.Contains(customRoleId), Is.False,
+            session.MarkIdentityStale();
+            manager.PublicReevaluateIdentityIfStale(session, channelContext);
+            Assert.That(session.IsIdentityStale, Is.False);
+            Assert.That(session.EffectiveIdentity.GrantedRoleIds.Contains(customRoleId), Is.False,
                 "After RemoveRole, the live re-evaluation must drop the removed role.");
-            session.Verify(s => s.TryRefreshEffectiveIdentity(
-                originalIdentity, 42, refreshed), Times.Once);
-            session.Verify(s => s.CaptureIdentityRefreshSnapshot(), Times.Exactly(2));
         }
 
         private static SecureChannelContext CreateSecureChannelContext(MessageSecurityMode securityMode)

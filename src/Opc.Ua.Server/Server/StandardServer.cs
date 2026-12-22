@@ -2481,7 +2481,7 @@ namespace Opc.Ua.Server
             OperationContext context;
             try
             {
-                context = await serverInternal.SessionManager
+                context = await SessionManager.Require(serverInternal.SessionManager)
                     .ValidateRequestAsync(requestHeader, secureChannelContext, requestType, requestLifetime).ConfigureAwait(false);
             }
             catch (ServiceResultException e)
@@ -2582,7 +2582,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private void CountRejectedServiceRequest(OperationContext context, StatusCode statusCode)
         {
-            (context.Session as Session)?.UpdateRejectedRequestCounters(
+            Session.Resolve(context.Session)?.UpdateRejectedRequestCounters(
                 context.RequestType,
                 statusCode);
 

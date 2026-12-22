@@ -179,6 +179,7 @@ namespace Opc.Ua.History.Tests
         }
 
         [Test]
+        [Property("Compliance", "A & C Alarm | 004")]
         public async Task EveryAlarmInputNodeIsReadableAsync()
         {
             int alarmCount = 0;

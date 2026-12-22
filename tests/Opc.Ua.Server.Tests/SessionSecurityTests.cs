@@ -761,7 +761,7 @@ namespace Opc.Ua.Server.Tests
                 endpoint,
                 "channel-1",
                 m_clientCertificate).ConfigureAwait(false);
-            ISession session = created.Result.Session;
+            Session session = created.Result.Session;
             ByteString channelCertificate = ByteString.From(m_clientCertificate.RawData);
 
             Assert.Multiple(() =>
@@ -975,7 +975,7 @@ namespace Opc.Ua.Server.Tests
                 created.ClientNonce,
                 created.ServerNonce,
                 m_clientCertificate);
-            ISession session = created.Result.Session;
+            Session session = created.Result.Session;
 
             (IUserIdentityTokenHandler identityToken, UserTokenPolicy? policy) =
                 await session.ValidateBeforeActivateAsync(

@@ -660,7 +660,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Observes real queue callbacks while retaining the subscriber's current session and effective identity.
             /// </summary>
             private static Mock<IEventMonitoredItem> CreateReceiver(
-                uint id, ISession session, ConcurrentQueue<string> events)
+                uint id, Session session, ConcurrentQueue<string> events)
             {
                 var item = new Mock<IEventMonitoredItem>();
                 item.SetupGet(value => value.Id).Returns(id);

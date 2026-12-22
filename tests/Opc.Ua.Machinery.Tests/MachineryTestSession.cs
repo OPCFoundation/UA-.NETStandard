@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
+using System.Collections.Generic;
 using Moq;
+using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server;
 
 namespace Opc.Ua.Machinery.Tests
@@ -19,11 +22,7 @@ namespace Opc.Ua.Machinery.Tests
             var session = new Mock<ISession>();
             session.SetupGet(value => value.Id).Returns(new NodeId("machinery-test-session", 1));
             m_session = session.Object;
-            var sessions = new Mock<ISessionManager>();
-            sessions.Setup(value => value.GetSessions()).Returns(() => [m_session]);
-            var factory = new Mock<ISessionManagerFactory>();
-            factory.SetReturnsDefault(sessions.Object);
-            Factory = factory.Object;
+            Factory = new OwnerSessionManagerFactory(m_session);
         }
 
         /// <summary>
@@ -37,6 +36,41 @@ namespace Opc.Ua.Machinery.Tests
         public ServerSystemContext CreateContext(ServerSystemContext context)
         {
             return context.Copy(m_session);
+        }
+
+        /// <summary>
+        /// Creates the ordinary session manager that also lists the direct-call owner.
+        /// </summary>
+        private sealed class OwnerSessionManagerFactory(ISession owner) : ISessionManagerFactory
+        {
+            /// <inheritdoc/>
+            public SessionManager Create(
+                IServerInternal server,
+                ApplicationConfiguration configuration,
+                TimeProvider timeProvider,
+                Func<string, Certificate?> serverCertificateProvider)
+            {
+                return new OwnerSessionManager(server, configuration, timeProvider, owner);
+            }
+        }
+
+        /// <summary>
+        /// Keeps the direct-call owner visible to the result-transfer lifetime checks, which list the sessions.
+        /// </summary>
+        private sealed class OwnerSessionManager(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            TimeProvider timeProvider,
+            ISession owner)
+            : SessionManager(server, configuration, timeProvider)
+        {
+            /// <inheritdoc/>
+            public override IList<ISession> GetSessions()
+            {
+                IList<ISession> sessions = base.GetSessions();
+                sessions.Add(owner);
+                return sessions;
+            }
         }
 
         /// <summary>The registered transfer owner.</summary>

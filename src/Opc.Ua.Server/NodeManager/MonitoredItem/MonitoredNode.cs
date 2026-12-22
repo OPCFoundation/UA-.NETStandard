@@ -656,11 +656,43 @@ namespace Opc.Ua.Server
         /// <param name="node">The affected node.</param>
         /// <param name="changes">The mask indicating what changes have occurred.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
-        public async ValueTask OnMonitoredNodeChangedAsync(
+        public ValueTask OnMonitoredNodeChangedAsync(
             ISystemContext context,
             NodeState node,
             NodeStateChangeMasks changes,
             CancellationToken cancellationToken = default)
+        {
+            return OnMonitoredNodeChangedCoreAsync(
+                context, node, changes, hasReportedValue: false, default, cancellationToken);
+        }
+
+        /// <summary>
+        /// Called when the value source of a monitored variable reports a new value
+        /// (<see cref="MonitoredValue.ReportAsync"/>). The value is the snapshot of a Value
+        /// change: it is checked, filtered and delivered like a change reported through
+        /// <c>ClearChangeMasks</c>, without reading the source again.
+        /// </summary>
+        /// <param name="context">The system context.</param>
+        /// <param name="node">The variable.</param>
+        /// <param name="value">The reported value.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        internal ValueTask OnValueReportedAsync(
+            ISystemContext context,
+            NodeState node,
+            DataValue value,
+            CancellationToken cancellationToken = default)
+        {
+            return OnMonitoredNodeChangedCoreAsync(
+                context, node, NodeStateChangeMasks.Value, hasReportedValue: true, value, cancellationToken);
+        }
+
+        private async ValueTask OnMonitoredNodeChangedCoreAsync(
+            ISystemContext context,
+            NodeState node,
+            NodeStateChangeMasks changes,
+            bool hasReportedValue,
+            DataValue reported,
+            CancellationToken cancellationToken)
         {
             if (m_disposed)
             {
@@ -722,8 +754,24 @@ namespace Opc.Ua.Server
                 DataValue reportedValue = default;
                 if (itemSet.ReadsValue && (changes & NodeStateChangeMasks.Value) != 0)
                 {
-                    reportedValue = await ReadSnapshotAttributeAsync(
-                        context, node, Attributes.Value, cancellationToken).ConfigureAwait(false);
+                    if (hasReportedValue)
+                    {
+                        // a value the source pushed: the access checks of a read still apply.
+                        ServiceResult? denied = (node as BaseVariableState)?.CheckValueReadable(context);
+                        reportedValue = denied == null
+                            ? reported
+                            : DataValue.FromStatusCode(denied.StatusCode);
+                        if (denied == null)
+                        {
+                            // the node middleware runs around the reported value, as around a read.
+                            node.ApplyReadMiddleware(context, Attributes.Value, ref reportedValue);
+                        }
+                    }
+                    else
+                    {
+                        reportedValue = await ReadSnapshotAttributeAsync(
+                            context, node, Attributes.Value, cancellationToken).ConfigureAwait(false);
+                    }
                     hasValue = true;
                 }
 
@@ -766,17 +814,32 @@ namespace Opc.Ua.Server
                                 subscriberContext.OperationContext?.Session, subscriberContext.UserIdentity);
                             continue;
                         }
-                        (_, DataValue subscriberValue) = await node.ReadAttributeAsync(
-                            subscriberContext,
-                            Attributes.Value,
-                            default,
-                            QualifiedName.Null,
-                            new DataValue(
+                        DataValue subscriberValue;
+                        if (hasReportedValue)
+                        {
+                            ServiceResult? subscriberDenied = variable.CheckValueReadable(subscriberContext);
+                            subscriberValue = subscriberDenied == null
+                                ? reported
+                                : DataValue.FromStatusCode(subscriberDenied.StatusCode);
+                            if (subscriberDenied == null)
+                            {
+                                variable.ApplyReadMiddleware(subscriberContext, Attributes.Value, ref subscriberValue);
+                            }
+                        }
+                        else
+                        {
+                            (_, subscriberValue) = await node.ReadAttributeAsync(
+                                subscriberContext,
+                                Attributes.Value,
                                 default,
-                                StatusCodes.Good,
-                                DateTime.MinValue,
-                                m_timeProvider.GetUtcNow().UtcDateTime),
-                            cancellationToken).ConfigureAwait(false);
+                                QualifiedName.Null,
+                                new DataValue(
+                                    default,
+                                    StatusCodes.Good,
+                                    DateTime.MinValue,
+                                    m_timeProvider.GetUtcNow().UtcDateTime),
+                                cancellationToken).ConfigureAwait(false);
+                        }
                         (subscriberValueSnapshots ??= [])[kvp.Key] = (
                             subscriberValue, subscriberContext.OperationContext?.Session, subscriberContext.UserIdentity);
                     }
@@ -1812,7 +1875,7 @@ namespace Opc.Ua.Server
                 return false;
             }
             MonitoredItemPermissionContext context = CapturePermissionContext(monitoredItem);
-            if (context.Session?.IsIdentityStale == true)
+            if (context.Session?.HasStaleIdentity() == true)
             {
                 return false;
             }
@@ -1849,6 +1912,14 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Whether <paramref name="session"/> is set but was not created by a SessionManager.
+        /// </summary>
+        private static bool IsUnknownSession(ISession? session)
+        {
+            return session is not null && Opc.Ua.Server.Session.Resolve(session) is null;
+        }
+
+        /// <summary>
         /// Validates the event permission of an item, for every case that
         /// <see cref="TryGetCachedEventPermission"/> does not answer.
         /// </summary>
@@ -1868,11 +1939,12 @@ namespace Opc.Ua.Server
                 cancellationToken.ThrowIfCancellationRequested();
                 bool currentIdentity = MonitoredReadAuthorization.TryRefreshIdentity(m_server, monitoredItem.Session);
                 MonitoredItemPermissionContext authorization = CapturePermissionContext(monitoredItem);
-                if (!currentIdentity)
+                // A session that no SessionManager created is an unknown session: no grants.
+                if (!currentIdentity || IsUnknownSession(authorization.Session))
                 {
                     return (new ServiceResult(StatusCodes.BadUserAccessDenied), authorization.Session, null);
                 }
-                if (authorization.Session?.IsIdentityStale == true)
+                if (authorization.Session?.HasStaleIdentity() == true)
                 {
                     continue;
                 }
@@ -2073,7 +2145,7 @@ namespace Opc.Ua.Server
                 GetRoutingHost()?.RoutingRevision,
                 session,
                 session?.EffectiveIdentity ?? monitoredItem.EffectiveIdentity,
-                session?.CaptureIdentityRefreshSnapshot().Generation ?? 0);
+                session?.GetIdentityGeneration() ?? 0);
         }
 
         /// <summary>
@@ -2382,7 +2454,7 @@ namespace Opc.Ua.Server
             }
             _ = MonitoredReadAuthorization.TryRefreshIdentity(m_server, monitoredItem.Session);
             MonitoredItemPermissionContext authorization = CapturePermissionContext(monitoredItem);
-            if (authorization.Session?.IsIdentityStale == true ||
+            if (authorization.Session?.HasStaleIdentity() == true ||
                 !m_permissionCache.TryGetValue(monitoredItem.Id, out CachedDataChangePermission? cached))
             {
                 return false;
@@ -2445,7 +2517,8 @@ namespace Opc.Ua.Server
                     GetSubscriberContextTemplate(), monitoredItem);
                 OperationContext operationContext = cachedContext.OperationContext!;
                 ServiceResult result;
-                if (authorization.Session?.IsIdentityStale == true)
+                // A session that no SessionManager created is an unknown session: no grants.
+                if (authorization.Session?.HasStaleIdentity() == true || IsUnknownSession(authorization.Session))
                 {
                     return (new ServiceResult(StatusCodes.BadUserAccessDenied), cachedContext);
                 }

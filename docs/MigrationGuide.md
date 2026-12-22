@@ -26,6 +26,7 @@ migrations, is
   - [Kept for now](#kept-for-now)
   - [Custom certificate store types](#custom-certificate-store-types)
   - [Custom history continuation stores](#custom-history-continuation-stores)
+  - [One session type, one session manager](#one-session-type-one-session-manager)
   - [Behaviour changes in 2.1](#behaviour-changes-in-21)
   - [Node manager service contract](#node-manager-service-contract)
   - [Variable value sources and method binding](#variable-value-sources-and-method-binding)
@@ -116,6 +117,7 @@ Every other row concerns servers.
 | `ReadValueId` and `WriteValue` are value types | treats them as references (`null` elements, mutating a list element or `ItemToMonitor.NodeId` in place), or reads `ParsedIndexRange` / `WriteValue.Handle` | [Value-type ReadValueId and WriteValue](#value-type-readvalueid-and-writevalue-in-21) |
 | Custom certificate store types are `ICertificateStoreProvider` instances | registers a store type with `CertificateStoreType.RegisterCertificateStoreType`, or opens a custom store with `CertificateStoreIdentifier.OpenStore(telemetry)` | [Custom certificate store types](#custom-certificate-store-types) |
 | History continuation point stores receive the `OperationContext`; the history members are asynchronous only; `IContinuationPointStore` mirrors Browse points only | implements `ISessionContinuationPoints` or `IContinuationPointStore`, uses `ContinuationPointKind` or `ContinuationPointEnvelope.Kind`, or calls `SaveHistoryContinuationPoint`, `RestoreHistoryContinuationPoint` or `HistorianDispatcher.ReleaseContinuationPoint` | [Custom history continuation stores](#custom-history-continuation-stores) |
+| The server runs only `Session` objects created by a `SessionManager`; `ISession` and `ISessionManager` are read-only views | implements `ISession` or `ISessionManager`, derives from `Session`, overrides `SessionManager.CreateSession` or `RestoreSessionAsync`, or calls a mutating `ISession` member or a session service through `ISessionManager` | [One session type, one session manager](#one-session-type-one-session-manager) |
 | The migration analyzer drops the 1.x rules | still migrates 1.x code | [Migration analyzer](#migration-analyzer) |
 
 ### Removed obsolete API
@@ -287,6 +289,14 @@ history point in it, because a resumed read claims the client's point from the
 built-in store before the node manager runs. A store that keeps points of its
 own gets no request pinning or slot reservation.
 
+A wrapper is installed by overriding `SessionManager.WrapContinuationPoints`,
+which receives the built-in store of each new session and returns the store
+that `ISession.ContinuationPoints` exposes. A store that does not lead to the
+built-in store through `InnerContinuationPoints` is refused there, and the
+session is not created. A custom `ISession` that returns a store of its own
+is no longer supported (see
+[One session type, one session manager](#one-session-type-one-session-manager)).
+
 ```csharp
 public sealed class AuditingContinuationPoints(ISessionContinuationPoints inner)
     : IDelegatingSessionContinuationPoints
@@ -303,6 +313,74 @@ public sealed class AuditingContinuationPoints(ISessionContinuationPoints inner)
     }
 
     // ... forward the other members the same way
+}
+```
+
+### One session type, one session manager
+
+In 2.1 the server runs every session through the `Session` that a
+`SessionManager` created. The runtime keeps state that the public `ISession`
+contract cannot express (authorization epochs, identity generations, the
+close claim, EphemeralKey use, request-bound history continuation points), and
+in 2.0 it served other `ISession` implementations with weaker guarantees.
+2.1 drops that support:
+
+- `Session` is `sealed` and its constructors are internal.
+- An `ISession` that no `SessionManager` created is treated as an unknown
+  session: it gets no notification authorization, its notifications and
+  sampled reads are denied, and the server never claims it for closing.
+- A session manager must derive from `SessionManager`.
+  `AddSessionManager<TManager>` requires `TManager : SessionManager`, the
+  factory overload and `ISessionManagerFactory.Create` return
+  `SessionManager`, and a registered `ISessionManager` of another type fails
+  server startup with `BadConfigurationError`.
+- `ISession` is a read-only view for node managers, event handlers and
+  diagnostics. It keeps `Id`, `SessionName`, `EndpointDescription`,
+  `SecureChannelId`, `ClientApplicationUri`, `ClientCertificate`,
+  `ServerCertificate`, `Identity`, `EffectiveIdentity`, `IdentityToken`,
+  `Activated`, `IsClosing`, `HasExpired`, `ClientLastContactTime`,
+  `PreferredLocales`, `ReadDiagnostics` and `ContinuationPoints`. The members
+  that change a session or take part in authorizing it are internal to
+  `Session`: `InitializeAsync`, `Activate`, `CloseAsync`,
+  `ValidateBeforeActivateAsync`, `ValidateRequest`, `ValidateDiagnosticInfo`,
+  `MarkIdentityStale`, `RefreshEffectiveIdentity`,
+  `TryRefreshEffectiveIdentity`, `CaptureIdentityRefreshSnapshot`,
+  `IsIdentityStale`, `UpdateDiagnostics`, `UpdateLocaleIds`,
+  `SetUserTokenSecurityPolicy`, `GetNewEphemeralKey`, `IsSecureChannelValid`,
+  `ClientNonce` and `LastContactTickCount`. `ISession` no longer extends
+  `IDisposable`; the session manager disposes the sessions it created.
+- `ISessionManager` is the view that node managers and hosts read: the
+  sessions (`GetSessions`, `GetSession`), the five session events and
+  `RaiseSessionDiagnosticsChangedEvent`. The session services
+  (`CreateSessionAsync`, `ActivateSessionAsync`, `CloseSessionAsync`,
+  `ValidateRequestAsync`), `StartupAsync`, `ShutdownAsync` and
+  `ClearAuthenticationLockouts` are members of `SessionManager` only, and
+  `ISessionManager` no longer extends `IDisposable`.
+  `CreateSessionResult.Session` is a `Session`.
+- To let a role change reach the sessions, use the role manager
+  (`IRoleManager.RoleConfigurationChanged`) instead of calling
+  `MarkIdentityStale`; the session manager marks its sessions stale.
+
+| 2.0 | 2.1 |
+| --- | --- |
+| `override ISession CreateSession(context, server, …, maxContinuationPoints)` (15 parameters) | `override SessionCreationParameters ConfigureNewSession(SessionCreationParameters parameters)`, returning `parameters with { … }` |
+| Setting `Session.RequestedId` or the original server certificate after `CreateSession` | `SessionCreationParameters.RequestedId` and `OriginalServerCertificate` |
+| `override ValueTask<ISession?> RestoreSessionAsync(…)` | `override ValueTask<Session?> RestoreSessionAsync(…)`; build the session with the protected `CreateSession(SessionCreationParameters)` and return it uninitialized; the manager initializes it before admitting it |
+| A custom `ISession` whose `ContinuationPoints` wraps the built-in store | `override ISessionContinuationPoints WrapContinuationPoints(ISession session, ISessionContinuationPoints continuationPoints)` |
+| Deriving from `Session` to override `ValidateRequest`, `ValidateDiagnosticInfo`, `GetNewEphemeralKey`, `SetUserTokenSecurityPolicy` or `IsSecureChannelValid` | the admission hooks of `SessionManager` (`ValidateSessionRequestAdmissionAsync`, `AdmitActivationAsync`, `ReevaluateIdentityIfStale`) |
+| A custom `ISessionManager` | a class that derives from `SessionManager` |
+
+```csharp
+public sealed class ReplicaSessionManager(
+    IServerInternal server, ApplicationConfiguration configuration)
+    : SessionManager(server, configuration)
+{
+    protected override SessionCreationParameters ConfigureNewSession(
+        SessionCreationParameters parameters)
+    {
+        // a SessionId that is unique across the replicas of the server set
+        return parameters with { RequestedId = new NodeId(Guid.NewGuid(), 2) };
+    }
 }
 ```
 
@@ -334,6 +412,23 @@ uses the replacements:
   `SyncNodeManager`; it is a separate manager.
 - **Nonce length.** The process-wide minimum nonce length is fixed at 32
   bytes; set `SecurityConfiguration.NonceLength` per application instead.
+- **CRL issuer checks.** Before calling `X509CRL.IsRevoked(certificate)`,
+  use `X509Utils.CompareDistinguishedName` to filter CRLs by
+  `crl.IssuerName` and `certificate.IssuerName`. A mismatch now raises
+  `CryptographicException`, and a null certificate raises
+  `ArgumentNullException`. Pass the certificate's actual issuer to
+  `ICertificateStore.IsRevokedAsync(issuer, certificate)`. A store that
+  checks a CRL for the wrong issuer can propagate `CryptographicException`.
+- **Revoked serial numbers.** `CrlBuilder.AddRevokedSerialNumbers` now
+  treats each entry as an unsigned, big-endian hexadecimal number. Use a
+  non-empty string with an even number of ASCII hex digits in either case,
+  without prefixes or separators. A null entry raises `ArgumentException`
+  and malformed input raises `FormatException`. The builder validates the
+  whole array before adding any entries. It converts hex digits to uppercase
+  and removes redundant leading zero bytes (`0000` becomes `00`). If the
+  high bit is set, it prefixes `00`. For example, `8102` previously encoded
+  a negative serial and now encodes positive `008102`. To preserve a legacy
+  negative serial, pass the certificate to `CrlBuilder.AddRevokedCertificate`.
 - **XML decoder.** `XmlDecoder.Options` is fixed at construction.
 - **JSON.** `NodeId`, `ExpandedNodeId`, `ExtensionObject` and `Variant` no longer
   carry a `[JsonConstructor]`: it was on the removed `object` constructors.

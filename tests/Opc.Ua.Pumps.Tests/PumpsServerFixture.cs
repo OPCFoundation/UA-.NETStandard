@@ -70,7 +70,7 @@ namespace Opc.Ua.Pumps.Tests
         private sealed class DirectSessionManagerFactory : ISessionManagerFactory
         {
             /// <inheritdoc/>
-            public ISessionManager Create(
+            public SessionManager Create(
                 IServerInternal server,
                 ApplicationConfiguration configuration,
                 TimeProvider timeProvider,

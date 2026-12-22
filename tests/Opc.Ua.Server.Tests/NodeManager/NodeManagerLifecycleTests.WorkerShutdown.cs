@@ -56,7 +56,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 });
                 stopping = subscriptionWorker
                     ? server.SubscriptionManager.ShutdownAsync(timeout.Token).AsTask()
-                    : server.SessionManager.ShutdownAsync(timeout.Token).AsTask();
+                    : Opc.Ua.Server.SessionManager.Require(server.SessionManager).ShutdownAsync(timeout.Token).AsTask();
                 await cancelEntered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
                 await workerExited.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
                 Assert.That(stopping.IsCompleted, Is.False,

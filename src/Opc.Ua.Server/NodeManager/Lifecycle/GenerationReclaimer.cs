@@ -391,7 +391,9 @@ namespace Opc.Ua.Server
                 retired.Generation.CleanupRecoveryGate.Restore();
                 recoveryAdmissionClosed = false;
 
-                InvalidateContinuationPoints(retired.Generation);
+                // the points that requests still in flight saved for their responses are
+                // invalidated after the requests drained.
+                InvalidateContinuationPoints(retired.Generation, keepUndeliveredHistory: true);
                 await LifecycleWaitDiagnostics.WaitAsync(
                     retired.Generation.WaitForQuiescenceAsync(CancellationToken.None).AsTask(),
                     m_timeProvider,
@@ -652,10 +654,15 @@ namespace Opc.Ua.Server
         /// with the number of open sessions. A closed session's holder has already released its points.
         /// </remarks>
         /// <param name="generation">The generation whose saved continuations have expired.</param>
+        /// <param name="keepUndeliveredHistory">
+        /// Whether to keep the history points that requests still in flight saved for their responses.
+        /// </param>
         /// <exception cref="AggregateException">
         /// Removing this generation's continuation points fails in more than one session.
         /// </exception>
-        private static void InvalidateContinuationPoints(NodeManagerGeneration generation)
+        private static void InvalidateContinuationPoints(
+            NodeManagerGeneration generation,
+            bool keepUndeliveredHistory = false)
         {
             if (generation.ContinuationHolders is not { Count: > 0 } holders)
             {
@@ -666,7 +673,7 @@ namespace Opc.Ua.Server
             {
                 try
                 {
-                    points.RemoveForGeneration(generation);
+                    points.RemoveForGeneration(generation, keepUndeliveredHistory);
                 }
                 catch (Exception failure) when (failure is not OutOfMemoryException)
                 {
