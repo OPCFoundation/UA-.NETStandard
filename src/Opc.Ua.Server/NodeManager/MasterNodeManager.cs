@@ -392,28 +392,32 @@ namespace Opc.Ua.Server
         /// Returns the references a node manager declared on nodes of other node managers.
         /// </summary>
         /// <remarks>
-        /// A snapshot. For a node manager the lifecycle registered it also holds the references
-        /// recorded for its nodes since, without those that were removed; it is empty once the
-        /// node manager is removed.
+        /// A snapshot of the references declared at startup or registration and those recorded for
+        /// the node manager since, each listed once. Removing a reference at run time drops it
+        /// unless it was declared at startup. The snapshot of a node manager the lifecycle
+        /// registered is empty once the node manager is removed.
         /// </remarks>
         /// <param name="nodeManager">The node manager that declared the references.</param>
         /// <exception cref="ArgumentNullException"><paramref name="nodeManager"/> is <c>null</c>.</exception>
-        public IReadOnlyList<ExternalReference> GetDeclaredReferences(IAsyncNodeManager nodeManager)
+        public ArrayOf<ExternalReference> GetDeclaredReferences(IAsyncNodeManager nodeManager)
         {
             if (nodeManager == null)
             {
                 throw new ArgumentNullException(nameof(nodeManager));
             }
 
-            if (m_dynamicExternalReferences.TryGetValue(
-                nodeManager, out Dictionary<NodeId, IList<IReference>>? registered))
-            {
-                return [.. new ExternalReferences(registered, nodeManager).Declared];
-            }
-            return m_foundationContributions?.TryGetValue(
-                nodeManager, out ExternalReferences? declared) == true
-                ? [.. declared.Declared]
+            // a startup manager has both once a reference was added at run time; the runtime
+            // record then holds only the additions, which may repeat a startup declaration.
+            IEnumerable<ExternalReference> declared = m_foundationContributions?.TryGetValue(
+                nodeManager, out ExternalReferences? startup) == true
+                ? startup.Declared
                 : [];
+            if (m_dynamicExternalReferences.TryGetValue(
+                nodeManager, out Dictionary<NodeId, IList<IReference>>? recorded))
+            {
+                declared = declared.Concat(new ExternalReferences(recorded, nodeManager).Declared);
+            }
+            return declared.Distinct().ToArray();
         }
 
         /// <summary>

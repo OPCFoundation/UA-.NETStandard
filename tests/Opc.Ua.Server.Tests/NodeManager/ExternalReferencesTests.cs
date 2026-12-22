@@ -102,17 +102,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             union.GetReferences(ObjectIds.ObjectsFolder).Select(reference => reference.TargetId),
                             Is.SupersetOf(new ExpandedNodeId[] { new NodeId("First", 2), new NodeId("Second", 3) }));
                     }
-                    Assert.That(master.GetDeclaredReferences(first), Is.EqualTo(new[]
+                    Assert.That(master.GetDeclaredReferences(first).ToArray(), Is.EqualTo(new[]
                     {
                         new ExternalReference(
                             ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, new NodeId("First", 2))
                     }));
-                    Assert.That(master.GetDeclaredReferences(second), Is.EqualTo(new[]
+                    Assert.That(master.GetDeclaredReferences(second).ToArray(), Is.EqualTo(new[]
                     {
                         new ExternalReference(
                             ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, new NodeId("Second", 3))
                     }));
-                    Assert.That(master.GetDeclaredReferences(Mock.Of<IAsyncNodeManager>()), Is.Empty);
+                    Assert.That(master.GetDeclaredReferences(Mock.Of<IAsyncNodeManager>()).ToArray(), Is.Empty);
                 }
 
                 IAsyncNodeManager CreateManager(string namespaceUri, NodeId root)
@@ -164,8 +164,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NodeState objects = (await master.FindNodeInAddressSpaceAsync(ObjectIds.ObjectsFolder)
                     .ConfigureAwait(false))!;
 
-                Assert.That(master.GetDeclaredReferences(first.Manager), Is.EqualTo(new[] { Organizes(first) }));
-                Assert.That(master.GetDeclaredReferences(second.Manager), Is.EqualTo(new[] { Organizes(second) }));
+                Assert.That(master.GetDeclaredReferences(first.Manager).ToArray(), Is.EqualTo(new[] { Organizes(first) }));
+                Assert.That(master.GetDeclaredReferences(second.Manager).ToArray(), Is.EqualTo(new[] { Organizes(second) }));
                 Assert.That(IsOrganized(first), Is.True);
                 Assert.That(IsOrganized(second), Is.True);
 
@@ -175,9 +175,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     [LifecycleChange.Remove(registration.Slot)]).ConfigureAwait(false);
 
                 Assert.That(result.CleanupFailure, Is.Null);
-                Assert.That(master.GetDeclaredReferences(first.Manager), Is.Empty);
+                Assert.That(master.GetDeclaredReferences(first.Manager).ToArray(), Is.Empty);
                 Assert.That(IsOrganized(first), Is.False);
-                Assert.That(master.GetDeclaredReferences(second.Manager), Is.EqualTo(new[] { Organizes(second) }));
+                Assert.That(master.GetDeclaredReferences(second.Manager).ToArray(), Is.EqualTo(new[] { Organizes(second) }));
                 Assert.That(IsOrganized(second), Is.True);
 
                 bool IsOrganized(RootFactory factory)
@@ -194,6 +194,55 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 return new ExternalReference(
                     ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, factory.Manager.RootId);
+            }
+        }
+
+        /// <summary>
+        /// A reference added at run time joins the startup declarations instead of hiding them.
+        /// </summary>
+        [Test]
+        public async Task RuntimeReferenceKeepsTheStartupDeclarationsAsync()
+        {
+            var fixture = new ServerFixture<StandardServer>(telemetry => new StandardServer(telemetry));
+            try
+            {
+                StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
+                var manager = new RootNodeManager(server.CurrentInstance, fixture.Config, kFirstUri);
+                var master = new MasterNodeManager(server.CurrentInstance, fixture.Config, manager);
+                await using (master.ConfigureAwait(false))
+                {
+                    await master.StartupAsync().ConfigureAwait(false);
+                    var startup = new ExternalReference(
+                        ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, manager.RootId);
+                    Assert.That(master.GetDeclaredReferences(manager).ToArray(), Is.EqualTo(new[] { startup }));
+
+                    var added = new ExternalReference(
+                        ObjectIds.Server, ReferenceTypeIds.Organizes, false, manager.RootId);
+                    await AddAsync(added.SourceId).ConfigureAwait(false);
+                    Assert.That(
+                        master.GetDeclaredReferences(manager).ToArray(), Is.EquivalentTo(new[] { startup, added }));
+
+                    // a runtime add that repeats a startup declaration is listed once.
+                    await AddAsync(startup.SourceId).ConfigureAwait(false);
+                    Assert.That(
+                        master.GetDeclaredReferences(manager).ToArray(), Is.EquivalentTo(new[] { startup, added }));
+                }
+
+                async Task AddAsync(NodeId sourceId)
+                {
+                    NodeState root = manager.Find(manager.RootId)!;
+                    Assert.That(
+                        await master.TryAddManagedNodeReferenceAsync(
+                            manager,
+                            root,
+                            new LocalReference(sourceId, ReferenceTypeIds.Organizes, false, manager.RootId),
+                            CancellationToken.None).ConfigureAwait(false),
+                        Is.True);
+                }
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
             }
         }
 
