@@ -140,6 +140,7 @@ namespace Microsoft.Extensions.DependencyInjection
         {
             services.TryAddSingleton<ITelemetryContext>(
                 sp => new ServiceProviderTelemetryContext(sp));
+            services.TryAddSingleton<WotServerThingDescriptionExporter>();
 
             services.TryAddSingleton<Func<ManagedSession, CancellationToken, Task<WotConnectivityClient>>>(sp =>
             {
