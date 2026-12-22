@@ -118,6 +118,14 @@ namespace Opc.Ua.AI.Server
                 };
             }
 
+            AIInferenceBinding binding = BindingFor(deployment);
+            if (binding.Provider is IInlineInferenceBackend provider)
+            {
+                return await InvokeWithAnsweringTargetAsync(
+                    context, method, deployment, binding, provider, payload, contentType, parameters, timeout, ct)
+                    .ConfigureAwait(false);
+            }
+
             if (!TryNormalizeParameters(parameters, out Dictionary<string, string>? normalized))
             {
                 return new InvokeMethodStateResult
@@ -128,7 +136,7 @@ namespace Opc.Ua.AI.Server
 
             ReadOnlyMemory<byte> body = payload.Memory;
 
-            if (body.Length > BindingFor(deployment).Options.MaxInlinePayloadSize)
+            if (body.Length > binding.Options.MaxInlinePayloadSize)
             {
                 BeginTransferMethodStateResult transfer =
                     await BeginTransferAsync(

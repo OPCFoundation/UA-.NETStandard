@@ -237,6 +237,23 @@ Both hosted and on-device deployments use the same OPC UA nodes. Their
 configuration identifies the endpoint, credentials, data jurisdiction, and
 egress.
 
+### Retain the model that answered a local inline call
+
+An OnServer backend can opt into exact attribution by implementing `IInlineInferenceBackend`.
+Pair its result with the `InferenceAnsweringTarget` selected for actual execution before the
+provider can rebind its configured alias. The AI node manager then publishes a read-only
+producing model and sets `ModelUsed` without consulting live `UsesModel`.
+
+An in-process consumer uses `IRetainedInferenceModelSource` from `Opc.Ua.AI` on the same
+producer. Pass the accepted result's `ModelUsed` to `TryGetRetainedInferenceModel`, keep the
+handle with the consuming result, and use `CopyIdentity()` for the five captured facts. An
+unknown NodeId is not evidence; do not fall back to looking up the current `UsesModel`.
+
+The handle and referenced `ModelType` node are retained for the node manager's lifetime, not
+across restart. The exact generated `Invoke` returns `ModelUsedIdentity` from that same handle and
+preserves the provider's finalization `ResultTimestamp`. This path does not activate a target,
+change `UsesModel`, or apply to legacy, fallback, transfer, or job inference.
+
 ## Invocation inputs and parameters
 
 `Invoke` and `InvokeAsync` accept an inline `Payload` or a `PayloadUri`, but the
