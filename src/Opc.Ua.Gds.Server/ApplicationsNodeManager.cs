@@ -1983,11 +1983,12 @@ namespace Opc.Ua.Gds.Server
         }
 
         /// <summary>
-        /// Whether a subject name has a non-empty field without an unquoted
-        /// '=', such as the trailing "CN" in "CN=A,O=B,CN", an unclosed quote,
-        /// or text around a quoted value, such as "CN="A"B". The delimiter is
-        /// found the way <see cref="X509Utils.ParseDistinguishedName"/> finds
-        /// it, so slash-delimited and quoted names are handled alike.
+        /// Whether a subject name has a field without a value, such as the
+        /// last one in "CN=A,CN" and "CN=A,O=", an unclosed quote, text around
+        /// a quoted value, such as "CN="A"B", or fields that no known delimiter
+        /// separates, such as "CN=A O=B". The delimiter is found the way
+        /// <see cref="X509Utils.ParseDistinguishedName"/> finds it, so
+        /// slash-delimited and quoted names are handled alike.
         /// </summary>
         private static bool IsMalformedSubjectName(string subjectName)
         {
@@ -2020,6 +2021,10 @@ namespace Opc.Ua.Gds.Server
                     if (ii >= 0)
                     {
                         delimiter = subjectName[ii];
+                        if (delimiter is not (',' or ';' or '/' or '+'))
+                        {
+                            return true;
+                        }
                     }
                     break;
                 }
@@ -2028,7 +2033,7 @@ namespace Opc.Ua.Gds.Server
             quoted = false;
             bool hasContent = false;
             bool hasEquals = false;
-            bool valueStarted = false;
+            bool hasValue = false;
             bool closed = false;
             foreach (char ch in subjectName)
             {
@@ -2039,18 +2044,22 @@ namespace Opc.Ua.Gds.Server
                         quoted = false;
                         closed = true;
                     }
+                    else if (!char.IsWhiteSpace(ch))
+                    {
+                        hasValue = true;
+                    }
                     continue;
                 }
 
                 if (ch == delimiter)
                 {
-                    if (hasContent && !hasEquals)
+                    if (hasContent && !hasValue)
                     {
                         return true;
                     }
                     hasContent = false;
                     hasEquals = false;
-                    valueStarted = false;
+                    hasValue = false;
                     closed = false;
                     continue;
                 }
@@ -2070,12 +2079,11 @@ namespace Opc.Ua.Gds.Server
                 if (ch == '"')
                 {
                     // a quote may only open the value
-                    if (!hasEquals || valueStarted)
+                    if (!hasEquals || hasValue)
                     {
                         return true;
                     }
                     quoted = true;
-                    valueStarted = true;
                 }
                 else if (ch == '=' && !hasEquals)
                 {
@@ -2083,10 +2091,10 @@ namespace Opc.Ua.Gds.Server
                 }
                 else if (hasEquals)
                 {
-                    valueStarted = true;
+                    hasValue = true;
                 }
             }
-            return quoted || (hasContent && !hasEquals);
+            return quoted || (hasContent && !hasValue);
         }
 
         /// <summary>

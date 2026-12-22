@@ -396,6 +396,11 @@ namespace Opc.Ua.Gds.Tests
         [TestCase("CN=\"CTT")]
         [TestCase("CN=\"CTT\"garbage")]
         [TestCase("CN=C\"TT\"")]
+        [TestCase("CN=CTT,O=")]
+        [TestCase("CN=,O=Example")]
+        [TestCase("CN=\"\",O=Example")]
+        [TestCase("CN=CT O=Example")]
+        [TestCase("CN=CTT!O=Example")]
         [Property("Compliance", Cu + "SNKPR-005")]
         public async Task StartNewKeyPairRequestWithInvalidSubjectIsRejectedAsync(string subject)
         {
@@ -403,6 +408,18 @@ namespace Opc.Ua.Gds.Tests
                 Admin, m_serverAppId, NodeId.Null, NodeId.Null, subject, ["localhost"], "PEM", null)
                 .ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument), subject);
+        }
+
+        [TestCase("CN=CTT,O=Example")]
+        [TestCase("CN=CTT;O=Example")]
+        [TestCase("CN=CTT/O=Example")]
+        [TestCase("CN = \"CTT\" , O = Example")]
+        public async Task StartNewKeyPairRequestAcceptsEveryDelimiterAsync(string subject)
+        {
+            CallMethodResult result = await CallNewKeyPairAsync(
+                Admin, m_serverAppId, NodeId.Null, NodeId.Null, subject, ["localhost"], "PEM", null)
+                .ConfigureAwait(false);
+            Assert.That(StatusCode.IsGood(result.StatusCode), Is.True, subject + ": " + result.StatusCode);
         }
 
         [Test]
