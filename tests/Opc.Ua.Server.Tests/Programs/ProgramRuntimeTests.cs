@@ -197,17 +197,17 @@ namespace Opc.Ua.Server.Tests.Programs
         {
             var identity = new RoleBasedIdentity(new UserIdentity("reader", [1]),
                 securityAdmin ? [Role.SecurityAdmin] : [Role.AuthenticatedUser], server.NamespaceUris);
-            var session = new Mock<ISession>();
-            session.SetupGet(value => value.Id).Returns(new NodeId(id, 1));
-            session.SetupGet(value => value.EffectiveIdentity).Returns(identity);
-            session.SetupGet(value => value.EndpointDescription).Returns(new EndpointDescription
-            {
-                SecurityMode = MessageSecurityMode.SignAndEncrypt,
-                TransportProfileUri = Profiles.UaTcpTransport
-            });
+            Opc.Ua.Server.Session session = RuntimeSessions.Create(
+                identity,
+                new NodeId(id, 1),
+                new EndpointDescription
+                {
+                    SecurityMode = MessageSecurityMode.SignAndEncrypt,
+                    TransportProfileUri = Profiles.UaTcpTransport
+                });
             var item = new Mock<ISampledDataChangeMonitoredItem>();
             item.SetupGet(value => value.Id).Returns(id);
-            item.SetupGet(value => value.Session).Returns(session.Object);
+            item.SetupGet(value => value.Session).Returns(session);
             item.SetupGet(value => value.EffectiveIdentity).Returns(identity);
             item.SetupGet(value => value.AttributeId).Returns(Attributes.Value);
             item.SetupGet(value => value.IndexRange).Returns(NumericRange.Null);

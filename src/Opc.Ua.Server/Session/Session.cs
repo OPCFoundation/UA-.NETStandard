@@ -15,10 +15,29 @@ using Opc.Ua.Security.Certificates;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// A generic session manager object for a server.
+    /// A session of the server.
     /// </summary>
-    public class Session : ISession
+    /// <remarks>
+    /// Only <see cref="SessionManager"/> creates sessions; the server runs every request,
+    /// subscription and continuation point of a session through this type. Code that only
+    /// reads a session uses <see cref="ISession"/>. An <see cref="ISession"/> that a
+    /// <see cref="SessionManager"/> did not create is treated as an unknown session.
+    /// </remarks>
+    public sealed class Session : ISession, IDisposable
     {
+        /// <summary>
+        /// The session that a session view belongs to.
+        /// </summary>
+        /// <param name="session">The session view.</param>
+        /// <returns>
+        /// The session, or <c>null</c> for no session or an <see cref="ISession"/> that no
+        /// <see cref="SessionManager"/> created, which callers treat as an unknown session.
+        /// </returns>
+        internal static Session? Resolve(ISession? session)
+        {
+            return session as Session;
+        }
+
         /// <summary>
         /// Initializes a new instance of the <see cref="Session"/> class.
         /// </summary>
@@ -36,7 +55,7 @@ namespace Opc.Ua.Server
         /// <param name="sessionTimeout">The session timeout.</param>
         /// <param name="maxBrowseContinuationPoints">The maximum number of browse continuation points.</param>
         /// <param name="maxHistoryContinuationPoints">The maximum number of history continuation points.</param>
-        public Session(
+        internal Session(
             OperationContext context,
             IServerInternal server,
             Certificate serverCertificate,
@@ -95,7 +114,7 @@ namespace Opc.Ua.Server
         /// <see cref="ITimeProviderProvider"/>) is used, falling back to
         /// <see cref="TimeProvider.System"/>.
         /// </param>
-        public Session(
+        internal Session(
             OperationContext context,
             IServerInternal server,
             Certificate serverCertificate,
@@ -138,8 +157,8 @@ namespace Opc.Ua.Server
             SessionName = sessionName;
             // The session owns an independent ref-counted handle on the server
             // certificate so it stays valid for the whole session lifetime even
-            // if the certificate registry is updated.
-            m_serverCertificate = serverCertificate.AddRef();
+            // if the certificate registry is updated. Only test sessions have none.
+            m_serverCertificate = serverCertificate?.AddRef()!;
             ClientCertificate = clientCertificate;
 
             m_clientIssuerCertificates = clientCertificateChain;
@@ -213,13 +232,13 @@ namespace Opc.Ua.Server
         /// <param name="context">The operation context of the create request.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <exception cref="InvalidOperationException"></exception>
-        public async ValueTask InitializeAsync(
+        internal async ValueTask InitializeAsync(
             OperationContext context,
             CancellationToken cancellationToken = default)
         {
             // One-shot: session creation completes exactly once. Guard against a
-            // second invocation (InitializeAsync is on the public ISession
-            // interface) re-registering the diagnostics node and overwriting Id.
+            // second invocation re-registering the diagnostics node and
+            // overwriting Id.
             if (!Id.IsNull)
             {
                 throw new InvalidOperationException("The session has already been initialized.");
@@ -269,15 +288,16 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// An overrideable version of the Dispose.
+        /// Releases the resources of the session.
         /// </summary>
         /// <exception cref="AggregateException">
         /// Managed-resource disposal was requested and more than one session resource cleanup fails.
         /// </exception>
-        protected virtual void Dispose(bool disposing)
+        private void Dispose(bool disposing)
         {
             if (disposing)
             {
+                Volatile.Write(ref m_disposed, 1);
                 Nonce? retired;
                 Nonce? prepared;
                 lock (m_lock)
@@ -296,7 +316,7 @@ namespace Opc.Ua.Server
                 Cleanup(() => m_clientIssuerCertificates?.Dispose());
                 try
                 {
-                    m_serverCertificate.Dispose();
+                    m_serverCertificate?.Dispose();
                 }
                 catch (Exception failure) when (failure is not OutOfMemoryException)
                 {
@@ -328,7 +348,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets the identifier assigned to the session when it was created.
         /// </summary>
-        public NodeId Id { get; private set; }
+        public NodeId Id { get; internal set; }
 
         /// <summary>
         /// Checks exact membership in the stock manager without publishing the private session token.
@@ -429,8 +449,18 @@ namespace Opc.Ua.Server
             private readonly ReaderWriterLockSlim m_gate;
         }
 
-        /// <inheritdoc/>
-        public bool IsIdentityStale
+        /// <summary>
+        /// Whether the session's <see cref="EffectiveIdentity"/> has been
+        /// invalidated by a configuration change (e.g. Role identity-mapping
+        /// rules) and should be recomputed on the next request.
+        /// </summary>
+        /// <remarks>
+        /// A generation is advanced by <see cref="MarkIdentityStale"/> and
+        /// captured refreshes clear only their own generation. Per OPC UA Part 18 §4.4.1
+        /// role grants must reflect the live RoleSet without forcing the
+        /// client to re-activate.
+        /// </remarks>
+        internal bool IsIdentityStale
         {
             get
             {
@@ -440,16 +470,26 @@ namespace Opc.Ua.Server
             }
         }
 
-        /// <inheritdoc/>
-        public IdentityRefreshSnapshot CaptureIdentityRefreshSnapshot()
+        /// <summary>
+        /// Captures the identity and generation used for a conditional role refresh.
+        /// </summary>
+        /// <returns>The identity and its current refresh generation.</returns>
+        internal IdentityRefreshSnapshot CaptureIdentityRefreshSnapshot()
         {
             // One published object carries the identity and its generation, so the pair stays atomic.
             IdentityState state = Volatile.Read(ref m_identityState);
             return new IdentityRefreshSnapshot(state.Identity, state.Generation);
         }
 
-        /// <inheritdoc/>
-        public void MarkIdentityStale()
+        /// <summary>
+        /// Marks the session's <see cref="EffectiveIdentity"/> as stale so
+        /// the next request triggers a re-evaluation of the role mapping.
+        /// </summary>
+        /// <remarks>
+        /// Safe to call from any thread. Multiple concurrent calls advance
+        /// the generation so no stale refresh can clear a newer change.
+        /// </remarks>
+        internal void MarkIdentityStale()
         {
             using (EnterIdentityCommit())
             {
@@ -492,8 +532,16 @@ namespace Opc.Ua.Server
             public long RefreshGeneration { get; }
         }
 
-        /// <inheritdoc/>
-        public void RefreshEffectiveIdentity(IUserIdentity effectiveIdentity)
+        /// <summary>
+        /// Atomically replaces the session's <see cref="EffectiveIdentity"/>
+        /// with the supplied value and clears the
+        /// <see cref="IsIdentityStale"/> flag.
+        /// </summary>
+        /// <param name="effectiveIdentity">
+        /// The newly resolved effective identity (including any roles layered
+        /// on by mandatory-role assignment and the live RoleSet).
+        /// </param>
+        internal void RefreshEffectiveIdentity(IUserIdentity effectiveIdentity)
         {
             if (effectiveIdentity == null)
             {
@@ -512,8 +560,14 @@ namespace Opc.Ua.Server
             }
         }
 
-        /// <inheritdoc/>
-        public bool TryRefreshEffectiveIdentity(
+        /// <summary>
+        /// Replaces the effective identity only when the captured identity generation is current.
+        /// </summary>
+        /// <param name="expectedIdentity">The identity captured before resolving the updated roles.</param>
+        /// <param name="expectedGeneration">The refresh generation captured with the identity.</param>
+        /// <param name="effectiveIdentity">The resolved identity to publish if the snapshot remains current.</param>
+        /// <returns>True when the identity was replaced; false when the snapshot was stale.</returns>
+        internal bool TryRefreshEffectiveIdentity(
             IUserIdentity expectedIdentity,
             long expectedGeneration,
             IUserIdentity effectiveIdentity)
@@ -582,7 +636,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         /// <param name="update">The mutation to apply to the diagnostics.</param>
         /// <exception cref="ArgumentNullException">Thrown if update is null.</exception>
-        public void UpdateDiagnostics(Action<SessionDiagnosticsDataType> update)
+        internal void UpdateDiagnostics(Action<SessionDiagnosticsDataType> update)
         {
             if (update == null)
             {
@@ -649,7 +703,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The client Nonce associated with the session.
         /// </summary>
-        public ByteString ClientNonce { get; }
+        internal ByteString ClientNonce { get; }
 
         /// <summary>
         /// The server application instance certificate used by this session.
@@ -718,7 +772,7 @@ namespace Opc.Ua.Server
         /// The monotonic tick count (milliseconds) at the last client contact.
         /// Used for timeout calculations that are immune to system time changes.
         /// </summary>
-        public long LastContactTickCount => ReadContactWord() & ~kExpiredFlag;
+        internal long LastContactTickCount => ReadContactWord() & ~kExpiredFlag;
 
         /// <summary>
         /// Whether the session has been activated.
@@ -756,7 +810,7 @@ namespace Opc.Ua.Server
         /// Set the ECC security policy URI
         /// </summary>
         /// <exception cref="ObjectDisposedException"></exception>
-        public virtual void SetUserTokenSecurityPolicy(string securityPolicyUri)
+        internal void SetUserTokenSecurityPolicy(string securityPolicyUri)
         {
             Nonce? retired;
             lock (m_lock)
@@ -776,7 +830,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <returns>A new ephemeral key</returns>
         /// <exception cref="ObjectDisposedException"></exception>
-        public virtual EphemeralKeyType? GetNewEphemeralKey()
+        internal EphemeralKeyType? GetNewEphemeralKey()
         {
             Nonce? retired;
             EphemeralKeyType key;
@@ -908,9 +962,9 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// allow derived classes access
+        /// The maximum number of browse continuation points of the session.
         /// </summary>
-        protected int MaxBrowseContinuationPoints
+        internal int MaxBrowseContinuationPoints
         {
             get => m_continuationPoints.MaxBrowse;
             set => m_continuationPoints.MaxBrowse = value;
@@ -921,7 +975,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="requestHeader"/> is <c>null</c>.</exception>
         /// <exception cref="ServiceResultException"></exception>
-        public virtual void ValidateRequest(RequestHeader requestHeader, SecureChannelContext secureChannelContext, RequestType requestType)
+        internal void ValidateRequest(RequestHeader requestHeader, SecureChannelContext secureChannelContext, RequestType requestType)
         {
             if (requestHeader == null)
             {
@@ -987,7 +1041,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="requestHeader">The request header whose diagnostic flags must be validated.</param>
         /// <exception cref="ArgumentNullException">The request header is null.</exception>
-        public virtual void ValidateDiagnosticInfo(RequestHeader requestHeader)
+        internal void ValidateDiagnosticInfo(RequestHeader requestHeader)
         {
             if (requestHeader is null)
             {
@@ -1015,7 +1069,7 @@ namespace Opc.Ua.Server
         /// Checked for every request; the channel id is written under the session lock
         /// and published with a volatile write, so it is read without the lock.
         /// </remarks>
-        public virtual bool IsSecureChannelValid(string secureChannelId)
+        internal bool IsSecureChannelValid(string secureChannelId)
         {
             return SecureChannelId == secureChannelId;
         }
@@ -1025,7 +1079,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <returns>true if the new locale ids are different from the old locale ids.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="localeIds"/> is <c>null</c>.</exception>
-        public bool UpdateLocaleIds(ArrayOf<string> localeIds)
+        internal bool UpdateLocaleIds(ArrayOf<string> localeIds)
         {
             lock (m_lock)
             {
@@ -1061,8 +1115,16 @@ namespace Opc.Ua.Server
             }
         }
 
-        /// <inheritdoc/>
-        public async ValueTask<(
+        /// <summary>
+        /// Validates the application signature and user identity token before activation.
+        /// </summary>
+        /// <param name="context">The operation context for the activation request.</param>
+        /// <param name="clientSignature">The client application signature.</param>
+        /// <param name="userIdentityToken">The encoded user identity token.</param>
+        /// <param name="userTokenSignature">The user token signature.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The validated identity token handler and matching user token policy.</returns>
+        internal async ValueTask<(
             IUserIdentityTokenHandler IdentityToken,
             UserTokenPolicy? UserTokenPolicy)> ValidateBeforeActivateAsync(
                 OperationContext context,
@@ -1310,7 +1372,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Activates the session and binds it to the current secure channel.
         /// </summary>
-        public bool Activate(
+        internal bool Activate(
             OperationContext context,
             IUserIdentityTokenHandler identityToken,
             IUserIdentity identity,
@@ -1443,7 +1505,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Closes a session and removes itself from the address space.
         /// </summary>
-        public async ValueTask CloseAsync(CancellationToken cancellationToken = default)
+        internal async ValueTask CloseAsync(CancellationToken cancellationToken = default)
         {
             TraceState("CLOSED");
 
@@ -1453,7 +1515,36 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public ISessionContinuationPoints ContinuationPoints => m_continuationPoints;
+        public ISessionContinuationPoints ContinuationPoints =>
+            Volatile.Read(ref m_continuationPointsView) ?? m_continuationPoints;
+
+        /// <summary>
+        /// Exposes a wrapper of the built-in continuation point store as <see cref="ContinuationPoints"/>.
+        /// </summary>
+        /// <param name="wrapper">
+        /// The built-in store, or a wrapper whose <see cref="IDelegatingSessionContinuationPoints"/> chain
+        /// leads to it.
+        /// </param>
+        /// <exception cref="ArgumentException">The wrapper does not lead to the built-in store.</exception>
+        internal void UseContinuationPoints(ISessionContinuationPoints wrapper)
+        {
+            if (!ReferenceEquals(SessionContinuationPoints.Resolve(wrapper), m_continuationPoints))
+            {
+                throw new ArgumentException(
+                    "A continuation point store must be the session's own store or an " +
+                    "IDelegatingSessionContinuationPoints that leads to it.",
+                    nameof(wrapper));
+            }
+            Volatile.Write(
+                ref m_continuationPointsView,
+                ReferenceEquals(wrapper, m_continuationPoints) ? null : wrapper);
+        }
+
+        /// <summary>
+        /// The built-in continuation point store of the session, which the server pins
+        /// history continuation points and resumed reads in (OPC 10000-4 7.9).
+        /// </summary>
+        internal SessionContinuationPoints HistoryContinuationPoints => m_continuationPoints;
 
         /// <summary>
         /// Loads mirrored continuation point envelopes for a session restored on a backup replica.
@@ -2439,6 +2530,13 @@ namespace Opc.Ua.Server
         private bool m_userTokenNonceStopped;
         private readonly CertificateCollection? m_clientIssuerCertificates;
         private readonly SessionContinuationPoints m_continuationPoints;
+        private ISessionContinuationPoints? m_continuationPointsView;
+        private int m_disposed;
+
+        /// <summary>
+        /// Whether the session has been disposed.
+        /// </summary>
+        internal bool IsDisposed => Volatile.Read(ref m_disposed) != 0;
         private readonly SessionSecurityDiagnosticsDataType m_securityDiagnostics;
 
         /// <summary>

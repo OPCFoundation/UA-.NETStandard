@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -21,13 +22,16 @@ namespace Opc.Ua.WotCon.Tests.Materialization
     /// </summary>
     [TestFixture]
     [Category("Integration")]
-    public sealed class WotDeletePolicyTests
+    public sealed class WotDeletePolicyTests : IAsyncDisposable
     {
         private const string ModelXid = "/groups/thingmodels/resources/tm-a";
         private const string InstanceXid = "/groups/thingdescriptions/resources/td-a";
         private const string SecondInstanceXid = "/groups/thingdescriptions/resources/td-b";
 
+        // CA2213: not owned here - the prepared test runtime creates this registry and disposes it.
+#pragma warning disable CA2213
         private WotRegistryService m_registry = null!;
+#pragma warning restore CA2213
         private FakeWotProjectionHost m_host = null!;
         private IWotInvocationProjectionHost m_preparedHost = null!;
         private PreparedWotTestRuntime? m_runtime;
@@ -60,8 +64,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// <summary>
         /// Disposes the materialization coordinator and the prepared test runtime.
         /// </summary>
-        [TearDown]
-        public async Task TearDownAsync()
+        public async ValueTask DisposeAsync()
         {
             m_coordinator?.Dispose();
             if (m_runtime is not null)

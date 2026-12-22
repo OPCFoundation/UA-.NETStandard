@@ -406,7 +406,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         public void AddSessionManagerFactoryRegistersComponentFactory()
         {
             IOpcUaServerBuilder builder = CreateBuilder();
-            builder.AddSessionManager((_, _, _) => Mock.Of<ISessionManager>());
+            builder.AddSessionManager((_, _, _) => null!);
 
             Assert.That(
                 builder.Services,

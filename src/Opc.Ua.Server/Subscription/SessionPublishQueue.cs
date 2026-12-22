@@ -877,7 +877,9 @@ namespace Opc.Ua.Server
                 }
 
                 // check secure channel.
-                if (!m_session.IsSecureChannelValid(request.SecureChannelId))
+                // A session the server did not create has no secure channel binding, so its
+                // publish requests are abandoned.
+                if (Session.Resolve(m_session)?.IsSecureChannelValid(request.SecureChannelId) != true)
                 {
                     m_logger.PublishAbandonedBecauseTheSecureChannelChanged(
                         m_session.Id,

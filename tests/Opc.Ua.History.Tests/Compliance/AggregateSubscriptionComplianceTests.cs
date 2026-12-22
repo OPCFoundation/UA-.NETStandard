@@ -23,7 +23,7 @@ namespace Opc.Ua.History.Tests.Compliance
     /// </summary>
     /// <remarks>
     /// One scenario runs once for all aggregates: one monitored item per aggregate and inner test on
-    /// one node, written every 200 ms with Good and Uncertain values for about 7 seconds. The
+    /// one node, written every 200 ms with Good, Uncertain and Bad values for about 7 seconds. The
     /// inner tests of 001 are: the server defaults with a 1 s interval, a longer (3 s) interval,
     /// PercentDataGood/PercentDataBad 50/50, 90/10 and 10/10, and UseSlopedExtrapolation. The
     /// expected values come from the server's aggregate calculator applied to the control
@@ -36,11 +36,9 @@ namespace Opc.Ua.History.Tests.Compliance
     /// here from the raw samples.
     /// <para>
     /// The non-Good samples are Uncertain, and the inner tests use TreatUncertainAsBad = TRUE, so
-    /// they count as Bad data for PercentDataGood/PercentDataBad (Part 13 §4.2.1.2). Samples with a
-    /// Bad StatusCode are not used: the server reports a Variable value with a Bad StatusCode to
-    /// the monitored item as a read error, and an aggregate monitored item forwards errors as
-    /// they are instead of passing the sample to its calculator (server test suite 3335 area
-    /// history-aggregates, follow-up).
+    /// they count as Bad data for PercentDataGood/PercentDataBad (Part 13 §4.2.1.2). Every 7th
+    /// sample has a Bad StatusCode: the aggregate monitored items pass it to their calculator,
+    /// with its SourceTimestamp, like any other raw value.
     /// </para>
     /// </remarks>
     [TestFixture]
@@ -220,7 +218,8 @@ namespace Opc.Ua.History.Tests.Compliance
         /// Count, Minimum, Maximum, Start and End of the default inner test, computed here from the
         /// raw values of the control subscription (Part 13 §5.4.3): Count counts Good values only
         /// (Mantis 11495), Minimum and Maximum take Uncertain values as candidates (Mantis 11426),
-        /// Start and End are the first and last non-Bad value.
+        /// Start and End are the first and last raw value with its own StatusCode, Bad included
+        /// (Part 13 §5.4.3.25 and §5.4.3.26).
         /// </summary>
         private void AssertIndependentOracle(string aggregate, ItemResult item)
         {
@@ -258,13 +257,23 @@ namespace Opc.Ua.History.Tests.Compliance
                     case "Maximum" when nonBad.Count > 0:
                         Assert.That(ToDouble(got), Is.EqualTo(nonBad.Max(ToDouble)), label);
                         break;
-                    case "Start" when nonBad.Count > 0:
-                        Assert.That(ToDouble(got), Is.EqualTo(ToDouble(nonBad[0])), label);
+                    case "Start" when inInterval.Count > 0:
+                        AssertRawValue(got, inInterval[0], label);
                         break;
-                    case "End" when nonBad.Count > 0:
-                        Assert.That(ToDouble(got), Is.EqualTo(ToDouble(nonBad[^1])), label);
+                    case "End" when inInterval.Count > 0:
+                        AssertRawValue(got, inInterval[^1], label);
                         break;
                 }
+            }
+        }
+
+        private static void AssertRawValue(DataValue got, DataValue raw, string label)
+        {
+            Assert.That(got.StatusCode.CodeBits, Is.EqualTo(raw.StatusCode.CodeBits), label);
+            Assert.That((DateTime)got.SourceTimestamp, Is.EqualTo((DateTime)raw.SourceTimestamp), label);
+            if (!StatusCode.IsBad(raw.StatusCode))
+            {
+                Assert.That(ToDouble(got), Is.EqualTo(ToDouble(raw)), label);
             }
         }
 
@@ -449,13 +458,15 @@ namespace Opc.Ua.History.Tests.Compliance
         }
 
         /// <summary>
-        /// The raw sample i: distinct consecutive values, every 4th and every 6th Uncertain, so the
-        /// percentages of Good and non-Good data differ between the intervals.
+        /// The raw sample i: distinct consecutive values, every 7th Bad, every 4th and every 6th
+        /// Uncertain, so the percentages of Good, Uncertain and Bad data differ between the intervals.
         /// </summary>
         private static (double Value, StatusCode Status) Sample(int i)
         {
             double value = 10 + ((i * 7) % 53) + (i * 0.25);
-            StatusCode status = i % 4 == 3
+            StatusCode status = i % 7 == 6
+                ? StatusCodes.BadSensorFailure
+                : i % 4 == 3
                 ? StatusCodes.UncertainSensorNotAccurate
                 : i % 6 == 5 ? StatusCodes.UncertainLastUsableValue : StatusCodes.Good;
             return (value, status);

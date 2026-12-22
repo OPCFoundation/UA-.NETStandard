@@ -22,7 +22,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
 {
     public sealed partial class NodeManagerLifecycleTests
     {
-        private static readonly TimeSpan s_readinessTimeout = TimeSpan.FromSeconds(5);
+        /// <summary>
+        /// Bounds readiness operations and waits that are expected to complete. It is never used
+        /// to show that something does not happen, so it only limits how long a broken case hangs.
+        /// </summary>
+        /// <remarks>
+        /// Five seconds was too short for a loaded net48 runner (CI run 49487089007): the whole
+        /// suite runs in parallel there and the server of the failed case took 23 s to start. The
+        /// token of the case expired before its operation reached
+        /// <c>ILifecycleCapture.BeginAsync</c>, which checks it on entry and threw; nothing in the
+        /// lifecycle was waiting. 30 s matches the other lifecycle cases.
+        /// </remarks>
+        private static readonly TimeSpan s_readinessTimeout = TimeSpan.FromSeconds(30);
 
         private const string kReadinessProbeNamespaceUri = kModelNamespaceUri + ":ReadinessProbe";
 

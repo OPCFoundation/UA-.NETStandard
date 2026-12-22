@@ -4,7 +4,6 @@
 using System;
 using System.Collections.Generic;
 using System.Formats.Asn1;
-using System.Linq;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -150,11 +149,24 @@ namespace Opc.Ua.Security.Certificates
         }
 
         /// <summary>
-        /// Add array of serialnumbers of revoked certificates.
+        /// Adds revoked certificates by unsigned serial number.
         /// </summary>
-        /// <param name="serialNumbers">The array of serial numbers to revoke.</param>
-        /// <param name="crlReason">The revocation reason</param>
+        /// <param name="serialNumbers">
+        /// Unsigned serial numbers in big-endian order. Each string must be non-empty
+        /// and contain an even number of ASCII hex digits in either case, without prefixes or separators.
+        /// </param>
+        /// <param name="crlReason">The revocation reason.</param>
+        /// <remarks>
+        /// The builder validates the entire array before adding any entries. It converts
+        /// hex digits to uppercase and removes redundant leading zero bytes, keeping
+        /// one byte for zero. If the high bit is set, it prefixes <c>00</c>.
+        /// For example, <c>8102</c> becomes <c>008102</c>.
+        /// To preserve a legacy negative serial number, pass the certificate to
+        /// <see cref="AddRevokedCertificate(Certificate, CRLReason)"/>.
+        /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="serialNumbers"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="serialNumbers"/> contains a <c>null</c> entry.</exception>
+        /// <exception cref="FormatException">A serial number is empty, has odd length, or contains non-hexadecimal characters.</exception>
         public CrlBuilder AddRevokedSerialNumbers(
             string[] serialNumbers,
             CRLReason crlReason = CRLReason.Unspecified)
@@ -164,9 +176,66 @@ namespace Opc.Ua.Security.Certificates
                 throw new ArgumentNullException(nameof(serialNumbers));
             }
 
-            m_revokedCertificates.AddRange(
-                [.. serialNumbers.Select(s => new RevokedCertificate(s, crlReason))]);
+            var revokedCertificates = new List<RevokedCertificate>(serialNumbers.Length);
+            foreach (string serialNumber in serialNumbers)
+            {
+                if (serialNumber == null)
+                {
+                    throw new ArgumentException(
+                        "Serial numbers cannot contain null entries.",
+                        nameof(serialNumbers));
+                }
+
+                revokedCertificates.Add(new RevokedCertificate(
+                    NormalizeUnsignedSerialNumber(serialNumber),
+                    crlReason));
+            }
+
+            m_revokedCertificates.AddRange(revokedCertificates);
             return this;
+        }
+
+        private static string NormalizeUnsignedSerialNumber(string serialNumber)
+        {
+            if (serialNumber.Length == 0 || (serialNumber.Length & 1) != 0)
+            {
+                throw new FormatException(
+                    "Certificate serial number must be a non-empty hexadecimal string with even length.");
+            }
+
+            for (int i = 0; i < serialNumber.Length; i++)
+            {
+                char c = serialNumber[i];
+                bool isHex = c is (>= '0' and <= '9') or (>= 'A' and <= 'F') or (>= 'a' and <= 'f');
+                if (!isHex)
+                {
+                    throw new FormatException(
+                        "Certificate serial number must contain only hexadecimal characters.");
+                }
+            }
+
+            string normalized = serialNumber.ToUpperInvariant();
+            int start = 0;
+            int lastByteOffset = normalized.Length - 2;
+            while (start < lastByteOffset &&
+                normalized[start] == '0' &&
+                normalized[start + 1] == '0')
+            {
+                start += 2;
+            }
+
+            if (normalized[start] >= '8')
+            {
+                if (start == 0)
+                {
+                    return "00" + normalized;
+                }
+                start -= 2;
+            }
+
+            return start == 0
+                ? normalized
+                : normalized.AsSpan(start).ToString();
         }
 
         /// <summary>

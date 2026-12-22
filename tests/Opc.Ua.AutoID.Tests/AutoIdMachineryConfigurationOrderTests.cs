@@ -233,7 +233,7 @@ namespace Opc.Ua.AutoID.Tests
         private sealed class StandardNodeManager : AsyncCustomNodeManager
         {
             public StandardNodeManager(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, useSamplingGroups: true)
+                : base(server, configuration, samplingPolicy: ValueSamplingPolicy.Always)
             {
             }
         }
