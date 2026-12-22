@@ -123,11 +123,11 @@ namespace Opc.Ua.PubSub.Tests.Compliance
 
             // An application encoder supplies for example the namespaces and
             // structured DataTypes of the fields, so no frame may bypass it.
-            // The GroupVersion follows 2 flag bytes, the UInt64 PublisherId,
-            // the GroupFlags and the WriterGroupId.
+            // The GroupVersion follows the flag bytes (one more in a chunk), the
+            // UInt64 PublisherId, the GroupFlags and the WriterGroupId.
             Assert.That(frames, Is.Not.Empty);
             Assert.That(
-                frames.Select(f => BinaryPrimitives.ReadUInt32LittleEndian(f.AsSpan(2 + 8 + 1 + 2))),
+                frames.Select(f => BinaryPrimitives.ReadUInt32LittleEndian(f.AsSpan(ReadPrefix(f).FlagsLength + 8 + 1 + 2))),
                 Is.All.EqualTo(StampingEncoder.GroupVersion));
             Assert.That(frames.Select(f => f.Length), Is.EqualTo(expected.Select(f => f.Length)));
             Assert.That(

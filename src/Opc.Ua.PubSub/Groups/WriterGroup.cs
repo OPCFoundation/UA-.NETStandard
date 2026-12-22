@@ -35,6 +35,7 @@ namespace Opc.Ua.PubSub.Groups
     public sealed class WriterGroup : IWriterGroup, IAsyncDisposable
     {
         private readonly ArrayOf<DataSetWriter> m_writers;
+        private readonly Dictionary<ushort, DataSetWriter> m_writersById;
         private readonly IPubSubScheduler m_scheduler;
         private readonly ILogger<WriterGroup> m_logger;
         private readonly TimeProvider m_timeProvider;
@@ -115,8 +116,10 @@ namespace Opc.Ua.PubSub.Groups
                 State.AttachChild(writer.State);
             }
             m_writerState = new Dictionary<ushort, WriterRuntimeState>(m_writers.Count);
+            m_writersById = new Dictionary<ushort, DataSetWriter>(m_writers.Count);
             foreach (DataSetWriter writer in m_writers)
             {
+                m_writersById[writer.DataSetWriterId] = writer;
                 m_writerState[writer.DataSetWriterId] = new WriterRuntimeState();
             }
             //
@@ -780,51 +783,38 @@ namespace Opc.Ua.PubSub.Groups
 
             // An event writer can contribute many messages, which have to stay
             // in their order: OrderBy is stable, List.Sort is not.
-            List<PubSubDataSetMessage> ordered = [.. dataSetMessages.OrderBy(static m => m.DataSetWriterId)];
-
             var result = new List<(ushort, List<PubSubDataSetMessage>)>();
             if (ordering == DataSetOrderingType.AscendingWriterIdSingle)
             {
-                for (int i = 0; i < ordered.Count; i++)
+                foreach (PubSubDataSetMessage message in dataSetMessages.OrderBy(static m => m.DataSetWriterId))
                 {
-                    result.Add((GetConfiguredNetworkMessageNumber(ordered[i].DataSetWriterId), [ordered[i]]));
+                    result.Add((GetConfiguredNetworkMessageNumber(message.DataSetWriterId), [message]));
                 }
                 return result;
             }
 
-            foreach (PubSubDataSetMessage message in ordered)
-            {
-                ushort number = GetConfiguredNetworkMessageNumber(message.DataSetWriterId);
-                int index = result.FindIndex(entry => entry.Item1 == number);
-                if (index < 0)
-                {
-                    result.Add((number, [message]));
-                }
-                else
-                {
-                    result[index].Item2.Add(message);
-                }
-            }
             // Fixed numbers first in ascending order, the unassigned writers last.
-            result.Sort(static (a, b) => SortKey(a.Item1).CompareTo(SortKey(b.Item1)));
+            foreach ((ushort number, PubSubDataSetMessage message) in dataSetMessages
+                .Select(m => (Number: GetConfiguredNetworkMessageNumber(m.DataSetWriterId), Message: m))
+                .OrderBy(static m => m.Number == 0 ? ushort.MaxValue + 1 : m.Number)
+                .ThenBy(static m => m.Message.DataSetWriterId))
+            {
+                if (result.Count == 0 || result[^1].Item1 != number)
+                {
+                    result.Add((number, []));
+                }
+                result[^1].Item2.Add(message);
+            }
             return result;
-
-            static int SortKey(ushort number) => number == 0 ? ushort.MaxValue + 1 : number;
         }
 
         private ushort GetConfiguredNetworkMessageNumber(ushort dataSetWriterId)
         {
-            foreach (DataSetWriter writer in m_writers)
-            {
-                if (writer.DataSetWriterId == dataSetWriterId &&
-                    writer.Configuration.MessageSettings.TryGetValue(
-                        out UadpDataSetWriterMessageDataType? settings) &&
-                    settings is not null)
-                {
-                    return settings.NetworkMessageNumber;
-                }
-            }
-            return 0;
+            return m_writersById.TryGetValue(dataSetWriterId, out DataSetWriter? writer) &&
+                writer.Configuration.MessageSettings.TryGetValue(out UadpDataSetWriterMessageDataType? settings) &&
+                settings is not null
+                    ? settings.NetworkMessageNumber
+                    : (ushort)0;
         }
 
         private PubSubNetworkMessage BuildNetworkMessage(
@@ -891,10 +881,12 @@ namespace Opc.Ua.PubSub.Groups
                 return Uuid.Empty;
             }
             Uuid? classId = null;
-            foreach (DataSetWriter writer in m_writers)
+            IEnumerable<ushort> writerIds = dataSetMessages.Count > 0
+                ? dataSetMessages.Select(static m => m.DataSetWriterId)
+                : m_writersById.Keys;
+            foreach (ushort writerId in writerIds)
             {
-                if (dataSetMessages.Count > 0 &&
-                    !dataSetMessages.Exists(m => m.DataSetWriterId == writer.DataSetWriterId))
+                if (!m_writersById.TryGetValue(writerId, out DataSetWriter? writer))
                 {
                     continue;
                 }
