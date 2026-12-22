@@ -99,6 +99,26 @@ namespace Opc.Ua.Server.Tests
             Assert.That(values.Select(v => v.WrappedValue.IsNull), Is.All.True);
         }
 
+        /// <summary>
+        /// A historian that gives up a read or fails without a StatusCode still completes the intervals.
+        /// </summary>
+        [Test]
+        public async Task HistorianExceptionWithoutStatusCodeReportsBadIntervalsAsync([Values] bool cancelled)
+        {
+            Exception failure = cancelled ? new OperationCanceledException() : new InvalidOperationException();
+            using DataChangeMonitoredItem item = CreateItem(Source(_ => throw failure));
+            QueueRawValues(item);
+
+            List<DataValue> values = await PublishAsync(item, 3).ConfigureAwait(false);
+
+            StatusCode expected = cancelled ? StatusCodes.BadTimeout : StatusCodes.BadUnexpectedError;
+            Assert.That(values.Select(v => v.StatusCode.Code), Is.All.EqualTo(expected.Code));
+            Assert.That(values.Select(v => v.SourceTimestamp), Is.EqualTo(new[]
+            {
+                s_start, s_start.AddMilliseconds(1000), s_start.AddMilliseconds(2000)
+            }));
+        }
+
         [Test]
         public async Task DisabledItemDropsIntervalsWaitingForAnnotationsAsync()
         {
