@@ -157,6 +157,15 @@ Two sinks ship in the box:
 `BeginBatch()` lets a file-backed sink defer flushes; history replay uses it to author many time samples with a single
 file write.
 
+An enabled local `One` component must supply a nonempty `ComponentBrowsePath` or a non-null
+`ComponentRepresentation`. An enabled local `Many` component requires a non-null `ComponentTypeDefinition`
+and must omit the `ComponentRepresentation` Property entirely. A present null `NodeId` is not absence.
+Invalid selector declarations are diagnosed before the connector writes to the target scope.
+Static local `Many` resolves the declared container path, or uses the represented Object when the path is
+unpopulated. It selects distinct Objects by reference and type, checks representation ambiguity, and preflights
+all BrowseName-derived prim paths before writing. Names encode each non-portable UTF-8 byte as `_HH`, including
+underscore (`Pump_1` becomes `Pump_5F1`). Other name sources and `One` paths require separate executor support.
+
 ### History replay and commands
 
 * `ReplayHistoryAsync(startTime, endTime, ct)` replays Part 11 history for every `UaHistoryToUsd` binding, following
