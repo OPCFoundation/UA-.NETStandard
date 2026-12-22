@@ -568,12 +568,58 @@ namespace Opc.Ua.Server
                 }
                 uint restricted = await UserWriteMaskPermissions.RestrictAsync(
                     userWriteMask,
-                    permission => manager.ValidateRolePermissionsAsync(
-                        context, nodeId, permission, cancellationToken)).ConfigureAwait(false);
+                    permission => ValidateWritePermissionAsync(
+                        manager, context, nodeId, permission, cancellationToken)).ConfigureAwait(false);
                 return restricted == userWriteMask
                     ? value
                     : value.WithWrappedValue(Variant.From(restricted));
             }
+        }
+
+        /// <summary>
+        /// Validates the role permissions and the AccessRestrictions of a node for a write permission,
+        /// like the service dispatcher does for a Read of the UserWriteMask. Type hierarchy nodes stay
+        /// readable regardless of their AccessRestrictions, but are not writable.
+        /// </summary>
+        private static async ValueTask<ServiceResult> ValidateWritePermissionAsync(
+            IAsyncNodeManager manager,
+            OperationContext context,
+            NodeId nodeId,
+            PermissionType permission,
+            CancellationToken cancellationToken)
+        {
+            ServiceResult roles = await manager.ValidateRolePermissionsAsync(
+                context, nodeId, permission, cancellationToken).ConfigureAwait(false);
+            if (!ServiceResult.IsGood(roles))
+            {
+                return roles;
+            }
+            NodeHandle? handle = await manager.GetManagerHandleAsync(nodeId, cancellationToken).ConfigureAwait(false);
+            if (handle == null)
+            {
+                return roles;
+            }
+            if (manager is AsyncCustomNodeManager custom)
+            {
+                (bool handled, ServiceResult? result) = await custom.TryValidatePermissionsAsync(
+                    context,
+                    handle,
+                    permission,
+                    null,
+                    permissionsOnly: true,
+                    logger: null,
+                    validateAccessRestrictions: true,
+                    cancellationToken).ConfigureAwait(false);
+                if (handled)
+                {
+                    return result!;
+                }
+            }
+            NodeMetadata? metadata = await manager.GetNodeMetadataAsync(
+                context, handle, BrowseResultMask.All, cancellationToken).ConfigureAwait(false);
+            return metadata == null
+                ? roles
+                : NodeManagerRequestValidation.ValidateAccessRestrictions(context, metadata, permission);
         }
 
         /// <summary>
