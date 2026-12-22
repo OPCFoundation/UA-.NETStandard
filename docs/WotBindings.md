@@ -786,11 +786,13 @@ What the runtime does with it:
   document that deliberately selects one field must not subscribe to nine.
 * **Planning stays synchronous.** `IWotBinderRegistry.Prepare` is side-effect free, so the
   resolved selections are carried into it: build the request with
-  `WotBindingPlanRequest.FromDocumentAsync(..., IWotThingResolver, ...)`, or resolve once
-  with `WotBindingPlanRequest.ResolveEventSelectionsAsync` and pass the resulting
-  `WotEventSelectionCatalog` to `WotBindingPlanRequest.FromDocument`. Inside a server the
-  materialization coordinator does this for every closure member, using the same snapshot
-  resolver the conversion uses. An affordance that states a selection and reaches a
+  `WotBindingPlanRequest.FromDocumentAsync(..., IWotThingResolver, ...)`, which checks
+  ordinary document admission before resolving selections. An ordinary TD may omit
+  `version`; if it declares a version object, it must include `version.instance`.
+  Optional `version.model` describes the underlying TM and cannot replace `instance`.
+  This rule does not apply to a TM or a Projection plan. Inside a server, the
+  materialization coordinator uses the same snapshot resolver as conversion.
+  An affordance that states a selection and reaches a
   planner with no resolved selection fails the form with `EventSelectClauseInvalid`
   rather than performing I/O during planning.
 * `OpcUaBindingPlanner` compiles the **effective** selection onto

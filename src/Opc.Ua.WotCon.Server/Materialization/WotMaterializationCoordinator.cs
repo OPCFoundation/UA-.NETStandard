@@ -2062,7 +2062,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// closure then fails strictly or materializes degraded, and the
         /// failure names the affordance rather than being swallowed here.
         /// </remarks>
-        private async ValueTask<WotBindingPlanRequest> BuildPlanRequestAsync(
+        private ValueTask<WotBindingPlanRequest> BuildPlanRequestAsync(
             WotResource resource,
             WotResourceVersion version,
             ByteString content,
@@ -2070,18 +2070,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
             IReadOnlyDictionary<string, ByteString> contentCache,
             CancellationToken cancellationToken)
         {
-            byte[] utf8 = content.Span.ToArray();
             var thingResolver = new SnapshotThingResolver(snapshot, contentCache);
-            WotEventSelectionCatalog catalog = await WotBindingPlanRequest
-                .ResolveEventSelectionsAsync(
-                    utf8,
-                    thingResolver,
-                    m_converterOptions.MaxJsonDepth,
-                    null,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            return WotBindingPlanRequest.FromDocument(
-                resource.Xid, resource.Kind, utf8, catalog, m_converterOptions.MaxJsonDepth);
+            return WotBindingPlanRequest.FromDocumentAsync(
+                resource.Xid, resource.Kind, content.Memory, thingResolver, m_converterOptions.MaxJsonDepth,
+                cancellationToken: cancellationToken);
         }
 
         private string BinderVersion

@@ -24,6 +24,7 @@ namespace Opc.Ua.WotCon.Bindings
         /// <param name="document">The serialized WoT document.</param>
         /// <param name="maxJsonDepth">The max JSON depth.</param>
         /// <returns>The extracted affordance forms.</returns>
+        /// <exception cref="FormatException">An ordinary TD version object has no instance member.</exception>
         public static ImmutableArray<WotAffordanceForm> Extract(
             ReadOnlyMemory<byte> document, int maxJsonDepth = 64)
         {
@@ -37,6 +38,7 @@ namespace Opc.Ua.WotCon.Bindings
         /// <param name="processingMode">The consumer-selected OPC UA Binding processing mode.</param>
         /// <param name="maxJsonDepth">The max JSON depth.</param>
         /// <returns>The extracted affordance forms.</returns>
+        /// <exception cref="FormatException">An ordinary TD version object has no instance member.</exception>
         public static ImmutableArray<WotAffordanceForm> Extract(
             ByteString document,
             WotBindingProcessingMode processingMode,
@@ -56,7 +58,7 @@ namespace Opc.Ua.WotCon.Bindings
                 throw new ArgumentOutOfRangeException(nameof(processingMode));
             }
 
-            ImmutableArray<WotAffordanceForm>.Builder forms = ImmutableArray.CreateBuilder<WotAffordanceForm>();
+            WotDocument json;
             try
             {
                 var options = new WotNodeSetConverterOptions
@@ -64,17 +66,18 @@ namespace Opc.Ua.WotCon.Bindings
                     MaxJsonDepth = maxJsonDepth <= 0 ? 64 : maxJsonDepth,
                     MaxJsonDocumentSize = Math.Max(1, document.Length)
                 };
-                using var json = WotDocument.Parse(document, options);
-                return Extract(
-                    json,
-                    processingMode == WotBindingProcessingMode.PublishedOneZero);
+                json = WotDocument.Parse(document, options);
             }
             catch (Exception exception) when (exception is JsonException or FormatException)
             {
-                // Malformed documents are handled upstream by the converter; the
-                // binder layer simply produces no forms.
+                // Malformed JSON cannot supply forms.
+                return [];
             }
-            return forms.ToImmutable();
+            using (json)
+            {
+                WotBindingPlanRequest.EnsureOrdinaryDocument(json);
+                return Extract(json, processingMode == WotBindingProcessingMode.PublishedOneZero);
+            }
         }
 
         /// <summary>

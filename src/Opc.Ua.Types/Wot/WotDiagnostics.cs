@@ -782,7 +782,12 @@ namespace Opc.Ua.Wot
         /// <summary>
         /// A projected type member has no supported local modelling rule from which to infer optionality.
         /// </summary>
-        UnruledTypeAffordance = 6066
+        UnruledTypeAffordance = 6066,
+
+        /// <summary>
+        /// An ordinary Thing Description declares a version object without its instance version.
+        /// </summary>
+        MissingThingDescriptionInstanceVersion = 6067
     }
 
     /// <summary>

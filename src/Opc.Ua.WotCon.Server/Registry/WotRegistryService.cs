@@ -900,6 +900,10 @@ namespace Opc.Ua.WotCon.Server.Registry
                 {
                     return FailedValidation(projectionError);
                 }
+                if (document.GetOrdinaryVersionDiagnostic(WotDocumentKinds.ToDocumentRole(kind)) is { } versionError)
+                {
+                    return FailedValidation(versionError.Message);
+                }
                 return new WoTValidationOutcomeDataType
                 {
                     FormatValidated = false,
@@ -1004,6 +1008,11 @@ namespace Opc.Ua.WotCon.Server.Registry
                 if (projectionError is not null)
                 {
                     return Rejected(m_snapshot.Generation, projectionError);
+                }
+                if (document.GetOrdinaryVersionDiagnostic(WotDocumentKinds.ToDocumentRole(request.Kind)) is
+                    { } versionError)
+                {
+                    return Rejected(m_snapshot.Generation, versionError.Message);
                 }
                 documentId = WotRegistryIdentity.ReadSourceId(document.RootElement);
                 // Admission checked the plan's ordinary root role against the stored TD/TM kind.

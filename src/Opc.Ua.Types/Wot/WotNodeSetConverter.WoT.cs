@@ -216,7 +216,7 @@ namespace Opc.Ua.Wot
             }
             var diagnostics = new List<WotDiagnostic>();
             WotThingCatalog? thingCatalog = null;
-            if (RejectUnresolvedProjectionPlan(document, diagnostics))
+            if (RejectInvalidOrdinaryDocument(document, diagnostics))
             {
                 return new WotConversionResult<UANodeSet>(null, diagnostics);
             }
@@ -1282,7 +1282,7 @@ namespace Opc.Ua.Wot
             options ??= new WotNodeSetConverterOptions();
             options.Validate();
 
-            if (RejectUnresolvedProjectionPlan(document, diagnostics))
+            if (RejectInvalidOrdinaryDocument(document, diagnostics))
             {
                 return null;
             }
@@ -1587,17 +1587,22 @@ namespace Opc.Ua.Wot
             }
         }
 
-        private static bool RejectUnresolvedProjectionPlan(WotDocument document, List<WotDiagnostic> diagnostics)
+        private static bool RejectInvalidOrdinaryDocument(WotDocument document, List<WotDiagnostic> diagnostics)
         {
-            if (!WotProjection.IsProjection(document))
+            if (WotProjection.IsProjection(document))
             {
-                return false;
+                diagnostics.Add(new WotDiagnostic(
+                    WotDiagnosticSeverity.Error,
+                    WotDiagnosticCode.ProjectionManifestInvalid,
+                    "Projection plans must be resolved with WotProjectionResolver before ordinary TD/TM conversion."));
+                return true;
             }
-            diagnostics.Add(new WotDiagnostic(
-                WotDiagnosticSeverity.Error,
-                WotDiagnosticCode.ProjectionManifestInvalid,
-                "Projection plans must be resolved with WotProjectionResolver before ordinary TD/TM conversion."));
-            return true;
+            if (document.GetOrdinaryVersionDiagnostic() is { } error)
+            {
+                diagnostics.Add(error);
+                return true;
+            }
+            return false;
         }
 
         private static UANodeSet? ValidateNativeConsistency(

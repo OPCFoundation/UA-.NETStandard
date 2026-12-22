@@ -193,7 +193,7 @@ namespace Opc.Ua.WotCon.Bindings
             int maxJsonDepth = 64,
             WotBindingSelectionContext? selection = null)
         {
-            return Build(resourceXid, kind, document, maxJsonDepth, selection, null);
+            return FromDocumentBytes(resourceXid, kind, document, maxJsonDepth, selection, null);
         }
 
         /// <summary>
@@ -217,7 +217,9 @@ namespace Opc.Ua.WotCon.Bindings
             {
                 throw new ArgumentNullException(nameof(document));
             }
-            return Build(resourceXid, kind, default, 64, selection, eventSelections, document);
+            WotDocumentKinds.RequireDocument(kind, nameof(kind));
+            EnsureOrdinaryDocument(document, WotDocumentKinds.ToDocumentRole(kind));
+            return Build(resourceXid, kind, document, selection, eventSelections);
         }
 
         /// <summary>
@@ -244,7 +246,7 @@ namespace Opc.Ua.WotCon.Bindings
             int maxJsonDepth = 64,
             WotBindingSelectionContext? selection = null)
         {
-            return Build(resourceXid, kind, document, maxJsonDepth, selection, eventSelections);
+            return FromDocumentBytes(resourceXid, kind, document, maxJsonDepth, selection, eventSelections);
         }
 
         /// <summary>
@@ -294,75 +296,37 @@ namespace Opc.Ua.WotCon.Bindings
                 throw new ArgumentNullException(nameof(thingResolver));
             }
             WotDocumentKinds.RequireDocument(kind, nameof(kind));
-            WotEventSelectionCatalog catalog = await ResolveEventSelectionsAsync(
-                    document, thingResolver, maxJsonDepth, diagnostics, cancellationToken)
+            WotNodeSetConverterOptions options = CreateDocumentOptions(maxJsonDepth);
+            using WotDocument? parsed = ParseForPlanning(document, options);
+            if (parsed is null)
+            {
+                return Build(resourceXid, kind, null, selection, null);
+            }
+            EnsureOrdinaryDocument(parsed, WotDocumentKinds.ToDocumentRole(kind));
+            var resolver = new WotEventSelectionResolver(thingResolver, options);
+            WotConversionResult<WotEventSelectionCatalog> result = await resolver
+                .ResolveAsync(parsed, null, cancellationToken)
                 .ConfigureAwait(false);
-            return Build(resourceXid, kind, document, maxJsonDepth, selection, catalog);
+            if (diagnostics is not null)
+            {
+                foreach (WotDiagnostic diagnostic in result.Diagnostics)
+                {
+                    diagnostics.Add(diagnostic);
+                }
+            }
+            return Build(resourceXid, kind, parsed, selection, result.Value);
         }
 
         /// <summary>
-        /// Resolves the event field selections a document states, so a caller
-        /// that builds its own request can carry the result into it
-        /// (WoT Binding Section 6.1).
+        /// Refuses an invalid ordinary document before form extraction or event resolution.
         /// </summary>
-        /// <param name="document">The UTF-8 document.</param>
-        /// <param name="thingResolver">
-        /// Resolves the sibling documents an EventType reference names.
-        /// </param>
-        /// <param name="maxJsonDepth">The JSON depth bound.</param>
-        /// <param name="diagnostics">
-        /// Receives the diagnostics resolution produced, or <c>null</c> to
-        /// discard them.
-        /// </param>
-        /// <param name="cancellationToken">A cancellation token.</param>
-        /// <returns>
-        /// The resolved catalog, empty where the document states no selection
-        /// or where resolution failed.
-        /// </returns>
-        /// <exception cref="ArgumentNullException">
-        /// Thrown when <paramref name="thingResolver"/> is <c>null</c>.
-        /// </exception>
-        public static async ValueTask<WotEventSelectionCatalog> ResolveEventSelectionsAsync(
-            ReadOnlyMemory<byte> document,
-            IWotThingResolver thingResolver,
-            int maxJsonDepth = 64,
-            IList<WotDiagnostic>? diagnostics = null,
-            CancellationToken cancellationToken = default)
+        /// <exception cref="FormatException">An ordinary TD version object has no instance member.</exception>
+        internal static void EnsureOrdinaryDocument(
+            WotDocument document, WotDocumentKind defaultKind = WotDocumentKind.Unknown)
         {
-            if (thingResolver is null)
+            if (document.GetOrdinaryVersionDiagnostic(defaultKind) is { } error)
             {
-                throw new ArgumentNullException(nameof(thingResolver));
-            }
-            var options = new WotNodeSetConverterOptions();
-            if (maxJsonDepth > 0)
-            {
-                options.MaxJsonDepth = maxJsonDepth;
-            }
-            WotDocument parsed;
-            try
-            {
-                parsed = WotDocument.Parse(document, options);
-            }
-            catch (Exception exception) when (exception is JsonException or FormatException)
-            {
-                // A malformed document produces no forms either, so planning
-                // already reports it; resolution has nothing to add.
-                return WotEventSelectionCatalog.Empty;
-            }
-            using (parsed)
-            {
-                var resolver = new WotEventSelectionResolver(thingResolver, options);
-                WotConversionResult<WotEventSelectionCatalog> result = await resolver
-                    .ResolveAsync(parsed, null, cancellationToken)
-                    .ConfigureAwait(false);
-                if (diagnostics is not null)
-                {
-                    foreach (WotDiagnostic diagnostic in result.Diagnostics)
-                    {
-                        diagnostics.Add(diagnostic);
-                    }
-                }
-                return result.Value ?? WotEventSelectionCatalog.Empty;
+                throw new FormatException(error.Message);
             }
         }
 
@@ -388,16 +352,49 @@ namespace Opc.Ua.WotCon.Bindings
                 LocalVariables.Contains(nodeId);
         }
 
-        private static WotBindingPlanRequest Build(
+        private static WotBindingPlanRequest FromDocumentBytes(
             string resourceXid,
             WoTDocumentKindEnum kind,
             ReadOnlyMemory<byte> document,
             int maxJsonDepth,
             WotBindingSelectionContext? selection,
-            WotEventSelectionCatalog? eventSelections,
-            WotDocument? parsedDocument = null)
+            WotEventSelectionCatalog? eventSelections)
         {
             WotDocumentKinds.RequireDocument(kind, nameof(kind));
+            using WotDocument? parsed = ParseForPlanning(document, CreateDocumentOptions(maxJsonDepth));
+            if (parsed is not null)
+            {
+                EnsureOrdinaryDocument(parsed, WotDocumentKinds.ToDocumentRole(kind));
+            }
+            return Build(resourceXid, kind, parsed, selection, eventSelections);
+        }
+
+        private static WotNodeSetConverterOptions CreateDocumentOptions(int maxJsonDepth)
+        {
+            return new WotNodeSetConverterOptions { MaxJsonDepth = maxJsonDepth <= 0 ? 64 : maxJsonDepth };
+        }
+
+        private static WotDocument? ParseForPlanning(
+            ReadOnlyMemory<byte> document, WotNodeSetConverterOptions options)
+        {
+            try
+            {
+                return WotDocument.Parse(document, options);
+            }
+            catch (Exception exception) when (exception is JsonException or FormatException)
+            {
+                // Malformed JSON cannot supply forms.
+                return null;
+            }
+        }
+
+        private static WotBindingPlanRequest Build(
+            string resourceXid,
+            WoTDocumentKindEnum kind,
+            WotDocument? document,
+            WotBindingSelectionContext? selection,
+            WotEventSelectionCatalog? eventSelections)
+        {
             ImmutableArray<WotAffordanceForm> forms = [];
             ImmutableDictionary<string, WotSecurityDefinition> definitions =
                 ImmutableDictionary<string, WotSecurityDefinition>.Empty;
@@ -405,33 +402,20 @@ namespace Opc.Ua.WotCon.Bindings
             ArrayOf<WotProjectedAffordance> projectedAffordances = [];
             ImmutableHashSet<ExpandedNodeId> localVariables = [];
             string? baseUri = null;
-            try
+            if (document is not null && document.RootElement.ValueKind == JsonValueKind.Object)
             {
-                using WotDocument? owned = parsedDocument is null
-                    ? WotDocument.Parse(document, new WotNodeSetConverterOptions
-                    {
-                        MaxJsonDepth = maxJsonDepth <= 0 ? 64 : maxJsonDepth
-                    })
-                    : null;
-                WotDocument json = parsedDocument ?? owned!;
-                JsonElement root = json.RootElement;
-                if (root.ValueKind == JsonValueKind.Object)
+                JsonElement root = document.RootElement;
+                forms = WotFormExtractor.Extract(
+                    document,
+                    selection?.ProcessingMode == WotBindingProcessingMode.PublishedOneZero);
+                definitions = ReadSecurityDefinitions(root);
+                baseUri = ReadBase(root);
+                prefixes = ReadNamespacePrefixes(root);
+                localVariables = ReadNativeVariableIds(root);
+                if (kind == WoTDocumentKindEnum.ThingDescription)
                 {
-                    forms = WotFormExtractor.Extract(
-                        json,
-                        selection?.ProcessingMode == WotBindingProcessingMode.PublishedOneZero);
-                    definitions = ReadSecurityDefinitions(root);
-                    baseUri = ReadBase(root);
-                    prefixes = ReadNamespacePrefixes(root);
-                    localVariables = ReadNativeVariableIds(root);
-                    if (kind == WoTDocumentKindEnum.ThingDescription)
-                    {
-                        projectedAffordances = WotProjectedAffordance.Extract(json);
-                    }
+                    projectedAffordances = WotProjectedAffordance.Extract(document);
                 }
-            }
-            catch (Exception exception) when (exception is JsonException or FormatException)
-            {
             }
             return new WotBindingPlanRequest(
                 resourceXid, kind, forms, definitions, baseUri, selection, prefixes,

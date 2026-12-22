@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Wot;
 using Opc.Ua.WotCon.Bindings;
 using Opc.Ua.WotCon.Client;
+using Opc.Ua.WotCon.Server;
 using Opc.Ua.WotCon.Server.Registry;
 
 namespace Opc.Ua.WotCon.Tests
@@ -151,6 +154,175 @@ namespace Opc.Ua.WotCon.Tests
                 "document", WoTDocumentKindEnum.All, document, resolver.Object).AsTask(),
                 Throws.TypeOf<ArgumentOutOfRangeException>().With.Property("ParamName").EqualTo("kind"));
             resolver.VerifyNoOtherCalls();
+        }
+
+        /// <summary>
+        /// Exercises the ordinary validator's TD/TM version distinction.
+        /// </summary>
+        [TestCase("Thing", "", true)]
+        [TestCase("Thing", """ "version":{"instance":"1.0.0"}, """, true)]
+        [TestCase("Thing", """ "version":{"instance":"1.0.0","model":"2.0.0"}, """, true)]
+        [TestCase("Thing", """ "version":{"model":"2.0.0"}, """, false)]
+        [TestCase("Thing", """ "version":{}, """, false)]
+        [TestCase("tm:ThingModel", """ "version":{"model":"2.0.0"}, """, true)]
+        [Category("CTT-WOTB-VERSION-101")]
+        public async Task OrdinaryVersionEnvelopeUsesTheDocumentRoleAsync(string role, string version, bool valid)
+        {
+            byte[] content = Encoding.UTF8.GetBytes(VersionedDocument(role, version));
+            using var document = WotDocument.Parse(content);
+            WotConversionResult<Export.UANodeSet> sync = WotNodeSetConverter.ToNodeSetResult(document);
+            WotConversionResult<Export.UANodeSet> asyncResult = await WotNodeSetConverter.ToNodeSetResultAsync(document)
+                .ConfigureAwait(false);
+
+            Assert.That(sync.Value is not null, Is.EqualTo(valid), string.Join("; ", sync.Diagnostics));
+            Assert.That(asyncResult.Value is not null, Is.EqualTo(valid), string.Join("; ", asyncResult.Diagnostics));
+            Assert.That(sync.Diagnostics.Any(value => value.Location?.JsonPointer == "/version/instance"),
+                Is.EqualTo(!valid));
+            Assert.That(asyncResult.Diagnostics.Any(value => value.Location?.JsonPointer == "/version/instance"),
+                Is.EqualTo(!valid));
+            Assert.That(document.Utf8Json.ToArray(), Is.EqualTo(content));
+            if (valid)
+            {
+                WoTDocumentKindEnum kind = role == "Thing"
+                    ? WoTDocumentKindEnum.ThingDescription
+                    : WoTDocumentKindEnum.ThingModel;
+                Assert.That(WotBindingPlanRequest.FromDocument("document", kind, document).Forms,
+                    Has.Length.EqualTo(1));
+            }
+        }
+
+        /// <summary>
+        /// Rejects invalid TDs before event resolution or executable plan creation.
+        /// </summary>
+        [Test]
+        [Category("CTT-WOTB-VERSION-101")]
+        public async Task InvalidOrdinaryTdVersionStopsBeforeResolutionAndPlanningAsync()
+        {
+            var resolver = new Mock<IWotThingResolver>(MockBehavior.Strict);
+            byte[] content = Encoding.UTF8.GetBytes(VersionedDocument(
+                "Thing", """ "version":{"model":"2.0.0"}, """,
+                """ "events":{"alarm":{"tm:ref":"urn:source:event"}}, """));
+            using var document = WotDocument.Parse(content);
+
+            Assert.That(() => WotFormExtractor.Extract(content), Throws.TypeOf<FormatException>()
+                .With.Message.Contains("version.instance"));
+            Assert.That(() => WotBindingPlanRequest.FromDocument(
+                "document", WoTDocumentKindEnum.ThingDescription, document),
+                Throws.TypeOf<FormatException>().With.Message.Contains("version.instance"));
+            Assert.That(() => WotBindingPlanRequest.FromDocument(
+                "document", WoTDocumentKindEnum.ThingDescription, content),
+                Throws.TypeOf<FormatException>().With.Message.Contains("version.instance"));
+            Assert.That(() => WotBindingPlanRequest.FromDocument(
+                "document", WoTDocumentKindEnum.ThingModel, document),
+                Throws.TypeOf<FormatException>().With.Message.Contains("version.instance"));
+            FormatException error = (await Assert.ThrowsAsync<FormatException>(async () =>
+                    await WotBindingPlanRequest.FromDocumentAsync(
+                        "document", WoTDocumentKindEnum.ThingDescription, content, resolver.Object)
+                        .ConfigureAwait(false))
+                .ConfigureAwait(false))!;
+
+            Assert.That(error.Message, Does.Contain("version.instance"));
+            WotConversionResult<Export.UANodeSet> converted = await WotNodeSetConverter.ToNodeSetResultAsync(
+                document, thingResolver: resolver.Object).ConfigureAwait(false);
+            Assert.That(converted.Value, Is.Null);
+            Assert.That(converted.Diagnostics.Single().Location?.JsonPointer, Is.EqualTo("/version/instance"));
+            resolver.VerifyNoOtherCalls();
+        }
+
+        /// <summary>
+        /// Ensures a TD result role does not make a Projection plan an ordinary TD.
+        /// </summary>
+        [Test]
+        [Category("CTT-WOTB-VERSION-101")]
+        public void ProjectionPlanKeepsItsOwnAdmission()
+        {
+            const string text = """
+                {
+                  "@type":["Thing","uav:projection"],
+                  "id":"urn:test:plan",
+                  "version":{"model":"2.0.0"},
+                  "uav:projects":[]
+                }
+                """;
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(text));
+            Assert.That(WotProjection.IsProjection(document), Is.True);
+
+            WotConversionResult<Export.UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
+
+            Assert.That(result.Value, Is.Null);
+            Assert.That(result.Diagnostics.Single().Code, Is.EqualTo(WotDiagnosticCode.ProjectionManifestInvalid));
+            Assert.That(WotFormExtractor.Extract(document.Utf8Json), Is.Empty);
+        }
+
+        /// <summary>
+        /// A host can supply the ordinary document role when the TD omits its root type.
+        /// </summary>
+        [Test]
+        [Category("CTT-WOTB-VERSION-101")]
+        public void RolelessDocumentRequiresExplicitTdAdmissionContext()
+        {
+            const string text = """
+                {"title":"Pump","version":{"model":"2.0.0"}}
+                """;
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(text));
+
+            Assert.That(document.GetOrdinaryVersionDiagnostic(), Is.Null);
+            Assert.That(() => WotBindingPlanRequest.FromDocument(
+                "document", WoTDocumentKindEnum.ThingDescription, document),
+                Throws.TypeOf<FormatException>().With.Message.Contains("version.instance"));
+            Assert.That(WotBindingPlanRequest.FromDocument("document", WoTDocumentKindEnum.ThingModel, document).Kind,
+                Is.EqualTo(WoTDocumentKindEnum.ThingModel));
+        }
+
+        /// <summary>
+        /// Refuses the invalid version before publishing any registry state.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [Category("CTT-WOTB-VERSION-101")]
+        public async Task InvalidOrdinaryTdVersionDoesNotPublishAsync(bool useFluentBuilder)
+        {
+            var services = new ServiceCollection();
+            if (useFluentBuilder)
+            {
+                services.AddOpcUa().AddWotRegistryServer();
+            }
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            using WotRegistryService? direct = useFluentBuilder ? null : new WotRegistryService();
+            IWotRegistryService registry = direct ?? provider.GetRequiredService<IWotRegistryService>();
+            WotRegistrySnapshot before = registry.Current;
+
+            WotRegistryMutationResult result = await registry.UpsertResourceAsync(new WotUpsertResourceRequest
+            {
+                GroupId = "documents",
+                ResourceId = "pump",
+                Kind = WoTDocumentKindEnum.ThingDescription,
+                Content = ByteString.From(Encoding.UTF8.GetBytes(
+                    VersionedDocument("Thing", """ "version":{"model":"2.0.0"}, """)))
+            }).ConfigureAwait(false);
+
+            Assert.That(result.Outcome, Is.EqualTo(WoTOutcomeEnum.Rejected));
+            Assert.That(result.Diagnostics.Single(), Does.Contain("version.instance"));
+            Assert.That(registry.Current, Is.SameAs(before));
+        }
+
+        private static string VersionedDocument(string role, string version, string? extra = null)
+        {
+            return $$$"""
+                {
+                  "@context":["https://www.w3.org/2022/wot/td/v1.1",
+                    {"uav":"http://opcfoundation.org/UA/WoT-Binding/"}],
+                  "@type":"{{{role}}}",
+                  "id":"urn:test:pump",
+                  "title":"Pump",
+                  {{{version}}}
+                  {{{extra}}}
+                  "securityDefinitions":{"none":{"scheme":"nosec"}},
+                  "security":"none",
+                  "properties":{"speed":{"type":"number","readOnly":true,
+                    "forms":[{"href":"https://pump.example/speed","op":"readproperty"}]}}
+                }
+                """;
         }
 
         private static void Construct(string surface, WoTDocumentKindEnum kind)
