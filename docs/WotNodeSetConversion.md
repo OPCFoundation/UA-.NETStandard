@@ -112,6 +112,53 @@ complete CTT case or conformance unit is claimed.
 [wot-c8-source-pin]: https://github.com/OPCF-Members/OPC10100-WoT/blob/6d9d1af97816c60a9ddd0030afd70af4b8b42d20/source/WoT-Projections/ctt-tests.md#ctt-wotb-validation-035
 [wot-c8-source-origin]: https://github.com/OPCF-Members/OPC10100-WoT/blob/6d9d1af97816c60a9ddd0030afd70af4b8b42d20/source/WoT-Projections/ctt-tests.md#ctt-wotp-merge-002
 
+### Captured source admission
+
+An `IWotThingResolver` can use `WotResolverResult.AdmitCapturedIncrementalThing`
+or `WotResolverResult.AdmitCapturedSemVerThing` to check an acquired result.
+Both require the exact binding, trusted publication facts, and original bytes.
+They verify that the source, Thing identifier, and exact revision match and
+check both SHA-256 digests before deciding compatibility. A failure is terminal;
+the check never looks up an alternate version.
+
+The Incremental check applies the required line and optional numeric floor.
+The SemVer check applies the effective precedence floor and caps TD targets at
+the floor's major version, including prereleases of the next major. It does not
+cap TM targets and does not apply the live-selection `AllowPrerelease` option.
+The caller can explicitly reject prerelease captures.
+
+The caller still verifies the manifest, derives occurrence requirements, and
+establishes publication authority. Capture admission does not resolve a channel,
+validate the document, or re-fetch an independently admitted resolved Thing
+Description. The scoped tests do not run the live Refresh procedure:
+
+| Authored case | Exact CU selectors | Scoped checks |
+|---|---|---|
+| [`CTT-WOTC-VERSION-102`][wot-captured-floor-ctt] | `WOTC-VersionLifecycle`, `WOTC-DependencySnapshots`, `WOTC-Refresh` | Expected 3: `CapturedSemVerUsesEffectiveFloorAndOnlyCapsTd` checks the floor and TD cap, including next-major prereleases. Expected 11: `RejectsMalformedOrGeneratedSemVerFloor` checks malformed floor values, not occurrence grammar. |
+| [`CTT-WOTC-VERSION-103`][wot-captured-source-ctt] | `WOTC-Refresh`, `WOTC-DependencySnapshots` | Expected 4–5: `RejectsUnverifiedSemVerCaptureWithoutSubstitution` and `CapturedPrereleaseFollowsPrecedenceAndExplicitCallerAcceptance` check exact identity, digest and caller acceptance. |
+
+[wot-captured-floor-ctt]: https://github.com/OPCF-Members/OPC10100-WoT/blob/6d9d1af97816c60a9ddd0030afd70af4b8b42d20/source/WoT-Connectivity/ctt-tests.md#L3227
+[wot-captured-source-ctt]: https://github.com/OPCF-Members/OPC10100-WoT/blob/6d9d1af97816c60a9ddd0030afd70af4b8b42d20/source/WoT-Connectivity/ctt-tests.md#L3271
+
+### Raw exact replay
+
+`WotResolverResult.AdmitRawExactReplay` is a separate, byte-only check. Supply
+the caller's source-scoped `WotRawReplayPin` (exact Version, SHA-256 digest, or
+both), the independently authenticated source revision and digest, the acquired
+bytes, and the authorization decision for that revision. If both retained pin
+fields are present, both must match. Replay uses no provider and cannot silently
+substitute another revision or source.
+
+Replay does not parse the document, infer a version profile, or apply a floor,
+line, cap, or prerelease requirement. A successful replay result does not waive
+any of the separate capture checks. The Types tests
+`ExactReplayDoesNotWaiveCapturedIncrementalAcceptance` and
+`ExactReplayDoesNotWaiveCapturedSemVerCap` address the replay/acceptance
+distinctions in [`CTT-WOTC-VERSION-102`][wot-captured-floor-ctt] (expected
+results 7, 10 and 13 as applicable) and
+[`CTT-WOTC-VERSION-103`][wot-captured-source-ctt] (expected result 4), not live
+retrieval, Refresh, or service authorization.
+
 ### DataType declaration inputs
 
 Stored definitions can be referenced by graph identity, qualified name, or
