@@ -290,6 +290,13 @@ deployment authorization and an owning transaction or read lease spanning the
 exact four processing documents. Guarded Scene/Binding UA nodes and individually
 verified artifact Versions do not establish that generation.
 
+The server library has an internal, no-I/O wire encoder for a previously admitted
+`json-minimal-dataset` keyframe. It writes the bare JSON payload with the Part 14
+encoder and carries binary CloudEvents context in MQTT 5 properties. It targets
+the OpenUSD Binding's pinned WoT `7c84d94` and CloudEvents `6ac67d40` drafts.
+Encoding does not authorize or activate a publication, deliver MQTT messages,
+or provide subscriber behavior.
+
 ## Samples
 
 * [`MinimalRobotServer`](../samples/Robotics/MinimalRobotServer) — a self-contained server exposing an OPC 40010
