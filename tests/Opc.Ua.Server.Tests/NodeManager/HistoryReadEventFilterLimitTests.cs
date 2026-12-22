@@ -206,7 +206,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 #pragma warning disable CA2000 // The session takes ownership of the saved point.
                         var point = new ContinuationPoint();
 #pragma warning restore CA2000
-                        operationContext.SaveHistoryContinuationPoint(point);
+                        operationContext.SaveHistoryContinuationPointAndWait(point);
                         operation.Result!.ContinuationPoint = point.Id.ToByteArray().ToByteString();
                     }
                 }

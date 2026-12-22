@@ -144,6 +144,17 @@ Restored:
   with an `INodeManagerFactory` on `IStandardServer` and `IOpcUaServerBuilder`.
   A 2.0.3 factory that creates a `CustomNodeManager2` subclass registers
   unchanged.
+- **History continuation points.** `OperationContext.SaveHistoryContinuationPoint`,
+  `RestoreHistoryContinuationPoint` and the static
+  `HistorianDispatcher.ReleaseContinuationPoint`, which block on their `…Async`
+  replacements. The save and restore also keep the static form
+  `HistoryContinuationPointExtensions.SaveHistoryContinuationPoint(context, point)`.
+  With a durable `IHistoryContinuationPointStore` the result can
+  differ from 2.0.3: the save also persists the point, the restore claims a
+  portable point that 2.0.3 returned as `null`, and the release reports
+  `BadContinuationPointInvalid` for a point another server already took. The
+  2.0.3 `ISessionContinuationPoints.SaveHistory` / `RestoreHistory` without a
+  context were already obsolete and are not restored.
 
 Things to know:
 
@@ -155,8 +166,9 @@ Things to know:
   2.1. Lambdas and method groups need no change; code that names one of these
   types needs `using Opc.Ua.Server.Fluent;`. The shim adds only
   `GenericMethodCalledEventHandler`, which 2.1 does not keep.
-- **Sync over async.** `MethodState.Call` blocks on `CallAsync`, and
-  `CreateServerConfiguration` on `CreateServerConfigurationAsync`. Do not call
+- **Sync over async.** `MethodState.Call` blocks on `CallAsync`,
+  `CreateServerConfiguration` on `CreateServerConfigurationAsync`, and the
+  history continuation members on their `…Async` replacements. Do not call
   them on a thread with a single-threaded synchronization context. The same
   holds for `CustomNodeManager2.CreateNode` and for `base` calls in the
   synchronous hooks. The stack does not take `CustomNodeManager2.Lock`; do not

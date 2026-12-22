@@ -429,7 +429,7 @@ namespace Opc.Ua.Redundancy.Server
 
             lock (m_continuationPointLock)
             {
-                string key = ContinuationPointKeyFor(envelope.OwnerSessionId, envelope.Kind, envelope.Id);
+                string key = ContinuationPointKeyFor(envelope.OwnerSessionId, envelope.Id);
                 m_pendingContinuationPointStores[key] = envelope;
                 m_pendingContinuationPointDeletes.Remove(
                     key);
@@ -439,14 +439,14 @@ namespace Opc.Ua.Redundancy.Server
         }
 
         /// <inheritdoc/>
-        public void RemoveContinuationPoint(NodeId ownerSessionId, ContinuationPointKind kind, Guid id)
+        public void RemoveContinuationPoint(NodeId ownerSessionId, Guid id)
         {
             if (ownerSessionId.IsNull)
             {
                 return;
             }
 
-            string key = ContinuationPointKeyFor(ownerSessionId, kind, id);
+            string key = ContinuationPointKeyFor(ownerSessionId, id);
             lock (m_continuationPointLock)
             {
                 m_pendingContinuationPointStores.Remove(key);
@@ -467,10 +467,24 @@ namespace Opc.Ua.Redundancy.Server
             }
 
             var envelopes = new List<ContinuationPointEnvelope>();
+            string prefix = ContinuationPointPrefixFor(ownerSessionId);
+            string legacyHistoryPrefix = prefix + "1/";
+            bool legacyHistoryFound = false;
             await foreach (KeyValuePair<string, ByteString> pair in m_store
-                .ScanAsync(ContinuationPointPrefixFor(ownerSessionId), cancellationToken)
+                .ScanAsync(prefix, cancellationToken)
                 .ConfigureAwait(false))
             {
+                if (pair.Key.StartsWith(legacyHistoryPrefix, StringComparison.Ordinal))
+                {
+                    // History-kind records are no longer written: history continuation points
+                    // are persisted only by IHistoryContinuationPointStore. Drop old ones.
+                    lock (m_continuationPointLock)
+                    {
+                        m_pendingContinuationPointDeletes.Add(pair.Key);
+                    }
+                    legacyHistoryFound = true;
+                    continue;
+                }
                 if (m_protector.TryUnprotect(
                     RecordProtectionContext.Create("subscription-continuation", pair.Key),
                     pair.Value,
@@ -482,6 +496,10 @@ namespace Opc.Ua.Redundancy.Server
                         envelopes.Add(envelope);
                     }
                 }
+            }
+            if (legacyHistoryFound)
+            {
+                SignalDrain();
             }
             return [.. envelopes];
         }
@@ -623,7 +641,6 @@ namespace Opc.Ua.Redundancy.Server
                 {
                     string key = ContinuationPointKeyFor(
                         envelope.OwnerSessionId,
-                        envelope.Kind,
                         envelope.Id);
                     await m_store.SetAsync(
                             key,
@@ -744,7 +761,7 @@ namespace Opc.Ua.Redundancy.Server
                 foreach (ContinuationPointEnvelope envelope in batch.Stores)
                 {
                     m_pendingContinuationPointStores[
-                        ContinuationPointKeyFor(envelope.OwnerSessionId, envelope.Kind, envelope.Id)] = envelope;
+                        ContinuationPointKeyFor(envelope.OwnerSessionId, envelope.Id)] = envelope;
                 }
                 foreach (string key in batch.Deletes)
                 {
@@ -835,16 +852,14 @@ namespace Opc.Ua.Redundancy.Server
         /// Computes the shared-store key for a continuation-point envelope.
         /// </summary>
         /// <param name="ownerSessionId">The session id that owns the continuation point.</param>
-        /// <param name="kind">The continuation-point kind.</param>
         /// <param name="id">The continuation-point identifier.</param>
         /// <returns>The store key.</returns>
         internal static string ContinuationPointKeyFor(
             NodeId ownerSessionId,
-            ContinuationPointKind kind,
             Guid id)
         {
             return ContinuationPointPrefixFor(ownerSessionId) +
-                ((int)kind).ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                BrowseContinuationPointKind.ToString(System.Globalization.CultureInfo.InvariantCulture) +
                 "/" +
                 id.ToString("N", System.Globalization.CultureInfo.InvariantCulture);
         }
@@ -1097,7 +1112,7 @@ namespace Opc.Ua.Redundancy.Server
             encoder.WriteInt32(null, ContinuationPointFormatVersion);
             encoder.WriteByteString(null, ByteString.From(envelope.Id.ToByteArray()));
             encoder.WriteNodeId(null, envelope.OwnerSessionId);
-            encoder.WriteEnumerated(null, envelope.Kind);
+            encoder.WriteInt32(null, BrowseContinuationPointKind);
             encoder.WriteNodeId(null, envelope.BrowseNodeId);
             encoder.WriteBoolean(null, envelope.View != null);
             if (envelope.View != null)
@@ -1160,11 +1175,18 @@ namespace Opc.Ua.Redundancy.Server
                 return null;
             }
 
+            var id = new Guid(idBytes.ToArray());
+            NodeId ownerSessionId = decoder.ReadNodeId(null);
+            if (decoder.ReadInt32(null) != BrowseContinuationPointKind)
+            {
+                // A history-kind record written before history continuation points moved to
+                // IHistoryContinuationPointStore. It never restored a cursor.
+                return null;
+            }
             return new ContinuationPointEnvelope
             {
-                Id = new Guid(idBytes.ToArray()),
-                OwnerSessionId = decoder.ReadNodeId(null),
-                Kind = decoder.ReadEnumerated<ContinuationPointKind>(null),
+                Id = id,
+                OwnerSessionId = ownerSessionId,
                 BrowseNodeId = decoder.ReadNodeId(null),
                 View = decoder.ReadBoolean(null) ? decoder.ReadEncodeable<ViewDescription>(null) : null,
                 MaxResultsToReturn = decoder.ReadUInt32(null),
@@ -1522,6 +1544,11 @@ namespace Opc.Ua.Redundancy.Server
 
         private const int DefinitionSnapshotManifestFormatVersion = 1;
         private const int ContinuationPointFormatVersion = 1;
+
+        /// <summary>
+        /// The kind slot of the record and key; history-kind records (1) are no longer written.
+        /// </summary>
+        private const int BrowseContinuationPointKind = 0;
         private const int LegacyRetransmissionStateFormatVersion = 1;
         private const int RetransmissionStateFormatVersion = 2;
         private const int NotificationMessageFormatVersion = 2;

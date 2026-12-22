@@ -22,26 +22,7 @@ namespace Opc.Ua.Server
     {
         /// <summary>
         /// Saves a history continuation point for the context's HistoryRead request, dropping and disposing the
-        /// oldest when the limit is reached. Ownership transfers to the session when this method is called; the
-        /// point is disposed if it cannot be retained.
-        /// </summary>
-        /// <param name="context">The context passed to the node manager.</param>
-        /// <param name="continuationPoint">The continuation point.</param>
-        /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
-        /// <exception cref="ServiceResultException">The context has no session.</exception>
-        public static void SaveHistoryContinuationPoint(
-            this OperationContext context,
-            IHistoryContinuationPoint continuationPoint)
-        {
-            if (continuationPoint == null)
-            {
-                throw new ArgumentNullException(nameof(continuationPoint));
-            }
-            GetContinuationPointsForSave(context, continuationPoint).SaveHistory(context, continuationPoint);
-        }
-
-        /// <summary>
-        /// Saves and durably mirrors a history continuation point for the context's HistoryRead request.
+        /// oldest when the limit is reached, and durably mirrors it when the session has a history store.
         /// Ownership transfers to the session when this method is called; the point is disposed if it cannot be
         /// retained or persistence fails.
         /// </summary>
@@ -61,25 +42,6 @@ namespace Opc.Ua.Server
             }
             return GetContinuationPointsForSave(context, continuationPoint)
                 .SaveHistoryAsync(context, continuationPoint, cancellationToken);
-        }
-
-        /// <summary>
-        /// Restores and removes an available history continuation point for the context's HistoryRead request.
-        /// The caller must dispose it or save its next page.
-        /// </summary>
-        /// <param name="context">The context passed to the node manager.</param>
-        /// <param name="continuationPoint">The identifier the client returned.</param>
-        /// <returns>The continuation point, or <c>null</c> when it is not held or the context has no session.</returns>
-        /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        public static IHistoryContinuationPoint? RestoreHistoryContinuationPoint(
-            this OperationContext context,
-            ByteString continuationPoint)
-        {
-            if (context == null)
-            {
-                throw new ArgumentNullException(nameof(context));
-            }
-            return context.Session?.ContinuationPoints?.RestoreHistory(context, continuationPoint);
         }
 
         /// <summary>
@@ -129,37 +91,35 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Saves a point locally in a session's store for the HistoryRead flow of an operation, if one is known.
+        /// Saves a point again after its durable save failed: the built-in store keeps it locally without the
+        /// durable history store; a custom store gets one more save.
         /// </summary>
+        /// <remarks>
+        /// The built-in store behind an <see cref="IDelegatingSessionContinuationPoints"/> takes the point
+        /// directly: the wrapper has no member for a local save, and another save through it would only reach
+        /// the durable store that just failed.
+        /// </remarks>
+        /// <returns>
+        /// <c>true</c> when the built-in store kept the point only locally; <c>false</c> when a custom store
+        /// took the point again, which may have persisted it.
+        /// </returns>
         /// <exception cref="ArgumentNullException">
         /// A custom store gets no <paramref name="context"/>; the point is disposed.
         /// </exception>
-        internal static void SaveHistory(
+        internal static async ValueTask<bool> SaveHistoryLocallyAsync(
             ISessionContinuationPoints points,
             OperationContext? context,
             IHistoryContinuationPoint continuationPoint)
         {
-            if (points is SessionContinuationPoints session)
+            if (SessionContinuationPoints.Resolve(points) is { } session)
             {
                 session.SaveHistory(continuationPoint, context?.HistoryFlow ?? default);
-                return;
+                return true;
             }
-            points.SaveHistory(RequireContext(context, continuationPoint), continuationPoint);
-        }
-
-        /// <summary>
-        /// Restores a point from a session's store for the HistoryRead flow of an operation, if one is known.
-        /// </summary>
-        internal static IHistoryContinuationPoint? RestoreHistory(
-            ISessionContinuationPoints? points,
-            OperationContext? context,
-            ByteString continuationPoint)
-        {
-            if (points is SessionContinuationPoints session)
-            {
-                return session.RestoreHistory(continuationPoint, context?.HistoryFlow ?? default);
-            }
-            return context is null ? null : points?.RestoreHistory(context, continuationPoint);
+            await points.SaveHistoryAsync(
+                RequireContext(context, continuationPoint), continuationPoint, CancellationToken.None)
+                .ConfigureAwait(false);
+            return false;
         }
 
         /// <summary>

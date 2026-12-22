@@ -1373,8 +1373,8 @@ namespace Opc.Ua.Server.Tests.FileSystem
             var sessionId = new NodeId(99, 1);
             var store = new Mock<IContinuationPointStore>();
             store.Setup(value => value.RemoveContinuationPoint(
-                    sessionId, ContinuationPointKind.Browse, It.IsAny<Guid>()))
-                .Callback<NodeId, ContinuationPointKind, Guid>((_, _, _) =>
+                    sessionId, It.IsAny<Guid>()))
+                .Callback<NodeId, Guid>((_, _) =>
                 {
                     if (!pauseBeforeTracking)
                     {
@@ -1552,7 +1552,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             host.Verify(value => value.DestroyAddressSpaceAsync(
                 m_manager, It.IsAny<CancellationToken>()), Times.Once);
             store.Verify(value => value.RemoveContinuationPoint(
-                sessionId, ContinuationPointKind.Browse, point.Id), Times.Once);
+                sessionId, point.Id), Times.Once);
             if (pauseBeforeTracking)
             {
                 trackingHost.Verify(value => value.TrackCursorCleanup(It.IsAny<Task>()), Times.Once);

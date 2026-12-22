@@ -69,22 +69,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Test]
         public async Task AdmittedHistoryReadDispatchesAfterGenerationRetiresAsync()
         {
-            var store = new Mock<IContinuationPointStore>();
-            using var harness = new HistoryHarness(maxHistory: 1, store: store.Object);
+            var historyStore = new PortableStore();
+            using var harness = new HistoryHarness(maxHistory: 1, historyStore: historyStore);
             var point = new TrackingPoint();
             ByteString token = ToByteString(point.Id);
             NodeManagerGeneration generation = harness.Master.Generations.GetOrCreate(harness.Manager.Object);
-            using var release = new ManualResetEventSlim();
-            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            store.Setup(value => value.RemoveContinuationPoint(
-                It.IsAny<NodeId>(), ContinuationPointKind.History, point.Id)).Callback(() =>
-                {
-                    entered.TrySetResult(true);
-                    if (!release.Wait(TimeSpan.FromSeconds(60)))
-                    {
-                        throw new TimeoutException("History mirror removal was not released.");
-                    }
-                });
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            historyStore.TakeGate = release;
             int calls = 0;
             harness.Manager.SetupHistoryRead((OperationContext _, HistoryReadDetails _, TimestampsToReturn _, bool _,
                     ArrayOf<HistoryReadValueId> nodes, IList<HistoryReadResult> results,
@@ -95,7 +86,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     errors[0] = ServiceResult.Good;
                     return default;
                 });
-            harness.Points.SaveHistory(point);
+            await harness.Points.SaveHistoryAsync(point).ConfigureAwait(false);
             harness.Points.BindHistoryGeneration(token, generation);
             Task<(ArrayOf<HistoryReadResult> values, ArrayOf<DiagnosticInfo> diagnostics)> reading =
                 Task.Factory.StartNew(
@@ -105,14 +96,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     TaskScheduler.Default).Unwrap();
             try
             {
-                await entered.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                await historyStore.TakeStarted.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
                 generation.Gate.Retire();
                 Task drain = generation.Gate.WaitForDrainAsync();
                 Assert.That(drain.IsCompleted, Is.False);
                 Assert.That(calls, Is.Zero);
                 Assert.That(point.Disposed, Is.False);
 
-                release.Set();
+                release.TrySetResult(true);
                 (ArrayOf<HistoryReadResult> results, _) =
                     await reading.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
                 await drain.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
@@ -122,7 +113,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
             finally
             {
-                release.Set();
+                release.TrySetResult(true);
                 await reading.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
             }
         }
@@ -187,8 +178,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> _,
                     IList<ServiceResult> _, CancellationToken _) =>
                 {
-                    context.SaveHistoryContinuationPoint(failed.Object);
-                    context.SaveHistoryContinuationPoint(other);
+                    context.SaveHistoryContinuationPointAndWait(failed.Object);
+                    context.SaveHistoryContinuationPointAndWait(other);
                     return new ValueTask(Task.FromException(requestFailure));
                 });
 
@@ -227,7 +218,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> results,
                     IList<ServiceResult> _, CancellationToken _) =>
                 {
-                    context.SaveHistoryContinuationPoint(resultPoint.Object);
+                    context.SaveHistoryContinuationPointAndWait(resultPoint.Object);
                     results[0] = new HistoryReadResult { ContinuationPoint = ToByteString(resultPoint.Object.Id) };
                     return new ValueTask(Task.FromException(requestFailure));
                 });
@@ -328,12 +319,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> results,
                     IList<ServiceResult> _, CancellationToken _) =>
                 {
-                    context.SaveHistoryContinuationPoint(original.Object);
+                    context.SaveHistoryContinuationPointAndWait(original.Object);
                     results[0] = new HistoryReadResult { ContinuationPoint = token };
                     if (sameInstance)
                     {
                         Assert.That(
-                            context.RestoreHistoryContinuationPoint(token),
+                            context.RestoreHistoryContinuationPointAndWait(token),
                             Is.SameAs(original.Object));
                     }
                     else
@@ -391,7 +382,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> results,
                     IList<ServiceResult> _, CancellationToken _) =>
                 {
-                    context.SaveHistoryContinuationPoint(original.Object);
+                    context.SaveHistoryContinuationPointAndWait(original.Object);
                     results[0] = new HistoryReadResult { ContinuationPoint = token };
                     return new ValueTask(Task.FromException(requestFailure));
                 });
@@ -438,7 +429,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ArrayOf<HistoryReadValueId> nodes, IList<HistoryReadResult> results,
                     IList<ServiceResult> errors, CancellationToken _) =>
                 {
-                    context.SaveHistoryContinuationPoint(original.Object);
+                    context.SaveHistoryContinuationPointAndWait(original.Object);
                     results[0] = new HistoryReadResult { StatusCode = StatusCodes.Good, ContinuationPoint = token };
                     errors[0] = ServiceResult.Good;
                     Assert.That(context.Session.ContinuationPoints.ReleaseHistory(token), Is.True);
@@ -499,10 +490,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     IList<ServiceResult> errors, CancellationToken _) =>
                 {
                     IHistoryContinuationPoint restored =
-                        context.RestoreHistoryContinuationPoint(token) ??
+                        context.RestoreHistoryContinuationPointAndWait(token) ??
                         throw new InvalidOperationException("The original history point was not restored.");
                     Assert.That(restored, Is.SameAs(original.Object));
-                    context.SaveHistoryContinuationPoint(restored);
+                    context.SaveHistoryContinuationPointAndWait(restored);
                     Assert.That(context.Session.ContinuationPoints.ReleaseHistory(token), Is.True);
                     ExecutionContext.Run(
                         independentContext,
@@ -570,7 +561,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     {
                         entered.TrySetResult(true);
                         await release.Task.ConfigureAwait(false);
-                        context.SaveHistoryContinuationPoint(latePoint);
+                        context.SaveHistoryContinuationPointAndWait(latePoint);
                     });
                     results[0] = new HistoryReadResult { StatusCode = StatusCodes.Good };
                     errors[0] = ServiceResult.Good;
@@ -681,7 +672,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     else if (nodes[ii].NodeId == firstNode)
                     {
                         // The first read's new node, dispatched after the second read started.
-                        context.SaveHistoryContinuationPoint(firstPoint);
+                        context.SaveHistoryContinuationPointAndWait(firstPoint);
                         results[ii] = new HistoryReadResult { StatusCode = StatusCodes.Good, ContinuationPoint = firstToken };
                         errors[ii] = ServiceResult.Good;
                     }
@@ -689,7 +680,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     {
                         secondEntered.TrySetResult(true);
                         await secondGate.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-                        context.SaveHistoryContinuationPoint(secondPoint);
+                        context.SaveHistoryContinuationPointAndWait(secondPoint);
                         results[ii] = new HistoryReadResult { StatusCode = StatusCodes.Good, ContinuationPoint = secondToken };
                         errors[ii] = ServiceResult.Good;
                     }
@@ -886,7 +877,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> results,
                     IList<ServiceResult> _, CancellationToken _) =>
                 {
-                    context.SaveHistoryContinuationPoint(point.Object);
+                    context.SaveHistoryContinuationPointAndWait(point.Object);
                     if (assignResult)
                     {
                         results[0] = new HistoryReadResult { ContinuationPoint = token };
@@ -1110,7 +1101,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     {
                         if (contextBound)
                         {
-                            context.SaveHistoryContinuationPoint(point);
+                            context.SaveHistoryContinuationPointAndWait(point);
                         }
                         else
                         {
@@ -1147,7 +1138,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     new ValueTask(RunWithoutExecutionContextFlowAsync(() =>
                     {
                         restored = contextBound
-                            ? context.RestoreHistoryContinuationPoint(nodesToRead[0].ContinuationPoint)
+                            ? context.RestoreHistoryContinuationPointAndWait(nodesToRead[0].ContinuationPoint)
                             : context.Session.ContinuationPoints.RestoreHistory(nodesToRead[0].ContinuationPoint);
                         restored?.Dispose();
                         results[0] = new HistoryReadResult();
@@ -1268,6 +1259,211 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A node manager that pages through a portable continuation point (one the session persisted in its
+        /// durable history store) gets the point back on the resumed HistoryRead (SS-4).
+        /// </summary>
+        [Test]
+        public async Task ResumedHistoryReadRestoresPortablePointAsync()
+        {
+            var historyStore = new PortableStore();
+            using var harness = new HistoryHarness(maxHistory: 10, historyStore: historyStore);
+            var point = new TrackingPoint();
+            harness.Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+                    ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> results,
+                    IList<ServiceResult> _, CancellationToken cancellationToken) =>
+                    new ValueTask(SaveAsync(context, point, results, cancellationToken)));
+
+            (ArrayOf<HistoryReadResult> first, _) = await harness.ReadAsync(1).ConfigureAwait(false);
+            ByteString token = first[0].ContinuationPoint;
+            Assert.That(token, Is.EqualTo(ToByteString(point.Id)));
+            Assert.That(historyStore.Count, Is.EqualTo(1), "The saved point is portable.");
+
+            IHistoryContinuationPoint? restored = null;
+            harness.Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+                    ArrayOf<HistoryReadValueId> nodesToRead, IList<HistoryReadResult> results,
+                    IList<ServiceResult> _, CancellationToken cancellationToken) =>
+                    new ValueTask(RestoreAsync(
+                        context, nodesToRead[0].ContinuationPoint, results, value => restored = value,
+                        cancellationToken)));
+
+            (ArrayOf<HistoryReadResult> second, _) = await harness.ReadAsync(1, token).ConfigureAwait(false);
+
+            Assert.That(second[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(restored, Is.SameAs(point));
+            Assert.That(historyStore.Count, Is.Zero, "The resumed read claims the durable record.");
+        }
+
+        /// <summary>
+        /// A node manager that restores a portable continuation point from a dispatched HistoryRead callback
+        /// that does not resume it claims the point from the durable store (SS-4: the removed synchronous restore
+        /// dropped portable points here).
+        /// </summary>
+        [Test]
+        public async Task HistoryReadCallbackRestoresPortablePointAsync()
+        {
+            var historyStore = new PortableStore();
+            using var harness = new HistoryHarness(maxHistory: 10, historyStore: historyStore);
+            var point = new TrackingPoint();
+            await harness.Points.SaveHistoryAsync(point).ConfigureAwait(false);
+            Assert.That(historyStore.Count, Is.EqualTo(1), "The saved point is portable.");
+
+            IHistoryContinuationPoint? restored = null;
+            harness.Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+                    ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> results,
+                    IList<ServiceResult> _, CancellationToken cancellationToken) =>
+                    new ValueTask(RestoreAsync(
+                        context, ToByteString(point.Id), results, value => restored = value, cancellationToken)));
+
+            (ArrayOf<HistoryReadResult> read, _) = await harness.ReadAsync(1).ConfigureAwait(false);
+
+            Assert.That(read[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(restored, Is.SameAs(point));
+            Assert.That(historyStore.Count, Is.Zero, "The restore claims the durable record.");
+            Assert.That(harness.Points.RestoreHistory(ToByteString(point.Id)), Is.Null);
+        }
+
+        /// <summary>
+        /// The restore gives the expected result for every kind of history continuation point: local and portable
+        /// points come back, a point still pending persistence and a portable point already claimed by another
+        /// server do not, and no durable record is left behind (SS-4).
+        /// </summary>
+        [TestCase(PointKind.Local, true)]
+        [TestCase(PointKind.Portable, true)]
+        [TestCase(PointKind.PendingPersistence, false)]
+        [TestCase(PointKind.ClaimedElsewhere, false)]
+        public async Task RestoreHandlesEveryPointKindAsync(PointKind kind, bool expectPoint)
+        {
+            var historyStore = new PortableStore();
+            using var harness = new HistoryHarness(
+                maxHistory: 10, historyStore: kind == PointKind.Local ? null : historyStore);
+            var point = new TrackingPoint();
+            Task? pendingSave = null;
+            if (kind == PointKind.PendingPersistence)
+            {
+                historyStore.StoreGate = new TaskCompletionSource<bool>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                pendingSave = harness.Points.SaveHistoryAsync(point).AsTask();
+                await historyStore.StoreStarted.Task.ConfigureAwait(false);
+            }
+            else
+            {
+                await harness.Points.SaveHistoryAsync(point).ConfigureAwait(false);
+            }
+            if (kind == PointKind.ClaimedElsewhere)
+            {
+                historyStore.TakeAll();
+            }
+
+            IHistoryContinuationPoint? restored = await ((ISessionContinuationPoints)harness.Points)
+                .RestoreHistoryAsync(harness.Context, ToByteString(point.Id)).ConfigureAwait(false);
+            if (pendingSave is not null)
+            {
+                historyStore.StoreGate!.TrySetResult(true);
+                await pendingSave.ConfigureAwait(false);
+            }
+
+            Assert.That(restored is not null, Is.EqualTo(expectPoint));
+            Assert.That(
+                historyStore.Count,
+                Is.EqualTo(kind == PointKind.PendingPersistence ? 1 : 0),
+                "Durable records left behind.");
+        }
+
+        /// <summary>
+        /// The historian release claims a portable point before it releases it, so releasing a point another
+        /// server already took is rejected instead of reported as released (SS-4: the removed synchronous release
+        /// skipped the claim).
+        /// </summary>
+        [TestCase(PointKind.Local, true)]
+        [TestCase(PointKind.Portable, true)]
+        [TestCase(PointKind.ClaimedElsewhere, false)]
+        public async Task HistorianReleaseClaimsPortablePointAsync(PointKind kind, bool expectGood)
+        {
+            var historyStore = new PortableStore();
+            using var harness = new HistoryHarness(
+                maxHistory: 10, historyStore: kind == PointKind.Local ? null : historyStore);
+            Opc.Ua.Server.Historian.HistorianContinuationState state = CreateHistorianState(harness);
+            await harness.Points.SaveHistoryAsync(state).ConfigureAwait(false);
+            if (kind == PointKind.ClaimedElsewhere)
+            {
+                historyStore.TakeAll();
+            }
+            var systemContext = new ServerSystemContext(harness.Server, harness.Context);
+            var nodeToRead = new HistoryReadValueId
+            {
+                NodeId = harness.NodeId,
+                ContinuationPoint = ToByteString(state.Id)
+            };
+
+            ServiceResult result = await Opc.Ua.Server.Historian.HistorianDispatcher
+                .ReleaseContinuationPointAsync(systemContext, nodeToRead).ConfigureAwait(false);
+
+            Assert.That(
+                result.StatusCode,
+                Is.EqualTo(expectGood ? StatusCodes.Good : StatusCodes.BadContinuationPointInvalid));
+            Assert.That(historyStore.Count, Is.Zero, "Durable records left behind.");
+        }
+
+        /// <summary>
+        /// The kinds of history continuation point a session can hold.
+        /// </summary>
+        public enum PointKind
+        {
+            /// <summary>Saved without a durable store.</summary>
+            Local,
+
+            /// <summary>Saved and persisted in the durable history store.</summary>
+            Portable,
+
+            /// <summary>Saved, with the durable write still in progress.</summary>
+            PendingPersistence,
+
+            /// <summary>Persisted, then taken from the durable store by another server.</summary>
+            ClaimedElsewhere
+        }
+
+        private static Opc.Ua.Server.Historian.HistorianContinuationState CreateHistorianState(
+            HistoryHarness harness)
+        {
+            return new Opc.Ua.Server.Historian.HistorianContinuationState
+            {
+                Id = Guid.NewGuid(),
+                Provider = new Mock<Opc.Ua.Server.Historian.IHistorianProvider>().Object,
+                Kind = Opc.Ua.Server.Historian.HistorianReadKind.Raw,
+                ResumeToken = new Opc.Ua.Server.Historian.HistorianResumeToken(ByteString.From([1])),
+                NodeId = harness.NodeId
+            };
+        }
+
+        private static async Task SaveAsync(
+            OperationContext context,
+            TrackingPoint point,
+            IList<HistoryReadResult> results,
+            CancellationToken cancellationToken)
+        {
+            await context.SaveHistoryContinuationPointAsync(point, cancellationToken).ConfigureAwait(false);
+            results[0] = new HistoryReadResult
+            {
+                StatusCode = StatusCodes.Good,
+                ContinuationPoint = ToByteString(point.Id)
+            };
+        }
+
+        private static async Task RestoreAsync(
+            OperationContext context,
+            ByteString token,
+            IList<HistoryReadResult> results,
+            Action<IHistoryContinuationPoint?> restored,
+            CancellationToken cancellationToken)
+        {
+            IHistoryContinuationPoint? point = await context
+                .RestoreHistoryContinuationPointAsync(token, cancellationToken).ConfigureAwait(false);
+            restored(point);
+            point?.Dispose();
+            results[0] = new HistoryReadResult { StatusCode = StatusCodes.Good };
+        }
+
+        /// <summary>
         /// Runs a node manager's work on a thread-pool thread without the caller's execution context.
         /// </summary>
         private static Task RunWithoutExecutionContextFlowAsync(Action action)
@@ -1378,13 +1574,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <inheritdoc/>
-            public void SaveHistory(OperationContext context, IHistoryContinuationPoint continuationPoint)
-            {
-                Interlocked.Increment(ref m_historySaves);
-                Inner.SaveHistory(context, continuationPoint);
-            }
-
-            /// <inheritdoc/>
             public ValueTask SaveHistoryAsync(
                 OperationContext context,
                 IHistoryContinuationPoint continuationPoint,
@@ -1392,13 +1581,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 Interlocked.Increment(ref m_historySaves);
                 return Inner.SaveHistoryAsync(context, continuationPoint, cancellationToken);
-            }
-
-            /// <inheritdoc/>
-            public IHistoryContinuationPoint? RestoreHistory(OperationContext context, ByteString continuationPoint)
-            {
-                Interlocked.Increment(ref m_historyRestores);
-                return Inner.RestoreHistory(context, continuationPoint);
             }
 
             /// <inheritdoc/>
@@ -1437,6 +1619,129 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// An in-memory durable history store whose records make saved points portable.
+        /// </summary>
+        private sealed class PortableStore : IHistoryContinuationPointStore
+        {
+            private readonly List<HistoryContinuationPointEnvelope> m_stored = [];
+            private readonly Lock m_lock = new();
+
+            public TaskCompletionSource<bool>? StoreGate { get; set; }
+
+            public TaskCompletionSource<bool> StoreStarted { get; } = new(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public TaskCompletionSource<bool>? TakeGate { get; set; }
+
+            public TaskCompletionSource<bool> TakeStarted { get; } = new(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public int Count
+            {
+                get
+                {
+                    lock (m_lock)
+                    {
+                        return m_stored.Count;
+                    }
+                }
+            }
+
+            /// <summary>
+            /// Removes every record, as another server taking them over would.
+            /// </summary>
+            public void TakeAll()
+            {
+                lock (m_lock)
+                {
+                    m_stored.Clear();
+                }
+            }
+
+            public async ValueTask StoreAsync(
+                HistoryContinuationPointEnvelope envelope,
+                CancellationToken cancellationToken = default)
+            {
+                StoreStarted.TrySetResult(true);
+                if (StoreGate is { } gate)
+                {
+                    await gate.Task.ConfigureAwait(false);
+                }
+                lock (m_lock)
+                {
+                    m_stored.Add(envelope);
+                }
+            }
+
+            public async ValueTask<bool> TryTakeAsync(
+                NodeId ownerSessionId,
+                Guid id,
+                CancellationToken cancellationToken = default)
+            {
+                // A real store goes to the network; complete asynchronously like one.
+                await Task.Yield();
+                TakeStarted.TrySetResult(true);
+                if (TakeGate is { } gate)
+                {
+                    await gate.Task.ConfigureAwait(false);
+                }
+                lock (m_lock)
+                {
+                    return m_stored.RemoveAll(
+                        envelope => envelope.OwnerSessionId == ownerSessionId && envelope.Id == id) != 0;
+                }
+            }
+
+            public void ScheduleRemove(NodeId ownerSessionId, Guid id)
+            {
+                lock (m_lock)
+                {
+                    m_stored.RemoveAll(
+                        envelope => envelope.OwnerSessionId == ownerSessionId && envelope.Id == id);
+                }
+            }
+
+            public ValueTask<ArrayOf<HistoryContinuationPointEnvelope>> LoadAsync(
+                NodeId ownerSessionId,
+                CancellationToken cancellationToken = default)
+            {
+                lock (m_lock)
+                {
+                    return new ValueTask<ArrayOf<HistoryContinuationPointEnvelope>>(
+                        m_stored.FindAll(envelope => envelope.OwnerSessionId == ownerSessionId).ToArrayOf());
+                }
+            }
+        }
+
+        /// <summary>
+        /// Encodes every point as an opaque portable payload.
+        /// </summary>
+        private sealed class PortableCodec : IHistoryContinuationPointCodec
+        {
+            public ValueTask<HistoryContinuationPointEnvelope?> EncodeAsync(
+                NodeId ownerSessionId,
+                IHistoryContinuationPoint continuationPoint,
+                CancellationToken cancellationToken)
+            {
+                return new ValueTask<HistoryContinuationPointEnvelope?>(new HistoryContinuationPointEnvelope
+                {
+                    Id = continuationPoint.Id,
+                    OwnerSessionId = ownerSessionId,
+                    CodecId = "test",
+                    CodecVersion = 1,
+                    Payload = ByteString.From([1])
+                });
+            }
+
+            public ValueTask<IHistoryContinuationPoint?> DecodeAsync(
+                HistoryContinuationPointEnvelope envelope,
+                CancellationToken cancellationToken)
+            {
+                return new ValueTask<IHistoryContinuationPoint?>((IHistoryContinuationPoint?)null);
+            }
+        }
+
+        /// <summary>
         /// Supplies a master manager with one mocked node manager and a session continuation store.
         /// </summary>
         private sealed class HistoryHarness : IDisposable
@@ -1444,9 +1749,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <param name="maxHistory">The session's history continuation point limit.</param>
             /// <param name="store">The persistence store, or null.</param>
             /// <param name="wrapped">Whether the session exposes the built-in store through a wrapper.</param>
-            public HistoryHarness(int maxHistory, IContinuationPointStore? store = null, bool wrapped = false)
+            /// <param name="historyStore">The durable store that makes saved points portable, or null.</param>
+            public HistoryHarness(
+                int maxHistory,
+                IContinuationPointStore? store = null,
+                bool wrapped = false,
+                IHistoryContinuationPointStore? historyStore = null)
             {
                 Mock<IServerInternal> server = DeterministicServerMock.Create(out m_queues);
+                Server = server.Object;
                 var serverNodeManager = new Mock<IServerNodeManager>();
                 serverNodeManager.SetupGet(value => value.Diagnostics).Returns(server.Object.Diagnostics);
                 serverNodeManager.SetupGet(value => value.Capabilities).Returns(server.Object.Capabilities);
@@ -1469,7 +1780,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     server.Object,
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                     Manager.Object);
-                Points = new SessionContinuationPoints(() => new NodeId(99, 1), 10, maxHistory, store);
+                Points = historyStore is null
+                    ? new SessionContinuationPoints(() => new NodeId(99, 1), 10, maxHistory, store)
+                    : new SessionContinuationPoints(
+                        () => new NodeId(99, 1),
+                        10,
+                        maxHistory,
+                        store,
+                        historyStore,
+                        new PortableCodec(),
+                        new NamespaceTable());
                 var session = new Mock<ISession>();
                 session.SetupGet(value => value.EffectiveIdentity).Returns(new UserIdentity());
                 Wrapper = wrapped ? new ForwardingContinuationPoints(Points) : null;
@@ -1480,6 +1800,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             public Mock<IAsyncNodeManager> Manager { get; } = new();
+
+            public IServerInternal Server { get; }
+
+            /// <summary>
+            /// Gets the node the harness reads.
+            /// </summary>
+            public NodeId NodeId => m_nodeId;
 
             public MasterNodeManager Master { get; }
 
