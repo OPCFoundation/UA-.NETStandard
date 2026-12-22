@@ -33,13 +33,13 @@ namespace Opc.Ua.Server.Tests
             await m_fixture.StopAsync().ConfigureAwait(false);
         }
 
-        private async Task<(RequestHeader requestHeader, SecureChannelContext secureChannelContext, ISession session)>
+        private async Task<(RequestHeader requestHeader, SecureChannelContext secureChannelContext, Session session)>
             CreateAndActivateAsync(string sessionName)
         {
             (RequestHeader requestHeader, SecureChannelContext secureChannelContext) =
                 await m_server.CreateAndActivateSessionAsync(sessionName).ConfigureAwait(false);
 
-            ISession session = m_server.CurrentInstance.SessionManager.GetSession(requestHeader.AuthenticationToken)!;
+            Session session = (Session)m_server.CurrentInstance.SessionManager.GetSession(requestHeader.AuthenticationToken)!;
             Assert.That(session, Is.Not.Null, $"Session '{sessionName}' should exist after create/activate.");
 
             return (requestHeader, secureChannelContext, session);
@@ -48,7 +48,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task HasExpiredReturnsFalseForFreshlyActivatedSessionAsync()
         {
-            (_, _, ISession session) = await CreateAndActivateAsync("HasExpiredFresh").ConfigureAwait(false);
+            (_, _, Session session) = await CreateAndActivateAsync("HasExpiredFresh").ConfigureAwait(false);
 
             Assert.That(session.HasExpired, Is.False,
                 "A session that was just activated should not be expired.");
@@ -57,7 +57,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task IsSecureChannelValidReturnsTrueForCurrentChannelIdAsync()
         {
-            (_, SecureChannelContext channelCtx, ISession session) =
+            (_, SecureChannelContext channelCtx, Session session) =
                 await CreateAndActivateAsync("IsChannelValidTrue").ConfigureAwait(false);
 
             Assert.That(session.IsSecureChannelValid(channelCtx.SecureChannelId), Is.True);
@@ -66,7 +66,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task IsSecureChannelValidReturnsFalseForDifferentChannelIdAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("IsChannelValidFalse").ConfigureAwait(false);
 
             Assert.That(session.IsSecureChannelValid("totally-wrong-channel-id"), Is.False);
@@ -75,7 +75,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task IsSecureChannelValidReturnsFalseForEmptyStringAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("IsChannelValidEmpty").ConfigureAwait(false);
 
             Assert.That(session.IsSecureChannelValid(string.Empty), Is.False);
@@ -84,7 +84,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task ActivatedIsTrueAfterCreateAndActivateSessionAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("ActivatedFlag").ConfigureAwait(false);
 
             Assert.That(session.Activated, Is.True);
@@ -93,7 +93,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task UpdateLocaleIdsReturnsTrueWhenLocalesChangeAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("UpdateLocales").ConfigureAwait(false);
 
             bool changed = session.UpdateLocaleIds(["en-US", "de-DE"]);
@@ -104,7 +104,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task UpdateLocaleIdsReturnsFalseWhenSameLocalesAppliedTwiceAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("UpdateLocalesSame").ConfigureAwait(false);
 
             session.UpdateLocaleIds(["en-US"]);
@@ -116,7 +116,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task PreferredLocalesUpdatedAfterUpdateLocaleIdsAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("UpdateLocalesPreferred").ConfigureAwait(false);
 
             session.UpdateLocaleIds(["fr-FR", "it-IT"]);
@@ -129,7 +129,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task UpdateLocaleIdsWithEmptyArrayReturnsExpectedResultAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("UpdateLocalesEmpty").ConfigureAwait(false);
 
             session.UpdateLocaleIds(["en-US"]);
@@ -147,7 +147,7 @@ namespace Opc.Ua.Server.Tests
                 await m_server.CreateAndActivateSessionAsync(
                     "FirstActivationNoLocales",
                     localeIds: []).ConfigureAwait(false);
-            ISession session = m_server.CurrentInstance.SessionManager
+            Session session = (Session)m_server.CurrentInstance.SessionManager
                 .GetSession(requestHeader.AuthenticationToken)!;
 
             Assert.That(session.PreferredLocales, Is.Not.Null.And.Empty);
@@ -159,7 +159,7 @@ namespace Opc.Ua.Server.Tests
                 await m_server.CreateAndActivateSessionAsync(
                     "ReactivateKeepsLocales",
                     localeIds: ["de-DE", "en-US"]).ConfigureAwait(false);
-            ISession session = m_server.CurrentInstance.SessionManager
+            Session session = (Session)m_server.CurrentInstance.SessionManager
                 .GetSession(requestHeader.AuthenticationToken)!;
 
             // Part 4 §5.7.3.2: an empty localeIds list keeps the current LocaleIds.
@@ -182,7 +182,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task SaveAndRestoreContinuationPointPreservesThePointAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("SaveRestoreContinuation").ConfigureAwait(false);
 
             using var continuationPoint = new ContinuationPoint
@@ -202,7 +202,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task RestoreContinuationPointReturnsNullForUnknownIdAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("RestoreUnknownContinuation").ConfigureAwait(false);
 
             byte[] unknownId = Guid.NewGuid().ToByteArray();
@@ -214,7 +214,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task RestoreContinuationPointReturnsNullForShortByteStringAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("RestoreShortContinuation").ConfigureAwait(false);
 
             // Continuation point IDs must be 16 bytes (Guid); shorter input returns null
@@ -227,7 +227,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task RestoreContinuationPointRemovesItFromSessionAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("RestoreRemovesContinuation").ConfigureAwait(false);
 
             using var cp = new ContinuationPoint { Id = Guid.NewGuid() };
@@ -246,7 +246,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task SaveContinuationPointThrowsForNullAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("SaveNullContinuation").ConfigureAwait(false);
 
             Assert.That(
@@ -257,7 +257,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task SaveAndRestoreHistoryContinuationPointPreservesValueAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("SaveRestoreHistory").ConfigureAwait(false);
 
             var id = Guid.NewGuid();
@@ -273,7 +273,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task RestoreHistoryContinuationPointReturnsNullForUnknownIdAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("RestoreUnknownHistory").ConfigureAwait(false);
 
             byte[] unknownId = Guid.NewGuid().ToByteArray();
@@ -285,7 +285,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task RestoreHistoryContinuationPointReturnsNullForShortByteStringAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("RestoreShortHistory").ConfigureAwait(false);
 
             // Must be 16 bytes (Guid size); shorter returns null
@@ -298,7 +298,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task RestoreHistoryContinuationPointRemovesItFromSessionAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("RestoreRemovesHistory").ConfigureAwait(false);
 
             var id = Guid.NewGuid();
@@ -317,7 +317,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task SaveHistoryContinuationPointThrowsForNullValueAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("SaveNullHistory").ConfigureAwait(false);
 
             Assert.That(
@@ -328,7 +328,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task LastContactTickCountIsPopulatedAfterActivationAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("LastContactTick").ConfigureAwait(false);
 
             Assert.That(session.LastContactTickCount, Is.GreaterThan(0L));
@@ -339,7 +339,7 @@ namespace Opc.Ua.Server.Tests
         {
             DateTime before = DateTime.UtcNow.AddSeconds(-1);
 
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("ClientLastContactTime").ConfigureAwait(false);
 
             DateTime after = DateTime.UtcNow.AddSeconds(1);
@@ -351,7 +351,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task ValidateRequestThrowsBadSecureChannelIdInvalidForWrongChannelAsync()
         {
-            (RequestHeader requestHeader, _, ISession session) =
+            (RequestHeader requestHeader, _, Session session) =
                 await CreateAndActivateAsync("ValidateRequestWrongChannel").ConfigureAwait(false);
 
             var badChannelContext = new SecureChannelContext(
@@ -369,7 +369,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task ValidateRequestThrowsArgumentNullExceptionForNullRequestHeaderAsync()
         {
-            (_, SecureChannelContext channelCtx, ISession session) =
+            (_, SecureChannelContext channelCtx, Session session) =
                 await CreateAndActivateAsync("ValidateRequestNullHeader").ConfigureAwait(false);
 
             Assert.That(
@@ -380,7 +380,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task ValidateRequestIncrementsWriteCountDiagnosticsAsync()
         {
-            (RequestHeader requestHeader, SecureChannelContext channelCtx, ISession session) =
+            (RequestHeader requestHeader, SecureChannelContext channelCtx, Session session) =
                 await CreateAndActivateAsync("ValidateRequestWriteCount").ConfigureAwait(false);
 
             uint before = session.ReadDiagnostics(d => d.WriteCount.TotalCount);
@@ -394,7 +394,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task ValidateRequestIncrementsBrowseCountDiagnosticsAsync()
         {
-            (RequestHeader requestHeader, SecureChannelContext channelCtx, ISession session) =
+            (RequestHeader requestHeader, SecureChannelContext channelCtx, Session session) =
                 await CreateAndActivateAsync("ValidateRequestBrowseCount").ConfigureAwait(false);
 
             uint before = session.ReadDiagnostics(d => d.BrowseCount.TotalCount);
@@ -408,7 +408,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task ValidateRequestIncrementsTranslateBrowsePathsCountDiagnosticsAsync()
         {
-            (RequestHeader requestHeader, SecureChannelContext channelCtx, ISession session) =
+            (RequestHeader requestHeader, SecureChannelContext channelCtx, Session session) =
                 await CreateAndActivateAsync("ValidateRequestTranslateCount").ConfigureAwait(false);
 
             uint before = session.ReadDiagnostics(d => d.TranslateBrowsePathsToNodeIdsCount.TotalCount);
@@ -422,7 +422,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task ValidateRequestIncrementsTotalRequestCountForAllTypesAsync()
         {
-            (RequestHeader requestHeader, SecureChannelContext channelCtx, ISession session) =
+            (RequestHeader requestHeader, SecureChannelContext channelCtx, Session session) =
                 await CreateAndActivateAsync("ValidateRequestTotalCount").ConfigureAwait(false);
 
             uint before = session.ReadDiagnostics(d => d.TotalRequestCount.TotalCount);
@@ -437,7 +437,7 @@ namespace Opc.Ua.Server.Tests
         public async Task SessionDiagnosticsSessionNameMatchesProvidedNameAsync()
         {
             const string sessionName = "DiagnosticsNameTest";
-            (_, _, ISession session) = await CreateAndActivateAsync(sessionName).ConfigureAwait(false);
+            (_, _, Session session) = await CreateAndActivateAsync(sessionName).ConfigureAwait(false);
 
             Assert.That(session.ReadDiagnostics(d => d.SessionName), Is.EqualTo(sessionName));
         }
@@ -445,7 +445,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task SessionDiagnosticsActualSessionTimeoutIsPositiveAsync()
         {
-            (_, _, ISession session) =
+            (_, _, Session session) =
                 await CreateAndActivateAsync("DiagnosticsTimeout").ConfigureAwait(false);
 
             Assert.That(session.ReadDiagnostics(d => d.ActualSessionTimeout), Is.GreaterThan(0.0));

@@ -109,7 +109,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     await Task.Yield();
                     if (ReferenceEquals(((ServerSystemContext)context).OperationContext!.Session,
-                        harness.First.Session.Object))
+                        harness.First.Session))
                     {
                         throw new InvalidOperationException("test policy failure");
                     }
@@ -133,7 +133,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await using var harness = new Harness();
             await harness.InitializeAsync().ConfigureAwait(false);
             harness.Node.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
-            harness.First.Session.SetupGet(value => value.EndpointDescription).Returns((EndpointDescription)null!);
+            // a session always has an endpoint; an item without a session has none.
+            harness.First.Item.SetupGet(value => value.Session).Returns((ISession)null!);
             Receiver second = harness.AddReceiver(2);
 
             await harness.EnqueueAsync().ConfigureAwait(false);
@@ -817,17 +818,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var identity = new Mock<IUserIdentity>();
                 identity.SetupGet(value => value.GrantedRoleIds).Returns([ObjectIds.WellKnownRole_Anonymous]);
                 var endpoint = new EndpointDescription { SecurityMode = MessageSecurityMode.SignAndEncrypt };
-                var session = new Mock<ISession>();
-                session.SetupGet(value => value.Id).Returns(new NodeId(id, 1));
-                session.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
-                session.SetupGet(value => value.EndpointDescription).Returns(endpoint);
+                Opc.Ua.Server.Session session = RuntimeSessions.Create(identity.Object, new NodeId(id, 1), endpoint);
                 var item = new Mock<ISampledDataChangeMonitoredItem>();
                 item.SetupGet(value => value.Id).Returns(id);
                 item.SetupGet(value => value.NodeId).Returns(Node.NodeId);
                 item.SetupGet(value => value.AttributeId).Returns(Attributes.Value);
                 item.SetupGet(value => value.IndexRange).Returns(NumericRange.Null);
                 item.SetupGet(value => value.DataEncoding).Returns(QualifiedName.Null);
-                item.SetupGet(value => value.Session).Returns(session.Object);
+                item.SetupGet(value => value.Session).Returns(session);
                 item.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
                 var values = new ConcurrentQueue<DataValue>();
                 item.Setup(value => value.QueueValue(It.Ref<DataValue>.IsAny, It.IsAny<ServiceResult>()))
@@ -898,7 +896,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// Captures one modeled subscriber's current endpoint and observed notifications.
         /// </summary>
         private sealed record Receiver(
-            Mock<ISession> Session,
+            Opc.Ua.Server.Session Session,
             Mock<ISampledDataChangeMonitoredItem> Item,
             EndpointDescription Endpoint,
             ConcurrentQueue<DataValue> Values);

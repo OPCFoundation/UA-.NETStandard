@@ -5434,13 +5434,9 @@ namespace Opc.Ua.Server.Tests
                     DiscardOldest = true
                 }
             };
-            var identity = new Mock<IUserIdentity>();
-            var session = new Mock<ISession>();
-            session.SetupGet(item => item.Identity).Returns(identity.Object);
-            session.SetupGet(item => item.EffectiveIdentity).Returns(identity.Object);
-            session.SetupGet(item => item.PreferredLocales).Returns([]);
+            ISession session = TestSessions.Create(manager.Server, new UserIdentity());
             using var context = new OperationContext(
-                new RequestHeader(), null!, RequestType.CreateMonitoredItems, RequestLifetime.None, session.Object);
+                new RequestHeader(), null!, RequestType.CreateMonitoredItems, RequestLifetime.None, session);
             var errors = new ServiceResult[1];
             var filterErrors = new MonitoringFilterResult[1];
             var items = new IMonitoredItem[1];
@@ -5629,14 +5625,11 @@ namespace Opc.Ua.Server.Tests
             bool durable = false,
             NodeManagerGeneration? sourceGeneration = null)
         {
-            var identity = new Mock<IUserIdentity>();
-            var session = new Mock<ISession>();
-            session.SetupGet(value => value.Identity).Returns(identity.Object);
-            session.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
-            session.SetupGet(value => value.PreferredLocales).Returns([]);
+            var identity = new UserIdentity();
+            ISession session = TestSessions.Create(server, identity);
             var subscription = new Mock<ISubscription>();
-            subscription.SetupGet(value => value.Session).Returns(session.Object);
-            subscription.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
+            subscription.SetupGet(value => value.Session).Returns(session);
+            subscription.SetupGet(value => value.EffectiveIdentity).Returns(identity);
 
             return new DataChangeMonitoredItem(
                 server,
@@ -5675,14 +5668,11 @@ namespace Opc.Ua.Server.Tests
             NodeId nodeId,
             uint id = 2)
         {
-            var identity = new Mock<IUserIdentity>();
-            var session = new Mock<ISession>();
-            session.SetupGet(value => value.Identity).Returns(identity.Object);
-            session.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
-            session.SetupGet(value => value.PreferredLocales).Returns([]);
+            var identity = new UserIdentity();
+            ISession session = TestSessions.Create(server, identity);
             var subscription = new Mock<ISubscription>();
-            subscription.SetupGet(value => value.Session).Returns(session.Object);
-            subscription.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
+            subscription.SetupGet(value => value.Session).Returns(session);
+            subscription.SetupGet(value => value.EffectiveIdentity).Returns(identity);
             var filter = new EventFilter();
 
             return new EventMonitoredItem(

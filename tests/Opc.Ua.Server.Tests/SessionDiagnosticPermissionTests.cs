@@ -60,7 +60,7 @@ namespace Opc.Ua.Server.Tests
                 await server.CreateAndActivateSessionAsync("DiagnosticPermission").ConfigureAwait(false);
             try
             {
-                ISession session = server.CurrentInstance.SessionManager.GetSession(header.AuthenticationToken)!;
+                var session = (Session)server.CurrentInstance.SessionManager.GetSession(header.AuthenticationToken)!;
                 var identity = new Mock<IUserIdentity>();
                 ArrayOf<NodeId> roles = role switch
                 {
@@ -88,7 +88,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(validated & ~DiagnosticsMasks.UserPermissionAdditionalInfo, Is.EqualTo(mask));
                 header.ReturnDiagnostics = (uint)(mask |
                     (forged ? DiagnosticsMasks.UserPermissionAdditionalInfo : DiagnosticsMasks.None));
-                using OperationContext admitted = await server.CurrentInstance.SessionManager.ValidateRequestAsync(
+                using OperationContext admitted = await Opc.Ua.Server.SessionManager.Require(server.CurrentInstance.SessionManager).ValidateRequestAsync(
                     header, channel, RequestType.Read, RequestLifetime.None).ConfigureAwait(false);
                 Assert.That((admitted.DiagnosticsMask & DiagnosticsMasks.UserPermissionAdditionalInfo) != 0,
                     Is.EqualTo(authorized));
@@ -169,7 +169,7 @@ namespace Opc.Ua.Server.Tests
                     "wrong-channel", channel.EndpointDescription, channel.MessageEncoding);
                 ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 {
-                    using OperationContext context = await server.CurrentInstance.SessionManager.ValidateRequestAsync(
+                    using OperationContext context = await Opc.Ua.Server.SessionManager.Require(server.CurrentInstance.SessionManager).ValidateRequestAsync(
                         header, invalidChannel, RequestType.Read, RequestLifetime.None).ConfigureAwait(false);
                 });
 
@@ -237,7 +237,7 @@ namespace Opc.Ua.Server.Tests
                 await server.CreateAndActivateSessionAsync("NullDiagnosticHeader").ConfigureAwait(false);
             try
             {
-                ISession session = server.CurrentInstance.SessionManager.GetSession(header.AuthenticationToken)!;
+                var session = (Session)server.CurrentInstance.SessionManager.GetSession(header.AuthenticationToken)!;
                 Assert.Throws<ArgumentNullException>(() => session.ValidateDiagnosticInfo(null!));
             }
             finally
