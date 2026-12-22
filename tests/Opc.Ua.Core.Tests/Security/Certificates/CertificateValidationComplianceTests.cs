@@ -235,9 +235,10 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
 #endif
         }
 
-        private static Task<CertificateValidationResult> ValidateAsync(CertificateManager validator, Certificate certificate)
+        private static async Task<CertificateValidationResult> ValidateAsync(CertificateManager validator, Certificate certificate)
         {
-            return validator.ValidateAsync(Certificate.FromRawData(certificate.RawData), ct: CancellationToken.None);
+            using Certificate publicOnly = Certificate.FromRawData(certificate.RawData);
+            return await validator.ValidateAsync(publicOnly, ct: CancellationToken.None).ConfigureAwait(false);
         }
 
         private static async Task AddAsync(ICertificateStore store, Certificate certificate, X509CRL? crl)

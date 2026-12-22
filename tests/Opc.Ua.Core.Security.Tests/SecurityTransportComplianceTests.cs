@@ -261,8 +261,9 @@ namespace Opc.Ua.Core.Security.Tests
             using Certificate userCertificate = CreateUserCertificate();
             CertificateTrustList trustedUsers = ServerFixture.Config.SecurityConfiguration.TrustedUserCertificates!;
             using (ICertificateStore store = trustedUsers.OpenStore(Telemetry))
+            using (Certificate publicOnly = Certificate.FromRawData(userCertificate.RawData))
             {
-                await store.AddAsync(Certificate.FromRawData(userCertificate.RawData)).ConfigureAwait(false);
+                await store.AddAsync(publicOnly).ConfigureAwait(false);
             }
 
             var identities = new IUserIdentity[]
