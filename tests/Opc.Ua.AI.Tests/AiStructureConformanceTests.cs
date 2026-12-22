@@ -20,7 +20,7 @@ namespace Opc.Ua.AI.Tests
     /// </summary>
     [TestFixture]
     [Category("AIModelManagement")]
-    public sealed class AiStructureConformanceTests
+    public sealed partial class AiStructureConformanceTests
     {
         [Test]
         [Explicit("Requires the frozen normative NodeSet, not the SDK's generated model input.")]
@@ -189,6 +189,40 @@ namespace Opc.Ua.AI.Tests
 
         private static Shape[] LoadFrozen(string path)
         {
+            (XElement root, NamespaceTable namespaces, Func<string, ModelId> resolve) = ReadFrozenNodeSet(path);
+            return LoadFrozen(root, namespaces, resolve);
+        }
+
+        private static Shape[] LoadFrozen(XElement root, NamespaceTable namespaces, Func<string, ModelId> resolve)
+        {
+            XNamespace ns = root.Name.Namespace;
+            Shape[] shapes = root.Elements(ns + "UADataType")
+                .Where(type => type.Elements(ns + "References").Elements(ns + "Reference").Any(reference =>
+                    (bool?)reference.Attribute("IsForward") == false &&
+                    resolve(Required(reference, "ReferenceType")) == Core(45) &&
+                    resolve(reference.Value) == Core(22)))
+                .Select(type =>
+                {
+                    ModelId id = resolve(Required(type, "NodeId"));
+                    QualifiedName name = QualifiedName.Parse(Required(type, "BrowseName"));
+                    Assert.That(namespaces.GetString(name.NamespaceIndex), Is.EqualTo(id.NamespaceUri));
+                    XElement[] members = type.Elements(ns + "Definition").Single().Elements(ns + "Field").ToArray();
+                    Field[] fields = members
+                        .Select(field => new Field(Required(field, "Name"), resolve(Required(field, "DataType")),
+                            int.Parse((string?)field.Attribute("ValueRank") ?? "-1", CultureInfo.InvariantCulture)))
+                        .ToArray();
+                    return new Shape(id, name.Name ?? throw new AssertionException($"Missing BrowseName for {id}."),
+                        fields, members.Select(field => (string?)field.Attribute("ArrayDimensions")).ToArray());
+                })
+                .ToArray();
+            Assert.That(shapes.Select(shape => shape.Name), Is.EquivalentTo(kStructureNames));
+            Assert.That(shapes.Select(shape => shape.Id.NamespaceUri), Is.All.EqualTo(kAiUri));
+            return shapes;
+        }
+
+        private static (XElement Root, NamespaceTable Namespaces, Func<string, ModelId> Resolve) ReadFrozenNodeSet(
+            string path)
+        {
             byte[] xml = File.ReadAllBytes(path);
             Assert.That(Convert.ToHexString(SHA256.HashData(xml)), Is.EqualTo(kFrozenSha256),
                 "Expected the normative AI NodeSet pinned by OPC12000-Metaverse ae2cf440.");
@@ -208,28 +242,7 @@ namespace Opc.Ua.AI.Tests
             ModelId Resolve(string id) =>
                 Qualify(NodeId.Parse(aliases.TryGetValue(id, out string? target) ? target : id), namespaces);
 
-            Shape[] shapes = root.Elements(ns + "UADataType")
-                .Where(type => type.Elements(ns + "References").Elements(ns + "Reference").Any(reference =>
-                    (bool?)reference.Attribute("IsForward") == false &&
-                    Resolve(Required(reference, "ReferenceType")) == Core(45) &&
-                    Resolve(reference.Value) == Core(22)))
-                .Select(type =>
-                {
-                    ModelId id = Resolve(Required(type, "NodeId"));
-                    QualifiedName name = QualifiedName.Parse(Required(type, "BrowseName"));
-                    Assert.That(namespaces.GetString(name.NamespaceIndex), Is.EqualTo(id.NamespaceUri));
-                    XElement[] members = type.Elements(ns + "Definition").Single().Elements(ns + "Field").ToArray();
-                    Field[] fields = members
-                        .Select(field => new Field(Required(field, "Name"), Resolve(Required(field, "DataType")),
-                            int.Parse((string?)field.Attribute("ValueRank") ?? "-1", CultureInfo.InvariantCulture)))
-                        .ToArray();
-                    return new Shape(id, name.Name ?? throw new AssertionException($"Missing BrowseName for {id}."),
-                        fields, members.Select(field => (string?)field.Attribute("ArrayDimensions")).ToArray());
-                })
-                .ToArray();
-            Assert.That(shapes.Select(shape => shape.Name), Is.EquivalentTo(kStructureNames));
-            Assert.That(shapes.Select(shape => shape.Id.NamespaceUri), Is.All.EqualTo(kAiUri));
-            return shapes;
+            return (root, namespaces, Resolve);
         }
 
         private static void AssertFields(string name, Field[] expected, Field[] observed)
