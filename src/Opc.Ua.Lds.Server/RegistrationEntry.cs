@@ -75,5 +75,11 @@ namespace Opc.Ua.Lds.Server
         /// <c>MdnsDiscoveryConfiguration</c>. Null for plain <c>RegisterServer</c> calls.
         /// </summary>
         public string? MdnsServerName { get; set; }
+
+        /// <summary>
+        /// Whether a <c>MdnsDiscoveryConfiguration</c> was applied, also one without a
+        /// name or capabilities. Such a registration has network records.
+        /// </summary>
+        internal bool HasMdnsConfiguration { get; set; }
     }
 }

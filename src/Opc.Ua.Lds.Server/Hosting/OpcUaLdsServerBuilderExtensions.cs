@@ -6,6 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Opc.Ua;
 using Opc.Ua.Lds.Server;
 using Opc.Ua.Lds.Server.Hosting;
@@ -164,7 +165,9 @@ namespace Microsoft.Extensions.DependencyInjection
                 new RegisteredServerStore(
                     sp.GetService<Logging.ILogger<RegisteredServerStore>>(),
                     sp.GetService<TimeProvider>(),
-                    sp.GetService<IFileSystem>() ?? LocalFileSystem.Instance));
+                    sp.GetService<IFileSystem>() ?? LocalFileSystem.Instance,
+                    LdsServerHostedService.GetRegistrationStorePath(
+                        sp.GetRequiredService<IOptions<LdsServerOptions>>().Value)));
             services.AddHostedService<LdsServerHostedService>();
             IOpcUaBuilder opcUa = services.AddOpcUa();
             opcUa.AddApplicationInstance();
