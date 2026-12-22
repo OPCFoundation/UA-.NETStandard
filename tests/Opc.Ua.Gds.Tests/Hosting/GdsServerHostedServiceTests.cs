@@ -583,6 +583,72 @@ namespace Opc.Ua.Gds.Tests.Hosting
             }
         }
 
+        /// <summary>
+        /// The hosted GDS starts and stops with an import whose LocalDiscoveryServer is unreachable.
+        /// </summary>
+        [Test]
+        public async Task AddLdsImportRunsInTheHostedGdsAsync()
+        {
+            string testRoot = Path.Combine(
+                Path.GetTempPath(),
+                "gds-host-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(testRoot);
+
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton(NUnitTelemetryContext.Create(isServer: true));
+            services.AddSingleton<IApplicationsDatabase>(new StubApplicationsDatabase());
+            services.AddSingleton<ICertificateRequest>(new StubCertificateRequest());
+            services.AddSingleton<ICertificateGroup>(new StubCertificateGroup());
+            services.AddSingleton<IUserDatabase>(new StubUserDatabase());
+            services.AddOpcUa()
+                .AddGdsServer(options =>
+                {
+                    options.ApplicationName = "GdsLdsImportTest";
+                    options.ApplicationUri = "urn:localhost:gds-lds-import-test";
+                    options.ProductUri = "urn:localhost:gds-lds-import-test:product";
+                    options.PkiRoot = Path.Combine(testRoot, "pki");
+                    options.AutoAcceptUntrustedCertificates = true;
+                    options.IncludeUnsecurePolicyNone = true;
+                    options.EndpointUrls.Add(
+                        "opc.tcp://localhost:" +
+                        GetAvailablePort().ToString(CultureInfo.InvariantCulture) +
+                        "/GdsLdsImportTest");
+                })
+                .AddLdsImport(import =>
+                {
+                    import.DiscoveryServerUrls =
+                    [
+                        "opc.tcp://localhost:" + GetAvailablePort().ToString(CultureInfo.InvariantCulture)
+                    ];
+                    import.QueryTimeout = 2000;
+                });
+
+            using ServiceProvider provider = services.BuildServiceProvider();
+            var hostedService = (GdsServerHostedService)provider.GetServices<IHostedService>().Single();
+            try
+            {
+                await hostedService.StartAsync(CancellationToken.None).ConfigureAwait(false);
+
+                ApplicationsNodeManager gds = GetServer(hostedService).CurrentInstance.NodeManager.AsyncNodeManagers
+                    .OfType<ApplicationsNodeManager>().Single();
+                ILdsRegistrationImporter importer = provider.GetRequiredService<ILdsRegistrationImporter>();
+                Assert.That(gds.LdsRegistrationImporter, Is.SameAs(importer));
+                await importer.RefreshAsync().ConfigureAwait(false);
+                Assert.That(importer.PendingRegistrations.Count, Is.Zero);
+            }
+            finally
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await hostedService.StopAsync(cts.Token).ConfigureAwait(false);
+
+                if (Directory.Exists(testRoot))
+                {
+                    Directory.Delete(testRoot, recursive: true);
+                }
+            }
+        }
+
         [Test]
         public async Task AddDefaultIdentityAuthenticatorsOptionsCanDisableSelfAdminProviderAsync()
         {

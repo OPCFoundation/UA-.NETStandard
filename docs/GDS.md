@@ -63,6 +63,7 @@ control.
   - [Refresh tokens](#refresh-tokens)
 - [Remaining optional / unsupported Part 12 items](#remaining-optional--unsupported-part-12-items)
 - [LDS / LDS-ME (§4–5)](#lds--lds-me-45)
+- [Import servers from an LDS or LDS-ME](#import-servers-from-an-lds-or-lds-me)
 - [Extension Points (Phase 2 Abstractions)](#extension-points-phase-2-abstractions)
 
 ## Packages
@@ -344,6 +345,7 @@ Every pluggable interface and its purpose:
 | `ISecretStore` | Secret storage for credentials | `InMemorySecretStore` |
 | `IAccessTokenProvider` | Token issuance (AuthorizationService) | `null` (Bad_NotSupported) |
 | `IConfigurationDataStore` | ManagedApplications config persistence | `InMemoryConfigurationDataStore` |
+| `ILdsRegistrationImporter` | Approval of servers [imported from an LDS](#import-servers-from-an-lds-or-lds-me) | `LdsRegistrationImporter` |
 | `IManagedApplicationsNodeManager` | ManagedApplications folder | `StubManagedApplicationsNodeManager` |
 
 ---
@@ -747,6 +749,7 @@ There is no fully-automated CTT harness in this repository, and the formal **OPC
 | §6.5.9 | GetApplication | ✅ | `OnGetApplication` | `GdsApplicationDirectoryTests.cs` |
 | §6.5.10 | QueryApplications | ✅ | `OnQueryApplications` | `GdsQueryApplicationsTests.cs` |
 | §6.5.11 | QueryServers | ✅ | `OnQueryServers` | `GdsQueryApplicationsTests.cs`, `ClientTest.cs` |
+| §6.5.8 | [Import from LDS / LDS-ME](#import-servers-from-an-lds-or-lds-me) | ✅ opt-in | `LdsRegistrationImporter` | `GdsLdsConnectivityComplianceTests.cs`, `LdsRegistrationImporterTests.cs` |
 | §6.5.12 | ApplicationRegistrationChangedAuditEvent | ✅ | `AuditEvents.ReportApplicationRegistrationChangedAuditEvent` | `AuditEventsTests.cs` |
 
 ## Certificate Management — Pull Model (§7.9)
@@ -1054,6 +1057,104 @@ through a non-loopback interface must reconnect through loopback to use semaphor
 | rcp+ reverse-connect | ✅ | `MulticastDiscovery.ReverseConnectScheme` | `LdsServerStaticTests.cs` |
 | Annex C TXT keys | ✅ | path / caps / rc | `LdsServerStaticTests.cs` |
 | Annex D identifiers | ✅ | LDS / LDS-ME | `LdsServerStaticTests.cs` |
+
+## Import servers from an LDS or LDS-ME
+
+A GDS can read LocalDiscoveryServers and offer the servers registered there for
+registration with the GDS (OPC 10000-12 §6.5.8, conformance unit *GDS LDS-ME
+Connectivity*). The import is off until you configure it.
+
+```csharp
+var gdsConfig = new GlobalDiscoveryServerConfiguration
+{
+    LdsImport = new LdsImportConfiguration
+    {
+        // Read these discovery servers ...
+        DiscoveryServerUrls = ["opc.tcp://line1:4840", "opc.tcp://line2:4840"],
+        // ... and those registered with the GDS (ServerCapability LDS or LDS-ME).
+        IncludeRegisteredDiscoveryServers = true,
+        StateStorePath = "%LocalApplicationData%/OPC/GDS/ldsimport.json"
+    }
+};
+```
+
+With dependency injection use `AddLdsImport`, see
+[Dependency Injection](DependencyInjection.md#import-servers-from-an-lds).
+
+| `LdsImportConfiguration` | Default | Meaning |
+|--------------------------|---------|---------|
+| `DiscoveryServerUrls` | empty | DiscoveryUrls of the discovery servers to read |
+| `IncludeRegisteredDiscoveryServers` | `false` | Also read the discovery servers registered with the GDS |
+| `PollingInterval` | 60 s | Interval between two reads |
+| `AutoApprove` | `false` | Register servers without an administrator's approval |
+| `MaxRecordsPerDiscoveryServer` | 1000 | Servers taken from one discovery server |
+| `QueryTimeout` | 10000 ms | Time after which reading one discovery server is given up |
+| `StateStorePath` | empty | File that keeps imports and rejections over a restart |
+
+### Approve servers
+
+A server the GDS finds is *pending*. FindApplications, QueryApplications and
+QueryServers do not return it until an administrator approves it. OPC 10000-12
+defines no Method for the approval, so there are two ways:
+
+- In the GDS process, use `ApplicationsNodeManager.LdsRegistrationImporter`, or
+  resolve `ILdsRegistrationImporter` from dependency injection.
+- Remotely, a user with the DiscoveryAdmin Role calls RegisterApplication with the
+  record. The GDS then treats the record like any other direct registration.
+
+```csharp
+foreach (PendingLdsRegistration pending in importer.PendingRegistrations)
+{
+    // Show pending.Application, pending.DiscoveryServerUrls and pending.HasConflict.
+    if (administratorAccepts)
+    {
+        await importer.ApproveAsync(pending, ct);
+    }
+    else
+    {
+        importer.Reject(pending);
+    }
+}
+```
+
+`ILdsRegistrationImporter` does not check who calls it. If you offer it in a user
+interface or a Method, restrict it to the DiscoveryAdmin Role. An approval covers
+exactly the content that was reviewed: if the registration changed in the
+meantime, `ApproveAsync` throws `BadNotFound`.
+
+### What happens when registrations change
+
+| Event | Result |
+|-------|--------|
+| A server registers with a discovery server | Pending, until it is approved or rejected |
+| An imported server changes its registration | The change is pending; the record stays as it is until the approval |
+| A server unregisters from its discovery server | It is no longer pending. An approved record stays until it is unregistered from the GDS |
+| A record is unregistered from the GDS while the server is still registered with its discovery server | The server is pending again |
+| Several discovery servers report the same ApplicationUri | `HasConflict` is set and a warning is logged. The server needs approval even with `AutoApprove`, and the GDS never holds more than one record |
+| A discovery server reports a server that was registered or updated with the GDS Methods | The record is not changed; a difference is logged as a warning |
+| A discovery server cannot be read | The servers it reported last are kept, and the other discovery servers are still read |
+| The GDS restarts | Records stay in the applications database and pending servers are found again. Without `StateStorePath` the GDS forgets which records it imported, so it no longer offers their changes, and it offers rejected servers again |
+
+### Security
+
+FindServers is not authenticated, so everything a discovery server returns is
+untrusted.
+
+- An import never trusts a certificate and never adds one to a TrustList.
+- Entries without a ProductUri, with control characters, invalid URIs, oversized
+  strings, or too many DiscoveryUrls are skipped. Skipped entries are counted in the log.
+- The GDS only connects to the configured or registered discovery servers. It does
+  not connect to a URL that a discovery server returned, and it does not read an
+  imported server that claims the capability `LDS`.
+- Use `AutoApprove` only if you trust the discovery servers and the network. Any
+  application these discovery servers accept then appears in the GDS.
+
+### Limitations
+
+FindServersOnNetwork returns no ApplicationUri. The import uses it only to learn
+the ServerCapabilities of the servers that FindServers returns, and it records
+`NA` if an LDS does not report any. To import the servers of another host on the
+multicast subnet, add the discovery server of that host.
 
 ## Extension Points (Phase 2 Abstractions)
 

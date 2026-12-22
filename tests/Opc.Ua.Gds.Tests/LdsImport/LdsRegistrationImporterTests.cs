@@ -1,0 +1,751 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using NUnit.Framework;
+using Opc.Ua.Gds.Server;
+using Opc.Ua.Gds.Server.Database.Linq;
+using Opc.Ua.Tests;
+
+namespace Opc.Ua.Gds.Tests
+{
+    /// <summary>
+    /// Tests the import of LDS registrations with a fake LocalDiscoveryServer
+    /// and the in-box applications database.
+    /// </summary>
+    [TestFixture]
+    [Category("GDS")]
+    [Category("LdsImport")]
+    [SetCulture("en-us")]
+    [SetUICulture("en-us")]
+    public sealed class LdsRegistrationImporterTests
+    {
+        private const string LdsA = "opc.tcp://lds-a:4840";
+        private const string LdsB = "opc.tcp://lds-b:4840";
+        private const string AppUri = "urn:test:server1";
+
+        [SetUp]
+        public void SetUp()
+        {
+            m_logs = new RecordingLoggerProvider();
+            m_telemetry = DefaultTelemetry.Create(builder => builder.AddProvider(m_logs));
+            m_database = new LinqApplicationsDatabase { NamespaceIndex = 3 };
+            m_reader = new FakeReader();
+            m_directory = Path.Combine(Path.GetTempPath(), "lds-import-" + Guid.NewGuid().ToString("N"));
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            foreach (LdsRegistrationImporter importer in m_importers)
+            {
+                importer.Dispose();
+            }
+            m_importers.Clear();
+            (m_telemetry as IDisposable)?.Dispose();
+            m_logs.Dispose();
+            if (Directory.Exists(m_directory))
+            {
+                Directory.Delete(m_directory, true);
+            }
+        }
+
+        [Test]
+        public async Task NewServerIsOnlyRegisteredAfterApprovalAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter();
+            var changed = new List<ApplicationRecordDataType>();
+            importer.RecordChanged = (record, _) =>
+            {
+                changed.Add(record);
+                return default;
+            };
+            m_reader.Set(LdsA, Server(AppUri, "DA"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+
+            PendingLdsRegistration pending = Single(importer);
+            Assert.That(pending.ApplicationUri, Is.EqualTo(AppUri));
+            Assert.That(pending.ApplicationId.IsNull, Is.True);
+            Assert.That(pending.HasConflict, Is.False);
+            Assert.That(pending.DiscoveryServerUrls.ToArray(), Is.EqualTo(Strings(LdsA)));
+            Assert.That(m_database.FindApplications(AppUri), Is.Empty);
+            Assert.That(changed, Is.Empty);
+
+            NodeId id = await importer.ApproveAsync(pending).ConfigureAwait(false);
+
+            ApplicationRecordDataType record = m_database.FindApplications(AppUri).Single();
+            Assert.That(record.ApplicationId, Is.EqualTo(id));
+            Assert.That(record.ProductUri, Is.EqualTo("urn:test:product"));
+            Assert.That(record.ServerCapabilities.ToArray(), Is.EqualTo(Strings("DA")));
+            Assert.That(changed.Single().ApplicationId, Is.EqualTo(id));
+            Assert.That(importer.PendingRegistrations.Count, Is.Zero);
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Assert.That(importer.PendingRegistrations.Count, Is.Zero);
+        }
+
+        [Test]
+        public async Task ApprovalOnlyCoversTheReviewedContentAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter();
+            m_reader.Set(LdsA, Server(AppUri));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            PendingLdsRegistration reviewed = Single(importer);
+
+            m_reader.Set(LdsA, Server(AppUri, url: "opc.tcp://attacker:4840"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+
+            ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await importer.ApproveAsync(reviewed).ConfigureAwait(false)).ConfigureAwait(false))!;
+            Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
+            Assert.That(importer.Reject(reviewed), Is.False);
+            Assert.That(m_database.FindApplications(AppUri), Is.Empty);
+            Assert.That(Single(importer).Application.DiscoveryUrls[0], Is.EqualTo("opc.tcp://attacker:4840"));
+        }
+
+        [Test]
+        public async Task ChangingTheReturnedRecordDoesNotChangeWhatIsApprovedAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter();
+            m_reader.Set(LdsA, Server(AppUri));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            PendingLdsRegistration pending = Single(importer);
+            pending.Application.ProductUri = "urn:changed";
+
+            await importer.ApproveAsync(pending).ConfigureAwait(false);
+
+            Assert.That(m_database.FindApplications(AppUri).Single().ProductUri, Is.EqualTo("urn:test:product"));
+        }
+
+        [Test]
+        public async Task ServerRemovedFromTheLdsIsNoLongerPendingButStaysRegisteredAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter();
+            m_reader.Set(LdsA, Server(AppUri), Server("urn:test:server2"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            await importer.ApproveAsync(Find(importer, AppUri)).ConfigureAwait(false);
+
+            m_reader.Set(LdsA);
+            await importer.RefreshAsync().ConfigureAwait(false);
+
+            Assert.That(importer.PendingRegistrations.Count, Is.Zero);
+            Assert.That(m_database.FindApplications(AppUri), Has.Length.EqualTo(1));
+        }
+
+        [Test]
+        public async Task UnregisteredServerIsOfferedAgainWhileTheLdsListsItAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter();
+            m_reader.Set(LdsA, Server(AppUri));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            NodeId id = await importer.ApproveAsync(Single(importer)).ConfigureAwait(false);
+
+            m_database.UnregisterApplication(id);
+            importer.OnRecordMaintained(id, AppUri);
+
+            Assert.That(Single(importer).ApplicationId.IsNull, Is.True);
+        }
+
+        [Test]
+        public async Task RejectedServerIsOfferedAgainAfterItChangedOrWasRemovedAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter();
+            m_reader.Set(LdsA, Server(AppUri));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Assert.That(importer.Reject(Single(importer)), Is.True);
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Assert.That(importer.PendingRegistrations.Count, Is.Zero);
+
+            m_reader.Set(LdsA, Server(AppUri, "HD"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Assert.That(importer.Reject(Single(importer)), Is.True);
+
+            m_reader.Fail(LdsA);
+            await importer.RefreshAsync().ConfigureAwait(false);
+            m_reader.Set(LdsA, Server(AppUri, "HD"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Assert.That(importer.PendingRegistrations.Count, Is.Zero, "An unreachable LDS removed nothing.");
+
+            m_reader.Set(LdsA);
+            await importer.RefreshAsync().ConfigureAwait(false);
+            m_reader.Set(LdsA, Server(AppUri, "HD"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Assert.That(Single(importer).ApplicationUri, Is.EqualTo(AppUri));
+        }
+
+        [Test]
+        public async Task UnreachableLdsKeepsItsServersAndDoesNotAffectOthersAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter(c => c.DiscoveryServerUrls = [LdsA, LdsB]);
+            m_reader.Set(LdsA, Server(AppUri));
+            m_reader.Fail(LdsB);
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Assert.That(Single(importer).ApplicationUri, Is.EqualTo(AppUri));
+
+            m_reader.Fail(LdsA);
+            m_reader.Set(LdsB, Server("urn:test:server2"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            await importer.RefreshAsync().ConfigureAwait(false);
+
+            Assert.That(
+                importer.PendingRegistrations.ToArray()!.Select(p => p.ApplicationUri),
+                Is.EqualTo(Strings(AppUri, "urn:test:server2")));
+            Assert.That(Count("could not be read"), Is.EqualTo(2), "Each outage is logged once.");
+        }
+
+        [Test]
+        public async Task LdsThatDoesNotAnswerIsGivenUpAfterTheTimeoutAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter(c =>
+            {
+                c.DiscoveryServerUrls = [LdsA, LdsB];
+                c.QueryTimeout = 200;
+            });
+            m_reader.Block(LdsA);
+            m_reader.Set(LdsB, Server(AppUri));
+
+            await importer.RefreshAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+            Assert.That(Single(importer).ApplicationUri, Is.EqualTo(AppUri));
+        }
+
+        [Test]
+        [CancelAfter(60_000)]
+        public async Task RealReaderHonorsCancellationOfASilentHostAsync(CancellationToken ct)
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            try
+            {
+                int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                var reader = new LdsRegistrationReader(new ApplicationConfiguration(m_telemetry)
+                {
+                    TransportQuotas = new TransportQuotas()
+                });
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(500);
+                Assert.That(
+                    async () => await reader.ReadAsync($"opc.tcp://127.0.0.1:{port}", 10, timeout.Token)
+                        .AsTask().WaitAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false),
+                    Throws.InstanceOf<Exception>().And.Not.InstanceOf<TimeoutException>());
+            }
+            finally
+            {
+                listener.Stop();
+            }
+        }
+
+        [Test]
+        [Property("Compliance", "GDS LDS-ME Connectivity | 005")]
+        public async Task ServerOnSeveralLdsIsReportedAndRegisteredOnceAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter(c =>
+            {
+                c.DiscoveryServerUrls = [LdsA, LdsB];
+                c.AutoApprove = true;
+            });
+            m_reader.Set(LdsA, Server(AppUri));
+            m_reader.Set(LdsB, Server(AppUri));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            await importer.RefreshAsync().ConfigureAwait(false);
+
+            PendingLdsRegistration pending = Single(importer);
+            Assert.That(pending.HasConflict, Is.True);
+            Assert.That(pending.DiscoveryServerUrls.ToArray(), Is.EqualTo(Strings(LdsA, LdsB)));
+            Assert.That(m_database.FindApplications(AppUri), Is.Empty, "A conflict is never approved automatically.");
+            Assert.That(Count("ApplicationUri conflict"), Is.EqualTo(1));
+
+            await importer.ApproveAsync(pending).ConfigureAwait(false);
+            Assert.That(m_database.FindApplications(AppUri), Has.Length.EqualTo(1));
+            Assert.That(importer.PendingRegistrations.Count, Is.Zero);
+        }
+
+        [Test]
+        public async Task OneVariantOfAConflictingServerCanBeApprovedAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter(c => c.DiscoveryServerUrls = [LdsA, LdsB]);
+            m_reader.Set(LdsA, Server(AppUri));
+            m_reader.Set(LdsB, Server(AppUri, url: "opc.tcp://other:4840"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+
+            PendingLdsRegistration[] pending = importer.PendingRegistrations.ToArray()!;
+            Assert.That(pending, Has.Length.EqualTo(2));
+            Assert.That(pending.All(p => p.HasConflict), Is.True);
+            PendingLdsRegistration second = pending.Single(p => p.DiscoveryServerUrls[0] == LdsB);
+            PendingLdsRegistration first = pending.Single(p => p.DiscoveryServerUrls[0] == LdsA);
+            await importer.ApproveAsync(second).ConfigureAwait(false);
+            await importer.RefreshAsync().ConfigureAwait(false);
+
+            Assert.That(importer.PendingRegistrations.Count, Is.Zero);
+            Assert.That(
+                m_database.FindApplications(AppUri).Single().DiscoveryUrls[0], Is.EqualTo("opc.tcp://other:4840"));
+            await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await importer.ApproveAsync(first).ConfigureAwait(false)).ConfigureAwait(false);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DirectlyRegisteredRecordIsNeverChangedAsync(bool autoApprove)
+        {
+            ApplicationRecordDataType direct = Record(AppUri, "opc.tcp://direct:4840");
+            NodeId id = m_database.RegisterApplication(direct);
+            LdsRegistrationImporter importer = CreateImporter(c => c.AutoApprove = autoApprove);
+            m_reader.Set(LdsA, Server(AppUri, url: "opc.tcp://attacker:4840"));
+
+            await importer.RefreshAsync().ConfigureAwait(false);
+            await importer.RefreshAsync().ConfigureAwait(false);
+
+            Assert.That(importer.PendingRegistrations.Count, Is.Zero);
+            ApplicationRecordDataType record = m_database.FindApplications(AppUri).Single();
+            Assert.That(record.ApplicationId, Is.EqualTo(id));
+            Assert.That(record.DiscoveryUrls[0], Is.EqualTo("opc.tcp://direct:4840"));
+            Assert.That(Count("was not imported and is not changed"), Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task ServerRegisteredDirectlyWhilePendingIsNotOverwrittenAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter();
+            m_reader.Set(LdsA, Server(AppUri));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            PendingLdsRegistration pending = Single(importer);
+            m_database.RegisterApplication(Record(AppUri, "opc.tcp://direct:4840"));
+
+            await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await importer.ApproveAsync(pending).ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(m_database.FindApplications(AppUri).Single().DiscoveryUrls[0],
+                Is.EqualTo("opc.tcp://direct:4840"));
+            Assert.That(importer.PendingRegistrations.Count, Is.Zero);
+        }
+
+        [Test]
+        public async Task ChangedRegistrationOfAnImportedRecordNeedsApprovalAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter();
+            m_reader.Set(LdsA, Server(AppUri, "DA"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            NodeId id = await importer.ApproveAsync(Single(importer)).ConfigureAwait(false);
+
+            // No capabilities reported: not a change of its own, and the known ones are kept.
+            m_reader.Set(LdsA, Server(AppUri));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Assert.That(importer.PendingRegistrations.Count, Is.Zero);
+
+            m_reader.Set(LdsA, Server(AppUri, url: "opc.tcp://moved:4840"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            PendingLdsRegistration change = Single(importer);
+            Assert.That(change.ApplicationId, Is.EqualTo(id));
+            Assert.That(
+                m_database.FindApplications(AppUri).Single().DiscoveryUrls[0],
+                Is.EqualTo("opc.tcp://host:4840"));
+
+            Assert.That(await importer.ApproveAsync(change).ConfigureAwait(false), Is.EqualTo(id));
+            ApplicationRecordDataType record = m_database.FindApplications(AppUri).Single();
+            Assert.That(record.DiscoveryUrls.ToArray(), Is.EqualTo(Strings("opc.tcp://moved:4840")));
+            Assert.That(record.ServerCapabilities.ToArray(), Is.EqualTo(Strings("DA")));
+        }
+
+        [Test]
+        public async Task RecordUpdatedWithTheGdsIsNoLongerChangedByTheImportAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter(c => c.AutoApprove = true);
+            m_reader.Set(LdsA, Server(AppUri));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            ApplicationRecordDataType record = m_database.FindApplications(AppUri).Single();
+            record.DiscoveryUrls = ["opc.tcp://admin:4840"];
+            m_database.UpdateApplication(record);
+            importer.OnRecordMaintained(record.ApplicationId, AppUri);
+
+            await importer.RefreshAsync().ConfigureAwait(false);
+
+            Assert.That(importer.PendingRegistrations.Count, Is.Zero);
+            Assert.That(
+                m_database.FindApplications(AppUri).Single().DiscoveryUrls[0],
+                Is.EqualTo("opc.tcp://admin:4840"));
+        }
+
+        [Test]
+        public async Task AutoApproveRegistersAndUpdatesFromTheSameLdsOnlyAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter(c =>
+            {
+                c.DiscoveryServerUrls = [LdsA, LdsB];
+                c.AutoApprove = true;
+            });
+            m_reader.Set(LdsA, Server(AppUri));
+            m_reader.Set(LdsB);
+            await importer.RefreshAsync().ConfigureAwait(false);
+            NodeId id = m_database.FindApplications(AppUri).Single().ApplicationId;
+
+            m_reader.Set(LdsA, Server(AppUri, url: "opc.tcp://moved:4840"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            ApplicationRecordDataType moved = m_database.FindApplications(AppUri).Single();
+            Assert.That(moved.ApplicationId, Is.EqualTo(id));
+            Assert.That(moved.DiscoveryUrls[0], Is.EqualTo("opc.tcp://moved:4840"));
+
+            // Another LDS must not take the record over.
+            m_reader.Set(LdsA);
+            m_reader.Set(LdsB, Server(AppUri, url: "opc.tcp://attacker:4840"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Assert.That(
+                m_database.FindApplications(AppUri).Single().DiscoveryUrls[0],
+                Is.EqualTo("opc.tcp://moved:4840"));
+            Assert.That(Single(importer).ApplicationId, Is.EqualTo(id));
+        }
+
+        [Test]
+        public async Task AutoApproveStopsAtTheRecordLimitAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter(c =>
+            {
+                c.AutoApprove = true;
+                c.MaxRecordsPerDiscoveryServer = 2;
+            });
+            m_reader.Set(LdsA, Server("urn:test:a"), Server("urn:test:b"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            m_reader.Set(LdsA, Server("urn:test:c"), Server("urn:test:d"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+
+            Assert.That(m_database.FindApplications("urn:test:a"), Has.Length.EqualTo(1));
+            Assert.That(m_database.FindApplications("urn:test:c"), Is.Empty);
+            Assert.That(importer.PendingRegistrations.Count, Is.EqualTo(2));
+        }
+
+        [Test]
+        public async Task DecisionsSurviveARestartWithAStateFileAsync()
+        {
+            string databasePath = Path.Combine(m_directory, "db.json");
+            string statePath = Path.Combine(m_directory, "state", "lds.json");
+            Directory.CreateDirectory(m_directory);
+            m_database = new JsonApplicationsDatabase(databasePath) { NamespaceIndex = 3 };
+            LdsRegistrationImporter importer = CreateImporter(c => c.StateStorePath = statePath);
+            m_reader.Set(LdsA, Server(AppUri), Server("urn:test:rejected"), Server("urn:test:undecided"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            NodeId id = await importer.ApproveAsync(Find(importer, AppUri)).ConfigureAwait(false);
+            importer.Reject(Find(importer, "urn:test:rejected"));
+
+            // The namespace index of the GDS may change with its configuration.
+            m_database = JsonApplicationsDatabase.Load(databasePath);
+            m_database.NamespaceIndex = 5;
+            LdsRegistrationImporter restarted = CreateImporter(c => c.StateStorePath = statePath);
+            m_reader.Set(
+                LdsA,
+                Server(AppUri, url: "opc.tcp://moved:4840"),
+                Server("urn:test:rejected"),
+                Server("urn:test:undecided"));
+            await restarted.RefreshAsync().ConfigureAwait(false);
+
+            Assert.That(
+                restarted.PendingRegistrations.ToArray()!.Select(p => p.ApplicationUri),
+                Is.EqualTo(Strings(AppUri, "urn:test:undecided")));
+            Assert.That(
+                Find(restarted, AppUri).ApplicationId, Is.EqualTo(id.WithNamespaceIndex(5)),
+                "The imported record is still known as one.");
+        }
+
+        [Test]
+        public async Task WithoutAStateFileEarlierImportsCountAsDirectRecordsAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter();
+            m_reader.Set(LdsA, Server(AppUri));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            await importer.ApproveAsync(Single(importer)).ConfigureAwait(false);
+
+            LdsRegistrationImporter restarted = CreateImporter(c => c.AutoApprove = true);
+            m_reader.Set(LdsA, Server(AppUri, url: "opc.tcp://moved:4840"));
+            await restarted.RefreshAsync().ConfigureAwait(false);
+
+            Assert.That(restarted.PendingRegistrations.Count, Is.Zero);
+            Assert.That(
+                m_database.FindApplications(AppUri).Single().DiscoveryUrls[0],
+                Is.EqualTo("opc.tcp://host:4840"));
+        }
+
+        [Test]
+        public void InvalidStateFileIsReported()
+        {
+            Directory.CreateDirectory(m_directory);
+            string statePath = Path.Combine(m_directory, "lds.json");
+            File.WriteAllText(statePath, "{ not json");
+            Assert.Throws<InvalidDataException>(() => CreateImporter(c => c.StateStorePath = statePath));
+        }
+
+        [Test]
+        public async Task DiscoveryServersRegisteredWithTheGdsAreReadAsync()
+        {
+            NodeId lds = m_database.RegisterApplication(Record("urn:test:lds", LdsB, "LDS"));
+            m_database.RegisterApplication(Record("urn:test:same-as-configured", LdsA + "/", "LDS"));
+            m_database.RegisterApplication(Record("urn:test:no-lds", "opc.tcp://other:4840", "DA"));
+            LdsRegistrationImporter importer = CreateImporter(c =>
+            {
+                c.DiscoveryServerUrls = [LdsA];
+                c.IncludeRegisteredDiscoveryServers = true;
+            });
+
+            // A Server that claims to be an LDS is not read after its import.
+            m_reader.Set(LdsA);
+            m_reader.Set(LdsB, Server("urn:test:rogue", "LDS", url: "opc.tcp://rogue:4840"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Assert.That(m_reader.Urls, Is.EquivalentTo(Strings(LdsA, LdsB)));
+            await importer.ApproveAsync(Single(importer)).ConfigureAwait(false);
+            m_reader.Urls.Clear();
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Assert.That(m_reader.Urls, Is.EquivalentTo(Strings(LdsA, LdsB)));
+
+            m_reader.Set(LdsB, Server("urn:test:other"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Assert.That(Single(importer).ApplicationUri, Is.EqualTo("urn:test:other"));
+            m_database.UnregisterApplication(lds);
+            m_reader.Urls.Clear();
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Assert.That(m_reader.Urls, Is.EqualTo(Strings(LdsA)));
+            Assert.That(importer.PendingRegistrations.Count, Is.Zero, "Its pending servers are dropped with the LDS.");
+        }
+
+        [Test]
+        public async Task PollingRunsUntilItIsStoppedAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter();
+            m_reader.Set(LdsA, Server(AppUri));
+            importer.Start(() => true);
+            for (int ii = 0; ii < 300 && importer.PendingRegistrations.Count == 0; ii++)
+            {
+                await Task.Delay(100).ConfigureAwait(false);
+            }
+            await importer.StopAsync().ConfigureAwait(false);
+            Assert.That(Single(importer).ApplicationUri, Is.EqualTo(AppUri));
+        }
+
+        [Test]
+        public async Task MembersValidateTheirArgumentsAsync()
+        {
+            var configuration = new LdsImportConfiguration();
+            Assert.That(configuration.IsEnabled, Is.False);
+            Assert.Throws<ArgumentNullException>(() => new LdsRegistrationImporter(null!, m_database, m_telemetry));
+            Assert.Throws<ArgumentNullException>(() => new LdsRegistrationImporter(configuration, null!, m_telemetry));
+            Assert.Throws<ArgumentNullException>(() => new LdsRegistrationImporter(configuration, m_database, null!));
+            Assert.Throws<ArgumentNullException>(() => new LdsRegistrationReader(null!));
+            LdsRegistrationImporter importer = CreateImporter();
+            Assert.Throws<ArgumentNullException>(() => importer.Reject(null!));
+            await Assert.ThrowsAsync<ArgumentNullException>(
+                async () => await importer.ApproveAsync(null!).ConfigureAwait(false)).ConfigureAwait(false);
+            importer.Reader = null;
+            ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await importer.RefreshAsync().ConfigureAwait(false)).ConfigureAwait(false))!;
+            Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+        }
+
+        [Test]
+        public void SnapshotAppliesTheLimitsAndCombinesTheCapabilities()
+        {
+            var capabilities = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal)
+            {
+                [LdsRegistrationReader.NormalizeUrl("opc.tcp://HOST:4840/")] =
+                    ["HD", "DA", "NA", "a,b", new string('X', 33)]
+            };
+            LdsRegistrationSnapshot snapshot = LdsRegistrationReader.CreateSnapshot(
+                [
+                    Description("urn:test:lds", type: ApplicationType.DiscoveryServer),
+                    Description("urn:test:a"),
+                    Description("urn:test:a"),
+                    Description("urn:test:b", url: "opc.tcp://b:4840"),
+                    Description("urn:test:c")
+                ],
+                capabilities,
+                2);
+
+            Assert.That(
+                snapshot.Registrations.Select(r => r.ApplicationUri),
+                Is.EqualTo(Strings("urn:test:a", "urn:test:b")));
+            Assert.That(snapshot.Skipped, Is.EqualTo(2));
+            Assert.That(snapshot.Registrations[0].ToRecord(NodeId.Null).ServerCapabilities.ToArray(),
+                Is.EqualTo(Strings("DA", "HD")));
+            Assert.That(snapshot.Registrations[0].CapabilitiesKnown, Is.True);
+            Assert.That(snapshot.Registrations[1].ToRecord(NodeId.Null).ServerCapabilities.ToArray(),
+                Is.EqualTo(Strings("NA")));
+            Assert.That(snapshot.Registrations[1].CapabilitiesKnown, Is.False);
+        }
+
+        [TestCaseSource(nameof(UnacceptableDescriptions))]
+        public void UnacceptableDescriptionIsSkipped(string name, ApplicationDescription? description)
+        {
+            Assert.That(LdsRegistration.TryCreate(description, [], out LdsRegistration? registration), Is.False, name);
+            Assert.That(registration, Is.Null);
+        }
+
+        [Test]
+        public async Task AddLdsImportRegistersOneImporterAsync()
+        {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton(m_telemetry);
+            IServiceCollection returned = services.AddOpcUa()
+                .AddGdsServer(o => o.ApplicationName = "LdsImport")
+                .AddInMemoryStores()
+                .AddLdsImport(c => c.DiscoveryServerUrls = [LdsA])
+                .Services;
+            Assert.That(returned, Is.SameAs(services));
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            Assert.That(
+                provider.GetRequiredService<ILdsRegistrationImporter>(),
+                Is.SameAs(provider.GetRequiredService<LdsRegistrationImporter>()));
+        }
+
+        private static IEnumerable<TestCaseData> UnacceptableDescriptions()
+        {
+            string tooLong = "urn:" + new string('x', LdsRegistration.MaxStringLength);
+            yield return Case("null", null);
+            yield return Case("client", Description(AppUri, type: ApplicationType.Client));
+            yield return Case("no uri", Description(string.Empty));
+            yield return Case("invalid uri", Description("not a uri"));
+            yield return Case("long uri", Description(tooLong));
+            yield return Case("long product uri", Description(AppUri, productUri: tooLong));
+            yield return Case("no product uri", Description(AppUri, productUri: string.Empty));
+            yield return Case("long name", Description(AppUri, name: tooLong));
+            yield return Case("control characters", Description(AppUri, name: "a\r\nforged log line"));
+            yield return Case("long url", Description(AppUri, url: "opc.tcp://" + tooLong));
+            yield return Case("invalid url", Description(AppUri, url: "not a url"));
+            yield return Case("reverse connect url", Description(AppUri, url: "rcp+opc.tcp://host:4840"));
+            ApplicationDescription noUrl = Description(AppUri);
+            noUrl.DiscoveryUrls = default;
+            yield return Case("no url", noUrl);
+            ApplicationDescription manyUrls = Description(AppUri);
+            manyUrls.DiscoveryUrls = Enumerable.Range(0, LdsRegistration.MaxDiscoveryUrls + 1)
+                .Select(i => "opc.tcp://host:" + (4840 + i)).ToArray().ToArrayOf();
+            yield return Case("many urls", manyUrls);
+
+            static TestCaseData Case(string name, ApplicationDescription? description)
+            {
+                return new TestCaseData(name, description).SetArgDisplayNames(name);
+            }
+        }
+
+        private LdsRegistrationImporter CreateImporter(Action<LdsImportConfiguration>? configure = null)
+        {
+            var configuration = new LdsImportConfiguration { DiscoveryServerUrls = [LdsA] };
+            configure?.Invoke(configuration);
+            var importer = new LdsRegistrationImporter(configuration, m_database, m_telemetry) { Reader = m_reader };
+            m_importers.Add(importer);
+            return importer;
+        }
+
+        private static string[] Strings(params string[] values)
+        {
+            return values;
+        }
+
+        private int Count(string text)
+        {
+            return m_logs.Records.Count(r => r.Message.Contains(text, StringComparison.Ordinal));
+        }
+
+        private static PendingLdsRegistration Single(LdsRegistrationImporter importer)
+        {
+            Assert.That(importer.PendingRegistrations.Count, Is.EqualTo(1));
+            return importer.PendingRegistrations[0];
+        }
+
+        private static PendingLdsRegistration Find(LdsRegistrationImporter importer, string applicationUri)
+        {
+            return importer.PendingRegistrations.ToArray()!.Single(p => p.ApplicationUri == applicationUri);
+        }
+
+        private static ApplicationRecordDataType Record(string uri, string url, string capability = "DA")
+        {
+            return new ApplicationRecordDataType
+            {
+                ApplicationUri = uri,
+                ApplicationType = ApplicationType.Server,
+                ApplicationNames = [new LocalizedText("en-US", "Direct")],
+                ProductUri = "urn:test:direct",
+                DiscoveryUrls = [url],
+                ServerCapabilities = [capability]
+            };
+        }
+
+        private static LdsRegistration Server(string uri, string? capability = null, string url = "opc.tcp://host:4840")
+        {
+            Assert.That(
+                LdsRegistration.TryCreate(
+                    Description(uri, url: url),
+                    capability == null ? [] : [capability],
+                    out LdsRegistration? registration),
+                Is.True);
+            return registration!;
+        }
+
+        private static ApplicationDescription Description(
+            string uri,
+            string url = "opc.tcp://host:4840",
+            string productUri = "urn:test:product",
+            string name = "Server",
+            ApplicationType type = ApplicationType.Server)
+        {
+            return new ApplicationDescription
+            {
+                ApplicationUri = uri,
+                ApplicationName = new LocalizedText("en-US", name),
+                ApplicationType = type,
+                ProductUri = productUri,
+                DiscoveryUrls = [url]
+            };
+        }
+
+        /// <summary>
+        /// LocalDiscoveryServers whose answers the test sets.
+        /// </summary>
+        private sealed class FakeReader : ILdsRegistrationReader
+        {
+            public List<string> Urls { get; } = [];
+
+            public void Set(string url, params LdsRegistration[] registrations)
+            {
+                m_answers[url] = _ => Task.FromResult(new LdsRegistrationSnapshot(registrations, 0));
+            }
+
+            public void Fail(string url)
+            {
+                m_answers[url] = _ => Task.FromException<LdsRegistrationSnapshot>(
+                    new ServiceResultException(StatusCodes.BadNotConnected));
+            }
+
+            public void Block(string url)
+            {
+                m_answers[url] = async ct =>
+                {
+                    await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
+                    return new LdsRegistrationSnapshot([], 0);
+                };
+            }
+
+            public async ValueTask<LdsRegistrationSnapshot> ReadAsync(
+                string discoveryUrl, int maxRecords, CancellationToken ct)
+            {
+                lock (m_lock)
+                {
+                    Urls.Add(discoveryUrl);
+                }
+                return await m_answers[discoveryUrl](ct).ConfigureAwait(false);
+            }
+
+            private readonly Lock m_lock = new();
+            private readonly Dictionary<string, Func<CancellationToken, Task<LdsRegistrationSnapshot>>> m_answers = [];
+        }
+
+        private readonly List<LdsRegistrationImporter> m_importers = [];
+        private RecordingLoggerProvider m_logs = null!;
+        private ITelemetryContext m_telemetry = null!;
+        private LinqApplicationsDatabase m_database = null!;
+        private FakeReader m_reader = null!;
+        private string m_directory = null!;
+    }
+}

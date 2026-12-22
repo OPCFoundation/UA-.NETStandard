@@ -65,6 +65,94 @@ namespace Opc.Ua.Gds.Server
         /// </summary>
         [DataTypeField(Order = 9)]
         public int AliasNameRefreshInterval { get; set; }
+
+        /// <summary>
+        /// Imports the Servers registered with LocalDiscoveryServers (LDS or
+        /// LDS-ME) into the GDS. <c>null</c>, the default, imports nothing.
+        /// </summary>
+        [DataTypeField(Order = 10)]
+        public LdsImportConfiguration? LdsImport { get; set; }
+    }
+
+    /// <summary>
+    /// Selects the LocalDiscoveryServers a GDS reads and how it treats the
+    /// Servers registered with them.
+    /// </summary>
+    /// <remarks>
+    /// The data a LocalDiscoveryServer returns is not authenticated, so a
+    /// Server found there waits for an administrator's approval unless
+    /// <see cref="AutoApprove"/> is set. The import is off while
+    /// <see cref="DiscoveryServerUrls"/> is empty and
+    /// <see cref="IncludeRegisteredDiscoveryServers"/> is <c>false</c>.
+    /// </remarks>
+    [DataType(Namespace = Namespaces.OpcUaGds + "Configuration.xsd")]
+    public sealed partial class LdsImportConfiguration
+    {
+        /// <summary>
+        /// The default constructor.
+        /// </summary>
+        public LdsImportConfiguration()
+        {
+        }
+
+        /// <summary>
+        /// The DiscoveryUrls of the LocalDiscoveryServers to read, e.g.
+        /// <c>opc.tcp://host:4840</c>.
+        /// </summary>
+        [DataTypeField(Order = 0)]
+        public ArrayOf<string> DiscoveryServerUrls { get; set; }
+
+        /// <summary>
+        /// Also reads the LocalDiscoveryServers registered with the GDS,
+        /// i.e. the applications with the ServerCapability <c>LDS</c> or
+        /// <c>LDS-ME</c>. Records that were themselves imported are not read.
+        /// </summary>
+        [DataTypeField(Order = 1)]
+        public bool IncludeRegisteredDiscoveryServers { get; set; }
+
+        /// <summary>
+        /// The interval in seconds at which the LocalDiscoveryServers are
+        /// read. 0 selects the default of 60 seconds.
+        /// </summary>
+        [DataTypeField(Order = 2)]
+        public int PollingInterval { get; set; }
+
+        /// <summary>
+        /// Registers imported Servers without an administrator's approval.
+        /// Off by default. A Server that several LocalDiscoveryServers report
+        /// always needs approval.
+        /// </summary>
+        [DataTypeField(Order = 3)]
+        public bool AutoApprove { get; set; }
+
+        /// <summary>
+        /// The maximum number of Servers taken from one LocalDiscoveryServer,
+        /// and the maximum number registered from it without approval. 0
+        /// selects the default of 1000.
+        /// </summary>
+        [DataTypeField(Order = 4)]
+        public int MaxRecordsPerDiscoveryServer { get; set; }
+
+        /// <summary>
+        /// The time in milliseconds after which reading one
+        /// LocalDiscoveryServer is given up. 0 selects the default of 10000.
+        /// </summary>
+        [DataTypeField(Order = 5)]
+        public int QueryTimeout { get; set; }
+
+        /// <summary>
+        /// The file that keeps which records were imported and which were
+        /// rejected. When empty this is kept in memory only: after a restart
+        /// the GDS treats earlier imports like records registered directly and
+        /// offers rejected Servers for approval again.
+        /// </summary>
+        [DataTypeField(Order = 6)]
+        public string? StateStorePath { get; set; }
+
+        /// <summary>
+        /// Whether any LocalDiscoveryServer is selected.
+        /// </summary>
+        internal bool IsEnabled => IncludeRegisteredDiscoveryServers || DiscoveryServerUrls.Count > 0;
     }
 
     /// <summary>

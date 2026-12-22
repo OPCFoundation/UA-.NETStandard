@@ -129,6 +129,7 @@ namespace Opc.Ua.Gds.Server
                 ?? new GlobalDiscoveryServerConfiguration();
             AliasNameAggregationEnabled =
                 m_globalDiscoveryServerConfiguration.EnableAliasNameAggregation;
+            LdsImport = m_globalDiscoveryServerConfiguration.LdsImport;
 
             // use suitable defaults if no configuration exists.
 
@@ -267,6 +268,7 @@ namespace Opc.Ua.Gds.Server
             {
                 CompleteAliasNameOperation(operation);
             }
+            InitializeLdsImport();
             return default;
         }
 
@@ -1218,6 +1220,7 @@ namespace Opc.Ua.Gds.Server
                     method,
                     inputArguments,
                     m_logger);
+                LdsRegistrationImporter?.OnRecordMaintained(applicationId, application.ApplicationUri);
 
                 // GDS AliasName Server facet (OPC 10000-17 Annex C.2): merge
                 // the AliasNames of the registering Server before returning.
@@ -1271,6 +1274,8 @@ namespace Opc.Ua.Gds.Server
                 method,
                 inputArguments,
                 m_logger);
+
+            LdsRegistrationImporter?.OnRecordMaintained(application.ApplicationId, application.ApplicationUri);
 
             // The record may have gained or lost the ALIAS capability or
             // changed its DiscoveryUrls; read it again in the background.
@@ -1340,6 +1345,8 @@ namespace Opc.Ua.Gds.Server
             {
                 m_publicationLock.Release();
             }
+
+            LdsRegistrationImporter?.OnRecordMaintained(applicationId, application.ApplicationUri);
 
             // OPC 10000-17 Annex C.3. The record is gone, so the cleanup must
             // not be cancelled with the request.
@@ -3671,6 +3678,7 @@ namespace Opc.Ua.Gds.Server
         /// </remarks>
         public override async ValueTask DeleteAddressSpaceAsync(CancellationToken cancellationToken = default)
         {
+            await StopLdsImportAsync().ConfigureAwait(false);
             await StopAliasNameAggregationAsync().ConfigureAwait(false);
             await base.DeleteAddressSpaceAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -3679,6 +3687,14 @@ namespace Opc.Ua.Gds.Server
         protected override async ValueTask DisposeAsyncCore()
         {
             var failures = new List<Exception>();
+            try
+            {
+                await StopLdsImportAsync().ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                failures.Add(error);
+            }
             try
             {
                 await StopAliasNameAggregationAsync().ConfigureAwait(false);
