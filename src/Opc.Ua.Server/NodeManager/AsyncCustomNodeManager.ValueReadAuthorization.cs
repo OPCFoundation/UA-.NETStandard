@@ -540,6 +540,40 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Applies <see cref="UserWriteMaskPermissions.RestrictAsync"/> to the value of a monitored
+        /// UserWriteMask, so a notification reports the same mask as a Read of the subscriber. The
+        /// value of any other attribute is returned unchanged.
+        /// </summary>
+        public static ValueTask<DataValue> RestrictUserWriteMaskAsync(
+            IAsyncNodeManager manager,
+            OperationContext context,
+            NodeId nodeId,
+            uint attributeId,
+            DataValue value,
+            CancellationToken cancellationToken)
+        {
+            return attributeId == Attributes.UserWriteMask
+                ? RestrictAsync()
+                : new ValueTask<DataValue>(value);
+
+            async ValueTask<DataValue> RestrictAsync()
+            {
+                if (!StatusCode.IsGood(value.StatusCode) ||
+                    !value.WrappedValue.TryGetValue(out uint userWriteMask))
+                {
+                    return value;
+                }
+                uint restricted = await UserWriteMaskPermissions.RestrictAsync(
+                    userWriteMask,
+                    permission => manager.ValidateRolePermissionsAsync(
+                        context, nodeId, permission, cancellationToken)).ConfigureAwait(false);
+                return restricted == userWriteMask
+                    ? value
+                    : value.WithWrappedValue(Variant.From(restricted));
+            }
+        }
+
+        /// <summary>
         /// Revalidates restrictions and optional asynchronous policy without caching a subscriber-dependent result.
         /// </summary>
         public static async ValueTask<ServiceResult> ValidateAsync(

@@ -730,6 +730,12 @@ namespace Opc.Ua.Server
 
             // read values.
             await m_nodeManager.ReadAsync(context, 0, operations, cancellationToken).ConfigureAwait(false);
+            for (int ii = 0; ii < count; ii++)
+            {
+                values[ii] = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                    m_nodeManager, context, itemsToRead[ii].NodeId, itemsToRead[ii].AttributeId, values[ii],
+                    cancellationToken).ConfigureAwait(false);
+            }
 
             ServerSystemContext systemContext = GetSampleSystemContext(context);
             // update monitored items, unless the group stopped while reading: its items
@@ -1329,6 +1335,8 @@ namespace Opc.Ua.Server
                 }
 
                 m_readValueIds = readValueIds;
+                m_samplesUserWriteMask = Array.Exists(
+                    readValueIds, static read => read.AttributeId == Attributes.UserWriteMask);
                 m_values = new DataValue[items.Length];
                 m_errors = new ServiceResult[items.Length];
                 m_handles = new NodeHandle?[items.Length];
@@ -1498,6 +1506,16 @@ namespace Opc.Ua.Server
                 await m_group.m_nodeManager.ReadAsync(
                     context, 0, new ReadOnlyMemory<ReadOperation>(m_operations, 0, operationCount), cancellationToken).ConfigureAwait(false);
 
+                for (int ii = 0; m_samplesUserWriteMask && ii < items.Length; ii++)
+                {
+                    if (m_enabled[ii])
+                    {
+                        m_values[ii] = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                            m_group.m_nodeManager, context, m_readValueIds[ii].NodeId, m_readValueIds[ii].AttributeId,
+                            m_values[ii], cancellationToken).ConfigureAwait(false);
+                    }
+                }
+
                 long epoch = m_group.PermissionEpoch;
                 // local index ii is due when (offset + ii) % stride == cycle % stride.
                 int slice = (int)(((cycle % m_revalidationStride) - m_slotOffset + m_revalidationStride) % m_revalidationStride);
@@ -1658,6 +1676,7 @@ namespace Opc.Ua.Server
             private readonly Func<Task> m_run;
             private readonly ISampledDataChangeMonitoredItem[] m_items;
             private readonly ReadValueId[] m_readValueIds;
+            private readonly bool m_samplesUserWriteMask;
             private readonly DataValue[] m_values;
             private readonly ServiceResult[] m_errors;
             private readonly NodeHandle?[] m_handles;

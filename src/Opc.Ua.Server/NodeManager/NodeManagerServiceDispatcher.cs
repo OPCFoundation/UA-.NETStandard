@@ -1897,8 +1897,11 @@ namespace Opc.Ua.Server
                             StatusCode.IsGood(values[ii].StatusCode) &&
                             values[ii].WrappedValue.TryGetValue(out uint userWriteMask))
                         {
-                            uint restricted = await RestrictUserWriteMaskAsync(
-                                    context, nodesToRead[ii].NodeId, userWriteMask, cancellationToken)
+                            NodeId nodeId = nodesToRead[ii].NodeId;
+                            uint restricted = await UserWriteMaskPermissions.RestrictAsync(
+                                    userWriteMask,
+                                    permission => ValidatePermissionsAsync(
+                                        context, nodeId, permission, null, true, cancellationToken))
                                 .ConfigureAwait(false);
                             if (restricted != userWriteMask)
                             {
@@ -5337,67 +5340,6 @@ namespace Opc.Ua.Server
                 Attributes.Historizing => PermissionType.WriteHistorizing,
                 _ => PermissionType.WriteAttribute
             };
-        }
-
-        /// <summary>
-        /// The bits of the UserWriteMask controlled by the WriteHistorizing,
-        /// WriteRolePermissions and Write permissions; the WriteAttribute permission
-        /// controls all other bits.
-        /// </summary>
-        private const uint kNonWriteAttributeMaskBits =
-            (uint)(AttributeWriteMask.Historizing |
-                AttributeWriteMask.RolePermissions |
-                AttributeWriteMask.ValueForVariableType);
-
-        /// <summary>
-        /// Clears the bits of a UserWriteMask the role permissions of the user do not
-        /// allow to write: the write permissions affect the UserWriteMask (Part 3 8.55),
-        /// so the advertised mask is consistent with the permission check of the Write.
-        /// </summary>
-        private async ValueTask<uint> RestrictUserWriteMaskAsync(
-            OperationContext context,
-            NodeId nodeId,
-            uint userWriteMask,
-            CancellationToken cancellationToken)
-        {
-            if ((userWriteMask & ~kNonWriteAttributeMaskBits) != 0 &&
-                !await HasPermissionAsync(PermissionType.WriteAttribute).ConfigureAwait(false))
-            {
-                userWriteMask &= kNonWriteAttributeMaskBits;
-            }
-
-            if ((userWriteMask & (uint)AttributeWriteMask.Historizing) != 0 &&
-                !await HasPermissionAsync(PermissionType.WriteHistorizing).ConfigureAwait(false))
-            {
-                userWriteMask &= ~(uint)AttributeWriteMask.Historizing;
-            }
-
-            if ((userWriteMask & (uint)AttributeWriteMask.RolePermissions) != 0 &&
-                !await HasPermissionAsync(PermissionType.WriteRolePermissions).ConfigureAwait(false))
-            {
-                userWriteMask &= ~(uint)AttributeWriteMask.RolePermissions;
-            }
-
-            if ((userWriteMask & (uint)AttributeWriteMask.ValueForVariableType) != 0 &&
-                !await HasPermissionAsync(PermissionType.Write).ConfigureAwait(false))
-            {
-                userWriteMask &= ~(uint)AttributeWriteMask.ValueForVariableType;
-            }
-
-            return userWriteMask;
-
-            async ValueTask<bool> HasPermissionAsync(PermissionType permission)
-            {
-                ServiceResult result = await ValidatePermissionsAsync(
-                        context,
-                        nodeId,
-                        permission,
-                        null,
-                        true,
-                        cancellationToken)
-                    .ConfigureAwait(false);
-                return ServiceResult.IsGood(result);
-            }
         }
 
         /// <summary>
