@@ -1909,6 +1909,20 @@ namespace Opc.Ua.Server
             StatusCode statusCode,
             bool goodValuesOnly)
         {
+            return GetValueBasedStatusCode(slice, values, statusCode, goodValuesOnly, false);
+        }
+
+        /// <summary>
+        /// Calculates the value based status code for the slice. <paramref name="hasResult"/> is true
+        /// if the aggregate has a usable result even though no value may count as Good.
+        /// </summary>
+        private protected StatusCode GetValueBasedStatusCode(
+            TimeSlice slice,
+            List<DataValue> values,
+            StatusCode statusCode,
+            bool goodValuesOnly,
+            bool hasResult)
+        {
             bool uncertainIsBad = goodValuesOnly || Configuration.TreatUncertainAsBad;
 
             // compute the total good/bad/uncertain.
@@ -1937,7 +1951,7 @@ namespace Opc.Ua.Server
                 }
             }
 
-            return GetPercentStatusCode(goodCount, badCount, totalCount, statusCode);
+            return GetPercentStatusCode(goodCount, badCount, totalCount, statusCode, hasResult);
         }
 
         /// <summary>
@@ -1950,20 +1964,23 @@ namespace Opc.Ua.Server
         /// PercentDataGood calculation is used, so an interval below it is Uncertain and not Bad.
         /// The Annex A examples agree (TimeAverage2, Historian3: 60 % Bad with 50/50 is
         /// Uncertain_DataSubNormal). An interval without any Good data has nothing to derive a
-        /// value from and stays Bad.
+        /// value from and stays Bad. The Good share alone does not tell this: with sloped
+        /// interpolation a Good value followed by a Bad one starts an Uncertain region, so an
+        /// interval can have a result but no Good duration. The caller then sets hasResult.
         /// </remarks>
         private StatusCode GetPercentStatusCode(
             double good,
             double bad,
             double total,
-            StatusCode statusCode)
+            StatusCode statusCode,
+            bool hasResult)
         {
             if (total == 0)
             {
                 return statusCode.WithCodeBits(StatusCodes.Good);
             }
 
-            bool goodDecides = good > 0 &&
+            bool goodDecides = (good > 0 || hasResult) &&
                 Configuration.PercentDataGood == 100 - Configuration.PercentDataBad;
 
             if (!goodDecides && bad > 0 && bad / total * 100 >= Configuration.PercentDataBad)
@@ -1987,6 +2004,19 @@ namespace Opc.Ua.Server
             List<DataValue> values,
             StatusCode defaultCode)
         {
+            return GetTimeBasedStatusCode(slice, values, defaultCode, false);
+        }
+
+        /// <summary>
+        /// Calculates the status code for the slice. <paramref name="hasResult"/> is true if the
+        /// aggregate has a usable result even though no region may count as Good.
+        /// </summary>
+        private protected StatusCode GetTimeBasedStatusCode(
+            TimeSlice slice,
+            List<DataValue> values,
+            StatusCode defaultCode,
+            bool hasResult)
+        {
             // get the regions in the slice.
             List<SubRegion>? regions = GetRegionsInValueSet(values, false, Stepped);
 
@@ -1995,13 +2025,25 @@ namespace Opc.Ua.Server
                 return StatusCodes.BadNoData;
             }
 
-            return GetTimeBasedStatusCode(regions, defaultCode);
+            return GetTimeBasedStatusCode(regions, defaultCode, hasResult);
         }
 
         /// <summary>
         /// Calculates the status code for the slice
         /// </summary>
         protected StatusCode GetTimeBasedStatusCode(List<SubRegion> regions, StatusCode statusCode)
+        {
+            return GetTimeBasedStatusCode(regions, statusCode, false);
+        }
+
+        /// <summary>
+        /// Calculates the status code for the slice. <paramref name="hasResult"/> is true if the
+        /// aggregate has a usable result even though no region may count as Good.
+        /// </summary>
+        private protected StatusCode GetTimeBasedStatusCode(
+            List<SubRegion> regions,
+            StatusCode statusCode,
+            bool hasResult)
         {
             // check for empty set.
             if (regions == null || regions.Count == 0)
@@ -2032,7 +2074,7 @@ namespace Opc.Ua.Server
                 }
             }
 
-            return GetPercentStatusCode(goodDuration, badDuration, totalDuration, statusCode);
+            return GetPercentStatusCode(goodDuration, badDuration, totalDuration, statusCode, hasResult);
         }
 
         private static int FindFirstValueAtOrAfter(

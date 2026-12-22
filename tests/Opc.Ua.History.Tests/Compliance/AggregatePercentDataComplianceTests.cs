@@ -140,7 +140,8 @@ namespace Opc.Ua.History.Tests.Compliance
                 // sum of the Good values b..b+6 and b+8 is 8b + 29.
                 mixed: b => b + (29.0 / 8),
                 allGood: b => b + 4.5,
-                mostlyGood: 248);
+                mostlyGood: 248,
+                goodThenBad: 6);
         }
 
         [Test]
@@ -152,7 +153,8 @@ namespace Opc.Ua.History.Tests.Compliance
                 timeWeighted: false,
                 mixed: _ => 8,
                 allGood: _ => 10,
-                mostlyGood: 39);
+                mostlyGood: 39,
+                goodThenBad: 1);
         }
 
         [Test]
@@ -165,7 +167,27 @@ namespace Opc.Ua.History.Tests.Compliance
                 // every non-Bad value differs from the previous non-Bad one; the Uncertain value counts (§5.4.3.24).
                 mixed: _ => 9,
                 allGood: _ => 10,
-                mostlyGood: 39);
+                mostlyGood: 39,
+                goodThenBad: 1);
+        }
+
+        /// <summary>
+        /// The only value, sample 9, is Uncertain. It counts as Bad for the share, but it is a
+        /// transition (§5.4.3.24), so there is a result and it is Uncertain with 90/10.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "Aggregate – NumberOfTransitions | 009")]
+        public Task NumberOfTransitionsIsUncertainWithOnlyUncertainValuesAsync()
+        {
+            return AssertIntervalsAsync(
+                ObjectIds.AggregateFunction_NumberOfTransitions,
+                9,
+                1,
+                90,
+                10,
+                StatusCodes.UncertainDataSubNormal,
+                _ => 1,
+                1);
         }
 
         [Test]
@@ -178,7 +200,8 @@ namespace Opc.Ua.History.Tests.Compliance
                 // each Good non-zero value lasts 10 s; only sample 0 is zero.
                 mixed: b => b == 0 ? 70_000 : 80_000,
                 allGood: _ => 100_000,
-                mostlyGood: 390_000);
+                mostlyGood: 390_000,
+                goodThenBad: 10_000);
         }
 
         [Test]
@@ -191,7 +214,8 @@ namespace Opc.Ua.History.Tests.Compliance
                 // only sample 0 is zero; it lasts 10 s.
                 mixed: b => b == 0 ? 10_000 : 0,
                 allGood: _ => 0,
-                mostlyGood: 0);
+                mostlyGood: 0,
+                goodThenBad: 0);
         }
 
         [Test]
@@ -204,7 +228,8 @@ namespace Opc.Ua.History.Tests.Compliance
                 // the start bound.
                 mixed: b => b,
                 allGood: b => b,
-                mostlyGood: 229);
+                mostlyGood: 229,
+                goodThenBad: 6);
         }
 
         [Test]
@@ -217,7 +242,8 @@ namespace Opc.Ua.History.Tests.Compliance
                 // the raw value at the end time is the end bound.
                 mixed: b => b + 10,
                 allGood: b => b + 10,
-                mostlyGood: 269);
+                mostlyGood: 269,
+                goodThenBad: 8);
         }
 
         [Test]
@@ -230,7 +256,8 @@ namespace Opc.Ua.History.Tests.Compliance
                 // the start bound, at the start time.
                 mixed: b => b,
                 allGood: b => b,
-                mostlyGood: 229);
+                mostlyGood: 229,
+                goodThenBad: 6);
         }
 
         [Test]
@@ -243,7 +270,8 @@ namespace Opc.Ua.History.Tests.Compliance
                 // the end bound, at the EffectiveEndTime (§3.1.3), 1 ms before the end time.
                 mixed: b => b + 10,
                 allGood: b => b + 10,
-                mostlyGood: 269);
+                mostlyGood: 269,
+                goodThenBad: 8);
         }
 
         [Test]
@@ -256,7 +284,8 @@ namespace Opc.Ua.History.Tests.Compliance
                 // 60 s sloped from b to b+6, then b+6 and b+8 for 10 s each: (6 * (b+3) + (b+6) + (b+8)) / 8.
                 mixed: b => b + 4,
                 allGood: b => b + 5,
-                mostlyGood: 9691.0 / 39);
+                mostlyGood: 9691.0 / 39,
+                goodThenBad: 6);
         }
 
         [Test]
@@ -269,7 +298,8 @@ namespace Opc.Ua.History.Tests.Compliance
                 // TimeAverage2 times 80 s, 100 s and 390 s of Good data.
                 mixed: b => 80 * (b + 4),
                 allGood: b => 100 * (b + 5),
-                mostlyGood: 96_910);
+                mostlyGood: 96_910,
+                goodThenBad: 60);
         }
 
         private async Task AssertPercentDataAsync(
@@ -277,7 +307,8 @@ namespace Opc.Ua.History.Tests.Compliance
             bool timeWeighted,
             Func<int, double> mixed,
             Func<int, double> allGood,
-            double mostlyGood)
+            double mostlyGood,
+            double goodThenBad)
         {
             byte badShare = timeWeighted ? (byte)40 : (byte)20;
             byte goodShare = (byte)(100 - badShare);
@@ -315,6 +346,12 @@ namespace Opc.Ua.History.Tests.Compliance
                 .ConfigureAwait(false);
             await AssertIntervalsAsync(
                 aggregate, kMostlyGoodStart, kMostlyGoodSamples, 90, 10, StatusCodes.Good, _ => mostlyGood, 1)
+                .ConfigureAwait(false);
+
+            // Uncertain with 90/10: sample 6 is Good, 7 is Bad and the end bound 8 is Good. Both sloped
+            // regions are non-Good, so no time is Good, but there is Good data for a result.
+            await AssertIntervalsAsync(
+                aggregate, 6, 2, 90, 10, StatusCodes.UncertainDataSubNormal, _ => goodThenBad, 1)
                 .ConfigureAwait(false);
 
             // Bad with 90/10: samples 275-279 are all Bad, so there is no Good data to use.
