@@ -3,6 +3,7 @@
 
 #pragma warning disable CA2000
 using System;
+using System.Collections.Generic;
 using NUnit.Framework;
 using Opc.Ua.Tests;
 
@@ -947,6 +948,21 @@ namespace Opc.Ua.Features.Tests
             Assert.That(callCount, Is.EqualTo(1));
             Assert.That(alarm.LatchedState.Id.Value, Is.False);
             Assert.That(alarm.Retain.Value, Is.False, "The reset alarm needs no further attention.");
+        }
+
+        [Test]
+        public void OnResetCalledWithoutCommentNotifiesTheRetainChange()
+        {
+            TestableAlarm alarm = CreateResettableAlarm();
+            alarm.AutoReportStateChanges = false;
+            alarm.ClearChangeMasks(m_context, includeChildren: true);
+            var notified = new List<bool>();
+            alarm.Retain!.OnStateChanged = (c, node, changes) => notified.Add(alarm.Retain.Value);
+
+            ServiceResult result = alarm.CallReset(m_context);
+
+            Assert.That(ServiceResult.IsGood(result), Is.True);
+            Assert.That(notified, Is.EqualTo([false]));
         }
 
         [Test]
