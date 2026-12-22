@@ -94,6 +94,11 @@ namespace Opc.Ua.Server
         /// Saves a point again after its durable save failed: the built-in store keeps it locally without the
         /// durable history store; a custom store gets one more save.
         /// </summary>
+        /// <remarks>
+        /// The built-in store behind an <see cref="IDelegatingSessionContinuationPoints"/> takes the point
+        /// directly: the wrapper has no member for a local save, and another save through it would only reach
+        /// the durable store that just failed.
+        /// </remarks>
         /// <returns>
         /// <c>true</c> when the built-in store kept the point only locally; <c>false</c> when a custom store
         /// took the point again, which may have persisted it.
@@ -106,7 +111,7 @@ namespace Opc.Ua.Server
             OperationContext? context,
             IHistoryContinuationPoint continuationPoint)
         {
-            if (points is SessionContinuationPoints session)
+            if (SessionContinuationPoints.Resolve(points) is { } session)
             {
                 session.SaveHistory(continuationPoint, context?.HistoryFlow ?? default);
                 return true;

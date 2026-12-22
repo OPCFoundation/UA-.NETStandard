@@ -850,11 +850,12 @@ namespace Opc.Ua.Server.Tests.Historian
         }
 
         /// <summary>
-        /// The built-in store keeps the original state locally after the durable restoration fails and
-        /// reports the lost durability.
+        /// The built-in store, used directly or through a delegating wrapper, keeps the original state
+        /// locally after the durable restoration fails and reports the lost durability.
         /// </summary>
-        [Test]
-        public async Task LocalRestorationFallbackLogsDegradedDurabilityAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task LocalRestorationFallbackLogsDegradedDurabilityAsync(bool wrapped)
         {
             var namespaceUris = new NamespaceTable();
             namespaceUris.Append("urn:test:history-continuation");
@@ -875,13 +876,27 @@ namespace Opc.Ua.Server.Tests.Historian
             logger.Setup(value => value.IsEnabled(LogLevel.Warning)).Returns(true);
             var provider = new Mock<IHistorianProvider>();
             HistorianContinuationState state = CreateRawState(provider.Object, new NodeId("built-in-fallback", 1));
+            ISessionContinuationPoints exposed = points;
+            if (wrapped)
+            {
+                var wrapper = new Mock<IDelegatingSessionContinuationPoints>();
+                wrapper.SetupGet(value => value.InnerContinuationPoints).Returns(points);
+                wrapper.Setup(value => value.SaveHistoryAsync(
+                        It.IsAny<OperationContext>(), It.IsAny<IHistoryContinuationPoint>(), It.IsAny<CancellationToken>()))
+                    .Returns<OperationContext, IHistoryContinuationPoint, CancellationToken>(
+                        (context, point, ct) => points.SaveHistoryAsync(context, point, ct));
+                exposed = wrapper.Object;
+            }
             var claim = new HistorianContinuationClaim(
-                points, state, logger.Object, CreateOperationContext(points));
+                exposed, state, logger.Object, CreateOperationContext(exposed));
 
             try
             {
                 await claim.DisposeAsync().ConfigureAwait(false);
 
+                using IHistoryContinuationPoint? restored =
+                    points.RestoreHistory(new ByteString(state.Id.ToByteArray()));
+                Assert.That(restored, Is.SameAs(state));
                 store.Verify(value => value.StoreAsync(
                     It.IsAny<HistoryContinuationPointEnvelope>(), It.IsAny<CancellationToken>()), Times.Never);
                 logger.Verify(value => value.Log(
