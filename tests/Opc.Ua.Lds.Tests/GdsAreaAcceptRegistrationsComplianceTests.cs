@@ -158,17 +158,18 @@ namespace Opc.Ua.Lds.Tests
                     .ConfigureAwait(false);
                 await SingleRegisteredAsync().ConfigureAwait(false);
 
-                // 013/029: IsOnline FALSE removes the registration even though
-                // the semaphore file still exists.
+                // 013/029: IsOnline is ignored when a semaphore file is provided
+                // (OPC 10000-4 §7.31), the server stays registered while it exists.
                 RegisteredServer offline = NewServer(isOnline: false);
                 offline.SemaphoreFilePath = semaphore;
                 await registration.RegisterServer2Async(null, offline, Mdns(MdnsName, "DA"), CancellationToken.None)
                     .ConfigureAwait(false);
-                Assert.That((await FindServersAsync().ConfigureAwait(false)).ToArray()!.Any(s => s.ApplicationUri == ClientUri),
-                    Is.False);
-                await registration.RegisterServerAsync(null, online, CancellationToken.None).ConfigureAwait(false);
                 await SingleRegisteredAsync().ConfigureAwait(false);
                 await registration.RegisterServerAsync(null, offline, CancellationToken.None).ConfigureAwait(false);
+                await SingleRegisteredAsync().ConfigureAwait(false);
+
+                // deleting the semaphore file takes the server offline.
+                File.Delete(semaphore);
                 Assert.That((await FindServersAsync().ConfigureAwait(false)).ToArray()!.Any(s => s.ApplicationUri == ClientUri),
                     Is.False);
             }
