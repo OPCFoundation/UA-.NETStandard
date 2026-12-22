@@ -105,10 +105,10 @@ namespace Opc.Ua.Server.Tests
             Assert.That(holder.RestoreBrowse(ToByteString(cp2.Id)), Is.Null);
             Assert.That(holder.RestoreBrowse(ToByteString(cp3.Id)), Is.SameAs(cp3));
             store.Verify(
-                s => s.RemoveContinuationPoint(s_sessionId, ContinuationPointKind.Browse, cp1.Id),
+                s => s.RemoveContinuationPoint(s_sessionId, cp1.Id),
                 Times.Once);
             store.Verify(
-                s => s.RemoveContinuationPoint(s_sessionId, ContinuationPointKind.Browse, cp2.Id),
+                s => s.RemoveContinuationPoint(s_sessionId, cp2.Id),
                 Times.Once);
         }
 
@@ -135,7 +135,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(holder.RestoreBrowse(ToByteString(cp2.Id)), Is.SameAs(cp2));
             Assert.That(holder.RestoreBrowse(ToByteString(cp3.Id)), Is.SameAs(cp3));
             store.Verify(
-                s => s.RemoveContinuationPoint(s_sessionId, ContinuationPointKind.Browse, cp1.Id),
+                s => s.RemoveContinuationPoint(s_sessionId, cp1.Id),
                 Times.Once);
         }
 
@@ -161,7 +161,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(captured, Is.Not.Null);
             Assert.That(captured!.Id, Is.EqualTo(cp.Id));
             Assert.That(captured.OwnerSessionId, Is.EqualTo(s_sessionId));
-            Assert.That(captured.Kind, Is.EqualTo(ContinuationPointKind.Browse));
             Assert.That(captured.BrowseNodeId, Is.EqualTo(new NodeId(5)));
             Assert.That(captured.ReferenceTypeId.IsNull, Is.True);
         }
@@ -253,7 +252,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(holder.RestoreBrowse(ToByteString(matchingCp.Id)), Is.Null);
             Assert.That(holder.RestoreBrowse(ToByteString(otherCp.Id)), Is.SameAs(otherCp));
             store.Verify(
-                s => s.RemoveContinuationPoint(s_sessionId, ContinuationPointKind.Browse, matchingCp.Id),
+                s => s.RemoveContinuationPoint(s_sessionId, matchingCp.Id),
                 Times.Once);
         }
 
@@ -423,111 +422,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Mirror and cleanup failures are both observable while the exact failed point remains retained.
-        /// </summary>
-        /// <exception cref="AssertionException"></exception>
-        [TestCase(false, false)]
-        [TestCase(false, true)]
-        [TestCase(true, false)]
-        [TestCase(true, true)]
-        public async Task HistoryRestoreRetainsCleanupFailureAfterMirrorFailureAsync(
-            bool asyncRestore,
-            bool cleanupFails)
-        {
-            var id = Guid.NewGuid();
-            var mirrorFailure = new InvalidOperationException("mirror removal failed");
-            var cleanupFailure = new InvalidOperationException("continuation cleanup failed");
-            var store = new Mock<IContinuationPointStore>();
-            int removalCount = 0;
-            store.Setup(value => value.RemoveContinuationPoint(s_sessionId, ContinuationPointKind.History, id))
-                .Callback(() =>
-                {
-                    if (Interlocked.Increment(ref removalCount) == 1)
-                    {
-                        throw mirrorFailure;
-                    }
-                });
-            var point = new Mock<IHistoryContinuationPoint>();
-            point.SetupGet(value => value.Id).Returns(id);
-            if (cleanupFails)
-            {
-                point.Setup(value => value.Dispose()).Throws(cleanupFailure);
-            }
-            SessionContinuationPoints holder = NewHolder(store: store.Object);
-            IAsyncNodeManager manager = NewNodeManager();
-            NodeManagerGeneration generation = s_generations.GetOrCreate(manager);
-            holder.SaveHistory(point.Object);
-            ByteString token = ToByteString(id);
-            holder.BindHistoryGeneration(token, generation);
-
-            Exception failure = await Assert.CatchAsync<Exception>(async () =>
-            {
-                if (asyncRestore)
-                {
-                    await holder.RestoreHistoryAsync(token).ConfigureAwait(false);
-                }
-                else
-                {
-                    holder.RestoreHistory(token);
-                }
-            }).ConfigureAwait(false) ??
-                throw new AssertionException("The mirror removal did not fail.");
-
-            if (cleanupFails)
-            {
-                Assert.That(failure, Is.TypeOf<AggregateException>());
-                var aggregate = (AggregateException)failure;
-                Assert.That(aggregate.InnerExceptions, Has.Count.EqualTo(2));
-                Assert.That(aggregate.InnerExceptions[0], Is.SameAs(mirrorFailure));
-                Assert.That(aggregate.InnerExceptions[1], Is.SameAs(cleanupFailure));
-                Assert.That(holder.HasHistoryForGeneration(generation), Is.True);
-                InvalidOperationException resaveFailure = Assert.Throws<InvalidOperationException>(
-                    () => holder.SaveHistory(point.Object))!;
-                Assert.That(resaveFailure.InnerException, Is.SameAs(cleanupFailure));
-            }
-            else
-            {
-                Assert.That(failure, Is.SameAs(mirrorFailure));
-                Assert.That(holder.HasHistoryForGeneration(generation), Is.False);
-            }
-            holder.Clear();
-            point.Verify(value => value.Dispose(), Times.Once);
-        }
-
-        /// <summary>
-        /// Verifies that a failed mirror removal and a failed release are both reported without retrying disposal.
-        /// </summary>
-        [Test]
-        public void ReleaseHistoryRetainsFailureWhenMirrorRemovalAlsoFails()
-        {
-            var id = Guid.NewGuid();
-            var mirrorFailure = new InvalidOperationException("mirror removal failed");
-            var cleanupFailure = new InvalidOperationException("continuation cleanup failed");
-            var store = new Mock<IContinuationPointStore>();
-            store.Setup(value => value.RemoveContinuationPoint(s_sessionId, ContinuationPointKind.History, id))
-                .Throws(mirrorFailure);
-            var point = new Mock<IHistoryContinuationPoint>();
-            point.SetupGet(value => value.Id).Returns(id);
-            point.Setup(value => value.Dispose()).Throws(cleanupFailure);
-            SessionContinuationPoints holder = NewHolder(store: store.Object);
-            IAsyncNodeManager manager = NewNodeManager();
-            NodeManagerGeneration generation = s_generations.GetOrCreate(manager);
-            holder.SaveHistory(point.Object);
-            holder.BindHistoryGeneration(ToByteString(id), generation);
-
-            AggregateException failure = Assert.Throws<AggregateException>(
-                () => holder.ReleaseHistory(ToByteString(id)))!;
-
-            Assert.That(failure.InnerExceptions, Has.Count.EqualTo(2));
-            Assert.That(failure.InnerExceptions[0], Is.SameAs(mirrorFailure));
-            Assert.That(failure.InnerExceptions[1], Is.SameAs(cleanupFailure));
-            Assert.That(holder.HasHistoryForGeneration(generation), Is.True);
-            Assert.That(holder.ReleaseHistory(ToByteString(id)), Is.False);
-            holder.Clear();
-            point.Verify(value => value.Dispose(), Times.Once);
-        }
-
-        /// <summary>
         /// A nonconforming portable store cannot hide a scheduling failure or stop point cleanup.
         /// </summary>
         [TestCase(false)]
@@ -614,34 +508,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Verifies that successful disposal is not repeated when only mirror removal fails.
-        /// </summary>
-        [Test]
-        public void ReleaseHistoryDisposesOnceWhenMirrorRemovalFails()
-        {
-            var id = Guid.NewGuid();
-            var mirrorFailure = new InvalidOperationException("mirror removal failed");
-            var store = new Mock<IContinuationPointStore>();
-            store.Setup(value => value.RemoveContinuationPoint(s_sessionId, ContinuationPointKind.History, id))
-                .Throws(mirrorFailure);
-            var point = new Mock<IHistoryContinuationPoint>();
-            point.SetupGet(value => value.Id).Returns(id);
-            SessionContinuationPoints holder = NewHolder(store: store.Object);
-            IAsyncNodeManager manager = NewNodeManager();
-            NodeManagerGeneration generation = s_generations.GetOrCreate(manager);
-            holder.SaveHistory(point.Object);
-            holder.BindHistoryGeneration(ToByteString(id), generation);
-
-            InvalidOperationException failure = Assert.Throws<InvalidOperationException>(
-                () => holder.ReleaseHistory(ToByteString(id)))!;
-
-            Assert.That(failure, Is.SameAs(mirrorFailure));
-            Assert.That(holder.HasHistoryForGeneration(generation), Is.False);
-            holder.Clear();
-            point.Verify(value => value.Dispose(), Times.Once);
-        }
-
-        /// <summary>
         /// A failed eviction retains the original point and does not retry disposal during session clear.
         /// </summary>
         [Test]
@@ -667,42 +533,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(replacement.Disposed, Is.True);
             holder.Clear();
             point.Verify(value => value.Dispose(), Times.Once);
-        }
-
-        /// <summary>
-        /// Admission, mirror rollback, and disposal failures remain observable without retrying a failed point.
-        /// </summary>
-        [Test]
-        public void FailedHistorySaveRetainsAllCleanupFailures()
-        {
-            var id = Guid.NewGuid();
-            var rollbackFailure = new InvalidOperationException("mirror rollback failed");
-            var cleanupFailure = new InvalidOperationException("continuation cleanup failed");
-            var store = new Mock<IContinuationPointStore>();
-            store.Setup(value => value.RemoveContinuationPoint(s_sessionId, ContinuationPointKind.History, id))
-                .Throws(rollbackFailure);
-            var rejected = new Mock<IHistoryContinuationPoint>();
-            rejected.SetupGet(value => value.Id).Returns(id);
-            rejected.Setup(value => value.Dispose()).Throws(cleanupFailure);
-            SessionContinuationPoints? holder = null;
-            store.Setup(value => value.StoreContinuationPoint(It.IsAny<ContinuationPointEnvelope>()))
-                .Callback(() => holder!.Clear());
-            holder = NewHolder(store: store.Object);
-
-            AggregateException failure = Assert.Throws<AggregateException>(
-                () => holder.SaveHistory(rejected.Object))!;
-
-            Assert.That(failure.InnerExceptions, Has.Count.EqualTo(3));
-            Assert.That(failure.InnerExceptions[0], Is.TypeOf<ServiceResultException>());
-            Assert.That(failure.InnerExceptions[1], Is.SameAs(rollbackFailure));
-            Assert.That(failure.InnerExceptions[2], Is.SameAs(cleanupFailure));
-            ServiceResultException repeated = Assert.Throws<ServiceResultException>(
-                () => holder.SaveHistory(rejected.Object))!;
-            Assert.That(repeated.StatusCode, Is.EqualTo(StatusCodes.BadSessionClosed));
-            holder.Clear();
-            store.Verify(value => value.RemoveContinuationPoint(s_sessionId, ContinuationPointKind.History, id),
-                Times.Once);
-            rejected.Verify(value => value.Dispose(), Times.Once);
         }
 
         /// <summary>
@@ -830,7 +660,6 @@ namespace Opc.Ua.Server.Tests
         public async Task RetiredHistoryReadRetainsAllCleanupFailuresAsync(bool portable)
         {
             var id = Guid.NewGuid();
-            var mirrorFailure = new InvalidOperationException("mirror removal failed");
             var schedulingFailure = new InvalidOperationException("portable removal scheduling failed");
             var cleanupFailure = new InvalidOperationException("continuation cleanup failed");
             var point = new Mock<IHistoryContinuationPoint>();
@@ -845,13 +674,6 @@ namespace Opc.Ua.Server.Tests
             NodeManagerGeneration generation =
                 s_generations.GetOrCreate(NewNodeManager());
             var cleanupOrder = new List<string>();
-            store.Setup(value => value.RemoveContinuationPoint(s_sessionId, ContinuationPointKind.History, id))
-                .Callback(() =>
-                {
-                    Assert.That(holder.HasHistoryForGeneration(generation), Is.True);
-                    cleanupOrder.Add("mirror");
-                })
-                .Throws(mirrorFailure);
             historyStore.Setup(value => value.ScheduleRemove(s_sessionId, id))
                 .Callback(() =>
                 {
@@ -870,19 +692,23 @@ namespace Opc.Ua.Server.Tests
             holder.BindHistoryGeneration(ToByteString(id), generation);
             generation.Gate.Retire();
 
-            AggregateException? failure = await Assert.ThrowsAsync<AggregateException>(async () =>
+            Exception? failure = await Assert.CatchAsync(async () =>
             {
                 using SessionContinuationPoints.HistoryReadScope scope =
                     await holder.RestoreHistoryReadAsync(ToByteString(id), default, CancellationToken.None)
                         .ConfigureAwait(false);
             }).ConfigureAwait(false);
 
+            Exception[] observedFailures = failure is AggregateException aggregate
+                ? [.. aggregate.Flatten().InnerExceptions]
+                : [failure!];
             Exception[] expectedFailures = portable
-                ? [schedulingFailure, mirrorFailure, cleanupFailure]
-                : [mirrorFailure, cleanupFailure];
-            Assert.That(failure!.Flatten().InnerExceptions, Is.EqualTo(expectedFailures));
-            string[] expectedOrder = portable ? ["portable", "mirror", "point"] : ["mirror", "point"];
+                ? [schedulingFailure, cleanupFailure]
+                : [cleanupFailure];
+            Assert.That(observedFailures, Is.EqualTo(expectedFailures));
+            string[] expectedOrder = portable ? ["portable", "point"] : ["point"];
             Assert.That(cleanupOrder, Is.EqualTo(expectedOrder));
+            store.Verify(value => value.RemoveContinuationPoint(It.IsAny<NodeId>(), id), Times.Never);
             Assert.That(holder.HasHistoryForGeneration(generation), Is.True);
             Assert.That(holder.RestoreHistory(ToByteString(id)), Is.Null);
             using SessionContinuationPoints.HistoryReadScope repeated =
@@ -896,11 +722,12 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A duplicate save cannot overwrite or remove the mirror of an already saved continuation.
+        /// A duplicate save is rejected without touching the existing continuation, and history points are never
+        /// written to the Browse mirror store.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
-        public void DuplicateHistorySaveDoesNotModifyExistingMirror(bool sameInstance)
+        public void DuplicateHistorySaveDoesNotModifyExistingPoint(bool sameInstance)
         {
             var id = Guid.NewGuid();
             var store = new Mock<IContinuationPointStore>();
@@ -910,156 +737,12 @@ namespace Opc.Ua.Server.Tests
             holder.SaveHistory(original);
 
             Assert.That(() => holder.SaveHistory(duplicate), Throws.InvalidOperationException);
-            store.Verify(value => value.StoreContinuationPoint(It.IsAny<ContinuationPointEnvelope>()), Times.Once);
-            store.Verify(value => value.RemoveContinuationPoint(s_sessionId, ContinuationPointKind.History, id),
-                Times.Never);
+            store.VerifyNoOtherCalls();
             Assert.That(original.Disposed, Is.False);
             Assert.That(duplicate.Disposed, Is.EqualTo(!sameInstance));
 
             holder.Clear();
             Assert.That(original.Disposed, Is.True);
-        }
-
-        /// <summary>
-        /// A concurrent save cannot dispose a point while its synchronous mirror is being written.
-        /// </summary>
-        [Test]
-        public async Task MirroredHistorySaveReservesExactPointDuringStoreAsync()
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            using var release = new ManualResetEventSlim();
-            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var store = new Mock<IContinuationPointStore>();
-            store.Setup(value => value.StoreContinuationPoint(It.IsAny<ContinuationPointEnvelope>()))
-                .Callback(() =>
-                {
-                    entered.TrySetResult(true);
-                    if (!release.Wait(TimeSpan.FromMinutes(1)))
-                    {
-                        throw new TimeoutException("The test did not release the mirror store.");
-                    }
-                });
-            var point = new TrackingDisposable();
-            var duplicate = new TrackingDisposable(point.Id);
-            SessionContinuationPoints holder = NewHolder(store: store.Object);
-            Task save = Task.Factory.StartNew(
-                () => holder.SaveHistory(point),
-                CancellationToken.None,
-                TaskCreationOptions.LongRunning,
-                TaskScheduler.Default);
-            try
-            {
-                await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-                await Assert.ThatAsync(
-                    async () => await holder.SaveHistoryAsync(point).ConfigureAwait(false),
-                    Throws.TypeOf<InvalidOperationException>()).ConfigureAwait(false);
-                Assert.That(point.Disposed, Is.False);
-                await Assert.ThatAsync(
-                    async () => await holder.SaveHistoryAsync(duplicate).ConfigureAwait(false),
-                    Throws.TypeOf<InvalidOperationException>()).ConfigureAwait(false);
-                Assert.That(duplicate.Disposed, Is.True);
-                store.Verify(value => value.StoreContinuationPoint(It.IsAny<ContinuationPointEnvelope>()), Times.Once);
-                store.Verify(value => value.RemoveContinuationPoint(
-                    s_sessionId, ContinuationPointKind.History, point.Id), Times.Never);
-            }
-            finally
-            {
-                release.Set();
-                await save.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-                holder.Clear();
-            }
-            Assert.That(point.Disposed, Is.True);
-        }
-
-        /// <summary>
-        /// A load that began before a mirrored save cannot dispose the point reserved by that save.
-        /// </summary>
-        [Test]
-        public async Task MirroredLoadDoesNotDisposePointReservedByConcurrentSaveAsync()
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            using var releaseStore = new ManualResetEventSlim();
-            var decodeEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var decoded = new TaskCompletionSource<IHistoryContinuationPoint?>(
-                TaskCreationOptions.RunContinuationsAsynchronously);
-            var storeEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var point = new Mock<IHistoryContinuationPoint>();
-            var id = Guid.NewGuid();
-            point.SetupGet(value => value.Id).Returns(id);
-            var envelope = new HistoryContinuationPointEnvelope
-            {
-                Id = id,
-                OwnerSessionId = s_sessionId,
-                CodecId = "test",
-                CodecVersion = 1,
-                Payload = ByteString.Empty
-            };
-            var store = new Mock<IContinuationPointStore>();
-            store.Setup(value => value.LoadContinuationPointsAsync(s_sessionId, It.IsAny<CancellationToken>()))
-                .ReturnsAsync([]);
-            store.Setup(value => value.StoreContinuationPoint(It.IsAny<ContinuationPointEnvelope>()))
-                .Callback(() =>
-                {
-                    storeEntered.TrySetResult(true);
-                    if (!releaseStore.Wait(TimeSpan.FromMinutes(1)))
-                    {
-                        throw new TimeoutException("The test did not release the mirror store.");
-                    }
-                });
-            (Mock<IHistoryContinuationPointStore> historyStore, Mock<IHistoryContinuationPointCodec> codec) =
-                NewPersistingHistoryMocks();
-            historyStore.Setup(value => value.LoadAsync(s_sessionId, It.IsAny<CancellationToken>()))
-                .ReturnsAsync([envelope]);
-            codec.Setup(value => value.DecodeAsync(envelope, It.IsAny<CancellationToken>()))
-                .Callback(() => decodeEntered.TrySetResult(true))
-                .Returns(() => new ValueTask<IHistoryContinuationPoint?>(decoded.Task));
-            SessionContinuationPoints holder = NewHolder(
-                store: store.Object, historyStore: historyStore.Object, historyCodec: codec.Object);
-            Task load = holder.LoadMirroredAsync(s_sessionId).AsTask();
-            Task? save = null;
-            try
-            {
-                await decodeEntered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-                save = Task.Factory.StartNew(
-                    () => holder.SaveHistory(point.Object),
-                    CancellationToken.None,
-                    TaskCreationOptions.LongRunning,
-                    TaskScheduler.Default);
-                await storeEntered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-                decoded.TrySetResult(point.Object);
-                await Assert.ThatAsync(
-                    async () => await load.ConfigureAwait(false),
-                    Throws.TypeOf<InvalidOperationException>()).ConfigureAwait(false);
-                point.Verify(value => value.Dispose(), Times.Never);
-            }
-            finally
-            {
-                decoded.TrySetResult(point.Object);
-                releaseStore.Set();
-                try
-                {
-                    if (save is not null)
-                    {
-                        await save.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-                    }
-                }
-                finally
-                {
-                    try
-                    {
-                        await load.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-                    }
-                    catch (InvalidOperationException failure)
-                    {
-                        Assert.That(failure.Message, Is.EqualTo("The history continuation is already being saved."));
-                    }
-                    finally
-                    {
-                        holder.Clear();
-                    }
-                }
-            }
-            point.Verify(value => value.Dispose(), Times.Once);
         }
 
         /// <summary>
@@ -1101,33 +784,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(failure.InnerExceptions[2], Is.SameAs(cleanupFailure));
             holder.Clear();
             point.Verify(value => value.Dispose(), Times.Once);
-        }
-
-        /// <summary>
-        /// Rollback addresses the owner captured when the mirror was written, even if the session id changes.
-        /// </summary>
-        [Test]
-        public void FailedHistorySaveRollsBackOriginalMirrorOwner()
-        {
-            var id = Guid.NewGuid();
-            NodeId currentOwner = s_sessionId;
-            var store = new Mock<IContinuationPointStore>();
-            var point = new TrackingDisposable(id);
-            SessionContinuationPoints? holder = null;
-            store.Setup(value => value.StoreContinuationPoint(It.IsAny<ContinuationPointEnvelope>()))
-                .Callback(() =>
-                {
-                    currentOwner = s_ownerSessionId;
-                    holder!.Clear();
-                });
-            holder = new SessionContinuationPoints(() => currentOwner, 10, 10, store.Object);
-
-            Assert.That(() => holder.SaveHistory(point), Throws.TypeOf<ServiceResultException>());
-            store.Verify(value => value.RemoveContinuationPoint(s_sessionId, ContinuationPointKind.History, id),
-                Times.Once);
-            store.Verify(value => value.RemoveContinuationPoint(s_ownerSessionId, ContinuationPointKind.History, id),
-                Times.Never);
-            Assert.That(point.Disposed, Is.True);
         }
 
         /// <summary>
@@ -1881,10 +1537,10 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Verifies that mirrored loading consumes both browse and history continuation envelopes.
+        /// Verifies that mirrored loading consumes a browse envelope and records no history owner.
         /// </summary>
         [Test]
-        public async Task LoadMirroredAsyncConsumesMirroredBrowseAndHistoryAsync()
+        public async Task LoadMirroredAsyncConsumesMirroredBrowseAsync()
         {
             var browseId = Guid.NewGuid();
             var historyId = Guid.NewGuid();
@@ -1893,14 +1549,7 @@ namespace Opc.Ua.Server.Tests
                 new ContinuationPointEnvelope
                 {
                     Id = browseId,
-                    OwnerSessionId = s_ownerSessionId,
-                    Kind = ContinuationPointKind.Browse
-                },
-                new ContinuationPointEnvelope
-                {
-                    Id = historyId,
-                    OwnerSessionId = s_ownerSessionId,
-                    Kind = ContinuationPointKind.History
+                    OwnerSessionId = s_ownerSessionId
                 }
             ];
 
@@ -1919,11 +1568,11 @@ namespace Opc.Ua.Server.Tests
             Assert.That(holder.RestoreBrowse(ToByteString(browseId)), Is.Null);
             Assert.That(holder.RestoreHistory(ToByteString(historyId)), Is.Null);
             store.Verify(
-                s => s.RemoveContinuationPoint(s_ownerSessionId, ContinuationPointKind.Browse, browseId),
+                s => s.RemoveContinuationPoint(s_ownerSessionId, browseId),
                 Times.Once);
             store.Verify(
-                s => s.RemoveContinuationPoint(s_ownerSessionId, ContinuationPointKind.History, historyId),
-                Times.Once);
+                s => s.RemoveContinuationPoint(It.IsAny<NodeId>(), historyId),
+                Times.Never);
         }
 
         /// <summary>
@@ -1934,7 +1583,6 @@ namespace Opc.Ua.Server.Tests
         {
             var originalOwner = new NodeId("original-owner", 1);
             var browseId = Guid.NewGuid();
-            var historyId = Guid.NewGuid();
             var store = new Mock<IContinuationPointStore>(MockBehavior.Loose);
             store
                 .Setup(s => s.LoadContinuationPointsAsync(originalOwner, It.IsAny<CancellationToken>()))
@@ -1943,14 +1591,7 @@ namespace Opc.Ua.Server.Tests
                     new ContinuationPointEnvelope
                     {
                         Id = browseId,
-                        OwnerSessionId = originalOwner,
-                        Kind = ContinuationPointKind.Browse
-                    },
-                    new ContinuationPointEnvelope
-                    {
-                        Id = historyId,
-                        OwnerSessionId = originalOwner,
-                        Kind = ContinuationPointKind.History
+                        OwnerSessionId = originalOwner
                     }
                 ]));
 
@@ -1962,14 +1603,7 @@ namespace Opc.Ua.Server.Tests
             store.Verify(
                 s => s.RemoveContinuationPoint(
                     originalOwner,
-                    ContinuationPointKind.Browse,
                     browseId),
-                Times.Once);
-            store.Verify(
-                s => s.RemoveContinuationPoint(
-                    originalOwner,
-                    ContinuationPointKind.History,
-                    historyId),
                 Times.Once);
         }
 
@@ -1998,8 +1632,7 @@ namespace Opc.Ua.Server.Tests
                             new ContinuationPointEnvelope
                             {
                                 Id = browseId,
-                                OwnerSessionId = originalOwner,
-                                Kind = ContinuationPointKind.Browse
+                                OwnerSessionId = originalOwner
                             }
                         });
                 });
@@ -2015,7 +1648,6 @@ namespace Opc.Ua.Server.Tests
             store.Verify(
                 s => s.RemoveContinuationPoint(
                     originalOwner,
-                    ContinuationPointKind.Browse,
                     browseId),
                 Times.Once);
         }
@@ -2043,11 +1675,11 @@ namespace Opc.Ua.Server.Tests
             Assert.That(holder.RestoreBrowse(ToByteString(cp.Id)), Is.Null);
             Assert.That(holder.RestoreHistory(ToByteString(historyId)), Is.Null);
             store.Verify(
-                s => s.RemoveContinuationPoint(s_sessionId, ContinuationPointKind.Browse, cp.Id),
+                s => s.RemoveContinuationPoint(s_sessionId, cp.Id),
                 Times.Once);
             store.Verify(
-                s => s.RemoveContinuationPoint(s_sessionId, ContinuationPointKind.History, historyId),
-                Times.Once);
+                s => s.RemoveContinuationPoint(It.IsAny<NodeId>(), historyId),
+                Times.Never);
         }
 
         /// <summary>

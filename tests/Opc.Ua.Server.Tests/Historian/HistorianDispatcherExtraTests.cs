@@ -901,9 +901,9 @@ namespace Opc.Ua.Server.Tests.Historian
         public void ReleaseContinuationPointThrowsWhenSystemContextIsNull()
         {
             Assert.That(() =>
-                HistorianDispatcher.ReleaseContinuationPoint(
+                HistorianDispatcher.ReleaseContinuationPointAsync(
                     null!,
-                    new HistoryReadValueId { ContinuationPoint = ByteString.Empty }),
+                    new HistoryReadValueId { ContinuationPoint = ByteString.Empty }).AsTask(),
                 Throws.TypeOf<ArgumentNullException>());
         }
 
@@ -916,9 +916,9 @@ namespace Opc.Ua.Server.Tests.Historian
             HarnessFixture h = CreateHarness();
 
             Assert.That(() =>
-                HistorianDispatcher.ReleaseContinuationPoint(
+                HistorianDispatcher.ReleaseContinuationPointAsync(
                     h.SystemContext,
-                    null!), Throws.TypeOf<ArgumentNullException>());
+                    null!).AsTask(), Throws.TypeOf<ArgumentNullException>());
         }
 
         // ─── TimestampsToReturn.Neither clears sourceTimestamp ───────────────

@@ -1507,7 +1507,6 @@ namespace Opc.Ua.Server.Tests.Redundancy
             await kv.SetAsync(
                 SharedKeyValueSubscriptionStore.ContinuationPointKeyFor(
                     sessionId,
-                    ContinuationPointKind.Browse,
                     continuationPointId),
                 ByteString.From(encoder.CloseAndReturnBuffer())).ConfigureAwait(false);
 
@@ -1533,7 +1532,6 @@ namespace Opc.Ua.Server.Tests.Redundancy
             await kv.SetAsync(
                 SharedKeyValueSubscriptionStore.ContinuationPointKeyFor(
                     sessionId,
-                    ContinuationPointKind.Browse,
                     continuationPointId),
                 ByteString.From(encoder.CloseAndReturnBuffer())).ConfigureAwait(false);
 
@@ -1579,7 +1577,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             SharedKeyValueSubscriptionStore store = CreateStore(kv);
 
             Assert.That(
-                () => store.RemoveContinuationPoint(NodeId.Null, ContinuationPointKind.Browse, Guid.NewGuid()),
+                () => store.RemoveContinuationPoint(NodeId.Null, Guid.NewGuid()),
                 Throws.Nothing);
         }
 
@@ -1733,7 +1731,6 @@ namespace Opc.Ua.Server.Tests.Redundancy
             {
                 Id = continuationPointId,
                 OwnerSessionId = sessionId,
-                Kind = ContinuationPointKind.Browse,
                 Index = 4
             });
             await store.FlushAsync().ConfigureAwait(false);

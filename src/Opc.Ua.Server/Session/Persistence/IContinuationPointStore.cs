@@ -8,16 +8,15 @@ using System.Threading.Tasks;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Optional store for mirrored continuation-point envelopes.
+    /// Optional store for mirrored Browse continuation-point envelopes.
     /// </summary>
     /// <remarks>
-    /// The envelope records the continuation and session identifiers; Browse envelopes also include request
-    /// parameters. It does not carry the node manager's <see cref="ContinuationPoint.Data"/>. The built-in Session
-    /// store records mirrored identifiers on a backup but cannot reconstruct a Browse or history cursor from this
-    /// envelope. If lookup completes with only this envelope, a resume returns
-    /// <see cref="StatusCodes.BadContinuationPointInvalid"/>. The client must issue a new Browse or HistoryRead to
-    /// continue, as permitted by OPC UA Part 4 §6.6.2.2. A store failure can prevent lookup. Portable historian
-    /// continuations use a separate <see cref="IHistoryContinuationPointStore"/>.
+    /// The envelope records the continuation and session identifiers and the Browse request parameters. It does not
+    /// carry the node manager's <see cref="ContinuationPoint.Data"/>. The built-in Session store records mirrored
+    /// identifiers on a backup but cannot reconstruct a Browse cursor from this envelope. If lookup completes with
+    /// only this envelope, a resume returns <see cref="StatusCodes.BadContinuationPointInvalid"/>. The client must
+    /// issue a new Browse to continue, as permitted by OPC UA Part 4 §6.6.2.2. A store failure can prevent lookup.
+    /// HistoryRead continuation points have one store, <see cref="IHistoryContinuationPointStore"/>.
     /// </remarks>
     public interface IContinuationPointStore
     {
@@ -31,9 +30,8 @@ namespace Opc.Ua.Server
         /// Removes a continuation point envelope.
         /// </summary>
         /// <param name="ownerSessionId">The owning session id.</param>
-        /// <param name="kind">The continuation point kind.</param>
         /// <param name="id">The continuation point id.</param>
-        void RemoveContinuationPoint(NodeId ownerSessionId, ContinuationPointKind kind, Guid id);
+        void RemoveContinuationPoint(NodeId ownerSessionId, Guid id);
 
         /// <summary>
         /// Loads the mirrored continuation point envelopes for a restored session.
