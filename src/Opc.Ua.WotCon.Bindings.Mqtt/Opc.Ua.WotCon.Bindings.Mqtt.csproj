@@ -1,10 +1,10 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <AssemblyName>$(AssemblyPrefix).WotCon.Bindings.Mqtt</AssemblyName>
-    <TargetFrameworks Condition="'$(CustomTestTarget)' == ''">net10.0;net11.0</TargetFrameworks>
-    <TargetFrameworks Condition="'$(CustomTestTarget)' == 'net10.0' OR '$(CustomTestTarget)' == 'net11.0'">$(CustomTestTarget)</TargetFrameworks>
-    <TargetFrameworks Condition="'$(TargetFrameworks)' == ''">$(CustomTestTarget)</TargetFrameworks>
-    <RestrictForLegacyTfm>true</RestrictForLegacyTfm>
+    <TargetFrameworks>$(LibTargetFrameworks)</TargetFrameworks>
     <PackageId>$(PackagePrefix).Opc.Ua.WotCon.Bindings.Mqtt</PackageId>
     <RootNamespace>Opc.Ua.WotCon.Bindings.Mqtt</RootNamespace>
     <Description>MQTT protocol executor for OPC UA WoT Connectivity binding forms</Description>

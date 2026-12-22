@@ -6,6 +6,10 @@ using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using MQTTnet;
+#if NETFRAMEWORK
+using MQTTnet.Adapter;
+using MQTTnet.Client;
+#endif
 using Opc.Ua.WotCon.Bindings.Planners;
 
 namespace Opc.Ua.WotCon.Bindings.Mqtt
@@ -51,23 +55,47 @@ namespace Opc.Ua.WotCon.Bindings.Mqtt
                 throw new ArgumentNullException(nameof(context));
             }
             string suffix = Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
-            string clientId = $"{m_options.ClientIdPrefix}-{suffix.AsSpan(0, 12)}";
+            string clientId = $"{m_options.ClientIdPrefix}-{suffix[..12]}";
             // Resolve credentials / trust and build the options first, so a
             // fail-closed rejection throws before any client is created.
             MqttWotConnection.MqttWotConnectPlan plan = await MqttWotConnection
                 .PrepareAsync(form, context, m_options, clientId, cancellationToken).ConfigureAwait(false);
-            IMqttClient client = m_options.ClientFactory?.Invoke()
-                ?? new MqttClientFactory().CreateMqttClient();
+#if NETFRAMEWORK
+            IMqttClient client = m_options.ClientFactory?.Invoke() ?? new MqttFactory().CreateMqttClient();
+#else
+            IMqttClient client = m_options.ClientFactory?.Invoke() ?? new MqttClientFactory().CreateMqttClient();
+#endif
             try
             {
-                await client.ConnectAsync(plan.Options, cancellationToken).ConfigureAwait(false);
+                MqttClientConnectResult result = await client.ConnectAsync(plan.Options, cancellationToken)
+                    .ConfigureAwait(false);
+                if (result.ResultCode != MqttClientConnectResultCode.Success)
+                {
+                    throw RefusedConnection(result.ResultCode);
+                }
             }
+#if NETFRAMEWORK
+            catch (MqttConnectingFailedException exception) when (exception.Result is not null)
+            {
+                client.Dispose();
+                throw RefusedConnection(exception.ResultCode);
+            }
+#endif
             catch
             {
                 client.Dispose();
                 throw;
             }
             return new MqttWotBindingChannel(client, form, context, m_options);
+        }
+
+        private static ServiceResultException RefusedConnection(MqttClientConnectResultCode code)
+        {
+            StatusCode status = code is MqttClientConnectResultCode.NotAuthorized or
+                MqttClientConnectResultCode.BadUserNameOrPassword or MqttClientConnectResultCode.Banned
+                ? StatusCodes.BadUserAccessDenied
+                : StatusCodes.BadCommunicationError;
+            return new ServiceResultException(status, $"The MQTT broker refused the connection ({code}).");
         }
 
         private readonly MqttWotBindingOptions m_options;

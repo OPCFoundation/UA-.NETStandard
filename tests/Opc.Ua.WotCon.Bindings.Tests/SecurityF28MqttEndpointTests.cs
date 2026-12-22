@@ -2,18 +2,27 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+#if !NETFRAMEWORK
 using System.Collections.Generic;
+#endif
 using System.Collections.Immutable;
+#if !NETFRAMEWORK
 using System.IO;
+#endif
 using System.Linq;
+#if !NETFRAMEWORK
 using System.Net;
+#endif
 using System.Text;
 using System.Threading;
+#if !NETFRAMEWORK
 using System.Threading.Channels;
+#endif
 using System.Threading.Tasks;
 using Moq;
-using MQTTnet;
+#if !NETFRAMEWORK
 using MQTTnet.Channel;
+#endif
 using NUnit.Framework;
 using Opc.Ua.WotCon.Bindings.Mqtt;
 using Opc.Ua.WotCon.Bindings.Planners;
@@ -147,6 +156,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             attempts.AssertNoAttempt();
         }
 
+#if !NETFRAMEWORK
         /// <summary>
         /// Permitted named brokers and explicitly permitted loopback brokers still publish through MQTTnet.
         /// </summary>
@@ -196,6 +206,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 Assert.That(ip.Port, Is.EqualTo(expectedPort));
             }
         }
+#endif
 
         private static ImmutableArray<WotCompiledForm> Plan(
             WotProtocolBinderRegistry registry, string href, bool withSecurity)
@@ -245,12 +256,12 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         }
 
         /// <summary>
-        /// Counts all sensitive boundaries and ensures even an unexpected attempt cannot use a real socket.
+        /// Counts credential and client creation attempts without permitting real sockets.
         /// </summary>
         private sealed class RejectedMqttConnection
         {
             /// <summary>
-            /// Configures counting credential, client and stream boundaries for a policy rejection.
+            /// Configures counting credential and client boundaries for a policy rejection.
             /// </summary>
             public RejectedMqttConnection(WotEndpointPolicy? policy = null)
             {
@@ -258,15 +269,12 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 m_credentials.Setup(value => value.ResolveAsync(
                     It.IsAny<WotCredentialReference>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(new WotCredential(WotSecurityScheme.Basic));
-                m_provider.Setup(value => value.ConnectAsync(It.IsAny<EndPoint>(), It.IsAny<CancellationToken>()))
-                    .ThrowsAsync(new IOException("An unauthorized connector was invoked."));
                 Options = new MqttWotBindingOptions
                 {
-                    StreamProvider = m_provider.Object,
                     ClientFactory = () =>
                     {
                         m_clientCreations++;
-                        return new MqttClientFactory().CreateMqttClient();
+                        throw new InvalidOperationException("An unauthorized MQTT client was requested.");
                     }
                 };
                 Executor = new MqttWotBindingExecutor(Options);
@@ -274,7 +282,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             }
 
             /// <summary>
-            /// Gets options whose provider cannot open a real connection.
+            /// Gets options whose client factory cannot open a real connection.
             /// </summary>
             public MqttWotBindingOptions Options { get; }
 
@@ -298,21 +306,20 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             }
 
             /// <summary>
-            /// Requires rejection before credentials, client construction or stream connection.
+            /// Requires rejection before credential resolution or client construction.
             /// </summary>
             public void AssertNoAttempt()
             {
                 Assert.That(m_clientCreations, Is.Zero, "No MQTT client may be created before endpoint approval.");
                 m_credentials.VerifyNoOtherCalls();
-                m_provider.VerifyNoOtherCalls();
             }
 
             private readonly WotEndpointPolicy m_policy;
             private readonly Mock<IWotCredentialProvider> m_credentials = new(MockBehavior.Strict);
-            private readonly Mock<IMqttClientStreamProvider> m_provider = new(MockBehavior.Strict);
             private int m_clientCreations;
         }
 
+#if !NETFRAMEWORK
         /// <summary>
         /// Supplies only in-memory MQTT CONNACK/PINGRESP replies and records QoS-zero publications.
         /// </summary>
@@ -507,5 +514,6 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             private bool m_version5;
             private bool m_disposed;
         }
+#endif
     }
 }

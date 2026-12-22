@@ -2,8 +2,15 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Net;
+using System.Threading;
+using System.Threading.Tasks;
+#if NETFRAMEWORK
+using MQTTnet.Client;
+#else
 using MQTTnet;
 using MQTTnet.Channel;
+#endif
 
 namespace Opc.Ua.WotCon.Bindings.Mqtt
 {
@@ -19,11 +26,20 @@ namespace Opc.Ua.WotCon.Bindings.Mqtt
         public Func<IMqttClient>? ClientFactory { get; set; }
 
         /// <summary>
+        /// Gets or sets a trusted resolver for an already-approved numeric address for the broker host and port.
+        /// The original authority and the address must both pass the endpoint policy.
+        /// MQTTnet connects directly to the returned address and retains the original host for TLS.
+        /// </summary>
+        public Func<string, int, CancellationToken, ValueTask<IPAddress>>? PinnedAddressResolver { get; set; }
+
+#if !NETFRAMEWORK
+        /// <summary>
         /// Gets or sets the transport stream provider used for each connection.
         /// The provider returns plaintext TCP; MQTTnet applies TLS using the original broker hostname.
         /// When absent, MQTTnet's existing socket connector remains unchanged.
         /// </summary>
         public IMqttClientStreamProvider? StreamProvider { get; set; }
+#endif
 
         /// <summary>
         /// Gets or sets the MQTT 5 maximum packet size advertised to the broker.

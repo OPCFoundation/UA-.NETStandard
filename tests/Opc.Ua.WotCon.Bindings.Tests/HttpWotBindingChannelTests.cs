@@ -165,13 +165,14 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         /// <summary>
         /// Verifies that an oversized HTTP response body returns BadEncodingLimitsExceeded.
         /// </summary>
-        [Test]
-        public async Task HttpChannelReadBodyTooLargeReturnsBadEncodingLimitsExceeded()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task HttpChannelReadBodyTooLargeReturnsBadEncodingLimitsExceeded(bool omitContentLength)
         {
             // Respond with a body larger than the configured limit.
             byte[] bigBody = Encoding.UTF8.GetBytes("\"" + new string('x', 20) + "\"");
             using var server = new TestHttpServer((_, _, _) =>
-                new TestHttpResponse(200, "application/json", bigBody));
+                new TestHttpResponse(200, "application/json", bigBody) { OmitContentLength = omitContentLength });
 
             // Limit MaxPayloadBytes to 10 so the 20-char body exceeds it.
             var bounds = new WotBindingBounds { MaxPayloadBytes = 10 };
@@ -186,6 +187,56 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 WotReadResult result = await channel.ReadAsync().ConfigureAwait(false);
                 Assert.That(result.Success, Is.False);
                 Assert.That(result.Status, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            }
+        }
+
+        /// <summary>
+        /// Verifies that a response which stalls after its headers honors both cancellation sources.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task StalledHttpResponseBodyHonorsCancellationAndDeadline(bool channelDeadline)
+        {
+            var readyForBody = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseBody = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var server = new TestHttpServer(_ => new TestHttpResponse(200, "application/json", [0x31])
+            {
+                BeforeBodyAsync = () =>
+                {
+                    readyForBody.TrySetResult(true);
+                    return releaseBody.Task;
+                }
+            });
+            var bounds = new WotBindingBounds
+            {
+                DefaultTimeout = TimeSpan.FromSeconds(channelDeadline ? 2 : 30)
+            };
+            WotProtocolBinderRegistry registry = Registry(new HttpWotBindingOptions(), bounds);
+            WotBindingPlan plan = Plan(registry, PropertyTd(server.BaseUrl));
+            WotCompiledForm form = plan.CompiledForms.First(f => f.Operation == WoTBindingCapabilityEnum.ReadProperty);
+            using var cancellation = new CancellationTokenSource();
+            await using IWotBindingChannel channel = await registry.OpenChannelAsync(form).ConfigureAwait(false);
+            Task<WotReadResult> read = channel.ReadAsync(cancellation.Token).AsTask();
+            TimeSpan testLimit = TimeSpan.FromSeconds(10);
+            try
+            {
+                await readyForBody.Task.WaitAsync(testLimit).ConfigureAwait(false);
+                Assert.That(read.IsCompleted, Is.False);
+                if (channelDeadline)
+                {
+                    WotReadResult result = await read.WaitAsync(testLimit).ConfigureAwait(false);
+                    Assert.That(result.Status, Is.EqualTo(StatusCodes.BadTimeout));
+                }
+                else
+                {
+                    cancellation.Cancel();
+                    await Assert.ThatAsync(() => read.WaitAsync(testLimit),
+                        Throws.InstanceOf<OperationCanceledException>()).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                releaseBody.TrySetResult(true);
             }
         }
 
@@ -370,7 +421,11 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     receivedUri = request.RequestUri;
                     receivedBody = request.Content is null
                         ? null
+#if NETFRAMEWORK
+                        : await request.Content.ReadAsStringAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+#else
                         : await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+#endif
                     return new HttpResponseMessage(HttpStatusCode.NoContent);
                 });
             using var client = new HttpClient(handler.Object);
@@ -471,6 +526,10 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                         await Task.Delay(50).ConfigureAwait(false);
                     }
                     Assert.That(got, Is.True, "ObserveAsync should create a polling subscription that delivers data.");
+                    WotNotification notification = received.First();
+                    Assert.That(notification.Value.StatusCode, Is.EqualTo(StatusCodes.Good));
+                    Assert.That(notification.Value.WrappedValue.TryGetValue(out long observed), Is.True);
+                    Assert.That(observed, Is.EqualTo(1));
                 }
             }
         }

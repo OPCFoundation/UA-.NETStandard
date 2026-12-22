@@ -1,10 +1,10 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFrameworks Condition="'$(CustomTestTarget)' == ''">net10.0;net11.0</TargetFrameworks>
-    <TargetFrameworks Condition="'$(CustomTestTarget)' == 'net10.0' OR '$(CustomTestTarget)' == 'net11.0'">$(CustomTestTarget)</TargetFrameworks>
-    <TargetFrameworks Condition="'$(TargetFrameworks)' == ''">$(CustomTestTarget)</TargetFrameworks>
-    <RestrictForLegacyTfm>true</RestrictForLegacyTfm>
+    <TargetFrameworks>$(TestsTargetFrameworks)</TargetFrameworks>
     <RootNamespace>Opc.Ua.WotCon.Bindings.Tests</RootNamespace>
     <GenerateProgramFile>false</GenerateProgramFile>
     <IsPackable>false</IsPackable>
@@ -25,7 +25,11 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
-    <PackageReference Include="MQTTnet.Server" />
+    <PackageReference Include="MQTTnet" />
+    <PackageReference Include="MQTTnet.Server" Condition="'$(TargetFramework)' != 'net48'" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <Using Include="System.Polyfills" Static="true" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Common\Main.cs" />

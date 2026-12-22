@@ -29,7 +29,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             // A register-read response whose declared byte count (4) exceeds the
             // register bytes actually present in the frame. Before the bounds
             // check this indexed out of range; now it maps to a ModbusException.
-            using var server = new ScriptedModbusServer((_, pdu) =>
+            await using var server = new ScriptedModbusServer((_, pdu) =>
                 pdu[0] == 0x03
                     ? [0x03, 0x04, 0x00, 0x2A] // byteCount 4, only 1 register present
                     : null);
@@ -46,7 +46,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             // A coil-read response claiming a byte count (2) larger than the frame
             // carries, so a naive read would index past the end of the buffer.
-            using var server = new ScriptedModbusServer((_, pdu) =>
+            await using var server = new ScriptedModbusServer((_, pdu) =>
                 pdu[0] == 0x01
                     ? [0x01, 0x02, 0x01] // byteCount 2, only 1 data byte present
                     : null);
@@ -61,7 +61,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         [Test]
         public async Task TimeoutFaultsConnectionThenNextOperationReconnects()
         {
-            using var server = new ScriptedModbusServer((connection, pdu) =>
+            await using var server = new ScriptedModbusServer((connection, pdu) =>
             {
                 // First connection: never respond so the client times out. Second
                 // (reconnect) connection: answer the register read normally.
@@ -163,7 +163,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             byte[] acknowledgement,
             string expectedError)
         {
-            using var server = new ScriptedModbusServer((_, pdu) =>
+            await using var server = new ScriptedModbusServer((_, pdu) =>
                 pdu[0] == 0x05 ? acknowledgement : null);
             using var client = new ModbusTcpClient(
                 "127.0.0.1", server.Port, TimeSpan.FromSeconds(2));
@@ -181,7 +181,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             byte[] acknowledgement,
             string expectedError)
         {
-            using var server = new ScriptedModbusServer((_, pdu) =>
+            await using var server = new ScriptedModbusServer((_, pdu) =>
                 pdu[0] == 0x0F ? acknowledgement : null);
             using var client = new ModbusTcpClient(
                 "127.0.0.1", server.Port, TimeSpan.FromSeconds(2));
@@ -240,7 +240,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         /// and the request PDU and returns the response PDU, or <c>null</c> to hold
         /// the connection open without responding (used to provoke a timeout).
         /// </summary>
-        private sealed class ScriptedModbusServer : IDisposable
+        private sealed class ScriptedModbusServer : IAsyncDisposable
         {
             public ScriptedModbusServer(Func<int, byte[], byte[]?> responder)
             {
@@ -253,25 +253,28 @@ namespace Opc.Ua.WotCon.Bindings.Tests
 
             public int Port { get; }
 
-            public void Dispose()
+            public async ValueTask DisposeAsync()
             {
                 m_cts.Cancel();
+#if NETFRAMEWORK
                 m_listener.Stop();
+#else
                 m_listener.Dispose();
+#endif
                 try
                 {
-                    m_loop.Wait(2000);
+                    await m_loop.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
                 }
-                catch (AggregateException)
+                finally
                 {
-                    // Ignore teardown faults.
+                    m_cts.Dispose();
                 }
-                m_cts.Dispose();
             }
 
             private async Task AcceptLoopAsync()
             {
-                while (!m_cts.IsCancellationRequested)
+                CancellationToken cancellationToken = m_cts.Token;
+                while (!cancellationToken.IsCancellationRequested)
                 {
                     TcpClient client;
                     try
@@ -287,26 +290,28 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                         return;
                     }
                     int connection = m_connections++;
-                    _ = Task.Run(() => ServeAsync(client, connection));
+                    _ = ServeAsync(client, connection, cancellationToken);
                 }
             }
 
-            private async Task ServeAsync(TcpClient client, int connection)
+            private async Task ServeAsync(TcpClient client, int connection, CancellationToken cancellationToken)
             {
                 using (client)
                 using (NetworkStream stream = client.GetStream())
                 {
                     try
                     {
-                        while (!m_cts.IsCancellationRequested)
+                        while (!cancellationToken.IsCancellationRequested)
                         {
-                            byte[]? header = await ReadExactAsync(stream, 6).ConfigureAwait(false);
+                            byte[]? header = await TestModbusServer.ReadExactAsync(stream, 6, cancellationToken)
+                                .ConfigureAwait(false);
                             if (header is null)
                             {
                                 return;
                             }
                             int length = (header[4] << 8) | header[5];
-                            byte[]? rest = await ReadExactAsync(stream, length).ConfigureAwait(false);
+                            byte[]? rest = await TestModbusServer.ReadExactAsync(stream, length, cancellationToken)
+                                .ConfigureAwait(false);
                             if (rest is null)
                             {
                                 return;
@@ -320,13 +325,13 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                             {
                                 // Hold the connection open without answering so the
                                 // client's request times out.
-                                await Task.Delay(Timeout.Infinite, m_cts.Token).ConfigureAwait(false);
+                                await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
                                 return;
                             }
 
                             byte[] frame = BuildFrame(header[0], header[1], unit, responsePdu);
-                            await stream.WriteAsync(frame).ConfigureAwait(false);
-                            await stream.FlushAsync().ConfigureAwait(false);
+                            await TestModbusServer.WriteFrameAsync(stream, frame, cancellationToken)
+                                .ConfigureAwait(false);
                         }
                     }
                     catch (OperationCanceledException)
@@ -353,22 +358,6 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 frame[6] = unit;
                 Array.Copy(pdu, 0, frame, 7, pdu.Length);
                 return frame;
-            }
-
-            private static async Task<byte[]?> ReadExactAsync(NetworkStream stream, int count)
-            {
-                byte[] buffer = new byte[count];
-                int offset = 0;
-                while (offset < count)
-                {
-                    int read = await stream.ReadAsync(buffer.AsMemory(offset, count - offset)).ConfigureAwait(false);
-                    if (read == 0)
-                    {
-                        return null;
-                    }
-                    offset += read;
-                }
-                return buffer;
             }
 
             private readonly Func<int, byte[], byte[]?> m_responder;

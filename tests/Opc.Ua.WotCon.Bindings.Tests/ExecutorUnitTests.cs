@@ -162,7 +162,12 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         [Test]
         public async Task HttpChannelRejectsInvalidCredentialHeader()
         {
-            using var server = new TestHttpServer(_ => TestHttpResponse.Json(200, "1"));
+            int requests = 0;
+            using var server = new TestHttpServer(_ =>
+            {
+                Interlocked.Increment(ref requests);
+                return TestHttpResponse.Json(200, "1");
+            });
             var credential = new WotCredential(
                 WotSecurityScheme.Bearer,
                 ImmutableDictionary<string, string>.Empty.Add("Authorization", "Bearer token\r\nMetadata: true"));
@@ -194,6 +199,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             WotReadResult result = await channel.ReadAsync().ConfigureAwait(false);
 
             Assert.That(result.Status, Is.EqualTo(StatusCodes.BadSecurityChecksFailed));
+            Assert.That(Volatile.Read(ref requests), Is.Zero);
         }
 
         [Test]

@@ -6,8 +6,6 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq;
-using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,6 +13,7 @@ using MQTTnet.Server;
 using NUnit.Framework;
 using Opc.Ua.WotCon.Bindings.Mqtt;
 using Opc.Ua.WotCon.Bindings.Planners;
+using static Opc.Ua.WotCon.Bindings.Tests.Support.TestMqttBroker;
 
 namespace Opc.Ua.WotCon.Bindings.Tests
 {
@@ -28,27 +27,6 @@ namespace Opc.Ua.WotCon.Bindings.Tests
     [TestFixture]
     public sealed class MqttWotBindingChannelTests
     {
-        private static int FreePort()
-        {
-            var listener = new TcpListener(IPAddress.Loopback, 0);
-            listener.Start();
-            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            listener.Stop();
-            return port;
-        }
-
-        private static async Task<MqttServer> StartBrokerAsync(int port)
-        {
-            MqttServerOptions options = new MqttServerOptionsBuilder()
-                .WithDefaultEndpoint()
-                .WithDefaultEndpointPort(port)
-                .WithDefaultEndpointBoundIPAddress(IPAddress.Loopback)
-                .Build();
-            MqttServer broker = new MqttServerFactory().CreateMqttServer(options);
-            await broker.StartAsync().ConfigureAwait(false);
-            return broker;
-        }
-
         private static WotProtocolBinderRegistry Registry(
             TimeSpan? readTimeout = null, WotBindingBounds? bounds = null)
         {

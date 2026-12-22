@@ -290,6 +290,15 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             /// <inheritdoc/>
             public override bool CanWrite => true;
 
+#if NETFRAMEWORK
+            /// <inheritdoc/>
+            public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                RequestHex = CoreUtils.ToHexString(buffer.AsSpan(offset, count).ToArray());
+                return Task.CompletedTask;
+            }
+#else
             /// <inheritdoc/>
             public override ValueTask WriteAsync(
                 ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
@@ -298,6 +307,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 RequestHex = Convert.ToHexString(buffer.Span);
                 return default;
             }
+#endif
         }
     }
 }

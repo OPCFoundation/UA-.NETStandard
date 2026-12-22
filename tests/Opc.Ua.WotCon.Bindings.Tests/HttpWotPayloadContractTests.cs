@@ -176,7 +176,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
 
             Assert.That(result.Status, Is.EqualTo(StatusCodes.Good));
             Assert.That(result.Outputs, Is.Empty);
-            Assert.That(Encoding.UTF8.GetString(harness.Body.Span), Is.EqualTo("{}"));
+            Assert.That(harness.BodyText, Is.EqualTo("{}"));
         }
 
         /// <summary>
@@ -217,7 +217,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             Assert.That(result.Status, Is.EqualTo(StatusCodes.Good));
             Assert.That(result.Outputs, Has.Count.EqualTo(1));
             Assert.That(result.Outputs[0].WrappedValue.IsNull, Is.True);
-            Assert.That(Encoding.UTF8.GetString(harness.Body.Span), Is.EqualTo("null"));
+            Assert.That(harness.BodyText, Is.EqualTo("null"));
         }
 
         /// <summary>
@@ -238,7 +238,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             Assert.That(result.Outputs[0].WrappedValue.TryGetValue(out ArrayOf<long> output), Is.True);
             ArrayOf<long> expected = [8, 9];
             Assert.That(output, Is.EqualTo(expected));
-            Assert.That(Encoding.UTF8.GetString(harness.Body.Span), Is.EqualTo("[-7,42]"));
+            Assert.That(harness.BodyText, Is.EqualTo("[-7,42]"));
         }
 
         /// <summary>
@@ -263,7 +263,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             if (accepted)
             {
                 Assert.That(harness.Body.Length, Is.EqualTo(bytes));
-                Assert.That(Encoding.UTF8.GetString(harness.Body.Span), Is.EqualTo("\"" + text + "\""));
+                Assert.That(harness.BodyText, Is.EqualTo("\"" + text + "\""));
             }
         }
 
@@ -329,7 +329,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 new WotInvokeRequest([new Variant(new NodeId("sent", index))], source)).ConfigureAwait(false);
 
             Assert.That(result.Status, Is.EqualTo(StatusCodes.Good));
-            Assert.That(Encoding.UTF8.GetString(harness.Body.Span), Is.EqualTo("\"nsu=urn:payload;s=sent\""));
+            Assert.That(harness.BodyText, Is.EqualTo("\"nsu=urn:payload;s=sent\""));
             Assert.That(result.Outputs, Has.Count.EqualTo(1));
             Assert.That(result.Outputs[0].WrappedValue.TryGetValue(out NodeId returned), Is.True);
             Assert.That(result.Context, Is.Not.Null);
@@ -527,7 +527,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
 
             Assert.That(result.Status, Is.EqualTo(StatusCodes.Good), result.Error);
             Assert.That(result.Outputs, Has.Count.EqualTo(1));
-            Assert.That(Encoding.UTF8.GetString(harness.Body.Span), Is.EqualTo(nullValue ? "null" : "{}"));
+            Assert.That(harness.BodyText, Is.EqualTo(nullValue ? "null" : "{}"));
             Assert.That(result.Outputs[0].WrappedValue.TryGetValue(out ExtensionObject output), Is.True);
             Assert.That(output.IsNull, Is.EqualTo(nullValue));
             if (!nullValue)
@@ -563,7 +563,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 new WotInvokeRequest([new Variant(input)], context)).ConfigureAwait(false);
 
             Assert.That(result.Status, Is.EqualTo(StatusCodes.Good), result.Error);
-            Assert.That(Encoding.UTF8.GetString(harness.Body.Span), Is.EqualTo("""[{"Value":7},null]"""));
+            Assert.That(harness.BodyText, Is.EqualTo("""[{"Value":7},null]"""));
             Assert.That(result.Outputs, Has.Count.EqualTo(1));
             Assert.That(result.Outputs[0].WrappedValue.TryGetValue(out ArrayOf<ExtensionObject> output), Is.True);
             Assert.That(output, Has.Count.EqualTo(3));
@@ -656,7 +656,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             WotInvokeResult result = await channel.InvokeAsync([new Variant(ulong.MaxValue)]).ConfigureAwait(false);
 
             Assert.That(result.Status, Is.EqualTo(StatusCodes.Good), result.Error);
-            Assert.That(Encoding.UTF8.GetString(harness.Body.Span), Is.EqualTo("18446744073709551615"));
+            Assert.That(harness.BodyText, Is.EqualTo("18446744073709551615"));
             Assert.That(result.Outputs[0].WrappedValue.TryGetValue(out ulong output), Is.True);
             Assert.That(output, Is.EqualTo(ulong.MaxValue));
         }
@@ -675,7 +675,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 .ConfigureAwait(false);
 
             Assert.That(result.Status, Is.EqualTo(StatusCodes.Good), result.Error);
-            Assert.That(Encoding.UTF8.GetString(harness.Body.Span), Is.EqualTo("\"Alarm\""));
+            Assert.That(harness.BodyText, Is.EqualTo("\"Alarm\""));
             Assert.That(result.Outputs[0].WrappedValue.TryGetValue(out LocalizedText output), Is.True);
             Assert.That(output.Text, Is.EqualTo("Recovered"));
         }
@@ -703,7 +703,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             Assert.That(harness.SendCount, Is.EqualTo(accepted ? 1 : 0));
             if (accepted)
             {
-                Assert.That(Encoding.UTF8.GetString(harness.Body.Span), Is.EqualTo(json));
+                Assert.That(harness.BodyText, Is.EqualTo(json));
             }
         }
 
@@ -766,7 +766,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             WotInvokeResult result = await channel.InvokeAsync([new Variant("input")]).ConfigureAwait(false);
 
             Assert.That(result.Status, Is.EqualTo(StatusCodes.Good));
-            Assert.That(Encoding.UTF8.GetString(harness.Body.Span), Is.EqualTo("legacy-wire"));
+            Assert.That(harness.BodyText, Is.EqualTo("legacy-wire"));
             Assert.That(result.Outputs[0].WrappedValue.TryGetValue(out string? output), Is.True);
             Assert.That(output, Is.EqualTo("semantic-output"));
             Assert.That(harness.SendCount, Is.EqualTo(1));
@@ -867,7 +867,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             Assert.That(result.Outputs[0].WrappedValue, Is.EqualTo(new Variant(-8L)));
             Assert.That(result.Outputs[1].WrappedValue, Is.EqualTo(new Variant(43L)));
             Assert.That(result.Context, Is.SameAs(context));
-            Assert.That(Encoding.UTF8.GetString(harness.Body.Span), Is.EqualTo("both-native-arguments"));
+            Assert.That(harness.BodyText, Is.EqualTo("both-native-arguments"));
             Assert.That(harness.SendCount, Is.EqualTo(1));
             codec.Verify(value => value.Encode(It.IsAny<Variant>(), It.IsAny<WotPayloadDescriptor>()), Times.Never);
             codec.Verify(value => value.Decode(
@@ -1100,7 +1100,11 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     "SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
                 .Returns<HttpRequestMessage, CancellationToken>(async (request, token) =>
                 {
+#if NETFRAMEWORK
+                    body = await request.Content!.ReadAsStringAsync().WaitAsync(token).ConfigureAwait(false);
+#else
                     body = await request.Content!.ReadAsStringAsync(token).ConfigureAwait(false);
+#endif
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     {
                         Content = new StringContent("\"nsu=urn:injected;s=Output\"", Encoding.UTF8, "application/json")
@@ -1310,8 +1314,13 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     {
                         SendCount++;
                         Body = request.Content is null ? default :
+#if NETFRAMEWORK
+                            new ByteString(await request.Content.ReadAsByteArrayAsync().WaitAsync(cancellationToken)
+                                .ConfigureAwait(false));
+#else
                             new ByteString(await request.Content.ReadAsByteArrayAsync(cancellationToken)
                                 .ConfigureAwait(false));
+#endif
                         if (responder is not null)
                         {
                             return await responder(request, cancellationToken).ConfigureAwait(false);
@@ -1359,6 +1368,16 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             /// Gets or sets the body for <c>Harness</c>.
             /// </summary>
             public ByteString Body { get; private set; }
+
+            /// <summary>
+            /// Gets the captured request body decoded as UTF-8.
+            /// </summary>
+            public string BodyText =>
+#if NETFRAMEWORK
+                Encoding.UTF8.GetString(Body.ToArray());
+#else
+                Encoding.UTF8.GetString(Body.Span);
+#endif
 
             /// <summary>
             /// Delegates <c>OpenChannelAsync</c> to the <c>WotProtocolBinderRegistry</c> test collaborator.

@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -557,8 +558,8 @@ namespace Opc.Ua.WotCon.Bindings.Http
                     redirectsRemaining--;
                     // 303 (and, per browser convention, 301/302) turn the follow-up
                     // request into a bodyless GET; 307/308 preserve method and body.
-                    if (hop.Redirect is System.Net.HttpStatusCode.MovedPermanently or
-                        System.Net.HttpStatusCode.Found or System.Net.HttpStatusCode.SeeOther)
+                    if (hop.Redirect is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or
+                        HttpStatusCode.SeeOther)
                     {
                         currentMethod = HttpMethod.Get;
                         currentContent = null;
@@ -586,7 +587,7 @@ namespace Opc.Ua.WotCon.Bindings.Http
         private readonly struct HopResult
         {
             private HopResult(
-                System.Net.HttpStatusCode? redirect, Uri? location,
+                HttpStatusCode? redirect, Uri? location,
                 StatusCode status, byte[] body, string? error)
             {
                 Redirect = redirect;
@@ -596,7 +597,7 @@ namespace Opc.Ua.WotCon.Bindings.Http
                 Error = error;
             }
 
-            public System.Net.HttpStatusCode? Redirect { get; }
+            public HttpStatusCode? Redirect { get; }
 
             public Uri? Location { get; }
 
@@ -611,7 +612,7 @@ namespace Opc.Ua.WotCon.Bindings.Http
                 return new HopResult(null, null, status, body, error);
             }
 
-            public static HopResult RedirectTo(System.Net.HttpStatusCode redirect, Uri? location)
+            public static HopResult RedirectTo(HttpStatusCode redirect, Uri? location)
             {
                 return new HopResult(redirect, location, StatusCodes.Good, [], null);
             }
@@ -661,17 +662,20 @@ namespace Opc.Ua.WotCon.Bindings.Http
                 return HopResult.Terminal(status, [],
                     $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
             }
-            byte[] payload = await ReadBoundedAsync(response, cancellationToken).ConfigureAwait(false);
+            byte[] payload = await ReadBoundedAsync(response, method, cancellationToken).ConfigureAwait(false);
             return HopResult.Terminal(StatusCodes.Good, payload, null);
         }
 
-        private static bool IsRedirect(System.Net.HttpStatusCode status)
+        private static bool IsRedirect(HttpStatusCode status)
         {
-            return status is System.Net.HttpStatusCode.MovedPermanently or
-                                 System.Net.HttpStatusCode.Found or
-                                 System.Net.HttpStatusCode.SeeOther or
-                                 System.Net.HttpStatusCode.TemporaryRedirect or
-                                 System.Net.HttpStatusCode.PermanentRedirect;
+#if NETFRAMEWORK
+            const HttpStatusCode permanentRedirect = (HttpStatusCode)308;
+#else
+            const HttpStatusCode permanentRedirect = HttpStatusCode.PermanentRedirect;
+#endif
+            return status is HttpStatusCode.MovedPermanently or
+                HttpStatusCode.Found or HttpStatusCode.SeeOther or
+                HttpStatusCode.TemporaryRedirect or permanentRedirect;
         }
 
         private Uri? ResolveRedirectTarget(Uri current, Uri? location, out string? error)
@@ -723,26 +727,51 @@ namespace Opc.Ua.WotCon.Bindings.Http
                 a.Port == b.Port;
         }
 
-        private async Task<byte[]> ReadBoundedAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+        private async Task<byte[]> ReadBoundedAsync(
+            HttpResponseMessage response, HttpMethod method, CancellationToken cancellationToken)
         {
-            using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            if (response.Content is not { } content)
+            {
+                return [];
+            }
+            int max = m_context.Bounds.MaxPayloadBytes;
+            if (method != HttpMethod.Head && response.StatusCode != HttpStatusCode.NoContent &&
+                content.Headers.ContentLength > max)
+            {
+                throw new InvalidOperationException(
+                    $"The HTTP response exceeds the maximum payload size of {max} bytes.");
+            }
+#if NETFRAMEWORK
+            // Legacy HTTP response streams can ignore cancellation once a read starts.
+            // The caller disposes the response, closing its content if the wait is cancelled.
+            Stream stream = await content.ReadAsStreamAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+#else
+            Stream stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+#endif
             using var buffer = new MemoryStream();
             byte[] chunk = new byte[8192];
-            int max = m_context.Bounds.MaxPayloadBytes;
             int total = 0;
-            int read;
-            while ((read = await stream.ReadAsync(chunk.AsMemory(0, chunk.Length), cancellationToken)
-                .ConfigureAwait(false)) > 0)
+            while (true)
             {
-                total += read;
-                if (total > max)
+#if NETFRAMEWORK
+                int read = await stream.ReadAsync(chunk, 0, chunk.Length, cancellationToken)
+                    .WaitAsync(cancellationToken).ConfigureAwait(false);
+#else
+                int read = await stream.ReadAsync(chunk.AsMemory(), cancellationToken).ConfigureAwait(false);
+#endif
+                cancellationToken.ThrowIfCancellationRequested();
+                if (read == 0)
+                {
+                    return buffer.ToArray();
+                }
+                if (read > max - total)
                 {
                     throw new InvalidOperationException(
                         $"The HTTP response exceeds the maximum payload size of {max} bytes.");
                 }
+                total += read;
                 buffer.Write(chunk, 0, read);
             }
-            return buffer.ToArray();
         }
 
         private async ValueTask EnsureCredentialAsync(CancellationToken cancellationToken)
@@ -793,6 +822,11 @@ namespace Opc.Ua.WotCon.Bindings.Http
 
         private static bool TryAddHeader(HttpRequestMessage request, KeyValuePair<string, string> header)
         {
+            // Header parsers on different runtimes do not reject the same invalid values.
+            if (header.Value.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0)
+            {
+                return false;
+            }
             try
             {
                 request.Headers.Add(header.Key, header.Value);
