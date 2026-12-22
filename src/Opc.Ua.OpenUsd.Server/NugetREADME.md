@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Opc.Ua.OpenUsd.Server
 
 Server-side reusable functionality for the draft **OPC UA - OpenUSD Bindings** and
@@ -39,7 +42,10 @@ the OPC UA address space and exports it back to a scene document:
 | `UsdMaterializationResult.TryResolveBindingTarget(...)` | Resolves the scene attribute targeted by a Part 1 binding. |
 
 `UsdMaterializationOptions` selects the optional composition, applied-schema, metadata,
-georeference, and historical-access conformance units.
+georeference, and historical-access conformance units. It also sets the inclusive
+`MaxHierarchyDepth` (default 64) and `MaxRetainedTimeSamples` (default 100,000).
+Materialization rejects an overage with `BadEncodingLimitsExceeded` before attaching
+the Stage. These limits apply to the supplied scene, not its parser or composer.
 
 Notable behavior:
 

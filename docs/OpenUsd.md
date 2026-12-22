@@ -42,6 +42,7 @@ requires the other.
   - [Conversion and the round-trip contract](#conversion-and-the-round-trip-contract)
   - [Discovery and Part 1 interop](#discovery-and-part-1-interop)
   - [Conformance units](#conformance-units)
+  - [Materialization limits](#materialization-limits)
 
 > Both companion models are **draft** (experimental) models. The type NodeIds and the
 > `Server/OpenUSD/Representations` registry described here are subject to change until the companion specifications
@@ -559,7 +560,27 @@ NodeId target = result.ResolveBindingTargetNodeId(
 
 ### Conformance units
 
-`UsdMaterializationOptions` maps one-to-one onto the specification's conformance units, each
-independent and additive. **Scene Structure** is the baseline; the rest are opt-in:
+The conformance switches in `UsdMaterializationOptions` select independent, additive
+units. **Scene Structure** is the baseline; the rest are optional:
 composition provenance, typed schemas, applied schemas, georeferencing, live attributes,
 conversion, and Part 1 interop.
+
+### Materialization limits
+
+Pass `UsdMaterializationOptions` to `MaterializeUsdStage` to set the following inclusive limits:
+
+| Option | Default | What counts |
+|---|---:|---|
+| `MaxHierarchyDepth` | 64 | Root prims are at depth 1; each child prim or represented variant branch adds one level. Generated UA folders and variant-set objects do not count. Valid range: 0 (no prims) to 256. |
+| `MaxRetainedTimeSamples` | 100,000 | Total authored time samples across all attributes retained for the stage. Zero disallows samples. Attribute defaults do not count. |
+
+When `MaterializeComposition` is enabled, both limits include every represented variant branch,
+not just the selected one. When it is disabled, unmaterialized branches do not count.
+An overage throws `ServiceResultException` with `BadEncodingLimitsExceeded` and a diagnostic
+naming the exceeded option and configured limit. No Stage or child nodes are attached; the
+materializer does not return a truncated result.
+
+For DI hosting, configure `UsdMaterializationOptions` through the .NET options pattern and pass
+the injected `IOptions<UsdMaterializationOptions>.Value` to `MaterializeUsdStage`. These limits
+apply to the supplied scene document at materialization time, not to parsing, array sizes,
+metadata nesting, or composition expansion upstream.
