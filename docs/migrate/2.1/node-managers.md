@@ -5,7 +5,7 @@
 
 2.1 completes issue
 [#4735](https://github.com/OPCFoundation/UA-.NETStandard/issues/4735) for
-node managers. Three breaking changes come together:
+node managers. Four breaking changes come together:
 
 1. The synchronous node manager API, deprecated in 2.0.3 (`UA0031`, see
    [`../2.0.3/node-managers.md`](../2.0.3/node-managers.md)), is removed.
@@ -18,6 +18,11 @@ node managers. Three breaking changes come together:
    are removed; callbacks receive a typed `NodeCallbackContext`; attribute
    middleware handles cross-cutting checks. See
    [Value sources and method binding](#value-sources-and-method-binding).
+4. Monitoring is push-first with an opt-in shared sampler
+   (`ValueSamplingPolicy` replaces the `useSamplingGroups` flag), external
+   sources use batched value I/O (`IValueIo`, which can also monitor its
+   values), and the manager-wide write lock is gone: writes serialize per
+   node. See [Monitoring, value I/O and write concurrency](#monitoring-value-io-and-write-concurrency).
 
 Node managers that derive from `AsyncCustomNodeManager`, `FluentNodeManagerBase`
 or the `[NodeManager]` source generator and only override per-node hooks
@@ -33,6 +38,7 @@ implements `IAsyncNodeManager` directly, must move to the new signatures.
 - [Porting an override](#porting-an-override)
 - [AsyncCustomNodeManager hooks](#asynccustomnodemanager-hooks)
 - [Value sources and method binding](#value-sources-and-method-binding)
+- [Monitoring, value I/O and write concurrency](#monitoring-value-io-and-write-concurrency)
 - [Behaviour changes](#behaviour-changes)
 
 ## Removed synchronous API
@@ -54,6 +60,17 @@ Manager identity is the `IAsyncNodeManager` instance. Code that compared
 `MasterNodeManager` constructors that took a synchronous manager list are
 gone; pass `IAsyncNodeManager` instances or `IAsyncNodeManagerFactory`
 instances.
+
+To upgrade in steps, the compatibility shim of the
+`OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer` package restores
+`CustomNodeManager2` as an `[Obsolete]` subclass of `AsyncCustomNodeManager`
+with its constructors, `Lock` and synchronous hooks (`CreateAddressSpace`,
+`LoadPredefinedNodes`, `AddBehaviourToPredefinedNode`, `AddPredefinedNode`,
+...), and `INodeManagerFactory` with its `AddNodeManager` registration. A
+2.0.3 manager that only overrides those hooks builds and runs; overrides of
+the synchronous service methods (`Read`, `Write`, `Call`, ...) must still be
+ported as above. See the
+[package readme](../../../tools/Opc.Ua.MigrationAnalyzer/NugetREADME.md#compatibility-shim).
 
 ## New service method signatures
 
@@ -207,7 +224,7 @@ for the full description.
 | `AttributeReadResult`, `AttributeSimpleReadResult` | `ValueReadResult` (`ValueReadResult.FromError` for a bad result) |
 | `CancellationToken` parameter of the async slots | `context.CancellationToken` |
 | `x.OnReadValue -= H` / `= null` | `x.ValueSource = VariableValueSource.Stored` |
-| a device or PLC behind many variables | `VariableValueSource.External(provider, address)`; `IExternalValueProvider.ReadAsync` receives all reads of a Read request for that provider in one call |
+| a device or PLC behind many variables | `VariableValueSource.External(io, address)`; `IValueIo.ReadAsync` / `WriteAsync` receive all reads / writes of one request for that I/O in one call |
 | overriding `ReadValueAttribute` / `WriteValueAttribute` (now sealed), `ValidateAsyncValueWrite` | override `ValidateValueWrite(ISystemContext, NumericRange, Variant)`, or node middleware |
 | `NodeValueEventHandler`, `NodeValueSimpleEventHandler`, `NodeValue*EventHandlerAsync` | `ValueReadHandler`, `ValueWriteHandler`, `ValueReadCallback`, `ValueWriteCallback` |
 | `BaseVariableTypeState.OnSimpleReadValue` / `OnSimpleWriteValue` | the stored value only |
@@ -228,8 +245,17 @@ silently returning the stored value. Every service uses the asynchronous path.
 | `GenericMethodCalledEventHandler*`, `MethodCalledWithResultEventHandlerAsync` | `MethodCallHandler` |
 | sync `MethodState.Call(...)` | `await MethodState.CallAsync(...)` |
 
-`OnCallValidationFailedAsync`, `OnReadExecutable` and `OnReadUserExecutable`
-are unchanged.
+`OnCallValidationFailedAsync` takes the typed context too:
+`ValueTask (NodeCallbackContext, MethodState, NodeId objectId, ArrayOf<Variant> inputs, ServiceResult error)`.
+The `ISystemContext` is `context.SystemContext` and the separate
+`CancellationToken` parameter is `context.CancellationToken`.
+`OnReadExecutable` and `OnReadUserExecutable` are unchanged.
+
+A generated method type's typed `OnCall` reads through to the untyped
+`MethodState.OnCall` slot. Once code assigns `((MethodState)x).OnCall` directly,
+the typed getter returns null instead of the handler it no longer calls. Code
+that wraps a typed handler keeps its own reference to it, and an "is the method
+bound" check reads the untyped slot: `((MethodState)x).OnCall != null`.
 
 ### Typed callback context
 
@@ -261,6 +287,23 @@ after). The AnalogItem InstrumentRange check that `AsyncCustomNodeManager`
 used to hard-code is now `InstrumentRangeMiddleware`, the first middleware of
 every manager.
 
+Middleware is synchronous by design, so that external reads can be batched.
+On a Read, a value read of a variable with an `ExternalValueSource` and no node
+middleware is deferred: the manager runs its `OnReading` hook, calls each
+provider once with all deferred reads, then runs `OnRead` for each of them in
+request order. A variable with node middleware is read individually. A
+`next()` chain or an awaited hook could not batch. Writes are not batched:
+each write runs its pre hooks, the write (a one-element batch for an external
+source) and its post hooks before the next write starts. Put asynchronous work
+in a value source (`CallbackValueSource` or `ExternalValueSource`), not in
+middleware.
+
+Manager middleware runs on the Read and Write services only. It does not run
+when a monitored item samples a node, so sampling stays off the per-operation
+hook path. A check that must hold for every caller, sampling included, belongs
+on the node (`NodeState.UseMiddleware`), which runs inside
+`ReadAttribute[Async]` / `WriteAttribute[Async]`.
+
 ### Fluent API
 
 Fluent code compiles unchanged. Every 2.0 `OnRead`, `OnWrite`, `OnCall` and
@@ -280,6 +323,52 @@ differ in parameter count, `ref` parameters or return type, so a lambda or
 method group binds without a cast. One `OnRead` and one `OnWrite` still combine
 into one value source, and a second read, write, source or call binding on the
 same node throws `Bad_ConfigurationError`, as before.
+
+## Monitoring, value I/O and write concurrency
+
+| 2.0 / earlier 2.1 previews | 2.1 |
+| --- | --- |
+| `AsyncCustomNodeManager(server, configuration, useSamplingGroups: true, ...)` (also `FluentNodeManagerBase`, generated and companion managers) | `AsyncCustomNodeManager(server, configuration, ValueSamplingPolicy.Always, ...)` |
+| `useSamplingGroups: false` (the default) | the default is now `ValueSamplingPolicy.Auto`; pass `ValueSamplingPolicy.Never` for exactly the old behaviour |
+| `MonitoredNodeMonitoredItemManager`, `SamplingGroupMonitoredItemManager` (public engines) | internal halves of one manager that decides per item; implement `IMonitoredItemManager` for a custom engine |
+| `IExternalValueProvider`, `ExternalValueRead`, `ExternalValueWrite`, `ExternalValueSource.Provider` | `IValueIo`, `ValueIoRead`, `ValueIoWrite`, `ExternalValueSource.Io` |
+| a source that pushes values through a custom monitored item (`MonitoredItemTypeMask.ExternalValueSource`) | still supported; for the Value of a variable prefer an `IValueIo` that implements `IValueMonitor` and calls `MonitoredValue.ReportAsync` |
+| Write operations serialized by the manager-wide `m_writeSemaphore` | writes serialize per node; the semaphore no longer exists |
+| `ReferenceServer.UseSamplingGroupsInReferenceNodeManager`, `Utils.UseSamplingGroupsInReferenceNodeManager(server)` | `ReferenceServer.ReferenceNodeManagerSamplingPolicy`, `Utils.SetReferenceNodeManagerSamplingPolicy(server, policy)` |
+
+`ValueSamplingPolicy.Auto` samples only the Value items of variables whose
+source cannot report its changes (`VariableValueSource.ReportsChanges` is
+false: an external source whose I/O is not an `IValueMonitor`). Stored and
+callback values stay pushed, as with `useSamplingGroups: false`. An external
+source without a monitor used to update subscribers only when the application
+called `ClearChangeMasksAsync`; with `Auto` the sampler now polls it at the
+item's sampling interval. Set `ReportsChanges = true` on the source, or choose
+`Never`, to keep the old behaviour.
+
+`IValueMonitor.StartMonitoringAsync` / `StopMonitoringAsync` receive the
+`MonitoredValue`s of one monitor in one call, with the effective (fastest
+enabled) sampling interval. See
+[Pushing values from a source](../../NodeManagers.md#pushing-values-from-a-source).
+
+Writes to different nodes now run concurrently, including the writes of one
+Write request. Code that relied on the write semaphore to serialize writes
+across nodes (for example a write callback that updates a second node, or two
+callbacks sharing a device connection) must synchronize itself. Value writes to
+an `ExternalValueSource` are batched per `IValueIo` after the request's other
+writes, so their callbacks run after the writes of other sources in the same
+request. See the
+[concurrency contract](../../NodeManagers.md#concurrency-contract-for-value-sources).
+
+`AsyncCustomNodeManager.ReadAsync` now honours `maxAge` for the Value of a
+variable with an `ExternalValueSource`; it used to read the `IValueIo` for every
+Read. With `maxAge > 0` the value last received from the source (reported
+through `MonitoredValue.ReportAsync` or accepted by a write) is returned without
+calling `IValueIo.ReadAsync` while it is no older than `maxAge` milliseconds;
+`maxAge >= Int32.MaxValue` accepts it at any age, and `maxAge = 0` always reads
+the I/O. Its `ServerTimestamp` is the time the server received it. A client that
+sends a `MaxAge` greater than 0 and expects a device read must send 0. The age
+is exposed to sources as `ValueReadRequest.CachedAt`. See
+[Value sources](../../NodeManagers.md#value-sources).
 
 ## Behaviour changes
 
@@ -315,7 +404,15 @@ same node throws `Bad_ConfigurationError`, as before.
   A placeholder binding meant to be replaced the same way calls
   `MethodState.MarkOnCallAsDefault()`.
 - A method that declares no `OutputArguments` returns no outputs unless its
-  handler calls `MethodCall.SetUndeclaredOutputArguments`.
+  handler calls `MethodCall.SetUndeclaredOutputArguments`. Outputs past the
+  declared count are dropped (this affects LADS and Vision handlers that used
+  to append to a `List<Variant>`).
+- A variable whose source has no writer (`CallbackValueSource` without a write
+  callback, `ExternalValueSource { Writable = false }`) stores written values,
+  as a variable with only a read handler did in 2.0. To make it read-only,
+  restrict the access level, override `ValidateValueWrite` or add write
+  middleware. Each such stored write is logged at Debug level, to catch a
+  forgotten write binding.
 - A value read whose source reports a Bad result keeps the source timestamp
   the source returned.
 - `IMasterNodeManager` declares `RegisterNamespaceManagerAsync` and

@@ -12,20 +12,33 @@ using System.Threading.Tasks;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Manages the montioredItems for a NodeManager
+    /// The push half of a node manager's monitoring: one <see cref="MonitoredNode2"/> per
+    /// monitored node fans pushed changes and events out to its items. Used by
+    /// <see cref="ValueMonitoringManager"/>.
     /// </summary>
-    public class MonitoredNodeMonitoredItemManager :
+    internal class MonitoredNodeMonitoredItemManager :
         IMonitoredItemManager,
         IMonitoredItemSourceManager,
         ICustomMonitoredItemManager
     {
         /// <inheritdoc/>
         public MonitoredNodeMonitoredItemManager(IAsyncNodeManager nodeManager, IServerInternal server)
+            : this(nodeManager, server, new ConcurrentDictionary<uint, IMonitoredItem>())
+        {
+        }
+
+        /// <summary>
+        /// Creates the push half with an item table shared with the sampler.
+        /// </summary>
+        internal MonitoredNodeMonitoredItemManager(
+            IAsyncNodeManager nodeManager,
+            IServerInternal server,
+            ConcurrentDictionary<uint, IMonitoredItem> monitoredItems)
         {
             m_nodeManager = nodeManager;
             m_server = server;
             MonitoredNodes = [];
-            MonitoredItems = new ConcurrentDictionary<uint, IMonitoredItem>();
+            MonitoredItems = monitoredItems;
         }
 
         /// <inheritdoc/>

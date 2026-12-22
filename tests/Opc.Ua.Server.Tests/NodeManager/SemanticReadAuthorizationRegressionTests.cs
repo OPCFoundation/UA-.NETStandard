@@ -338,7 +338,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 using var operation = new OperationContext(
                     new RequestHeader(), new SecureChannelContext("semantic-write", Endpoint, RequestEncoding.Binary),
-                    RequestType.Write, RequestLifetime.None, m_session.Object);
+                    RequestType.Write, RequestLifetime.None, m_session);
                 var errors = new ServiceResult[1];
                 await Manager.WriteAsync(operation,
                 [
@@ -375,7 +375,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public DataValue PublishSingle(MonitoredItem? selected = null)
             {
-                using OperationContext operation = MonitoredReadAuthorization.CreateContext(m_session.Object);
+                using OperationContext operation = MonitoredReadAuthorization.CreateContext(m_session);
                 var notifications = new Queue<MonitoredItemNotification>();
                 (selected ?? Item).AsData().Publish(
                     operation, notifications, new Queue<DiagnosticInfo>(), 10, NullLogger.Instance);
@@ -389,31 +389,43 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public async ValueTask DisposeAsync()
             {
                 await Asynchronous.DisposeAsync().ConfigureAwait(false);
+                m_session.Dispose();
+                foreach (Opc.Ua.Server.Session session in m_sessions)
+                {
+                    session.Dispose();
+                }
                 m_queues.Dispose();
             }
 
             /// <summary>
             /// Creates a current subscriber with a fixed role and accepted channel.
             /// </summary>
-            private Mock<ISession> CreateSession(NodeId role, uint id)
+            private Opc.Ua.Server.Session CreateSession(NodeId role, uint id)
             {
                 var identity = new Mock<IUserIdentity>();
                 identity.SetupGet(value => value.GrantedRoleIds).Returns([role]);
-                var session = new Mock<ISession>();
-                session.SetupGet(value => value.Id).Returns(new NodeId(id));
-                session.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
-                session.SetupGet(value => value.EndpointDescription).Returns(Endpoint);
+                identity.SetupGet(value => value.TokenHandler).Returns(new AnonymousIdentityTokenHandler());
+                Opc.Ua.Server.Session session = TestSessions.Create(
+                    Server.Object,
+                    identity.Object,
+                    sessionId: new NodeId(id),
+                    endpoint: Endpoint,
+                    secureChannelId: "semantic-create");
+                if (m_session != null)
+                {
+                    m_sessions.Add(session);
+                }
                 return session;
             }
 
             /// <summary>
             /// Admits and binds an item with queue capacity greater than one, preserving the original exploit boundary.
             /// </summary>
-            private async Task<MonitoredItem> CreateItemAsync(Mock<ISession> session)
+            private async Task<MonitoredItem> CreateItemAsync(Opc.Ua.Server.Session session)
             {
                 using var operation = new OperationContext(
                     new RequestHeader(), new SecureChannelContext("semantic-create", Endpoint, RequestEncoding.Binary),
-                    RequestType.CreateMonitoredItems, RequestLifetime.None, session.Object);
+                    RequestType.CreateMonitoredItems, RequestLifetime.None, session);
                 var errors = new ServiceResult[1];
                 var filterErrors = new MonitoringFilterResult[1];
                 var items = new IMonitoredItem[1];
@@ -432,8 +444,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
                 var item = (MonitoredItem)items[0];
                 var subscription = new Mock<ISubscription>();
-                subscription.SetupGet(value => value.Session).Returns(session.Object);
-                subscription.SetupGet(value => value.EffectiveIdentity).Returns(() => session.Object.EffectiveIdentity);
+                subscription.SetupGet(value => value.Session).Returns(session);
+                subscription.SetupGet(value => value.EffectiveIdentity).Returns(() => session.EffectiveIdentity);
                 item.SubscriptionCallback = subscription.Object;
                 return item;
             }
@@ -455,7 +467,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private readonly MonitoredItemQueueFactory m_queues;
 
             /// <summary>The original subscriber.</summary>
-            private readonly Mock<ISession> m_session;
+            private readonly Opc.Ua.Server.Session m_session;
+
+            /// <summary>The sessions the harness created.</summary>
+            private readonly List<Opc.Ua.Server.Session> m_sessions = [];
 
             /// <summary>The manager's namespace index.</summary>
             private readonly ushort m_namespaceIndex;
@@ -476,7 +491,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 : base(
                     server,
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    samplingGroups, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
+                    samplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
             {
             }
 

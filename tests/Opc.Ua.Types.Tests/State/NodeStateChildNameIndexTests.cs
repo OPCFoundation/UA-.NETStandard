@@ -211,23 +211,39 @@ namespace Opc.Ua.Types.Tests.State
         {
             // AddNodes looks up every new BrowseName below the parent (duplicate check and
             // NodeVersion), so a linear search made adding nodes below one parent quadratic.
-            // 5000 misses against 50000 children are 250 million comparisons linearly.
+            // A wall-clock budget is flaky on shared runners, so instead the list is probed:
+            // a child's browse name is changed behind the index's back. A linear scan of the
+            // list would find the child under its new name; a lookup through the index cannot.
             const int childCount = 50000;
             BaseObjectState parent = CreateParentWithChildren(childCount);
 
-            int found = 0;
-            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
             for (int ii = 0; ii < 5000; ii++)
             {
-                if (parent.FindChild(m_context, QualifiedName.From("Missing" + ii)) != null)
-                {
-                    found++;
-                }
+                Assert.That(parent.FindChild(m_context, QualifiedName.From("Missing" + ii)), Is.Null);
             }
-            stopwatch.Stop();
 
-            Assert.That(found, Is.Zero);
-            Assert.That(stopwatch.ElapsedMilliseconds, Is.LessThan(500));
+            BaseInstanceState probe = parent.FindChild(m_context, Name(childCount / 2))!;
+            Assert.That(probe, Is.Not.Null);
+            QualifiedName probeName = QualifiedName.From("OnlyInTheList");
+            Assert.That(parent.FindChild(m_context, probeName), Is.Null);
+
+            // the BrowseName setter would drop the index of the parent, the field does not.
+            System.Reflection.FieldInfo browseNameField = typeof(NodeState).GetField(
+                "m_browseName",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            Assert.That(browseNameField, Is.Not.Null, "NodeState.m_browseName was renamed.");
+            browseNameField.SetValue(probe, probeName);
+            Assert.That(probe.BrowseName, Is.EqualTo(probeName));
+
+            Assert.That(
+                parent.FindChild(m_context, probeName),
+                Is.Null,
+                "FindChild scanned the children list instead of using the browse name index.");
+
+            // a rename through the setter drops the index, and the rebuilt index finds the probe.
+            probe.BrowseName = Name(childCount / 2);
+            probe.BrowseName = probeName;
+            Assert.That(parent.FindChild(m_context, probeName), Is.SameAs(probe));
         }
 
         [Test]

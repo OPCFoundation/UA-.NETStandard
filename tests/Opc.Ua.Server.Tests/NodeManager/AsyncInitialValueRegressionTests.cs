@@ -10,6 +10,7 @@ using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.TestFramework;
+using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -505,21 +506,22 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
         private static void AttachSession(MonitoredItem item)
         {
-            ISession session = CreateSession();
+            Opc.Ua.Server.Session session = CreateSession();
             var subscription = new Mock<ISubscription>();
             subscription.SetupGet(value => value.Session).Returns(session);
             subscription.SetupGet(value => value.EffectiveIdentity).Returns(session.EffectiveIdentity);
             item.SubscriptionCallback = subscription.Object;
         }
 
-        private static ISession CreateSession()
+        /// <summary>
+        /// A session the server runs; monitored items deliver only for such a session.
+        /// </summary>
+        private static Opc.Ua.Server.Session CreateSession()
         {
-            var identity = new Mock<IUserIdentity>();
-            var session = new Mock<ISession>();
-            session.SetupGet(value => value.Identity).Returns(identity.Object);
-            session.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
-            session.SetupGet(value => value.PreferredLocales).Returns([]);
-            return session.Object;
+            var server = new Mock<IServerInternal>();
+            server.SetupGet(value => value.Telemetry).Returns(NUnitTelemetryContext.Create());
+            server.SetupGet(value => value.NamespaceUris).Returns(new NamespaceTable());
+            return TestSessions.Create(server.Object, new UserIdentity());
         }
 
         private static Queue<MonitoredItemNotification> Drain(MonitoredItem item, bool resendData = true)
