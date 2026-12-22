@@ -10,7 +10,8 @@ generation. The CSV has 431 rows: the remaining 39 reserve published IDs for
 design-only declarations and do not supply nodes. The normative xRegistry
 source remains Cloud `cc50873995b298d7813a107979ab95d1849352d2`.
 The independent build uses Cloud `880a93ac74639cb4ae04bdc24425a6c74c73b0d6`
-through its staged C01b targets and scratch origin-type rename. All seven direct
+through its staged C01b targets, including their intermediate Origin type
+adaptation. All seven direct
 WoT references historically resolved at both editions, but their inherited
 closure differed (299 versus 310 nodes). This probe does not remeasure that
 closure or treat the editions as interchangeable.
@@ -25,21 +26,11 @@ solution and does not change ordinary SDK model generation.
 $probe = 'tests\Opc.Ua.WotCon.ModelHandoff'
 $override = (Resolve-Path "$probe\WotCon.ModelOverride.targets").Path
 $cloudEvidence = Join-Path $cloudHandoff 'evidence'
-$candidates = Join-Path $out 'candidates'
-$origin = Get-Content 'src\Opc.Ua.XRegistry\XRegistryFederationTarget.cs' -Raw
-if ([regex]::Matches($origin, '\bRegistryOriginDataType\b').Count -ne 3) {
-    throw 'The baseline no longer matches the staged Origin type adaptation.'
-}
-New-Item -ItemType Directory -Path $candidates -ErrorAction Stop | Out-Null
-[IO.File]::WriteAllText(
-    (Join-Path $candidates 'XRegistryFederationTarget.cs'),
-    $origin.Replace('RegistryOriginDataType', 'OriginDataType'))
 $stage = @(
     "-p:CustomAfterMicrosoftCommonTargets=$override",
     "-p:WotConModelSource=$wotModel",
     "-p:WotConCloudEvidence=$cloudEvidence",
-    "-p:XRegistryC01bRoot=$cloudHandoff",
-    "-p:C01bCandidates=$candidates"
+    "-p:XRegistryC01bRoot=$cloudHandoff"
 )
 foreach ($tfm in 'net48', 'net10.0', 'net11.0') {
     dotnet test "$probe\Opc.Ua.WotCon.ModelHandoff.csproj" -f $tfm -m:2 --nologo `
@@ -72,6 +63,16 @@ claims still need their behavioral evidence; this probe closes none. It does
 not replace the active model or qualify combined runtime, NativeAOT, or release.
 
 ### Consumer rewrite boundary
+
+To include the scoped C3 qualification, append
+`"-p:WotConC3ResolverSource=$resolver"` to `$stage` before running the probe.
+Point `$resolver` at the exact recovered C3 `WotConBrowsePathResolver.cs`, not
+the ordinary checkout's resolver. The project validates the candidate bytes
+and compiles that source against the staged model. The fixture uses the
+SDK Browser with a local Browse service double to check continuation,
+collection-qualified identities, and exact Version ownership without a
+default fallback. It does not compile the full staged WoT client or claim
+live Browse, Call, or Refresh conformance.
 
 The target dependency already gates the live WoT projects on a green
 `Opc.Ua.XRegistry.Server` and `Opc.Ua.XRegistry.Client` build. The independent
