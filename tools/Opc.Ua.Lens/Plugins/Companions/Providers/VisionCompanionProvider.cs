@@ -345,7 +345,7 @@ namespace UaLens.Plugins.Companions.Providers
                         cancellationToken.ThrowIfCancellationRequested();
                         VisionCharacteristicDataType item = inspection.Characteristics[index];
                         string prefix = $"Characteristic {index + 1}";
-                        fields.AddText($"{prefix} name", item.Name);
+                        fields.Add($"{prefix} name", Variant.From(item.Name));
                         fields.AddText($"{prefix} status", item.Status.ToString());
                         fields.Add($"{prefix} actual", Variant.From(item.Actual));
                         fields.Add($"{prefix} deviation", Variant.From(item.Deviation));

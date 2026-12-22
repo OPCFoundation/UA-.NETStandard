@@ -344,11 +344,12 @@ support gap.
 | [Extrusion Filter](Extrusion.md#filter-profile-discrepancy), OPC 40084-6 | Partial | Filter model/runtime implemented; profile withheld pending clarification of the published requirement for the Part 5 Melt Pump conformance unit |
 
 Implemented draft extensions are separate from the published-specification
-matrix:
+matrix. Generated declarations do not establish runtime conformance.
 
 | Extension | Implemented behavior and limits |
 | --- | --- |
-| [Perception](Vision.md#perception-model) and [Robot Intent](Robotics.md#robot-intent) | Perception/media/inference/feedback and robot task-intent interfaces. The OPC 12001-2 Robot Intent model is draft 0.4.0 with provisional identifiers; provider-dependent operation is not established by generated declarations. |
+| [Perception](Vision.md#perception-model) | OPC 12001-3 draft 0.5.0; provider-backed media, inference and feedback |
+| [Robot Intent](Robotics.md#robot-intent) | OPC 12001-2 draft 0.4.0; provider-backed task intent with provisional IDs |
 | [AI](AI.md), [xRegistry](XRegistry.md), [OpenUSD](OpenUsd.md) | Model/deployment/inference services, registry/version/federation and scene/address-space integration; draft models with backend-specific limits |
 
 Package preview status is governed by [the release policy](ReleaseProcess.md#terms),

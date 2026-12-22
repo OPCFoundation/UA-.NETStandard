@@ -1,3 +1,7 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFrameworks>$(TestsTargetFrameworks)</TargetFrameworks>
@@ -28,6 +32,8 @@
                       Condition="'$(TargetFramework)' == 'net11.0' or '$(TargetFramework)' == 'net10.0'" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="..\..\src\Opc.Ua.Vision\Model\Opc.Ua.Vision.*"
+          Link="Model\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\Opc.Ua.Vision\Model\Opc.Ua.MachineVision.NodeSet2.xml"
           Link="Model\Opc.Ua.MachineVision.NodeSet2.xml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\Opc.Ua.MachineVision\Model\Opc.Ua.MachineVision.AMCM.NodeSet2.xml"

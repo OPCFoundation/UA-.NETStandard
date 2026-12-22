@@ -388,7 +388,7 @@ namespace UaLens.Tests.Companions
             return new VisionCharacteristicDataType
             {
                 CharacteristicId = id,
-                Name = "Length",
+                Name = new LocalizedText("Length"),
                 Nominal = 10,
                 Actual = 10.25,
                 Deviation = 0.25,

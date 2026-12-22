@@ -26,7 +26,7 @@ namespace Vision.VisualInspectionCell
         {
             m_feedbackSink = feedbackSink ?? throw new ArgumentNullException(nameof(feedbackSink));
             m_logger = logger ?? throw new ArgumentNullException(nameof(logger));
-            m_feedbackSink.AttachOperatorDialog(this);
+
         }
 
         public void Attach(ISystemContext context, DialogConditionState dialog)

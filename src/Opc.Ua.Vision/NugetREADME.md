@@ -1,11 +1,17 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Opc.Ua.Vision
 
 Server/client-independent models for **OPC 40100-1** control/management and the
 **Perception model** for capture, inference, media, results, and coordinate frames.
 Part 2 asset management/condition monitoring is in `Opc.Ua.MachineVision`.
 
-The Perception NodeSet is **source-generated** in `Opc.Ua.Vision.Perception` over the base OPC UA
-namespace (no DI, Machinery or Robotics dependency), exposing generated
+The OPC 12001-3 draft 0.5.0 Perception NodeSet is **source-generated** in
+`Opc.Ua.Vision.Perception` over the base OPC UA namespace (no DI, Machinery
+or Robotics dependency), exposing generated
 ObjectTypes, ReferenceTypes, enums, typed node states and client proxies, plus
 the `AddOpcUaVisionPerception` model loader. The generated `ObjectTypeIds`,
 `ReferenceTypeIds` and `DataTypeIds` classes are the source of truth for the

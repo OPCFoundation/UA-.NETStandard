@@ -120,7 +120,10 @@ public sealed class CellVisionCompanionProviderTests
                 NodeId = s_result,
                 ResultId = "existing-5",
                 Evaluation = VisionResultEvaluationEnum.Ok,
-                Characteristics = [new VisionCharacteristicDataType { Name = "Length", Deviation = 0.875 }]
+                Characteristics =
+                [
+                    new VisionCharacteristicDataType { Name = new LocalizedText("en-GB", "Length"), Deviation = 0.875 }
+                ]
             },
             Segmentation = new VisionSegmentationResultSnapshot
             {
@@ -148,6 +151,12 @@ public sealed class CellVisionCompanionProviderTests
         {
             Assert.That(CellProviderTestSession.Field(inspection.Values, field).TryGetValue(out double value), Is.True);
             Assert.That(value, Is.EqualTo(0.875));
+        }
+        if (kind == VisionResultKind.Inspection)
+        {
+            Variant name = CellProviderTestSession.Field(inspection.Values, "Characteristic 1 name");
+            Assert.That(name.TryGetValue(out LocalizedText localizedName), Is.True);
+            Assert.That(localizedName, Is.EqualTo(new LocalizedText("en-GB", "Length")));
         }
         Assert.That(inspection.Operations[0].Safety, Is.EqualTo(CompanionOperationSafety.ReadOnly));
         session.VerifyNoMutationOrSessionOwnership();

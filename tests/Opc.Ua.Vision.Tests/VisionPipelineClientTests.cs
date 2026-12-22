@@ -290,6 +290,37 @@ namespace Opc.Ua.Vision.Tests
             Assert.That(ex!.ParamName, Is.EqualTo("characteristics"));
         }
 
+        /// <summary>
+        /// CTT-VIS-Feedback-16 response shape: a successful remote call returns a reconciliation NodeId.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task SubmitInspectionResultRequiresAReconciliationNodeId(bool hasRecord)
+        {
+            var harness = new VisionSessionHarness();
+            harness.ConfigureVisionFolders();
+            harness.AddPipeline();
+            harness.AddChild(harness.PipelineNodeId, Perception.BrowseNames.Feedback, harness.FeedbackNodeId);
+            var record = new NodeId("reconciliation-17", harness.FeedbackNodeId.NamespaceIndex);
+            harness.ConfigureCall(StatusCodes.Good, Variant.From(hasRecord ? record : NodeId.Null));
+            VisionFeedbackClient? feedback = await harness.Client.Pipeline(harness.PipelineNodeId)
+                .OpenFeedbackAsync().ConfigureAwait(false);
+            ArrayOf<VisionCharacteristicDataType> observations =
+                [new() { CharacteristicId = "fixture/12", Name = new LocalizedText("fr-CA", "Diametre") }];
+            if (hasRecord)
+            {
+                Assert.That(await feedback!.SubmitInspectionResultAsync(
+                    "result-1", VisionResultEvaluationEnum.Ok, observations).ConfigureAwait(false), Is.EqualTo(record));
+            }
+            else
+            {
+                ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await feedback!.SubmitInspectionResultAsync(
+                        "result-1", VisionResultEvaluationEnum.Ok, observations).ConfigureAwait(false));
+                Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadDecodingError));
+            }
+        }
+
         [Test]
         public async Task SubmitCorrectionRejectsEmptyResultId()
         {

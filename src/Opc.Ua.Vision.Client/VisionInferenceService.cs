@@ -203,9 +203,14 @@ namespace Opc.Ua.Vision.Client
     public sealed record VisionCharacteristicItem
     {
         /// <summary>
-        /// Characteristic name.
+        /// Stable characteristic identifier.
         /// </summary>
-        public string Name { get; init; } = string.Empty;
+        public string CharacteristicId { get; init; } = string.Empty;
+
+        /// <summary>
+        /// Localized characteristic name.
+        /// </summary>
+        public LocalizedText Name { get; init; }
 
         /// <summary>
         /// Tolerance status.
@@ -650,7 +655,8 @@ namespace Opc.Ua.Vision.Client
                 VisionCharacteristicDataType c = snap.Characteristics[i];
                 items.Add(new VisionCharacteristicItem
                 {
-                    Name = c.Name ?? string.Empty,
+                    CharacteristicId = c.CharacteristicId ?? string.Empty,
+                    Name = c.Name,
                     Status = c.Status,
                     Deviation = c.Deviation
                 });

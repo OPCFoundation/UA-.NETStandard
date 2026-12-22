@@ -82,7 +82,7 @@ namespace Opc.Ua.Vision.Tests
         }
 
         [Test]
-        public async Task PipelineWithAFeedbackSinkExposesTheFourFeedbackMethods()
+        public async Task PipelineWithAFeedbackSinkDoesNotAdvertiseReconciliation()
         {
             InferencePipelineState pipeline = await BuildPipelineAsync(
                 withInference: false, withFeedback: true).ConfigureAwait(false);
@@ -93,7 +93,8 @@ namespace Opc.Ua.Vision.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(feedback.SubmitDetections, Is.Not.Null);
-                Assert.That(feedback.SubmitInspectionResult, Is.Not.Null);
+                Assert.That(feedback.SubmitInspectionResult, Is.Null);
+                Assert.That(feedback.Reconciliations, Is.Null);
                 Assert.That(feedback.SubmitCorrection, Is.Not.Null);
                 Assert.That(feedback.SubmitImageReference, Is.Not.Null);
             });
@@ -193,6 +194,8 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(media.GetClip, Is.Not.Null);
                 Assert.That(media.GetClip!.InputArguments!.Value.Count, Is.EqualTo(5));
                 Assert.That(media.GetClip!.OutputArguments!.Value.Count, Is.EqualTo(3));
+                Assert.That(media.GetClip!.OutputArguments!.Value[1].Name, Is.EqualTo("SelectedEndpoint"));
+                Assert.That(media.GetStreamEndpoint!.OutputArguments!.Value[1].Name, Is.EqualTo("SelectedEndpoint"));
             });
         }
 

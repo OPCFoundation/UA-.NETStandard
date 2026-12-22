@@ -596,38 +596,16 @@ namespace Opc.Ua.Vision.Server.Builders
                 return;
             }
             ISystemContext context = BuildContext.Context;
-            DeclareMedia(
-                media.CreateOrReplaceGetStreamEndpoint(context, null),
-                Perception.MethodIds.VisionMediaManagementType_GetStreamEndpoint,
-                VisionMethodArguments.Declare);
-            DeclareMedia(
-                media.CreateOrReplaceReleaseStreamEndpoint(context, null),
-                Perception.MethodIds.VisionMediaManagementType_ReleaseStreamEndpoint,
-                VisionMethodArguments.Declare);
-            DeclareMedia(
-                media.CreateOrReplaceConfigureStreamEndpoint(context, null),
-                Perception.MethodIds.VisionMediaManagementType_ConfigureStreamEndpoint,
-                VisionMethodArguments.Declare);
-            DeclareMedia(
-                media.CreateOrReplaceSelectEndpoint(context, null),
-                Perception.MethodIds.VisionMediaManagementType_SelectEndpoint,
-                VisionMethodArguments.Declare);
-            DeclareMedia(
-                media.CreateOrReplaceGetClip(context, null),
-                Perception.MethodIds.VisionMediaManagementType_GetClip,
-                VisionMethodArguments.Declare);
-        }
-
-        private void DeclareMedia<TMethod>(
-            TMethod method,
-            ExpandedNodeId declarationId,
-            Action<ISystemContext, TMethod> declare)
-            where TMethod : MethodState
-        {
-            declare(BuildContext.Context, method);
-            method.ReferenceTypeId = ReferenceTypeIds.HasComponent;
-            method.MethodDeclarationId = ExpandedNodeId.ToNodeId(
-                declarationId, BuildContext.Context.NamespaceUris);
+            media.CreateOrReplaceGetStreamEndpoint(
+                context, context.CreateVisionMediaManagementType_GetStreamEndpoint(media, forInstance: true));
+            media.CreateOrReplaceReleaseStreamEndpoint(
+                context, context.CreateVisionMediaManagementType_ReleaseStreamEndpoint(media, forInstance: true));
+            media.CreateOrReplaceConfigureStreamEndpoint(
+                context, context.CreateVisionMediaManagementType_ConfigureStreamEndpoint(media, forInstance: true));
+            media.CreateOrReplaceSelectEndpoint(
+                context, context.CreateVisionMediaManagementType_SelectEndpoint(media, forInstance: true));
+            media.CreateOrReplaceGetClip(
+                context, context.CreateVisionMediaManagementType_GetClip(media, forInstance: true));
         }
 
         protected virtual void OnFinalize(SensorRegistration registration)
@@ -1297,18 +1275,12 @@ namespace Opc.Ua.Vision.Server.Builders
                 FolderState results = m_pipeline.CreateOrReplaceResults(context, null);
                 results.ReferenceTypeId = ReferenceTypeIds.HasComponent;
                 results.TypeDefinitionId = ObjectTypeIds.FolderType;
-                Declare(
-                    m_pipeline.CreateOrReplaceRunInference(context, null),
-                    Perception.MethodIds.InferencePipelineType_RunInference,
-                    VisionMethodArguments.Declare);
-                Declare(
-                    m_pipeline.CreateOrReplaceStartContinuous(context, null),
-                    Perception.MethodIds.InferencePipelineType_StartContinuous,
-                    VisionMethodArguments.DeclareStartContinuous);
-                Declare(
-                    m_pipeline.CreateOrReplaceStop(context, null),
-                    Perception.MethodIds.InferencePipelineType_Stop,
-                    VisionMethodArguments.DeclareStop);
+                m_pipeline.CreateOrReplaceRunInference(
+                    context, context.CreateInferencePipelineType_RunInference(m_pipeline, forInstance: true));
+                m_pipeline.CreateOrReplaceStartContinuous(
+                    context, context.CreateInferencePipelineType_StartContinuous(m_pipeline, forInstance: true));
+                m_pipeline.CreateOrReplaceStop(
+                    context, context.CreateInferencePipelineType_Stop(m_pipeline, forInstance: true));
             }
             if (m_feedbackSink != null)
             {
@@ -1317,35 +1289,13 @@ namespace Opc.Ua.Vision.Server.Builders
                 feedback.ReferenceTypeId = ReferenceTypeIds.HasComponent;
                 feedback.TypeDefinitionId = ExpandedNodeId.ToNodeId(
                     Perception.ObjectTypeIds.VisionFeedbackType, context.NamespaceUris);
-                Declare(
-                    feedback.CreateOrReplaceSubmitDetections(context, null),
-                    Perception.MethodIds.VisionFeedbackType_SubmitDetections,
-                    VisionMethodArguments.Declare);
-                Declare(
-                    feedback.CreateOrReplaceSubmitInspectionResult(context, null),
-                    Perception.MethodIds.VisionFeedbackType_SubmitInspectionResult,
-                    VisionMethodArguments.Declare);
-                Declare(
-                    feedback.CreateOrReplaceSubmitCorrection(context, null),
-                    Perception.MethodIds.VisionFeedbackType_SubmitCorrection,
-                    VisionMethodArguments.Declare);
-                Declare(
-                    feedback.CreateOrReplaceSubmitImageReference(context, null),
-                    Perception.MethodIds.VisionFeedbackType_SubmitImageReference,
-                    VisionMethodArguments.Declare);
+                feedback.CreateOrReplaceSubmitDetections(
+                    context, context.CreateVisionFeedbackType_SubmitDetections(feedback, forInstance: true));
+                feedback.CreateOrReplaceSubmitCorrection(
+                    context, context.CreateVisionFeedbackType_SubmitCorrection(feedback, forInstance: true));
+                feedback.CreateOrReplaceSubmitImageReference(
+                    context, context.CreateVisionFeedbackType_SubmitImageReference(feedback, forInstance: true));
             }
-        }
-
-        private void Declare<TMethod>(
-            TMethod method,
-            ExpandedNodeId declarationId,
-            Action<ISystemContext, TMethod> declare)
-            where TMethod : MethodState
-        {
-            declare(m_context.Context, method);
-            method.ReferenceTypeId = ReferenceTypeIds.HasComponent;
-            method.MethodDeclarationId = ExpandedNodeId.ToNodeId(
-                declarationId, m_context.Context.NamespaceUris);
         }
 
         private readonly VisionBuildContext m_context;

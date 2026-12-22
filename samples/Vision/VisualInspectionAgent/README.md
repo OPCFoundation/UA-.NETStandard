@@ -10,6 +10,10 @@ SPDX-License-Identifier: MIT
 clients for Vision, AI Model Management, ISA-95 Job Control V2, and Alarms &
 Conditions; it does not call server internals.
 
+The end-to-end cycle requires `SubmitInspectionResult` on the target server.
+The SDK sample server does not currently expose it: a successful call must
+return a real, retained reconciliation node.
+
 The model path never owns the production verdict. The agent captures a fixture
 image, measures characteristics, routes the measurements through the AI
 companion deployment's `Invoke` method for provenance, and then applies the
