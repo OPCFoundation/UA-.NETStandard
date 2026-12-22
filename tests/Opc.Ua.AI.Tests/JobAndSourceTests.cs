@@ -211,6 +211,7 @@ namespace Opc.Ua.AI.Tests
                 // imported: the question is what COULD be deployed.
                 Assert.That(listed.Models.Count, Is.EqualTo(1));
                 Assert.That(listed.Models[0].Name, Is.EqualTo("weld-inspect"));
+                Assert.That(listed.NextContinuationPoint, Is.EqualTo(ByteString.Empty));
             });
         }
 

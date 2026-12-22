@@ -3,7 +3,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.AI.Client;
 
@@ -219,15 +221,22 @@ namespace Opc.Ua.AI.Tests
         public async Task LearningJobReadAsyncReturnsSnapshotAsync()
         {
             var h = new AISessionHarness();
-            h.AddValueChild(s_nodeId, BrowseNames.JobId, new NodeId(5030u, 3), "learn-3");
-            h.AddValueChild(
-                s_nodeId,
-                BrowseNames.State,
-                new NodeId(5031u, 3),
-                (int)LearningJobStateEnum.Training);
-            h.AddValueChild(s_nodeId, BrowseNames.Progress, new NodeId(5032u, 3), 0.75);
-            h.AddValueChild(s_nodeId, BrowseNames.CandidateModel, new NodeId(5033u, 3), new NodeId(400u, 3));
-            h.AddValueChild(s_nodeId, BrowseNames.TargetDeployment, new NodeId(5034u, 3), new NodeId(500u, 3));
+            var jobIdNode = new NodeId(5030u, 3);
+            var progressNode = new NodeId(5032u, 3);
+            var candidateNode = new NodeId(5033u, 3);
+            var candidateId = new NodeId(400u, 3);
+            var stateId = new NodeId(453u, 3);
+            var state = new LocalizedText("fr-FR", "Entraînement");
+            h.AddChild(s_nodeId, BrowseNames.JobId, jobIdNode);
+            h.AddChild(s_nodeId, BrowseNames.Progress, progressNode);
+            h.AddChild(s_nodeId, BrowseNames.CandidateModel, candidateNode);
+            SetupLearningJobStateRead(
+                h,
+                new DataValue(Variant.From(state)),
+                new DataValue(Variant.From(stateId)),
+                (jobIdNode, new DataValue(Variant.From("learn-3"))),
+                (progressNode, new DataValue(Variant.From(0.75))),
+                (candidateNode, new DataValue(Variant.From(candidateId))));
 
             AILearningJobSnapshot snapshot = await h.Client.LearningJob(s_nodeId).ReadAsync()
                 .ConfigureAwait(false);
@@ -236,8 +245,11 @@ namespace Opc.Ua.AI.Tests
                 () =>
                 {
                     Assert.That(snapshot.JobId, Is.EqualTo("learn-3"));
-                    Assert.That(snapshot.State, Is.EqualTo(LearningJobStateEnum.Training));
+                    Assert.That(snapshot.LearningState.Text, Is.EqualTo("Entraînement"));
+                    Assert.That(snapshot.LearningState.Locale, Is.EqualTo("fr-FR"));
+                    Assert.That(snapshot.LearningStateId, Is.EqualTo(stateId));
                     Assert.That(snapshot.Progress, Is.EqualTo(0.75));
+                    Assert.That(snapshot.CandidateModelId, Is.EqualTo(candidateId));
                 });
         }
 
@@ -255,7 +267,8 @@ namespace Opc.Ua.AI.Tests
                     Assert.That(snapshot.JobId, Is.Null);
                     Assert.That(snapshot.Progress, Is.Zero);
                     Assert.That(snapshot.CandidateModelId, Is.EqualTo(NodeId.Null));
-                    Assert.That(snapshot.TargetDeploymentId, Is.EqualTo(NodeId.Null));
+                    Assert.That(snapshot.LearningState.IsNull, Is.True);
+                    Assert.That(snapshot.LearningStateId, Is.EqualTo(NodeId.Null));
                 });
         }
 
@@ -775,6 +788,121 @@ namespace Opc.Ua.AI.Tests
                     Assert.That(snapshot.MaxInlinePayloadSize, Is.EqualTo(8192));
                     Assert.That(snapshot.EndpointUri, Is.EqualTo("https://ai.example.com/deploy"));
                 });
+        }
+
+        [Test]
+        public async Task LearningJobReadAsyncMissingStateIdPreservesStateAsync()
+        {
+            var h = new AISessionHarness();
+            var state = new LocalizedText("fr-FR", "Entraînement");
+            SetupLearningJobStateRead(h, new DataValue(Variant.From(state), StatusCodes.Good));
+
+            AILearningJobSnapshot snapshot = await h.Client.LearningJob(s_nodeId).ReadAsync()
+                .ConfigureAwait(false);
+
+            Assert.Multiple(
+                () =>
+                {
+                    Assert.That(snapshot.LearningState.Text, Is.EqualTo("Entraînement"));
+                    Assert.That(snapshot.LearningState.Locale, Is.EqualTo("fr-FR"));
+                    Assert.That(snapshot.LearningStateId, Is.EqualTo(NodeId.Null));
+                });
+        }
+
+        [Test]
+        public async Task LearningJobReadAsyncBadStateValuePreservesStateIdAsync()
+        {
+            var h = new AISessionHarness();
+            var state = new LocalizedText("fr-FR", "Entraînement");
+            var stateId = new NodeId(453u, 3);
+            SetupLearningJobStateRead(
+                h,
+                new DataValue(Variant.From(state), StatusCodes.BadUserAccessDenied),
+                new DataValue(Variant.From(stateId), StatusCodes.Good));
+
+            AILearningJobSnapshot snapshot = await h.Client.LearningJob(s_nodeId).ReadAsync()
+                .ConfigureAwait(false);
+
+            Assert.Multiple(
+                () =>
+                {
+                    Assert.That(snapshot.LearningState.IsNull, Is.True);
+                    Assert.That(snapshot.LearningStateId, Is.EqualTo(stateId));
+                });
+        }
+
+        [Test]
+        public async Task LearningJobReadAsyncBadStateIdValuePreservesStateAsync()
+        {
+            var h = new AISessionHarness();
+            var state = new LocalizedText("fr-FR", "Entraînement");
+            var stateId = new NodeId(453u, 3);
+            SetupLearningJobStateRead(
+                h,
+                new DataValue(Variant.From(state), StatusCodes.Good),
+                new DataValue(Variant.From(stateId), StatusCodes.BadUserAccessDenied));
+
+            AILearningJobSnapshot snapshot = await h.Client.LearningJob(s_nodeId).ReadAsync()
+                .ConfigureAwait(false);
+
+            Assert.Multiple(
+                () =>
+                {
+                    Assert.That(snapshot.LearningState.Text, Is.EqualTo("Entraînement"));
+                    Assert.That(snapshot.LearningState.Locale, Is.EqualTo("fr-FR"));
+                    Assert.That(snapshot.LearningStateId, Is.EqualTo(NodeId.Null));
+                });
+        }
+
+        private static void SetupLearningJobStateRead(
+            AISessionHarness h,
+            DataValue state,
+            DataValue stateId = default,
+            params (NodeId Node, DataValue Value)[] otherValues)
+        {
+            var stateMachineNode = new NodeId(5034u, 3);
+            var currentStateNode = new NodeId(5035u, 3);
+            h.AddChild(s_nodeId, BrowseNames.LearningState, stateMachineNode);
+            h.AddChild(stateMachineNode, global::Opc.Ua.BrowseNames.CurrentState, 0, currentStateNode);
+
+            var valuesByNode = new Dictionary<NodeId, DataValue> { [currentStateNode] = state };
+            if (!stateId.IsNull)
+            {
+                var stateIdNode = new NodeId(5036u, 3);
+                h.AddChild(currentStateNode, global::Opc.Ua.BrowseNames.Id, 0, stateIdNode);
+                valuesByNode.Add(stateIdNode, stateId);
+            }
+            foreach ((NodeId node, DataValue value) in otherValues)
+            {
+                valuesByNode.Add(node, value);
+            }
+
+            h.Session.Setup(s => s.ReadAsync(
+                It.IsAny<RequestHeader>(),
+                It.IsAny<double>(),
+                It.IsAny<TimestampsToReturn>(),
+                It.IsAny<ArrayOf<ReadValueId>>(),
+                It.IsAny<CancellationToken>()))
+                .Returns<RequestHeader, double, TimestampsToReturn, ArrayOf<ReadValueId>, CancellationToken>(
+                    (_, _, _, nodes, _) =>
+                    {
+                        HashSet<NodeId> unreadNodes = [.. valuesByNode.Keys];
+                        var results = new List<DataValue>(nodes.Count);
+                        for (int ii = 0; ii < nodes.Count; ii++)
+                        {
+                            NodeId node = nodes[ii].NodeId;
+                            Assert.That(nodes[ii].AttributeId, Is.EqualTo(Attributes.Value));
+                            Assert.That(unreadNodes.Remove(node), Is.True, $"Unexpected Value read for {node}.");
+                            results.Add(valuesByNode[node]);
+                        }
+                        Assert.That(unreadNodes, Is.Empty);
+
+                        return new ValueTask<ReadResponse>(new ReadResponse
+                        {
+                            ResponseHeader = new ResponseHeader(),
+                            Results = results.ToArrayOf()
+                        });
+                    });
         }
     }
 }
