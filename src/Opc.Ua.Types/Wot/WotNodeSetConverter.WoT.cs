@@ -1295,6 +1295,7 @@ namespace Opc.Ua.Wot
             // conversion rather than resetting for each resolved reference.
             resolutionContext ??= new WotResolutionContext(options.ToResolverOptions());
 
+            ValidateEngineeringRangeDeclarations(document, diagnostics);
             bool hasProjection = document.TryGetNativeProjection(out JsonElement nativeProjection);
             bool unsupportedProjection = hasProjection &&
                 WotNativeProjection.HasUnsupportedProfile(nativeProjection);

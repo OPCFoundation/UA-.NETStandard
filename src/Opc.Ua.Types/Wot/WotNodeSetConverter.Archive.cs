@@ -281,7 +281,7 @@ namespace Opc.Ua.Wot
                 }
                 if (member.Name is InputMember or OutputMember or "uav:dataTypeDefinition" or
                     "uav:dataTypeDefinitions" or InverseNameTerm or SymmetricTerm or DataMember or
-                    EngineeringUnitsTerm or EuRangeTerm or InstrumentRangeTerm or MinimumMember or MaximumMember or
+                    EngineeringUnitsTerm or InstrumentRangeTerm or
                     ConditionTypeTerm or ConditionTypeIdTerm or ConditionActionTerm or ActsOnTerm)
                 {
                     return true;
@@ -777,46 +777,6 @@ namespace Opc.Ua.Wot
                             ReportArchiveConflict(location, member.Name, diagnostics);
                         }
                         break;
-                    case MinimumMember:
-                    case MaximumMember:
-                        if (!UsesSeparateEngineeringRange(authored) &&
-                            regenerated.ValueKind == JsonValueKind.Object &&
-                            regenerated.TryGetProperty(member.Name, out JsonElement expectedBound) &&
-                            !IsArchivedJsonSubset(member.Value, expectedBound))
-                        {
-                            ReportArchiveConflict(location, member.Name, diagnostics);
-                        }
-                        break;
-                    case EuRangeTerm:
-                        if (member.Value.ValueKind != JsonValueKind.Object)
-                        {
-                            ReportArchiveConflict(location, EuRangeTerm, diagnostics);
-                            break;
-                        }
-                        foreach (string endpoint in new[] { MinimumMember, MaximumMember })
-                        {
-                            if (!member.Value.TryGetProperty(endpoint, out JsonElement actualEndpoint))
-                            {
-                                continue;
-                            }
-                            if (regenerated.ValueKind == JsonValueKind.Object &&
-                                regenerated.TryGetProperty(endpoint, out JsonElement expectedEndpoint))
-                            {
-                                if (!IsArchivedJsonSubset(actualEndpoint, expectedEndpoint))
-                                {
-                                    ReportArchiveConflict(location + "/" + endpoint, EuRangeTerm, diagnostics);
-                                }
-                            }
-                            else if (TryReadArchivedEngineeringEndpoint(
-                                node, baseline, index, aliases, referenceTypes, endpoint, out double expectedValue) &&
-                                (actualEndpoint.ValueKind != JsonValueKind.Number ||
-                                    !actualEndpoint.TryGetDouble(out double actualValue) ||
-                                    actualValue != expectedValue))
-                            {
-                                ReportArchiveConflict(location + "/" + endpoint, EuRangeTerm, diagnostics);
-                            }
-                        }
-                        break;
                     case "uav:dataTypeDefinitions":
                         CompareArchivedDefinitions(
                             document, member.Value, regenerated, index, identities, aliases,
@@ -824,44 +784,47 @@ namespace Opc.Ua.Wot
                         break;
                 }
             }
+            if (node is UAVariable &&
+                IsPropertyAffordancePointer(pointer) &&
+                TryReadPropertyEngineeringRange(document, authored, out var engineering, out _) &&
+                engineering is { } range)
+            {
+                CompareArchivedEngineeringRange(
+                    authored, node, referenceTypes, index, aliases, range, pointer, diagnostics);
+            }
             AttachPreservedNodeIdentity(diagnostics, firstDiagnostic, node.NodeId);
         }
 
         /// <summary>
-        /// Reads an archived endpoint independently when the complete range has no readable JSON projection.
+        /// Compares supplied endpoints only when the preserved model establishes the EURange Property.
         /// </summary>
-        private static bool TryReadArchivedEngineeringEndpoint(
+        private static void CompareArchivedEngineeringRange(
+            JsonElement authored,
             UANode node,
-            UANodeSet baseline,
+            WotReferenceTypeNames referenceTypes,
             Dictionary<string, UANode?> index,
             INodeSetAliasResolver aliases,
-            WotReferenceTypeNames referenceTypes,
-            string endpoint,
-            out double value)
+            (double? Minimum, double? Maximum) range,
+            string pointer,
+            List<WotDiagnostic> diagnostics)
         {
-            foreach (UANode candidate in baseline.Items ?? [])
+            if (!range.Minimum.HasValue && !range.Maximum.HasValue)
             {
-                if (candidate is not UAVariable range ||
-                    !IsBaseNamespaceBrowseName(range.BrowseName, EuRangeBrowseName) ||
-                    !HasArchivedReference(
-                        node, index, aliases, null, isForward: true,
-                        ResolveArchivedAlias(range.NodeId, aliases), referenceTypes))
+                return;
+            }
+            foreach (Reference reference in referenceTypes.GetReferences(node))
+            {
+                if (!reference.IsForward ||
+                    ResolveArchivedAlias(reference.ReferenceType, aliases) != WotVocabulary.HasProperty ||
+                    !index.TryGetValue("id:" + ResolveArchivedAlias(reference.Value, aliases), out UANode? target) ||
+                    target is not UAVariable { Value: { } value } nativeRange ||
+                    !IsBaseNamespaceBrowseName(nativeRange.BrowseName, EuRangeBrowseName))
                 {
                     continue;
                 }
-                System.Xml.XmlElement? body = TryGetExtensionBody(range.Value, RangeXmlEncoding, "Range");
-                System.Xml.XmlElement? field = body is null
-                    ? null
-                    : FindChild(body, endpoint == MinimumMember ? "Low" : "High");
-                if (field is not null &&
-                    double.TryParse(field.InnerText.Trim(), System.Globalization.NumberStyles.Float,
-                        System.Globalization.CultureInfo.InvariantCulture, out value))
-                {
-                    return true;
-                }
+                CompareEngineeringRangeValue(authored, value,
+                    new WotRange(range.Minimum ?? double.NaN, range.Maximum ?? double.NaN), pointer, diagnostics);
             }
-            value = default;
-            return false;
         }
 
         private static void CompareArchivedEngineeringUnits(

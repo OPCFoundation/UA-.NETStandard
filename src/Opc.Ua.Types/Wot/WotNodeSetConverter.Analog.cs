@@ -56,6 +56,11 @@ namespace Opc.Ua.Wot
         internal const string EuRangeTerm = "uav:euRange";
 
         /// <summary>
+        /// The compact spelling of the property-scoped engineering range processing declaration.
+        /// </summary>
+        internal const string SeparateEngineeringRangeTerm = "uav:separateEngineeringRange";
+
+        /// <summary>
         /// The <c>uav</c> pointer naming the sibling property affordance that
         /// carries the engineering unit (WoT Binding Section 6.4).
         /// </summary>
@@ -637,22 +642,201 @@ namespace Opc.Ua.Wot
         }
 
         /// <summary>
-        /// Gets whether the converter materializes an affordance's engineering
-        /// range, which is what decides whether preservation must also carry
-        /// the two members.
+        /// Reads the advertised engineering range of a named property affordance.
         /// </summary>
-        internal static bool MapsEuRange(JsonElement affordance)
+        /// <param name="document">The original WoT document, including its context.</param>
+        /// <param name="propertyName">The key in the document's property affordance map.</param>
+        /// <param name="range">
+        /// Null if no range is advertised. A present range can have one or both endpoints unknown.
+        /// </param>
+        /// <returns>Whether the property exists and its engineering range facts are valid.</returns>
+        public static bool TryReadPropertyEngineeringRange(
+            WotDocument document,
+            string propertyName,
+            out (double? Minimum, double? Maximum)? range)
         {
-            return !UsesSeparateEngineeringRange(affordance) && TryReadRangeMembers(affordance, out _);
+            _ = document ?? throw new ArgumentNullException(nameof(document));
+            _ = propertyName ?? throw new ArgumentNullException(nameof(propertyName));
+            range = null;
+            if (!document.Properties.TryGetValue(propertyName, out JsonElement property) ||
+                property.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+            return TryReadPropertyEngineeringRange(document, property, out range, out _);
         }
 
         /// <summary>
-        /// Distinguishes named value schemas and explicit engineering ranges from legacy range projections.
+        /// Checks the declaration in the carrying object's JSON-LD scope, not the document revision.
         /// </summary>
-        private static bool UsesSeparateEngineeringRange(JsonElement affordance)
+        internal static bool HasSeparateEngineeringRangeDeclaration(WotDocument document, JsonElement owner)
         {
-            return affordance.TryGetProperty(EuRangeTerm, out _) ||
-                affordance.TryGetProperty("uav:typeName", out _);
+            if (!owner.TryGetProperty("@type", out JsonElement types))
+            {
+                return false;
+            }
+            foreach (string token in EnumerateTypeTokens(types))
+            {
+                if (WotProjectionResolver.TryExpandSemanticIdentity(
+                        token, document, owner, string.Empty, vocabulary: true, out string iri) &&
+                    iri == WotVocabulary.VocabularyNamespace + "separateEngineeringRange")
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Determines whether ordinary bounds can carry the established revision 1.0 engineering meaning.
+        /// Named value schemas carry independent payload constraints, even without the processing declaration.
+        /// </summary>
+        private static bool UsesLegacyEngineeringBounds(WotDocument document, JsonElement affordance)
+        {
+            return !affordance.TryGetProperty("uav:typeName", out _) &&
+                !HasSeparateEngineeringRangeDeclaration(document, affordance);
+        }
+
+        /// <summary>
+        /// Finds authored legacy pairs reproduced exactly from an established native EURange Property.
+        /// </summary>
+        internal static HashSet<string> GetRepresentedLegacyEngineeringBounds(WotDocument document, UANodeSet nodeSet)
+        {
+            var ranges = new Dictionary<string, WotRange>(StringComparer.Ordinal);
+            WotReferenceTypeNames? references = null;
+            foreach (UANode node in nodeSet.Items ?? [])
+            {
+                if (node is not UAVariable range ||
+                    !IsBaseNamespaceBrowseName(range.BrowseName, EuRangeBrowseName) ||
+                    !TryDecodeRange(range.Value, out WotRange interval))
+                {
+                    continue;
+                }
+                references ??= WotReferenceTypeNames.Build(nodeSet);
+                foreach (Reference reference in references.GetReferences(range))
+                {
+                    if (!reference.IsForward &&
+                        reference.ReferenceType == WotVocabulary.HasProperty &&
+                        ToPortableNodeId(reference.Value, nodeSet.NamespaceUris) is { } owner)
+                    {
+                        ranges.TryAdd(owner, interval);
+                    }
+                }
+            }
+            var represented = new HashSet<string>(StringComparer.Ordinal);
+            if (ranges.Count == 0)
+            {
+                return represented;
+            }
+            foreach ((string name, JsonElement property) in document.Properties)
+            {
+                if (GetElementString(property, "uav:id") is { } id &&
+                    ranges.TryGetValue(id, out WotRange native) &&
+                    !property.TryGetProperty(EuRangeTerm, out _) &&
+                    UsesLegacyEngineeringBounds(document, property) &&
+                    TryReadRangeMembers(property, out WotRange authored) &&
+                    authored == native)
+                {
+                    represented.Add(name);
+                }
+            }
+            return represented;
+        }
+
+        /// <summary>
+        /// Interprets engineering evidence without treating omitted endpoints as payload bounds.
+        /// </summary>
+        private static bool TryReadPropertyEngineeringRange(
+            WotDocument document,
+            JsonElement affordance,
+            out (double? Minimum, double? Maximum)? range,
+            out string? invalidMember)
+        {
+            range = null;
+            invalidMember = null;
+            bool legacy = UsesLegacyEngineeringBounds(document, affordance);
+            WotRange legacyRange = default;
+            bool hasLegacyRange = legacy && TryReadRangeMembers(affordance, out legacyRange);
+            if (!affordance.TryGetProperty(EuRangeTerm, out JsonElement declared))
+            {
+                if (hasLegacyRange)
+                {
+                    range = (legacyRange.Low, legacyRange.High);
+                }
+                else if (legacy &&
+                    affordance.TryGetProperty(MinimumMember, out JsonElement minimum) &&
+                    affordance.TryGetProperty(MaximumMember, out JsonElement maximum) &&
+                    minimum.ValueKind == JsonValueKind.Number && maximum.ValueKind == JsonValueKind.Number)
+                {
+                    invalidMember = MinimumMember;
+                    return false;
+                }
+                return true;
+            }
+            if (declared.ValueKind != JsonValueKind.Object)
+            {
+                invalidMember = EuRangeTerm;
+                return false;
+            }
+            if (!TryReadEngineeringEndpoint(declared, MinimumMember, out double? low))
+            {
+                invalidMember = EuRangeTerm + "/" + MinimumMember;
+                return false;
+            }
+            if (!TryReadEngineeringEndpoint(declared, MaximumMember, out double? high))
+            {
+                invalidMember = EuRangeTerm + "/" + MaximumMember;
+                return false;
+            }
+            if (low > high ||
+                (low.HasValue && high.HasValue && IsReversed(declared)) ||
+                (hasLegacyRange && low.HasValue && low != legacyRange.Low))
+            {
+                invalidMember = EuRangeTerm + "/" + MinimumMember;
+                return false;
+            }
+            if (hasLegacyRange && high.HasValue && high != legacyRange.High)
+            {
+                invalidMember = EuRangeTerm + "/" + MaximumMember;
+                return false;
+            }
+            range = hasLegacyRange ? (legacyRange.Low, legacyRange.High) : (low, high);
+            return true;
+        }
+
+        /// <summary>
+        /// Reads one optional, finite engineering endpoint.
+        /// </summary>
+        private static bool TryReadEngineeringEndpoint(JsonElement range, string name, out double? endpoint)
+        {
+            endpoint = null;
+            if (!range.TryGetProperty(name, out JsonElement value))
+            {
+                return true;
+            }
+            if (value.ValueKind != JsonValueKind.Number ||
+                !value.TryGetDouble(out double number) || double.IsNaN(number) || double.IsInfinity(number) ||
+                !WotJsonNumberComparer.TryDecompose(
+                    value.GetRawText(), out bool negative, out string digits, out long exponent) ||
+                !WotJsonNumberComparer.TryDecompose(number.ToString("R", CultureInfo.InvariantCulture),
+                    out bool nativeNegative, out string nativeDigits, out long nativeExponent) ||
+                negative != nativeNegative || digits != nativeDigits || exponent != nativeExponent)
+            {
+                return false;
+            }
+            endpoint = number;
+            return true;
+        }
+
+        /// <summary>
+        /// Compares two supplied numeric bounds without rounding them to a native Double.
+        /// </summary>
+        private static bool IsReversed(JsonElement schema)
+        {
+            return schema.TryGetProperty(MinimumMember, out JsonElement minimum) &&
+                schema.TryGetProperty(MaximumMember, out JsonElement maximum) &&
+                WotJsonNumberComparer.TryCompare(minimum, maximum, out int comparison, out _) &&
+                comparison > 0;
         }
 
         /// <summary>
@@ -866,17 +1050,15 @@ namespace Opc.Ua.Wot
         {
             range = default;
             if (element.ValueKind != JsonValueKind.Object ||
-                !element.TryGetProperty(MinimumMember, out JsonElement low) ||
-                !element.TryGetProperty(MaximumMember, out JsonElement high) ||
-                low.ValueKind != JsonValueKind.Number ||
-                high.ValueKind != JsonValueKind.Number ||
-                !low.TryGetDouble(out double lowValue) ||
-                !high.TryGetDouble(out double highValue) ||
-                lowValue > highValue)
+                !TryReadEngineeringEndpoint(element, MinimumMember, out double? lowValue) ||
+                !lowValue.HasValue ||
+                !TryReadEngineeringEndpoint(element, MaximumMember, out double? highValue) ||
+                !highValue.HasValue ||
+                IsReversed(element))
             {
                 return false;
             }
-            range = new WotRange(lowValue, highValue);
+            range = new WotRange(lowValue.Value, highValue.Value);
             return true;
         }
 
@@ -963,12 +1145,15 @@ namespace Opc.Ua.Wot
                 AttachUnitProperty(
                     document, affordance.Value, owner, propertyNodeIds, index,
                     rootNodeId, rootReferences, diagnostics);
-                if (!UsesSeparateEngineeringRange(affordance.Value) &&
-                    TryReadRangeMembers(affordance.Value, out WotRange euRange))
+                string pointer = "/properties/" + EscapePointerToken(affordance.Key);
+                if (TryReadPropertyEngineeringRange(document, affordance.Value, out var engineering, out _) &&
+                    engineering is { } euRange &&
+                    !IsReversed(affordance.Value))
                 {
                     MaterializeRange(
-                        document, affordance.Value, nodeSet, owner, EuRangeBrowseName, euRange, rootLocal, local,
-                        index, items, diagnostics);
+                        document, affordance.Value, nodeSet, owner, EuRangeBrowseName,
+                        new WotRange(euRange.Minimum ?? double.NaN, euRange.Maximum ?? double.NaN),
+                        rootLocal, local, index, items, diagnostics, pointer);
                 }
                 if (affordance.Value.ValueKind == JsonValueKind.Object &&
                     affordance.Value.TryGetProperty(
@@ -977,7 +1162,7 @@ namespace Opc.Ua.Wot
                 {
                     MaterializeRange(
                         document, affordance.Value, nodeSet, owner, InstrumentRangeBrowseName, instrumentRange,
-                        rootLocal, local, index, items, diagnostics);
+                        rootLocal, local, index, items, diagnostics, pointer);
                 }
             }
         }
@@ -1124,14 +1309,17 @@ namespace Opc.Ua.Wot
             string ownerLocal,
             Dictionary<string, UANode> index,
             List<UANode> items,
-            List<WotDiagnostic> diagnostics)
+            List<WotDiagnostic> diagnostics,
+            string pointer)
         {
-            System.Xml.XmlElement value = BuildRangeValue(range);
+            bool engineering = browseName == EuRangeBrowseName;
             foreach (Reference reference in owner.References ?? [])
             {
                 if (!reference.IsForward ||
                     reference.Value is null ||
-                    !IsComponentReference(reference.ReferenceType) ||
+                    !(engineering
+                        ? IsReferenceTypeNamed(reference.ReferenceType, "HasProperty", WotVocabulary.HasProperty)
+                        : IsComponentReference(reference.ReferenceType)) ||
                     !index.TryGetValue(reference.Value, out UANode? target) ||
                     target is not UAVariable declared ||
                     !IsBaseNamespaceBrowseName(declared.BrowseName, browseName))
@@ -1142,7 +1330,12 @@ namespace Opc.Ua.Wot
                 // The document authored the Node itself, so its NodeId,
                 // ModellingRule and references are what the author stated and
                 // only the value the range members carry is filled in.
-                declared.Value ??= value;
+                if (engineering && declared.Value is { } existing)
+                {
+                    CompareEngineeringRangeValue(affordance, existing, range, pointer, diagnostics);
+                    return;
+                }
+                declared.Value ??= BuildRangeValue(range);
                 if (string.IsNullOrEmpty(declared.DataType) ||
                     string.Equals(declared.DataType, WotVocabulary.BaseDataType, StringComparison.Ordinal))
                 {
@@ -1150,8 +1343,10 @@ namespace Opc.Ua.Wot
                 }
                 return;
             }
-            _ = nodeSet;
-            _ = diagnostics;
+            if (engineering)
+            {
+                return;
+            }
 
             string nodeId = GenerateBaseChildNodeId(
                 document, nodeSet, rootLocal, ownerLocal, affordance, browseName);
@@ -1163,7 +1358,7 @@ namespace Opc.Ua.Wot
                 ParentNodeId = owner.NodeId,
                 DataType = RangeDataType,
                 AccessLevel = AccessLevelCurrentRead,
-                Value = value,
+                Value = BuildRangeValue(range),
                 References =
                 [
                     new Reference
@@ -1177,13 +1372,7 @@ namespace Opc.Ua.Wot
                         ReferenceType = "HasModellingRule",
                         IsForward = true,
 
-                        // OPC 10000-8 declares EURange Mandatory and
-                        // InstrumentRange Optional on AnalogItemType, and a
-                        // range a document states is a range the instance has.
-                        Value = string.Equals(
-                            browseName, EuRangeBrowseName, StringComparison.Ordinal)
-                            ? WotVocabulary.ModellingRuleMandatory
-                            : WotVocabulary.ModellingRuleOptional
+                        Value = WotVocabulary.ModellingRuleOptional
                     },
                     new Reference
                     {
@@ -1194,6 +1383,46 @@ namespace Opc.Ua.Wot
                 ]
             });
             AddOwnedProperty(owner, nodeId);
+        }
+
+        /// <summary>
+        /// Compares supplied readable endpoints with a native range without overwriting the native value.
+        /// </summary>
+        private static void CompareEngineeringRangeValue(
+            JsonElement affordance,
+            System.Xml.XmlElement value,
+            WotRange range,
+            string pointer,
+            List<WotDiagnostic> diagnostics)
+        {
+            System.Xml.XmlElement? body = TryGetExtensionBody(value, RangeXmlEncoding, "Range");
+            if (body is null)
+            {
+                return;
+            }
+            Compare(range.Low, MinimumMember, "Low");
+            Compare(range.High, MaximumMember, "High");
+
+            void Compare(double expected, string endpoint, string fieldName)
+            {
+                if (double.IsNaN(expected))
+                {
+                    return;
+                }
+                System.Xml.XmlElement? field = FindChild(body, fieldName);
+                if (field is not null &&
+                    double.TryParse(field.InnerText.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture,
+                        out double native) &&
+                    native == expected)
+                {
+                    return;
+                }
+                string scope = affordance.TryGetProperty(EuRangeTerm, out JsonElement declared) &&
+                    declared.ValueKind == JsonValueKind.Object && declared.TryGetProperty(endpoint, out _)
+                    ? "/" + EuRangeTerm
+                    : string.Empty;
+                ReportArchiveConflict(pointer + scope + "/" + endpoint, EuRangeBrowseName, diagnostics);
+            }
         }
 
         /// <summary>

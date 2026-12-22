@@ -1648,8 +1648,11 @@ namespace Opc.Ua.Wot
                 foreach (Reference reference in references)
                 {
                     if (!reference.IsForward &&
-                        (referenceTypeNames?.IsHasComponentReference(reference.ReferenceType) ??
-                            IsHasComponentReference(reference.ReferenceType, nodeSet, null)) &&
+                        ((referenceTypeNames?.IsHasComponentReference(reference.ReferenceType) ??
+                            IsHasComponentReference(reference.ReferenceType, nodeSet, null)) ||
+                            (IsBaseNamespaceBrowseName(variable.BrowseName, EuRangeBrowseName) &&
+                                IsReferenceTypeNamed(reference.ReferenceType, "HasProperty",
+                                    WotVocabulary.HasProperty))) &&
                         ToPortableNodeId(reference.Value, namespaceUris) == componentOf)
                     {
                         writer.WritePropertyName("uav:componentOf");

@@ -393,8 +393,11 @@ namespace Opc.Ua.Types.Tests.Wot
             });
         }
 
+        /// <summary>
+        /// Keeps native attributes mapped while preserving unowned engineering bounds as residue.
+        /// </summary>
         [Test]
-        public void PropertyOnlyTermsOnAPropertyStayMapped()
+        public void PropertyAttributesRemainMappedWithoutInventingEngineeringRange()
         {
             using WotDocument document = ParseThingModel(
                 "\"properties\":{\"speed\":{\"@type\":\"uav:variable\",\"type\":\"number\"," +
@@ -409,11 +412,12 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 Assert.That(speed.GetProperty("minimum").GetDouble(), Is.Zero);
                 Assert.That(speed.GetProperty("maximum").GetDouble(), Is.EqualTo(3600));
+                Assert.That(nodeSet.Items!.OfType<UAVariable>().Any(variable => variable.BrowseName == "EURange"),
+                    Is.False);
                 Assert.That(
                     CountResidueEntries(nodeSet, "/properties/"),
-                    Is.Zero,
-                    "On a property the same terms are model facts and come back from the " +
-                    "Nodes, so nothing is carried twice.");
+                    Is.EqualTo(2),
+                    "Only the two bounds lack native representation; the value rank remains a native attribute.");
             });
         }
 

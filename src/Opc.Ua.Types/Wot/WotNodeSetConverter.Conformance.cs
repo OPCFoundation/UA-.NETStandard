@@ -815,6 +815,7 @@ namespace Opc.Ua.Wot
             foreach (JsonProperty member in element.EnumerateObject())
             {
                 if (member.Name.StartsWith(WotDocument.UavPrefix, StringComparison.Ordinal) &&
+                    member.Name != EuRangeTerm &&
                     !WotBindingConformance.IsKnownTerm(member.Name))
                 {
                     ReportUnknownTerm(
@@ -830,7 +831,8 @@ namespace Opc.Ua.Wot
                     ValidateUnknownVocabularyValue(
                         member.Value,
                         pointer + "/" + member.Name,
-                        diagnostics);
+                        diagnostics,
+                        isType: member.Name == "@type");
                 }
             }
         }
@@ -838,13 +840,15 @@ namespace Opc.Ua.Wot
         private static void ValidateUnknownVocabularyValue(
             JsonElement value,
             string pointer,
-            List<WotDiagnostic> diagnostics)
+            List<WotDiagnostic> diagnostics,
+            bool isType)
         {
             if (value.ValueKind == JsonValueKind.String)
             {
                 string? token = value.GetString();
                 if (token is not null &&
                     token.StartsWith(WotDocument.UavPrefix, StringComparison.Ordinal) &&
+                    !(isType && token == SeparateEngineeringRangeTerm) &&
                     !WotBindingConformance.IsKnownTerm(token))
                 {
                     ReportUnknownTerm(token, pointer, diagnostics);
@@ -861,7 +865,8 @@ namespace Opc.Ua.Wot
                 ValidateUnknownVocabularyValue(
                     item,
                     pointer + "/" + index.ToString(CultureInfo.InvariantCulture),
-                    diagnostics);
+                    diagnostics,
+                    isType);
                 index++;
             }
         }
@@ -896,18 +901,21 @@ namespace Opc.Ua.Wot
         private static void WalkDocument(
             JsonElement element,
             string pointer,
-            Action<JsonElement, string> visit)
+            Action<JsonElement, string> visit,
+            bool skipLiteralData = false,
+            bool indexMap = false)
         {
             if (element.ValueKind == JsonValueKind.Object)
             {
-                visit(element, pointer);
+                if (!indexMap)
+                {
+                    visit(element, pointer);
+                }
                 foreach (JsonProperty member in element.EnumerateObject())
                 {
-                    if (member.Name is "@context" or "uav:nodes" or "uav:nodeSet")
-                    {
-                        continue;
-                    }
-                    if (IsOpaqueMember(member.Name))
+                    if (!indexMap &&
+                        (WotDocument.IsSemanticBoundary(member.Name) ||
+                            (skipLiteralData && IsLiteralSchemaMember(member.Name))))
                     {
                         // The contents of an opaque object are the vendor's own
                         // structure: this Binding bounds the shape and never
@@ -917,7 +925,9 @@ namespace Opc.Ua.Wot
                     WalkDocument(
                         member.Value,
                         pointer + "/" + EscapeJsonPointerToken(member.Name),
-                        visit);
+                        visit,
+                        skipLiteralData,
+                        skipLiteralData && !indexMap && IsSchemaDeclarationMap(member.Name));
                 }
                 return;
             }
@@ -931,21 +941,10 @@ namespace Opc.Ua.Wot
                 WalkDocument(
                     item,
                     pointer + "/" + index.ToString(CultureInfo.InvariantCulture),
-                    visit);
+                    visit,
+                    skipLiteralData);
                 index++;
             }
-        }
-
-        private static bool IsOpaqueMember(string name)
-        {
-            foreach (string member in WotBindingConformance.OpaqueMembers)
-            {
-                if (string.Equals(member, name, StringComparison.Ordinal))
-                {
-                    return true;
-                }
-            }
-            return false;
         }
 
         /// <summary>
