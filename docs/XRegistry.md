@@ -111,6 +111,15 @@ for a different collection and folded sibling folder names without folding exact
 wire Browse, registration, or recovery tests. The stock server does not compile
 this staged source.
 
+The same probe can stage a local payload Resource beneath its exact Group and
+Resource collection. The caller supplies the concrete types, instance NodeIds,
+retained Version keys, and any usable default designation. The projection keeps
+the logical identity distinct from every Version, including when their names are
+equal. It refuses foreign placements and does not substitute another Version
+when the requested one is absent. The probe does not decode opaque checkpoint
+manifests, authorize a selection, bind FileType operations, or publish a graph.
+The stock server does not compile this Resource stage either.
+
 ### State-store publication contract
 
 `IXRegistryStateStore` defines one durable authority. Its checkpoint pairs a complete

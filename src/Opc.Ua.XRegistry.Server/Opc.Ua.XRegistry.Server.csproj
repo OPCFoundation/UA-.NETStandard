@@ -15,6 +15,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Opc.Ua.XRegistry.Tests" />
     <Compile Remove="ModelHandoff\XRegistryGroupProjection.cs" />
+    <Compile Remove="ModelHandoff\XRegistryResourceProjection.cs" />
   </ItemGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
     <PackageId>$(PackageId).Debug</PackageId>

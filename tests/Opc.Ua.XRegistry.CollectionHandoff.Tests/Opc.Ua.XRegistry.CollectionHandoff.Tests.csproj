@@ -17,8 +17,12 @@
     <Reference Include="Opc.Ua.Types" HintPath="$(CloudC02bModelAssemblies)\Opc.Ua.Types.dll" />
     <Reference Include="Opc.Ua.Core.Types" HintPath="$(CloudC02bModelAssemblies)\Opc.Ua.Core.Types.dll" />
     <Compile Include="..\..\src\Opc.Ua.XRegistry\XRegistryEntityKey.cs" Link="XRegistryEntityKey.cs" />
+    <Compile Include="..\..\src\Opc.Ua.XRegistry\XRegistryNodeIdCopy.cs" Link="XRegistryNodeIdCopy.cs" />
+    <Compile Include="..\..\src\Opc.Ua.XRegistry\XRegistrySelection.cs" Link="XRegistrySelection.cs" />
     <Compile Include="..\..\src\Opc.Ua.XRegistry.Server\ModelHandoff\XRegistryGroupProjection.cs"
              Link="XRegistryGroupProjection.cs" />
+    <Compile Include="..\..\src\Opc.Ua.XRegistry.Server\ModelHandoff\XRegistryResourceProjection.cs"
+             Link="XRegistryResourceProjection.cs" />
     <Compile Include="$(CloudC02bR04Sources)\RegistryTextFolding.cs" Link="RegistryTextFolding.cs"
              Condition="'$(CloudC02bR04Sources)' != ''" />
     <Compile Include="$(CloudC02bR04Sources)\RegistryTextFolding.g.cs" Link="RegistryTextFolding.g.cs"
