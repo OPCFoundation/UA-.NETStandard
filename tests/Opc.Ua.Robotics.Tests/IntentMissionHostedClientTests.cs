@@ -183,7 +183,14 @@ namespace Opc.Ua.Robotics.Tests
                 "hosted mission waiting for horizon release").ConfigureAwait(false);
             MissionSnapshot waiting = await controller.Transport.ReadMissionSnapshotAsync(admission.Operation)
                 .ConfigureAwait(false);
-            Assert.That(waiting.Mission.Steps[1].Operation.IsNull, Is.True);
+            RobotIntentControllerState waitingController = await controller.ReadStateAsync().ConfigureAwait(false);
+            Assert.Multiple(() =>
+            {
+                Assert.That(waiting.Mission.Steps[1].Operation.IsNull, Is.True);
+                Assert.That(waiting.CurrentStepId, Is.Empty);
+                Assert.That(waitingController.ActiveMission.Available, Is.True);
+                Assert.That(waitingController.ActiveMission.Value, Is.EqualTo(admission.Operation));
+            });
 
             MissionStepDataType pending = waiting.Mission.Steps[1];
             pending.Released = true;
