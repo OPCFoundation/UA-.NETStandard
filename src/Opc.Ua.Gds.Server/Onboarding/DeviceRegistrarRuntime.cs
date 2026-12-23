@@ -309,7 +309,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 NodeId updatedId;
                 try
                 {
-                    updatedId = applications.UpdateApplication(update);
+                    updatedId = LdsRegistrationImporter.Maintain(
+                        applications, update.ApplicationUri, () => applications.UpdateApplication(update));
                 }
                 catch (ArgumentException error)
                 {
@@ -328,7 +329,10 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 }
                 try
                 {
-                    applicationId = applications.RegisterApplication(application);
+                    applicationId = LdsRegistrationImporter.Maintain(
+                        applications,
+                        application.ApplicationUri,
+                        () => applications.RegisterApplication(application));
                 }
                 catch (ArgumentException error)
                 {
