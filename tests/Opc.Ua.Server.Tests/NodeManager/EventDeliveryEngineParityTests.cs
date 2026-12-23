@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -245,6 +246,65 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(harness.AliceEvents, Is.Empty);
         }
 
+        /// <summary>
+        /// Items linked to the notifier through the node manager's event registration (which
+        /// sets no handle link) are delivered through that registration on the EventManager
+        /// helper and condition refresh, so the notifier's restrictions apply to them.
+        /// </summary>
+        [Test]
+        public async Task RegisteredItemsUseTheNotifierRegistrationAsync(
+            [Values(EntryPoint.EventManagerUnbound, EntryPoint.ConditionRefresh)] EntryPoint entryPoint,
+            [Values] bool restricted)
+        {
+            await using var harness = new EventHarness(entryPoint);
+            await harness.InitializeAsync().ConfigureAwait(false);
+            harness.UseNodeManagerRegistrations();
+            if (restricted)
+            {
+                harness.RestrictRegisteredNotifiers();
+            }
+
+            await harness.DeliverAsync("registered").ConfigureAwait(false);
+
+            Assert.That(harness.AliceEvents.ToArray(), Is.EqualTo(restricted ? Array.Empty<string>() : s_registered));
+            Assert.That(harness.BobEvents.ToArray(), Is.EqualTo(restricted ? Array.Empty<string>() : s_registered));
+        }
+
+        /// <summary>
+        /// Condition refresh queues events only for the session authorization of the refresh
+        /// request: after the user's authorization changed, a refresh admitted for the earlier
+        /// one delivers nothing to that subscriber, and a refresh for the current one does.
+        /// </summary>
+        [Test]
+        public async Task RefreshAdmittedForAnEarlierAuthorizationDeliversNothingAsync()
+        {
+            await using var harness = new EventHarness(EntryPoint.ConditionRefresh);
+            await harness.InitializeAsync().ConfigureAwait(false);
+            List<OperationContext> earlier = harness.CaptureRefreshContexts();
+            try
+            {
+                harness.SetAliceRole(false);
+                await harness.PublishAsync().ConfigureAwait(false);
+                harness.SetAliceRole(true);
+                await harness.PublishAsync().ConfigureAwait(false);
+
+                await harness.RefreshAsync("stale", earlier).ConfigureAwait(false);
+                Assert.That(harness.AliceEvents, Is.Empty);
+
+                await harness.DeliverAsync("current").ConfigureAwait(false);
+                Assert.That(harness.AliceEvents.ToArray(), Is.EqualTo(s_current));
+            }
+            finally
+            {
+                foreach (OperationContext context in earlier)
+                {
+                    context.Dispose();
+                }
+            }
+        }
+
+        private static readonly string[] s_registered = ["registered"];
+        private static readonly string[] s_current = ["current"];
         private static readonly string[] s_granted = ["granted"];
         private static readonly string[] s_afterRevocation = ["after-revocation"];
         private static readonly string[] s_forged = ["forged"];
@@ -268,6 +328,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public void AddRefreshRoot(NodeState notifier)
             {
                 RootNotifiers[notifier.NodeId] = notifier;
+            }
+
+            /// <summary>
+            /// Links an event item to a notifier the way a subscription to a root notifier
+            /// does, without a handle link.
+            /// </summary>
+            public void RegisterEventItem(NodeState notifier, IEventMonitoredItem monitoredItem)
+            {
+                (_, ServiceResult result) = m_monitoredItemManager.SubscribeToEvents(
+                    SystemContext, notifier, monitoredItem, false);
+                Assert.That(ServiceResult.IsGood(result), Is.True, result.ToString());
             }
         }
 
@@ -509,7 +580,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         break;
                     case EntryPoint.EventManagerUnbound:
                         await EventManager.ReportEventAsync(
-                            CreateEvent(message, audit), m_nodes, Receivers(bound: false), timeout.Token)
+                            CreateEvent(message, audit), m_nodes, Receivers(bound: m_useBound), timeout.Token)
                             .ConfigureAwait(false);
                         break;
                     case EntryPoint.EventManagerMixed:
@@ -519,17 +590,83 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         break;
                     case EntryPoint.ConditionRefresh:
                         Assert.That(audit, Is.False, "Condition refresh reports conditions.");
-                        m_condition!.Message!.Value = new LocalizedText(message);
-                        using (var context = new OperationContext(
-                            new RequestHeader(), m_channel, RequestType.Call, RequestLifetime.None))
+                        List<OperationContext> contexts = CaptureRefreshContexts();
+                        try
                         {
-                            ServiceResult result = await m_nodes.ConditionRefreshAsync(
-                                context, Receivers(bound: true), timeout.Token).ConfigureAwait(false);
-                            Assert.That(ServiceResult.IsGood(result), Is.True);
+                            await RefreshAsync(message, contexts).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            foreach (OperationContext context in contexts)
+                            {
+                                context.Dispose();
+                            }
                         }
                         break;
                     default:
                         throw new ArgumentOutOfRangeException(nameof(m_entryPoint));
+                }
+            }
+
+            /// <summary>
+            /// Links the unbound receivers to the notifier through the node manager's event
+            /// registration, and uses them instead of the bound ones for condition refresh.
+            /// </summary>
+            public void UseNodeManagerRegistrations()
+            {
+                // a Server subscription is linked to the Server object and to each root notifier.
+                Notifier.EventNotifier = EventNotifiers.SubscribeToEvents;
+                m_condition!.EventNotifier = EventNotifiers.SubscribeToEvents;
+                foreach ((_, Mock<IEventMonitoredItem> unbound) in m_receivers)
+                {
+                    m_nodes.RegisterEventItem(Notifier, unbound.Object);
+                    m_nodes.RegisterEventItem(m_condition, unbound.Object);
+                }
+                m_useBound = false;
+            }
+
+            /// <summary>
+            /// Requires encryption on every notifier the registered receivers are linked to.
+            /// </summary>
+            public void RestrictRegisteredNotifiers()
+            {
+                Notifier.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
+                m_condition!.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
+            }
+
+            /// <summary>
+            /// The request context of a condition refresh per subscriber session, as a
+            /// subscription's ConditionRefresh creates it.
+            /// </summary>
+            public List<OperationContext> CaptureRefreshContexts()
+            {
+                var contexts = new List<OperationContext>();
+                var seen = new HashSet<ISession>();
+                foreach (IEventMonitoredItem item in Receivers(bound: m_useBound))
+                {
+                    if (seen.Add(item.Session!))
+                    {
+                        contexts.Add(new OperationContext(item.Session!, DiagnosticsMasks.None));
+                    }
+                }
+                return contexts;
+            }
+
+            /// <summary>
+            /// Refreshes the retained condition for the items of each request context.
+            /// </summary>
+            public async ValueTask RefreshAsync(string message, List<OperationContext> contexts)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                m_condition!.Message!.Value = new LocalizedText(message);
+                foreach (OperationContext context in contexts)
+                {
+                    var items = Receivers(bound: m_useBound)
+                        .Where(item => ReferenceEquals(item.Session, context.Session))
+                        .ToList();
+                    ServiceResult result = await m_nodes.ConditionRefreshAsync(
+                        context, items, timeout.Token).ConfigureAwait(false);
+                    Assert.That(ServiceResult.IsGood(result), Is.True);
                 }
             }
 
@@ -721,6 +858,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private readonly SecureChannelContext m_channel;
             private readonly List<(Mock<IEventMonitoredItem> Bound, Mock<IEventMonitoredItem> Unbound)> m_receivers = [];
             private EntryPoint m_entryPoint;
+            private bool m_useBound = true;
             private ConditionState? m_condition;
             private CreateSessionResult m_alice = null!;
             private CreateSessionResult m_bob = null!;

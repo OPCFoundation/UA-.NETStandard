@@ -9,6 +9,38 @@ using System.Threading.Tasks;
 namespace Opc.Ua.Server
 {
     /// <summary>
+    /// The session and the authorization epoch a delivery on behalf of a request (such as
+    /// condition refresh) is admitted for. An event is queued only while the subscriber's
+    /// session and authorization are still these, so events collected for one user never
+    /// reach the queue after the session changed to another.
+    /// </summary>
+    internal sealed class EventDeliveryAdmission
+    {
+        /// <summary>
+        /// Creates the admission of a request.
+        /// </summary>
+        public EventDeliveryAdmission(ISession? session, NotificationAuthorization? authorization)
+        {
+            Session = session;
+            Authorization = authorization;
+        }
+
+        /// <summary>
+        /// The admission of <paramref name="context"/>.
+        /// </summary>
+        public static EventDeliveryAdmission From(OperationContext context)
+        {
+            return new EventDeliveryAdmission(context.Session, context.NotificationAuthorization);
+        }
+
+        /// <summary>The session of the request.</summary>
+        public ISession? Session { get; }
+
+        /// <summary>The authorization epoch of the request.</summary>
+        public NotificationAuthorization? Authorization { get; }
+    }
+
+    /// <summary>
     /// The one event fan-out engine of the server. Every entry point that queues an event on
     /// event monitored items goes through it, so each applies the same checks: the audit gate,
     /// the subscriber's session and identity, the notifier's access restrictions and
@@ -63,6 +95,30 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Combines the session and authorization a permission verdict was computed for with
+        /// the admission of the request: without an admission the verdict's are used; with
+        /// one, the verdict must be for the same session and authorization epoch.
+        /// </summary>
+        public static bool TryAdmit(
+            EventDeliveryAdmission? admission,
+            ISession? session,
+            NotificationAuthorization? authorization,
+            out ISession? admittedSession,
+            out NotificationAuthorization? admittedAuthorization)
+        {
+            if (admission == null)
+            {
+                admittedSession = session;
+                admittedAuthorization = authorization;
+                return true;
+            }
+            admittedSession = admission.Session;
+            admittedAuthorization = admission.Authorization;
+            return ReferenceEquals(admission.Session, session) &&
+                ReferenceEquals(admission.Authorization, authorization);
+        }
+
+        /// <summary>
         /// Delivers one event to <paramref name="monitoredItems"/> on the caller.
         /// </summary>
         /// <param name="server">
@@ -94,7 +150,7 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                MonitoredNode2? current = GetNotifier(monitoredItem);
+                MonitoredNode2? current = GetNotifier(monitoredItem, nodeManager);
                 if (current == null || (notifier != null && !ReferenceEquals(current, notifier)))
                 {
                     single = false;
@@ -106,7 +162,7 @@ namespace Opc.Ua.Server
             {
                 if (notifier != null)
                 {
-                    await notifier.DeliverEventAsync(e, monitoredItems, cancellationToken).ConfigureAwait(false);
+                    await notifier.DeliverEventAsync(e, monitoredItems, null, cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
@@ -122,10 +178,10 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                MonitoredNode2? current = GetNotifier(monitoredItem);
+                MonitoredNode2? current = GetNotifier(monitoredItem, nodeManager);
                 if (current == null)
                 {
-                    await DeliverUnboundAsync(server, nodeManager, e, monitoredItem, cancellationToken)
+                    await DeliverUnboundAsync(server, nodeManager, e, monitoredItem, null, cancellationToken)
                         .ConfigureAwait(false);
                     continue;
                 }
@@ -141,34 +197,48 @@ namespace Opc.Ua.Server
             {
                 foreach (KeyValuePair<MonitoredNode2, List<IEventMonitoredItem>> group in groups)
                 {
-                    await group.Key.DeliverEventAsync(e, group.Value, cancellationToken).ConfigureAwait(false);
+                    await group.Key.DeliverEventAsync(e, group.Value, null, cancellationToken).ConfigureAwait(false);
                 }
             }
         }
 
         /// <summary>
-        /// Delivers one event to one item on the caller.
+        /// Delivers one event to one item on behalf of a request, through the
+        /// <see cref="MonitoredNode2"/> of the notifier the event was collected from.
         /// </summary>
-        /// <inheritdoc cref="DeliverAsync(IServerInternal, IAsyncNodeManager, IFilterTarget, IList{IEventMonitoredItem}, CancellationToken)"/>
+        /// <param name="server">The server, as for the list overload.</param>
+        /// <param name="nodeManager">The node manager, as for the list overload.</param>
+        /// <param name="e">The event.</param>
+        /// <param name="monitoredItem">The receiver.</param>
+        /// <param name="notifier">
+        /// The registration of the item on the notifier, or null when the item has none.
+        /// </param>
+        /// <param name="admission">The session and authorization of the request.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
         public static ValueTask DeliverAsync(
             IServerInternal? server,
             IAsyncNodeManager? nodeManager,
             IFilterTarget e,
             IEventMonitoredItem monitoredItem,
+            MonitoredNode2? notifier,
+            EventDeliveryAdmission? admission,
             CancellationToken cancellationToken)
         {
-            MonitoredNode2? notifier = GetNotifier(monitoredItem);
             return notifier != null
-                ? notifier.DeliverEventAsync(e, monitoredItem, cancellationToken)
-                : DeliverUnboundAsync(server, nodeManager, e, monitoredItem, cancellationToken);
+                ? notifier.DeliverEventAsync(e, monitoredItem, admission, cancellationToken)
+                : DeliverUnboundAsync(server, nodeManager, e, monitoredItem, admission, cancellationToken);
         }
 
         /// <summary>
-        /// The notifier whose <see cref="MonitoredNode2"/> owns the item, or null.
+        /// The <see cref="MonitoredNode2"/> the item is registered on: the one its handle
+        /// names, else its registration on the notifier it monitors in
+        /// <paramref name="nodeManager"/> (items linked through
+        /// <see cref="IMonitoredItemManager.SubscribeToEvents"/> have no handle link).
         /// </summary>
-        private static MonitoredNode2? GetNotifier(IEventMonitoredItem monitoredItem)
+        private static MonitoredNode2? GetNotifier(IEventMonitoredItem monitoredItem, IAsyncNodeManager? nodeManager)
         {
-            return monitoredItem.ManagerHandle?.MonitoredNode;
+            return monitoredItem.ManagerHandle?.MonitoredNode ??
+                (nodeManager as AsyncCustomNodeManager)?.FindEventNotifier(monitoredItem.NodeId, monitoredItem.Id);
         }
 
         /// <summary>
@@ -179,6 +249,7 @@ namespace Opc.Ua.Server
             IAsyncNodeManager? nodeManager,
             IFilterTarget e,
             IEventMonitoredItem monitoredItem,
+            EventDeliveryAdmission? admission,
             CancellationToken cancellationToken)
         {
             try
@@ -206,13 +277,15 @@ namespace Opc.Ua.Server
                     .ValidateEventRolePermissionsAsync(monitoredItem, e, cancellationToken)
                     .ConfigureAwait(false);
                 // An Uncertain verdict is not a denial, so it must not drop the event.
-                if (ServiceResult.IsBad(result))
+                if (ServiceResult.IsBad(result) ||
+                    !TryAdmit(admission, session, authorization,
+                        out ISession? admittedSession, out NotificationAuthorization? admittedAuthorization))
                 {
                     return;
                 }
                 if (MonitoredItemFastPath.TryGetNative(monitoredItem, out EventMonitoredItem? concreteItem))
                 {
-                    concreteItem.QueueEventIfCurrent(session, authorization, e, null, null);
+                    concreteItem.QueueEventIfCurrent(admittedSession, admittedAuthorization, e, null, null);
                 }
                 else
                 {

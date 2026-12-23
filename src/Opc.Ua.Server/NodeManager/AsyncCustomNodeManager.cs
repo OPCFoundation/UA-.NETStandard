@@ -9864,8 +9864,8 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
-                var events = new List<IFilterTarget>();
-                var nodesToRefresh = new List<NodeState>();
+                // each node to refresh with the registration of the item on it.
+                var nodesToRefresh = new List<(NodeState Node, MonitoredNode2? Notifier)>();
 
                 using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
                 using (await AcquireSemaphoreAsync(m_monitoredItemSemaphore, cancellationToken).ConfigureAwait(false))
@@ -9873,9 +9873,9 @@ namespace Opc.Ua.Server
                     // check for server subscription.
                     if (monitoredItem.NodeId == ObjectIds.Server)
                     {
-                        if (!RootNotifiers.IsEmpty)
+                        foreach (NodeState root in RootNotifiers.Values)
                         {
-                            nodesToRefresh.AddRange(RootNotifiers.Values);
+                            nodesToRefresh.Add((root, FindRefreshNotifier(root, monitoredItem)));
                         }
                     }
                     else
@@ -9889,32 +9889,62 @@ namespace Opc.Ua.Server
                         // get the refresh events.
                         if (monitoredItem.ManagerHandle is { } handle)
                         {
-                            nodesToRefresh.Add(handle.Node);
+                            nodesToRefresh.Add((handle.Node, FindRefreshNotifier(handle.Node, monitoredItem)));
                         }
                     }
                 }
 
-                // block and wait for the refresh.
-                for (int jj = 0; jj < nodesToRefresh.Count; jj++)
+                // the events are admitted only for the session and user of the request.
+                var admission = EventDeliveryAdmission.From(context);
+                var events = new List<IFilterTarget>();
+                foreach ((NodeState node, MonitoredNode2? notifier) in nodesToRefresh)
                 {
-                    nodesToRefresh[jj].ConditionRefresh(systemContext, events, true);
-                }
+                    // block and wait for the refresh.
+                    events.Clear();
+                    node.ConditionRefresh(systemContext, events, true);
 
-                // queue the events through the event delivery engine, with the checks of an
-                // event reported on the notifier the item monitors.
-                for (int jj = 0; jj < events.Count; jj++)
-                {
-                    await EventDeliveryEngine.DeliverAsync(
-                        Server,
-                        this,
-                        events[jj],
-                        monitoredItem,
-                        cancellationToken).ConfigureAwait(false);
+                    // queue the events through the event delivery engine, with the checks of
+                    // an event reported on the notifier they were collected from.
+                    for (int jj = 0; jj < events.Count; jj++)
+                    {
+                        await EventDeliveryEngine.DeliverAsync(
+                            Server,
+                            this,
+                            events[jj],
+                            monitoredItem,
+                            notifier,
+                            admission,
+                            cancellationToken).ConfigureAwait(false);
+                    }
                 }
             }
 
             // all done.
             return ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// The notifier registration that checks the events refreshed from
+        /// <paramref name="node"/> for <paramref name="monitoredItem"/>: the item's registration
+        /// on that notifier (as <see cref="IMonitoredItemManager.SubscribeToEvents"/> makes it
+        /// for a Server subscription), else the notifier its handle links, else null.
+        /// </summary>
+        private MonitoredNode2? FindRefreshNotifier(NodeState node, IEventMonitoredItem monitoredItem)
+        {
+            return FindEventNotifier(node.NodeId, monitoredItem.Id) ?? monitoredItem.ManagerHandle?.MonitoredNode;
+        }
+
+        /// <summary>
+        /// The <see cref="MonitoredNode2"/> of the notifier <paramref name="notifierId"/> when
+        /// the event item <paramref name="monitoredItemId"/> is registered on it, otherwise null.
+        /// </summary>
+        internal MonitoredNode2? FindEventNotifier(NodeId notifierId, uint monitoredItemId)
+        {
+            return !notifierId.IsNull &&
+                m_monitoredItemManager.MonitoredNodes.TryGetValue(notifierId, out MonitoredNode2? monitoredNode) &&
+                monitoredNode.ContainsEventItem(monitoredItemId)
+                ? monitoredNode
+                : null;
         }
 
         /// <summary>

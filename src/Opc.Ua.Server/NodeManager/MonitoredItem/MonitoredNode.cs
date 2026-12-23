@@ -1286,6 +1286,7 @@ namespace Opc.Ua.Server
                     delivery.SourceGeneration,
                     item.Key,
                     item.Evaluation,
+                    null,
                     CancellationToken.None);
             }
             await Task.WhenAll(pending).ConfigureAwait(false);
@@ -1522,6 +1523,7 @@ namespace Opc.Ua.Server
                 delivery.SourceGeneration,
                 item.Key,
                 item.Evaluation,
+                null,
                 cancellationToken);
         }
 
@@ -1742,10 +1744,15 @@ namespace Opc.Ua.Server
         /// </remarks>
         /// <param name="target">The event.</param>
         /// <param name="monitoredItems">The items, all monitoring this notifier.</param>
+        /// <param name="admission">
+        /// The session and authorization the delivery is admitted for, or null for the
+        /// subscriber's current ones.
+        /// </param>
         /// <param name="cancellationToken">The cancellation token.</param>
         internal async ValueTask DeliverEventAsync(
             IFilterTarget target,
             IList<IEventMonitoredItem> monitoredItems,
+            EventDeliveryAdmission? admission,
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -1779,15 +1786,14 @@ namespace Opc.Ua.Server
                     null,
                     key,
                     evaluation,
+                    admission,
                     cancellationToken);
-                if (!delivery.IsCompleted)
+                // a delivery that completes synchronously on a cached verdict needs no join;
+                // a pending, cancelled or faulted one is observed only after every delivery
+                // started here has finished.
+                if (delivery.Status != TaskStatus.RanToCompletion)
                 {
                     (pending ??= []).Add(delivery);
-                }
-                else
-                {
-                    // completes synchronously on a cached verdict; observes a cancellation.
-                    await delivery.ConfigureAwait(false);
                 }
             }
             if (pending != null)
@@ -1799,10 +1805,11 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Delivers one event to one item of this notifier on the caller.
         /// </summary>
-        /// <inheritdoc cref="DeliverEventAsync(IFilterTarget, IList{IEventMonitoredItem}, CancellationToken)"/>
+        /// <inheritdoc cref="DeliverEventAsync(IFilterTarget, IList{IEventMonitoredItem}, EventDeliveryAdmission?, CancellationToken)"/>
         internal ValueTask DeliverEventAsync(
             IFilterTarget target,
             IEventMonitoredItem monitoredItem,
+            EventDeliveryAdmission? admission,
             CancellationToken cancellationToken)
         {
             if (m_disposed)
@@ -1820,6 +1827,7 @@ namespace Opc.Ua.Server
                 null,
                 null,
                 null,
+                admission,
                 cancellationToken));
         }
 
@@ -1835,6 +1843,7 @@ namespace Opc.Ua.Server
             NodeManagerGeneration? sourceGeneration,
             EventMonitoredItem.SharedEventFilterKey? key,
             EventMonitoredItem.SharedEventEvaluation? evaluation,
+            EventDeliveryAdmission? admission,
             CancellationToken cancellationToken)
         {
             if (EventDeliveryEngine.IsAuditEvent(target) &&
@@ -1851,13 +1860,16 @@ namespace Opc.Ua.Server
                     NotificationAuthorization? authorization) = await GetOrAddEventPermissionAsync(
                     monitoredItem, target, eventTypeId, sourceNodeId, sourceLookup, cancellationToken).ConfigureAwait(false);
                 // An Uncertain verdict is not a denial, so it must not drop the event.
-                if (!ServiceResult.IsBad(validationResult))
+                if (!ServiceResult.IsBad(validationResult) &&
+                    EventDeliveryEngine.TryAdmit(
+                        admission, authorizationSession, authorization,
+                        out ISession? admittedSession, out NotificationAuthorization? admittedAuthorization))
                 {
                     if (MonitoredItemFastPath.TryGetNative(monitoredItem, out EventMonitoredItem? concreteItem))
                     {
                         concreteItem.QueueEventIfCurrent(
-                            authorizationSession,
-                            authorization,
+                            admittedSession,
+                            admittedAuthorization,
                             target,
                             key,
                             evaluation,
