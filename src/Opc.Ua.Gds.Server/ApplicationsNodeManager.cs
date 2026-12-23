@@ -1986,9 +1986,9 @@ namespace Opc.Ua.Gds.Server
         /// Quotes the value of a subject name with a single field, such as
         /// "CN=Acme, Inc.". OPC 10000-12 §7.9.4 separates fields by "/", so any
         /// other delimiter belongs to the value, but the parser would split at
-        /// it. A name with a "/", such as "CN=A, B/", or with an empty part next
-        /// to a "," or ";", such as "CN=A,", is returned unchanged and rejected
-        /// as malformed.
+        /// it. A name with a "/", such as "CN=A, B/", or with a value that starts
+        /// or ends with "," or ";", such as "CN=A,", is returned unchanged and
+        /// rejected as malformed.
         /// </summary>
         private static string QuoteSingleFieldValue(string subjectName)
         {
@@ -1998,14 +1998,12 @@ namespace Opc.Ua.Gds.Server
                 return subjectName;
             }
 
-            foreach (string part in parts[1].Split(',', ';'))
+            string value = parts[1].Trim();
+            if (value.Length == 0 || value[0] is ',' or ';' || value[^1] is ',' or ';')
             {
-                if (string.IsNullOrWhiteSpace(part))
-                {
-                    return subjectName;
-                }
+                return subjectName;
             }
-            return parts[0] + "=\"" + parts[1].Trim() + "\"";
+            return parts[0] + "=\"" + value + "\"";
         }
 
         /// <summary>
