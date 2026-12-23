@@ -1442,6 +1442,30 @@ namespace Opc.Ua
                     }
 
                     return result;
+                case Attributes.AccessLevelEx:
+                    if (!value.TryGetValue(out uint accessLevelEx))
+                    {
+                        return StatusCodes.BadTypeMismatch;
+                    }
+
+                    if ((WriteMask & AttributeWriteMask.AccessLevelEx) == 0)
+                    {
+                        return StatusCodes.BadNotWritable;
+                    }
+
+                    NodeAttributeEventHandler<uint>? onWriteAccessLevelEx = OnWriteAccessLevelEx;
+
+                    if (onWriteAccessLevelEx != null)
+                    {
+                        result = onWriteAccessLevelEx(context, this, ref accessLevelEx);
+                    }
+
+                    if (ServiceResult.IsGood(result))
+                    {
+                        AccessLevelEx = accessLevelEx;
+                    }
+
+                    return result;
                 case Attributes.UserAccessLevel:
                     if (!value.TryGetValue(out byte userAccessLevel))
                     {
@@ -2141,7 +2165,12 @@ namespace Opc.Ua
                 ServiceResult serviceResult = result.Result ?? ServiceResult.Good;
                 if (ServiceResult.IsBad(serviceResult))
                 {
-                    // a failed read keeps the source timestamp the source reported.
+                    // a failed read keeps the source timestamp the source reported. The result
+                    // says that it is no sample, which the timestamp alone would suggest.
+                    if (result.SourceTimestamp != DateTimeUtc.MinValue)
+                    {
+                        serviceResult = serviceResult.ToFailedRead();
+                    }
                     return (serviceResult, new DataValue(
                         Variant.Null,
                         serviceResult.StatusCode,

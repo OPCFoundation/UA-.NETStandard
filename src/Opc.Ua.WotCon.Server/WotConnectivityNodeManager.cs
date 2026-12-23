@@ -92,7 +92,7 @@ namespace Opc.Ua.WotCon.Server
         /// </remarks>
         internal void AddEventTypeNode(BaseObjectTypeState eventType)
         {
-            AddPredefinedNodeSynchronously(eventType);
+            AddressSpace.AddNode(eventType);
         }
 
         /// <summary>
@@ -101,7 +101,7 @@ namespace Opc.Ua.WotCon.Server
         /// <param name="node">The base instance state.</param>
         internal void AddAssetInteractionNode(BaseInstanceState node)
         {
-            AddPredefinedNodeSynchronously(node);
+            AddressSpace.AddNode(node);
         }
 
         /// <summary>
@@ -223,7 +223,7 @@ namespace Opc.Ua.WotCon.Server
                 m_managementObject.AddReference(Ua.ReferenceTypeIds.Organizes, isInverse: false, asset.NodeId);
                 asset.AddReference(Ua.ReferenceTypeIds.Organizes, isInverse: true, m_managementObject.NodeId);
 
-                await AddPredefinedNodeAsync(asset, ct).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(asset, ct).ConfigureAwait(false);
                 return new AssetEntry(assetName, asset);
             }
             finally
@@ -243,7 +243,7 @@ namespace Opc.Ua.WotCon.Server
                 m_managementObject?.RemoveReference(
                     Ua.ReferenceTypeIds.Organizes, isInverse: false, asset.NodeId);
                 m_managementObject?.RemoveChild(asset);
-                await DeleteNodeAsync(SystemContext, asset.NodeId, ct).ConfigureAwait(false);
+                await AddressSpace.RemoveNodeAsync(asset.NodeId, ct).ConfigureAwait(false);
             }
             finally
             {
@@ -252,9 +252,27 @@ namespace Opc.Ua.WotCon.Server
         }
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            base.DefineAddressSpace(definition);
+            definition.AddNodes(CreatePredefinedNodes);
+            definition.OnInstanceOf<WoTAssetConnectionManagementState>(
+                ObjectTypeIds.WoTAssetConnectionManagementType,
+                (hook, active) =>
+                {
+                    WireManagementMethods(active);
+                    ApplyConfiguration(hook.SystemContext, active);
+                    m_managementObject = active;
+                },
+                static parent => new WoTAssetConnectionManagementState(parent),
+                includeSubtypes: false);
+            // restored assets publish their native reciprocal references themselves and
+            // track which they own; they must not enter the activation's reverse
+            // reference pass, which would claim a peer's preexisting edge.
+            definition.OnActivated(RestoreAssetsAsync);
+        }
+
+        private NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
             // The combined WoT-Con model incorporates both the deprecated 1.02
             // surface and the additive registry nodes (which reference xRegistry
@@ -264,44 +282,18 @@ namespace Opc.Ua.WotCon.Server
             WotConModelPartition.EnsureXRegistryNamespace(context);
             NodeStateCollection nodes = new NodeStateCollection().AddOpcUaWotCon(context);
             WotConModelPartition.RetainLegacyNodes(nodes, context);
-            return new ValueTask<NodeStateCollection>(nodes);
-        }
-
-        /// <inheritdoc/>
-        protected override ValueTask<NodeState> AddBehaviourToPredefinedNodeAsync(
-            ISystemContext context,
-            NodeState predefinedNode,
-            CancellationToken cancellationToken = default)
-        {
-            if (predefinedNode is BaseObjectState passive &&
-                passive.TypeDefinitionId == ExpandedNodeId.ToNodeId(
-                    ObjectTypeIds.WoTAssetConnectionManagementType,
-                    Server.NamespaceUris))
-            {
-                WoTAssetConnectionManagementState active = passive as WoTAssetConnectionManagementState
-                    ?? Promote(context, passive);
-
-                WireManagementMethods(active);
-                ApplyConfiguration(context, active);
-                m_managementObject = active;
-                return new ValueTask<NodeState>(active);
-            }
-
-            return new ValueTask<NodeState>(predefinedNode);
+            return nodes;
         }
 
         /// <summary>
-        /// Does any initialization required before the address space can be used.
+        /// Restores the persisted assets once the address space is activated.
         /// </summary>
-        /// <inheritdoc/>
+        /// <param name="activation">The activation.</param>
         /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
-        /// <param name="externalReferences">The external references.</param>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        private async ValueTask RestoreAssetsAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
         {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-
             // Reload any persisted assets so they survive restarts.
             await m_registry.RestorePendingDeletionsAsync(cancellationToken).ConfigureAwait(false);
             await foreach ((string name, ThingDescription td, ByteString content) in
@@ -490,14 +482,6 @@ namespace Opc.Ua.WotCon.Server
                 variable.Timestamp = timestamp;
                 variable.ClearChangeMasks(SystemContext, includeChildren: false);
             }
-        }
-
-        private WoTAssetConnectionManagementState Promote(ISystemContext context, BaseObjectState passive)
-        {
-            var active = new WoTAssetConnectionManagementState(passive.Parent);
-            active.Create(context, passive);
-            passive.Parent?.ReplaceChild(context, active);
-            return active;
         }
 
         private void WireManagementMethods(WoTAssetConnectionManagementState management)

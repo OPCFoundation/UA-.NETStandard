@@ -1083,7 +1083,7 @@ namespace Opc.Ua.Server.Tests
             mockSessionManager.As<IDisposable>().Setup(manager => manager.Dispose()).Callback(() => counts.SessionManager++);
 
             var mockSubscriptionManager = new Mock<ISubscriptionManager>();
-            mockSubscriptionManager.Setup(manager => manager.Dispose()).Callback(() => counts.SubscriptionSync++);
+            mockSubscriptionManager.As<IDisposable>().Setup(manager => manager.Dispose()).Callback(() => counts.SubscriptionSync++);
             mockSubscriptionManager
                 .As<IAsyncDisposable>()
                 .Setup(manager => manager.DisposeAsync())

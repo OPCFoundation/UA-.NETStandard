@@ -48,6 +48,14 @@ namespace Opc.Ua
             " See https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/MigrationGuide.md#custom-certificate-store-types";
 
         /// <summary>
+        /// Obsolete message of the synchronous history continuation point
+        /// members, with the link to their migration notes.
+        /// </summary>
+        internal const string HistoryContinuationAsyncOnly =
+            "History continuation points are asynchronous only in 2.1; await the Async member instead." +
+            " See https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/MigrationGuide.md#custom-history-continuation-stores";
+
+        /// <summary>
         /// Link to the notes on the server node manager that replaced the
         /// core, diagnostics and configuration node managers.
         /// </summary>

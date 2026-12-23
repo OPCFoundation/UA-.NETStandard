@@ -147,7 +147,7 @@ namespace Opc.Ua.ECM.Tests
                 BrowseName = new QualifiedName("Device", manager.InstanceNamespaceIndex),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.BaseObjectType
             };
-            await manager.AddPredefinedNodeAsync(parent);
+            await manager.AddressSpace.AddNodeAsync(parent);
             Task<EcmPowerBinding> creation = manager.CreatePowerAsync(
                 new QualifiedName("Power", manager.InstanceNamespaceIndex), provider.Object, parent,
                 cancellationToken: cancellation.Token).AsTask();
@@ -224,7 +224,7 @@ namespace Opc.Ua.ECM.Tests
                 BrowseName = new QualifiedName("Device", manager.InstanceNamespaceIndex),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.BaseObjectType
             };
-            await manager.AddPredefinedNodeAsync(parent);
+            await manager.AddressSpace.AddNodeAsync(parent);
             var firstName = new QualifiedName("FirstPower", manager.InstanceNamespaceIndex);
             Task<EcmPowerBinding> first = manager.CreatePowerAsync(firstName, provider.Object, parent).AsTask();
             Task<EcmPowerBinding> second;
@@ -340,7 +340,7 @@ namespace Opc.Ua.ECM.Tests
                 BrowseName = new QualifiedName("Device", manager.InstanceNamespaceIndex),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.BaseObjectType
             };
-            await manager.AddPredefinedNodeAsync(parent);
+            await manager.AddressSpace.AddNodeAsync(parent);
             var name = new QualifiedName("Power", manager.InstanceNamespaceIndex);
 
             InvalidOperationException error = (await Assert.ThrowsAsync<InvalidOperationException>(async () =>
@@ -376,7 +376,7 @@ namespace Opc.Ua.ECM.Tests
                 BrowseName = new QualifiedName("Device", manager.InstanceNamespaceIndex),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.BaseObjectType
             };
-            await manager.AddPredefinedNodeAsync(parent);
+            await manager.AddressSpace.AddNodeAsync(parent);
             var name = new QualifiedName("Power", manager.InstanceNamespaceIndex);
             parent.ThrowOnRemove = true;
             InvalidOperationException error;
@@ -412,7 +412,7 @@ namespace Opc.Ua.ECM.Tests
                 BrowseName = new QualifiedName("Device", manager.InstanceNamespaceIndex),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.BaseObjectType
             };
-            await manager.AddPredefinedNodeAsync(parent);
+            await manager.AddressSpace.AddNodeAsync(parent);
             var name = new QualifiedName("Sleep", manager.InstanceNamespaceIndex);
             EcmWolBinding binding = await manager.CreateWolAsync(name, CreateProvider(), parent);
 
@@ -448,7 +448,7 @@ namespace Opc.Ua.ECM.Tests
                 BrowseName = new QualifiedName("Device", manager.InstanceNamespaceIndex),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.BaseObjectType
             };
-            await manager.AddPredefinedNodeAsync(parent);
+            await manager.AddressSpace.AddNodeAsync(parent);
             var provider = new Mock<IEcmWolProvider>(MockBehavior.Strict);
             provider.SetupGet(value => value.MacAddress).Throws(new InvalidOperationException("No MAC available."));
             var name = new QualifiedName("Sleep", manager.InstanceNamespaceIndex);

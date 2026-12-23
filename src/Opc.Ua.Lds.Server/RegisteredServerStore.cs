@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -21,6 +22,8 @@ namespace Opc.Ua.Lds.Server
     /// periodically; entries are pruned when they have not been refreshed
     /// within <see cref="RegistrationLifetime"/>. mDNS-observed records
     /// follow their own TTL via <see cref="MulticastRecordLifetime"/>.
+    /// With a persistence path, registrations that have a semaphore file are
+    /// saved and restored when the store is created again (Part 4 §7.31).
     /// </remarks>
     public sealed class RegisteredServerStore : IRegisteredServerStore
     {
@@ -35,6 +38,12 @@ namespace Opc.Ua.Lds.Server
 
         /// <summary>File system for validated local semaphore paths.</summary>
         private readonly IFileSystem m_fileSystem;
+
+        /// <summary>File that keeps the registrations with a semaphore file, or null.</summary>
+        private readonly string? m_persistencePath;
+
+        /// <summary>Content of the persistence file, to write only when it changes.</summary>
+        private byte[] m_persisted = [];
 
         private uint m_nextRecordId = 1;
         private DateTime m_lastCounterResetTime;
@@ -66,6 +75,36 @@ namespace Opc.Ua.Lds.Server
             m_logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
             m_timeProvider = timeProvider ?? TimeProvider.System;
             m_lastCounterResetTime = m_timeProvider.GetUtcNow().UtcDateTime;
+        }
+
+        /// <summary>
+        /// Creates a store that keeps the registrations with a semaphore file in a
+        /// persistent file (Part 4 §7.31) and restores them from it.
+        /// </summary>
+        /// <param name="logger">Optional logger.</param>
+        /// <param name="timeProvider">Optional clock and timer provider.</param>
+        /// <param name="fileSystem">File system used for the persistence file and for
+        /// semaphore checks after path validation.</param>
+        /// <param name="persistencePath">Path of the persistence file. It is created with
+        /// the first registration that has a semaphore file. An unreadable file is logged
+        /// and the store starts empty.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="fileSystem"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="persistencePath"/> is null or empty.</exception>
+        public RegisteredServerStore(
+            ILogger? logger,
+            TimeProvider? timeProvider,
+            IFileSystem fileSystem,
+            string persistencePath)
+            : this(logger, timeProvider, fileSystem)
+        {
+            if (string.IsNullOrEmpty(persistencePath))
+            {
+                throw new ArgumentException("The persistence path must be set.", nameof(persistencePath));
+            }
+
+            m_persistencePath = persistencePath;
+            m_persisted = SerializePersistentRegistrations();
+            LoadPersistentRegistrations(persistencePath);
         }
 
         /// <summary>
@@ -202,6 +241,7 @@ namespace Opc.Ua.Lds.Server
                         m_logger.LdsRemovedRegistration(uri, server.IsOnline, semaphoreValid);
                     }
                     RemoveNetworkRecordsForUriCore(uri);
+                    PersistCore();
                     return null;
                 }
 
@@ -226,6 +266,7 @@ namespace Opc.Ua.Lds.Server
 
                 if (mdnsConfig != null)
                 {
+                    entry.HasMdnsConfiguration = true;
                     entry.MdnsServerName = mdnsConfig.MdnsServerName;
                     entry.ServerCapabilities = mdnsConfig.ServerCapabilities.IsNull
                         ? []
@@ -239,6 +280,7 @@ namespace Opc.Ua.Lds.Server
                     UpdateNetworkRecordsCore(entry);
                 }
 
+                PersistCore();
                 return Clone(entry);
             }
             finally
@@ -411,6 +453,7 @@ namespace Opc.Ua.Lds.Server
                     m_byUri.Remove(uri);
                     RemoveNetworkRecordsForUriCore(uri);
                 }
+                PersistCore();
 
                 m_records.RemoveAll(r =>
                     r.ObservedViaMulticast &&
@@ -484,6 +527,136 @@ namespace Opc.Ua.Lds.Server
             m_disposed = true;
             m_pruneTimer?.Dispose();
             m_lock.Dispose();
+        }
+
+        /// <summary>
+        /// Restores the saved registrations whose semaphore file still exists and
+        /// removes the others from the persistence file.
+        /// </summary>
+        private void LoadPersistentRegistrations(string path)
+        {
+            PersistentRegistrations? document;
+            try
+            {
+                if (!m_fileSystem.Exists(path))
+                {
+                    return;
+                }
+
+                using var buffer = new MemoryStream();
+                using (Stream input = m_fileSystem.OpenRead(path))
+                {
+                    input.CopyTo(buffer);
+                }
+                byte[] content = buffer.ToArray();
+                document = JsonSerializer.Deserialize(
+                    content, PersistentRegistrationsJsonContext.Default.PersistentRegistrations);
+                m_persisted = content;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                m_logger.LdsLoadRegistrationsFailed(ex, path);
+                return;
+            }
+
+            DateTime now = m_timeProvider.GetUtcNow().UtcDateTime;
+            foreach (PersistentRegistration? saved in document?.Registrations ?? [])
+            {
+                // SemaphoreExists rejects an unsafe path before it accesses the file system.
+                if (saved == null ||
+                    string.IsNullOrEmpty(saved.ServerUri) ||
+                    string.IsNullOrEmpty(saved.SemaphoreFilePath) ||
+                    !SemaphoreExists(saved.SemaphoreFilePath))
+                {
+                    continue;
+                }
+
+                var entry = new RegistrationEntry
+                {
+                    ServerUri = saved.ServerUri!,
+                    ProductUri = saved.ProductUri,
+                    ServerNames = [.. (saved.ServerNames ?? [])
+                        .Where(n => n != null)
+                        .Select(n => new LocalizedText(n!.Locale, n.Text))],
+                    ServerType = (ApplicationType)saved.ServerType,
+                    GatewayServerUri = saved.GatewayServerUri,
+                    DiscoveryUrls = [.. (saved.DiscoveryUrls ?? []).OfType<string>()],
+                    SemaphoreFilePath = saved.SemaphoreFilePath,
+                    IsOnline = true,
+                    LastSeenUtc = now,
+                    HasMdnsConfiguration = saved.HasMdnsConfiguration,
+                    MdnsServerName = saved.MdnsServerName,
+                    ServerCapabilities = [.. (saved.ServerCapabilities ?? []).OfType<string>()]
+                };
+                m_byUri[entry.ServerUri] = entry;
+                if (entry.HasMdnsConfiguration)
+                {
+                    UpdateNetworkRecordsCore(entry);
+                }
+            }
+
+            PersistCore();
+        }
+
+        /// <summary>
+        /// Saves the registrations with a semaphore file when they changed. A failure is
+        /// logged and retried with the next change or prune, it does not fail the caller.
+        /// </summary>
+        private void PersistCore()
+        {
+            if (m_persistencePath == null)
+            {
+                return;
+            }
+
+            byte[] content = SerializePersistentRegistrations();
+            if (content.AsSpan().SequenceEqual(m_persisted))
+            {
+                return;
+            }
+
+            try
+            {
+                // stage the content so that an interrupted write keeps the previous file.
+                string stagedPath = m_persistencePath + ".tmp";
+                using (Stream output = m_fileSystem.OpenWrite(stagedPath))
+                {
+                    output.Write(content, 0, content.Length);
+                    output.Flush();
+                }
+                m_fileSystem.Replace(stagedPath, m_persistencePath);
+                m_persisted = content;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                m_logger.LdsSaveRegistrationsFailed(ex, m_persistencePath);
+            }
+        }
+
+        private byte[] SerializePersistentRegistrations()
+        {
+            var document = new PersistentRegistrations
+            {
+                Registrations = [.. m_byUri.Values
+                    .Where(e => !string.IsNullOrEmpty(e.SemaphoreFilePath))
+                    .OrderBy(e => e.ServerUri, StringComparer.Ordinal)
+                    .Select(e => new PersistentRegistration
+                    {
+                        ServerUri = e.ServerUri,
+                        ProductUri = e.ProductUri,
+                        ServerNames = [.. e.ServerNames
+                            .Select(n => new PersistentServerName { Locale = n.Locale, Text = n.Text })],
+                        ServerType = (int)e.ServerType,
+                        GatewayServerUri = e.GatewayServerUri,
+                        DiscoveryUrls = [.. e.DiscoveryUrls],
+                        SemaphoreFilePath = e.SemaphoreFilePath,
+                        HasMdnsConfiguration = e.HasMdnsConfiguration,
+                        MdnsServerName = e.MdnsServerName,
+                        ServerCapabilities = [.. e.ServerCapabilities]
+                    })]
+            };
+            return JsonSerializer.SerializeToUtf8Bytes(
+                document, PersistentRegistrationsJsonContext.Default.PersistentRegistrations);
         }
 
         /// <summary>
@@ -656,7 +829,8 @@ namespace Opc.Ua.Lds.Server
                 IsOnline = e.IsOnline,
                 LastSeenUtc = e.LastSeenUtc,
                 ServerCapabilities = [.. e.ServerCapabilities],
-                MdnsServerName = e.MdnsServerName
+                MdnsServerName = e.MdnsServerName,
+                HasMdnsConfiguration = e.HasMdnsConfiguration
             };
         }
 
@@ -688,5 +862,19 @@ namespace Opc.Ua.Lds.Server
             [ApplicationIdentity] string uri,
             bool online,
             bool sem);
+
+        [LoggerMessage(EventId = LdsServerEventIds.RegisteredServerStore + 2, Level = LogLevel.Warning,
+            Message = "LDS: cannot read the saved registrations from {Path}; starting without them.")]
+        public static partial void LdsLoadRegistrationsFailed(
+            this ILogger logger,
+            Exception ex,
+            [FilePath] string path);
+
+        [LoggerMessage(EventId = LdsServerEventIds.RegisteredServerStore + 3, Level = LogLevel.Warning,
+            Message = "LDS: cannot save the registrations to {Path}.")]
+        public static partial void LdsSaveRegistrationsFailed(
+            this ILogger logger,
+            Exception ex,
+            [FilePath] string path);
     }
 }

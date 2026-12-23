@@ -454,6 +454,32 @@ namespace Opc.Ua.Core.Tests.Stack.State
             Assert.That(node.NodeClass, Is.EqualTo(NodeClass.Variable));
         }
 
+        /// <summary>
+        /// The AccessLevelEx attribute of a Variable is written like the other attributes:
+        /// Bad_NotWritable unless the WriteMask allows it, never Bad_AttributeIdInvalid.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void BaseVariableStateWritesAccessLevelExPerWriteMask(bool writable)
+        {
+            var context = new SystemContext(NUnitTelemetryContext.Create()) { NamespaceUris = new NamespaceTable() };
+            var node = new BaseDataVariableState(null)
+            {
+                AccessLevelEx = AccessLevels.CurrentReadOrWrite,
+                WriteMask = writable ? AttributeWriteMask.AccessLevelEx : AttributeWriteMask.None
+            };
+
+            ServiceResult result = node.WriteAttribute(
+                context, Attributes.AccessLevelEx, default, new DataValue(Variant.From((uint)AccessLevels.CurrentRead)));
+
+            Assert.That(result.StatusCode,
+                Is.EqualTo(writable ? StatusCodes.Good : StatusCodes.BadNotWritable));
+            Assert.That(node.AccessLevelEx,
+                Is.EqualTo(writable ? AccessLevels.CurrentRead : (uint)AccessLevels.CurrentReadOrWrite));
+            Assert.That(node.WriteAttribute(context, Attributes.AccessLevelEx, default,
+                new DataValue(Variant.From((byte)1))).StatusCode, Is.EqualTo(StatusCodes.BadTypeMismatch));
+        }
+
         [Test]
         public void MethodStateConstructorSetsNodeClass()
         {

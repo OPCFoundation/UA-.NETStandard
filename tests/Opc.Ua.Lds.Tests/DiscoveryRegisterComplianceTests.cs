@@ -253,6 +253,53 @@ namespace Opc.Ua.Lds.Tests
             Assert.That(servers.Count, Is.EqualTo(1), "the registration itself succeeds");
         }
 
+        [Description("RegisterServer2 with the capability NA in combination with others: the configuration is rejected and not applied (Part 12 Annex D).")]
+        [TestCase(new[] { "NA" }, true)]
+        [TestCase(new[] { "DA", "HD" }, true)]
+        [TestCase(new[] { "NA", "DA" }, false)]
+        [TestCase(new[] { "DA", "NA" }, false)]
+        [Property("Compliance", "Discovery Accept Registrations | 020")]
+        public async Task RegisterServer2ChecksCapabilityCombinationAsync(string[] capabilities, bool valid)
+        {
+            await AssertMdnsConfigurationAsync("TestClient", capabilities, valid).ConfigureAwait(false);
+        }
+
+        [Description("RegisterServer2 with an mdnsServerName around the limit of less than 64 UTF-8 bytes (Part 4 §7.13.2).")]
+        [TestCase("a", 63, true)]
+        [TestCase("a", 64, false)]
+        [TestCase("\u00e4", 31, true)]
+        [TestCase("\u00e4", 32, false)]
+        [Property("Compliance", "Discovery Accept Registrations | 022")]
+        public async Task RegisterServer2ChecksMdnsServerNameLengthAsync(string character, int count, bool valid)
+        {
+            string name = string.Concat(Enumerable.Repeat(character, count));
+            await AssertMdnsConfigurationAsync(name, ["DA"], valid).ConfigureAwait(false);
+        }
+
+        private async Task AssertMdnsConfigurationAsync(string name, string[] capabilities, bool valid)
+        {
+            using RegistrationClient registration = await CreateRegistrationClientAsync().ConfigureAwait(false);
+            ArrayOf<ExtensionObject> configuration =
+            [
+                new ExtensionObject(new MdnsDiscoveryConfiguration
+                {
+                    MdnsServerName = name,
+                    ServerCapabilities = new ArrayOf<string>(capabilities)
+                })
+            ];
+
+            RegisterServer2Response response = await registration
+                .RegisterServer2Async(null, NewClientServer(), configuration, CancellationToken.None)
+                .ConfigureAwait(false);
+
+            Assert.That(response.ConfigurationResults.Count, Is.EqualTo(1));
+            Assert.That(response.ConfigurationResults[0],
+                Is.EqualTo(valid ? StatusCodes.Good : StatusCodes.BadInvalidArgument));
+            Assert.That(Lds.RegistrationStore.Snapshot(), Has.Count.EqualTo(1), "the registration itself succeeds");
+            Assert.That(Lds.RegistrationStore.SnapshotNetworkRecords(), Has.Count.EqualTo(valid ? 1 : 0),
+                "an invalid configuration is not applied");
+        }
+
         [Description("RegisterServer2 with default parameters but an invalid RegisteredServer field.")]
         [TestCase("EmptyServerUri")]
         [TestCase("EmptyServerNames")]

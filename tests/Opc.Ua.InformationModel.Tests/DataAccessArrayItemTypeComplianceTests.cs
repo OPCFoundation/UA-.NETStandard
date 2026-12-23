@@ -47,7 +47,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Data Access ImageItemType | 004")]
-        [Ignore("Server defect: the Title Property of the ImageItemType instance has a null value.")]
         public async Task ImageItemTypePropertiesReflectRealityAsync()
         {
             NodeId nodeId = Item(Image);

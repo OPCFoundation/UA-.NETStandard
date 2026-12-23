@@ -770,6 +770,69 @@ namespace Opc.Ua.Types.Tests.Nodes
             Assert.That(typeInfo.IsUnknown, Is.False);
         }
 
+        [TestCase(DataTypes.Decimal, true)]
+        [TestCase(DataTypes.Number, true)]
+        [TestCase(DataTypes.BaseDataType, true)]
+        [TestCase(DataTypes.Integer, false)]
+        [TestCase(DataTypes.Double, false)]
+        public void IsInstanceOfDataTypeMatchesDecimalByTypeTree(uint expectedDataType, bool expected)
+        {
+            AddNumberTypes();
+            var scalar = Variant.FromStructure(Decimal.Parse("1234.5678"));
+            var array = new Variant(new ExtensionObject[]
+            {
+                new(Decimal.Parse("1.5")),
+                new(Decimal.Parse("2.5"))
+            }.ToArrayOf());
+
+            Assert.That(IsInstanceOf(scalar, expectedDataType, ValueRanks.Scalar), Is.EqualTo(expected));
+            Assert.That(IsInstanceOf(array, expectedDataType, ValueRanks.OneDimension), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void IsInstanceOfDataTypeAcceptsDecimalForCustomSubtypeOfBaseDataType()
+        {
+            AddNumberTypes();
+            m_typeTable.AddSubtype(s_dataTypeId, new NodeId(DataTypes.BaseDataType));
+            var scalar = Variant.FromStructure(Decimal.Parse("1.5"));
+            var array = new Variant(new ExtensionObject[] { new(Decimal.Parse("1.5")) }.ToArrayOf());
+
+            Assert.That(TypeInfo.IsInstanceOfDataType(
+                scalar, s_dataTypeId, ValueRanks.Scalar, m_namespaceTable, m_typeTable).IsUnknown, Is.False);
+            Assert.That(TypeInfo.IsInstanceOfDataType(
+                array, s_dataTypeId, ValueRanks.OneDimension, m_namespaceTable, m_typeTable).IsUnknown, Is.False);
+        }
+
+        [Test]
+        public void IsInstanceOfDataTypeRejectsOtherStructuresForNumber()
+        {
+            AddNumberTypes();
+            m_typeTable.AddSubtype(s_dataTypeId, Ua.DataTypeIds.Structure);
+            var value = new Variant(new ExtensionObject(
+                new ExpandedNodeId(s_dataTypeId), ByteString.From([1, 2, 3])));
+
+            Assert.That(IsInstanceOf(value, DataTypes.Number, ValueRanks.Scalar), Is.False);
+            Assert.That(IsInstanceOf(value, DataTypes.Decimal, ValueRanks.Scalar), Is.False);
+        }
+
+        private void AddNumberTypes()
+        {
+            var baseDataType = new NodeId(DataTypes.BaseDataType);
+            var number = new NodeId(DataTypes.Number);
+            m_typeTable.AddSubtype(baseDataType, NodeId.Null);
+            m_typeTable.AddSubtype(Ua.DataTypeIds.Structure, baseDataType);
+            m_typeTable.AddSubtype(number, baseDataType);
+            m_typeTable.AddSubtype(new NodeId(DataTypes.Integer), number);
+            m_typeTable.AddSubtype(new NodeId(DataTypes.Double), number);
+            m_typeTable.AddSubtype(new NodeId(DataTypes.Decimal), number);
+        }
+
+        private bool IsInstanceOf(Variant value, uint expectedDataType, int valueRank)
+        {
+            return !TypeInfo.IsInstanceOfDataType(
+                value, new NodeId(expectedDataType), valueRank, m_namespaceTable, m_typeTable).IsUnknown;
+        }
+
         [Test]
         public void IsEncodingForExtensionObjectReturnsFalseWhenEncodingDoesNotMatch()
         {

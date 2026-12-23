@@ -134,9 +134,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
             }
 
-            public ValueTask RegisterAsync(NodeState node)
+            public async ValueTask RegisterAsync(NodeState node)
             {
-                return AddPredefinedNodeAsync(SystemContext, node, PredefinedNodeRegistration.TopLevel);
+                await AddressSpace.AddNodeAsync(node).ConfigureAwait(false);
             }
         }
     }

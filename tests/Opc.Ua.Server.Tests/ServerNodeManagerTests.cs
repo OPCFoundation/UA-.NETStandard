@@ -168,7 +168,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task SetSubscriptionDurableCallsSubscriptionManagerAsync()
+        public async Task SetSubscriptionDurableNeedsTheRuntimeSubscriptionManagerAsync()
         {
             var config = new ApplicationConfiguration
             {
@@ -179,14 +179,6 @@ namespace Opc.Ua.Server.Tests
             };
             SetupServerMock();
 
-            uint mockRevisedLifetime = 50;
-            m_subscriptionManagerMock.Setup(m => m.SetSubscriptionDurable(
-                It.IsAny<ISystemContext>(),
-                1234u,
-                100u,
-                out mockRevisedLifetime))
-                .Returns(StatusCodes.Good);
-
             using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
@@ -194,16 +186,15 @@ namespace Opc.Ua.Server.Tests
             SetSubscriptionDurableMethodState setSubscriptionDurable =
                 manager.FindPredefinedNode<SetSubscriptionDurableMethodState>(MethodIds.Server_SetSubscriptionDurable);
 
-            SetSubscriptionDurableMethodStateResult result = await setSubscriptionDurable.OnCall!(
-                new NodeCallbackContext(manager.SystemContext),
-                setSubscriptionDurable,
-                ObjectIds.Server,
-                1234,
-                100).ConfigureAwait(false);
-
-            Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
-            Assert.That(result.RevisedLifetimeInHours, Is.EqualTo(50));
-            m_subscriptionManagerMock.Verify(m => m.SetSubscriptionDurable(It.IsAny<ISystemContext>(), 1234, 100, out It.Ref<uint>.IsAny), Times.Once);
+            // The service runs on SubscriptionManager; a subscription manager view cannot run it.
+            ServiceResultException? exception = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await setSubscriptionDurable.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext),
+                    setSubscriptionDurable,
+                    ObjectIds.Server,
+                    1234,
+                    100).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(exception!.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
         }
 
         [Test]
@@ -284,7 +275,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task ResendDataValidatesAccessAndCallsResendDataAsync()
+        public async Task ResendDataValidatesAccessBeforeTheSubscriptionManagerAsync()
         {
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
@@ -292,7 +283,6 @@ namespace Opc.Ua.Server.Tests
             var subMock = new Mock<ISubscription>();
             subMock.Setup(s => s.Id).Returns(1234);
             subMock.Setup(s => s.SessionId).Returns(new NodeId(1, 1));
-            subMock.Setup(s => s.ResendData(It.IsAny<OperationContext>()));
 
             ISubscription outSub = subMock.Object;
             m_subscriptionManagerMock.Setup(m => m.TryGetSubscription(It.IsAny<uint>(), out outSub!)).Returns(true);
@@ -315,18 +305,19 @@ namespace Opc.Ua.Server.Tests
             ArrayOf<Variant> inputs = [new Variant(1234u)];
             var outputs = new List<Variant>();
 
-            ServiceResult result = await resendData.InvokeOnCallAsync(
-                sysContext,
-                ObjectIds.Server,
-                inputs,
-                outputs).ConfigureAwait(false);
-
-            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
-            subMock.Verify(s => s.ResendData(opContext), Times.Once);
+            // The access check passed; the resend runs on SubscriptionManager, which a
+            // subscription manager view is not.
+            ServiceResultException? exception = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await resendData.InvokeOnCallAsync(
+                    sysContext,
+                    ObjectIds.Server,
+                    inputs,
+                    outputs).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(exception!.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
 
             // Test bad access denied
             sessionMock.Setup(s => s.Id).Returns(new NodeId(2, 1));
-            result = await resendData.InvokeOnCallAsync(
+            ServiceResult result = await resendData.InvokeOnCallAsync(
                 sysContext,
                 ObjectIds.Server,
                 inputs,
@@ -1438,6 +1429,164 @@ TimestampsToReturn.Both,
                 deleteErrors).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(deleteErrors[0]), Is.True);
+        }
+
+        [Test]
+        public async Task RequestServerStateChangeAcceptsRunningAndClearsEstimatedReturnTimeAsync()
+        {
+            (ServerNodeManager manager, RequestServerStateChangeMethodState method) =
+                await CreateRequestServerStateChangeManagerAsync(ServerState.Running).ConfigureAwait(false);
+            using (manager)
+            {
+                ServerObjectState serverObject = manager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
+                serverObject.EstimatedReturnTime!.Value = new DateTimeUtc(2030, 1, 1);
+
+                ServiceResult result = await CallRequestServerStateChangeAsync(
+                    method, CreateAdminContext(m_serverMock.Object, Role.SecurityAdmin),
+                    ServerState.Running, restart: false).ConfigureAwait(false);
+
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(serverObject.EstimatedReturnTime.Value, Is.EqualTo(DateTimeUtc.MinValue));
+            }
+        }
+
+        [Test]
+        public async Task RequestServerStateChangeAcceptsNoConfigurationAndPublishesEstimatedReturnTimeAsync()
+        {
+            (ServerNodeManager manager, RequestServerStateChangeMethodState method) =
+                await CreateRequestServerStateChangeManagerAsync(ServerState.NoConfiguration).ConfigureAwait(false);
+            using (manager)
+            {
+                ServerObjectState serverObject = manager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
+                serverObject.EstimatedReturnTime!.Value = new DateTimeUtc(2030, 1, 1);
+                var estimatedReturnTime = new DateTimeUtc(2031, 2, 3);
+
+                ServiceResult result = await CallRequestServerStateChangeAsync(
+                    method, CreateAdminContext(m_serverMock.Object, Role.SecurityAdmin),
+                    ServerState.NoConfiguration, restart: false, estimatedReturnTime).ConfigureAwait(false);
+
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(serverObject.EstimatedReturnTime.Value, Is.EqualTo(estimatedReturnTime));
+            }
+        }
+
+        [Test]
+        public async Task RequestServerStateChangeRejectsStatesThatWouldHaltTheServerAsync(
+            [Values(
+                ServerState.Suspended,
+                ServerState.Test,
+                ServerState.Failed,
+                ServerState.Shutdown,
+                ServerState.CommunicationFault,
+                ServerState.NoConfiguration,
+                ServerState.Unknown)] ServerState state)
+        {
+            (ServerNodeManager manager, RequestServerStateChangeMethodState method) =
+                await CreateRequestServerStateChangeManagerAsync(ServerState.Running).ConfigureAwait(false);
+            using (manager)
+            {
+                ServiceResult result = await CallRequestServerStateChangeAsync(
+                    method, CreateAdminContext(m_serverMock.Object, Role.SecurityAdmin),
+                    state, restart: false).ConfigureAwait(false);
+
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                m_serverMock.Verify(s => s.UpdateServerStatus(It.IsAny<System.Action<ServerStatusValue>>()), Times.Never);
+            }
+        }
+
+        [Test]
+        public async Task RequestServerStateChangeRejectsRestartAsync()
+        {
+            (ServerNodeManager manager, RequestServerStateChangeMethodState method) =
+                await CreateRequestServerStateChangeManagerAsync(ServerState.Running).ConfigureAwait(false);
+            using (manager)
+            {
+                ServiceResult result = await CallRequestServerStateChangeAsync(
+                    method, CreateAdminContext(m_serverMock.Object, Role.SecurityAdmin),
+                    ServerState.Running, restart: true).ConfigureAwait(false);
+
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            }
+        }
+
+        [Test]
+        public async Task RequestServerStateChangeRequiresSecurityAdminAsync()
+        {
+            (ServerNodeManager manager, RequestServerStateChangeMethodState method) =
+                await CreateRequestServerStateChangeManagerAsync(ServerState.Running).ConfigureAwait(false);
+            using (manager)
+            {
+                ServiceResult result = await CallRequestServerStateChangeAsync(
+                    method, CreateAdminContext(m_serverMock.Object, Role.ConfigureAdmin),
+                    ServerState.Running, restart: false).ConfigureAwait(false);
+
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            }
+        }
+
+        private async Task<(ServerNodeManager, RequestServerStateChangeMethodState)>
+            CreateRequestServerStateChangeManagerAsync(ServerState currentState)
+        {
+            var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
+            SetupServerMock();
+            m_serverMock.Setup(s => s.CurrentState).Returns(currentState);
+
+            var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
+            ServerObjectState serverObject = manager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
+            m_serverMock.Setup(s => s.ServerObject).Returns(serverObject);
+
+            RequestServerStateChangeMethodState method =
+                manager.FindPredefinedNode<RequestServerStateChangeMethodState>(
+                    MethodIds.Server_RequestServerStateChange);
+            Assert.That(method, Is.Not.Null, "RequestServerStateChange should exist.");
+            Assert.That(method.OnCall, Is.Not.Null, "RequestServerStateChange OnCall should be wired.");
+            return (manager, method);
+        }
+
+        private static ValueTask<ServiceResult> CallRequestServerStateChangeAsync(
+            RequestServerStateChangeMethodState method,
+            ISystemContext context,
+            ServerState state,
+            bool restart,
+            DateTimeUtc estimatedReturnTime = default)
+        {
+            ArrayOf<Variant> inputs =
+            [
+                Variant.From((int)state),
+                Variant.From(estimatedReturnTime),
+                Variant.From(0u),
+                Variant.From(new LocalizedText("en-US", "test")),
+                Variant.From(restart)
+            ];
+            return method.InvokeOnCallAsync(context, ObjectIds.Server, inputs, []);
+        }
+
+        private static ServerSystemContext CreateAdminContext(IServerInternal server, Role role)
+        {
+            var namespaces = new NamespaceTable();
+            namespaces.Append(Ua.Namespaces.OpcUa);
+            var identity = new RoleBasedIdentity(
+                new UserIdentity("admin", []),
+                [Role.AuthenticatedUser, role],
+                namespaces);
+            var session = new Mock<ISession>();
+            session.Setup(value => value.Id).Returns(new NodeId(1, 1));
+            session.Setup(value => value.EffectiveIdentity).Returns(identity);
+            var channelContext = new SecureChannelContext(
+                "1",
+                new EndpointDescription { SecurityMode = MessageSecurityMode.SignAndEncrypt },
+                RequestEncoding.Binary,
+                clientChannelCertificate: null,
+                serverChannelCertificate: null,
+                channelThumbprint: null);
+            var operationContext = new OperationContext(
+                new RequestHeader(),
+                channelContext,
+                RequestType.Call,
+                RequestLifetime.None,
+                session.Object);
+            return new ServerSystemContext(server, operationContext);
         }
 
         private static ServerSystemContext CreateDiagnosticsReadContext(

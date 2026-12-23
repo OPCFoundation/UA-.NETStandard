@@ -297,7 +297,7 @@ namespace Opc.Ua.Di.Tests
             }
 
             /// <summary>
-            /// Called for every node before it is indexed; may throw to fail
+            /// Called for every node once it is indexed; may throw to fail
             /// the registration at that node.
             /// </summary>
             public Action<NodeState>? Registering { get; set; }
@@ -307,26 +307,19 @@ namespace Opc.Ua.Di.Tests
             /// </summary>
             public bool FailRemoval { get; set; }
 
-            protected override ValueTask<NodeState> AddBehaviourToPredefinedNodeAsync(
-                ISystemContext context,
-                NodeState predefinedNode,
-                CancellationToken cancellationToken = default)
+            protected override void OnPredefinedNodeAdded(ISystemContext context, NodeState node)
             {
-                Registering?.Invoke(predefinedNode);
-                return base.AddBehaviourToPredefinedNodeAsync(context, predefinedNode, cancellationToken);
+                Registering?.Invoke(node);
+                base.OnPredefinedNodeAdded(context, node);
             }
 
-            protected override ValueTask RemovePredefinedNodeAsync(
-                ISystemContext context,
-                NodeState node,
-                List<LocalReference> referencesToRemove,
-                CancellationToken cancellationToken = default)
+            protected override void OnPredefinedNodeRemoved(ISystemContext context, NodeState node)
             {
                 if (FailRemoval)
                 {
                     throw new InvalidOperationException("Removal failed.");
                 }
-                return base.RemovePredefinedNodeAsync(context, node, referencesToRemove, cancellationToken);
+                base.OnPredefinedNodeRemoved(context, node);
             }
         }
 

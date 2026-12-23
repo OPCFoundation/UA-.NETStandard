@@ -19,8 +19,8 @@ namespace Opc.Ua.Server.Historian
     /// <para>
     /// The dispatcher is stateless apart from continuation-point storage,
     /// which lives in the session via
-    /// <see cref="ISessionContinuationPoints.SaveHistory"/> /
-    /// <see cref="ISessionContinuationPoints.RestoreHistory"/>.
+    /// <see cref="ISessionContinuationPoints.SaveHistoryAsync"/> /
+    /// <see cref="ISessionContinuationPoints.RestoreHistoryAsync"/>.
     /// </para>
     /// </remarks>
     public static class HistorianDispatcher
@@ -317,6 +317,18 @@ namespace Opc.Ua.Server.Historian
                 return StatusCodes.BadHistoryOperationUnsupported;
             }
 
+            // an update without values is an invalid history operation (CTT HA Insert Value
+            // Err-005, Replace Value Err-003, Update Value Err-003).
+            if (details.UpdateValues.Count == 0)
+            {
+                ReportAuditUpdateData(
+                    systemContext,
+                    details,
+                    CreateFailureOutcome<DataValue>(StatusCodes.BadHistoryOperationInvalid, 0),
+                    StatusCodes.BadHistoryOperationInvalid);
+                return StatusCodes.BadHistoryOperationInvalid;
+            }
+
             HistoryUpdateType updateType = MapPerformUpdate(details.PerformInsertReplace);
             HistorianOperationContext opContext = new(
                 systemContext,
@@ -552,6 +564,17 @@ namespace Opc.Ua.Server.Historian
                 HistoryUpdateType.Delete);
 
             ArrayOf<DateTimeUtc> times = details.ReqTimes;
+
+            // an empty ReqTimes array is an invalid argument (CTT HA Delete Value dat-Err-003).
+            if (times.Count == 0)
+            {
+                ReportAuditDeleteAtTime(
+                    systemContext,
+                    details,
+                    CreateFailureOutcome<DataValue>(StatusCodes.BadInvalidArgument, 0),
+                    StatusCodes.BadInvalidArgument);
+                return StatusCodes.BadInvalidArgument;
+            }
 
             HistorianUpdateOutcome<DataValue> outcome = await data.DeleteAtTimeAsync(
                 opContext, node.NodeId, times, cancellationToken).ConfigureAwait(false);
@@ -1512,6 +1535,15 @@ namespace Opc.Ua.Server.Historian
                 HistoryUpdateType.Insert);
 
             ArrayOf<DateTimeUtc> reqTimes = details.ReqTimes;
+
+            // no timestamps to read is an invalid history operation (CTT HA Time Instance Err-001).
+            if (reqTimes.Count == 0)
+            {
+                result.StatusCode = StatusCodes.BadHistoryOperationInvalid;
+                result.ContinuationPoint = ByteString.Empty;
+                return StatusCodes.BadHistoryOperationInvalid;
+            }
+
             if (reqTimes.Count > kMaxAtTimeRequestedValues)
             {
                 result.StatusCode = StatusCodes.BadTooManyOperations;
@@ -2852,7 +2884,10 @@ namespace Opc.Ua.Server.Historian
 
             result.OperationResults = outcome.OperationResults;
             result.DiagnosticInfos = outcome.DiagnosticInfos;
-            ServiceResult operationResult = GetOperationResult(outcome);
+            // Part 11 6.9.7.2: the node status is Bad_NoData when no event matches.
+            ServiceResult operationResult = AllNoEntryExists(outcome)
+                ? StatusCodes.BadNoData
+                : GetOperationResult(outcome);
             ReportAuditEventDelete(
                 systemContext,
                 details,
@@ -2960,45 +2995,8 @@ namespace Opc.Ua.Server.Historian
         }
 
         /// <summary>
-        /// Releases a continuation point that was previously saved by the
-        /// dispatcher.
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="systemContext"/> is <c>null</c>.</exception>
-        public static ServiceResult ReleaseContinuationPoint(
-            ServerSystemContext systemContext,
-            HistoryReadValueId nodeToRead)
-        {
-            if (systemContext == null)
-            {
-                throw new ArgumentNullException(nameof(systemContext));
-            }
-            if (nodeToRead == null)
-            {
-                throw new ArgumentNullException(nameof(nodeToRead));
-            }
-
-            if (nodeToRead.ContinuationPoint.IsEmpty)
-            {
-                return StatusCodes.BadContinuationPointInvalid;
-            }
-
-            ISessionContinuationPoints? points = systemContext.OperationContext?.Session?.ContinuationPoints;
-            IHistoryContinuationPoint? restored = HistoryContinuationPointExtensions.RestoreHistory(
-                points, systemContext.OperationContext, nodeToRead.ContinuationPoint);
-            if (restored != null)
-            {
-                bool matches = restored is HistorianContinuationState state &&
-                    (state.OriginNodeId.IsNull ? state.NodeId : state.OriginNodeId) == nodeToRead.NodeId;
-                restored.Dispose();
-                return matches ? ServiceResult.Good : StatusCodes.BadContinuationPointInvalid;
-            }
-            return points?.ReleaseHistory(nodeToRead.ContinuationPoint) == true
-                ? ServiceResult.Good
-                : StatusCodes.BadContinuationPointInvalid;
-        }
-
-        /// <summary>
-        /// Asynchronously releases a portable continuation point.
+        /// Releases a continuation point that was previously saved by the dispatcher, claiming a portable
+        /// point from the durable history store first.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="systemContext"/> is <c>null</c>.</exception>
         public static async ValueTask<ServiceResult> ReleaseContinuationPointAsync(
@@ -4573,6 +4571,23 @@ namespace Opc.Ua.Server.Historian
                 }
             }
             return false;
+        }
+
+        private static bool AllNoEntryExists<T>(
+            HistorianUpdateOutcome<T> outcome)
+        {
+            if (outcome.TransactionRolledBack || outcome.OperationResults.IsEmpty)
+            {
+                return false;
+            }
+            for (int i = 0; i < outcome.OperationResults.Count; i++)
+            {
+                if (outcome.OperationResults[i] != StatusCodes.BadNoEntryExists)
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private static ServiceResult GetOperationResult<T>(

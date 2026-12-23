@@ -164,7 +164,7 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         ValueTask INamespaceMetadataHost.AddPredefinedNodeAsync(NodeState node, CancellationToken cancellationToken)
         {
-            return m_host.AddPredefinedNodeAsync(node, cancellationToken);
+            return new ValueTask(m_host.AddressSpace.AddNodeAsync(node, cancellationToken).AsTask());
         }
 
         private readonly AsyncCustomNodeManager m_host;

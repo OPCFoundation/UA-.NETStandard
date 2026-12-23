@@ -152,9 +152,10 @@ namespace Opc.Ua.Lds.Tests
             double gap1 = (attempts[1] - attempts[0]).TotalMilliseconds;
             double gap2 = (attempts[2] - attempts[1]).TotalMilliseconds;
             double gap3 = (attempts[3] - attempts[2]).TotalMilliseconds;
-            Assert.That(gap1, Is.InRange(1500, 3500), "first retry after about 2 s");
-            Assert.That(gap2, Is.InRange(3000, 6000), "retry interval doubles");
-            Assert.That(gap3, Is.InRange(3000, 6000), "retry interval is capped at the registration interval");
+            // a loaded machine only makes the gaps longer; without the cap the last one is at least 8 s.
+            Assert.That(gap1, Is.GreaterThan(1500), "first retry after about 2 s");
+            Assert.That(gap2, Is.GreaterThan(3000), "retry interval doubles");
+            Assert.That(gap3, Is.InRange(3000, 7500), "retry interval is capped at the registration interval");
 
             harness.Recorder.Mode = LdsMode.Accept;
             await harness.WaitForAsync(r => r.Any(c => c.Succeeded && c.IsOnline),

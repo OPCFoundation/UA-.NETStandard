@@ -239,10 +239,14 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 return probe.ReadyAsync(cancellationToken);
             }
 
-            protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-                ISystemContext context, CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                base.DefineAddressSpace(definition);
+                definition.AddNodes(CreateMembershipNodes);
+            }
+
+            private NodeStateCollection CreateMembershipNodes(ISystemContext context)
+            {
                 ushort index = Server.NamespaceUris.GetIndexOrAppend(probe.NamespaceUri);
                 var node = new BaseDataVariableState(null)
                 {
@@ -258,7 +262,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                     Value = new Variant(value)
                 };
                 node.AddReference(Opc.Ua.ReferenceTypeIds.Organizes, true, Opc.Ua.ObjectIds.ObjectsFolder);
-                return new ValueTask<NodeStateCollection>(new NodeStateCollection { node });
+                return new NodeStateCollection { node };
             }
         }
 

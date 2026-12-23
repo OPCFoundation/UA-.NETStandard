@@ -97,7 +97,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     ?? throw new ServiceResultException(
                         StatusCodes.BadNodeIdInvalid, "The authored View namespace is not registered.");
                 string[] previousNamespaces = [.. NamespaceUris];
-                SetNamespaces([.. previousNamespaces, namespaceUri]);
+                ReplaceNamespaces([.. previousNamespaces, namespaceUri]);
                 try
                 {
                     await Server.NodeManager.RegisterNamespaceManagerAsync(namespaceUri, this, cancellationToken)
@@ -106,7 +106,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 catch
                 {
                     // without the master route a retry must register again, so the local list is restored.
-                    SetNamespaces(previousNamespaces);
+                    ReplaceNamespaces(previousNamespaces);
                     throw;
                 }
             }
@@ -118,7 +118,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             HashSet<NodeId> unresolved = await CollectUnresolvedMembersAsync(
                 request.Plan, omissions, cancellationToken).ConfigureAwait(false);
             ViewState view = BuildView(request, unresolved);
-            await AddPredefinedNodeAsync(view, cancellationToken).ConfigureAwait(false);
+            await AddressSpace.AddNodeAsync(view, cancellationToken).ConfigureAwait(false);
 
             // The View is browsable from the standard Views folder; that folder is
             // owned by the core NodeManager, so the forward Organizes edge is added
@@ -180,7 +180,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             {
                 return;
             }
-            await DeleteNodeAsync(SystemContext, viewNodeId, cancellationToken).ConfigureAwait(false);
+            await AddressSpace.RemoveNodeAsync(viewNodeId, cancellationToken).ConfigureAwait(false);
             m_logger.RemovedProjectionView(viewNodeId);
         }
 

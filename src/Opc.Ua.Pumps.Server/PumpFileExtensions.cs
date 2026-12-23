@@ -44,7 +44,7 @@ namespace Opc.Ua.Pumps.Server
             }
             IFileTypeBinding binding = binder.Bind(
                 file, runtime.SystemContext, content, commit, commitOnClose: true, maximumBytes: maximumBytes);
-            runtime.Manager.AddNode(file);
+            runtime.Manager.AddressSpace.AddNode(file);
             runtime.Manager.RegisterResource(binding);
             return binding;
         }
@@ -77,7 +77,7 @@ namespace Opc.Ua.Pumps.Server
             IFileTypeBinding binding = binder.Bind(
                 file, runtime.SystemContext, content, maximumBytes: maximumBytes);
             markings.AddChild(file);
-            runtime.Manager.AddNode(file);
+            runtime.Manager.AddressSpace.AddNode(file);
             runtime.Manager.RegisterResource(binding);
             return binding;
         }

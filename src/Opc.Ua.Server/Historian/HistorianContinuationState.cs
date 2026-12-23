@@ -14,7 +14,7 @@ namespace Opc.Ua.Server.Historian
     /// <para>
     /// The dispatcher retains one instance per outstanding paginated
     /// read in the session's continuation-point cache
-    /// (<see cref="ISessionContinuationPoints.SaveHistory"/>).
+    /// (<see cref="ISessionContinuationPoints.SaveHistoryAsync"/>).
     /// On the next page request the dispatcher restores the state and admits it only while
     /// its issuing generation remains live, calls the same provider with the saved
     /// <see cref="ResumeToken"/>, and either

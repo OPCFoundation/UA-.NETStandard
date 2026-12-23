@@ -261,7 +261,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     var lockService = (DefaultLockService)context.GetRequiredService<ILockService>();
                     locking.BindToLockService(device.Device.NodeId, lockService);
                     device.Device.Lock = locking;
-                    await context.Manager.AddPredefinedNodeAsync(locking, context.CancellationToken)
+                    await context.Manager.AddressSpace.AddNodeAsync(locking, context.CancellationToken)
                         .ConfigureAwait(false);
                     ready.SetResult((device.Device.NodeId, locking.NodeId));
                 })

@@ -81,9 +81,12 @@ namespace Opc.Ua.Client.Tests
             ConcurrentQueue<ConnectionState> states = RecordStatesAfterConnect(session);
 
             set.Primary.SetServiceLevel(150);
+            // the state machine is Connected before its ConnectionStateChanged event is
+            // raised, so wait for the event too.
             await WaitUntilAsync(
                 () => ServerUriOf(session) == set.Backup.ApplicationUri &&
-                    session.StateMachine.State == ConnectionState.Connected,
+                    session.StateMachine.State == ConnectionState.Connected &&
+                    states.ToArray() is [.., ConnectionState.Connected],
                 timeout.Token).ConfigureAwait(false);
 
             Assert.That(states.ToArray(), Is.EqualTo(new[] { ConnectionState.Failover, ConnectionState.Connected }));

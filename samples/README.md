@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # OPC Foundation UA .NET Standard Reference Server
 
 ## Additional samples
@@ -117,6 +122,14 @@ The **ConsoleReferenceServer** has also a command line option `-ctt` which start
 - `ExclusiveLevelAlarmType`
 - `NonExclusiveLevelAlarmType`
 - `OffNormalAlarmType`
+
+The alarms are driven by writable variables in the *Alarms* folder:
+
+- `AnalogSource` drives the limit, level and deviation alarms, `BooleanSource` the discrete ones. Deviation limits are relative to `SetpointSource`.
+- `RateSource` drives the rate of change alarms. Their limits are in units per second.
+- `MaintenanceMode` suppresses the alarms of the analog group while it is `true`.
+
+The alarms latch: an inactive alarm keeps `Retain` until it is acknowledged, confirmed and reset.
 
 ### Known missing Tests and Issues
 

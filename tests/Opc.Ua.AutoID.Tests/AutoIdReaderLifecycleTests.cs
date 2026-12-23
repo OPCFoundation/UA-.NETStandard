@@ -349,7 +349,7 @@ namespace Opc.Ua.AutoID.Tests
                 TypeDefinitionId = Ua.ObjectTypeIds.FolderType,
                 NodeId = new NodeId(Unique("Line"), m_fixture.Manager.InstanceNamespaceIndex)
             };
-            await m_fixture.Manager.AddPredefinedNodeAsync(line).ConfigureAwait(false);
+            await m_fixture.Manager.AddressSpace.AddNodeAsync(line).ConfigureAwait(false);
 
             AutoIdReader reader = await m_fixture.Runtime.Reader(m_fixture.Name(Unique("Portal")), new FakeProvider())
                 .WithParent(line).BuildAsync().ConfigureAwait(false);
@@ -398,7 +398,7 @@ namespace Opc.Ua.AutoID.Tests
                 condition.AddChild(folder);
                 parent = folder;
             }
-            await m_fixture.Manager.AddPredefinedNodeAsync(condition).ConfigureAwait(false);
+            await m_fixture.Manager.AddressSpace.AddNodeAsync(condition).ConfigureAwait(false);
 
             AutoIdReader reader = await m_fixture.Runtime.Reader(m_fixture.Name(Unique("Portal")), new FakeProvider())
                 .WithParent(parent).BuildAsync().ConfigureAwait(false);
@@ -425,7 +425,7 @@ namespace Opc.Ua.AutoID.Tests
                 TypeDefinitionId = Ua.ObjectTypeIds.FolderType,
                 NodeId = new NodeId("Line", own.Manager.InstanceNamespaceIndex)
             };
-            await own.Manager.AddPredefinedNodeAsync(line).ConfigureAwait(false);
+            await own.Manager.AddressSpace.AddNodeAsync(line).ConfigureAwait(false);
             int before = References(own.Context, deviceSet);
             own.Runtime.ReaderRegisteredForTest = _ => throw new InvalidOperationException("injected");
 

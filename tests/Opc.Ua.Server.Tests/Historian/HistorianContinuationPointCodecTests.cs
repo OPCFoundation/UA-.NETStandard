@@ -176,9 +176,10 @@ namespace Opc.Ua.Server.Tests.Historian
             Assert.That(state.RawRequest.ReturnBounds, Is.True);
             state.Dispose();
             ByteString token = original.Id.ToByteArray().ToByteString();
-            Assert.That(points.RestoreHistory(token), Is.Null);
-            IHistoryContinuationPoint? claimed = await points.RestoreHistoryAsync(token).ConfigureAwait(false);
+            // The synchronous restore claims the portable point exactly like the asynchronous one (SS-4).
+            IHistoryContinuationPoint? claimed = points.RestoreHistory(token);
             Assert.That(claimed, Is.SameAs(original));
+            Assert.That(await points.RestoreHistoryAsync(token).ConfigureAwait(false), Is.Null);
             store.Verify(value => value.TryTakeAsync(
                 sessionId, original.Id, It.IsAny<CancellationToken>()), Times.Once);
             using (SessionContinuationPoints.HistoryReadScope read = points.BeginHistoryRead(token, claimed))

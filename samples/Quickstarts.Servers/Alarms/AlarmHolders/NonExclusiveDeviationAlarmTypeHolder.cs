@@ -16,7 +16,7 @@ namespace Alarms
             SupportedAlarmConditionType alarmConditionType,
             Type controllerType,
             int interval,
-            NodeId setpointNodeId,
+            BaseDataVariableState setpoint,
             bool optional = true,
             double maxShelveTime = AlarmDefines.NORMAL_MAX_TIME_SHELVED,
             bool create = true)
@@ -33,7 +33,7 @@ namespace Alarms
                 maxShelveTime,
                 false)
         {
-            m_setpointNodeId = setpointNodeId;
+            m_setpoint = setpoint;
             if (create)
             {
                 Initialize(ObjectTypes.NonExclusiveDeviationAlarmType, name, maxShelveTime);
@@ -50,7 +50,29 @@ namespace Alarms
             base.Initialize(alarmTypeIdentifier, name, maxTimeShelved);
 
             NonExclusiveDeviationAlarmState alarm = GetAlarm();
-            alarm.SetpointNode!.Value = m_setpointNodeId;
+            alarm.SetpointNode!.Value = m_setpoint.NodeId;
+        }
+
+        /// <inheritdoc/>
+        protected override double HighHighLimit => AlarmDefines.HIGHHIGH_DEVIATION;
+
+        /// <inheritdoc/>
+        protected override double HighLimit => AlarmDefines.HIGH_DEVIATION;
+
+        /// <inheritdoc/>
+        protected override double LowLimit => AlarmDefines.LOW_DEVIATION;
+
+        /// <inheritdoc/>
+        protected override double LowLowLimit => AlarmDefines.LOWLOW_DEVIATION;
+
+        /// <summary>
+        /// Returns the deviation of the source from the setpoint.
+        /// </summary>
+        protected override double GetLimitInput()
+        {
+            return m_setpoint.Value.TryGetValue(out int setpoint)
+                ? base.GetLimitInput() - setpoint
+                : 0;
         }
 
         private NonExclusiveDeviationAlarmState GetAlarm()
@@ -58,6 +80,6 @@ namespace Alarms
             return (NonExclusiveDeviationAlarmState)m_alarm;
         }
 
-        private readonly NodeId m_setpointNodeId;
+        private readonly BaseDataVariableState m_setpoint;
     }
 }
