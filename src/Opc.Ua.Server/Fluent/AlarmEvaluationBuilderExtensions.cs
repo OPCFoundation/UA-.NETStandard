@@ -189,6 +189,33 @@ namespace Opc.Ua.Server.Fluent
         }
 
         /// <summary>
+        /// Lets a function derive the state of the alarm from the monitored variable, for alarms with a logic
+        /// the other methods do not cover.
+        /// </summary>
+        /// <typeparam name="TState">The alarm type.</typeparam>
+        /// <param name="builder">The alarm, with its monitored variable.</param>
+        /// <param name="getState">
+        /// Returns the new state for the value of the variable and the current state. An alarm without limits is
+        /// active in every state other than <see cref="LimitAlarmStates.Inactive"/>. The function runs for each
+        /// change of the variable, unless its quality is bad: then the alarm keeps its state.
+        /// </param>
+        /// <param name="configure">Changes the options.</param>
+        /// <returns>The builder.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="getState"/> is <c>null</c>.</exception>
+        public static IAlarmBuilder<TState> EvaluateState<TState>(
+            this IAlarmBuilder<TState> builder,
+            Func<Variant, LimitAlarmStates, LimitAlarmStates> getState,
+            Action<AlarmEvaluationOptions>? configure = null)
+            where TState : AlarmConditionState
+        {
+            if (getState == null)
+            {
+                throw new ArgumentNullException(nameof(getState));
+            }
+            return builder.Evaluate(configure, (_, _) => new CustomAlarmRule(getState));
+        }
+
+        /// <summary>
         /// Publishes the options on the alarm and registers its evaluation with the node manager.
         /// </summary>
         /// <typeparam name="TState">The alarm type.</typeparam>

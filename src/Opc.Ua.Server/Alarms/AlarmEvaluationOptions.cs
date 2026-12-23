@@ -46,6 +46,12 @@ namespace Opc.Ua.Server.Alarms
         public EventSeverity NormalSeverity { get; set; } = EventSeverity.Low;
 
         /// <summary>
+        /// Gets or sets the function that returns the severity of the active alarm, for severities that depend
+        /// on the state but are not published on the alarm. It replaces <see cref="Severity"/>.
+        /// </summary>
+        public Func<AlarmEvaluation, EventSeverity>? SeveritySelector { get; set; }
+
+        /// <summary>
         /// Gets or sets whether each new active state has to be acknowledged; true by default.
         /// </summary>
         public bool RequireAcknowledgement { get; set; } = true;

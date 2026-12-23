@@ -317,6 +317,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                     ab.Alarm.NodeId.IdentifierAsString,
                     Does.Contain("Root").And.Contain("Trip"));
                 Assert.That(ab.Alarm.TypeDefinitionId, Is.EqualTo(ObjectTypeIds.TripAlarmType));
+                Assert.That(ab.Alarm.EventType!.Value, Is.EqualTo(ObjectTypeIds.TripAlarmType));
                 Assert.That(ab.Alarm.EnabledState!.Id!.Value, Is.True);
                 Assert.That(ab.Alarm.SourceNode!.Value, Is.EqualTo(root.NodeId));
                 Assert.That(ab.Alarm.SourceName!.Value, Is.EqualTo("Root"));

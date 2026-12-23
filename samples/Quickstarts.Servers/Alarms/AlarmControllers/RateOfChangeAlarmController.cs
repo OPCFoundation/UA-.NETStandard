@@ -23,7 +23,7 @@ namespace Alarms
         /// Creates the controller for a variable of the DataType Double.
         /// </summary>
         public RateOfChangeAlarmController(
-            BaseDataVariableState variable,
+            BaseVariableState variable,
             int interval,
             bool isBoolean,
             ITelemetryContext telemetry)
@@ -46,26 +46,17 @@ namespace Alarms
         }
 
         /// <inheritdoc/>
-        public override bool Update(ISystemContext systemContext)
+        protected override void Publish(ISystemContext systemContext)
         {
-            if (!CanSetValue())
-            {
-                return false;
-            }
-
-            int level = 0;
-            bool active = false;
-            GetValue(ref level, ref active);
-
             DateTime now = GetSampleTime();
             // A new cycle starts at 0: added to a very large written value the steps would be lost.
             double value = 0;
             if (m_hasSample)
             {
-                value = m_lastValue + ((level - m_midpoint) * (now - m_lastSample).TotalSeconds);
+                double rate = Level - AlarmDefines.NORMAL_START_VALUE;
+                value = m_lastValue + (rate * (now - m_lastSample).TotalSeconds);
             }
             AddSample(systemContext, value, StatusCodes.Good, now);
-            return true;
         }
 
         /// <summary>

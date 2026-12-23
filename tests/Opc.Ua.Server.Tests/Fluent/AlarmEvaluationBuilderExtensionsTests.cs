@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
@@ -215,6 +216,162 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
+        public async Task FunctionDecidesAboutStateAndSeverityAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            var current = new List<LimitAlarmStates>();
+            AlarmConditionState alarm = manager.Builder.Node(manager.Root.NodeId)
+                .CreateAlarm(new QualifiedName("Alarm", 1), parent => new DiscreteAlarmState(parent))
+                .MonitorVariable(manager.Input)
+                .EvaluateState(
+                    (value, state) =>
+                    {
+                        current.Add(state);
+                        return (LimitAlarmStates)value.GetInt32();
+                    },
+                    o => o.SeveritySelector = e => e.State == LimitAlarmStates.LowLow
+                        ? EventSeverity.Max
+                        : EventSeverity.Medium)
+                .Alarm;
+            manager.Write(manager.Input, new Variant((int)LimitAlarmStates.Inactive));
+            await manager.StartAsync();
+
+            manager.Write(manager.Input, new Variant((int)LimitAlarmStates.High));
+            manager.Write(manager.Input, new Variant((int)LimitAlarmStates.LowLow));
+            manager.Write(manager.Input, new Variant((int)LimitAlarmStates.Inactive), StatusCodes.BadNoData);
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.True, "a bad input keeps the state");
+            manager.Write(manager.Input, new Variant((int)LimitAlarmStates.Inactive));
+
+            Assert.That(
+                manager.Events.Select(e => (e.Active, e.Severity, e.Quality)),
+                Is.EqualTo(new (bool, ushort, StatusCode)[]
+                {
+                    (true, (ushort)EventSeverity.Medium, StatusCodes.Good),
+                    (true, (ushort)EventSeverity.Max, StatusCodes.Good),
+                    (true, (ushort)EventSeverity.Max, StatusCodes.BadNoData),
+                    (false, (ushort)EventSeverity.Low, StatusCodes.Good)
+                }));
+            Assert.That(
+                current,
+                Is.EqualTo(new[]
+                {
+                    LimitAlarmStates.Inactive,
+                    LimitAlarmStates.Inactive,
+                    LimitAlarmStates.High,
+                    LimitAlarmStates.LowLow
+                }));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task PublishedSeverityReplacesTheSelectedOneAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            CreateLimitAlarm(manager)
+                .WithSeverities(highHigh: EventSeverity.Max)
+                .EvaluateLimits(o => o.SeveritySelector = _ => EventSeverity.Medium);
+            await manager.StartAsync();
+
+            manager.Write(manager.Input, new Variant(75.0));
+            manager.Write(manager.Input, new Variant(95.0));
+
+            Assert.That(
+                manager.Events.Select(e => e.Severity),
+                Is.EqualTo(new[] { (ushort)EventSeverity.Medium, (ushort)EventSeverity.Max }));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task ChangeOfTheSetpointIsReportedWithItsOwnTimeAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var manager = new AlarmTestManager(clock);
+            manager.Write(manager.Input, new Variant(50.0));
+            manager.Write(manager.Reference, new Variant(50.0));
+            CreateLimitAlarm(manager).EvaluateDeviation(manager.Reference);
+            await manager.StartAsync();
+
+            clock.Advance(TimeSpan.FromMinutes(1));
+            manager.Write(manager.Reference, new Variant(-50.0));
+
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            Assert.That(manager.Events[0].Time, Is.EqualTo((DateTimeUtc)clock.GetUtcNow().UtcDateTime));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task AlarmOfTheAddressSpaceIsEvaluatedInItsPlaceAsync(bool hasCondition)
+        {
+            NodeId referenceTypeId = hasCondition ? ReferenceTypeIds.HasCondition : ReferenceTypeIds.HasComponent;
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            var source = new BaseDataVariableState(manager.Root)
+            {
+                NodeId = new NodeId("Source", 1),
+                BrowseName = new QualifiedName("Source", 1),
+                DataType = DataTypeIds.Double,
+                ReferenceTypeId = ReferenceTypeIds.HasComponent,
+                WrappedValue = new Variant(0.0)
+            };
+            manager.Builder.Add(source, manager.Root.NodeId);
+            var alarm = new OffNormalAlarmState(source);
+            var alarmId = new NodeId("Source.Alarm", 1);
+            alarm.Create(
+                manager.SystemContext, alarmId, new QualifiedName("Alarm", 1), new LocalizedText("Alarm"), true);
+            alarm.ReferenceTypeId = referenceTypeId;
+
+            IAlarmBuilder<OffNormalAlarmState> builder = manager.Builder.Add(alarm, source.NodeId).AsAlarm()
+                .MonitorVariable(source)
+                .EvaluateOffNormal(new Variant(0.0));
+            await manager.Builder.RegisterAuthoredNodesAsync((node, _) =>
+            {
+                manager.AddNode(node);
+                return default;
+            });
+            await manager.StartAsync();
+            manager.Write(source, new Variant(1.0));
+
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            Assert.That(manager.Events[0].Active, Is.True);
+            Assert.That(builder.Alarm, Is.SameAs(alarm));
+            Assert.That(builder.Done().Node, Is.SameAs(alarm));
+            Assert.That(alarm.NodeId, Is.EqualTo(alarmId));
+            Assert.That(alarm.ReferenceTypeId, Is.EqualTo(referenceTypeId));
+            Assert.That(alarm.SourceNode!.Value, Is.EqualTo(source.NodeId));
+            Assert.That(alarm.SourceName!.Value, Is.EqualTo("Source"));
+            Assert.That(alarm.EventType!.Value, Is.EqualTo(ObjectTypeIds.OffNormalAlarmType));
+            Assert.That(
+                source.ReferenceExists(ReferenceTypeIds.HasCondition, false, alarmId),
+                Is.EqualTo(!hasCondition),
+                "the place of the alarm already is the reference");
+            Assert.That(
+                source.ReferenceExists(ReferenceTypeIds.HasEventSource, false, source.NodeId),
+                Is.False,
+                "a variable is not its own event source");
+            Assert.That(manager.Root.EventNotifier & EventNotifiers.SubscribeToEvents, Is.Not.Zero);
+
+            await manager.DeleteAddressSpaceAsync();
+            Assert.That(alarm.EnabledState!.Id!.Value, Is.False);
+            Assert.That(manager.Root.EventNotifier & EventNotifiers.SubscribeToEvents, Is.Zero);
+        }
+
+        [Test]
+        public void AsAlarmNeedsAParent()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            var alarm = new OffNormalAlarmState(null);
+            alarm.Create(
+                manager.SystemContext,
+                new NodeId("Alarm", 1),
+                new QualifiedName("Alarm", 1),
+                new LocalizedText("Alarm"),
+                true);
+
+            AssertFails(() => manager.Builder.AddRoot(alarm).AsAlarm(), StatusCodes.BadInvalidState);
+            Assert.That(() => ((INodeBuilder<OffNormalAlarmState>)null!).AsAlarm(), Throws.ArgumentNullException);
+        }
+
+        [Test]
         public async Task OnDelayNeedsAContinuousAlarmStateAsync()
         {
             var clock = new FakeTimeProvider();
@@ -374,6 +531,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                         o.BranchPolicy = AlarmBranchPolicy.UnacknowledgedStates;
                     }),
                     StatusCodes.BadConfigurationError);
+                Assert.That(() => builder.EvaluateState(null!), Throws.ArgumentNullException);
                 Assert.That(
                     () => builder.EvaluateRateOfChange(TimeSpan.Zero),
                     Throws.TypeOf<ArgumentOutOfRangeException>());

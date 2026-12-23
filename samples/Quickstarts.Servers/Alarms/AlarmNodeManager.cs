@@ -53,8 +53,15 @@ namespace Alarms
     }
 
     /// <summary>
-    /// A node manager for a server that exposes several variables.
+    /// A node manager with one instance of each alarm type, driven by simulated sources that clients can
+    /// write too.
     /// </summary>
+    /// <remarks>
+    /// The alarms are declared with the fluent alarm builder, which evaluates them when their source changes
+    /// and reports their events. This class adds the simulation, the texts and severities, and the maintenance
+    /// mode. Test configurations refer to the nodes by their string identifiers, so the nodes are created
+    /// here instead of with the Add methods of the builder that assign an identifier.
+    /// </remarks>
     public class AlarmNodeManager : FluentNodeManagerBase
     {
         /// <summary>
@@ -76,18 +83,13 @@ namespace Alarms
             ApplicationConfiguration configuration,
             string[] namespaceUris,
             int simulationInterval)
-            : base(
-                  server,
-                  configuration,
-                  server.Telemetry.CreateLogger<AlarmNodeManager>(),
-                  namespaceUris)
+            : base(server, configuration, server.Telemetry.CreateLogger<AlarmNodeManager>(), namespaceUris)
         {
             if (simulationInterval <= 0)
             {
                 throw new ArgumentOutOfRangeException(nameof(simulationInterval));
             }
             m_simulationInterval = simulationInterval;
-            m_logger.CreatedAlarmNodeManager();
         }
 
         /// <summary>
@@ -95,1262 +97,565 @@ namespace Alarms
         /// </summary>
         public const int DefaultSimulationInterval = 1000;
 
-        /// <summary>
-        /// An overrideable version of the Dispose.
-        /// </summary>
+        /// <inheritdoc/>
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
-                // The simulation lease owns the timer and releases it from
-                // DeleteAddressSpaceAsync, which MasterNodeManager.ShutdownAsync
-                // calls before disposing its managers. This stays as the backstop
-                // for the direct-construction path, where nothing deletes the
-                // address space first. DisposeTimer nulls the field, so running
-                // on both paths is harmless.
-                DisposeTimer();
-                m_suppressionEngine?.Dispose();
-                m_suppressionEngine = null;
-
-                m_logger.DisposedAlarmNodeManager();
+                m_suppressionEngine.Dispose();
             }
             base.Dispose(disposing);
         }
 
-        /// <summary>
-        /// Does any initialization required before the address space can be used.
-        /// </summary>
-        /// <remarks>
-        /// The externalReferences is an out parameter that allows the node manager to link to nodes
-        /// in other node managers. For example, the 'Objects' node is managed by the server node manager (ServerNodeManager) and
-        /// should have a reference to the root folder node(s) exposed by this node manager.
-        /// </remarks>
-        /// <exception cref="InvalidOperationException">The Alarms.AlarmController type could not be found.</exception>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        /// <inheritdoc/>
+        protected override ValueTask ConfigureAsync(
+            INodeManagerBuilder builder, CancellationToken cancellationToken = default)
         {
-            if (!externalReferences.TryGetValue(
-                ObjectIds.ObjectsFolder,
-                out IList<IReference>? references))
+            FolderState folder = AddFolder(builder);
+            IVariableBuilder<int> analog = AddSource<int>(
+                builder, folder, "AnalogSource", DataTypeIds.Int32, AlarmDefines.NORMAL_START_VALUE);
+            IVariableBuilder<bool> boolean = AddSource<bool>(
+                builder, folder, "BooleanSource", DataTypeIds.Boolean, false);
+            IVariableBuilder<double> rate = AddSource<double>(
+                builder, folder, "RateSource", DataTypeIds.Double, 0.0);
+            IVariableBuilder<int> setpoint = AddSource<int>(
+                builder, folder, "SetpointSource", DataTypeIds.Int32, AlarmDefines.NORMAL_START_VALUE);
+            IVariableBuilder<int> target = AddSource<int>(
+                builder, folder, "TargetValueNodeId", DataTypeIds.Int32, AlarmDefines.NORMAL_START_VALUE);
+            IVariableBuilder<bool> maintenance = AddSource<bool>(
+                builder, folder, "MaintenanceMode", DataTypeIds.Boolean, false);
+            AlarmGroupState group = AddAlarmGroup(builder, folder);
+
+            // The sources step alike, so all alarms change their state on the same step.
+            var analogController = new AlarmController(
+                analog.Node, m_simulationInterval, false, Server.Telemetry);
+            var booleanController = new AlarmController(
+                boolean.Node, m_simulationInterval, true, Server.Telemetry);
+            var rateController = new RateOfChangeAlarmController(
+                rate.Node, m_simulationInterval, false, Server.Telemetry);
+            AlarmController[] controllers = [analogController, booleanController, rateController];
+
+            Action<AlarmEvaluationOptions> analogEvents = ReportWith(
+                () => "Alarm Event Value = " + analog.Node.Value);
+            Action<AlarmEvaluationOptions> rateEvents = ReportWith(
+                () => "Alarm Event Value = " + rate.Node.Value);
+            Action<AlarmEvaluationOptions> booleanEvents = ReportWith(() => string.Format(
+                CultureInfo.InvariantCulture,
+                "Discrete Alarm analog value = {0}, active = {1}",
+                booleanController.Level,
+                booleanController.IsActive));
+
+            AddLevelAlarm(BrowseNames.ExclusiveLevelAlarmType, new ExclusiveLevelAlarmState(analog.Node))
+                .EvaluateLimits(analogEvents);
+            AddAcknowledgeableCondition(builder, analog.Node);
+            var branching = new BranchingAlarmState(analog.Node);
+            AddLevelAlarm(BrowseNames.NonExclusiveLevelAlarmType, branching).EvaluateLimits(options =>
             {
-                externalReferences[ObjectIds.ObjectsFolder] = references = [];
+                analogEvents(options);
+                options.BranchPolicy = AlarmBranchPolicy.UnacknowledgedStates;
+                options.MaxBranches = 100;
+            });
+            AddAlarm(BrowseNames.OffNormalAlarmType, new OffNormalAlarmState(boolean.Node))
+                .EvaluateState((_, _) => GetState(booleanController.Level), booleanEvents);
+            AddAlarm(BrowseNames.AlarmConditionType, new AlarmConditionState(Server.Telemetry, analog.Node))
+                .EvaluateState((value, _) => GetState(value), analogEvents);
+            AddAlarm(BrowseNames.DiscrepancyAlarmType, new DiscrepancyAlarmState(analog.Node))
+                .ConfigureAlarm(alarm => alarm.TargetValueNode!.Value = target.Node.NodeId)
+                .EvaluateState((value, _) => GetState(value), analogEvents);
+            AddLevelAlarm(BrowseNames.LimitAlarmType, new LimitAlarmState(analog.Node))
+                .EvaluateLimits(analogEvents);
+            AddLevelAlarm(BrowseNames.ExclusiveLimitAlarmType, new ExclusiveLimitAlarmState(analog.Node))
+                .EvaluateLimits(analogEvents);
+            AddDeviationAlarm(BrowseNames.ExclusiveDeviationAlarmType, new ExclusiveDeviationAlarmState(analog.Node));
+            AddRateAlarm(BrowseNames.ExclusiveRateOfChangeAlarmType, new ExclusiveRateOfChangeAlarmState(rate.Node));
+            AddLevelAlarm(BrowseNames.NonExclusiveLimitAlarmType, new NonExclusiveLimitAlarmState(analog.Node))
+                .EvaluateLimits(analogEvents);
+            AddDeviationAlarm(
+                BrowseNames.NonExclusiveDeviationAlarmType, new NonExclusiveDeviationAlarmState(analog.Node));
+            AddRateAlarm(
+                BrowseNames.NonExclusiveRateOfChangeAlarmType, new NonExclusiveRateOfChangeAlarmState(rate.Node));
+            AddAlarm(BrowseNames.DiscreteAlarmType, new DiscreteAlarmState(boolean.Node))
+                .EvaluateState((_, _) => GetState(booleanController.Level), booleanEvents);
+            AddAlarm(BrowseNames.SystemOffNormalAlarmType, new SystemOffNormalAlarmState(boolean.Node))
+                .EvaluateState((_, _) => GetState(booleanController.Level), booleanEvents);
+
+            AddMethod(builder, folder, "Start", call => Start(call, branch: false));
+            AddMethod(builder, folder, "StartBranch", call => Start(call, branch: true));
+            AddMethod(builder, folder, "End", _ => End());
+
+            analog.OnWrite(value => Synchronized(() => analogController.ManualWrite(value)));
+            boolean.OnWrite(value => Synchronized(() => booleanController.ManualWrite(value)));
+            rate.OnWrite(OnWriteRateAsync);
+            maintenance.OnWrite(SetMaintenanceMode);
+            m_suppressionEngine.RegisterSuppressionGroup(group, () => m_maintenanceMode, m_alarms);
+
+            // Looks more often than the sources step, so that all of them step on time.
+            builder.Simulation(TimeSpan.FromMilliseconds(100)).OnTick((context, _) =>
+                Synchronized(() => Array.ForEach(controllers, controller => controller.Update(context))));
+            return default;
+
+            IAlarmBuilder<TState> AddAlarm<TState>(string typeName, TState alarm)
+                where TState : AlarmConditionState
+            {
+                return this.AddAlarm(builder, group, typeName, alarm);
             }
 
-            FolderState? alarmsFolder = null;
-            MethodState? startMethod = null;
-            MethodState? startBranchMethod = null;
-            MethodState? endMethod = null;
-            try
+            IAlarmBuilder<TState> AddLevelAlarm<TState>(string typeName, TState alarm)
+                where TState : LimitAlarmState
             {
-                const string alarmsName = "Alarms";
-                const string alarmsNodeName = alarmsName;
+                return WithLimits(
+                    AddAlarm(typeName, alarm),
+                    AlarmDefines.HIGHHIGH_ALARM,
+                    AlarmDefines.HIGH_ALARM,
+                    AlarmDefines.LOW_ALARM,
+                    AlarmDefines.LOWLOW_ALARM);
+            }
 
-                Type alarmControllerType = Type.GetType("Alarms.AlarmController") ??
-                    throw new InvalidOperationException(
-                        "Alarms.AlarmController type not found.");
-                int interval = m_simulationInterval;
-                string intervalString = interval.ToString(CultureInfo.InvariantCulture);
+            void AddDeviationAlarm<TState>(string typeName, TState alarm)
+                where TState : LimitAlarmState
+            {
+                WithLimits(
+                    AddAlarm(typeName, alarm),
+                    AlarmDefines.HIGHHIGH_DEVIATION,
+                    AlarmDefines.HIGH_DEVIATION,
+                    AlarmDefines.LOW_DEVIATION,
+                    AlarmDefines.LOWLOW_DEVIATION).EvaluateDeviation(setpoint.Node, analogEvents);
+            }
 
-                int conditionTypeIndex = 0;
+            void AddRateAlarm<TState>(string typeName, TState alarm)
+                where TState : LimitAlarmState
+            {
+                // The controller knows the exact time between two samples, EvaluateRateOfChange would
+                // sample the source with a timer of its own.
+                WithLimits(
+                    AddAlarm(typeName, alarm),
+                    AlarmDefines.HIGHHIGH_RATE,
+                    AlarmDefines.HIGH_RATE,
+                    AlarmDefines.LOW_RATE,
+                    AlarmDefines.LOWLOW_RATE).EvaluateState(
+                        (_, _) => AlarmLimitEvaluator.GetState(alarm, rateController.RateOfChange), rateEvents);
+            }
 
-                alarmsFolder = CreateFolder(null, alarmsNodeName, alarmsName);
-                alarmsFolder.AddReference(
-                    ReferenceTypeIds.Organizes,
-                    true,
-                    ObjectIds.ObjectsFolder);
-                references.Add(
-                    new NodeStateReference(
-                        ReferenceTypeIds.Organizes,
-                        false,
-                        alarmsFolder.NodeId));
-                alarmsFolder.EventNotifier = EventNotifiers.SubscribeToEvents;
-                await AddRootNotifierAsync(alarmsFolder, cancellationToken).ConfigureAwait(false);
-
-                const string startMethodName = "Start";
-                const string startMethodNodeName = alarmsNodeName + "." + startMethodName;
-                startMethod = AlarmHelpers.CreateMethod(
-                    alarmsFolder,
-                    NamespaceIndex,
-                    startMethodNodeName,
-                    startMethodName);
-                AlarmHelpers.AddStartInputParameters(startMethod, NamespaceIndex);
-                startMethod.OnCall = MethodCall.FromSync(OnStart);
-
-                const string startBranchMethodName = "StartBranch";
-                const string startBranchMethodNodeName = alarmsNodeName +
-                    "." +
-                    startBranchMethodName;
-                startBranchMethod = AlarmHelpers.CreateMethod(
-                    alarmsFolder,
-                    NamespaceIndex,
-                    startBranchMethodNodeName,
-                    startBranchMethodName);
-                AlarmHelpers.AddStartInputParameters(startBranchMethod, NamespaceIndex);
-                startBranchMethod.OnCall
-                    = MethodCall.FromSync(OnStartBranch);
-
-                const string endMethodName = "End";
-                const string endMethodNodeName = alarmsNodeName + "." + endMethodName;
-                endMethod = AlarmHelpers.CreateMethod(
-                    alarmsFolder,
-                    NamespaceIndex,
-                    endMethodNodeName,
-                    endMethodName);
-                endMethod.OnCall = MethodCall.FromSync(OnEnd);
-
-                const string analogTriggerName = "AnalogSource";
-                const string analogTriggerNodeName = alarmsNodeName + "." + analogTriggerName;
-                BaseDataVariableState analogTrigger = AlarmHelpers.CreateVariable(
-                    alarmsFolder,
-                    NamespaceIndex,
-                    analogTriggerNodeName,
-                    analogTriggerName);
-                analogTrigger.OnWrite(OnWriteAlarmTrigger);
-                var analogAlarmController = (AlarmController)
-                    Activator.CreateInstance(
-                        alarmControllerType,
-                        analogTrigger,
-                        interval,
-                        false,
-                        Server.Telemetry)!;
-                var analogSourceController = new SourceController(
-                    analogTrigger,
-                    analogAlarmController);
-                m_triggerMap.Add("Analog", analogSourceController);
-
-                const string booleanTriggerName = "BooleanSource";
-                const string booleanTriggerNodeName = alarmsNodeName + "." + booleanTriggerName;
-                BaseDataVariableState booleanTrigger = AlarmHelpers.CreateVariable(
-                    alarmsFolder,
-                    NamespaceIndex,
-                    booleanTriggerNodeName,
-                    booleanTriggerName,
-                    boolValue: true);
-                booleanTrigger.OnWrite(OnWriteAlarmTrigger);
-                var booleanAlarmController = (AlarmController)
-                    Activator.CreateInstance(
-                        alarmControllerType,
-                        booleanTrigger,
-                        interval,
-                        true,
-                        Server.Telemetry)!;
-                var booleanSourceController = new SourceController(
-                    booleanTrigger,
-                    booleanAlarmController);
-                m_triggerMap.Add("Boolean", booleanSourceController);
-
-                // The value of the analog source changes at a constant rate, so the
-                // RateOfChange alarms have a source of their own.
-                const string rateTriggerName = "RateSource";
-                const string rateTriggerNodeName = alarmsNodeName + "." + rateTriggerName;
-                BaseDataVariableState rateTrigger = AlarmHelpers.CreateVariable(
-                    alarmsFolder,
-                    NamespaceIndex,
-                    rateTriggerNodeName,
-                    rateTriggerName,
-                    DataTypes.Double);
-                rateTrigger.Value = 0.0;
-                rateTrigger.OnWrite(OnWriteRateSourceAsync);
-                var rateSourceController = new SourceController(
-                    rateTrigger,
-                    new RateOfChangeAlarmController(rateTrigger, interval, false, Server.Telemetry));
-                m_triggerMap.Add("Rate", rateSourceController);
-
-                const string setpointSourceName = "SetpointSource";
-                const string setpointSourceNodeName =
-                    alarmsNodeName +
-                    "." +
-                    setpointSourceName;
-                BaseDataVariableState setpointSource = AlarmHelpers.CreateVariable(
-                    alarmsFolder,
-                    NamespaceIndex,
-                    setpointSourceNodeName,
-                    setpointSourceName);
-                setpointSource.OnWrite(OnWriteSetpoint);
-
-                const string discrepancyTargetSourceName = AlarmDefines.DISCREPANCY_TARGET_NAME;
-                const string discrepancyTargetSourceNodeName =
-                    alarmsNodeName +
-                    "." +
-                    discrepancyTargetSourceName;
-                BaseDataVariableState discrepancyTargetSource = AlarmHelpers.CreateVariable(
-                    alarmsFolder,
-                    NamespaceIndex,
-                    discrepancyTargetSourceNodeName,
-                    discrepancyTargetSourceName);
-
-                AlarmHolder mandatoryExclusiveLevel = new ExclusiveLevelHolder(
-                    this,
-                    analogTrigger,
-                    analogSourceController,
-                    intervalString,
-                    GetSupportedAlarmConditionType(ref conditionTypeIndex),
-                    alarmControllerType,
-                    interval,
-                    optional: true);
-
-                m_alarms.Add(mandatoryExclusiveLevel.AlarmNodeName, mandatoryExclusiveLevel);
-
-                AlarmHolder acknowledgeableCondition = new AcknowledgeableConditionHolder(
-                    this,
-                    analogTrigger,
-                    analogSourceController,
-                    intervalString,
-                    GetSupportedAlarmConditionType(ref conditionTypeIndex),
-                    alarmControllerType,
-                    interval);
-                m_alarms.Add(
-                    acknowledgeableCondition.AlarmNodeName,
-                    acknowledgeableCondition);
-
-                AlarmHolder mandatoryNonExclusiveLevel = new NonExclusiveLevelHolder(
-                    this,
-                    analogTrigger,
-                    analogSourceController,
-                    intervalString,
-                    GetSupportedAlarmConditionType(ref conditionTypeIndex),
-                    alarmControllerType,
-                    interval,
-                    optional: true);
-                m_alarms.Add(
-                    mandatoryNonExclusiveLevel.AlarmNodeName,
-                    mandatoryNonExclusiveLevel);
-
-                AlarmHolder offNormal = new OffNormalAlarmTypeHolder(
-                    this,
-                    booleanTrigger,
-                    booleanSourceController,
-                    intervalString,
-                    GetSupportedAlarmConditionType(ref conditionTypeIndex),
-                    alarmControllerType,
-                    interval,
-                    optional: true);
-                m_alarms.Add(offNormal.AlarmNodeName, offNormal);
-
-                AlarmHolder alarmCondition = new AlarmConditionHolder(
-                    this,
-                    analogTrigger,
-                    analogSourceController,
-                    intervalString,
-                    GetSupportedAlarmConditionType(ref conditionTypeIndex),
-                    alarmControllerType,
-                    interval,
-                    optional: true);
-                m_alarms.Add(alarmCondition.AlarmNodeName, alarmCondition);
-
-                AlarmHolder discrepancyAlarm = new DiscrepancyAlarmTypeHolder(
-                    this,
-                    analogTrigger,
-                    analogSourceController,
-                    intervalString,
-                    GetSupportedAlarmConditionType(ref conditionTypeIndex),
-                    alarmControllerType,
-                    interval,
-                    discrepancyTargetSource.NodeId,
-                    optional: true);
-                m_alarms.Add(discrepancyAlarm.AlarmNodeName, discrepancyAlarm);
-
-                AlarmHolder limitAlarm = new LimitAlarmHolder(
-                    this,
-                    analogTrigger,
-                    analogSourceController,
-                    intervalString,
-                    GetSupportedAlarmConditionType(ref conditionTypeIndex),
-                    alarmControllerType,
-                    interval,
-                    optional: true);
-                m_alarms.Add(limitAlarm.AlarmNodeName, limitAlarm);
-
-                AlarmHolder exclusiveLimitAlarm = new ExclusiveLimitAlarmHolder(
-                    this,
-                    analogTrigger,
-                    analogSourceController,
-                    intervalString,
-                    GetSupportedAlarmConditionType(ref conditionTypeIndex),
-                    alarmControllerType,
-                    interval,
-                    optional: true);
-                m_alarms.Add(exclusiveLimitAlarm.AlarmNodeName, exclusiveLimitAlarm);
-
-                AlarmHolder exclusiveDeviationAlarm = new ExclusiveDeviationAlarmTypeHolder(
-                    this,
-                    analogTrigger,
-                    analogSourceController,
-                    intervalString,
-                    GetSupportedAlarmConditionType(ref conditionTypeIndex),
-                    alarmControllerType,
-                    interval,
-                    setpointSource,
-                    optional: true);
-                m_alarms.Add(exclusiveDeviationAlarm.AlarmNodeName, exclusiveDeviationAlarm);
-
-                AlarmHolder exclusiveRateOfChangeAlarm = new ExclusiveRateOfChangeAlarmTypeHolder(
-                    this,
-                    rateTrigger,
-                    rateSourceController,
-                    intervalString,
-                    GetSupportedAlarmConditionType(ref conditionTypeIndex),
-                    alarmControllerType,
-                    interval,
-                    optional: true);
-                m_alarms.Add(exclusiveRateOfChangeAlarm.AlarmNodeName, exclusiveRateOfChangeAlarm);
-
-                AlarmHolder nonExclusiveLimitAlarm = new NonExclusiveLimitAlarmHolder(
-                    this,
-                    analogTrigger,
-                    analogSourceController,
-                    intervalString,
-                    GetSupportedAlarmConditionType(ref conditionTypeIndex),
-                    alarmControllerType,
-                    interval,
-                    optional: true);
-                m_alarms.Add(nonExclusiveLimitAlarm.AlarmNodeName, nonExclusiveLimitAlarm);
-
-                AlarmHolder nonExclusiveDeviationAlarm = new NonExclusiveDeviationAlarmTypeHolder(
-                    this,
-                    analogTrigger,
-                    analogSourceController,
-                    intervalString,
-                    GetSupportedAlarmConditionType(ref conditionTypeIndex),
-                    alarmControllerType,
-                    interval,
-                    setpointSource,
-                    optional: true);
-                m_alarms.Add(nonExclusiveDeviationAlarm.AlarmNodeName, nonExclusiveDeviationAlarm);
-
-                AlarmHolder nonExclusiveRateOfChangeAlarm = new NonExclusiveRateOfChangeAlarmTypeHolder(
-                    this,
-                    rateTrigger,
-                    rateSourceController,
-                    intervalString,
-                    GetSupportedAlarmConditionType(ref conditionTypeIndex),
-                    alarmControllerType,
-                    interval,
-                    optional: true);
-                m_alarms.Add(
-                    nonExclusiveRateOfChangeAlarm.AlarmNodeName,
-                    nonExclusiveRateOfChangeAlarm);
-
-                AlarmHolder discreteAlarm = new DiscreteAlarmHolder(
-                    this,
-                    booleanTrigger,
-                    booleanSourceController,
-                    intervalString,
-                    GetSupportedAlarmConditionType(ref conditionTypeIndex),
-                    alarmControllerType,
-                    interval,
-                    optional: true);
-                m_alarms.Add(discreteAlarm.AlarmNodeName, discreteAlarm);
-
-                AlarmHolder systemOffNormalAlarm = new SystemOffNormalAlarmTypeHolder(
-                    this,
-                    booleanTrigger,
-                    booleanSourceController,
-                    intervalString,
-                    GetSupportedAlarmConditionType(ref conditionTypeIndex),
-                    alarmControllerType,
-                    interval,
-                    optional: true);
-                m_alarms.Add(systemOffNormalAlarm.AlarmNodeName, systemOffNormalAlarm);
-
-                // Set up the alarm group + suppression engine demo. The
-                // analog alarms are added to an AlarmGroupState and a
-                // MaintenanceMode boolean is registered as the
-                // suppression source. When the source flips true, the
-                // engine suppresses every alarm member; when it flips
-                // back to false the suppression clears automatically.
-                m_analogGroup = CreateAlarmGroup(alarmsFolder, "AnalogGroup");
-                foreach (AlarmHolder holder in m_alarms.Values)
+            ServiceResult Start(MethodCall call, bool branch)
+            {
+                if (!call.InputArguments[0].TryGetValue(out uint seconds))
                 {
-                    if (holder.Alarm is AlarmConditionState alarmState)
+                    return StatusCodes.BadInvalidArgument;
+                }
+                return Synchronized(() =>
+                {
+                    branching.ClearBranches();
+                    branching.Branching = branch;
+                    foreach (AlarmController controller in controllers)
                     {
-                        m_analogGroup.AddMember(alarmState);
+                        controller.Start(seconds);
+                        controller.Update(SystemContext);
                     }
+                });
+            }
+
+            ServiceResult End()
+            {
+                return Synchronized(() =>
+                {
+                    branching.ClearBranches();
+                    Array.ForEach(controllers, controller => controller.Stop());
+                });
+            }
+
+            ValueTask<AttributeWriteResult> OnWriteRateAsync(
+                NodeCallbackContext context, BaseVariableState node, ValueWriteRequest request)
+            {
+                if (!request.Value.TryGetValue(out double value) || double.IsNaN(value) || double.IsInfinity(value))
+                {
+                    // The rate of this and of all following samples would be undefined.
+                    return new ValueTask<AttributeWriteResult>(StatusCodes.BadOutOfRange);
                 }
 
-                m_maintenanceMode = AlarmHelpers.CreateVariable(
-                    alarmsFolder,
-                    NamespaceIndex,
-                    alarmsNodeName + ".MaintenanceMode",
-                    "MaintenanceMode",
-                    boolValue: true);
-                m_maintenanceMode.OnWrite(OnMaintenanceModeWritten);
-
-                m_suppressionEngine = new AlarmSuppressionEngine();
-                m_suppressionEngine.RegisterSuppressionGroup(
-                    m_analogGroup.State,
-                    () => m_maintenanceMode != null &&
-                        m_maintenanceMode.Value.TryGetValue(out bool b) &&
-                        b,
-                    [.. GetAlarmStates()]);
-
-                await AddPredefinedNodeAsync(alarmsFolder, cancellationToken).ConfigureAwait(false);
-
-                // ownership transferred to predefined nodes
-                alarmsFolder = null;
-                startMethod = null;
-                startBranchMethod = null;
-                endMethod = null;
-
+                // The controller publishes the value, with the timestamp it calculates the rate with.
+                Synchronized(() => rateController.AddManualSample(SystemContext, value, request.StatusCode));
+                return new ValueTask<AttributeWriteResult>(
+                    new AttributeWriteResult(ServiceResult.Good) { SuppressCacheUpdate = true });
             }
-            catch (Exception e)
-            {
-                m_logger.ErrorCreatingAddressSpace(e);
-            }
+        }
 
-            // Deliberately outside the catch above. That catch swallows everything so a
-            // sample server still comes up with a partial address space, which is a
-            // reasonable trade for node construction and the wrong one for sealing: a
-            // swallowed seal failure would leave a manager that looks built but has
-            // activated none of its behaviors.
-            //
-            // The simulation timer is a resource with a lifetime, so it is attached as a
-            // manager-scoped behavior instead of being started by hand. Sealing activates
-            // it, and the lease returned here is what stops it again — released in
-            // reverse order with every other behavior when the address space is deleted,
-            // rather than depending on Dispose remembering to.
-            NodeManagerBuilder builder = CreateFluentBuilder(NamespaceIndex);
-            builder.Attach((_, _) =>
+        private FolderState AddFolder(INodeManagerBuilder builder)
+        {
+            var folder = new FolderState(null)
             {
-                StartTimer();
-                m_allowEntry = true;
-                return new ValueTask<IAsyncDisposable?>(new SimulationLease(this));
-            });
+                SymbolicName = "Alarms",
+                ReferenceTypeId = ReferenceTypeIds.Organizes,
+                TypeDefinitionId = ObjectTypeIds.FolderType,
+                NodeId = new NodeId("Alarms", NamespaceIndex),
+                BrowseName = new QualifiedName("Alarms", NamespaceIndex),
+                DisplayName = new LocalizedText("en", "Alarms")
+            };
+            EnableModelChangeTrackingFor(folder);
+            return builder.Add(folder).Node;
+        }
 
-            await builder.SealAsync(cancellationToken).ConfigureAwait(false);
+        private AlarmGroupState AddAlarmGroup(INodeManagerBuilder builder, FolderState folder)
+        {
+            var group = new AlarmGroupState(folder)
+            {
+                SymbolicName = "AnalogGroup",
+                ReferenceTypeId = ReferenceTypeIds.HasComponent,
+                TypeDefinitionId = ObjectTypeIds.AlarmGroupType,
+                NodeId = new NodeId("Alarms.AnalogGroup", NamespaceIndex),
+                BrowseName = new QualifiedName("AnalogGroup", NamespaceIndex),
+                DisplayName = new LocalizedText("en", "AnalogGroup")
+            };
+            EnableModelChangeTrackingFor(group);
+            return builder.Add(group, folder.NodeId).Node;
         }
 
         /// <summary>
-        /// Owns the alarm simulation timer for as long as the address space lives.
+        /// Adds a variable that clients can write.
         /// </summary>
-        private sealed class SimulationLease : IAsyncDisposable
+        /// <typeparam name="TValue">The type of the value.</typeparam>
+        private IVariableBuilder<TValue> AddSource<TValue>(
+            INodeManagerBuilder builder, FolderState folder, string name, NodeId dataType, Variant value)
         {
-            public SimulationLease(AlarmNodeManager owner)
-            {
-                m_owner = owner;
-            }
-
-            public ValueTask DisposeAsync()
-            {
-                // Disposing the timer is the stop: no further callback is scheduled.
-                // m_allowEntry is not touched here — it is a reentrancy guard that every
-                // pass re-arms on its way out, so clearing it would neither stop a pass
-                // already running nor stay cleared.
-                m_owner.DisposeTimer();
-                return default;
-            }
-
-            private readonly AlarmNodeManager m_owner;
+            return builder.Add(
+                new BaseDataVariableState(folder)
+                {
+                    SymbolicName = name,
+                    ReferenceTypeId = ReferenceTypeIds.Organizes,
+                    TypeDefinitionId = VariableTypeIds.BaseDataVariableType,
+                    NodeId = new NodeId("Alarms." + name, NamespaceIndex),
+                    BrowseName = new QualifiedName(name, NamespaceIndex),
+                    DisplayName = new LocalizedText("en", name),
+                    WriteMask = AttributeWriteMask.DisplayName | AttributeWriteMask.Description,
+                    UserWriteMask = AttributeWriteMask.DisplayName | AttributeWriteMask.Description,
+                    DataType = dataType,
+                    ValueRank = ValueRanks.Scalar,
+                    AccessLevel = AccessLevels.CurrentReadOrWrite,
+                    UserAccessLevel = AccessLevels.CurrentReadOrWrite,
+                    Value = value,
+                    Timestamp = DateTime.UtcNow
+                },
+                folder.NodeId).AsVariable<TValue>();
         }
 
         /// <summary>
-        /// Creates an <see cref="AlarmGroupState"/> inside the given
-        /// folder and wraps it in an <see cref="AlarmGroup"/> helper.
+        /// Adds a method that controls the simulation. The Start methods take the runtime.
         /// </summary>
-        private AlarmGroup CreateAlarmGroup(FolderState parent, string name)
+        private void AddMethod(
+            INodeManagerBuilder builder, FolderState folder, string name, Func<MethodCall, ServiceResult> handler)
         {
-            var state = new AlarmGroupState(parent)
+            string id = "Alarms." + name;
+            var method = new MethodState(folder)
             {
                 SymbolicName = name,
                 ReferenceTypeId = ReferenceTypeIds.HasComponent,
-                TypeDefinitionId = ObjectTypeIds.AlarmGroupType,
-                NodeId = new NodeId(parent.NodeId.IdentifierAsString + "." + name, NamespaceIndex),
-                BrowseName = new QualifiedName(name, NamespaceIndex),
-                DisplayName = new LocalizedText("en", name)
-            };
-            parent.AddChild(state);
-
-            // Opt the group + its parent into NodeVersion-based model
-            // change tracking so any future Create/DeleteNodeAsync on
-            // members of the group emits a GeneralModelChangeEvent.
-            EnableModelChangeTrackingFor(state);
-            EnableModelChangeTrackingFor(parent);
-
-            return new AlarmGroup(state);
-        }
-
-        /// <summary>
-        /// Returns every <see cref="AlarmConditionState"/> instance the
-        /// node manager currently owns; used to register the suppression
-        /// engine members.
-        /// </summary>
-        private IEnumerable<AlarmConditionState> GetAlarmStates()
-        {
-            foreach (AlarmHolder holder in m_alarms.Values)
-            {
-                if (holder.Alarm is AlarmConditionState alarm)
-                {
-                    yield return alarm;
-                }
-            }
-        }
-
-        /// <summary>
-        /// Re-evaluates the suppression engine whenever the
-        /// <c>MaintenanceMode</c> variable is written. Suppresses every
-        /// alarm in the analog group when MaintenanceMode is true and
-        /// reports the change of every active alarm (Part 9 Table B.3).
-        /// </summary>
-        private ServiceResult OnMaintenanceModeWritten(
-            NodeCallbackContext callContext,
-            BaseVariableState node,
-            ref Variant value)
-        {
-            if (node is BaseDataVariableState variable)
-            {
-                variable.Value = value;
-            }
-
-            lock (m_alarmsLock)
-            {
-                var active = new List<(ConditionTypeHolder Holder, AlarmConditionState Alarm, bool Suppressed)>();
-                foreach (AlarmHolder holder in m_alarms.Values)
-                {
-                    if (holder is ConditionTypeHolder conditionHolder &&
-                        holder.Alarm is AlarmConditionState { ActiveState.Id.Value: true } alarm)
-                    {
-                        active.Add((conditionHolder, alarm, IsSuppressed(alarm)));
-                    }
-                }
-
-                m_suppressionEngine?.Evaluate(SystemContext);
-
-                foreach ((ConditionTypeHolder holder, AlarmConditionState alarm, bool suppressed) in active)
-                {
-                    if (IsSuppressed(alarm) != suppressed)
-                    {
-                        alarm.Message!.Value = LocalizedText.From(
-                            suppressed ? "The alarm is no longer suppressed" : "The alarm is suppressed");
-                        holder.ReportEvent();
-                    }
-                }
-            }
-            return ServiceResult.Good;
-
-            static bool IsSuppressed(AlarmConditionState alarm)
-            {
-                return alarm.SuppressedState?.Id?.Value == true;
-            }
-        }
-
-        /// <summary>
-        /// Creates a new folder.
-        /// </summary>
-        private FolderState CreateFolder(NodeState? parent, string path, string name)
-        {
-            var folder = new FolderState(parent)
-            {
-                SymbolicName = name,
-                ReferenceTypeId = ReferenceTypeIds.Organizes,
-                TypeDefinitionId = ObjectTypeIds.FolderType,
-                NodeId = new NodeId(path, NamespaceIndex),
-                BrowseName = new QualifiedName(path, NamespaceIndex),
+                NodeId = new NodeId(id, NamespaceIndex),
+                BrowseName = new QualifiedName(id, NamespaceIndex),
                 DisplayName = new LocalizedText("en", name),
-                WriteMask = AttributeWriteMask.None,
-                UserWriteMask = AttributeWriteMask.None,
-                EventNotifier = EventNotifiers.None
+                Executable = true,
+                UserExecutable = true
             };
-
-            parent?.AddChild(folder);
-
-            return folder;
+            if (name != "End")
+            {
+                method.AddInputArguments(SystemContext, new Argument
+                {
+                    Name = "UInt32 value",
+                    Description = LocalizedText.From("Runtime of Alarms in seconds."),
+                    DataType = DataTypeIds.UInt32,
+                    ValueRank = ValueRanks.Scalar
+                });
+                method.InputArguments!.NodeId = new NodeId(id + "InArgs", NamespaceIndex);
+            }
+            builder.Add(method, folder.NodeId).OnCall((_, call) => handler(call));
         }
 
         /// <summary>
-        /// Moves the setpoint of the Deviation alarms and evaluates them again.
+        /// Adds a condition to its source.
         /// </summary>
-        private ServiceResult OnWriteSetpoint(
-            NodeCallbackContext callContext,
-            BaseVariableState node,
-            ref Variant value)
+        /// <typeparam name="TState">The condition type.</typeparam>
+        private IAlarmBuilder<TState> AddCondition<TState>(
+            INodeManagerBuilder builder, string typeName, TState condition)
+            where TState : AcknowledgeableConditionState
         {
-            if (!value.TryGetValue(out int setpoint))
-            {
-                return StatusCodes.BadTypeMismatch;
-            }
-
-            lock (m_alarmsLock)
-            {
-                node.Value = setpoint;
-                foreach (AlarmHolder holder in m_alarms.Values)
-                {
-                    if (holder is ExclusiveDeviationAlarmTypeHolder or NonExclusiveDeviationAlarmTypeHolder)
-                    {
-                        holder.Update(true);
-                    }
-                }
-            }
-
-            return ServiceResult.Good;
-        }
-
-        private void DoSimulation(object? state)
-        {
-            if (m_allowEntry)
-            {
-                m_allowEntry = false;
-
-                lock (m_alarmsLock)
-                {
-                    m_success++;
-                    try
-                    {
-                        foreach (SourceController controller in m_triggerMap.Values)
-                        {
-                            bool updated = controller.Controller.Update(SystemContext);
-
-                            IList<IReference> references = [];
-                            controller.Source.GetReferences(
-                                SystemContext,
-                                references,
-                                ReferenceTypeIds.HasCondition,
-                                false);
-                            foreach (IReference reference in references)
-                            {
-                                string identifier = reference.TargetId.ToString();
-                                if (m_alarms.TryGetValue(identifier, out AlarmHolder? holder))
-                                {
-                                    holder.Update(updated);
-                                }
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        m_logger.AlarmLoopException(ex);
-                    }
-                }
-                m_allowEntry = true;
-            }
-            else if (m_success > 0)
-            {
-                m_missed++;
-                m_logger.MissedLoop(m_missed, m_success);
-            }
-        }
-
-        public ServiceResult OnStart(NodeCallbackContext callContext, MethodCall call)
-        {
-            NodeState node = call.Method;
-            ArrayOf<Variant> inputArguments = call.InputArguments;
-
-            // all arguments must be provided.
-            uint seconds;
-            if (inputArguments.Count < 1)
-            {
-                return StatusCodes.BadArgumentsMissing;
-            }
-
-            try
-            {
-                seconds = (uint)inputArguments[0];
-            }
-            catch
-            {
-                return new ServiceResult(StatusCodes.BadInvalidArgument);
-            }
-
-            Dictionary<string, SourceController> sourceControllers = GetUnitAlarms(node);
-            if (m_logger.IsEnabled(LogLevel.Information))
-            {
-                m_logger.StartingAlarmGroup(GetUnitFromNodeId(node.NodeId));
-            }
-
-            lock (m_alarmsLock)
-            {
-                foreach (SourceController sourceController in sourceControllers.Values)
-                {
-                    IList<IReference> references = [];
-                    sourceController.Source.GetReferences(
-                        SystemContext,
-                        references,
-                        ReferenceTypeIds.HasCondition,
-                        false);
-                    foreach (IReference reference in references)
-                    {
-                        string identifier = reference.TargetId.ToString();
-                        if (m_alarms.TryGetValue(identifier, out AlarmHolder? holder))
-                        {
-                            holder.SetBranching(false);
-                            holder.Start(seconds);
-                            bool updated = holder.Controller.Update(SystemContext);
-                            holder.Update(updated);
-                        }
-                    }
-                }
-            }
-
-            return ServiceResult.Good;
-        }
-
-        public ServiceResult OnStartBranch(NodeCallbackContext callContext, MethodCall call)
-        {
-            NodeState node = call.Method;
-            ArrayOf<Variant> inputArguments = call.InputArguments;
-
-            // all arguments must be provided.
-            uint seconds;
-            if (inputArguments.Count < 1)
-            {
-                return StatusCodes.BadArgumentsMissing;
-            }
-
-            try
-            {
-                seconds = (uint)inputArguments[0];
-            }
-            catch
-            {
-                return new ServiceResult(StatusCodes.BadInvalidArgument);
-            }
-
-            Dictionary<string, SourceController> sourceControllers = GetUnitAlarms(node);
-            if (m_logger.IsEnabled(LogLevel.Information))
-            {
-                m_logger.StartingBranchForAlarmGroup(GetUnitFromNodeId(node.NodeId));
-            }
-
-            lock (m_alarmsLock)
-            {
-                foreach (SourceController sourceController in sourceControllers.Values)
-                {
-                    IList<IReference> references = [];
-                    sourceController.Source.GetReferences(
-                        SystemContext,
-                        references,
-                        ReferenceTypeIds.HasCondition,
-                        false);
-                    foreach (IReference reference in references)
-                    {
-                        string identifier = reference.TargetId.ToString();
-                        if (m_alarms.TryGetValue(identifier, out AlarmHolder? holder))
-                        {
-                            holder.SetBranching(true);
-                            holder.Start(seconds);
-                            bool updated = holder.Controller.Update(SystemContext);
-                            holder.Update(updated);
-                        }
-                    }
-                }
-            }
-
-            return ServiceResult.Good;
-        }
-
-        public ServiceResult OnEnd(NodeCallbackContext callContext, MethodCall call)
-        {
-            NodeState node = call.Method;
-
-            Dictionary<string, SourceController> sourceControllers = GetUnitAlarms(node);
-            if (m_logger.IsEnabled(LogLevel.Information))
-            {
-                m_logger.StoppingAlarmGroup(GetUnitFromNodeId(node.NodeId));
-            }
-
-            lock (m_alarmsLock)
-            {
-                foreach (SourceController sourceController in sourceControllers.Values)
-                {
-                    IList<IReference> references = [];
-                    sourceController.Source.GetReferences(
-                        SystemContext,
-                        references,
-                        ReferenceTypeIds.HasCondition,
-                        false);
-                    foreach (IReference reference in references)
-                    {
-                        string identifier = reference.TargetId.ToString();
-                        if (m_alarms.TryGetValue(identifier, out AlarmHolder? holder))
-                        {
-                            holder.ClearBranches();
-                        }
-                    }
-
-                    sourceController.Controller.Stop();
-                }
-            }
-
-            return ServiceResult.Good;
-        }
-
-        public ServiceResult OnWriteAlarmTrigger(
-            NodeCallbackContext callContext,
-            BaseVariableState node,
-            ref Variant value)
-        {
-            Dictionary<string, SourceController> sourceControllers = GetUnitAlarms(node);
-            SourceController? sourceController = GetSourceControllerFromNodeState(
-                node,
-                sourceControllers);
-
-            if (sourceController == null)
-            {
-                return StatusCodes.BadNodeIdUnknown;
-            }
-
-            m_logger.ManualWrite(value, node.NodeId);
-
-            lock (m_alarmsLock)
-            {
-                if (value.TryGetValue(out int intValue))
-                {
-                    sourceController.Source.Value = intValue;
-                    sourceController.Controller.ManualWrite(intValue);
-                }
-                else if (value.TryGetValue(out bool boolValue))
-                {
-                    sourceController.Source.Value = boolValue;
-                    sourceController.Controller.ManualWrite(boolValue);
-                }
-                else
-                {
-                    return StatusCodes.BadTypeMismatch;
-                }
-                UpdateAlarms(sourceController);
-            }
-
-            return StatusCodes.Good;
-        }
-
-        /// <summary>
-        /// Passes a written value to the controller of the RateOfChange alarms. The controller publishes
-        /// it, so that the source timestamp is the time the rate is calculated with.
-        /// </summary>
-        private ValueTask<AttributeWriteResult> OnWriteRateSourceAsync(
-            NodeCallbackContext callContext,
-            BaseVariableState node,
-            ValueWriteRequest request)
-        {
-            SourceController? sourceController = GetSourceControllerFromNodeState(node, GetUnitAlarms(node));
-            if (sourceController?.Controller is not RateOfChangeAlarmController controller)
-            {
-                return new ValueTask<AttributeWriteResult>(StatusCodes.BadNodeIdUnknown);
-            }
-            if (!request.Value.TryGetValue(out double value))
-            {
-                return new ValueTask<AttributeWriteResult>(StatusCodes.BadTypeMismatch);
-            }
-            if (double.IsNaN(value) || double.IsInfinity(value))
-            {
-                // The rate of this and of all following samples would be undefined.
-                return new ValueTask<AttributeWriteResult>(StatusCodes.BadOutOfRange);
-            }
-
-            m_logger.ManualWrite(request.Value, node.NodeId);
-
-            lock (m_alarmsLock)
-            {
-                controller.AddManualSample(SystemContext, value, request.StatusCode);
-                UpdateAlarms(sourceController);
-            }
-
-            return new ValueTask<AttributeWriteResult>(
-                new AttributeWriteResult(ServiceResult.Good) { SuppressCacheUpdate = true });
-        }
-
-        /// <summary>
-        /// Evaluates the alarms of a source after a client wrote its value.
-        /// </summary>
-        private void UpdateAlarms(SourceController sourceController)
-        {
-            IList<IReference> references = [];
-            sourceController.Source.GetReferences(
+            NodeState source = condition.Parent!;
+            string conditionName = string.Format(
+                CultureInfo.InvariantCulture, "{0}.{1}", typeName, m_simulationInterval);
+            string name = conditionName + ".Alarm";
+            condition.SymbolicName = name;
+            condition.Create(
                 SystemContext,
-                references,
-                ReferenceTypeIds.HasCondition,
-                false);
-            foreach (IReference reference in references)
+                new NodeId(source.NodeId.IdentifierAsString + "." + name, NamespaceIndex),
+                new QualifiedName(name, NamespaceIndex),
+                new LocalizedText(name),
+                assignNodeIds: true);
+            condition.ReferenceTypeId = ReferenceTypeIds.HasCondition;
+
+            (NodeId classId, string className) = s_conditionClasses[m_conditionCount++ % s_conditionClasses.Length];
+            condition.ConditionClassId!.Value = classId;
+            condition.ConditionClassName!.Value = new LocalizedText(string.Empty, className);
+            condition.ConditionName!.Value = conditionName;
+            condition.ClientUserId!.Value = "Anonymous";
+            condition.Comment!.Value = new LocalizedText("en", string.Empty);
+            condition.Message!.Value = LocalizedText.From(string.Format(
+                CultureInfo.InvariantCulture, "{0} Initialized", m_simulationInterval));
+            condition.Severity!.Value = AlarmDefines.INACTIVE_SEVERITY;
+            condition.LastSeverity!.Value = AlarmDefines.INACTIVE_SEVERITY;
+            condition.SetAcknowledgedState(SystemContext, true);
+            condition.AutoReportStateChanges = true;
+
+            // Tell the clients which operation caused an event.
+            condition.OnEnableDisable = (_, state, enabling) =>
             {
-                string identifier = reference.TargetId.ToString();
-                if (m_alarms.TryGetValue(identifier, out AlarmHolder? holder))
+                state.Message!.Value = LocalizedText.From(enabling
+                    ? "Enabling"
+                    : "Disabling alarm " + source.NodeId.IdentifierAsString + "." + conditionName);
+                return ServiceResult.Good;
+            };
+            condition.OnAcknowledge = (_, state, eventId, _) => SetMessage(state, eventId, "Acknowledged");
+            condition.OnConfirm = (_, state, eventId, _) => SetMessage(state, eventId, "Confirmed");
+            return builder.Add(condition, source.NodeId).AsAlarm().MonitorVariable(source);
+
+            static ServiceResult SetMessage(ConditionState state, ByteString eventId, string operation)
+            {
+                // The SDK also accepts an earlier event of the same state. Here each new event replaces
+                // the one before, so that clients can test the answer to an outdated event.
+                if (state.GetEventByEventId(eventId) is not { } current)
                 {
-                    holder.Update(true);
+                    return StatusCodes.BadEventIdUnknown;
                 }
+                current.Message!.Value = LocalizedText.From(
+                    "User " + operation + " Event " + DateTime.Now.ToShortTimeString());
+                return ServiceResult.Good;
             }
         }
 
-        private AlarmHolder? GetAlarmHolder(NodeId node)
+        /// <summary>
+        /// Adds an alarm with all optional parts to its source and to the group.
+        /// </summary>
+        /// <typeparam name="TState">The alarm type.</typeparam>
+        private IAlarmBuilder<TState> AddAlarm<TState>(
+            INodeManagerBuilder builder, AlarmGroupState group, string typeName, TState alarm)
+            where TState : AlarmConditionState
         {
-            AlarmHolder? alarmHolder = null;
-
-            if (node.TryGetValue(out string unmodifiedName))
+            m_alarms.Add(alarm);
+            IAlarmBuilder<TState> alarmBuilder = AddCondition(builder, typeName, alarm)
+                .WithConfirm()
+                .WithShelving(TimeSpan.FromMilliseconds(AlarmDefines.NORMAL_MAX_TIME_SHELVED))
+                .WithSuppression(clientMethods: false)
+                .WithOutOfService(clientMethods: false)
+                .WithSilence(clientMethods: false)
+                .WithLatching()
+                .InAlarmGroup(group);
+            alarm.ShelvingState!.AddLastTransition(SystemContext);
+            alarm.UnshelveTimeUpdateRate = 2000;
+            if (alarm is NonExclusiveLimitAlarmState limits)
             {
-                // This is bad, but I'm not sure why the NodeName is being attached with an underscore.
-                // It messes with this lookup.
-#if NET5_0_OR_GREATER
-                string name = unmodifiedName.Replace(
-                    "Alarms_",
-                    "Alarms.",
-                    StringComparison.Ordinal);
-#else
-                string name = unmodifiedName.Replace("Alarms_", "Alarms.");
-#endif
-
-                string mapName = name;
-                if (name.EndsWith(AlarmDefines.TRIGGER_EXTENSION, StringComparison.Ordinal) ||
-                    name.EndsWith(AlarmDefines.ALARM_EXTENSION, StringComparison.Ordinal))
-                {
-                    int lastDot = name.LastIndexOf('.', StringComparison.Ordinal);
-                    mapName = name[..lastDot];
-                }
-
-                if (m_alarms.TryGetValue(mapName, out AlarmHolder? value))
-                {
-                    alarmHolder = value;
-                }
+                limits.AddHighHighState(SystemContext)
+                    .AddHighState(SystemContext)
+                    .AddLowState(SystemContext)
+                    .AddLowLowState(SystemContext)
+                    .SetLimitState(SystemContext, LimitAlarmStates.Inactive);
             }
 
-            return alarmHolder;
+            AlarmConditionShelveEventHandler shelve = alarm.OnShelve!;
+            alarm.OnShelve = (context, state, shelving, oneShot, duration) =>
+            {
+                state.Message!.Value = LocalizedText.From(
+                    !shelving ? "The alarm is Unshelved"
+                    : oneShot ? "The alarm is Shelved due to OneShotShelve"
+                    : string.Format(
+                        CultureInfo.InvariantCulture, "The alarm is Shelved due to TimedShelve of {0}", duration));
+                return shelve(context, state, shelving, oneShot, duration);
+            };
+            alarm.OnTimedUnshelve = (context, state) =>
+            {
+                state.SetShelvingState(context, false, false, 0);
+                if (state.ActiveState!.Id!.Value)
+                {
+                    // The operator has to look at an alarm again that is still active.
+                    state.SetAcknowledgedState(context, false);
+                    state.SetConfirmedState(context, false);
+                }
+                Report(state, "The timed shelving period expired.");
+                return ServiceResult.Good;
+            };
+            return alarmBuilder;
         }
 
-        public ServiceResult OnEnableDisableAlarm(
-            ISystemContext context,
-            ConditionState condition,
-            bool enabling)
+        private IAlarmBuilder<TState> WithLimits<TState>(
+            IAlarmBuilder<TState> builder, double highHigh, double high, double low, double lowLow)
+            where TState : LimitAlarmState
         {
+            LimitAlarmState alarm = builder.Alarm;
+            alarm.AddBaseHighHighLimit(SystemContext)
+                .AddBaseHighLimit(SystemContext)
+                .AddBaseLowLimit(SystemContext)
+                .AddBaseLowLowLimit(SystemContext);
+            alarm.BaseHighHighLimit!.Value = highHigh;
+            alarm.BaseHighLimit!.Value = high;
+            alarm.BaseLowLimit!.Value = low;
+            alarm.BaseLowLowLimit!.Value = lowLow;
+            return builder.WithLimits(highHigh, high, low, lowLow);
+        }
+
+        /// <summary>
+        /// Adds the AcknowledgeableCondition, which has no active state the SDK could evaluate: each new
+        /// level of its source has to be acknowledged.
+        /// </summary>
+        private void AddAcknowledgeableCondition(INodeManagerBuilder builder, BaseVariableState source)
+        {
+            AcknowledgeableConditionState condition = AddCondition(
+                builder, BrowseNames.AcknowledgeableConditionType, new AcknowledgeableConditionState(source)).Alarm;
+            source.StateChanged += (context, _, changes) =>
+            {
+                if ((changes & NodeStateChangeMasks.Value) == 0)
+                {
+                    return;
+                }
+                Synchronized(() =>
+                {
+                    LimitAlarmStates state = GetState(source.Value);
+                    EventSeverity severity = GetSeverity(state);
+                    if ((EventSeverity)condition.Severity!.Value == severity)
+                    {
+                        return;
+                    }
+                    if (state != LimitAlarmStates.Inactive)
+                    {
+                        condition.SetAcknowledgedState(context, false);
+                    }
+                    condition.SetSeverity(context, severity);
+                    Report(condition, "Alarm Event Value = " + source.Value);
+                });
+            };
+        }
+
+        /// <summary>
+        /// Suppresses all alarms while the maintenance mode is on and reports the change of the active ones
+        /// (Part 9 Table B.3).
+        /// </summary>
+        private void SetMaintenanceMode(bool enabled)
+        {
+            Synchronized(() =>
+            {
+                m_maintenanceMode = enabled;
+                List<AlarmConditionState> changed = m_alarms.FindAll(alarm =>
+                    alarm.ActiveState!.Id!.Value && alarm.SuppressedState!.Id!.Value != enabled);
+                m_suppressionEngine.Evaluate(SystemContext);
+                changed.ForEach(alarm => Report(
+                    alarm, enabled ? "The alarm is suppressed" : "The alarm is no longer suppressed"));
+            });
+        }
+
+        /// <summary>
+        /// Reports the current state of a condition that was not changed by the evaluation of the SDK.
+        /// </summary>
+        private void Report(ConditionState condition, string message)
+        {
+            if (!condition.EnabledState!.Id!.Value)
+            {
+                return;
+            }
+            condition.EventId!.Value = Uuid.NewUuid().ToByteString();
+            condition.Time!.Value = DateTimeUtc.Now;
+            condition.ReceiveTime!.Value = condition.Time.Value;
+            condition.Message!.Value = new LocalizedText("en", message);
+            condition.ClearChangeMasks(SystemContext, true);
+            var snapshot = new InstanceStateSnapshot();
+            snapshot.Initialize(SystemContext, condition);
+            condition.ReportEvent(SystemContext, snapshot);
+        }
+
+        /// <summary>
+        /// Serializes the simulation with the methods and writes of the clients.
+        /// </summary>
+        private ServiceResult Synchronized(Action action)
+        {
+            lock (m_lock)
+            {
+                action();
+            }
             return ServiceResult.Good;
         }
 
-        public Dictionary<string, SourceController> GetUnitAlarms(NodeState nodeState)
+        /// <summary>
+        /// Returns the options that give the events of an alarm their severity and message.
+        /// </summary>
+        private static Action<AlarmEvaluationOptions> ReportWith(Func<string> message)
         {
-            return m_triggerMap;
-        }
-
-        public string GetUnitFromNodeState(NodeState nodeState)
-        {
-            return GetUnitFromNodeId(nodeState.NodeId);
-        }
-
-        public string GetUnitFromNodeId(NodeId nodeId)
-        {
-            string unit = string.Empty;
-
-            if (nodeId.TryGetValue(out string nodeIdString))
+            return options =>
             {
-                string[] splitString = nodeIdString.Split('.');
-                // Alarms.UnitName.MethodName
-                if (splitString.Length >= 1)
-                {
-                    unit = splitString[1];
-                }
-            }
-
-            return unit;
+                options.NormalSeverity = GetSeverity(LimitAlarmStates.Inactive);
+                options.SeveritySelector = evaluation => GetSeverity(evaluation.State);
+                options.Message = _ => new LocalizedText("en", message());
+            };
         }
 
-        public SourceController? GetSourceControllerFromNodeState(
-            NodeState nodeState,
-            Dictionary<string, SourceController> map)
+        private static LimitAlarmStates GetState(in Variant value)
         {
-            SourceController? sourceController = null;
-
-            string name = GetSourceNameFromNodeState(nodeState);
-            if (map.TryGetValue(name, out SourceController? value))
-            {
-                sourceController = value;
-            }
-
-            return sourceController;
-        }
-
-        public string GetSourceNameFromNodeState(NodeState nodeState)
-        {
-            return GetSourceNameFromNodeId(nodeState.NodeId);
-        }
-
-        public string GetSourceNameFromNodeId(NodeId nodeId)
-        {
-            string sourceName = string.Empty;
-
-            if (nodeId.TryGetValue(out string nodeIdString))
-            {
-                string[] splitString = nodeIdString.Split('.');
-                // Alarms.UnitName.AnalogSource
-                if (splitString.Length >= 2)
-                {
-#if NET5_0_OR_GREATER
-                    sourceName = splitString[^1].Replace(
-                        "Source",
-                        string.Empty,
-                        StringComparison.Ordinal);
-#else
-                    sourceName = splitString[^1].Replace("Source", string.Empty);
-#endif
-                }
-            }
-
-            return sourceName;
-        }
-
-        public SupportedAlarmConditionType GetSupportedAlarmConditionType(ref int index)
-        {
-            SupportedAlarmConditionType conditionType = m_conditionTypes[index];
-            index++;
-            if (index >= m_conditionTypes.Length)
-            {
-                index = 0;
-            }
-            return conditionType;
+            return value.TryGetValue(out int level) ? GetState(level) : LimitAlarmStates.Inactive;
         }
 
         /// <summary>
-        /// Frees any resources allocated for the address space.
+        /// Returns the state of the alarms without limits, which use the same levels as the limit alarms.
         /// </summary>
-        public override ValueTask DeleteAddressSpaceAsync(CancellationToken cancellationToken = default)
+        private static LimitAlarmStates GetState(int level)
         {
-            // TBD
-            return base.DeleteAddressSpaceAsync(cancellationToken);
+            return level switch
+            {
+                >= AlarmDefines.HIGHHIGH_ALARM => LimitAlarmStates.HighHigh,
+                >= AlarmDefines.HIGH_ALARM => LimitAlarmStates.High,
+                <= AlarmDefines.LOWLOW_ALARM => LimitAlarmStates.LowLow,
+                <= AlarmDefines.LOW_ALARM => LimitAlarmStates.Low,
+                _ => LimitAlarmStates.Inactive
+            };
+        }
+
+        private static EventSeverity GetSeverity(LimitAlarmStates state)
+        {
+            return (EventSeverity)(state switch
+            {
+                LimitAlarmStates.HighHigh => AlarmDefines.HIGHHIGH_SEVERITY,
+                LimitAlarmStates.High => AlarmDefines.HIGH_SEVERITY,
+                LimitAlarmStates.Low => AlarmDefines.LOW_SEVERITY,
+                LimitAlarmStates.LowLow => AlarmDefines.LOWLOW_SEVERITY,
+                _ => AlarmDefines.INACTIVE_SEVERITY
+            });
         }
 
         /// <summary>
-        /// Calls the methods routed to this node manager, operating on the alarm branch an
-        /// Acknowledge or Confirm call names.
+        /// A level alarm that keeps its unacknowledged states as branches after StartBranch only.
         /// </summary>
-        /// <remarks>
-        /// The dispatcher routes a call by its ObjectId, so this node manager only receives
-        /// calls on its own conditions. Calls on the ConditionType or the Server object
-        /// (ConditionRefresh) are handled by the server.
-        /// </remarks>
-        public override async ValueTask CallAsync(
-            OperationContext context,
-            ReadOnlyMemory<CallOperation> operations,
-            CancellationToken cancellationToken = default)
+        private sealed class BranchingAlarmState : NonExclusiveLevelAlarmState
         {
-            ServerSystemContext systemContext = SystemContext.Copy(context);
-            IDictionary<NodeId, NodeState> operationCache = new NodeIdDictionary<NodeState>();
-
-            for (int ii = 0; ii < operations.Length; ii++)
+            public BranchingAlarmState(NodeState? parent)
+                : base(parent)
             {
-                CallOperation operation = operations.Span[ii];
-                CallMethodRequest methodToCall = operation.Request;
-
-                // the handle the dispatcher routed the call by.
-                NodeHandle? initialHandle = operation.Handle
-                    ?? (operation.Node is { } node ? new NodeHandle(node.NodeId, node) : null);
-
-                if (initialHandle == null)
-                {
-                    operation.SetError(StatusCodes.BadNodeIdUnknown);
-                    continue;
-                }
-
-                // Look for an alarm branchId to operate on.
-                NodeHandle handle = FindBranchNodeHandle(
-                    systemContext,
-                    initialHandle,
-                    methodToCall);
-
-                // validate the source node.
-                NodeState? source = await ValidateNodeAsync(
-                    systemContext,
-                    handle,
-                    operationCache,
-                    cancellationToken).ConfigureAwait(false);
-
-                if (source == null)
-                {
-                    operation.SetError(StatusCodes.BadNodeIdUnknown);
-                    continue;
-                }
-
-                // the method the dispatcher resolved on the object of the call.
-                MethodState? method = operation.Method;
-
-                if (method == null)
-                {
-                    operation.SetError(StatusCodes.BadMethodInvalid);
-                    continue;
-                }
-
-                // call the method.
-                var result = new CallMethodResult();
-
-                operation.SetResult(result, await CallAsync(
-                    systemContext,
-                    methodToCall,
-                    method,
-                    result,
-                    cancellationToken).ConfigureAwait(false));
-            }
-        }
-
-        public NodeHandle FindBranchNodeHandle(
-            ISystemContext systemContext,
-            NodeHandle initialHandle,
-            CallMethodRequest methodToCall)
-        {
-            NodeHandle nodeHandle = initialHandle;
-
-            if (IsAckConfirm(methodToCall.MethodId))
-            {
-                AlarmHolder? holder = GetAlarmHolder(methodToCall.ObjectId);
-
-                if (holder != null && holder.HasBranches())
-                {
-                    ByteString eventId = GetEventIdFromAckConfirmMethod(methodToCall);
-
-                    if (!eventId.IsEmpty)
-                    {
-                        BaseEventState? state = holder.GetBranch(eventId);
-
-                        if (state != null)
-                        {
-                            nodeHandle = new NodeHandle
-                            {
-                                NodeId = methodToCall.ObjectId,
-                                Node = state,
-                                Validated = true
-                            };
-                        }
-                    }
-                }
             }
 
-            return nodeHandle;
-        }
+            public bool Branching { get; set; }
 
-        private static bool IsAckConfirm(NodeId methodId)
-        {
-            bool isAckConfirm = false;
-            if (methodId.Equals(MethodIds.AcknowledgeableConditionType_Acknowledge) ||
-                methodId.Equals(MethodIds.AcknowledgeableConditionType_Confirm))
+            /// <inheritdoc/>
+            protected override ConditionState? CreateBranchInstance()
             {
-                isAckConfirm = true;
+                return Branching ? base.CreateBranchInstance() : null;
             }
-            return isAckConfirm;
-        }
-
-        private static ByteString GetEventIdFromAckConfirmMethod(CallMethodRequest request)
-        {
-            ByteString eventId = default;
-
-            // Bad magic Numbers hereStart
-            if (request.InputArguments.Count == 2 &&
-                request.InputArguments[0].TryGetValue(out ByteString byteString))
-            {
-                eventId = byteString;
-            }
-            return eventId;
         }
 
         /// <summary>
-        /// Starts the timer to detect Alarms.
+        /// The condition classes, used by one alarm after the other.
         /// </summary>
-        private void StartTimer()
-        {
-            m_logger.StartingSimulation();
-
-            TimeProvider timeProvider = (Server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
-            m_simulationTimer?.Dispose();
-            m_simulationTimer = timeProvider.CreateTimer(
-                DoSimulation,
-                null,
-                TimeSpan.FromMilliseconds(kSimulationInterval),
-                TimeSpan.FromMilliseconds(kSimulationInterval));
-        }
-
-        /// <summary>
-        /// Disposes the timer.
-        /// </summary>
-        private void DisposeTimer()
-        {
-            m_simulationTimer?.Dispose();
-            m_simulationTimer = null;
-
-            m_logger.StoppedSimulation();
-        }
-
-        private readonly Dictionary<string, AlarmHolder> m_alarms = [];
-        private readonly Dictionary<string, SourceController> m_triggerMap = [];
-        private readonly Lock m_alarmsLock = new();
-        private bool m_allowEntry;
-        private uint m_success;
-        private uint m_missed;
-
-        private readonly SupportedAlarmConditionType[] m_conditionTypes =
+        private static readonly (NodeId Id, string Name)[] s_conditionClasses =
         [
-            new SupportedAlarmConditionType(
-                "Process",
-                "ProcessConditionClassType",
-                ObjectTypeIds.ProcessConditionClassType
-            ),
-            new SupportedAlarmConditionType(
-                "Maintenance",
-                "MaintenanceConditionClassType",
-                ObjectTypeIds.MaintenanceConditionClassType
-            ),
-            new SupportedAlarmConditionType(
-                "System",
-                "SystemConditionClassType",
-                ObjectTypeIds.SystemConditionClassType)
+            (ObjectTypeIds.ProcessConditionClassType, BrowseNames.ProcessConditionClassType),
+            (ObjectTypeIds.MaintenanceConditionClassType, BrowseNames.MaintenanceConditionClassType),
+            (ObjectTypeIds.SystemConditionClassType, BrowseNames.SystemConditionClassType)
         ];
 
-        private const ushort kSimulationInterval = 100;
         private readonly int m_simulationInterval;
-        private ITimer? m_simulationTimer;
-        private AlarmGroup? m_analogGroup;
-        private BaseDataVariableState? m_maintenanceMode;
-        private AlarmSuppressionEngine? m_suppressionEngine;
+        private readonly Lock m_lock = new();
+        private readonly List<AlarmConditionState> m_alarms = [];
+        private readonly AlarmSuppressionEngine m_suppressionEngine = new();
+        private int m_conditionCount;
+        private bool m_maintenanceMode;
     }
-
-    internal static partial class AlarmNodeManagerLog
-    {
-        [LoggerMessage(
-            EventId = QuickstartsServersEventIds.AlarmNodeManager + 0, Level = LogLevel.Information,
-            Message = "Alarms: Created AlarmNodeManager")]
-        public static partial void CreatedAlarmNodeManager(this ILogger logger);
-
-        [LoggerMessage(
-            EventId = QuickstartsServersEventIds.AlarmNodeManager + 1, Level = LogLevel.Information,
-            Message = "Alarms: Disposed AlarmNodeManager")]
-        public static partial void DisposedAlarmNodeManager(this ILogger logger);
-
-        [LoggerMessage(
-            EventId = QuickstartsServersEventIds.AlarmNodeManager + 2, Level = LogLevel.Error,
-            Message = "Error creating the AlarmNodeManager address space.")]
-        public static partial void ErrorCreatingAddressSpace(this ILogger logger, Exception exception);
-
-        [LoggerMessage(
-            EventId = QuickstartsServersEventIds.AlarmNodeManager + 3, Level = LogLevel.Information,
-            Message = "Alarm Loop Exception")]
-        public static partial void AlarmLoopException(this ILogger logger, Exception exception);
-
-        [LoggerMessage(
-            EventId = QuickstartsServersEventIds.AlarmNodeManager + 4, Level = LogLevel.Information,
-            Message = "Alarms: Missed Loop {Missed} Success {Success}")]
-        public static partial void MissedLoop(this ILogger logger, uint missed, uint success);
-
-        [LoggerMessage(
-            EventId = QuickstartsServersEventIds.AlarmNodeManager + 5, Level = LogLevel.Information,
-            Message = "Starting up alarm group {NodeId}")]
-        public static partial void StartingAlarmGroup(this ILogger logger, string nodeId);
-
-        [LoggerMessage(
-            EventId = QuickstartsServersEventIds.AlarmNodeManager + 6, Level = LogLevel.Information,
-            Message = "Starting up Branch for alarm group {Name}")]
-        public static partial void StartingBranchForAlarmGroup(this ILogger logger, string name);
-
-        [LoggerMessage(
-            EventId = QuickstartsServersEventIds.AlarmNodeManager + 7, Level = LogLevel.Information,
-            Message = "Stopping alarm group {Name}")]
-        public static partial void StoppingAlarmGroup(this ILogger logger, string name);
-
-        [LoggerMessage(
-            EventId = QuickstartsServersEventIds.AlarmNodeManager + 8, Level = LogLevel.Information,
-            Message = "Manual Write {Value} to {NodeId}")]
-        public static partial void ManualWrite(this ILogger logger, Variant value, NodeId nodeId);
-
-        [LoggerMessage(
-            EventId = QuickstartsServersEventIds.AlarmNodeManager + 9, Level = LogLevel.Information,
-            Message = "Alarms: Starting simulation")]
-        public static partial void StartingSimulation(this ILogger logger);
-
-        [LoggerMessage(
-            EventId = QuickstartsServersEventIds.AlarmNodeManager + 10, Level = LogLevel.Information,
-            Message = "Alarms: Stopped simulation")]
-        public static partial void StoppedSimulation(this ILogger logger);
-    }
-
 }

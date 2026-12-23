@@ -132,9 +132,7 @@ alarm.ReportEvent(context, alarm);
 
 Before calling `Create`, assign any optional state nodes to properties such as
 `alarm.SilenceState`, `alarm.OutOfServiceState`, and `alarm.LatchedState`.
-The quickstart reference server creates these nodes through
-`AlarmConditionTypeHolder.Initialize` in
-`samples/Quickstarts.Servers/Alarms/AlarmHolders/`.
+With the fluent builder, `WithSilence`, `WithOutOfService` and `WithLatching` add them.
 
 ### Driving state from your process
 
@@ -201,6 +199,19 @@ builder.Node("Boiler/Events")
 | `EvaluateRateOfChange` | rate of change alarms | the change per second, sampled at a fixed interval |
 | `EvaluateOffNormal` | off-normal alarms | the input with a constant or a variable |
 | `EvaluateDiscrepancy` | discrepancy alarms | the input with a target, after `ExpectedTime` and within `Tolerance` |
+| `EvaluateState` | every alarm | nothing: your function returns the state for the value |
+
+To evaluate an alarm that is already in the address space, for example one of an
+imported model or one you added with `Add`, get its builder with `AsAlarm`. The
+alarm keeps its NodeId and its parent, which can also be the variable it monitors:
+
+```csharp
+builder.Add(alarm, level.NodeId)
+    .AsAlarm()
+    .MonitorVariable(level)
+    .EvaluateState((value, current) =>
+        value.GetInt32() > 80 ? LimitAlarmStates.High : LimitAlarmStates.Inactive);
+```
 
 `AlarmEvaluationOptions` sets the deadband, `OnDelay`, `OffDelay`, the severities,
 the message and whether a state must be acknowledged:
@@ -209,13 +220,17 @@ the message and whether a state must be acknowledged:
   deadband of 1 the alarm is active from 20 until the value is below 19.
 - `ActiveAtLimit` selects whether a value equal to a limit is in alarm. It is by
   default.
+- The severity of an active alarm is the one the alarm publishes for its state
+  (`WithSeverities`), then the result of `SeveritySelector`, then `Severity`.
 - A bad, non-numeric or non-finite input updates `Quality` and keeps the state.
 - The evaluation starts with the node manager and ends with it. An input that is
   normal at the start is not reported.
 
 Other builder options add the optional parts of an alarm together with their
 methods: `WithConfirm`, `WithShelving`, `WithSuppression`, `WithOutOfService`,
-`WithSilence`, `WithLatching` and `InAlarmGroup`.
+`WithSilence`, `WithLatching` and `InAlarmGroup`. Pass `clientMethods: false` to
+`WithSuppression`, `WithOutOfService` or `WithSilence` if only the server changes
+the state.
 
 ### Reporting a transition
 
@@ -420,9 +435,8 @@ transition is required.
 > alarm and a writable `/Alarms/MaintenanceMode` boolean. Writing `true` to
 > `MaintenanceMode` runs `AlarmSuppressionEngine.Evaluate(...)` and
 > suppresses every group member. Writing `false` clears suppression on the
-> next evaluation. The reference node manager derives from
-> `AsyncCustomNodeManager`, so this file also demonstrates the modern async
-> base class.
+> next evaluation. The node manager derives from `FluentNodeManagerBase` and
+> declares its nodes and alarms with the fluent builder.
 
 ### Alarm metrics (rate tracking)
 

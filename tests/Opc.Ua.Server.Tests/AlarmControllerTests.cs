@@ -131,12 +131,10 @@ namespace Opc.Ua.Server.Tests
             {
             }
 
-            public (int Value, bool Active) Step()
+            public new (int Value, bool Active) Step()
             {
-                int value = 0;
-                bool active = false;
-                GetValue(ref value, ref active);
-                return (value, active);
+                base.Step();
+                return (Level, IsActive);
             }
 
             public static DateTime NextBoundary(DateTime now, int interval)

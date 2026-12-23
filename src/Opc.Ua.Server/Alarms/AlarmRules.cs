@@ -75,7 +75,7 @@ namespace Opc.Ua.Server.Alarms
                 State = bad ? current : AlarmLimitEvaluator.GetState(m_alarm, value, current, m_activeAtLimit),
                 Value = bad ? Variant.Null : new Variant(value),
                 Quality = quality,
-                Time = input.SourceTimestamp
+                Time = AlarmInput.GetTime(input, reference)
             };
         }
 
@@ -190,7 +190,7 @@ namespace Opc.Ua.Server.Alarms
                 State = state,
                 Value = input.WrappedValue,
                 Quality = quality,
-                Time = input.SourceTimestamp
+                Time = AlarmInput.GetTime(input, reference)
             };
         }
 
@@ -207,6 +207,41 @@ namespace Opc.Ua.Server.Alarms
 
         private readonly Variant m_normalValue;
         private readonly double m_tolerance;
+    }
+
+    /// <summary>
+    /// Leaves the decision about the state to a function of the application.
+    /// </summary>
+    internal sealed class CustomAlarmRule : IAlarmRule
+    {
+        public CustomAlarmRule(Func<Variant, LimitAlarmStates, LimitAlarmStates> getState)
+        {
+            m_getState = getState;
+        }
+
+        /// <inheritdoc/>
+        public BaseVariableState? Reference => null;
+
+        /// <inheritdoc/>
+        public TimeSpan? SamplingInterval => null;
+
+        /// <inheritdoc/>
+        public TimeSpan? ExpectedTime => null;
+
+        /// <inheritdoc/>
+        public AlarmEvaluation? Evaluate(
+            in DataValue input, in DataValue reference, TimeSpan elapsed, LimitAlarmStates current)
+        {
+            return new AlarmEvaluation
+            {
+                State = StatusCode.IsBad(input.StatusCode) ? current : m_getState(input.WrappedValue, current),
+                Value = input.WrappedValue,
+                Quality = input.StatusCode,
+                Time = input.SourceTimestamp
+            };
+        }
+
+        private readonly Func<Variant, LimitAlarmStates, LimitAlarmStates> m_getState;
     }
 
     /// <summary>
@@ -248,6 +283,16 @@ namespace Opc.Ua.Server.Alarms
         public static StatusCode GetWorst(StatusCode first, StatusCode second)
         {
             return GetRank(second) > GetRank(first) ? second : first;
+        }
+
+        /// <summary>
+        /// Returns the time the input or the value it is compared with changed last.
+        /// </summary>
+        public static DateTimeUtc GetTime(in DataValue input, in DataValue reference)
+        {
+            return reference.SourceTimestamp > input.SourceTimestamp
+                ? reference.SourceTimestamp
+                : input.SourceTimestamp;
         }
 
         private static int GetRank(StatusCode quality)

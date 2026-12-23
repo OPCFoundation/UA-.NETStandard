@@ -37,6 +37,7 @@ namespace Opc.Ua.Server.Alarms
             m_onDelay = options.OnDelay;
             m_offDelay = options.OffDelay;
             m_severity = options.Severity;
+            m_severitySelector = options.SeveritySelector;
             m_normalSeverity = options.NormalSeverity;
             m_message = options.Message;
             m_reporter = new AlarmConditionReporter(context, alarm, new AlarmReporterOptions
@@ -229,26 +230,28 @@ namespace Opc.Ua.Server.Alarms
             {
                 State = evaluation.State,
                 Quality = evaluation.Quality,
-                Severity = GetSeverity(evaluation.State),
+                Severity = GetSeverity(evaluation),
                 Message = m_message?.Invoke(evaluation) ?? CreateMessage(evaluation),
                 Time = evaluation.Time
             });
         }
 
-        private EventSeverity GetSeverity(LimitAlarmStates state)
+        private EventSeverity GetSeverity(in AlarmEvaluation evaluation)
         {
-            if (state == LimitAlarmStates.Inactive)
+            if (evaluation.State == LimitAlarmStates.Inactive)
             {
                 return m_normalSeverity;
             }
-            PropertyState<ushort>? severity = m_alarm is not LimitAlarmState limits ? null : state switch
+            PropertyState<ushort>? severity = m_alarm is not LimitAlarmState limits ? null : evaluation.State switch
             {
                 LimitAlarmStates.HighHigh => limits.SeverityHighHigh,
                 LimitAlarmStates.High => limits.SeverityHigh,
                 LimitAlarmStates.Low => limits.SeverityLow,
                 _ => limits.SeverityLowLow
             };
-            return severity == null ? m_severity : (EventSeverity)severity.Value;
+            return severity != null
+                ? (EventSeverity)severity.Value
+                : m_severitySelector?.Invoke(evaluation) ?? m_severity;
         }
 
         private LocalizedText CreateMessage(in AlarmEvaluation evaluation)
@@ -295,6 +298,7 @@ namespace Opc.Ua.Server.Alarms
         private readonly TimeSpan m_onDelay;
         private readonly TimeSpan m_offDelay;
         private readonly EventSeverity m_severity;
+        private readonly Func<AlarmEvaluation, EventSeverity>? m_severitySelector;
         private readonly EventSeverity m_normalSeverity;
         private readonly Func<AlarmEvaluation, LocalizedText>? m_message;
         private ITimer? m_samplingTimer;

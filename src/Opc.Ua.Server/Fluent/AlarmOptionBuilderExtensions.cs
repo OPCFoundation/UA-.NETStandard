@@ -126,15 +126,22 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         /// <typeparam name="TState">The alarm type.</typeparam>
         /// <param name="builder">The alarm.</param>
+        /// <param name="clientMethods">
+        /// Whether to add the methods; false if only the server changes the state.
+        /// </param>
         /// <returns>The builder.</returns>
-        public static IAlarmBuilder<TState> WithSuppression<TState>(this IAlarmBuilder<TState> builder)
+        public static IAlarmBuilder<TState> WithSuppression<TState>(
+            this IAlarmBuilder<TState> builder, bool clientMethods = true)
             where TState : AlarmConditionState
         {
             TState alarm = GetAlarm(builder);
             ISystemContext context = builder.Builder.Builder.Context;
             builder.Materialize(alarm.SuppressedState, c => alarm.AddSuppressedState(c).SuppressedState);
-            builder.Materialize(alarm.Suppress, c => alarm.AddSuppress(c).Suppress);
-            builder.Materialize(alarm.Unsuppress, c => alarm.AddUnsuppress(c).Unsuppress);
+            if (clientMethods)
+            {
+                builder.Materialize(alarm.Suppress, c => alarm.AddSuppress(c).Suppress);
+                builder.Materialize(alarm.Unsuppress, c => alarm.AddUnsuppress(c).Unsuppress);
+            }
             alarm.SetSuppressedState(context, false);
             alarm.BindAddedMethods(context);
             return builder;
@@ -145,15 +152,22 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         /// <typeparam name="TState">The alarm type.</typeparam>
         /// <param name="builder">The alarm.</param>
+        /// <param name="clientMethods">
+        /// Whether to add the methods; false if only the server changes the state.
+        /// </param>
         /// <returns>The builder.</returns>
-        public static IAlarmBuilder<TState> WithOutOfService<TState>(this IAlarmBuilder<TState> builder)
+        public static IAlarmBuilder<TState> WithOutOfService<TState>(
+            this IAlarmBuilder<TState> builder, bool clientMethods = true)
             where TState : AlarmConditionState
         {
             TState alarm = GetAlarm(builder);
             ISystemContext context = builder.Builder.Builder.Context;
             builder.Materialize(alarm.OutOfServiceState, c => alarm.AddOutOfServiceState(c).OutOfServiceState);
-            builder.Materialize(alarm.RemoveFromService, c => alarm.AddRemoveFromService(c).RemoveFromService);
-            builder.Materialize(alarm.PlaceInService, c => alarm.AddPlaceInService(c).PlaceInService);
+            if (clientMethods)
+            {
+                builder.Materialize(alarm.RemoveFromService, c => alarm.AddRemoveFromService(c).RemoveFromService);
+                builder.Materialize(alarm.PlaceInService, c => alarm.AddPlaceInService(c).PlaceInService);
+            }
             alarm.SetOutOfServiceState(context, false);
             alarm.BindAddedMethods(context);
             return builder;
@@ -164,14 +178,21 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         /// <typeparam name="TState">The alarm type.</typeparam>
         /// <param name="builder">The alarm.</param>
+        /// <param name="clientMethods">
+        /// Whether to add the methods; false if only the server changes the state.
+        /// </param>
         /// <returns>The builder.</returns>
-        public static IAlarmBuilder<TState> WithSilence<TState>(this IAlarmBuilder<TState> builder)
+        public static IAlarmBuilder<TState> WithSilence<TState>(
+            this IAlarmBuilder<TState> builder, bool clientMethods = true)
             where TState : AlarmConditionState
         {
             TState alarm = GetAlarm(builder);
             ISystemContext context = builder.Builder.Builder.Context;
             builder.Materialize(alarm.SilenceState, c => alarm.AddSilenceState(c).SilenceState);
-            builder.Materialize(alarm.Silence, c => alarm.AddSilence(c).Silence);
+            if (clientMethods)
+            {
+                builder.Materialize(alarm.Silence, c => alarm.AddSilence(c).Silence);
+            }
             alarm.SetSilenceState(context, false);
             alarm.BindAddedMethods(context);
             return builder;

@@ -94,6 +94,25 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
+        public void StatesCanBeAddedWithoutTheirMethods()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+
+            AlarmConditionState alarm = CreateAlarm(manager)
+                .WithSuppression(clientMethods: false)
+                .WithOutOfService(clientMethods: false)
+                .WithSilence(clientMethods: false)
+                .Alarm;
+
+            Assert.That(alarm.SuppressedState!.Id!.Value, Is.False);
+            Assert.That(alarm.OutOfServiceState!.Id!.Value, Is.False);
+            Assert.That(alarm.SilenceState!.Id!.Value, Is.False);
+            Assert.That(
+                new[] { alarm.Suppress, alarm.Unsuppress, alarm.RemoveFromService, alarm.PlaceInService, alarm.Silence },
+                Is.All.Null);
+        }
+
+        [Test]
         public async Task LatchedAlarmIsRetainedUntilResetAsync()
         {
             using var manager = new AlarmTestManager(new FakeTimeProvider());

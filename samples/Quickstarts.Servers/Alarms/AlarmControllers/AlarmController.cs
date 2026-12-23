@@ -9,98 +9,124 @@ using Quickstarts.Servers;
 namespace Alarms
 {
     /// <summary>
-    /// Alarm controller
+    /// Moves a source through all alarm levels and back while the simulation is started.
     /// </summary>
     public class AlarmController
     {
-        private const int kDefaultCycleTime = 180;
-        protected ILogger m_logger;
-        protected BaseDataVariableState m_variable;
-        protected int m_value;
-        protected bool m_increment = true;
-        protected DateTime m_nextTime = DateTime.Now;
-        protected DateTime m_stopTime = DateTime.Now;
-        protected int m_interval;
-        protected bool m_isBoolean;
-        protected bool m_allowChanges;
-        protected bool m_reset;
-        protected DateTime m_lastMaxValue;
-        protected bool m_validLastMaxValue;
-        protected int m_midpoint = AlarmDefines.NORMAL_START_VALUE;
-
-        public AlarmController(BaseDataVariableState variable, int interval, bool isBoolean, ITelemetryContext telemetry)
+        /// <summary>
+        /// Creates the controller for a variable of the DataType Int32 or Boolean.
+        /// </summary>
+        public AlarmController(
+            BaseVariableState variable, int interval, bool isBoolean, ITelemetryContext telemetry)
         {
             m_logger = telemetry.CreateLogger<AlarmController>();
             m_variable = variable;
             m_interval = interval;
             m_isBoolean = isBoolean;
-            m_increment = true;
-
-            m_value = m_midpoint;
-            m_stopTime = m_stopTime.AddYears(5);
-
-            m_allowChanges = false;
         }
 
         /// <summary>
-        /// Start the Alarm cycles for n seconds.
+        /// The current level between 0 and 100. A boolean source has one too, which decides its value.
         /// </summary>
-        public virtual void Start(uint seconds = 0)
+        public int Level { get; private set; } = AlarmDefines.NORMAL_START_VALUE;
+
+        /// <summary>
+        /// Whether the level is beyond a limit.
+        /// </summary>
+        public bool IsActive => Level is >= AlarmDefines.HIGH_ALARM or <= AlarmDefines.LOW_ALARM;
+
+        /// <summary>
+        /// Starts the alarm cycles for the given time; 0 stands for three minutes.
+        /// </summary>
+        public void Start(uint seconds = 0)
         {
             Stop();
-
             m_logger.StartAlarms(seconds);
-
-            m_validLastMaxValue = false;
-
-            m_nextTime = m_stopTime = DateTime.Now;
-            m_stopTime = m_stopTime.AddSeconds(seconds == 0 ? kDefaultCycleTime : seconds);
-
+            m_nextTime = DateTime.Now;
+            m_stopTime = m_nextTime.AddSeconds(seconds == 0 ? kDefaultCycleTime : seconds);
             m_allowChanges = true;
         }
 
+        /// <summary>
+        /// Ends the alarm cycles. The next cycle starts at the normal level.
+        /// </summary>
         public virtual void Stop()
         {
             m_logger.StopAlarms();
-
-            m_value = m_midpoint;
+            Level = AlarmDefines.NORMAL_START_VALUE;
             m_increment = true;
             m_allowChanges = false;
-
             m_reset = true;
         }
 
-        public virtual bool Update(ISystemContext systemContext)
+        /// <summary>
+        /// Publishes the next value if it is due.
+        /// </summary>
+        public void Update(ISystemContext systemContext)
         {
-            bool valueSet = false;
             if (CanSetValue())
             {
-                int value = 0;
-                bool boolValue = false;
-                GetValue(ref value, ref boolValue);
-
-                m_logger.UpdateValue(value);
-
-                if (m_isBoolean)
-                {
-                    m_variable.Value = boolValue;
-                }
-                else
-                {
-                    m_variable.Value = value;
-                }
-                m_variable.Timestamp = DateTime.UtcNow;
-                m_variable.ClearChangeMasks(systemContext, false);
-
-                valueSet = true;
+                Step();
+                m_logger.UpdateValue(Level);
+                Publish(systemContext);
             }
-
-            return valueSet;
         }
 
-        protected virtual void SetNextInterval()
+        /// <summary>
+        /// Continues the cycle from a value written by a client, unless it is out of range.
+        /// </summary>
+        public void ManualWrite(int value)
         {
-            m_nextTime = GetNextIntervalBoundary(DateTime.Now, m_interval);
+            if (value is >= AlarmDefines.MIN_VALUE and <= AlarmDefines.MAX_VALUE)
+            {
+                Level = value;
+            }
+            else
+            {
+                m_logger.OutOfRangeManualWrite(value);
+            }
+        }
+
+        /// <summary>
+        /// Continues the cycle from a value written by a client.
+        /// </summary>
+        public void ManualWrite(bool value)
+        {
+            Level = value ? AlarmDefines.HIGH_ALARM : AlarmDefines.NORMAL_START_VALUE;
+            m_increment |= value;
+        }
+
+        /// <summary>
+        /// Writes the level to the source.
+        /// </summary>
+        protected virtual void Publish(ISystemContext systemContext)
+        {
+            m_variable.Value = m_isBoolean ? new Variant(IsActive) : new Variant(Level);
+            m_variable.Timestamp = DateTime.UtcNow;
+            m_variable.ClearChangeMasks(systemContext, false);
+        }
+
+        /// <summary>
+        /// Moves the level one step up or down.
+        /// </summary>
+        /// <remarks>
+        /// Boolean and analog sources step alike, so every alarm condition changes
+        /// state on the same simulation tick. A client that waits for an event from
+        /// each alarm type (CTT A and C Enable Test_003) then sees all of them in one
+        /// notification instead of on two unrelated periods.
+        /// </remarks>
+        protected void Step()
+        {
+            const int step = 5;
+            Level += m_increment ? step : -step;
+            if (Level >= AlarmDefines.MAX_VALUE)
+            {
+                m_increment = false;
+            }
+            else if (Level <= AlarmDefines.MIN_VALUE)
+            {
+                m_increment = true;
+            }
         }
 
         /// <summary>
@@ -119,190 +145,39 @@ namespace Alarms
             return new DateTime(((now.Ticks / intervalTicks) + 1) * intervalTicks, now.Kind);
         }
 
-        public void ManualWrite(object value)
+        private bool CanSetValue()
         {
-            if (value.GetType().Name == "Int32")
-            {
-                // Don't let anyone write a value out of range
-                int potentialWrite = (int)value;
-                if (potentialWrite is >= AlarmDefines.MIN_VALUE and <= AlarmDefines.MAX_VALUE)
-                {
-                    m_value = potentialWrite;
-                }
-                else
-                {
-                    m_logger.OutOfRangeManualWrite(potentialWrite);
-                }
-            }
-            else if ((bool)value)
-            {
-                m_value = 70;
-                m_increment = true;
-            }
-            else
-            {
-                m_value = m_midpoint;
-            }
-        }
-
-        public virtual bool CanSetValue()
-        {
-            bool setValue = false;
-
-            if (DateTime.Now > m_stopTime)
+            DateTime now = DateTime.Now;
+            if (m_allowChanges && now > m_stopTime)
             {
                 Stop();
-                m_stopTime = DateTime.MaxValue;
+                return false;
             }
-            else if (m_allowChanges || m_reset)
+            if (!m_allowChanges && !m_reset)
             {
-                m_reset = false;
-
-                if (DateTime.Now > m_nextTime)
-                {
-                    SetNextInterval();
-                    setValue = true;
-                }
+                return false;
             }
-
-            return setValue;
-        }
-
-        protected virtual void GetValue(ref int intValue, ref bool boolValue)
-        {
-            const int maxValue = 100;
-            const int minValue = 0;
-
-            TypicalGetValue(minValue, maxValue, ref intValue, ref boolValue);
-        }
-
-        public bool SupportsBranching { get; set; }
-
-        public virtual void SetBranchCount(int count)
-        {
-        }
-
-        protected void TypicalGetValue(
-            int minValue,
-            int maxValue,
-            ref int intValue,
-            ref bool boolValue)
-        {
-            // Boolean and analog sources step alike, so every alarm condition changes
-            // state on the same simulation tick. A client that waits for an event from
-            // each alarm type (CTT A and C Enable Test_003) then sees all of them in one
-            // notification instead of on two unrelated periods.
-            const int incrementValue = 5;
-            if (m_increment)
+            m_reset = false;
+            if (now <= m_nextTime)
             {
-                m_value += incrementValue;
-                if (m_value >= maxValue)
-                {
-                    if (m_validLastMaxValue)
-                    {
-                        m_logger.CycleTime(DateTime.Now - m_lastMaxValue, m_interval);
-                    }
-                    m_lastMaxValue = DateTime.Now;
-                    m_validLastMaxValue = true;
-
-                    m_increment = false;
-                }
+                return false;
             }
-            else
-            {
-                m_value -= incrementValue;
-                if (m_value <= minValue)
-                {
-                    m_increment = true;
-                }
-            }
-
-            intValue = m_value;
-            boolValue = IsBooleanActive();
+            m_nextTime = GetNextIntervalBoundary(now, m_interval);
+            return true;
         }
 
-        public bool IsBooleanActive()
-        {
-            bool isActive = false;
-            if (m_value is >= AlarmDefines.HIGH_ALARM or <= AlarmDefines.LOW_ALARM)
-            {
-                isActive = true;
-            }
+        private const int kDefaultCycleTime = 180;
 
-            return isActive;
-        }
-
-        public int GetValue()
-        {
-            return m_value;
-        }
-
-        public int GetSawtooth()
-        {
-            return m_value;
-        }
-
-        public int GetSine(int minValue, int maxValue)
-        {
-            return CalcSine(minValue, maxValue, m_value);
-        }
-
-        public int CalcSine(int minValue, int maxValue, int value)
-        {
-            // What I want is a sawtooth compared against a sine value.
-            // This calculates a simular sine value that will have predictable differences between value and sine
-
-            /*
-             * https://www.mathsisfun.com/algebra/amplitude-period-frequency-phase-shift.html
-             * Sine with Phase Shift and Vertical Shift!  This is what I want
-             * y = A sin(B(x + C)) + D
-             * A - Amplitude
-             * B - relates to period - This should extend the time period
-             * C - Phase Shift
-             * D - Vertical Shift
-             *
-             */
-
-            const double twoPi = Math.PI * 2;
-
-            double normalSpan = maxValue - minValue;
-            double amplitude = normalSpan / 2;
-            double median = maxValue - amplitude;
-
-            double offsetValue = value - minValue;
-            double percentageOfRange = offsetValue / normalSpan;
-
-            double reducedPeriod = percentageOfRange / 2;
-
-            const double period = twoPi; // this would relate to the interval.  Ignore for now.
-            const double phase = -0.25; // phaseShift;
-            double verticalShift = median; // amplitude
-
-            double calculated = (amplitude * Math.Sin(period * (reducedPeriod + phase))) +
-                verticalShift;
-
-            m_logger.CalculatedSine(
-                phase,
-                value,
-                calculated,
-                offsetValue,
-                normalSpan,
-                percentageOfRange);
-
-            return (int)calculated;
-        }
-
-        public virtual void OnAddComment()
-        {
-        }
-
-        public virtual void OnAcknowledge()
-        {
-        }
-
-        public virtual void OnConfirm()
-        {
-        }
+        /// <summary>The source.</summary>
+        protected readonly BaseVariableState m_variable;
+        private readonly ILogger m_logger;
+        private readonly int m_interval;
+        private readonly bool m_isBoolean;
+        private DateTime m_nextTime;
+        private DateTime m_stopTime;
+        private bool m_increment = true;
+        private bool m_allowChanges;
+        private bool m_reset;
     }
 
     internal static partial class AlarmControllerLog
@@ -326,25 +201,5 @@ namespace Alarms
             EventId = QuickstartsServersEventIds.AlarmController + 3, Level = LogLevel.Error,
             Message = "AlarmController Received out of range manual write of {Value}")]
         public static partial void OutOfRangeManualWrite(this ILogger logger, int value);
-
-        [LoggerMessage(
-            EventId = QuickstartsServersEventIds.AlarmController + 4, Level = LogLevel.Information,
-            Message = "Cycle Time {CycleTime} Interval {Interval}")]
-        public static partial void CycleTime(this ILogger logger, TimeSpan cycleTime, int interval);
-
-        [LoggerMessage(
-            EventId = QuickstartsServersEventIds.AlarmController + 5, Level = LogLevel.Trace,
-            Message = " Phase {Phase:0.00} Value {Value} Sine {Sine:0.00}" +
-                " Offset Value {OffsetValue:0.00} Span {NormalSpan:0.00}" +
-                " Percentage of Range {PercentageOfRange:0.00}")]
-        public static partial void CalculatedSine(
-            this ILogger logger,
-            double phase,
-            int value,
-            double sine,
-            double offsetValue,
-            double normalSpan,
-            double percentageOfRange);
     }
-
 }
