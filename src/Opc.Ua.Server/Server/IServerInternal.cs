@@ -132,7 +132,7 @@ namespace Opc.Ua.Server
         /// per OPC UA Part 18 §6.4. <c>null</c> only on stripped-down server hosts
         /// that don't expose Server.ServerCapabilities.RoleSet. Integrators override
         /// the default in-memory implementation through
-        /// <see cref="StandardServer.CreateRoleManager"/> or by registering one in
+        /// <see cref="ServerComponentResolver.CreateRoleManager"/> or by registering one in
         /// the service container.
         /// </summary>
         IRoleManager RoleManager { get; }
@@ -148,7 +148,7 @@ namespace Opc.Ua.Server
         /// The manager for the OPC UA Part 18 §5 user-management model.
         /// <c>null</c> when the server doesn't expose
         /// <c>ServerConfiguration.UserManagement</c>. Integrators supply a concrete
-        /// instance through <see cref="StandardServer.CreateUserManagement"/> or by
+        /// instance through <see cref="ServerComponentResolver.CreateUserManagement"/> or by
         /// registering one in the service container.
         /// </summary>
         UserManagement.IUserManagement? UserManagement { get; }

@@ -325,7 +325,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     readEntered.TrySetResult(true);
                     await releaseRead.Task.WaitAsync(token).ConfigureAwait(false);
-                    retainedRoutes = context.RoutingSnapshot!.VisibleNamespaceManagers[ns].Contains(originalManager);
+                    retainedRoutes = context.Execution.RoutingSnapshot!.VisibleNamespaceManagers[ns].Contains(originalManager);
                 };
                 TrackingLifecycleNodeManager? replacement = null;
                 ReadinessLifecycleNodeManager? candidate = null;

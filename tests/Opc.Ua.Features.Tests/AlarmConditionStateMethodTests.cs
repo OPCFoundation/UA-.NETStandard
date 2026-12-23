@@ -58,6 +58,36 @@ namespace Opc.Ua.Features.Tests
         }
 
         /// <summary>
+        /// The LastTransition of a FiniteStateMachineType has the type FiniteTransitionVariableType,
+        /// also when it is added to the ShelvingState before the alarm is created.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ShelvingStateLastTransitionHasFiniteTransitionVariableType(bool addBeforeCreate)
+        {
+            var alarm = new AlarmConditionState(m_telemetry, null!);
+            if (addBeforeCreate)
+            {
+                alarm.AddShelvingState(m_context);
+                alarm.ShelvingState!.AddLastTransition(m_context);
+                Assert.That(
+                    alarm.ShelvingState.LastTransition!.TypeDefinitionId,
+                    Is.EqualTo(VariableTypeIds.FiniteTransitionVariableType),
+                    "before Create");
+            }
+            alarm.Create(m_context, new NodeId(1), QualifiedName.From("Alarm"), default, true);
+            if (!addBeforeCreate)
+            {
+                alarm.AddShelvingState(m_context);
+                alarm.ShelvingState!.AddLastTransition(m_context);
+            }
+
+            Assert.That(
+                alarm.ShelvingState!.LastTransition!.TypeDefinitionId,
+                Is.EqualTo(VariableTypeIds.FiniteTransitionVariableType));
+        }
+
+        /// <summary>
         /// Both acknowledgement orders use the same standard active/acknowledged retention formula.
         /// </summary>
         [TestCase(false)]

@@ -42,7 +42,7 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        OperationContext.RoutingScope IRequestRouting.CaptureRequest(OperationContext context)
+        RequestExecutionState.RoutingScope IRequestRouting.CaptureRequest(OperationContext context)
         {
             return m_serviceDispatch.CaptureRouting(context);
         }
@@ -58,7 +58,7 @@ namespace Opc.Ua.Server
             {
                 return;
             }
-            context.PinRouting(m_nodeManagers);
+            context.Execution.PinRouting(m_nodeManagers);
         }
 
         /// <inheritdoc/>
