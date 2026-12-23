@@ -572,7 +572,8 @@ invalidates it; it cannot redirect a later Open/Read to another peer. Acquire a
 fresh verified binding after authorized same-origin relocation or table changes.
 
 The client validates the actual scalar declarations as well as their values: `OriginRegistry`
-must declare `RegistryOriginDataType`, `ExternalReference` must declare `ExpandedNodeId`, and
+must declare the generated xRegistry Origin type used by the client build,
+`ExternalReference` must declare `ExpandedNodeId`, and
 `ResourceUrl` and the remote Group/Resource `Xid` must declare `String`. Wrong DataTypes or ranks
 fail with `Bad_TypeMismatch`, even if the encoded value would otherwise look valid.
 
