@@ -104,7 +104,10 @@ namespace Opc.Ua.Vision.Server
     /// Input to <see cref="IVisionMediaProvider.GetStreamAsync"/>.
     /// </summary>
     /// <param name="Endpoint">The eligible stream endpoint selected by the server, never null.</param>
-    /// <param name="ProfileName">The requested profile, or empty for that endpoint's default.</param>
+    /// <param name="ProfileName">
+    /// The requested profile or the selected endpoint's configured default name.
+    /// Empty asks the provider to use its own default for that endpoint.
+    /// </param>
     /// <param name="PreferredProtocol">The selected endpoint's protocol, including any server-selected fallback.</param>
     public readonly record struct VisionStreamRequest(
         NodeId Endpoint,

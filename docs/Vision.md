@@ -1272,6 +1272,9 @@ know how to render the picker themselves.
 the endpoint unspecified: the server may select another out-of-band protocol if the requested one
 is unavailable. Use the protocol in `lease.Session` and release its token when finished.
 
+An empty profile uses the selected endpoint's `DefaultProfileName` when configured,
+or the provider's default otherwise. An explicit profile is passed through unchanged.
+
 The provider must supply a future `ExpiresAt` and enforce that deadline on the
 out-of-band session even if the client never releases the lease. The server rejects
 a missing or elapsed expiry and asks the provider to release the invalid lease token.
