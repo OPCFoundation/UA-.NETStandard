@@ -1537,6 +1537,41 @@ namespace Opc.Ua
         /// </summary>
         public const int DefaultMaxTransportErrorDelay = 500;
 
+        /// <summary>
+        /// The maximum memory in bytes that the queued events of one subscription may hold,
+        /// estimated from the number of events and their fields. When it is used up, events are
+        /// discarded as if the queue of the monitored item were full: the client receives an
+        /// EventQueueOverflowEventType event, and a RefreshRequiredEventType event when Condition
+        /// events were lost. The events of durable subscriptions are not counted.
+        /// A value of zero or less means the server does not impose a limit.
+        /// </summary>
+        /// <value>The maximum number of bytes held by the queued events of a subscription.</value>
+        [DataTypeField(Order = 49)]
+        public long MaxEventQueueMemoryPerSubscription { get; set; } =
+            DefaultMaxEventQueueMemoryPerSubscription;
+
+        /// <summary>
+        /// The default of <see cref="MaxEventQueueMemoryPerSubscription"/>: 64 MB.
+        /// </summary>
+        public const long DefaultMaxEventQueueMemoryPerSubscription = 64 * 1024 * 1024;
+
+        /// <summary>
+        /// The maximum memory in bytes that the queued events of all subscriptions of the server
+        /// may hold together, estimated and enforced like
+        /// <see cref="MaxEventQueueMemoryPerSubscription"/>. Every subscription can queue a small
+        /// number of events even when the others use up this memory.
+        /// A value of zero or less means the server does not impose a limit; a client can then
+        /// use the limit per subscription as often as it can create subscriptions.
+        /// </summary>
+        /// <value>The maximum number of bytes held by the queued events of the server.</value>
+        [DataTypeField(Order = 50)]
+        public long MaxEventQueueMemory { get; set; } = DefaultMaxEventQueueMemory;
+
+        /// <summary>
+        /// The default of <see cref="MaxEventQueueMemory"/>: 512 MB.
+        /// </summary>
+        public const long DefaultMaxEventQueueMemory = 512 * 1024 * 1024;
+
         private ArrayOf<UserTokenPolicy> m_userTokenPolicies;
         private ArrayOf<string> m_serverProfileArray;
         private ArrayOf<string> m_serverCapabilities;
