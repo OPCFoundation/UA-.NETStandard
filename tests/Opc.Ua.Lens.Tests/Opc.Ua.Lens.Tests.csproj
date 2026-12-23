@@ -1,5 +1,10 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="LensTestCommon.props" />
+  <PropertyGroup Condition="'$(AiC1NodeSet)' != ''">
+    <DefineConstants>$(DefineConstants);EXACT_PHYSICAL_AI_MODEL</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <Compile Remove="Desktop\ConnectedProtocolContext.cs" />
     <ProjectReference Include="..\..\samples\Di\PumpDeviceIntegrationServer\PumpDeviceIntegrationServer.csproj"
