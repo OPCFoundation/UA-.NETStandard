@@ -432,6 +432,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         }
 
         [Test]
+        [Property("Compliance", "Security Basic 128Rsa15 | 008")]
         public async Task IdleOpenChannelIsClosedAfterChannelLifetimeAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
