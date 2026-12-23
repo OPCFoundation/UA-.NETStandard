@@ -449,9 +449,7 @@ namespace Opc.Ua.Server.Tests
 
         private static void SetExpiryTime(Subscription subscription, long expiryTime)
         {
-            FieldInfo field = typeof(Subscription).GetField("m_publishTimerExpiry", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_publishTimerExpiry not found");
-            field.SetValue(subscription, expiryTime);
+            SetPrivateField(subscription, "m_cycle.m_publishTimerExpiry", expiryTime);
         }
 
         private static T GetPrivateField<T>(
@@ -476,24 +474,30 @@ namespace Opc.Ua.Server.Tests
             string fieldName,
             T value)
         {
-            FieldInfo field = instance.GetType().GetField(
-                fieldName,
+            // A dotted path reaches the field of a collaborator.
+            int separator = fieldName.LastIndexOf('.');
+            object owner = separator < 0
+                ? instance
+                : GetPrivateField<object>(instance, fieldName[..separator]);
+            string name = fieldName[(separator + 1)..];
+            FieldInfo field = owner.GetType().GetField(
+                name,
                 BindingFlags.Instance | BindingFlags.NonPublic)
                 ?? throw new InvalidOperationException(
-                    $"Field {fieldName} not found.");
-            field.SetValue(instance, value);
+                    $"Field {name} not found.");
+            field.SetValue(owner, value);
         }
 
         private static void ExpireOnNextPublishTimer(Subscription subscription)
         {
             uint maxLifetimeCount = GetPrivateField<uint>(
                 subscription,
-                "m_maxLifetimeCount");
+                "m_cycle.m_maxLifetimeCount");
             SetPrivateField(
                 subscription,
-                "m_lifetimeCounter",
+                "m_cycle.m_lifetimeCounter",
                 maxLifetimeCount - 1);
-            SetPrivateField(subscription, "m_waitingForPublish", true);
+            SetPrivateField(subscription, "m_cycle.m_waitingForPublish", true);
             SetExpiryTime(
                 subscription,
                 TimeProvider.System.GetTimestampMilliseconds() - 100);
@@ -591,9 +595,7 @@ namespace Opc.Ua.Server.Tests
 
         private static void ResetKeepAlive(Subscription subscription)
         {
-            FieldInfo field = typeof(Subscription).GetField("m_keepAliveCounter", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_keepAliveCounter not found");
-            field.SetValue(subscription, (uint)0);
+            SetPrivateField(subscription, "m_cycle.m_keepAliveCounter", 0u);
         }
 
         private static void AddTriggerLink(Subscription subscription, uint triggeringId, ITriggeredMonitoredItem triggeredItem)
@@ -1550,8 +1552,8 @@ namespace Opc.Ua.Server.Tests
             SessionPublishQueue sourceQueue = GetPublishQueue(
                 manager,
                 fixture.SourceContext.SessionId);
-            SetPrivateField(subscription, "m_waitingForPublish", false);
-            SetPrivateField(subscription, "m_lifetimeCounter", 0u);
+            SetPrivateField(subscription, "m_cycle.m_waitingForPublish", false);
+            SetPrivateField(subscription, "m_cycle.m_lifetimeCounter", 0u);
             SetExpiryTime(
                 subscription,
                 TimeProvider.System.GetTimestampMilliseconds() - 100);
@@ -1775,8 +1777,8 @@ namespace Opc.Ua.Server.Tests
             SessionPublishQueue destinationQueue = GetPublishQueue(
                 manager,
                 fixture.DestinationContext.SessionId);
-            SetPrivateField(subscription, "m_waitingForPublish", false);
-            SetPrivateField(subscription, "m_lifetimeCounter", 0u);
+            SetPrivateField(subscription, "m_cycle.m_waitingForPublish", false);
+            SetPrivateField(subscription, "m_cycle.m_lifetimeCounter", 0u);
             SetExpiryTime(
                 subscription,
                 TimeProvider.System.GetTimestampMilliseconds() - 100);
@@ -1880,8 +1882,8 @@ namespace Opc.Ua.Server.Tests
             SessionPublishQueue destinationQueue = GetPublishQueue(
                 manager,
                 fixture.DestinationContext.SessionId);
-            SetPrivateField(subscription, "m_waitingForPublish", false);
-            SetPrivateField(subscription, "m_lifetimeCounter", 0u);
+            SetPrivateField(subscription, "m_cycle.m_waitingForPublish", false);
+            SetPrivateField(subscription, "m_cycle.m_lifetimeCounter", 0u);
             SetExpiryTime(
                 subscription,
                 TimeProvider.System.GetTimestampMilliseconds() - 100);
@@ -2069,7 +2071,7 @@ namespace Opc.Ua.Server.Tests
             linkedItem.QueueValue(new DataValue(new Variant(7)), null);
             monitoredItem.QueueValue(new DataValue(new Variant(41)), null);
             monitoredItem.QueueValue(new DataValue(new Variant(42)), null);
-            uint maxKeepAliveCount = GetPrivateField<uint>(subscription, "m_maxKeepAliveCount");
+            uint maxKeepAliveCount = GetPrivateField<uint>(subscription, "m_cycle.m_maxKeepAliveCount");
             for (uint ii = 0; ii < maxKeepAliveCount; ii++)
             {
                 SetExpiryTime(
@@ -2078,7 +2080,7 @@ namespace Opc.Ua.Server.Tests
                 manager.Expiry.ProcessAbandonedPublishTimers(
                     manager.Expiry.CaptureAbandonedPublishTimerSnapshot());
             }
-            Assert.That(GetPrivateField<bool>(subscription, "m_waitingForPublish"), Is.True);
+            Assert.That(GetPrivateField<bool>(subscription, "m_cycle.m_waitingForPublish"), Is.True);
 
             TransferSubscriptionsResponse transferred = await manager.TransferSubscriptionsAsync(
                 fixture.DestinationContext,

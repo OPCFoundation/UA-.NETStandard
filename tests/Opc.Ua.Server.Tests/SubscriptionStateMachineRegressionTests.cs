@@ -901,9 +901,12 @@ namespace Opc.Ua.Server.Tests
 
         private static void ResetKeepAlive(Subscription subscription)
         {
-            typeof(Subscription)
+            object cycle = typeof(Subscription)
+                .GetField("m_cycle", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .GetValue(subscription)!;
+            typeof(PublishingCycle)
                 .GetField("m_keepAliveCounter", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .SetValue(subscription, 0u);
+                .SetValue(cycle, 0u);
         }
 
         private static void AddMonitoredItem<T>(Subscription subscription, T item)

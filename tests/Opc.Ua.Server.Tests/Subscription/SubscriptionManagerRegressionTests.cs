@@ -931,12 +931,12 @@ namespace Opc.Ua.Server.Tests
 
         private static void ExpireOnNextPublishTimer(Subscription subscription)
         {
-            uint maxLifetimeCount = GetPrivateField<uint>(subscription, "m_maxLifetimeCount");
-            SetPrivateField(subscription, "m_lifetimeCounter", maxLifetimeCount - 1);
-            SetPrivateField(subscription, "m_waitingForPublish", true);
+            uint maxLifetimeCount = GetPrivateField<uint>(subscription, "m_cycle.m_maxLifetimeCount");
+            SetPrivateField(subscription, "m_cycle.m_lifetimeCounter", maxLifetimeCount - 1);
+            SetPrivateField(subscription, "m_cycle.m_waitingForPublish", true);
             SetPrivateField(
                 subscription,
-                "m_publishTimerExpiry",
+                "m_cycle.m_publishTimerExpiry",
                 TimeProvider.System.GetTimestampMilliseconds() - 100);
         }
 
@@ -957,11 +957,17 @@ namespace Opc.Ua.Server.Tests
 
         private static void SetPrivateField<T>(object instance, string fieldName, T value)
         {
-            FieldInfo field = instance.GetType().GetField(
-                fieldName,
+            // A dotted path reaches the field of a collaborator.
+            int separator = fieldName.LastIndexOf('.');
+            object owner = separator < 0
+                ? instance
+                : GetPrivateField<object>(instance, fieldName[..separator]);
+            string name = fieldName[(separator + 1)..];
+            FieldInfo field = owner.GetType().GetField(
+                name,
                 BindingFlags.Instance | BindingFlags.NonPublic)
-                ?? throw new InvalidOperationException($"Field {fieldName} not found.");
-            field.SetValue(instance, value);
+                ?? throw new InvalidOperationException($"Field {name} not found.");
+            field.SetValue(owner, value);
         }
 
         private sealed class TestSession(Opc.Ua.Server.Session session)

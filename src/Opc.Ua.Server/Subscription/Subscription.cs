@@ -100,22 +100,8 @@ namespace Opc.Ua.Server
             UpdateOwnerIdentity(Session);
             m_server = server ?? throw new ArgumentNullException(nameof(server));
             m_logger = server.Telemetry.CreateLogger<Subscription>();
-            m_timeProvider = timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
-            m_publishingInterval = publishingInterval;
-            m_maxLifetimeCount = maxLifetimeCount;
-            m_maxKeepAliveCount = maxKeepAliveCount;
             m_maxNotificationsPerPublish = maxNotificationsPerPublish;
-            m_publishingEnabled = publishingEnabled;
             Priority = priority;
-            m_publishTimerExpiry = m_timeProvider.GetTimestampMilliseconds() + (long)publishingInterval;
-            //Per OPC UA spec Part 4 Section 5.13.1.2, the server must send a message (notification or keep-alive)
-            //at the end of the first publishing cycle to inform the client the subscription is operational
-            //So we initialize the keep-alive counter to maxKeepAliveCount to force a message at the end of the first publish cycle
-            m_keepAliveCounter = maxKeepAliveCount;
-            m_lifetimeCounter = 0;
-            m_waitingForPublish = false;
             m_messageQueue = new SentMessageQueue(
                 () => Id,
                 maxMessageCount,
@@ -158,6 +144,19 @@ namespace Opc.Ua.Server
                 MonitoringQueueOverflowCount = 0,
                 NextSequenceNumber = m_messageQueue.NextSequenceNumber
             });
+
+            //Per OPC UA spec Part 4 Section 5.13.1.2, the server must send a message (notification or keep-alive)
+            //at the end of the first publishing cycle to inform the client the subscription is operational
+            //So we initialize the keep-alive counter to maxKeepAliveCount to force a message at the end of the first publish cycle
+            m_cycle = new PublishingCycle(
+                GetTimeProvider(server, timeProvider),
+                m_diagnostics,
+                publishingInterval,
+                maxLifetimeCount,
+                maxKeepAliveCount,
+                publishingEnabled,
+                lifetimeCount: 0,
+                keepAliveCount: maxKeepAliveCount);
 
             m_diagnostics.CreateNode(m_server.DefaultSystemContext.Copy(session));
 
@@ -280,22 +279,11 @@ namespace Opc.Ua.Server
 
             m_server = server;
             m_logger = server.Telemetry.CreateLogger<Subscription>();
-            m_timeProvider = timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
             Session = null!;
             Id = storedSubscription.Id;
-            m_publishingInterval = storedSubscription.PublishingInterval;
-            m_maxLifetimeCount = storedSubscription.MaxLifetimeCount;
-            m_lifetimeCounter = storedSubscription.LifetimeCounter;
-            m_maxKeepAliveCount = storedSubscription.MaxKeepaliveCount;
             m_maxNotificationsPerPublish = storedSubscription.MaxNotificationsPerPublish;
-            m_publishingEnabled = storedSubscription is not IStoredSubscriptionState storedState || storedState.PublishingEnabled;
+            bool publishingEnabled = storedSubscription is not IStoredSubscriptionState storedState || storedState.PublishingEnabled;
             Priority = storedSubscription.Priority;
-            m_publishTimerExpiry = m_timeProvider.GetTimestampMilliseconds() +
-                (long)storedSubscription.PublishingInterval;
-            m_keepAliveCounter = 0;
-            m_waitingForPublish = false;
             m_messageQueue = SentMessageQueue.CreateRestored(
                 () => Id,
                 storedSubscription.MaxMessageCount,
@@ -330,11 +318,11 @@ namespace Opc.Ua.Server
             {
                 SubscriptionId = Id,
                 Priority = Priority,
-                PublishingInterval = m_publishingInterval,
-                MaxKeepAliveCount = m_maxKeepAliveCount,
-                MaxLifetimeCount = m_maxLifetimeCount,
+                PublishingInterval = storedSubscription.PublishingInterval,
+                MaxKeepAliveCount = storedSubscription.MaxKeepaliveCount,
+                MaxLifetimeCount = storedSubscription.MaxLifetimeCount,
                 MaxNotificationsPerPublish = m_maxNotificationsPerPublish,
-                PublishingEnabled = m_publishingEnabled,
+                PublishingEnabled = publishingEnabled,
                 ModifyCount = 0,
                 EnableCount = 0,
                 DisableCount = 0,
@@ -358,9 +346,26 @@ namespace Opc.Ua.Server
                 NextSequenceNumber = m_messageQueue.NextSequenceNumber
             });
 
+            m_cycle = new PublishingCycle(
+                GetTimeProvider(server, timeProvider),
+                m_diagnostics,
+                storedSubscription.PublishingInterval,
+                storedSubscription.MaxLifetimeCount,
+                storedSubscription.MaxKeepaliveCount,
+                publishingEnabled,
+                storedSubscription.LifetimeCounter,
+                keepAliveCount: 0);
+
             m_diagnostics.CreateNode(m_server.DefaultSystemContext.Copy());
 
             TraceState(LogLevel.Information, TraceStateId.Config, "RESTORED");
+        }
+
+        private static TimeProvider GetTimeProvider(IServerInternal server, TimeProvider? timeProvider)
+        {
+            return timeProvider
+                ?? (server as ITimeProviderProvider)?.TimeProvider
+                ?? TimeProvider.System;
         }
 
         /// <summary>
@@ -487,7 +492,7 @@ namespace Opc.Ua.Server
             {
                 lock (m_lock)
                 {
-                    return m_publishingInterval;
+                    return m_cycle.PublishingInterval;
                 }
             }
         }
@@ -949,100 +954,32 @@ namespace Opc.Ua.Server
                     return PublishingState.Idle;
                 }
 
-                long currentTime = m_timeProvider.GetTimestampMilliseconds();
-
-                // check if publish interval has elapsed; a sweep that runs exactly at the
-                // deadline counts as elapsed.
-                if (m_publishTimerExpiry > currentTime)
+                if (!m_cycle.TryEndCycle(publishRequestQueued, out PublishingState state))
                 {
-                    // check if waiting for publish.
-                    if (m_waitingForPublish)
+                    if (state == PublishingState.Expired)
                     {
-                        return PublishingState.WaitingForPublish;
+                        TraceState(LogLevel.Information, TraceStateId.Deleted, "EXPIRED");
                     }
-
-                    return PublishingState.Idle;
+                    return state;
                 }
-
-                // set next expiry time. The publish timer sweep runs on its own cadence, and
-                // when it runs at the publishing interval a sweep that wakes a little late
-                // can find the subscription a whole interval behind. Advancing by one
-                // interval keeps that expiry due for the next sweep instead of dropping a
-                // publishing cycle; only a subscription that is still behind by a whole
-                // interval after that (a stalled sweep) skips the missed expiries.
-                long publishingInterval = (long)m_publishingInterval;
-                m_publishTimerExpiry += publishingInterval;
-                if (m_publishTimerExpiry <= currentTime - publishingInterval)
-                {
-                    while (m_publishTimerExpiry <= currentTime)
-                    {
-                        m_publishTimerExpiry += publishingInterval;
-                    }
-                }
-
-                // OPC 10000-4 §5.14.1.2 row 27: the LifetimeCounter is decremented when the
-                // publishing timer expires while no Publish request is queued
-                // (PublishingReqQueued == FALSE) and reset while one is queued, in the NORMAL,
-                // LATE and KEEPALIVE states alike. It is also reset when a NotificationMessage
-                // or keep-alive is sent or a request acknowledges a message, so it only
-                // reaches MaxLifetimeCount when the client has stopped sending Publish
-                // requests. A subscription already waiting for a request (LATE) did not get
-                // the queued one, so it keeps counting.
-                if (publishRequestQueued && !m_waitingForPublish)
-                {
-                    m_lifetimeCounter = 0;
-                }
-                else
-                {
-                    m_lifetimeCounter++;
-                }
-
-                // A subscription that was already waiting for a Publish request when the
-                // timer expired has entered the LATE state; count the entry only once per
-                // episode (Part 5 §12.15 latePublishRequestCount).
-                bool enteredLate = m_waitingForPublish && !m_isLate;
-                m_isLate = m_waitingForPublish;
-
-                m_diagnostics.RecordPublishTimerExpired(m_lifetimeCounter, enteredLate);
-
-                if (m_lifetimeCounter >= m_maxLifetimeCount)
-                {
-                    TraceState(LogLevel.Information, TraceStateId.Deleted, "EXPIRED");
-                    return PublishingState.Expired;
-                }
-
-                // increment keep alive counter.
-                m_keepAliveCounter++;
-
-                m_diagnostics.SetKeepAliveCount(m_keepAliveCounter);
 
                 // check for monitored items.
-                if (m_publishingEnabled && Session != null)
+                if (m_cycle.PublishingEnabled && Session != null)
                 {
                     m_items.PromoteReady();
 
                     if (m_items.ToPublishCount > 0 ||
                         m_messageQueue.LastSentMessage < m_messageQueue.SentCount)
                     {
-                        if (!m_waitingForPublish)
-                        {
-                            // TraceState(LogLevel.Trace, TraceStateId.Deleted, "READY TO PUBLISH");
-                        }
-
-                        m_waitingForPublish = true;
+                        m_cycle.WaitingForPublish = true;
                         return PublishingState.NotificationsAvailable;
                     }
                 }
 
                 // check if keep alive expired.
-                if (m_keepAliveCounter >= m_maxKeepAliveCount)
+                if (m_cycle.IsKeepAliveDue)
                 {
-                    if (!m_waitingForPublish)
-                    {
-                        // TraceState(LogLevel.Trace, TraceStateId.Items, "READY TO KEEPALIVE");
-                    }
-
-                    m_waitingForPublish = true;
+                    m_cycle.WaitingForPublish = true;
                     return PublishingState.NotificationsAvailable;
                 }
 
@@ -1599,24 +1536,6 @@ namespace Opc.Ua.Server
             return true;
         }
 
-        /// <summary>
-        /// Resets the keepalive counter.
-        /// </summary>
-        private void ResetKeepaliveCount()
-        {
-            m_keepAliveCounter = 0;
-            m_diagnostics.SetKeepAliveCount(0);
-        }
-
-        /// <summary>
-        /// Resets the lifetime count.
-        /// </summary>
-        private void ResetLifetimeCount()
-        {
-            m_lifetimeCounter = 0;
-            m_diagnostics.SetLifetimeCount(0);
-        }
-
         private void UpdateOwnerIdentity(ISession session)
         {
             m_ownerUserTokenType = session.IdentityToken.TokenType;
@@ -1743,7 +1662,7 @@ namespace Opc.Ua.Server
         private ServiceResult? AcknowledgeCore(OperationContext context, uint sequenceNumber)
         {
             VerifySession(context);
-            ResetLifetimeCount();
+            m_cycle.ResetLifetime();
 
             if (m_messageQueue.TryAcknowledge(sequenceNumber))
             {
@@ -1828,10 +1747,7 @@ namespace Opc.Ua.Server
                     if (message != null)
                     {
                         // TraceState(LogLevel.Trace, TraceStateId.Items, Utils.Format("PUBLISH #{0}", message.SequenceNumber));
-                        ResetKeepaliveCount();
-                        m_waitingForPublish = moreNotifications;
-                        m_isLate = false;
-                        ResetLifetimeCount();
+                        m_cycle.OnMessagePublished(moreNotifications);
                     }
                 }
             }
@@ -1906,14 +1822,14 @@ namespace Opc.Ua.Server
             // TraceState(LogLevel.Trace, TraceStateId.Items, "PUBLISH");
 
             // check if a keep alive should be sent if there is no data.
-            bool keepAliveIfNoData = m_keepAliveCounter >= m_maxKeepAliveCount;
+            bool keepAliveIfNoData = m_cycle.IsKeepAliveDue;
 
             // The publish timer only moves ready monitored items to the publish list while a
             // Session owns the subscription. Values queued while it was abandoned (durable
             // subscriptions, TransferSubscriptions) are still in the check list when the first
             // Publish after the transfer arrives with the keep-alive already due. A keep-alive
             // is only sent when no notifications are available (OPC 10000-4 §5.14.1.1).
-            if (keepAliveIfNoData && m_publishingEnabled && m_items.ToPublishCount == 0)
+            if (keepAliveIfNoData && m_cycle.PublishingEnabled && m_items.ToPublishCount == 0)
             {
                 m_items.PromoteReady();
             }
@@ -1925,7 +1841,7 @@ namespace Opc.Ua.Server
             // OPC 10000-4 §5.14.1.2: while PublishingEnabled is FALSE a Publish request only
             // yields a keep-alive. Messages already built for a previous Publish stay queued
             // until publishing is enabled again.
-            NotificationMessage? queuedMessage = m_publishingEnabled
+            NotificationMessage? queuedMessage = m_cycle.PublishingEnabled
                 ? m_messageQueue.TryDequeueQueued(
                     availableSequenceNumberList,
                     m_items.ToPublishCount > 0,
@@ -1934,7 +1850,7 @@ namespace Opc.Ua.Server
                 : null;
             if (queuedMessage != null)
             {
-                m_waitingForPublish = moreNotifications;
+                m_cycle.WaitingForPublish = moreNotifications;
 
                 // TraceState(LogLevel.Trace, TraceStateId.Items, "PUBLISH QUEUED MESSAGE");
                 availableSequenceNumbers = availableSequenceNumberList;
@@ -1948,7 +1864,7 @@ namespace Opc.Ua.Server
             messages.Clear();
             rentedItemArrays.Clear();
 
-            if (m_publishingEnabled)
+            if (m_cycle.PublishingEnabled)
             {
                 DateTime start1 = DateTime.UtcNow;
 
@@ -2081,7 +1997,7 @@ namespace Opc.Ua.Server
                 {
                     m_logger.OopsMonitoredItemsQueuedButNoNotificationsAvailable(SessionId, Id);
 
-                    m_waitingForPublish = false;
+                    m_cycle.WaitingForPublish = false;
 
                     availableSequenceNumbers = availableSequenceNumberList;
                     return null;
@@ -2142,7 +2058,7 @@ namespace Opc.Ua.Server
                 m_diagnostics.RecordDiscardedMessages(discardedMessageCount);
             }
 
-            m_waitingForPublish = moreNotifications;
+            m_cycle.WaitingForPublish = moreNotifications;
 
             // TraceState(LogLevel.Trace, TraceStateId.Items, "PUBLISH NEW MESSAGE");
             availableSequenceNumbers = availableSequenceNumberList;
@@ -2288,7 +2204,7 @@ namespace Opc.Ua.Server
         private NotificationMessage RepublishCore(OperationContext context, uint retransmitSequenceNumber)
         {
             VerifySession(context);
-            ResetLifetimeCount();
+            m_cycle.ResetLifetime();
 
             m_diagnostics.RecordRepublishRequest();
 
@@ -2332,33 +2248,18 @@ namespace Opc.Ua.Server
                 VerifySession(context);
 
                 // clear lifetime counter.
-                ResetLifetimeCount();
+                m_cycle.ResetLifetime();
 
-                m_maxLifetimeCount = maxLifetimeCount;
-
-                // update publishing interval.
-                if (publishingInterval != m_publishingInterval)
-                {
-                    m_publishingInterval = publishingInterval;
-                    m_publishTimerExpiry = m_timeProvider.GetTimestampMilliseconds() + (long)publishingInterval;
-                    ResetKeepaliveCount();
-                }
-
-                // update keep alive count.
-                if (maxKeepAliveCount != m_maxKeepAliveCount)
-                {
-                    m_maxKeepAliveCount = maxKeepAliveCount;
-                }
-
+                m_cycle.Modify(publishingInterval, maxLifetimeCount, maxKeepAliveCount);
                 m_maxNotificationsPerPublish = maxNotificationsPerPublish;
 
                 // update priority.
                 Priority = priority;
 
                 m_diagnostics.RecordModified(
-                    m_publishingInterval,
-                    m_maxKeepAliveCount,
-                    m_maxLifetimeCount,
+                    publishingInterval,
+                    maxKeepAliveCount,
+                    maxLifetimeCount,
                     m_maxNotificationsPerPublish,
                     priority);
 
@@ -2379,14 +2280,9 @@ namespace Opc.Ua.Server
                 VerifySession(context);
 
                 // clear lifetime counter.
-                ResetLifetimeCount();
+                m_cycle.ResetLifetime();
 
-                // update publishing interval.
-                if (publishingEnabled != m_publishingEnabled)
-                {
-                    m_publishingEnabled = publishingEnabled;
-                    m_diagnostics.RecordPublishingMode(publishingEnabled);
-                }
+                m_cycle.SetPublishingEnabled(publishingEnabled);
 
                 TraceState(
                     LogLevel.Information,
@@ -2436,7 +2332,7 @@ namespace Opc.Ua.Server
                 VerifySession(context);
 
                 // clear lifetime counter.
-                ResetLifetimeCount();
+                m_cycle.ResetLifetime();
 
                 // look up triggering item.
 
@@ -2608,7 +2504,7 @@ namespace Opc.Ua.Server
                 VerifySession(context);
 
                 // clear lifetime counter.
-                ResetLifetimeCount();
+                m_cycle.ResetLifetime();
             }
 
             // create the monitored items.
@@ -2629,7 +2525,7 @@ namespace Opc.Ua.Server
                 await m_server.NodeManager.CreateMonitoredItemsAsync(
                     context,
                     Id,
-                    m_publishingInterval,
+                    m_cycle.PublishingInterval,
                     timestampsToReturn,
                     itemsToCreate,
                     errors,
@@ -2809,7 +2705,7 @@ namespace Opc.Ua.Server
                 VerifySession(context);
 
                 // clear lifetime counter.
-                ResetLifetimeCount();
+                m_cycle.ResetLifetime();
 
                 for (int ii = 0; ii < count; ii++)
                 {
@@ -2987,7 +2883,7 @@ namespace Opc.Ua.Server
                 VerifySession(context);
 
                 // clear lifetime counter.
-                ResetLifetimeCount();
+                m_cycle.ResetLifetime();
 
                 for (int ii = 0; ii < count; ii++)
                 {
@@ -3152,7 +3048,7 @@ namespace Opc.Ua.Server
                 }
 
                 // clear lifetime counter.
-                ResetLifetimeCount();
+                m_cycle.ResetLifetime();
 
                 for (int ii = 0; ii < count; ii++)
                 {
@@ -3527,16 +3423,9 @@ namespace Opc.Ua.Server
                 IsDurable = true;
 
                 // clear lifetime counter.
-                ResetLifetimeCount();
+                m_cycle.ResetLifetime();
 
-                // the lifetime must be at least three keep-alive intervals (Part 4
-                // 5.14.2.2), or the subscription expires before its keep-alive is due.
-                ulong minimumLifetimeCount = 3UL * m_maxKeepAliveCount;
-                m_maxLifetimeCount = (uint)Math.Min(
-                    uint.MaxValue,
-                    Math.Max(maxLifetimeCount, minimumLifetimeCount));
-
-                m_diagnostics.RecordDurable(m_maxLifetimeCount);
+                m_cycle.SetDurableLifetime(maxLifetimeCount);
 
                 TraceState(LogLevel.Information, TraceStateId.Config, "SET DURABLE");
 
@@ -3599,15 +3488,15 @@ namespace Opc.Ua.Server
                 Id = Id,
                 SequenceNumber = m_messageQueue.NextSequenceNumber,
                 LastSentMessage = m_messageQueue.LastSentMessage,
-                LifetimeCounter = m_lifetimeCounter,
-                MaxKeepaliveCount = m_maxKeepAliveCount,
-                MaxLifetimeCount = m_maxLifetimeCount,
+                LifetimeCounter = m_cycle.LifetimeCount,
+                MaxKeepaliveCount = m_cycle.MaxKeepAliveCount,
+                MaxLifetimeCount = m_cycle.MaxLifetimeCount,
                 MaxMessageCount = m_messageQueue.MaxMessageCount,
                 MaxNotificationsPerPublish = m_maxNotificationsPerPublish,
                 Priority = Priority,
                 PublishingInterval = PublishingInterval,
                 UserIdentityToken = EffectiveIdentity?.TokenHandler.Token!,
-                PublishingEnabled = m_publishingEnabled,
+                PublishingEnabled = m_cycle.PublishingEnabled,
                 OwnerClientApplicationUri = m_ownerClientApplicationUri,
                 MonitoredItems = monitoredItemsToStore,
                 TriggeringLinks = m_items.Links.ToStorable(),
@@ -3736,8 +3625,8 @@ namespace Opc.Ua.Server
                 monitoredItems = m_items.Count;
                 itemsToPublish = m_items.ToPublishCount;
                 sentMessages = m_messageQueue.SentCount;
-                publishingEnabled = m_publishingEnabled;
-                waitingForPublish = m_waitingForPublish;
+                publishingEnabled = m_cycle.PublishingEnabled;
+                waitingForPublish = m_cycle.WaitingForPublish;
             }
 
             switch (id)
@@ -3760,9 +3649,9 @@ namespace Opc.Ua.Server
                         Session?.Id,
                         Id,
                         Priority,
-                        m_publishingInterval,
-                        m_maxKeepAliveCount,
-                        m_maxLifetimeCount,
+                        m_cycle.PublishingInterval,
+                        m_cycle.MaxKeepAliveCount,
+                        m_cycle.MaxLifetimeCount,
                         m_maxNotificationsPerPublish,
                         publishingEnabled);
                     break;
@@ -3785,8 +3674,8 @@ namespace Opc.Ua.Server
                         context,
                         Session?.Id,
                         Id,
-                        m_keepAliveCounter,
-                        m_lifetimeCounter,
+                        m_cycle.KeepAliveCount,
+                        m_cycle.LifetimeCount,
                         waitingForPublish,
                         sequenceNumber,
                         monitoredItems,
@@ -3803,21 +3692,12 @@ namespace Opc.Ua.Server
         private readonly Lock m_lock = new();
         private readonly SubscriptionDiagnosticsRecorder m_diagnostics;
         private readonly IServerInternal m_server;
-        private readonly TimeProvider m_timeProvider;
+        private readonly PublishingCycle m_cycle;
         private IUserIdentity? m_savedOwnerIdentity;
         private UserTokenType m_ownerUserTokenType;
         private string? m_ownerClientUserId;
         private string? m_ownerClientApplicationUri;
-        private double m_publishingInterval;
-        private uint m_maxLifetimeCount;
-        private uint m_maxKeepAliveCount;
         private uint m_maxNotificationsPerPublish;
-        private bool m_publishingEnabled;
-        private long m_publishTimerExpiry;
-        private uint m_keepAliveCounter;
-        private uint m_lifetimeCounter;
-        private bool m_waitingForPublish;
-        private bool m_isLate;
         private readonly SentMessageQueue m_messageQueue;
 
         /// <summary>The Session whose notification epoch the retained messages belong to.</summary>
