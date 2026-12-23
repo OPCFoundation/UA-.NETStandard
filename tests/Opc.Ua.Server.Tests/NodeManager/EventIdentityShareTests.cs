@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
@@ -330,6 +331,103 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(second.Count, Is.EqualTo(1));
             AssertConflict(fixture, 1);
             GC.KeepAlive(projected);
+        }
+
+        /// <summary>
+        /// Verifies that an occurrence that its source listed again stays listed, when another
+        /// source had reserved it meanwhile and gives it up.
+        /// </summary>
+        [Test]
+        public void ListedAgainIdentityOutlivesACancelledReservation()
+        {
+            using var fixture = new ShareFixture(projected: 2);
+            using EventManager.EventIdentityShare first = fixture.Manager.CreateEventIdentityShare();
+            using EventManager.EventIdentityShare second = fixture.Manager.CreateEventIdentityShare();
+            var origin = new Origin();
+            using EventManager.EventIdentityReservation reservation = Evict(fixture, first, origin);
+            ReserveAndCancel();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+
+            AssertConflict(fixture, 1);
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            void ReserveAndCancel()
+            {
+                using EventManager.EventIdentityReservation other =
+                    fixture.Manager.ReserveEventIdentity(Id(1), origin, second);
+                reservation.Attach(fixture.Context, Event(1));
+            }
+        }
+
+        /// <summary>
+        /// Verifies that a reservation keeps an occurrence that its first source listed again and
+        /// evicted once more.
+        /// </summary>
+        [Test]
+        public void ReservationOutlivesAnIdentityThatWasListedAgain()
+        {
+            using var fixture = new ShareFixture(projected: 2);
+            using EventManager.EventIdentityShare first = fixture.Manager.CreateEventIdentityShare();
+            using EventManager.EventIdentityShare second = fixture.Manager.CreateEventIdentityShare();
+            using EventManager.EventIdentityShare third = fixture.Manager.CreateEventIdentityShare();
+            var origin = new Origin();
+            using EventManager.EventIdentityReservation reservation = Evict(fixture, first, origin);
+            using EventManager.EventIdentityReservation committed =
+                fixture.Manager.ReserveEventIdentity(Id(1), origin, second);
+            using EventManager.EventIdentityReservation pending =
+                fixture.Manager.ReserveEventIdentity(Id(1), origin, third);
+            committed.Attach(fixture.Context, Event(1));
+            reservation.Attach(fixture.Context, Event(1));
+            second.Dispose();
+            first.Dispose();
+
+            AssertConflict(fixture, 1);
+            pending.Attach(fixture.Context, Event(1));
+            Assert.That(third.Count, Is.EqualTo(1));
+            third.Dispose();
+            Assert.That(() => fixture.Manager.AdmitEvent(fixture.Context, Event(1)), Throws.Nothing);
+        }
+
+        /// <summary>
+        /// Verifies that an occurrence that many sources report is listed once in each share, and
+        /// stays listed until the last one is removed.
+        /// </summary>
+        [Test]
+        public void ManySourcesKeepACommonIdentity()
+        {
+            using var fixture = new ShareFixture(projected: 4096);
+            var shares = new List<EventManager.EventIdentityShare>();
+            var origin = new Origin();
+            for (int source = 0; source < 1000; source++)
+            {
+                EventManager.EventIdentityShare share = fixture.Manager.CreateEventIdentityShare();
+                shares.Add(share);
+                fixture.Project(share, 1, origin);
+                fixture.Project(share, 1, origin);
+            }
+            Assert.That(shares.TrueForAll(share => share.Count == 1), Is.True);
+
+            for (int source = 0; source < shares.Count - 1; source++)
+            {
+                shares[(source * 7) % shares.Count].Dispose();
+            }
+            AssertConflict(fixture, 1);
+            shares.ForEach(share => share.Dispose());
+            Assert.That(() => fixture.Manager.AdmitEvent(fixture.Context, Event(1)), Throws.Nothing);
+        }
+
+        private static EventManager.EventIdentityReservation Evict(
+            ShareFixture fixture, EventManager.EventIdentityShare share, Origin origin)
+        {
+            EventManager.EventIdentityReservation reservation =
+                fixture.Manager.ReserveEventIdentity(Id(1), origin, share);
+            reservation.Attach(fixture.Context, Event(1));
+            fixture.Project(share, 2);
+            fixture.Project(share, 3);
+            Assert.That(share.Count, Is.EqualTo(2));
+            return reservation;
         }
 
         private static void AssertConflict(ShareFixture fixture, int id)

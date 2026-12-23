@@ -280,6 +280,76 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         }
 
         /// <summary>
+        /// Verifies that a replay is recognized after the server learned the namespace that a field
+        /// names, and that an event with another value is still rejected.
+        /// </summary>
+        /// <param name="registered">Whether the server knows the namespace meanwhile.</param>
+        /// <param name="moved">Whether the source uses another index for the namespace meanwhile.</param>
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public async Task ReplayIsRecognizedAfterTheNamespaceBecameKnownAsync(bool registered, bool moved)
+        {
+            await using var h = new EventHarness(new EventIdentityAdmissionOptions(), declarations: 1, maxRoutes: 8);
+            WotProjectedEventBinding binding = h.Bindings[0];
+            Assert.That(await binding.ProjectAsync(
+                h.CreateNotification(1, new Variant(new NodeId("Source", 1)), "urn:device:unknown"),
+                CancellationToken.None).ConfigureAwait(false), Is.Not.Null);
+            if (registered)
+            {
+                h.Context.NamespaceUris.GetIndexOrAppend("urn:device:unknown");
+                h.Context.NamespaceUris.GetIndexOrAppend("urn:device:other");
+            }
+
+            BaseEventState? replay = await binding.ProjectAsync(
+                moved
+                    ? h.CreateNotification(1, new Variant(new NodeId("Source", 2)),
+                        "urn:device:other", "urn:device:unknown")
+                    : h.CreateNotification(1, new Variant(new NodeId("Source", 1)), "urn:device:unknown"),
+                CancellationToken.None).ConfigureAwait(false);
+            Assert.That(replay, Is.Null);
+            Assert.That(binding.IsFaulted, Is.False);
+
+            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await binding.ProjectAsync(
+                    h.CreateNotification(1, new Variant(new NodeId("Source", 1)), "urn:device:other"),
+                    CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadSecurityChecksFailed));
+        }
+
+        /// <summary>
+        /// Verifies that the events of a source with many namespaces do not each keep a copy of them.
+        /// </summary>
+        [Test]
+        [NonParallelizable]
+        public async Task RetainedEventsShareTheNamespacesOfTheirSourceAsync()
+        {
+            const int count = 200;
+            await using var h = new EventHarness(
+                new EventIdentityAdmissionOptions(), declarations: 1, maxRoutes: count);
+            var namespaces = new string[10_000];
+            for (int i = 0; i < namespaces.Length; i++)
+            {
+                namespaces[i] = "urn:device:" + i;
+            }
+            long before = GC.GetTotalMemory(forceFullCollection: true);
+            for (int i = 0; i < count; i++)
+            {
+                await h.Bindings[0].ProjectAsync(
+                    h.CreateNotification(i, new Variant(new NodeId("Source", 1)), namespaces),
+                    CancellationToken.None).ConfigureAwait(false);
+            }
+
+            long retained = GC.GetTotalMemory(forceFullCollection: true) - before;
+
+            TestContext.Out.WriteLine("Retained {0} bytes.", retained);
+            // with one copy for all events this is below 1 MB, with separate copies above 16 MB.
+            Assert.That(retained, Is.LessThan(8_000_000));
+            GC.KeepAlive(namespaces);
+        }
+
+        /// <summary>
         /// Verifies that the occurrences retained for projected events cannot use the identity
         /// capacity of the events of other sources.
         /// </summary>
@@ -296,7 +366,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             for (int occurrence = 0; occurrence < occurrences; occurrence++)
             {
                 WotNotification notification = h.CreateNotification(
-                    occurrence, new Variant(Ua.ObjectIds.Server), Ua.Namespaces.OpcUa);
+                    occurrence, new Variant(Ua.ObjectIds.Server));
                 foreach (WotProjectedEventBinding binding in h.Bindings)
                 {
                     Assert.That(await binding.ProjectAsync(notification, CancellationToken.None)
@@ -391,7 +461,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             public List<WotProjectedEventBinding> Bindings { get; } = [];
 
-            public WotNotification CreateNotification(int id, Variant sourceNode, string sourceNamespace)
+            public WotNotification CreateNotification(int id, Variant sourceNode, params string[] sourceNamespaces)
             {
                 var time = new DateTimeUtc(2026, 8, 1, 1, 2, 3);
                 var fields = new Dictionary<string, WotEventData>(StringComparer.Ordinal);
@@ -411,8 +481,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     fields.Add(clause.BrowsePath, new WotEventData(new DataValue(value)));
                 }
                 return new WotNotification(new DataValue(Variant.Null), null, new WotEventData(fields),
-                    sourceNamespace == Ua.Namespaces.OpcUa
-                        ? [Ua.Namespaces.OpcUa] : [Ua.Namespaces.OpcUa, sourceNamespace]);
+                    [Ua.Namespaces.OpcUa, .. sourceNamespaces]);
             }
 
             public async ValueTask DisposeAsync()

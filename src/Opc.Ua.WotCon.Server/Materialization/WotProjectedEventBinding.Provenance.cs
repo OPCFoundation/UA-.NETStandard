@@ -333,7 +333,58 @@ namespace Opc.Ua.WotCon.Server.Materialization
             ArrayOf<DataValue> Fields,
             Occurrence Occurrence,
             EventManager.EventIdentityReservation? IdentityReservation,
-            ArrayOf<bool> RefreshableFields);
+            ArrayOf<bool> RefreshableFields,
+            UnresolvedFields? Unresolved);
+
+        /// <summary>
+        /// The fields of a source event that this server could not translate, as the source sent them.
+        /// They do not change when the server learns the namespace later, so a replay is recognized.
+        /// </summary>
+        private sealed class UnresolvedFields(ServiceMessageContext source)
+        {
+            /// <summary>
+            /// Gets the values by the index of their field.
+            /// </summary>
+            public Dictionary<int, DataValue> Values { get; } = [];
+
+            /// <summary>
+            /// Determines whether a value of a later notification is the same, although the source
+            /// can use other namespace indexes for it.
+            /// </summary>
+            /// <param name="previous">A value of these fields.</param>
+            /// <param name="current">The value of the later notification.</param>
+            /// <param name="context">The context of the later notification.</param>
+            public bool IsSameValue(Variant previous, Variant current, IServiceMessageContext context)
+            {
+                if (previous.Equals(current) && HasSameTables(source, context))
+                {
+                    return true;
+                }
+                return WotBindingValueMapper.TryTranslate(current, context, source, out Variant mapped) &&
+                    previous.Equals(mapped);
+            }
+        }
+
+        /// <summary>
+        /// Gets a copy of the tables of the source, which can grow later. The occurrences share the
+        /// copy as long as the tables do not change, because the source determines their size.
+        /// </summary>
+        private ServiceMessageContext CopySourceTables(IServiceMessageContext source)
+        {
+            if (m_sourceTables is null || !HasSameTables(m_sourceTables, source))
+            {
+                m_sourceTables = new ServiceMessageContext(source, source.Telemetry);
+            }
+            return m_sourceTables;
+        }
+
+        private static bool HasSameTables(ServiceMessageContext left, IServiceMessageContext right)
+        {
+            return left.NamespaceUris.ToArrayOf().Equals(right.NamespaceUris.ToArrayOf()) &&
+                left.ServerUris.ToArrayOf().Equals(right.ServerUris.ToArrayOf());
+        }
+
+        private ServiceMessageContext? m_sourceTables;
 
         private readonly Dictionary<ByteString, Origin> m_origins = [];
         private readonly List<WeakReference<WoTEventBindingState>> m_descriptorAliases = [];
