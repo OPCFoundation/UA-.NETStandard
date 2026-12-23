@@ -297,6 +297,11 @@ namespace Opc.Ua.Vision.Tests
                         NodeId.Null, "retained-result", acquisition, VisionClipFormatEnum.Jpeg, false, ct)
                         .ConfigureAwait(false));
                 Assert.That(ambiguous!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+                ServiceResultException? missing = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await media.GetClipAsync(
+                        NodeId.Null, string.Empty, DateTimeUtc.MinValue, VisionClipFormatEnum.Jpeg, false, ct)
+                        .ConfigureAwait(false));
+                Assert.That(missing!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
                 provider.Verify(p => p.GetClipAsync(It.IsAny<VisionClipRequest>(), It.IsAny<CancellationToken>()),
                     Times.Never);
                 Client.VisionClipResult clip = await media.GetClipAsync(
