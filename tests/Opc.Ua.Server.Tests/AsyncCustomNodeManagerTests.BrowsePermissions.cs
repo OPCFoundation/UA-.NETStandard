@@ -266,6 +266,44 @@ namespace Opc.Ua.Server.Tests
             Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.Empty);
         }
 
+        /// <summary>
+        /// A node override comes before a custom handle lookup that still returns the replaced node.
+        /// </summary>
+        [Test]
+        public async Task BrowseUsesTheNodeOverrideInsteadOfTheCustomLookupAsync()
+        {
+            var targetId = new NodeId("Target", m_mockServer.Object.NamespaceUris.GetIndexOrAppend(m_testNamespaceUri));
+            using var other = new OverridingNodeManager(
+                m_mockServer.Object,
+                m_configuration,
+                m_mockLogger.Object,
+                targetId,
+                "http://opcfoundation.org/UA/BrowsePermissions/Override",
+                m_testNamespaceUri);
+            await using BrowseSetup setup = await CreateBrowseSetupAsync(others: other).ConfigureAwait(false);
+            BaseObjectState target = await setup.AddTargetAsync("Target").ConfigureAwait(false);
+            Assert.That(target.NodeId, Is.EqualTo(targetId));
+            var replacement = new BaseObjectState(null)
+            {
+                NodeId = targetId,
+                BrowseName = new QualifiedName("Replacement", targetId.NamespaceIndex)
+            };
+            await other.AddNodeAsync(other.SystemContext, default, replacement).ConfigureAwait(false);
+            var lookup = new Mock<INodeManagerHandleLookup>();
+            lookup
+                .Setup(value => value.GetManagerHandleAsync(
+                    It.IsAny<OperationContext?>(), It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns(async (OperationContext? _, NodeId nodeId, CancellationToken ct) =>
+                    (await setup.Manager.GetManagerHandleAsync(nodeId, ct).ConfigureAwait(false), setup.Manager));
+            setup.Master.SetHandleLookup(lookup.Object);
+
+            // the metadata and then the permissions are those of the replacement.
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.EqualTo(s_replacementOnly));
+
+            replacement.RolePermissions = Roles(s_otherRoleId, PermissionType.Browse);
+            Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.Empty);
+        }
+
         [Test]
         public async Task ConfigurationGrantVerdictsMatchTheAdvertisedPermissionsAsync(
             [Values(PermissionType.Browse, PermissionType.Call, PermissionType.Read)] PermissionType requested,
@@ -440,6 +478,7 @@ namespace Opc.Ua.Server.Tests
 
         private static readonly string[] s_targetOnly = ["Target"];
         private static readonly string[] s_suppliedOnly = ["Supplied"];
+        private static readonly string[] s_replacementOnly = ["Replacement"];
 
         private static ArrayOf<RolePermissionType> Roles(NodeId roleId, PermissionType permissions)
         {
@@ -489,6 +528,8 @@ namespace Opc.Ua.Server.Tests
             }
 
             public TestableAsyncCustomNodeManager Manager { get; }
+
+            public MasterNodeManager Master => m_master;
 
             public BaseObjectState Parent => m_parent;
 
@@ -583,6 +624,25 @@ namespace Opc.Ua.Server.Tests
                     : base.ValidateRolePermissionsAsync(
                         operationContext, nodeId, requestedPermission, cancellationToken);
             }
+        }
+
+        /// <summary>
+        /// Replaces one node of another node manager.
+        /// </summary>
+        private sealed class OverridingNodeManager : TestableAsyncCustomNodeManager, INodeManagerNodeOverrides
+        {
+            public OverridingNodeManager(
+                IServerInternal server,
+                ApplicationConfiguration configuration,
+                ILogger logger,
+                NodeId overridden,
+                params string[] namespaceUris)
+                : base(server, configuration, logger, namespaceUris)
+            {
+                OverriddenNodeIds = [overridden];
+            }
+
+            public ArrayOf<NodeId> OverriddenNodeIds { get; }
         }
 
         /// <summary>

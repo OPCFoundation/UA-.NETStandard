@@ -5594,7 +5594,9 @@ namespace Opc.Ua.Server
         {
             NodeManagerRoutingTable.RoutingSnapshot snapshot = GetRouting(context);
             INodeManagerHandleLookup? lookup = HandleLookup;
-            if (lookup is null)
+            // like GetManagerHandleAsync: a node override comes before the custom lookup, which may
+            // still return the node it replaces.
+            if (lookup is null || snapshot.NodeOverrides.ContainsKey(nodeId))
             {
                 return await ResolveNodeOrHandleAsync(nodeId, snapshot, context.Readiness, findNode: true,
                         cancellationToken)
