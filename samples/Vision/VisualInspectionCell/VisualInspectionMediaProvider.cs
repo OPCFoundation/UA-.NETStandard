@@ -90,21 +90,22 @@ namespace Vision.VisualInspectionCell
             }
             string path = Path.Combine(m_analysis.FixtureDirectory, fixture);
             var png = ByteString.From(File.ReadAllBytes(path));
+            if (retainedFrame is not null &&
+                ((uint)png.Length != retainedFrame.SizeBytes || retainedFrame.DigestAlgorithm != "SHA-256" ||
+                    !retainedFrame.Digest.Span.SequenceEqual(SHA256.HashData(png.Span))))
+            {
+                return ValueTask.FromResult(new VisionClipResult(
+                    new ServiceResult(StatusCodes.BadSecurityChecksFailed,
+                        LocalizedText.From("The fixture bytes have changed since the result's acquisition.")),
+                    new VisionImageReferenceDataType(),
+                    request.Endpoint,
+                    ByteString.Empty));
+            }
             DateTimeUtc timestamp = request.Timestamp.IsNull
                 ? DateTimeUtc.From(DateTime.UnixEpoch)
                 : request.Timestamp;
-            VisionImageReferenceDataType image = retainedFrame ?? new VisionImageReferenceDataType
-            {
-                Uri = FormattableString.Invariant($"opcua-inline://visual-inspection-cell/fixtures/{fixture}"),
-                Digest = ByteString.From(SHA256.HashData(png.Span)),
-                DigestAlgorithm = "SHA-256",
-                Format = VisionClipFormatEnum.Png,
-                PixelFormat = PixelFormat,
-                Width = Width,
-                Height = Height,
-                SizeBytes = (uint)png.Length,
-                Timestamp = timestamp
-            };
+            VisionImageReferenceDataType image = retainedFrame ??
+                VisualInspectionAnalysisService.CreateImageReference(fixture, timestamp, png);
             m_logger.FixtureClipServed(fixture, png.Length);
             return ValueTask.FromResult(new VisionClipResult(
                 ServiceResult.Good,

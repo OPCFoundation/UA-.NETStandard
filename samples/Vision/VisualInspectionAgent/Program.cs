@@ -230,7 +230,7 @@ namespace Vision.VisualInspectionAgent
             string expectedUri = $"opcua-inline://visual-inspection-cell/fixtures/{fixture}";
             if (result.ResultId != resultId || result.PipelineId != cell.Pipeline.PipelineNodeId ||
                 result.SensorId != cell.Snapshot.SensorId || result.Frame is not { } frame ||
-                frame.Timestamp != acquisition || frame.Uri != expectedUri)
+                frame.Timestamp != acquisition || frame.Uri != expectedUri || string.IsNullOrEmpty(frame.AcquisitionId))
             {
                 throw new InvalidOperationException("The retained result does not match the fixture acquisition.");
             }
@@ -243,11 +243,16 @@ namespace Vision.VisualInspectionAgent
                 cancellationToken).ConfigureAwait(false);
 
             if (!clip.HasInlineImage || clip.Image.Uri != frame.Uri || clip.Image.Timestamp != frame.Timestamp ||
+                clip.Image.AcquisitionId != frame.AcquisitionId ||
+                clip.Image.Width != frame.Width || clip.Image.Height != frame.Height ||
+                clip.Image.SizeBytes != frame.SizeBytes || (uint)clip.InlineImage.Length != frame.SizeBytes ||
                 clip.Image.Digest != frame.Digest || frame.DigestAlgorithm != "SHA-256" ||
                 !SHA256.HashData(clip.InlineImage.Span).AsSpan().SequenceEqual(frame.Digest.Span))
             {
                 throw new InvalidOperationException("The returned clip does not match the retained result's frame.");
             }
+            Console.WriteLine(FormattableString.Invariant(
+                $"[{cycleId}] Matched fixture clip to acquisition {frame.AcquisitionId}."));
             ArrayOf<MeasuredCharacteristic> measurements = await InvokeAIForMeasurementsAsync(
                 cell,
                 cycleId,
