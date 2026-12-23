@@ -87,7 +87,7 @@ namespace Opc.Ua.Vision.Tests
         {
             var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
             var harness = new StreamHarness(provider.Object);
-            NodeId preferred = harness.AddStream(802u, VisionStreamProtocolEnum.Hls);
+            NodeId preferred = harness.AddStream(803u, VisionStreamProtocolEnum.Hls);
             harness.Media.PreferredStreamEndpoint!.Value = preferred;
             NodeId expected = fallback ? preferred : harness.EndpointNodeId;
             VisionStreamProtocolEnum selectedProtocol = fallback
@@ -387,6 +387,38 @@ namespace Opc.Ua.Vision.Tests
             });
         }
 
+        [TestCase("unknown")]
+        [TestCase("wrong-kind")]
+        [TestCase("empty-uri")]
+        public async Task SelectEndpointRefusesEitherInvalidArgumentWithoutChangingPreferences(string scenario)
+        {
+            var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
+            var harness = new StreamHarness(provider.Object);
+            NodeId newStream = harness.AddStream(822u, VisionStreamProtocolEnum.Rtsp);
+            NodeId unavailableClip = harness.AddClip(823u, string.Empty);
+            harness.Media.PreferredStreamEndpoint!.Value = harness.EndpointNodeId;
+            harness.Media.PreferredClipEndpoint!.Value = harness.ClipEndpointNodeId;
+            (NodeId invalid, StatusCode expected) = scenario switch
+            {
+                "unknown" => (new NodeId(9999u, 4), StatusCodes.BadNotFound),
+                "wrong-kind" => (harness.EndpointNodeId, StatusCodes.BadTypeMismatch),
+                "empty-uri" => (unavailableClip, StatusCodes.BadNotSupported),
+                _ => throw new ArgumentOutOfRangeException(nameof(scenario))
+            };
+
+            SelectEndpointMethodStateResult result = await harness.InvokeSelectEndpoint(newStream, invalid)
+                .ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(expected));
+                Assert.That(harness.Media.PreferredStreamEndpoint!.Value, Is.EqualTo(harness.EndpointNodeId));
+                Assert.That(harness.Media.PreferredClipEndpoint!.Value, Is.EqualTo(harness.ClipEndpointNodeId));
+            });
+            provider.Verify(p => p.SelectEndpointAsync(It.IsAny<NodeId>(), It.IsAny<NodeId>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+
         [Test]
         public async Task SelectEndpointReturnsBadInternalErrorWhenProviderThrowsUnexpected()
         {
@@ -455,6 +487,7 @@ namespace Opc.Ua.Vision.Tests
                 m_registry = new VisionRegistry();
                 m_registry.AddSensor(m_registration);
                 AddStream(801u, VisionStreamProtocolEnum.Rtsp);
+                AddClip(802u, "urn:test:clip");
                 var dispatcher = new VisionMethodDispatcher(m_registry, NullLogger.Instance);
                 dispatcher.AttachMediaMethods(SensorNodeId, Media);
                 m_getStream = Media.GetStreamEndpoint.OnCall;
@@ -490,6 +523,17 @@ namespace Opc.Ua.Vision.Tests
                         .With<EnumerationBuilder<VisionStreamProtocolEnum>>(null!, protocol)
                 };
                 m_registration.StreamEndpoints.Add(endpoint);
+                return endpoint.NodeId;
+            }
+
+            public NodeId AddClip(uint id, string uri)
+            {
+                var endpoint = new ClipEndpointState(null)
+                {
+                    NodeId = new NodeId(id, 4),
+                    EndpointUri = PropertyState<string>.With<VariantBuilder>(null!, uri)
+                };
+                m_registration.ClipEndpoints.Add(endpoint);
                 return endpoint.NodeId;
             }
 
