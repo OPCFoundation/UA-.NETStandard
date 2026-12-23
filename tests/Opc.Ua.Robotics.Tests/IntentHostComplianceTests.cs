@@ -206,6 +206,50 @@ namespace Opc.Ua.Robotics.Tests
             });
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task AcceptedMissionCancellationWaitsForExecutorCleanup(bool cancelAll)
+        {
+            HostHarness harness = CreateHost(DefaultOptions());
+            harness.Executor.Gate = new SemaphoreSlim(0);
+            harness.Executor.HonourCancellation = true;
+            var cleanup = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            harness.Executor.CancellationCleanup = cleanup.Task;
+            MissionAdmission admission = harness.Host.SubmitMission(m_context, null, Mission());
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            MissionObjectState missionNode = FindMission(harness, admission.Operation)!;
+            await WaitAsync(() => harness.Executor.StartedContains("s1")).ConfigureAwait(false);
+
+            try
+            {
+                uint accepted = cancelAll
+                    ? harness.Host.CancelAll(m_context, null, StopModeEnum.QuickStop)
+                    : harness.Host.CancelMission(m_context, null, "m1", StopModeEnum.QuickStop) ? 1u : 0u;
+                await WaitAsync(() => harness.Executor.CancellationObservedCount == 1).ConfigureAwait(false);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(accepted, Is.EqualTo(cancelAll ? 2u : 1u));
+                    Assert.That(missionNode.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.Cancelling));
+                    Assert.That(missionNode.Result?.Value, Is.Null);
+                });
+            }
+            finally
+            {
+                cleanup.TrySetResult(true);
+            }
+
+            await WaitAsync(() => missionNode.ExecutionState!.Value == ExecutionStateEnum.Cancelled)
+                .ConfigureAwait(false);
+            MissionResultDataType result = missionNode.Result!.Value!;
+            Assert.Multiple(() =>
+            {
+                Assert.That(result.State, Is.EqualTo(ExecutionStateEnum.Cancelled));
+                Assert.That(result.CompletedSteps, Is.EqualTo(1u));
+                Assert.That(result.FailedStepId, Is.Empty);
+                Assert.That(result.FailedOperation.IsNull, Is.True);
+            });
+        }
+
         [Test]
         public async Task CancelAllLeavesMissionExecutingWhenRunningStepRefusesCancel()
         {
@@ -515,6 +559,7 @@ namespace Opc.Ua.Robotics.Tests
             public List<string> Started { get; } = [];
             public SemaphoreSlim? Gate { get; set; }
             public bool HonourCancellation { get; set; }
+            public Task? CancellationCleanup { get; set; }
             public IntentOutcome Outcome { get; set; } = IntentOutcome.Success;
             public StopModeEnum LastStopMode { get; private set; }
             public int CancellationObservedCount => Volatile.Read(ref m_cancellationObservedCount);
@@ -547,6 +592,10 @@ namespace Opc.Ua.Robotics.Tests
                     {
                         LastStopMode = execution.StopMode;
                         Interlocked.Increment(ref m_cancellationObservedCount);
+                        if (CancellationCleanup is { } cleanup)
+                        {
+                            await cleanup.ConfigureAwait(false);
+                        }
                         return new IntentOutcome { State = ExecutionStateEnum.Cancelled };
                     }
                 }

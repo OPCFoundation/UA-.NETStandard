@@ -1848,6 +1848,9 @@ running. Stopping a robot is `CancelIntent`, `CancelMission` or `CancelAll`.
 A server **may refuse** a cancel and says so in the `Accepted` output. Some motions cannot be abandoned
 part-way without leaving the cell worse than completing them would — a tool change mid-exchange, a
 placement mid-release.
+When the server accepts mission cancellation, it does not publish a terminal result until that
+mission's unfinished operations are terminal. `CancelAll` counts accepted missions and accepted
+intent operations separately; the count does not mean cleanup has finished.
 
 ### Missions
 

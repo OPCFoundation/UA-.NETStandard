@@ -363,25 +363,31 @@ namespace Opc.Ua.RobotIntent.Server
                     return 0;
                 }
                 uint count = 0;
+                var acceptedMissions = new List<MissionEntry>();
+                foreach (MissionEntry mission in m_missions.Values)
+                {
+                    if (!IntentOutcome.IsTerminal(mission.State) && !m_intents.Values.Any(intent =>
+                            intent.MissionId == mission.MissionId && !IntentOutcome.IsTerminal(intent.State) &&
+                            !CanCancelForRequestLocked(intent, activeEntry, activeCanCancel)))
+                    {
+                        mission.CancellationRequested = true;
+                        acceptedMissions.Add(mission);
+                    }
+                }
                 foreach (IntentEntry entry in m_intents.Values.ToList())
                 {
                     if (!IntentOutcome.IsTerminal(entry.State) &&
-                        CapabilityPermitsCancelLocked(entry.Intent) &&
-                        (!ReferenceEquals(entry, activeEntry) || activeCanCancel) &&
+                        CanCancelForRequestLocked(entry, activeEntry, activeCanCancel) &&
                         CancelLocked(context, entry, IntentFailureEnum.None, stopMode))
                     {
                         count++;
                     }
                 }
-                foreach (MissionEntry mission in m_missions.Values.ToList())
+                foreach (MissionEntry mission in acceptedMissions)
                 {
-                    if (!IntentOutcome.IsTerminal(mission.State) &&
-                        MissionCancellationAcceptedLocked(mission))
-                    {
-                        FinishCancelledMissionLocked(context, mission);
-                    }
+                    FinishCancelledMissionLocked(context, mission);
                 }
-                return count;
+                return count + (uint)acceptedMissions.Count;
             }
         }
 
@@ -450,7 +456,7 @@ namespace Opc.Ua.RobotIntent.Server
                 m_paused = false;
                 foreach (MissionEntry mission in m_missions.Values.ToList())
                 {
-                    if (mission.State == ExecutionStateEnum.Suspended)
+                    if (mission.State == ExecutionStateEnum.Suspended && !mission.CancellationRequested)
                     {
                         StartNextStepLocked(context, mission, sessionId);
                     }
@@ -1223,12 +1229,12 @@ namespace Opc.Ua.RobotIntent.Server
                 {
                     if (intent.MissionId == entry.MissionId &&
                         !IntentOutcome.IsTerminal(intent.State) &&
-                        (!CapabilityPermitsCancelLocked(intent.Intent) ||
-                            (ReferenceEquals(intent, activeEntry) && !activeCanCancel)))
+                        !CanCancelForRequestLocked(intent, activeEntry, activeCanCancel))
                     {
                         return false;
                     }
                 }
+                entry.CancellationRequested = true;
                 foreach (IntentEntry intent in m_intents.Values.ToList())
                 {
                     if (intent.MissionId == entry.MissionId &&
@@ -1711,18 +1717,10 @@ namespace Opc.Ua.RobotIntent.Server
             return Check.Pass;
         }
 
-        private bool MissionCancellationAcceptedLocked(MissionEntry mission)
+        private bool CanCancelForRequestLocked(IntentEntry intent, IntentEntry? observedActive, bool activeCanCancel)
         {
-            foreach (IntentEntry intent in m_intents.Values)
-            {
-                if (intent.MissionId == mission.MissionId &&
-                    !IntentOutcome.IsTerminal(intent.State) &&
-                    !intent.CancelRequested)
-                {
-                    return false;
-                }
-            }
-            return true;
+            return CapabilityPermitsCancelLocked(intent.Intent) &&
+                (intent != m_current || (ReferenceEquals(intent, observedActive) && activeCanCancel));
         }
 
         private void ClampMotionConstraints(IntentDataType intent)
@@ -2499,6 +2497,12 @@ namespace Opc.Ua.RobotIntent.Server
                 return;
             }
 
+            if (mission.CancellationRequested)
+            {
+                FinishCancelledMissionLocked(context, mission);
+                return;
+            }
+
             if (outcome.State == ExecutionStateEnum.Succeeded)
             {
                 mission.RetriesUsed = 0;
@@ -2690,10 +2694,14 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 return;
             }
-            if (mission.Compensation != null && m_intents.Values.Any(intent =>
+            mission.CancellationRequested = true;
+            if (m_intents.Values.Any(intent =>
                 intent.MissionId == mission.MissionId && !IntentOutcome.IsTerminal(intent.State)))
             {
-                SetMissionStateLocked(context, mission, ExecutionStateEnum.Cancelling);
+                if (mission.State is not (ExecutionStateEnum.Suspended or ExecutionStateEnum.Cancelling))
+                {
+                    SetMissionStateLocked(context, mission, ExecutionStateEnum.Cancelling);
+                }
                 return;
             }
             FinishMissionLocked(context, mission, ExecutionStateEnum.Cancelled);
@@ -4157,6 +4165,7 @@ namespace Opc.Ua.RobotIntent.Server
 
             public DateTimeUtc StartTime { get; set; }
             public MissionCompensation? Compensation { get; set; }
+            public bool CancellationRequested { get; set; }
 
             /// <summary>
             /// The selected recovery target, retained by identifier while waiting for release.
