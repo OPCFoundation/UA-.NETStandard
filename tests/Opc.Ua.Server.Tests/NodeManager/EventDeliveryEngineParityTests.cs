@@ -424,6 +424,25 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(harness.AliceEvents.ToArray(), Is.EqualTo(changed ? Array.Empty<string>() : s_registered));
         }
 
+        /// <summary>
+        /// A role change of another session while a subscriber's role check runs marks every
+        /// identity stale, the subscriber's too, so its verdict is no longer current when the
+        /// event is queued. The subscriber, whose own grants did not change, is checked again
+        /// for its refreshed identity and still gets the event.
+        /// </summary>
+        [Test]
+        public async Task RoleChangeOfAnotherSessionDuringTheRoleCheckStillDeliversAsync([Values] bool bound)
+        {
+            await using var harness = new EventHarness(EntryPoint.EventManager);
+            await harness.InitializeAsync().ConfigureAwait(false);
+            harness.RevokeAliceDuringBobsRoleCheck();
+
+            await harness.DeliverThroughCheckingManagerAsync("other-change", bound).ConfigureAwait(false);
+
+            Assert.That(harness.BobEvents.ToArray(), Is.EqualTo(s_otherChange));
+        }
+
+        private static readonly string[] s_otherChange = ["other-change"];
         private static readonly string[] s_moved = ["moved"];
         private static readonly string[] s_revoked = ["revoked"];
         private static readonly string[] s_registered = ["registered"];
@@ -564,6 +583,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         if (item.Id == 1 && Interlocked.Exchange(ref m_afterAliceRoleCheck, null) is { } hook)
                         {
                             await hook().ConfigureAwait(false);
+                        }
+                        if (item.Id == 2 && Interlocked.Exchange(ref m_afterBobRoleCheck, null) is { } bobHook)
+                        {
+                            await bobHook().ConfigureAwait(false);
                         }
                         return result;
                     });
@@ -895,6 +918,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <summary>
+            /// Revokes Alice's role once Bob's next role check has passed, without the Publish
+            /// that reconciles the sessions: every identity is then stale, Bob's included.
+            /// </summary>
+            public void RevokeAliceDuringBobsRoleCheck()
+            {
+                m_afterBobRoleCheck = () =>
+                {
+                    SetAliceRole(false);
+                    return Task.CompletedTask;
+                };
+            }
+
+            /// <summary>
             /// Delivers through the engine with the node manager whose role check can revoke
             /// during the check.
             /// </summary>
@@ -1145,6 +1181,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private readonly ApplicationConfiguration m_configuration;
             private RefreshNodeManager? m_other;
             private Func<Task>? m_afterAliceRoleCheck;
+            private Func<Task>? m_afterBobRoleCheck;
             private BaseObjectState? m_open;
             private ushort m_dynamicDefault;
             private EntryPoint m_entryPoint;
