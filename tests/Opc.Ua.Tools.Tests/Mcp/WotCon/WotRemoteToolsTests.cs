@@ -11,6 +11,7 @@ using ModelContextProtocol.Protocol;
 using NUnit.Framework;
 using Opc.Ua.Mcp;
 using Opc.Ua.WotCon;
+using Opc.Ua.XRegistry;
 using WotMethods = Opc.Ua.WotCon.MethodIds;
 using WotNamespaces = Opc.Ua.WotCon.Namespaces;
 using WotTypes = Opc.Ua.WotCon.ObjectTypeIds;
@@ -757,6 +758,12 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             fixture.WotRoots();
             Assert.That(fixture.Context.Factory.ContainsEncodeableType(WotCon.DataTypeIds.WoTValidationOutcomeDataType),
                 Is.False);
+            IEncodeableFactory generatedRegistryTypes = EncodeableFactory.Create();
+            generatedRegistryTypes.Builder.AddOpcUaXRegistry().Commit();
+            ExpandedNodeId[] registryIds = generatedRegistryTypes.KnownTypeIds
+                .Where(static id => id.NamespaceUri == XRegistryWellKnown.XRegistryNamespaceUri)
+                .ToArray();
+            Assert.That(registryIds, Is.Not.Empty);
             var outcome = new WoTValidationOutcomeDataType
             {
                 FormatValidated = true,
@@ -777,9 +784,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
                 Assert.That(
                     fixture.Context.Factory.ContainsEncodeableType(WotCon.DataTypeIds.WoTValidationOutcomeDataType),
                     Is.True);
-                Assert.That(
-                    fixture.Context.Factory.ContainsEncodeableType(XRegistry.DataTypeIds.RegistryCapabilitiesDataType),
-                    Is.True);
+                Assert.That(registryIds.Where(id => !fixture.Context.Factory.TryGetType(id, out _)), Is.Empty);
                 using var decoder = new BinaryDecoder(encoded, fixture.Context);
                 DataValue decoded = decoder.ReadDataValue(null);
                 Assert.That(decoded.WrappedValue.TryGetValue(out ExtensionObject extension), Is.True);
