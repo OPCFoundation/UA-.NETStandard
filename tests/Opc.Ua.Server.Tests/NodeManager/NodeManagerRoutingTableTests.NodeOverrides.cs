@@ -490,8 +490,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManager owner = CreateOverrideManager(nodeId);
             table.Add(owner, InitialNamespaceIndexes);
             using var context = new OperationContext(new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
-            context.PinRouting(table);
-            NodeManagerRoutingTable.RoutingSnapshot previous = context.RoutingSnapshot!;
+            context.Execution.PinRouting(table);
+            NodeManagerRoutingTable.RoutingSnapshot previous = context.Execution.RoutingSnapshot!;
 
             using (NodeManagerRoutingTable.PreparedRoutes routes = table.PrepareBatch(
                 [], [owner], _ => InitialNamespaceIndexes,

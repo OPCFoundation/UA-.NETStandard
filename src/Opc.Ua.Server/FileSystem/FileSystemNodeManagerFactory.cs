@@ -29,6 +29,24 @@ namespace Opc.Ua.Server.FileSystem
         /// </summary>
         public bool AllowAnonymousWrite { get; set; }
 
+        /// <summary>
+        /// The size in bytes up to which a file of the mount can grow, 256 MiB by default;
+        /// zero means no limit. See <see cref="FileSystemNodeManager.MaxFileSize"/>.
+        /// </summary>
+        public long MaxFileSize { get; set; } = FileStorageQuota.DefaultMaxFileSize;
+
+        /// <summary>
+        /// The bytes all files of the mount can hold together, 1 GiB by default; zero means
+        /// no limit. See <see cref="FileSystemNodeManager.MaxTotalBytes"/>.
+        /// </summary>
+        public long MaxTotalBytes { get; set; } = FileStorageQuota.DefaultMaxTotalBytes;
+
+        /// <summary>
+        /// The files and directories that can exist in the mount, 10,000 by default; zero means
+        /// no limit. See <see cref="FileSystemNodeManager.MaxTotalEntries"/>.
+        /// </summary>
+        public int MaxTotalEntries { get; set; } = FileStorageQuota.DefaultMaxTotalEntries;
+
         /// <inheritdoc/>
         public ArrayOf<string> NamespacesUris =>
         [
@@ -45,7 +63,10 @@ namespace Opc.Ua.Server.FileSystem
             return new ValueTask<IAsyncNodeManager>(
                 new FileSystemNodeManager(server, configuration, m_provider)
                 {
-                    AllowAnonymousWrite = AllowAnonymousWrite
+                    AllowAnonymousWrite = AllowAnonymousWrite,
+                    MaxFileSize = MaxFileSize,
+                    MaxTotalBytes = MaxTotalBytes,
+                    MaxTotalEntries = MaxTotalEntries
                 });
 #pragma warning restore CA2000
         }

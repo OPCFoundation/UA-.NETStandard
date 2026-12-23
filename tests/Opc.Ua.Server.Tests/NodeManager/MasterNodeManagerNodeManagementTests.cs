@@ -113,7 +113,7 @@ namespace Opc.Ua.Server.Tests
 
             routing.PinRequest(context);
 
-            Assert.That(context.RoutingSnapshot is not null, Is.EqualTo(shouldPin));
+            Assert.That(context.Execution.RoutingSnapshot is not null, Is.EqualTo(shouldPin));
         }
 
         [TestCase("")]
@@ -331,7 +331,7 @@ namespace Opc.Ua.Server.Tests
             {
                 if (Interlocked.Increment(ref calls) == 1)
                 {
-                    outerPermit = context.NodeManagerCallbackPermit ??
+                    outerPermit = context.Execution.NodeManagerCallbackPermit ??
                         throw new InvalidOperationException("The outer callback has no admission permit.");
                     nestedContext.InheritNodeManagerAdmission(context);
                     nested = harness.Sut.AddNodesAsync(nestedContext, [item], cancellationToken).AsTask();
@@ -422,7 +422,7 @@ namespace Opc.Ua.Server.Tests
             void ObserveCallback(OperationContext callback)
             {
                 calls++;
-                Assert.That(callback.RoutingSnapshot, Is.Not.Null.And.SameAs(request.RoutingSnapshot));
+                Assert.That(callback.Execution.RoutingSnapshot, Is.Not.Null.And.SameAs(request.Execution.RoutingSnapshot));
                 Assert.That(callback.StringTable, Is.SameAs(request.StringTable));
                 NodeManagerCallbackPermit? current = harness.Sut.GetExplicitCallbackPermit(callback);
                 Assert.That(current?.IsActive, Is.True);
@@ -436,7 +436,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(firstPermit?.IsActive, Is.False);
                 Assert.That(first, Is.Not.SameAs(callback));
                 Assert.That(harness.Sut.GetExplicitCallbackPermit(first)?.IsActive, Is.Not.True);
-                Assert.That(first.RoutingSnapshot, Is.Null);
+                Assert.That(first.Execution.RoutingSnapshot, Is.Null);
             }
 
             if (requestType == RequestType.AddNodes)
@@ -500,7 +500,7 @@ namespace Opc.Ua.Server.Tests
 
             async Task OnSessionClosingAsync(OperationContext context, CancellationToken cancellationToken)
             {
-                NodeManagerCallbackPermit outer = context.NodeManagerCallbackPermit ??
+                NodeManagerCallbackPermit outer = context.Execution.NodeManagerCallbackPermit ??
                     throw new InvalidOperationException("The session callback has no admission permit.");
                 outerReady.TrySetResult(outer);
                 addContext.InheritNodeManagerAdmission(context);
@@ -511,7 +511,7 @@ namespace Opc.Ua.Server.Tests
             async Task<(ServiceResult result, NodeId addedNodeId)> OnAddNodeAsync(
                 OperationContext context, CancellationToken cancellationToken)
             {
-                NodeManagerCallbackPermit child = context.NodeManagerCallbackPermit ??
+                NodeManagerCallbackPermit child = context.Execution.NodeManagerCallbackPermit ??
                     throw new InvalidOperationException("The node callback has no admission permit.");
                 childReady.TrySetResult(child);
                 await release.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -631,7 +631,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns((OperationContext context, AddNodesItem _, CancellationToken _) =>
                 {
-                    addPermit = context.NodeManagerCallbackPermit;
+                    addPermit = context.Execution.NodeManagerCallbackPermit;
                     return new ValueTask<(ServiceResult result, NodeId addedNodeId)>(
                         (ServiceResult.Good, new NodeId("Added", harness.SourceNamespaceIndex)));
                 });
@@ -649,8 +649,8 @@ namespace Opc.Ua.Server.Tests
                     NodeManagerAdmissionCapability.ServerLifecycle));
                 Assert.That(closingPermit.IsActive, Is.False);
                 Assert.That(closingContext, Is.Not.SameAs(closeContext));
-                Assert.That(closingContext!.NodeManagerCallbackPermit, Is.Null);
-                Assert.That(closeContext.NodeManagerCallbackPermit, Is.Null);
+                Assert.That(closingContext!.Execution.NodeManagerCallbackPermit, Is.Null);
+                Assert.That(closeContext.Execution.NodeManagerCallbackPermit, Is.Null);
                 Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(addPermit, Is.Not.Null);
                 Assert.That(addPermit!.Previous, Is.Null);

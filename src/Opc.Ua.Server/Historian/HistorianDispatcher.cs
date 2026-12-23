@@ -3054,7 +3054,7 @@ namespace Opc.Ua.Server.Historian
             // the values kept for the response are charged against the response byte
             // budget of the service: a page holds at most the values that fit it.
             OperationContext? operationContext = systemContext.OperationContext;
-            long responseBytes = operationContext?.ResponseBytesRemaining ?? -1;
+            long responseBytes = operationContext?.Execution.ResponseBytesRemaining ?? -1;
             HistorianRawReadRequest pageRequest = responseBytes < 0
                 ? request
                 : LimitPageByResponseBudget(request, request.PageLimit, responseBytes);
@@ -3079,12 +3079,12 @@ namespace Opc.Ua.Server.Historian
                     // continuation point bytes the budget reserves for its result.
                     // Not when the reserved framing alone exceeds the limit: then the
                     // reserve covers part of the deficit.
-                    long reserve = page.NextToken.IsEmpty && !operationContext!.ResponseBudgetExhausted
+                    long reserve = page.NextToken.IsEmpty && !operationContext!.Execution.ResponseBudgetExhausted
                         ? ResponseSizeEstimator.HistoryContinuationPointSize
                         : 0;
                     (int count, long bytes) = meter.CountValuesThatFit(
                         filled,
-                        operationContext!.ResponseBytesRemaining + reserve);
+                        operationContext!.Execution.ResponseBytesRemaining + reserve);
                     someFit |= count > 0;
                     if (count == filled.Count)
                     {
@@ -3092,11 +3092,11 @@ namespace Opc.Ua.Server.Historian
                         // budget for the other results of the request.
                         if (bytes >= reserve)
                         {
-                            fits = operationContext.TryChargeResponse(bytes - reserve);
+                            fits = operationContext.Execution.TryChargeResponse(bytes - reserve);
                         }
                         else
                         {
-                            operationContext.CreditResponse(reserve - bytes);
+                            operationContext.Execution.CreditResponse(reserve - bytes);
                             fits = true;
                         }
                         break;
@@ -3120,9 +3120,9 @@ namespace Opc.Ua.Server.Historian
                 {
                     // no page that fits was read. When nothing else was charged, no later
                     // request can hold this page either.
-                    if (operationContext!.ResponseBudgetUnused)
+                    if (operationContext!.Execution.ResponseBudgetUnused)
                     {
-                        operationContext.TryChargeResponse(long.MaxValue);
+                        operationContext.Execution.TryChargeResponse(long.MaxValue);
                         throw new ServiceResultException(
                             StatusCodes.BadResponseTooLarge,
                             someFit

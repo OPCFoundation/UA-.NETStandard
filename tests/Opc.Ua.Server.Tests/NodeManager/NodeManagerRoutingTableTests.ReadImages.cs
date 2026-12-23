@@ -23,7 +23,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using (var context = new OperationContext(
                 new RequestHeader(), null, RequestType.Read, RequestLifetime.None))
             {
-                context.PinRouting(table);
+                context.Execution.PinRouting(table);
                 var next = new TestReadImage(owner, 2);
                 using NodeManagerRoutingTable.PreparedRoutes routes = table.PrepareBatch(
                     [], retire ? [owner] : [], _ => InitialNamespaceIndexes,
@@ -46,8 +46,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var next = new TestReadImage(owner, 2);
             PublishReadImage(table, previous);
             using var context = new OperationContext(new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
-            context.PinRouting(table);
-            NodeManagerRoutingTable.RoutingSnapshot captured = context.RoutingSnapshot!;
+            context.Execution.PinRouting(table);
+            NodeManagerRoutingTable.RoutingSnapshot captured = context.Execution.RoutingSnapshot!;
             Mock<INodeManagerReadImageSource> source = CreateReadImageSource(table, owner);
 
             using (NodeManagerRoutingTable.PreparedRoutes routes = table.PrepareBatch(
@@ -86,7 +86,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 PublishReadImage(table, previous);
             }
             using var pinned = new OperationContext(new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
-            pinned.PinRouting(table);
+            pinned.Execution.PinRouting(table);
             var next = new TestReadImage(owner, 2);
             PublishReadImage(table, next);
             Mock<INodeManagerReadImageSource> source = CreateReadImageSource(table, owner);
@@ -157,7 +157,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using (var context = new OperationContext(
                 new RequestHeader(), null, RequestType.Read, RequestLifetime.None))
             {
-                context.PinRouting(table);
+                context.Execution.PinRouting(table);
                 using (NodeManagerRoutingTable.PreparedRoutes routes = table.PrepareBatch(
                     [], [], _ => InitialNamespaceIndexes,
                     new TypeTable(new NamespaceTable()), (EncodeableFactory)EncodeableFactory.Create(),

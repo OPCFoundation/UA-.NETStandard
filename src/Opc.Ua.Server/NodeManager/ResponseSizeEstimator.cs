@@ -6,7 +6,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Computes cheap lower bounds of the binary encoded size of service results, which
     /// the response byte budget of a service call is charged with
-    /// (<see cref="OperationContext.TryChargeResponse(long)"/>).
+    /// (<see cref="RequestExecutionState.TryChargeResponse(long)"/>).
     /// </summary>
     /// <remarks>
     /// Every estimate is at most the encoded size, so a budget equal to the message size
@@ -62,7 +62,7 @@ namespace Opc.Ua.Server
         /// framing of the response and of each of its results, so that history pages that
         /// fit the budget are sent with their continuation points. Zero (no budget) when
         /// <paramref name="maxMessageSize"/> is zero, and -1 when the framing alone
-        /// exceeds the limit (<see cref="OperationContext.StartExhaustedResponseBudget"/>).
+        /// exceeds the limit (<see cref="RequestExecutionState.StartExhaustedResponseBudget"/>).
         /// </summary>
         /// <remarks>
         /// When the client asks for operation diagnostics, an empty diagnostic info is

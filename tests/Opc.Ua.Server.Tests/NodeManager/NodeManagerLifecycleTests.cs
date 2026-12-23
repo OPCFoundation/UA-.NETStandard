@@ -1479,7 +1479,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             RequestLifetime requestLifetime)
         {
             OperationContext context = CreateRequestContext(requestLifetime);
-            context.AttachRequestScope(server.RequestManager.EnterRequestScope(context));
+            context.Execution.AttachRequestScope(server.RequestManager.EnterRequestScope(context));
             return context;
         }
 

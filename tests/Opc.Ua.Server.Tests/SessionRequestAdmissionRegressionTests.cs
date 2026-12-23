@@ -293,7 +293,7 @@ namespace Opc.Ua.Server.Tests
                         "Application admission must see the request's explicit routing view.");
                     Assert.That(server.AdmittedReadView!.VisibleNodeManagers, Has.Length.GreaterThanOrEqualTo(1));
                     Assert.That(server.AdmittedReadContext, Is.Not.Null);
-                    Assert.That(server.AdmittedReadContext!.RoutingSnapshot, Is.Null,
+                    Assert.That(server.AdmittedReadContext!.Execution.RoutingSnapshot, Is.Null,
                         "Completion must release the request's view.");
                 }
             }
@@ -455,7 +455,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(publish.IsCompleted, Is.False,
                     "Physical retirement must complete while the Publish request is still parked.");
                 Assert.That(server.AdmittedPublishContext, Is.Not.Null);
-                Assert.That(server.AdmittedPublishContext!.RoutingSnapshot, Is.Null);
+                Assert.That(server.AdmittedPublishContext!.Execution.RoutingSnapshot, Is.Null);
                 Assert.That(server.CurrentInstance.RequestManager.TrackedRequestCount, Is.EqualTo(1));
                 manager.Verify(value => value.DeleteAddressSpaceAsync(It.IsAny<CancellationToken>()), Times.Once);
             }
@@ -517,7 +517,7 @@ namespace Opc.Ua.Server.Tests
                 if (context.RequestType == RequestType.Read)
                 {
                     AdmittedReadContext = context;
-                    AdmittedReadView = context.RoutingSnapshot;
+                    AdmittedReadView = context.Execution.RoutingSnapshot;
                 }
                 if (context.RequestType == RequestType.Publish)
                 {
