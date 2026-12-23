@@ -25,8 +25,14 @@ namespace Opc.Ua.Server.TestFramework
         /// <param name="effectiveIdentity">The effective identity to install for the test.</param>
         public static void RefreshEffectiveIdentity(ISession session, IUserIdentity effectiveIdentity)
         {
-            ArgumentNullException.ThrowIfNull(session);
-            ArgumentNullException.ThrowIfNull(effectiveIdentity);
+            if (session == null)
+            {
+                throw new ArgumentNullException(nameof(session));
+            }
+            if (effectiveIdentity == null)
+            {
+                throw new ArgumentNullException(nameof(effectiveIdentity));
+            }
             Session runtime = Session.Resolve(session) ??
                 throw new ArgumentException("Expected a runtime fixture session.", nameof(session));
             runtime.RefreshEffectiveIdentity(effectiveIdentity);
