@@ -209,8 +209,8 @@ namespace Opc.Ua.Vision.Server
             return async (context, method, objectId, streamEndpoint, clipEndpoint) =>
             {
                 CancellationToken ct = context.CancellationToken;
-                IVisionMediaProvider? provider = ResolveMediaProvider(sensorNodeId);
-                if (provider == null)
+                if (!m_registry.TryGetSensor(sensorNodeId, out SensorRegistration? sensor) ||
+                    sensor?.MediaProvider is not { } provider)
                 {
                     m_logger.MediaProviderMissing(sensorNodeId);
                     return new SelectEndpointMethodStateResult
@@ -218,13 +218,20 @@ namespace Opc.Ua.Vision.Server
                         ServiceResult = StatusCodes.BadNotSupported
                     };
                 }
+                StatusCode status = ValidatePreference(streamEndpoint, sensor.StreamEndpoints, sensor.ClipEndpoints);
+                if (StatusCode.IsGood(status))
+                {
+                    status = ValidatePreference(clipEndpoint, sensor.ClipEndpoints, sensor.StreamEndpoints);
+                }
+                if (StatusCode.IsBad(status))
+                {
+                    return new SelectEndpointMethodStateResult { ServiceResult = status };
+                }
                 try
                 {
                     ServiceResult result = await provider.SelectEndpointAsync(streamEndpoint, clipEndpoint, ct)
                         .ConfigureAwait(false);
-                    if (ServiceResult.IsGood(result) &&
-                        m_registry.TryGetSensor(sensorNodeId, out SensorRegistration? sensor) &&
-                        sensor?.Sensor.Media is VisionMediaManagementState media)
+                    if (ServiceResult.IsGood(result) && sensor.Sensor.Media is { } media)
                     {
                         if (media.PreferredStreamEndpoint != null && !streamEndpoint.IsNull)
                         {
@@ -659,6 +666,34 @@ namespace Opc.Ua.Vision.Server
         private static bool IsOutOfBand(VisionStreamProtocolEnum protocol)
         {
             return (uint)protocol <= (uint)VisionStreamProtocolEnum.Other;
+        }
+
+        private static StatusCode ValidatePreference(
+            NodeId requested,
+            IReadOnlyList<MediaEndpointState> expected,
+            IReadOnlyList<MediaEndpointState> other)
+        {
+            if (requested.IsNull)
+            {
+                return StatusCodes.Good;
+            }
+            foreach (MediaEndpointState endpoint in expected)
+            {
+                if (endpoint.NodeId == requested)
+                {
+                    return string.IsNullOrEmpty(endpoint.EndpointUri?.Value)
+                        ? StatusCodes.BadNotSupported
+                        : StatusCodes.Good;
+                }
+            }
+            foreach (MediaEndpointState endpoint in other)
+            {
+                if (endpoint.NodeId == requested)
+                {
+                    return StatusCodes.BadTypeMismatch;
+                }
+            }
+            return StatusCodes.BadNotFound;
         }
 
         private static (TEndpoint? Endpoint, StatusCode Status) SelectEndpoint<TEndpoint>(
