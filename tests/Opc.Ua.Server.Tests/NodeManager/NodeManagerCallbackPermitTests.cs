@@ -73,7 +73,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Task<(bool ActiveBefore, bool ActiveAfter, bool Borrowed)> escaped = Task.Run(async () =>
             {
-                NodeManagerCallbackPermit? inherited = callbackContext.NodeManagerCallbackPermit;
+                NodeManagerCallbackPermit? inherited = callbackContext.Execution.NodeManagerCallbackPermit;
                 bool activeBefore = inherited is { IsActive: true };
                 captured.TrySetResult(true);
                 await release.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -86,7 +86,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await captured.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
                 await permit.DisposeAsync().ConfigureAwait(false);
                 callbackContext.Dispose();
-                Assert.That(callbackContext.NodeManagerCallbackPermit, Is.Null);
+                Assert.That(callbackContext.Execution.NodeManagerCallbackPermit, Is.Null);
             }
             finally
             {

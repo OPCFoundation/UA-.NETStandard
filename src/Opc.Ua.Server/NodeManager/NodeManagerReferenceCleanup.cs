@@ -131,8 +131,8 @@ namespace Opc.Ua.Server
         {
             using var context = new OperationContext(
                 new RequestHeader(), null, RequestType.DeleteReferences, RequestLifetime.None);
-            context.PinRouting(m_nodeManagers);
-            NodeManagerRoutingTable.RoutingSnapshot view = context.RoutingSnapshot!;
+            context.Execution.PinRouting(m_nodeManagers);
+            NodeManagerRoutingTable.RoutingSnapshot view = context.Execution.RoutingSnapshot!;
             var targets = new Dictionary<NodeId, IAsyncNodeManager?>();
             var sources = new Dictionary<NodeId, (NodeHandle? Handle, IAsyncNodeManager? Owner)>();
             var removals = new Dictionary<NodeState, List<IReference>>(RefEqualityComparer.Default);

@@ -25,15 +25,15 @@ namespace Opc.Ua.Server.Tests
         {
             using OperationContext context = CreateRequestContext();
 
-            Assert.That(context.Readiness, Is.Null);
-            Assert.That(context.NodeManagerCallbackPermit, Is.Null);
-            Assert.That(context.PublicationDecision, Is.Null);
-            Assert.That(context.HistoryFlow.Request, Is.Null);
-            Assert.That(context.HistoryFlow.Dispatch, Is.Null);
-            Assert.That(context.HistoryFlow.Read, Is.Null);
-            Assert.That(context.ActivationTargetSessionId.IsNull, Is.True);
-            Assert.That(context.ClientCertificateErrorAccepted, Is.False);
-            Assert.That(context.CreatedStringTable, Is.Null);
+            Assert.That(context.Execution.Readiness, Is.Null);
+            Assert.That(context.Execution.NodeManagerCallbackPermit, Is.Null);
+            Assert.That(context.Execution.PublicationDecision, Is.Null);
+            Assert.That(context.Execution.HistoryFlow.Request, Is.Null);
+            Assert.That(context.Execution.HistoryFlow.Dispatch, Is.Null);
+            Assert.That(context.Execution.HistoryFlow.Read, Is.Null);
+            Assert.That(context.Execution.ActivationTargetSessionId.IsNull, Is.True);
+            Assert.That(context.Execution.ClientCertificateErrorAccepted, Is.False);
+            Assert.That(context.Execution.CreatedStringTable, Is.Null);
         }
 
         [Test]
@@ -42,14 +42,14 @@ namespace Opc.Ua.Server.Tests
             using OperationContext context = CreateRequestContext();
             var sessionId = new NodeId(Guid.NewGuid());
 
-            context.ActivationTargetSessionId = sessionId;
-            context.ClientCertificateErrorAccepted = true;
+            context.Execution.ActivationTargetSessionId = sessionId;
+            context.Execution.ClientCertificateErrorAccepted = true;
 
-            Assert.That(context.ActivationTargetSessionId, Is.EqualTo(sessionId));
-            Assert.That(context.ClientCertificateErrorAccepted, Is.True);
+            Assert.That(context.Execution.ActivationTargetSessionId, Is.EqualTo(sessionId));
+            Assert.That(context.Execution.ClientCertificateErrorAccepted, Is.True);
 
-            context.ClientCertificateErrorAccepted = false;
-            Assert.That(context.ClientCertificateErrorAccepted, Is.False);
+            context.Execution.ClientCertificateErrorAccepted = false;
+            Assert.That(context.Execution.ClientCertificateErrorAccepted, Is.False);
         }
 
         [Test]
@@ -57,12 +57,12 @@ namespace Opc.Ua.Server.Tests
         {
             using OperationContext context = CreateRequestContext();
 
-            Assert.That(context.CreatedStringTable, Is.Null);
+            Assert.That(context.Execution.CreatedStringTable, Is.Null);
             StringTable table = context.StringTable;
 
             Assert.That(table, Is.Not.Null);
             Assert.That(context.StringTable, Is.SameAs(table));
-            Assert.That(context.CreatedStringTable, Is.SameAs(table));
+            Assert.That(context.Execution.CreatedStringTable, Is.SameAs(table));
         }
 
         [Test]
@@ -91,7 +91,7 @@ namespace Opc.Ua.Server.Tests
 
                 foreach (StringTable table in tables)
                 {
-                    Assert.That(table, Is.SameAs(context.CreatedStringTable));
+                    Assert.That(table, Is.SameAs(context.Execution.CreatedStringTable));
                 }
             }
         }
@@ -100,15 +100,15 @@ namespace Opc.Ua.Server.Tests
         public void HistoryCallbackContextChargesTheRequestsBudgetAndSharesItsStrings()
         {
             using OperationContext request = CreateRequestContext();
-            request.StartResponseBudget(100);
+            request.Execution.StartResponseBudget(100);
             var flow = SessionContinuationPoints.HistoryFlow.ForRequest(null);
 
             using var callback = new OperationContext(request, flow);
 
-            Assert.That(callback.TryChargeResponse(60), Is.True);
-            Assert.That(request.ResponseBytesRemaining, Is.EqualTo(40));
-            Assert.That(callback.TryChargeResponse(60), Is.False, "the callback charges the request's budget");
-            Assert.That(request.ResponseBudgetExceeded, Is.True);
+            Assert.That(callback.Execution.TryChargeResponse(60), Is.True);
+            Assert.That(request.Execution.ResponseBytesRemaining, Is.EqualTo(40));
+            Assert.That(callback.Execution.TryChargeResponse(60), Is.False, "the callback charges the request's budget");
+            Assert.That(request.Execution.ResponseBudgetExceeded, Is.True);
             Assert.That(callback.StringTable, Is.SameAs(request.StringTable));
             Assert.That(callback.RequestLifetime, Is.SameAs(request.RequestLifetime));
         }
@@ -122,18 +122,18 @@ namespace Opc.Ua.Server.Tests
             for (int attempt = 0; ; attempt++)
             {
                 var permissions = new NamespaceDefaultPermissions(2, AccessRestrictionType.None, default, default);
-                bool remembered = context.IsRemembered(permissions);
+                bool remembered = context.Execution.IsRemembered(context, permissions);
                 if (permissions.Generation != NamespaceDefaultPermissionReader.Generation && attempt < 10)
                 {
                     continue;
                 }
                 Assert.That(remembered, Is.True);
 
-                context.DisableDefaultPermissionCache();
-                context.SetDefaultPermissions(permissions);
+                context.Execution.DisableDefaultPermissionCache();
+                context.Execution.SetDefaultPermissions(context, permissions);
 
-                Assert.That(context.IsRemembered(permissions), Is.False);
-                Assert.That(context.TryGetDefaultPermissions(2, out _), Is.False);
+                Assert.That(context.Execution.IsRemembered(context, permissions), Is.False);
+                Assert.That(context.Execution.TryGetDefaultPermissions(2, out _), Is.False);
                 break;
             }
         }
@@ -150,14 +150,14 @@ namespace Opc.Ua.Server.Tests
                 // the first namespace, the slot array (below 64) and the overflow dictionary.
                 for (ushort ns = 1; ns < 70; ns += 3)
                 {
-                    context.SetDefaultPermissions(new NamespaceDefaultPermissions(
+                    context.Execution.SetDefaultPermissions(context, new NamespaceDefaultPermissions(
                         ns, AccessRestrictionType.None, default, default, generation));
                 }
 
                 bool[] found = new bool[70];
                 for (ushort ns = 1; ns < 70; ns += 3)
                 {
-                    found[ns] = context.TryGetDefaultPermissions(ns, out NamespaceDefaultPermissions entry) &&
+                    found[ns] = context.Execution.TryGetDefaultPermissions(ns, out NamespaceDefaultPermissions entry) &&
                         entry.NamespaceIndex == ns;
                 }
                 if (generation != NamespaceDefaultPermissionReader.Generation && attempt < 10)
@@ -169,7 +169,7 @@ namespace Opc.Ua.Server.Tests
                 {
                     Assert.That(found[ns], Is.True, $"ns={ns}");
                 }
-                Assert.That(context.TryGetDefaultPermissions(2, out _), Is.False);
+                Assert.That(context.Execution.TryGetDefaultPermissions(2, out _), Is.False);
                 break;
             }
         }
@@ -179,11 +179,11 @@ namespace Opc.Ua.Server.Tests
         {
             using OperationContext context = CreateRequestContext();
 
-            context.Readiness = null;
-            context.NodeManagerCallbackPermit = null;
+            context.Execution.Readiness = null;
+            context.Execution.NodeManagerCallbackPermit = null;
 
-            Assert.That(context.Readiness, Is.Null);
-            Assert.That(context.NodeManagerCallbackPermit, Is.Null);
+            Assert.That(context.Execution.Readiness, Is.Null);
+            Assert.That(context.Execution.NodeManagerCallbackPermit, Is.Null);
         }
 
 #if NET
@@ -200,15 +200,15 @@ namespace Opc.Ua.Server.Tests
             for (int ii = 0; ii < 3; ii++)
             {
                 using var warm = new OperationContext(header, null, RequestType.Read, lifetime);
-                warm.Readiness = null;
-                _ = warm.CreatedStringTable;
+                warm.Execution.Readiness = null;
+                _ = warm.Execution.CreatedStringTable;
             }
 
             long before = GC.GetAllocatedBytesForCurrentThread();
             var context = new OperationContext(header, null, RequestType.Read, lifetime);
-            context.Readiness = null;
-            _ = context.CreatedStringTable;
-            _ = context.HistoryFlow;
+            context.Execution.Readiness = null;
+            _ = context.Execution.CreatedStringTable;
+            _ = context.Execution.HistoryFlow;
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             context.Dispose();
 

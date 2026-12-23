@@ -525,7 +525,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     new RequestHeader(), null, RequestType.ActivateSession, RequestLifetime.None);
                 if (registeredActivation)
                 {
-                    context.ActivationTargetSessionId =
+                    context.Execution.ActivationTargetSessionId =
                         matchingTarget ? sessionId : new NodeId("OtherActivationTarget", 2);
                 }
 

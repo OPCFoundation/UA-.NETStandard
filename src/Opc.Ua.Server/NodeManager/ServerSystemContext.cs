@@ -74,7 +74,7 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// The node manager context this per-request copy was made from, set by
-        /// <see cref="OperationContext.GetSystemContext"/> to recognise its cached copy.
+        /// <see cref="RequestExecutionState.GetSystemContext"/> to recognise its cached copy.
         /// Copies do not inherit it.
         /// </summary>
         internal ServerSystemContext? CopiedFrom { get; set; }
@@ -102,7 +102,7 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         bool INodeStateReferenceView.TryGetReferences(NodeState node, out ArrayOf<IReference> references)
         {
-            if (OperationContext?.RoutingSnapshot is { } snapshot)
+            if (OperationContext?.Execution.RoutingSnapshot is { } snapshot)
             {
                 return snapshot.TryGetReferences(node, out references);
             }
@@ -113,12 +113,12 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         bool INodeStateReferenceView.IsOverridden(NodeId nodeId)
         {
-            return OperationContext?.RoutingSnapshot?.NodeOverrides.ContainsKey(nodeId) == true;
+            return OperationContext?.Execution.RoutingSnapshot?.NodeOverrides.ContainsKey(nodeId) == true;
         }
 
         /// <inheritdoc/>
         bool INodeStateSnapshotBrowserGuard.RequiresSnapshotSafeBrowser =>
-            OperationContext?.RoutingSnapshot?.NodeOverrides.Count > 0;
+            OperationContext?.Execution.RoutingSnapshot?.NodeOverrides.Count > 0;
 
         /// <summary>
         /// Creates a copy of the context that can be used with the specified operation context.

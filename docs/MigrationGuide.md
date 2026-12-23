@@ -524,6 +524,13 @@ uses the replacements:
   no event reports `Bad_NoData` for the node instead of `Bad_NoEntryExists`; the
   result of each event id stays `Bad_NoEntryExists`. A custom
   `IHistorianDataProvider.DeleteRawAsync` should return `Bad_NoData` as well.
+- **Event queue memory.** The events queued for monitored items are limited to
+  64 MB per subscription and 512 MB for the server
+  (`ServerConfiguration.MaxEventQueueMemoryPerSubscription` and
+  `MaxEventQueueMemory`, `0` for no limit). Beyond that, events are discarded
+  and reported as an event queue overflow, even when a queue holds fewer events
+  than its revised queue size. Durable subscriptions are not limited. See
+  [Server scalability](ServerScalability.md#configuration).
 - **XML decoder.** `XmlDecoder.Options` is fixed at construction.
 - **JSON.** `NodeId`, `ExpandedNodeId`, `ExtensionObject` and `Variant` no longer
   carry a `[JsonConstructor]`: it was on the removed `object` constructors.

@@ -43,7 +43,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
                 var routing = (IRequestRouting)master;
                 routing.PinRequest(context);
-                NodeManagerRoutingTable.RoutingSnapshot pinned = context.RoutingSnapshot!;
+                NodeManagerRoutingTable.RoutingSnapshot pinned = context.Execution.RoutingSnapshot!;
                 var nodeId = new NodeId("PinnedLookup", 1);
                 NodeHandle handle = new();
                 var published = new Mock<IAsyncNodeManager>();
@@ -68,7 +68,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(pinnedOwner, Is.Null);
                 }
                 Assert.That(master.LastContext, Is.SameAs(context));
-                Assert.That(context.RoutingSnapshot, Is.SameAs(pinned));
+                Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(pinned));
                 published.Verify(
                     value => value.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()),
                     Times.Never);
@@ -118,10 +118,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 using var readiness = new NodeManagerReadinessScope(server.Object, generation);
                 using var context = new OperationContext(
-                    new RequestHeader(), null, RequestType.Read, RequestLifetime.None)
-                {
-                    Readiness = withReadiness ? readiness : null
-                };
+                    new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
+                context.Execution.Readiness = withReadiness ? readiness : null;
                 var routing = (IRequestRouting)master;
                 routing.PinRequest(context);
 

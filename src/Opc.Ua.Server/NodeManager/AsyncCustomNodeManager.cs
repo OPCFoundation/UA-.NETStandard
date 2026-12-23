@@ -933,7 +933,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private ServerSystemContext GetOperationSystemContext(OperationContext context)
         {
-            return context != null ? context.GetSystemContext(SystemContext) : SystemContext.Copy(context!);
+            return context != null ? context.Execution.GetSystemContext(context, SystemContext) : SystemContext.Copy(context!);
         }
 
         /// <summary>
@@ -5173,7 +5173,7 @@ namespace Opc.Ua.Server
                 }
             }
 
-            if (context.RoutingSnapshot is { } referenceSnapshot)
+            if (context.Execution.RoutingSnapshot is { } referenceSnapshot)
             {
                 continuationPoint.ValidateOverrideReferences(referenceSnapshot, source, systemContext);
             }
@@ -5190,7 +5190,7 @@ namespace Opc.Ua.Server
                     continuationPoint.BrowseDirection,
                     default,
                     null,
-                    false), context.RoutingSnapshot);
+                    false), context.Execution.RoutingSnapshot);
 
                 continuationPoint.Data = browserContext = new BrowserContext(browser, membership);
             }
@@ -5210,7 +5210,7 @@ namespace Opc.Ua.Server
                     reference != null;
                     reference = await browser.NextAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    if (context.RoutingSnapshot is { } snapshot && continuationPoint.OverrideOwners is not null)
+                    if (context.Execution.RoutingSnapshot is { } snapshot && continuationPoint.OverrideOwners is not null)
                     {
                         continuationPoint.ValidateOverrideTarget(snapshot, reference.TargetId);
                     }
@@ -5382,7 +5382,7 @@ namespace Opc.Ua.Server
                 return description;
             }
 
-            if (context.OperationContext?.RoutingSnapshot?.NodeOverrides
+            if (context.OperationContext?.Execution.RoutingSnapshot?.NodeOverrides
                 .ContainsKey((NodeId)reference.TargetId) == true)
             {
                 description.Unfiltered = true;
@@ -5494,9 +5494,9 @@ namespace Opc.Ua.Server
                 relativePath.ReferenceTypeId,
                 relativePath.IncludeSubtypes,
                 relativePath.IsInverse ? BrowseDirection.Inverse : BrowseDirection.Forward,
-                context.RoutingSnapshot?.NodeOverrides.Count > 0 ? default : relativePath.TargetName,
+                context.Execution.RoutingSnapshot?.NodeOverrides.Count > 0 ? default : relativePath.TargetName,
                 null,
-                false), context.RoutingSnapshot);
+                false), context.Execution.RoutingSnapshot);
 
             // check the browse names.
             try
@@ -5511,7 +5511,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    if (context.RoutingSnapshot?.NodeOverrides.ContainsKey((NodeId)reference.TargetId) == true)
+                    if (context.Execution.RoutingSnapshot?.NodeOverrides.ContainsKey((NodeId)reference.TargetId) == true)
                     {
                         unresolvedTargetIds.Add((NodeId)reference.TargetId);
                         continue;
@@ -5614,7 +5614,7 @@ namespace Opc.Ua.Server
         /// that receive time as its ServerTimestamp. The values
         /// are not charged against the response byte budget, the dispatcher charges them;
         /// the read stops early once its values exceed
-        /// <see cref="OperationContext.ResponseBytesRemaining"/>.
+        /// <see cref="RequestExecutionState.ResponseBytesRemaining"/>.
         /// </remarks>
         public virtual async ValueTask ReadAsync(
             OperationContext context,
@@ -5635,7 +5635,7 @@ namespace Opc.Ua.Server
 
             // a read whose values exceed the response byte budget fails as a whole, so the
             // remaining nodes are not read.
-            long responseBytesLeft = context.ResponseBytesRemaining;
+            long responseBytesLeft = context.Execution.ResponseBytesRemaining;
             long responseBytes = 0;
 
             for (int ii = 0; ii < operations.Length; ii++)
@@ -7375,7 +7375,7 @@ namespace Opc.Ua.Server
         {
             OperationContext? operation = context.OperationContext;
             return SessionContinuationPoints.Resolve(operation?.Session?.ContinuationPoints)?
-                .GetRestoredHistoryProvider(node.NodeId, operation!.HistoryFlow) ?? ResolveHistorianProvider(node);
+                .GetRestoredHistoryProvider(node.NodeId, operation!.Execution.HistoryFlow) ?? ResolveHistorianProvider(node);
         }
 
         /// <summary>
@@ -8800,7 +8800,7 @@ namespace Opc.Ua.Server
             for (int ii = 0; ii < operations.Length; ii++)
             {
                 // the call fails as a whole once its results exceed the response byte budget.
-                if (context.ResponseBudgetExceeded)
+                if (context.Execution.ResponseBudgetExceeded)
                 {
                     break;
                 }

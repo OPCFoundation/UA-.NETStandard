@@ -202,7 +202,7 @@ namespace Opc.Ua.Server
             out NamespaceDefaultPermissions permissions)
         {
             if (operationContext != null &&
-                operationContext.TryGetDefaultPermissions(namespaceIndex, out permissions))
+                operationContext.Execution.TryGetDefaultPermissions(namespaceIndex, out permissions))
             {
                 return true;
             }
@@ -220,11 +220,11 @@ namespace Opc.Ua.Server
                     // request only.
                     if (shared != null)
                     {
-                        operationContext.SetDefaultPermissions(shared);
+                        operationContext.Execution.SetDefaultPermissions(operationContext, shared);
                     }
                     else
                     {
-                        operationContext.SetDefaultPermissions(permissions);
+                        operationContext.Execution.SetDefaultPermissions(operationContext, permissions);
                     }
                 }
                 return true;
@@ -272,13 +272,13 @@ namespace Opc.Ua.Server
                 // caller: requests share one box per namespace and generation. A context that
                 // remembers nothing (a monitored item or session context, or a disabled cache)
                 // is not given one, so it neither looks up nor allocates a box.
-                if (state == null && operationContext.IsRemembered(result))
+                if (state == null && operationContext.Execution.IsRemembered(operationContext, result))
                 {
-                    operationContext.SetDefaultPermissions(GetUnconfigured(result));
+                    operationContext.Execution.SetDefaultPermissions(operationContext, GetUnconfigured(result));
                 }
                 else
                 {
-                    operationContext.SetDefaultPermissions(result);
+                    operationContext.Execution.SetDefaultPermissions(operationContext, result);
                 }
             }
             return result;
