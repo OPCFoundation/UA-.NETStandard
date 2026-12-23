@@ -378,7 +378,7 @@ namespace Opc.Ua.RobotIntent.Server
                     if (!IntentOutcome.IsTerminal(mission.State) &&
                         MissionCancellationAcceptedLocked(mission))
                     {
-                        FinishMissionLocked(context, mission, ExecutionStateEnum.Cancelled);
+                        FinishCancelledMissionLocked(context, mission);
                     }
                 }
                 return count;
@@ -1237,7 +1237,7 @@ namespace Opc.Ua.RobotIntent.Server
                         CancelLocked(context, intent, IntentFailureEnum.None, stopMode);
                     }
                 }
-                FinishMissionLocked(context, entry, ExecutionStateEnum.Cancelled);
+                FinishCancelledMissionLocked(context, entry);
                 return true;
             }
         }
@@ -2418,7 +2418,8 @@ namespace Opc.Ua.RobotIntent.Server
                     mission,
                     ExecutionStateEnum.Failed,
                     IntentFailureEnum.ParameterInvalid,
-                    $"Mission step '{mission.CurrentStepId}' has no intent.");
+                    $"Mission step '{mission.CurrentStepId}' has no intent.",
+                    causedByStep: true);
                 return MissionAdvanceResult.Refused;
             }
 
@@ -2450,7 +2451,8 @@ namespace Opc.Ua.RobotIntent.Server
                     mission,
                     ExecutionStateEnum.Failed,
                     admission.Failure,
-                    admission.Message ?? "A mission step was refused.");
+                    admission.Message ?? "A mission step was refused.",
+                    causedByStep: true);
                 return MissionAdvanceResult.Refused;
             }
 
@@ -2489,18 +2491,16 @@ namespace Opc.Ua.RobotIntent.Server
             MissionRules.SetStatus(mission.Mission.Steps, mission.NextIndex, outcome.State,
                 entry.Node?.NodeId);
 
+            if (mission.Compensation is { } compensation)
+            {
+                compensation.Operation = entry.Node?.NodeId ?? NodeId.Null;
+                compensation.Result = outcome;
+                FinishMissionLocked(context, mission, ExecutionStateEnum.Failed);
+                return;
+            }
+
             if (outcome.State == ExecutionStateEnum.Succeeded)
             {
-                if (mission.Compensating)
-                {
-                    // The compensation ran; the mission still ends, because that is
-                    // what distinguishes Compensate from Fallback.
-                    FinishMissionLocked(
-                        context, mission, ExecutionStateEnum.Failed,
-                        IntentFailureEnum.Other,
-                        "Compensation completed; the mission is still failed.");
-                    return;
-                }
                 mission.RetriesUsed = 0;
                 if (AdvanceToNextStepLocked(context, mission, entry, outcome) == MissionAdvanceResult.Exhausted)
                 {
@@ -2511,7 +2511,7 @@ namespace Opc.Ua.RobotIntent.Server
 
             if (outcome.State == ExecutionStateEnum.Cancelled)
             {
-                FinishMissionLocked(context, mission, ExecutionStateEnum.Cancelled);
+                FinishMissionLocked(context, mission, ExecutionStateEnum.Cancelled, causedByStep: true);
                 return;
             }
 
@@ -2640,7 +2640,8 @@ namespace Opc.Ua.RobotIntent.Server
                         context, mission, ExecutionStateEnum.Failed,
                         stepOutcome.Failure,
                         stepOutcome.Message ??
-                        (retriable ? "Retries exhausted." : "The mission step is not retriable."));
+                        (retriable ? "Retries exhausted." : "The mission step is not retriable."),
+                        causedByStep: true);
                     return;
                 case ErrorPolicyEnum.Skip:
                     mission.RetriesUsed = 0;
@@ -2659,11 +2660,16 @@ namespace Opc.Ua.RobotIntent.Server
                         FinishMissionLocked(
                             context, mission, ExecutionStateEnum.Failed,
                             stepOutcome.Failure,
-                            stepOutcome.Message ?? "Fallback step not found.");
+                            stepOutcome.Message ?? "Fallback step not found.",
+                            causedByStep: true);
                         return;
                     }
                     mission.RetriesUsed = 0;
-                    mission.Compensating = policy == ErrorPolicyEnum.Compensate;
+                    if (policy == ErrorPolicyEnum.Compensate)
+                    {
+                        mission.Compensation = new MissionCompensation(
+                            targetId, mission.CurrentStepId, source.Node?.NodeId ?? NodeId.Null, stepOutcome);
+                    }
                     mission.RecoveryTargetId = targetId;
                     mission.NextIndex = target;
                     StartNextStepLocked(context, mission, ControlOwner);
@@ -2672,9 +2678,25 @@ namespace Opc.Ua.RobotIntent.Server
                     FinishMissionLocked(
                         context, mission, ExecutionStateEnum.Failed,
                         stepOutcome.Failure,
-                        stepOutcome.Message ?? "The step failed.");
+                        stepOutcome.Message ?? "The step failed.",
+                        causedByStep: true);
                     return;
             }
+        }
+
+        private void FinishCancelledMissionLocked(ISystemContext context, MissionEntry mission)
+        {
+            if (IntentOutcome.IsTerminal(mission.State))
+            {
+                return;
+            }
+            if (mission.Compensation != null && m_intents.Values.Any(intent =>
+                intent.MissionId == mission.MissionId && !IntentOutcome.IsTerminal(intent.State)))
+            {
+                SetMissionStateLocked(context, mission, ExecutionStateEnum.Cancelling);
+                return;
+            }
+            FinishMissionLocked(context, mission, ExecutionStateEnum.Cancelled);
         }
 
         private void FinishMissionLocked(
@@ -2682,11 +2704,31 @@ namespace Opc.Ua.RobotIntent.Server
             MissionEntry mission,
             ExecutionStateEnum state,
             IntentFailureEnum failure = IntentFailureEnum.None,
-            string failureMessage = "")
+            string failureMessage = "",
+            bool causedByStep = false)
         {
             if (IntentOutcome.IsTerminal(mission.State))
             {
                 return;
+            }
+            NodeId currentOperation = m_intents.TryGetValue(mission.CurrentIntentId, out IntentEntry? entry)
+                ? entry.Node?.NodeId ?? NodeId.Null
+                : NodeId.Null;
+            string failedStepId = causedByStep ? mission.CurrentStepId : string.Empty;
+            NodeId failedOperation = string.IsNullOrEmpty(failedStepId) ? NodeId.Null : currentOperation;
+            if (mission.Compensation is { } compensation)
+            {
+                compensation.Result ??= new IntentOutcome
+                {
+                    State = state,
+                    Failure = failure,
+                    Message = failureMessage
+                };
+                state = ExecutionStateEnum.Failed;
+                failure = compensation.Cause.Failure;
+                failureMessage = compensation.Cause.Message ?? string.Empty;
+                failedStepId = compensation.FailedStepId;
+                failedOperation = compensation.FailedOperation;
             }
             if (state == ExecutionStateEnum.Failed && failure == IntentFailureEnum.None)
             {
@@ -2706,14 +2748,12 @@ namespace Opc.Ua.RobotIntent.Server
                 mission.Mission.Steps[mission.NextIndex] is { } currentStep &&
                 !IntentOutcome.IsTerminal(currentStep.Status))
             {
-                NodeId? operation = m_intents.TryGetValue(mission.CurrentIntentId, out IntentEntry? entry)
-                    ? entry.Node?.NodeId
-                    : null;
-                MissionRules.SetStatus(mission.Mission.Steps, mission.NextIndex, state, operation);
+                MissionRules.SetStatus(mission.Mission.Steps, mission.NextIndex, state,
+                    currentOperation.IsNull ? null : currentOperation);
             }
             mission.CurrentStepId = string.Empty;
             mission.CurrentIntentId = string.Empty;
-            PublishMissionFinalResultLocked(context, mission);
+            PublishMissionFinalResultLocked(context, mission, state, failedStepId, failedOperation);
             PublishMissionLocked(context, mission);
             SetMissionStateLocked(context, mission, state);
             PruneTerminalMissionsLocked();
@@ -2778,6 +2818,7 @@ namespace Opc.Ua.RobotIntent.Server
                 EventNotifier = global::Opc.Ua.EventNotifiers.SubscribeToEvents
             };
             node.Create(context, node.NodeId, node.BrowseName, node.DisplayName, false);
+            EnsureMissionFinalResultVariable(context, node).Value = Variant.Null;
             EnsureFinalResultVariable(
                 context,
                 node,
@@ -3001,6 +3042,10 @@ namespace Opc.Ua.RobotIntent.Server
         {
             ExecutionStateEnum previous = entry.State;
             entry.State = state;
+            if (entry.StartTime == DateTimeUtc.MinValue && MapToProgramState(state) == StateRunning)
+            {
+                entry.StartTime = DateTimeUtc.Now;
+            }
             if (entry.Node is not { } node)
             {
                 return;
@@ -3103,12 +3148,49 @@ namespace Opc.Ua.RobotIntent.Server
             existing.ClearChangeMasks(context, false);
         }
 
-        private static void PublishMissionFinalResultLocked(ISystemContext context, MissionEntry entry)
+        private static void PublishMissionFinalResultLocked(
+            ISystemContext context,
+            MissionEntry entry,
+            ExecutionStateEnum state,
+            string failedStepId,
+            NodeId failedOperation)
         {
             if (entry.Node is not { } node)
             {
                 return;
             }
+            uint completed = 0;
+            foreach (MissionStepDataType step in entry.Mission.Steps)
+            {
+                if (step != null && !step.Operation.IsNull && IntentOutcome.IsTerminal(step.Status))
+                {
+                    completed++;
+                }
+            }
+            MissionCompensation? compensation = entry.Compensation;
+            var result = new MissionResultDataType
+            {
+                MissionId = entry.MissionId,
+                State = state,
+                Failure = entry.Failure,
+                Message = new LocalizedText(entry.FailureMessage),
+                FailedStepId = failedStepId,
+                FailedOperation = failedOperation,
+                CompletedSteps = completed,
+                StartTime = entry.StartTime,
+                EndTime = DateTimeUtc.Now,
+                CompensationStepId = compensation?.StepId ?? string.Empty,
+                CompensationOperation = compensation?.Operation ?? NodeId.Null,
+                CompensationOutcome = compensation?.Outcome ?? CompensationOutcomeEnum.NotRequested,
+                CompensationFailure = compensation?.Result?.Failure ?? IntentFailureEnum.None,
+                CompensationMessage = new LocalizedText(compensation?.Result?.Message ?? string.Empty)
+            };
+            SetValue(node.Result, result);
+            BaseDataVariableState part10Result = EnsureMissionFinalResultVariable(context, node);
+            part10Result.Value = Variant.FromStructure(result);
+            part10Result.ClearChangeMasks(context, false);
+
+            // Older clients read these compatibility fields instead of the structured result.
             BaseDataVariableState failure = EnsureFinalResultVariable(
                 context,
                 node,
@@ -3126,15 +3208,28 @@ namespace Opc.Ua.RobotIntent.Server
             node.ClearChangeMasks(context, true);
         }
 
+        private static BaseDataVariableState EnsureMissionFinalResultVariable(
+            ISystemContext context,
+            MissionObjectState node)
+        {
+            if (node.Result is not { } result)
+            {
+                throw new InvalidOperationException("The generated mission instance is missing its mandatory Result.");
+            }
+            return EnsureFinalResultVariable(context, node, nameof(MissionObjectState.Result),
+                DataTypeIds.MissionResultDataType, result.BrowseName.NamespaceIndex);
+        }
+
         private static BaseDataVariableState EnsureFinalResultVariable(
             ISystemContext context,
             ProgramStateMachineState node,
             string browseNameText,
-            ExpandedNodeId dataType)
+            ExpandedNodeId dataType,
+            ushort? browseNamespace = null)
         {
             BaseObjectState final = node.FinalResultData
                 ?? node.CreateOrReplaceFinalResultData(context, null);
-            var browseName = new QualifiedName(browseNameText, node.BrowseName.NamespaceIndex);
+            var browseName = new QualifiedName(browseNameText, browseNamespace ?? node.BrowseName.NamespaceIndex);
             if (final.FindChild(context, browseName) is BaseDataVariableState existing)
             {
                 return existing;
@@ -4019,6 +4114,25 @@ namespace Opc.Ua.RobotIntent.Server
             public DateTime Expiry { get; set; } = DateTime.MinValue;
         }
 
+        private sealed record MissionCompensation(
+            string StepId,
+            string FailedStepId,
+            NodeId FailedOperation,
+            IntentOutcome Cause)
+        {
+            public NodeId Operation { get; set; } = NodeId.Null;
+            public IntentOutcome? Result { get; set; }
+
+            public CompensationOutcomeEnum Outcome => Operation.IsNull
+                ? CompensationOutcomeEnum.NotStarted
+                : Result?.State switch
+                {
+                    ExecutionStateEnum.Succeeded => CompensationOutcomeEnum.Succeeded,
+                    ExecutionStateEnum.Cancelled => CompensationOutcomeEnum.Cancelled,
+                    _ => CompensationOutcomeEnum.Failed
+                };
+        }
+
         private sealed class MissionEntry(
             string missionId,
             MissionDataType mission,
@@ -4041,7 +4155,8 @@ namespace Opc.Ua.RobotIntent.Server
             /// </summary>
             public uint RetryLimit { get; set; }
 
-            public bool Compensating { get; set; }
+            public DateTimeUtc StartTime { get; set; }
+            public MissionCompensation? Compensation { get; set; }
 
             /// <summary>
             /// The selected recovery target, retained by identifier while waiting for release.
