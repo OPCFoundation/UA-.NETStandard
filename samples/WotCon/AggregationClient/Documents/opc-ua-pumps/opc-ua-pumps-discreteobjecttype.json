@@ -120,6 +120,9 @@
       "readOnly": true,
       "title": "EURange",
       "uav:browseName": "EURange",
+      "uav:componentOf": [
+        "nsu=http://opcfoundation.org/UA/Pumps/;i=8777"
+      ],
       "uav:id": "nsu=http://opcfoundation.org/UA/Pumps/;i=8779",
       "uav:mapToType": "i=884",
       "uav:modellingRule": "Optional"

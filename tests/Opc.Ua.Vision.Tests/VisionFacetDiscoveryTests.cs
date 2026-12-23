@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -117,6 +118,51 @@ namespace Opc.Ua.Vision.Tests
             }).ConfigureAwait(false);
 
             Assert.That(fixture.Manager.ServerProfiles.Count, Is.Zero);
+        }
+
+        /// <summary>
+        /// A qualified and registered pipeline exposes only the facet for its configured inference location.
+        /// </summary>
+        [TestCase(true, "VIS-Inference-OnServer")]
+        [TestCase(false, "VIS-Inference-OffServer")]
+        public async Task QualifiedInferencePipelinePublishesItsLocationFacet(
+            bool onServer,
+            string expectedFacet)
+        {
+            await using var fixture = new VisionServerFixture();
+            await fixture.StartAsync().ConfigureAwait(false);
+            Mock<IVisionBaselineMediaProvider> mediaProvider = QualifiedProvider();
+            var inferenceProvider = new Mock<IVisionInferenceProvider>();
+            var feedbackSink = new Mock<IVisionFeedbackSink>();
+
+            await fixture.Manager.ConfigureVisionAsync(context =>
+            {
+                AddCamera(context, "A", "A", mediaProvider.Object);
+                var children = new List<BaseInstanceState>();
+                context.Root.Sensors!.GetChildren(context.Context, children);
+                ImageSensorState sensor = children.OfType<ImageSensorState>().Single();
+                context.Nodes.AddPipeline("Qualified", pipeline =>
+                {
+                    pipeline
+                        .WithPipelineId("qualified")
+                        .WithSensor(sensor.NodeId)
+                        .UseInferenceProvider(inferenceProvider.Object, onServer);
+                    if (!onServer)
+                    {
+                        pipeline.UseFeedbackSink(feedbackSink.Object);
+                    }
+                });
+            }).ConfigureAwait(false);
+
+            string[] profiles = VisionProfiles(fixture.Manager.ServerProfiles.ToArray() ?? []);
+            Assert.Multiple(() =>
+            {
+                Assert.That(profiles, Does.Contain(
+                    "http://opcfoundation.org/UA/Vision/Facet/" + expectedFacet));
+                Assert.That(profiles, Is.Not.Contains(
+                    "http://opcfoundation.org/UA/Vision/Facet/" +
+                    (onServer ? "VIS-Inference-OffServer" : "VIS-Inference-OnServer")));
+            });
         }
 
         /// <summary>

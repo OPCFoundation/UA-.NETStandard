@@ -199,6 +199,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
                     }
                 },
                 ["@type"] = new JsonArray("Thing", "uav:projection"),
+                ["base"] = ProjectionDocumentBase,
                 ["id"] = $"urn:opcfoundation.org:UA:WotAggregation:Asset:{pumpName}" +
                     (group == "Asset" ? string.Empty : ":" + group),
                 ["title"] = group is "Members" or "Asset" ? $"{pumpName} {group}" : group,
@@ -211,6 +212,9 @@ namespace Opc.Ua.WotCon.Tests.Samples
                 ["uav:projects"] = sources
             };
         }
+
+        internal const string ProjectionDocumentBase =
+            "https://opcfoundation.org/UA/WotAggregation/Documents/";
 
         private static readonly ArrayOf<string> s_projectionGroups = new[]
         {

@@ -44,6 +44,7 @@
       "tm:ref": "pump1-members#/actions/SourceBStop"
     }
   },
+  "base": "https://opcfoundation.org/UA/WotAggregation/Documents/",
   "events": {
     "CavitationAlarm": {
       "tm:ref": "pump1-members#/events/CavitationAlarm"

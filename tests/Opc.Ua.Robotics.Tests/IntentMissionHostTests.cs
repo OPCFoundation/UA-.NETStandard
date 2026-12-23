@@ -1102,7 +1102,10 @@ namespace Opc.Ua.Robotics.Tests
                         Intent = Move()
                     }
                 ]);
-            Assert.That(update.Result, Is.EqualTo(MissionUpdateResultEnum.Accepted));
+            Assert.That(
+                update.Result,
+                Is.EqualTo(MissionUpdateResultEnum.Accepted),
+                update.Message);
 
             m_executor.Gate.Release(2);
             await WaitForCompletion(admission.Operation).ConfigureAwait(false);

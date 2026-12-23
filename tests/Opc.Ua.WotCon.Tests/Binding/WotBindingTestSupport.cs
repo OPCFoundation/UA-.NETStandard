@@ -46,7 +46,8 @@ namespace Opc.Ua.WotCon.Tests.Binding
         public static string Property(string name, string formJson, string extraAffordanceTerms = "")
         {
             string terms = string.IsNullOrEmpty(extraAffordanceTerms) ? string.Empty : "," + extraAffordanceTerms;
-            return "{\"@context\":\"https://www.w3.org/2022/wot/td/v1.1\"," +
+            return "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
+                "{\"2\":\"urn:test:model-2\",\"3\":\"urn:test:model-3\"}]," +
                 "\"title\":\"t\",\"properties\":{\"" +
                 name +
                 "\":{\"type\":\"number\"" +
@@ -62,7 +63,8 @@ namespace Opc.Ua.WotCon.Tests.Binding
         public static string Action(string name, string formJson, string extraAffordanceTerms = "")
         {
             string terms = string.IsNullOrEmpty(extraAffordanceTerms) ? string.Empty : extraAffordanceTerms + ",";
-            return "{\"@context\":\"https://www.w3.org/2022/wot/td/v1.1\"," +
+            return "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
+                "{\"2\":\"urn:test:model-2\",\"3\":\"urn:test:model-3\"}]," +
                 "\"title\":\"t\",\"actions\":{\"" +
                 name +
                 "\":{" +
@@ -78,7 +80,8 @@ namespace Opc.Ua.WotCon.Tests.Binding
         public static string Event(string name, string formJson, string extraAffordanceTerms = "")
         {
             string terms = string.IsNullOrEmpty(extraAffordanceTerms) ? string.Empty : extraAffordanceTerms + ",";
-            return "{\"@context\":\"https://www.w3.org/2022/wot/td/v1.1\"," +
+            return "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
+                "{\"2\":\"urn:test:model-2\",\"3\":\"urn:test:model-3\"}]," +
                 "\"title\":\"t\",\"events\":{\"" +
                 name +
                 "\":{" +

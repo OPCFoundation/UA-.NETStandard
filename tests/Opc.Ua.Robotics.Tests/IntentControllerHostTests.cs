@@ -414,6 +414,9 @@ namespace Opc.Ua.Robotics.Tests
                 Assert.That(
                     IntentControllerHost.MapToProgramState(ExecutionStateEnum.Retriable),
                     Is.EqualTo(PartTenStateHalted));
+                Assert.That(
+                    IntentControllerHost.MapToProgramState(ExecutionStateEnum.WaitingForRelease),
+                    Is.EqualTo(PartTenStateRunning));
             });
         }
 
@@ -1386,7 +1389,10 @@ namespace Opc.Ua.Robotics.Tests
                 Step("s9", 9, released: false)
             });
 
-            Assert.That(outcome.Result, Is.EqualTo(MissionUpdateResultEnum.Accepted));
+            Assert.That(
+                outcome.Result,
+                Is.EqualTo(MissionUpdateResultEnum.Accepted),
+                outcome.Message);
             m_executor.Gate!.Release(4);
         }
 

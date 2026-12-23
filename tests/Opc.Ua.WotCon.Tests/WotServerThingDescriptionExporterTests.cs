@@ -25,7 +25,11 @@ namespace Opc.Ua.WotCon.Tests
     [TestFixture]
     [NonParallelizable]
     [Category("Integration")]
+    // CA1001: NUnit owns this fixture and TearDownAsync disposes m_client asynchronously.
+    // TODO: Replace the analyzer pragma when NUnit supports an async fixture disposal hook.
+#pragma warning disable CA1001
     public sealed class WotServerThingDescriptionExporterTests
+#pragma warning restore CA1001
     {
         /// <summary>
         /// Starts a private Server and establishes mutual application certificate trust.
