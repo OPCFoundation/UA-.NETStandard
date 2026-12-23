@@ -180,6 +180,35 @@ namespace Opc.Ua.Lds.Tests
             Assert.That(File.ReadAllText(m_storePath), Does.Not.Contain("urn:test:server"));
         }
 
+        [Description("After a restart a server is announced on the network again when it registers without an mDNS configuration, also when its saved configuration has no name or capabilities.")]
+        [TestCase("Pseudo", "DA")]
+        [TestCase(null, "DA")]
+        [TestCase("Pseudo", null)]
+        [TestCase(null, null)]
+        public async Task PlainRegistrationRestoresNetworkRecordsAfterRestartAsync(string? name, string? capability)
+        {
+            RegisteredServer server = NewServer("urn:test:server", 0);
+            var configuration = new MdnsDiscoveryConfiguration
+            {
+                MdnsServerName = name,
+                ServerCapabilities = capability == null ? [] : [capability]
+            };
+            IReadOnlyList<ServerOnNetworkRecord> before;
+            using (RegisteredServerStore store = CreateStore())
+            {
+                await store.RegisterAsync(server, configuration).ConfigureAwait(false);
+                before = store.SnapshotNetworkRecords();
+                Assert.That(before, Is.Not.Empty);
+            }
+
+            using RegisteredServerStore restarted = CreateStore();
+            Assert.That(restarted.SnapshotNetworkRecords(), Is.Empty);
+            await restarted.RegisterAsync(server, null).ConfigureAwait(false);
+            Assert.That(
+                restarted.SnapshotNetworkRecords().Select(r => (r.ServerName, r.DiscoveryUrl)),
+                Is.EqualTo(before.Select(r => (r.ServerName, r.DiscoveryUrl))));
+        }
+
         [Description("A saved time in the future, for example because the clock was set back, counts as the time of the restart.")]
         [Test]
         public async Task FutureTimeDoesNotExtendLifetimeAsync()

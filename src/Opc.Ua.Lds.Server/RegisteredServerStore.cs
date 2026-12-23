@@ -284,9 +284,9 @@ namespace Opc.Ua.Lds.Server
 
                     UpdateNetworkRecordsCore(entry);
                 }
-                else if (entry.MdnsServerName != null && entry.ServerCapabilities.Count > 0)
+                else if (entry.HasMdnsConfiguration)
                 {
-                    // refresh existing mDNS records' LastSeen
+                    // refresh the LastSeen of the mDNS records, or add them again after a restart
                     UpdateNetworkRecordsCore(entry);
                 }
 
