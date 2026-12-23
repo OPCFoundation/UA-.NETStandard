@@ -150,6 +150,7 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         [TestCase(Profiles.UaTcpTransport)]
         [TestCase(Profiles.UaWssTransport)]
+        [Property("Compliance", "Security Certificate Validation | 053")]
         public async Task SecureConversationRejectsADifferentApplicationCertificate(string profile)
         {
             SecureChannelContext channel = CreateContext(m_trusted, profile);

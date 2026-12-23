@@ -75,6 +75,8 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        [Property("Compliance", "Security Certificate Validation | 004")]
+        [Property("Compliance", "Security Certificate Validation | 012")]
         public async Task CreateSessionRejectsAMissingClientCertificateOnASecureChannelAsync()
         {
             // the default hook masks the certificate error for the client (Part 4 6.1.3).
